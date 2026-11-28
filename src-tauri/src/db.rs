@@ -63,6 +63,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         9,
         include_str!("../migrations/0009_double_entry_ledger.sql"),
     ),
+    (
+        10,
+        include_str!("../migrations/0010_gnucash_import_links.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -723,9 +727,10 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0009).
+    /// Tables after all shipped migrations (0001–0010).
     const EXPECTED_TABLES: &[&str] = &[
         "accounts",
+        "gnucash_import_links",
         "import_log",
         "legacy_category_map",
         "payees",
@@ -829,7 +834,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 9, "latest migration should be version 9");
+        assert_eq!(LATEST_VERSION, 10, "latest migration should be version 10");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -1453,7 +1458,7 @@ mod tests {
         );
 
         let conn = inspect(&book.path);
-        assert_eq!(user_version(&conn).unwrap(), 9);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
         assert_eq!(count(&state, "transactions"), 2);
@@ -1471,6 +1476,25 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn open_book_migrates_v9_book_to_v10_with_import_links_table() {
+        let book = TempBook::new("v9to10");
+        fs::create_dir_all(book.path.parent().unwrap()).unwrap();
+        {
+            let mut conn = Connection::open(&book.path).unwrap();
+            apply_migrations(&mut conn, &MIGRATIONS[..9]).unwrap();
+        }
+        assert_eq!(user_version(&inspect(&book.path)).unwrap(), 9);
+
+        let _state = open_session(&book.path_str());
+
+        let conn = inspect(&book.path);
+        assert_eq!(user_version(&conn).unwrap(), 10);
+        assert!(table_names(&conn).contains(&"gnucash_import_links".to_string()));
+        assert_eq!(table_names(&conn), EXPECTED_TABLES);
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }
 
     #[test]

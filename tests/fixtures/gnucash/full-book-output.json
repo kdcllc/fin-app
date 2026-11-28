@@ -1,0 +1,699 @@
+{
+  "accounts": [
+    {
+      "account_type": "ROOT",
+      "commodity_fraction": 0,
+      "commodity_mnemonic": "",
+      "commodity_namespace": "",
+      "description": "",
+      "full_path": "",
+      "guid": "a0000000000000000000000000000000",
+      "hidden": false,
+      "name": "Root Account",
+      "parent_guid": null,
+      "placeholder": false
+    },
+    {
+      "account_type": "ASSET",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "Placeholder for assets",
+      "full_path": "Assets",
+      "guid": "a0000000000000000000000000000001",
+      "hidden": false,
+      "name": "Assets",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "STOCK",
+      "commodity_fraction": 10000,
+      "commodity_mnemonic": "EXMP",
+      "commodity_namespace": "NASDAQ",
+      "description": "",
+      "full_path": "Assets:Brokerage",
+      "guid": "a0000000000000000000000000000005",
+      "hidden": false,
+      "name": "Brokerage",
+      "parent_guid": "a0000000000000000000000000000001",
+      "placeholder": false
+    },
+    {
+      "account_type": "CASH",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Assets:Cash",
+      "guid": "a0000000000000000000000000000003",
+      "hidden": false,
+      "name": "Cash",
+      "parent_guid": "a0000000000000000000000000000001",
+      "placeholder": false
+    },
+    {
+      "account_type": "BANK",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "Main checking",
+      "full_path": "Assets:Checking …9002",
+      "guid": "a0000000000000000000000000000002",
+      "hidden": false,
+      "name": "Checking …9002",
+      "parent_guid": "a0000000000000000000000000000001",
+      "placeholder": false
+    },
+    {
+      "account_type": "CASH",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "EUR",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Assets:Euro Cash",
+      "guid": "a0000000000000000000000000000014",
+      "hidden": false,
+      "name": "Euro Cash",
+      "parent_guid": "a0000000000000000000000000000001",
+      "placeholder": false
+    },
+    {
+      "account_type": "BANK",
+      "commodity_fraction": 1000,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Assets:Money Market",
+      "guid": "a0000000000000000000000000000015",
+      "hidden": false,
+      "name": "Money Market",
+      "parent_guid": "a0000000000000000000000000000001",
+      "placeholder": false
+    },
+    {
+      "account_type": "ASSET",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Assets:Savings",
+      "guid": "a0000000000000000000000000000004",
+      "hidden": true,
+      "name": "Savings",
+      "parent_guid": "a0000000000000000000000000000001",
+      "placeholder": false
+    },
+    {
+      "account_type": "EQUITY",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Equity",
+      "guid": "a0000000000000000000000000000012",
+      "hidden": false,
+      "name": "Equity",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "EQUITY",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Equity:Opening Balances",
+      "guid": "a0000000000000000000000000000013",
+      "hidden": false,
+      "name": "Opening Balances",
+      "parent_guid": "a0000000000000000000000000000012",
+      "placeholder": false
+    },
+    {
+      "account_type": "EXPENSE",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses",
+      "guid": "a000000000000000000000000000000b",
+      "hidden": false,
+      "name": "Expenses",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "EXPENSE",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses:Groceries",
+      "guid": "a000000000000000000000000000000e",
+      "hidden": false,
+      "name": "Groceries",
+      "parent_guid": "a000000000000000000000000000000b",
+      "placeholder": false
+    },
+    {
+      "account_type": "EXPENSE",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses:Interest",
+      "guid": "a000000000000000000000000000000f",
+      "hidden": false,
+      "name": "Interest",
+      "parent_guid": "a000000000000000000000000000000b",
+      "placeholder": false
+    },
+    {
+      "account_type": "EXPENSE",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses:Misc",
+      "guid": "a0000000000000000000000000000010",
+      "hidden": false,
+      "name": "Misc",
+      "parent_guid": "a000000000000000000000000000000b",
+      "placeholder": true
+    },
+    {
+      "account_type": "INCOME",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses:Refunds",
+      "guid": "a0000000000000000000000000000011",
+      "hidden": false,
+      "name": "Refunds",
+      "parent_guid": "a000000000000000000000000000000b",
+      "placeholder": false
+    },
+    {
+      "account_type": "EXPENSE",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses:Utilities",
+      "guid": "a000000000000000000000000000000c",
+      "hidden": false,
+      "name": "Utilities",
+      "parent_guid": "a000000000000000000000000000000b",
+      "placeholder": true
+    },
+    {
+      "account_type": "EXPENSE",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses:Utilities:Electric",
+      "guid": "a000000000000000000000000000000d",
+      "hidden": false,
+      "name": "Electric",
+      "parent_guid": "a000000000000000000000000000000c",
+      "placeholder": false
+    },
+    {
+      "account_type": "INCOME",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Income",
+      "guid": "a0000000000000000000000000000009",
+      "hidden": false,
+      "name": "Income",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "INCOME",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Income:Salary",
+      "guid": "a000000000000000000000000000000a",
+      "hidden": false,
+      "name": "Salary",
+      "parent_guid": "a0000000000000000000000000000009",
+      "placeholder": false
+    },
+    {
+      "account_type": "LIABILITY",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Liabilities",
+      "guid": "a0000000000000000000000000000006",
+      "hidden": false,
+      "name": "Liabilities",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "LIABILITY",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Liabilities:Car Loan",
+      "guid": "a0000000000000000000000000000008",
+      "hidden": false,
+      "name": "Car Loan",
+      "parent_guid": "a0000000000000000000000000000006",
+      "placeholder": false
+    },
+    {
+      "account_type": "CREDIT",
+      "commodity_fraction": 100,
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Liabilities:Visa …4417",
+      "guid": "a0000000000000000000000000000007",
+      "hidden": false,
+      "name": "Visa …4417",
+      "parent_guid": "a0000000000000000000000000000006",
+      "placeholder": false
+    }
+  ],
+  "counts": {
+    "accounts": 22,
+    "budgets": 1,
+    "prices": 1,
+    "scheduled_transactions": 1,
+    "transactions": 15
+  },
+  "format": "sqlite",
+  "root_guid": "a0000000000000000000000000000000",
+  "skipped": [
+    {
+      "description": "Inexact rational txn",
+      "guid": "e0000000000000000000000000000009",
+      "kind": "transaction",
+      "reason": "inexact rational: -1/3 cannot be represented at fraction 100"
+    },
+    {
+      "description": "Template electric bill",
+      "guid": "e00000000000000000000000000000ff",
+      "kind": "template_transaction",
+      "reason": "template transaction of a scheduled transaction (not a real transaction)"
+    },
+    {
+      "description": "Monthly electric",
+      "guid": "c0000000000000000000000000000002",
+      "kind": "scheduled_transaction",
+      "reason": "scheduled transactions are not imported"
+    },
+    {
+      "description": "Household 2026",
+      "guid": "c0000000000000000000000000000003",
+      "kind": "budget",
+      "reason": "budgets are not imported"
+    },
+    {
+      "description": "1 price(s)",
+      "guid": null,
+      "kind": "price",
+      "reason": "prices are not imported"
+    }
+  ],
+  "transactions": [
+    {
+      "currency_mnemonic": "USD",
+      "description": "Opening balance",
+      "num": "",
+      "post_date": "2026-01-01",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000001",
+          "value_cents": 100000
+        },
+        {
+          "account_guid": "a0000000000000000000000000000013",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000002",
+          "value_cents": -100000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000001"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Electric bill Jan",
+      "num": "1001",
+      "post_date": "2026-01-08",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "y",
+          "split_guid": "f0000000000000000000000000000003",
+          "value_cents": -4858
+        },
+        {
+          "account_guid": "a000000000000000000000000000000d",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000004",
+          "value_cents": 4858
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000002"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Weekly shop",
+      "num": "",
+      "post_date": "2026-01-10",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000007",
+          "action": "Charge",
+          "memo": "Card charge",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000005",
+          "value_cents": -15000
+        },
+        {
+          "account_guid": "a000000000000000000000000000000e",
+          "action": "",
+          "memo": "Food",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000006",
+          "value_cents": 12000
+        },
+        {
+          "account_guid": "a000000000000000000000000000000d",
+          "action": "Fee",
+          "memo": "Late fee",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000007",
+          "value_cents": 3000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000003"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Transfer to savings",
+      "num": "",
+      "post_date": "2026-01-12",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "c",
+          "split_guid": "f0000000000000000000000000000008",
+          "value_cents": -20000
+        },
+        {
+          "account_guid": "a0000000000000000000000000000004",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "c",
+          "split_guid": "f0000000000000000000000000000009",
+          "value_cents": 20000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000004"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Salary Jan",
+      "num": "",
+      "post_date": "2026-01-15",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000a",
+          "value_cents": 500000
+        },
+        {
+          "account_guid": "a000000000000000000000000000000a",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000b",
+          "value_cents": -500000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000005"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Car loan payment",
+      "num": "",
+      "post_date": "2026-01-20",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000c",
+          "value_cents": -30000
+        },
+        {
+          "account_guid": "a0000000000000000000000000000008",
+          "action": "",
+          "memo": "Principal",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000d",
+          "value_cents": 25000
+        },
+        {
+          "account_guid": "a000000000000000000000000000000f",
+          "action": "",
+          "memo": "Interest",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000e",
+          "value_cents": 5000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000006"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Brokerage purchase",
+      "num": "",
+      "post_date": "2026-01-22",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000f",
+          "value_cents": -50000
+        },
+        {
+          "account_guid": "a0000000000000000000000000000005",
+          "action": "Buy",
+          "memo": "Buy 5 units",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000010",
+          "value_cents": 50000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000007"
+    },
+    {
+      "currency_mnemonic": "EUR",
+      "description": "Euro cash opening",
+      "num": "",
+      "post_date": "2026-01-25",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000014",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000011",
+          "value_cents": 2500
+        },
+        {
+          "account_guid": "a0000000000000000000000000000013",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000012",
+          "value_cents": -2500
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000008"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Reconcile frozen",
+      "num": "",
+      "post_date": "2026-02-03",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "f",
+          "split_guid": "f0000000000000000000000000000015",
+          "value_cents": -1500
+        },
+        {
+          "account_guid": "a000000000000000000000000000000e",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000016",
+          "value_cents": 1500
+        }
+      ],
+      "txn_guid": "e000000000000000000000000000000a"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Reconcile voided",
+      "num": "",
+      "post_date": "2026-02-04",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000003",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "v",
+          "split_guid": "f0000000000000000000000000000017",
+          "value_cents": -800
+        },
+        {
+          "account_guid": "a000000000000000000000000000000e",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000018",
+          "value_cents": 800
+        }
+      ],
+      "txn_guid": "e000000000000000000000000000000b"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Misc supplies",
+      "num": "",
+      "post_date": "2026-02-06",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000019",
+          "value_cents": -999
+        },
+        {
+          "account_guid": "a0000000000000000000000000000010",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000001a",
+          "value_cents": 999
+        }
+      ],
+      "txn_guid": "e000000000000000000000000000000c"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Transfer to money market",
+      "num": "",
+      "post_date": "2026-02-10",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000021",
+          "value_cents": -1067391
+        },
+        {
+          "account_guid": "a0000000000000000000000000000015",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000022",
+          "value_cents": 1067391
+        }
+      ],
+      "txn_guid": "e000000000000000000000000000000f"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Electric bill Feb",
+      "num": "",
+      "post_date": "2026-02-14",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000001b",
+          "value_cents": -4567
+        },
+        {
+          "account_guid": "a000000000000000000000000000000d",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000001c",
+          "value_cents": 4567
+        }
+      ],
+      "txn_guid": "e000000000000000000000000000000d"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Grocery bill Mar",
+      "num": "",
+      "post_date": "2026-03-05",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000007",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000001d",
+          "value_cents": -2345
+        },
+        {
+          "account_guid": "a000000000000000000000000000000e",
+          "action": "",
+          "memo": "",
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000001e",
+          "value_cents": 2345
+        }
+      ],
+      "txn_guid": "e000000000000000000000000000000e"
+    }
+  ]
+}

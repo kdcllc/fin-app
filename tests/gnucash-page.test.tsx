@@ -6,7 +6,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { GnucashTransactionList } from "../src/core/gnucash-types";
+import type {
+  GnucashBook,
+  GnucashBookAccount,
+  GnucashBookTransaction,
+  GnucashTransactionList,
+} from "../src/core/gnucash-types";
 import { GnuCashPage } from "../src/pages/GnuCashPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -25,23 +30,33 @@ const updateGnucashBookStateMock = vi.fn();
 const gnucashProbeBookMock = vi.fn();
 const gnucashListAccountsMock = vi.fn();
 const gnucashListTransactionsMock = vi.fn();
+const gnucashReadBookMock = vi.fn();
+const backupNowMock = vi.fn();
+const loadSettingsMock = vi.fn();
+
+vi.mock("../src/backup", () => ({
+  backupNow: (retention: number) => backupNowMock(retention),
+}));
+
+vi.mock("../src/settings", () => ({
+  loadSettings: () => loadSettingsMock(),
+}));
 
 vi.mock("../src/gnucash-book", () => ({
+  gnucashReadBook: (path: string) => gnucashReadBookMock(path),
   loadGnucashBookState: () => loadGnucashBookStateMock(),
   updateGnucashBookState: (patch: unknown) => updateGnucashBookStateMock(patch),
   gnucashProbeBook: (path: string) => gnucashProbeBookMock(path),
   gnucashListAccounts: (path: string) => gnucashListAccountsMock(path),
-  gnucashListTransactions: (
-    path: string,
-    accountGuids: string[],
-    from: string,
-    to: string,
-  ) => gnucashListTransactionsMock(path, accountGuids, from, to),
+  gnucashListTransactions: (path: string, accountGuids: string[], from: string, to: string) =>
+    gnucashListTransactionsMock(path, accountGuids, from, to),
 }));
 
 interface ReaderFixture {
   probe: { status: string; schemaVersion: number };
-  accounts: ReturnType<typeof loadFixture> extends infer _T ? import("../src/core").GnucashAccount[] : never;
+  accounts: ReturnType<typeof loadFixture> extends infer _T
+    ? import("../src/core").GnucashAccount[]
+    : never;
   transactionList: GnucashTransactionList;
 }
 
@@ -90,9 +105,7 @@ describe("GnuCashPage", () => {
     t.close();
   });
 
-  async function renderPage(
-    props: Partial<React.ComponentProps<typeof GnuCashPage>> = {},
-  ) {
+  async function renderPage(props: Partial<React.ComponentProps<typeof GnuCashPage>> = {}) {
     render(<GnuCashPage db={t.db} repos={t.repos} {...props} />);
     await screen.findByRole("heading", { name: "GnuCash" });
   }
@@ -102,31 +115,29 @@ describe("GnuCashPage", () => {
     await renderPage();
 
     expect(screen.getByRole("tab", { name: "Link book", selected: true })).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Choose / re-link book" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
 
     await clickTab(user, "Account mapping");
     await screen.findByRole("heading", { name: "Fin-app accounts" });
 
     await clickTab(user, "Import");
     expect(screen.getByRole("button", { name: "Plan import" })).toBeTruthy();
-
   });
 
-  it("renders exactly the Link book, Account mapping and Import tabs", async () => {
+  it("renders exactly the Link book, Account mapping, Import and Full import tabs", async () => {
     await renderPage();
 
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Link book",
       "Account mapping",
       "Import",
+      "Full import",
     ]);
     expect(screen.queryByRole("tab", { name: "Export" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Reconcile" })).toBeNull();
   });
 
-  it("shows XML conversion walkthrough without persisting the XML path", async () => {
+  it("links an XML book and shows the Full import note", async () => {
     const user = userEvent.setup();
     const xmlPath = "/tmp/book.gnucash";
     const pickBookPath = vi.fn(async () => xmlPath);
@@ -141,9 +152,10 @@ describe("GnuCashPage", () => {
     await renderPage({ pickBookPath });
     await user.click(screen.getByRole("button", { name: "Choose / re-link book" }));
 
-    await screen.findByText(/File → Save As/i);
-    expect(screen.getByText(/save as sqlite3 format/i)).toBeTruthy();
-    expect(updateGnucashBookStateMock).not.toHaveBeenCalledWith(
+    await screen.findByText(
+      "XML book linked — use Full import. Account mapping and Import need a sqlite3 book.",
+    );
+    expect(updateGnucashBookStateMock).toHaveBeenCalledWith(
       expect.objectContaining({ bookPath: xmlPath }),
     );
   });
@@ -161,9 +173,7 @@ describe("GnuCashPage", () => {
     await renderPage();
 
     await clickTab(user, "Import");
-    expect(
-      screen.getByText(/linked GnuCash book file could not be found/i),
-    ).toBeTruthy();
+    expect(screen.getByText(/linked GnuCash book file could not be found/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Re-link book" })).toBeTruthy();
 
     await clickTab(user, "Link book");
@@ -381,7 +391,9 @@ describe("GnuCashPage", () => {
     expect(commitButton().disabled).toBe(true);
     expect(screen.getByText(/Confirm or select a payee for 1 new row/i)).toBeTruthy();
 
-    const beforePayees = await t.db.select<{ count: number }>("SELECT COUNT(*) AS count FROM payees");
+    const beforePayees = await t.db.select<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM payees",
+    );
     const beforeTransactions = await t.db.select<{ count: number }>(
       "SELECT COUNT(*) AS count FROM transactions",
     );
@@ -391,7 +403,9 @@ describe("GnuCashPage", () => {
       expect(commitButton().disabled).toBe(false);
     });
 
-    const afterPayees = await t.db.select<{ count: number }>("SELECT COUNT(*) AS count FROM payees");
+    const afterPayees = await t.db.select<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM payees",
+    );
     expect(afterPayees[0].count).toBe(beforePayees[0].count + 1);
 
     await user.click(commitButton());
@@ -453,13 +467,17 @@ describe("GnuCashPage", () => {
     await screen.findByText("Suggested: Totally New Vendor");
     expect(screen.getByText(/Confirm or select a payee for 1 new row/i)).toBeTruthy();
 
-    const beforePayees = await t.db.select<{ count: number }>("SELECT COUNT(*) AS count FROM payees");
+    const beforePayees = await t.db.select<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM payees",
+    );
     await user.click(screen.getByRole("button", { name: "Create payee" }));
     await waitFor(() => {
       expect(screen.queryByText(/Confirm or select a payee for 1 new row/i)).toBeNull();
     });
 
-    const afterPayees = await t.db.select<{ count: number }>("SELECT COUNT(*) AS count FROM payees");
+    const afterPayees = await t.db.select<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM payees",
+    );
     expect(afterPayees[0].count).toBe(beforePayees[0].count + 1);
 
     const commitButton = screen.getByRole("button", { name: "Commit import" }) as HTMLButtonElement;
@@ -520,5 +538,401 @@ describe("GnuCashPage", () => {
     expect(plan.disabled).toBe(true);
     await user.click(checking);
     expect(plan.disabled).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Full import tab (hand-built books, placeholder data only)
+// ---------------------------------------------------------------------------
+
+const ROOT = "root-guid";
+const g = (path: string) => `g-${path}`;
+
+function bookAcct(
+  path: string,
+  type: string,
+  extra: Partial<GnucashBookAccount> = {},
+): GnucashBookAccount {
+  const segments = path.split(":");
+  return {
+    guid: g(path),
+    name: segments[segments.length - 1],
+    account_type: type,
+    parent_guid: segments.length === 1 ? ROOT : g(segments.slice(0, -1).join(":")),
+    placeholder: false,
+    hidden: false,
+    description: "",
+    commodity_namespace: "CURRENCY",
+    commodity_mnemonic: "USD",
+    commodity_fraction: 100,
+    full_path: path,
+    ...extra,
+  };
+}
+
+let splitCounter = 0;
+function bookTxn(
+  guid: string,
+  date: string,
+  description: string,
+  fundingPath: string,
+  expensePath: string,
+  cents: number,
+): GnucashBookTransaction {
+  splitCounter += 1;
+  const split = (path: string, value: number) => ({
+    split_guid: `s-${(splitCounter += 1)}`,
+    account_guid: g(path),
+    memo: "",
+    action: "",
+    value_cents: value,
+    reconcile_state: "n",
+  });
+  return {
+    txn_guid: guid,
+    post_date: date,
+    num: "",
+    description,
+    currency_mnemonic: "USD",
+    splits: [split(fundingPath, -cents), split(expensePath, cents)],
+  };
+}
+
+function makeBook(
+  accounts: GnucashBookAccount[],
+  transactions: GnucashBookTransaction[] = [],
+  skipped: GnucashBook["skipped"] = [],
+): GnucashBook {
+  const root: GnucashBookAccount = {
+    guid: ROOT,
+    name: "Root Account",
+    account_type: "ROOT",
+    parent_guid: null,
+    placeholder: false,
+    hidden: false,
+    description: "",
+    commodity_namespace: "",
+    commodity_mnemonic: "",
+    commodity_fraction: 0,
+    full_path: "",
+  };
+  return {
+    format: "sqlite",
+    root_guid: ROOT,
+    accounts: [root, ...accounts],
+    transactions,
+    skipped,
+    counts: {
+      accounts: accounts.length + 1,
+      transactions: transactions.length,
+      prices: 0,
+      scheduled_transactions: 0,
+      budgets: 0,
+    },
+  };
+}
+
+describe("GnuCashPage Full import tab", () => {
+  let t: TestDb;
+  const user = () => userEvent.setup();
+
+  async function count(table: string): Promise<number> {
+    const [row] = await t.db.select<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
+    return row.n;
+  }
+
+  beforeEach(() => {
+    t = openTestDb();
+    for (const m of [
+      loadGnucashBookStateMock,
+      updateGnucashBookStateMock,
+      gnucashProbeBookMock,
+      gnucashListAccountsMock,
+      gnucashListTransactionsMock,
+      gnucashReadBookMock,
+      backupNowMock,
+      loadSettingsMock,
+    ]) {
+      m.mockReset();
+    }
+    loadGnucashBookStateMock.mockResolvedValue(linkedBookState());
+    updateGnucashBookStateMock.mockImplementation(async (patch) => ({
+      ...linkedBookState(),
+      ...patch,
+    }));
+    gnucashProbeBookMock.mockResolvedValue({ status: "ok", schemaVersion: 19920 });
+    gnucashListAccountsMock.mockResolvedValue([]);
+    backupNowMock.mockResolvedValue({ fileName: "b", path: "/b", createdAt: "x", sizeBytes: 1 });
+    loadSettingsMock.mockResolvedValue({
+      bookPath: null,
+      defaultYear: null,
+      backups: { enabled: true, retention: 7, intervalDays: 7, lastBackupAt: null },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    t.close();
+  });
+
+  async function openFullImport(book?: GnucashBook) {
+    if (book !== undefined) gnucashReadBookMock.mockResolvedValue(book);
+    render(<GnuCashPage db={t.db} repos={t.repos} />);
+    await screen.findByRole("heading", { name: "GnuCash" });
+    await clickTab(userEventInstance, "Full import");
+  }
+  let userEventInstance: ReturnType<typeof userEvent.setup>;
+  beforeEach(() => {
+    userEventInstance = user();
+  });
+
+  async function loadBook() {
+    await userEventInstance.click(screen.getByRole("button", { name: "Load book" }));
+    await screen.findByRole("heading", { name: "Preview" });
+  }
+
+  async function startImport() {
+    await userEventInstance.click(screen.getByRole("button", { name: "Back up and import" }));
+    await userEventInstance.click(screen.getByRole("button", { name: "Confirm" }));
+  }
+
+  /** Checking + Groceries match existing accounts; Savings is created; one overlap, one new. */
+  async function richScenario() {
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const groceries = await t.repos.categories.insert({ name: "Groceries" });
+    const acme = await t.repos.payees.insert({ name: "Acme Market" });
+    await t.repos.payments.insert({
+      payee_id: acme.id,
+      account_id: checking.id,
+      category_id: groceries.id,
+      date: "2024-03-10",
+      amount_cents: 2500,
+      source: "manual",
+    });
+    return makeBook(
+      [
+        bookAcct("Assets", "ASSET", { placeholder: true }),
+        bookAcct("Expenses", "EXPENSE", { placeholder: true }),
+        bookAcct("Opening Balances", "EQUITY"),
+        bookAcct("Checking", "BANK"),
+        bookAcct("Groceries", "EXPENSE"),
+        bookAcct("Savings", "BANK", { hidden: true }),
+      ],
+      [
+        bookTxn("t-overlap", "2024-03-12", "Acme Market", "Checking", "Groceries", 2500),
+        bookTxn("t-new", "2024-03-15", "Other Shop", "Savings", "Groceries", 1000),
+      ],
+      [{ kind: "price", guid: "p1", description: "USD/EUR", reason: "prices are not imported" }],
+    );
+  }
+
+  it("shows the Link a book message and no actions when nothing is linked", async () => {
+    loadGnucashBookStateMock.mockResolvedValue({
+      bookPath: null,
+      importAccountGuids: [],
+      lastImportAt: null,
+    });
+    await openFullImport();
+    expect(screen.getByText("Link a GnuCash book first.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Load book" })).toBeNull();
+  });
+
+  it("keeps Mapping and Import blocked for XML books with the reworded message", async () => {
+    gnucashProbeBookMock.mockResolvedValue({ status: "xml" });
+    render(<GnuCashPage db={t.db} repos={t.repos} />);
+    await screen.findByRole("heading", { name: "GnuCash" });
+    await screen.findByText(/XML book linked — use Full import/);
+    const message =
+      "The linked file is a GnuCash XML book. Use Full import, or open it in GnuCash, choose File → Save As, save as sqlite3, and link that file for mapping or import.";
+    await clickTab(userEventInstance, "Account mapping");
+    expect(screen.getByText(message)).toBeTruthy();
+    await clickTab(userEventInstance, "Import");
+    expect(screen.getByText(message)).toBeTruthy();
+    await clickTab(userEventInstance, "Full import");
+    expect(screen.getByRole("button", { name: "Load book" })).toBeTruthy();
+  });
+
+  it("shows a load error inline and writes nothing", async () => {
+    gnucashReadBookMock.mockRejectedValue(new Error("cannot read book"));
+    await openFullImport();
+    await userEventInstance.click(screen.getByRole("button", { name: "Load book" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("cannot read book");
+    expect(screen.queryByRole("heading", { name: "Preview" })).toBeNull();
+    expect(await count("transactions")).toBe(0);
+  });
+
+  it("previews counts, mapped accounts, created accounts, payees, overlaps and not-imported items", async () => {
+    await openFullImport(await richScenario());
+    await loadBook();
+
+    expect(
+      screen.getByText(
+        "Accounts: 1 to create, 0 reuse, 2 matched, 3 map to fin-app system accounts, 0 skip",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Payees to create: 1")).toBeTruthy();
+    expect(
+      screen.getByText("Transactions: 1 new, 0 already imported, 1 overlaps, 1 not imported"),
+    ).toBeTruthy();
+    expect(screen.getByText("Expenses — maps to fin-app Expenses")).toBeTruthy();
+    expect(screen.getByText("Assets — maps to fin-app Assets")).toBeTruthy();
+    expect(screen.getByText("Opening Balances — maps to fin-app Opening Balances")).toBeTruthy();
+    expect(screen.getByText("Savings — parent: top level [archived]")).toBeTruthy();
+    expect(screen.getByText("Other Shop")).toBeTruthy();
+    expect(screen.getByText("price: USD/EUR — prices are not imported")).toBeTruthy();
+
+    const overlapRow = screen.getByText("2024-03-12").closest("tr") as HTMLElement;
+    expect(within(overlapRow).getByText("$25.00")).toBeTruthy();
+    expect(within(overlapRow).getByText("manual on 2024-03-10")).toBeTruthy();
+    const select = within(overlapRow).getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("link");
+  });
+
+  it("preselects the suggested match; Create new creates an account, switching back links the existing one", async () => {
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    await openFullImport(makeBook([bookAcct("Checking", "BANK")]));
+    await loadBook();
+
+    const select = () =>
+      screen.getByRole("combobox", { name: "Match for Checking" }) as HTMLSelectElement;
+    expect(select().value).toBe(String(checking.id));
+    expect(screen.getByText(/Name match/)).toBeTruthy();
+
+    await userEventInstance.selectOptions(select(), "create");
+    await waitFor(() => expect(screen.getByText(/1 to create/)).toBeTruthy());
+    await startImport();
+    await screen.findByText(/created 1 accounts and 0 payees, matched 0 existing accounts/);
+    const rows = await t.repos.ledger.listAccounts();
+    expect(rows.filter((a) => a.name === "Checking")).toHaveLength(2);
+    cleanup();
+
+    // fresh db: switch away and back again links without creating
+    t.close();
+    t = openTestDb();
+    const checking2 = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const before = (await t.repos.ledger.listAccounts()).length;
+    await openFullImport(makeBook([bookAcct("Checking", "BANK")]));
+    await loadBook();
+    await userEventInstance.selectOptions(select(), "create");
+    await waitFor(() => expect(screen.getByText(/1 to create/)).toBeTruthy());
+    await userEventInstance.selectOptions(select(), String(checking2.id));
+    await waitFor(() => expect(screen.getByText(/0 to create, 0 reuse, 1 matched/)).toBeTruthy());
+    await startImport();
+    await screen.findByText(/created 0 accounts and 0 payees, matched 1 existing accounts/);
+    const after = await t.repos.ledger.listAccounts();
+    expect(after).toHaveLength(before);
+    expect(after.find((a) => a.id === checking2.id)?.gnucash_guid).toBe(g("Checking"));
+  });
+
+  it("shows a ValidationError in an alert when two rows choose the same fin-app account", async () => {
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    await openFullImport(
+      makeBook([bookAcct("Checking", "BANK"), bookAcct("Checking Two", "BANK")]),
+    );
+    await loadBook();
+    const first = () => screen.getByRole("combobox", { name: "Match for Checking" });
+    const second = () => screen.getByRole("combobox", { name: "Match for Checking Two" });
+    const before = await count("accounts");
+
+    await userEventInstance.selectOptions(first(), "create");
+    await waitFor(() => expect((first() as HTMLSelectElement).value).toBe("create"));
+    await userEventInstance.selectOptions(second(), String(checking.id));
+    await waitFor(() => expect((second() as HTMLSelectElement).value).toBe(String(checking.id)));
+    await userEventInstance.selectOptions(first(), String(checking.id));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/is chosen for both/);
+    expect(await count("accounts")).toBe(before);
+    expect(await count("transactions")).toBe(0);
+  });
+
+  it("links overlaps by default and imports as new when the row is switched", async () => {
+    const book = await richScenario();
+    await openFullImport(book);
+    await loadBook();
+    const overlapRow = () => screen.getByText("2024-03-12").closest("tr") as HTMLElement;
+    await userEventInstance.selectOptions(within(overlapRow()).getByRole("combobox"), "import");
+    const txnsBefore = await count("transactions");
+    await startImport();
+    await screen.findByText(
+      /^Imported 2 transactions, created 1 accounts and 1 payees, matched 2 existing accounts, linked 0 existing payments\.$/,
+    );
+    expect(await count("transactions")).toBe(txnsBefore + 2);
+  });
+
+  it("links the overlap to the existing payment by default", async () => {
+    await openFullImport(await richScenario());
+    await loadBook();
+    const txnsBefore = await count("transactions");
+    await startImport();
+    await screen.findByText(
+      "Imported 1 transactions, created 1 accounts and 1 payees, matched 2 existing accounts, linked 1 existing payments.",
+    );
+    expect(await count("transactions")).toBe(txnsBefore + 1);
+    expect(await count("gnucash_import_links")).toBe(1);
+  });
+
+  it("asks for confirmation in-page; Cancel does nothing and window.confirm/alert are never used", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const alertSpy = vi.spyOn(window, "alert");
+    await openFullImport(await richScenario());
+    await loadBook();
+    await userEventInstance.click(screen.getByRole("button", { name: "Back up and import" }));
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+    await userEventInstance.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(backupNowMock).not.toHaveBeenCalled();
+    expect(await count("transactions")).toBe(1);
+    await startImport();
+    await screen.findByText(/^Imported /);
+    expect(backupNowMock).toHaveBeenCalledWith(7);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("does not commit when the backup fails", async () => {
+    backupNowMock.mockRejectedValue(new Error("disk full"));
+    await openFullImport(await richScenario());
+    await loadBook();
+    const before = await count("transactions");
+    await startImport();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Backup failed — nothing was imported: disk full");
+    expect(await count("transactions")).toBe(before);
+    expect(await count("gnucash_import_links")).toBe(0);
+  });
+
+  it("waits for the backup before committing", async () => {
+    let release: () => void = () => {};
+    backupNowMock.mockReturnValue(
+      new Promise((resolveBackup) => {
+        release = () => resolveBackup({ fileName: "b", path: "/b", createdAt: "x", sizeBytes: 1 });
+      }),
+    );
+    await openFullImport(await richScenario());
+    await loadBook();
+    const before = await count("transactions");
+    await startImport();
+    await waitFor(() => expect(backupNowMock).toHaveBeenCalled());
+    expect(await count("transactions")).toBe(before);
+    release();
+    await screen.findByText(/^Imported /);
+    expect(await count("transactions")).toBe(before + 1);
+  });
+
+  it("re-plans after commit and a second commit reports zeros", async () => {
+    await openFullImport(await richScenario());
+    await loadBook();
+    await startImport();
+    await screen.findByText(/^Imported 1 transactions/);
+    expect(
+      screen.getByText("Transactions: 0 new, 2 already imported, 0 overlaps, 1 not imported"),
+    ).toBeTruthy();
+    await startImport();
+    await screen.findByText(
+      "Imported 0 transactions, created 0 accounts and 0 payees, matched 0 existing accounts, linked 0 existing payments.",
+    );
   });
 });

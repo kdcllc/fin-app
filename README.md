@@ -18,9 +18,12 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
 - **Register page** — one account's transactions with a running balance, a multi-split
   editor that blocks saving while unbalanced, delete with confirmation, and transfer and
   income forms.
-- **GnuCash integration** — on the GnuCash page: link a sqlite3 book; map fin-app accounts
+- **GnuCash integration** — on the GnuCash page: link a GnuCash book; map fin-app accounts
   and expense accounts to GnuCash accounts; import transactions (read-only) with a review
-  step.
+  step. Account mapping and Import need a sqlite3 book. A **Full import** tab does a
+  one-time import of a whole book (sqlite3 or XML, plain or gzip; read-only) with a
+  preview in which overlaps with existing payments can be linked instead of imported
+  again, and a backup is taken before commit.
 - **Automatic backups** — Settings configures timestamped book backups (interval and
   retention); back up on demand or restore from prior backups.
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and

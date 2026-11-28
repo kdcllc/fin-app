@@ -26,6 +26,7 @@ describe("test database schema (v9 ledger)", () => {
         "recurring_bills",
         "recurring_bill_suggestion_dismissals",
         "import_log",
+        "gnucash_import_links",
       ]),
     );
     for (const dropped of ["payments", "categories", "payment_exports", "gnucash_matches"]) {
@@ -46,6 +47,7 @@ describe("test database schema (v9 ledger)", () => {
         "idx_splits_account_id",
         "idx_transactions_xlsx_identity",
         "idx_transactions_xlsx_business",
+        "idx_gnucash_import_links_transaction", // migration 0010
       ]),
     );
     expect(indexes).not.toContain("idx_payments_xlsx_identity");
@@ -202,6 +204,23 @@ describe("test database schema (v9 ledger)", () => {
   it("enforces foreign keys, like the app's sqlx connections", async () => {
     const [pragma] = await t.db.select<{ foreign_keys: number }>("PRAGMA foreign_keys");
     expect(pragma.foreign_keys).toBe(1);
+  });
+
+  it("cascades gnucash_import_links on transaction delete and rejects an empty guid", async () => {
+    await t.db.execute("INSERT INTO transactions (date, source) VALUES ('2026-01-01', 'manual')");
+    const [txn] = await t.db.select<{ id: number }>("SELECT id FROM transactions");
+    await expect(
+      t.db.execute("INSERT INTO gnucash_import_links (txn_guid, transaction_id) VALUES ('', ?)", [
+        txn.id,
+      ]),
+    ).rejects.toThrow();
+    await t.db.execute(
+      "INSERT INTO gnucash_import_links (txn_guid, transaction_id) VALUES ('guid-1', ?)",
+      [txn.id],
+    );
+    expect(await t.db.select("SELECT txn_guid FROM gnucash_import_links")).toHaveLength(1);
+    await t.db.execute("DELETE FROM transactions WHERE id = ?", [txn.id]);
+    expect(await t.db.select("SELECT txn_guid FROM gnucash_import_links")).toEqual([]);
   });
 });
 

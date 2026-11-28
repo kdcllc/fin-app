@@ -4,7 +4,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LazyStore } from "@tauri-apps/plugin-store";
-import type { GnucashAccount, GnucashBookProbe, GnucashTransactionList } from "./core";
+import type { GnucashAccount, GnucashBook, GnucashBookProbe, GnucashTransactionList } from "./core";
 
 export interface GnucashBookState {
   /** Absolute path to the linked GnuCash book file; null when unlinked. */
@@ -75,4 +75,8 @@ export async function gnucashListTransactions(
     from,
     to,
   });
+}
+
+export async function gnucashReadBook(path: string): Promise<GnucashBook> {
+  return invoke<GnucashBook>("gnucash_read_book", { path });
 }

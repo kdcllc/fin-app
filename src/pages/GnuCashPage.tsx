@@ -7,17 +7,21 @@ import {
   applyAccountMapping,
   applyCategoryMapping,
   clearMapping,
+  commitFullGnucashImport,
   commitGnucashImport,
   formatCentsDecimal,
   mappingStatus,
+  planFullGnucashImport,
   planGnucashImport,
   suggestAccountMappings,
   suggestCategoryMappings,
   type Account,
   type Category,
   type Database,
+  type FullImportPlan,
   type GnucashAccount,
   type GnucashAccountType,
+  type GnucashBook,
   type GnucashBookProbe,
   type GnucashImportFieldDiff,
   type GnucashImportPlan,
@@ -25,10 +29,13 @@ import {
   type Payee,
   type Repositories,
 } from "../core";
+import { backupNow } from "../backup";
+import { loadSettings } from "../settings";
 import {
   gnucashListAccounts,
   gnucashListTransactions,
   gnucashProbeBook,
+  gnucashReadBook,
   loadGnucashBookState,
   updateGnucashBookState,
   type GnucashBookState,
@@ -40,21 +47,17 @@ export interface GnuCashPageProps {
   pickBookPath?: () => Promise<string | null>;
 }
 
-type GnuCashTab = "link" | "mapping" | "import";
+type GnuCashTab = "link" | "mapping" | "import" | "full-import";
 type ImportStep = "setup" | "review" | "done";
 
 const TABS: { id: GnuCashTab; label: string }[] = [
   { id: "link", label: "Link book" },
   { id: "mapping", label: "Account mapping" },
   { id: "import", label: "Import" },
+  { id: "full-import", label: "Full import" },
 ];
 
-const ACCOUNT_ELIGIBLE_TYPES = new Set<GnucashAccountType>([
-  "BANK",
-  "CASH",
-  "CREDIT",
-  "LIABILITY",
-]);
+const ACCOUNT_ELIGIBLE_TYPES = new Set<GnucashAccountType>(["BANK", "CASH", "CREDIT", "LIABILITY"]);
 
 function toUiErrorMessage(error: unknown): string {
   if (error instanceof DatabaseLockedError) {
@@ -65,6 +68,11 @@ function toUiErrorMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : String(error);
 }
+
+const XML_LINKED_NOTE =
+  "XML book linked — use Full import. Account mapping and Import need a sqlite3 book.";
+
+type OverlapChoice = "link" | "import";
 
 function toCurrency(amountCents: number): string {
   const formatted = formatCentsDecimal(amountCents);
@@ -85,7 +93,7 @@ function probeBlockingMessage(probe: GnucashBookProbe): string {
     case "missing":
       return "The linked GnuCash book file could not be found. It may have been moved or deleted.";
     case "xml":
-      return "The linked file is a GnuCash XML book. Convert it to sqlite3 format on the Link book tab before using mapping or import.";
+      return "The linked file is a GnuCash XML book. Use Full import, or open it in GnuCash, choose File → Save As, save as sqlite3, and link that file for mapping or import.";
     case "unknown-schema":
       return `The linked GnuCash book uses an unsupported schema (${probe.detail}). Re-save the book in GnuCash with GnuCash-Resave ${SUPPORTED_GNUCASH_RESAVE}.`;
     case "unreadable":
@@ -183,11 +191,7 @@ function tabBlockingReason(
   return "";
 }
 
-export function GnuCashPage({
-  db,
-  repos,
-  pickBookPath,
-}: GnuCashPageProps) {
+export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
   const [tab, setTab] = useState<GnuCashTab>("link");
   const [bookState, setBookState] = useState<GnucashBookState | null>(null);
   const [probe, setProbe] = useState<GnucashBookProbe | null>(null);
@@ -220,6 +224,16 @@ export function GnuCashPage({
   const [approvedMerges, setApprovedMerges] = useState<Set<string>>(() => new Set());
   const [confirmedPayeeIds, setConfirmedPayeeIds] = useState<Record<string, number>>({});
   const [payees, setPayees] = useState<Payee[]>([]);
+
+  const [fullBook, setFullBook] = useState<GnucashBook | null>(null);
+  const [fullPlan, setFullPlan] = useState<FullImportPlan | null>(null);
+  const [accountMatches, setAccountMatches] = useState<Record<string, number | "create">>({});
+  const [overlapActions, setOverlapActions] = useState<Record<string, OverlapChoice>>({});
+  const [fullLoading, setFullLoading] = useState(false);
+  const [fullCommitting, setFullCommitting] = useState(false);
+  const [fullConfirming, setFullConfirming] = useState(false);
+  const [fullError, setFullError] = useState<string | null>(null);
+  const [fullResult, setFullResult] = useState<string | null>(null);
 
   const bookPath = bookState?.bookPath ?? null;
   const blocked = isTabBlocked(tab, bookPath, probe, probing);
@@ -319,7 +333,6 @@ export function GnuCashPage({
     [gnucashAccounts],
   );
 
-
   async function chooseBook() {
     setLinkError(null);
     setLinkNotice(null);
@@ -332,9 +345,7 @@ export function GnuCashPage({
               multiple: false,
               directory: false,
               title: "Choose GnuCash book",
-              filters: [
-                { name: "GnuCash book", extensions: ["gnucash", "sqlite", "db", "sql"] },
-              ],
+              filters: [{ name: "GnuCash book", extensions: ["gnucash", "sqlite", "db", "sql"] }],
             })) as string | null);
 
       if (!chosenPath) {
@@ -342,18 +353,21 @@ export function GnuCashPage({
       }
 
       const nextProbe = await gnucashProbeBook(chosenPath);
-      if (nextProbe.status === "ok") {
+      if (nextProbe.status === "xml") {
+        const state = await updateGnucashBookState({ bookPath: chosenPath });
+        setBookState(state);
+        setProbe(nextProbe);
+        setAccountCount(null);
+        resetFullImport();
+      } else if (nextProbe.status === "ok") {
         const state = await updateGnucashBookState({ bookPath: chosenPath });
         setBookState(state);
         setProbe(nextProbe);
         const accounts = await gnucashListAccounts(chosenPath);
         setAccountCount(accounts.length);
         setGnucashAccounts(accounts);
+        resetFullImport();
         setLinkNotice("GnuCash book linked successfully.");
-      } else if (nextProbe.status === "xml") {
-        setLinkNotice(
-          `This file is a GnuCash XML book. Open it in GnuCash, choose File → Save As, and save as sqlite3 format (supported GnuCash-Resave ${SUPPORTED_GNUCASH_RESAVE}). Then link the saved sqlite3 file here.`,
-        );
       } else if (nextProbe.status === "unknown-schema") {
         setLinkError(
           `Unsupported GnuCash schema (${nextProbe.detail}). Re-save the book in GnuCash with GnuCash-Resave ${SUPPORTED_GNUCASH_RESAVE}, then try again.`,
@@ -372,6 +386,321 @@ export function GnuCashPage({
     } finally {
       setLinkLoading(false);
     }
+  }
+
+  function resetFullImport() {
+    setFullBook(null);
+    setFullPlan(null);
+    setAccountMatches({});
+    setOverlapActions({});
+    setFullConfirming(false);
+    setFullError(null);
+    setFullResult(null);
+  }
+
+  async function loadFullBook() {
+    if (bookPath === null) return;
+    setFullError(null);
+    setFullResult(null);
+    setFullConfirming(false);
+    setFullLoading(true);
+    try {
+      const book = await gnucashReadBook(bookPath);
+      const plan = await planFullGnucashImport(repos, book);
+      setFullBook(book);
+      setFullPlan(plan);
+      setAccountMatches({});
+      setOverlapActions({});
+    } catch (error) {
+      setFullError(toUiErrorMessage(error));
+    } finally {
+      setFullLoading(false);
+    }
+  }
+
+  async function changeAccountMatch(guid: string, choice: number | "create") {
+    if (fullBook === null) return;
+    const next = { ...accountMatches, [guid]: choice };
+    setFullError(null);
+    setFullLoading(true);
+    try {
+      const plan = await planFullGnucashImport(repos, fullBook, { accountMatches: next });
+      setAccountMatches(next);
+      setFullPlan(plan);
+    } catch (error) {
+      setFullError(toUiErrorMessage(error));
+    } finally {
+      setFullLoading(false);
+    }
+  }
+
+  async function runFullCommit() {
+    if (fullBook === null) return;
+    setFullConfirming(false);
+    setFullError(null);
+    setFullResult(null);
+    setFullCommitting(true);
+    try {
+      try {
+        const settings = await loadSettings();
+        await backupNow(settings.backups.retention);
+      } catch (error) {
+        setFullError(`Backup failed — nothing was imported: ${toUiErrorMessage(error)}`);
+        return;
+      }
+      const result = await commitFullGnucashImport(
+        repos,
+        fullBook,
+        { overlapActions },
+        { accountMatches },
+      );
+      setFullResult(
+        `Imported ${result.transactions_inserted} transactions, created ${result.accounts_created} accounts and ${result.payees_created} payees, matched ${result.accounts_linked} existing accounts, linked ${result.links_created} existing payments.`,
+      );
+      setAccountMatches({});
+      setOverlapActions({});
+      setFullPlan(await planFullGnucashImport(repos, fullBook));
+    } catch (error) {
+      setFullError(toUiErrorMessage(error));
+    } finally {
+      setFullCommitting(false);
+    }
+  }
+
+  function renderFullImportTab(): ReactNode {
+    if (bookPath === null) {
+      return <p className="muted">Link a GnuCash book first.</p>;
+    }
+    const busy = fullLoading || fullCommitting;
+    const plan = fullPlan;
+    const pathByGuid = new Map(plan?.accounts.map((a) => [a.guid, a.full_path]) ?? []);
+    const count = (action: string) => plan?.accounts.filter((a) => a.action === action).length ?? 0;
+    const created = plan?.accounts.filter((a) => a.action === "create") ?? [];
+    const mapped = plan?.accounts.filter((a) => a.action === "map") ?? [];
+    const matchRows =
+      plan?.accounts.filter((a) => a.match !== null || a.match_candidates.length > 0) ?? [];
+    const payeesToCreate = plan?.payees.filter((p) => p.action === "create") ?? [];
+
+    return (
+      <>
+        <p className="muted">
+          Read the whole linked book, review what will be created, then back up and import.
+        </p>
+        <div className="import-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => void loadFullBook()}
+          >
+            {fullLoading && plan === null ? "Loading book…" : "Load book"}
+          </button>
+        </div>
+        {fullError !== null && (
+          <p className="error" role="alert">
+            {fullError}
+          </p>
+        )}
+        {fullResult !== null && <p className="status">{fullResult}</p>}
+        {plan !== null && (
+          <>
+            <section className="import-panel">
+              <h2>Preview</h2>
+              <p>
+                {`Accounts: ${count("create")} to create, ${count("reuse")} reuse, ${count("match")} matched, ${count("map")} map to fin-app system accounts, ${count("skip")} skip`}
+              </p>
+              <p>{`Payees to create: ${payeesToCreate.length}`}</p>
+              <p>
+                {`Transactions: ${plan.new.length} new, ${plan.already_imported.length} already imported, ${plan.overlaps.length} overlaps, ${plan.not_imported.length} not imported`}
+              </p>
+            </section>
+
+            {created.length > 0 && (
+              <section className="import-panel">
+                <h2>Accounts to create</h2>
+                <ul>
+                  {created.map((account) => {
+                    const flags: string[] = [];
+                    if (account.reparented) flags.push("re-parented");
+                    if (account.archived) flags.push("archived");
+                    if (account.placeholder) flags.push("placeholder");
+                    if (account.reason === "placeholder has splits") {
+                      flags.push("placeholder (may change if its only transactions are linked)");
+                    }
+                    const parent =
+                      account.parent_guid === null
+                        ? "top level"
+                        : (pathByGuid.get(account.parent_guid) ?? "top level");
+                    return (
+                      <li key={`full-create-${account.guid}`}>
+                        {`${account.full_path} — parent: ${parent}${flags.length > 0 ? ` [${flags.join(", ")}]` : ""}`}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
+            {matchRows.length > 0 && (
+              <section className="import-panel">
+                <h2>Match accounts</h2>
+                <table className="import-table">
+                  <thead>
+                    <tr>
+                      <th>GnuCash account</th>
+                      <th>fin-app account</th>
+                      <th>Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matchRows.map((account) => (
+                      <tr key={`full-match-${account.guid}`}>
+                        <td>{account.full_path}</td>
+                        <td>
+                          <select
+                            aria-label={`Match for ${account.full_path}`}
+                            disabled={busy}
+                            value={
+                              account.match !== null ? String(account.match.account_id) : "create"
+                            }
+                            onChange={(event) => {
+                              const value = event.currentTarget.value;
+                              void changeAccountMatch(
+                                account.guid,
+                                value === "create" ? "create" : Number.parseInt(value, 10),
+                              );
+                            }}
+                          >
+                            {account.match_candidates.map((candidate) => (
+                              <option
+                                key={candidate.account_id}
+                                value={String(candidate.account_id)}
+                              >
+                                {candidate.name}
+                              </option>
+                            ))}
+                            <option value="create">Create new</option>
+                          </select>
+                        </td>
+                        <td>{account.match !== null ? account.match.reason : ""}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            {mapped.length > 0 && (
+              <section className="import-panel">
+                <h2>Mapped accounts</h2>
+                <ul>
+                  {mapped.map((account) => (
+                    <li key={`full-map-${account.guid}`}>
+                      {`${account.full_path} — ${account.reason ?? "maps to a fin-app system account"}`}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {payeesToCreate.length > 0 && (
+              <section className="import-panel">
+                <h2>Payees to create</h2>
+                <ul>
+                  {payeesToCreate.map((payee) => (
+                    <li key={`full-payee-${payee.name}`}>{payee.name}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {plan.overlaps.length > 0 && (
+              <section className="import-panel">
+                <h2>Overlaps</h2>
+                <table className="import-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Amount</th>
+                      <th>Existing</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plan.overlaps.map((overlap) => (
+                      <tr key={`full-overlap-${overlap.txn.txn_guid}`}>
+                        <td>{overlap.txn.date}</td>
+                        <td>{toCurrency(overlap.amount_cents)}</td>
+                        <td>{`${overlap.existing_source} on ${overlap.existing_date}`}</td>
+                        <td>
+                          <select
+                            aria-label={`Overlap action for ${overlap.txn.txn_guid}`}
+                            disabled={busy}
+                            value={overlapActions[overlap.txn.txn_guid] ?? "link"}
+                            onChange={(event) => {
+                              const value = event.currentTarget.value as OverlapChoice;
+                              setOverlapActions((current) => ({
+                                ...current,
+                                [overlap.txn.txn_guid]: value,
+                              }));
+                            }}
+                          >
+                            <option value="link">Link to existing</option>
+                            <option value="import">Import as new</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            {plan.not_imported.length > 0 && (
+              <section className="import-panel">
+                <h2>Not imported</h2>
+                <ul>
+                  {plan.not_imported.map((item, index) => (
+                    <li key={`full-skip-${item.kind}-${item.guid ?? index}-${index}`}>
+                      {`${item.kind}: ${item.label} — ${item.reason}`}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <div className="import-actions">
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || fullConfirming}
+                onClick={() => setFullConfirming(true)}
+              >
+                Back up and import
+              </button>
+            </div>
+            {fullConfirming && (
+              <section className="import-panel">
+                <p>This backs up your fin-app book, then imports the reviewed items. Continue?</p>
+                <div className="import-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => void runFullCommit()}
+                  >
+                    Confirm
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setFullConfirming(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </>
+    );
   }
 
   function handleRelink() {
@@ -519,8 +848,7 @@ export function GnuCashPage({
   ): ReactNode {
     return nodes.map((node) => {
       const { account } = node;
-      const isEligible =
-        !account.placeholder && ACCOUNT_ELIGIBLE_TYPES.has(account.account_type);
+      const isEligible = !account.placeholder && ACCOUNT_ELIGIBLE_TYPES.has(account.account_type);
       return (
         <div key={account.guid} style={{ marginLeft: `${depth * 1.25}rem` }}>
           {selectable && isEligible ? (
@@ -571,7 +899,8 @@ export function GnuCashPage({
     return (
       <>
         <p className="muted">
-          Link a GnuCash sqlite3 book for mapping and import. XML books must be converted first.
+          Link a GnuCash book. Mapping and import need a sqlite3 book; XML books can use Full
+          import.
         </p>
         <div className="import-actions">
           <button
@@ -603,7 +932,12 @@ export function GnuCashPage({
             )}
           </section>
         )}
-        {bookPath !== null && probe !== null && probe.status !== "ok" && (
+        {bookPath !== null && probe !== null && probe.status === "xml" && (
+          <section className="import-panel">
+            <p className="status">{XML_LINKED_NOTE}</p>
+          </section>
+        )}
+        {bookPath !== null && probe !== null && probe.status !== "ok" && probe.status !== "xml" && (
           <section className="import-panel">
             <p className="error">{probeBlockingMessage(probe)}</p>
           </section>
@@ -912,7 +1246,8 @@ export function GnuCashPage({
     }
 
     const payeeChoicesNeeded = importPlan.new.filter(
-      (row) => row.payeeCreateSuggestion !== undefined && confirmedPayeeIds[row.txnGuid] === undefined,
+      (row) =>
+        row.payeeCreateSuggestion !== undefined && confirmedPayeeIds[row.txnGuid] === undefined,
     );
 
     return (
@@ -1152,7 +1487,8 @@ export function GnuCashPage({
             disabled={
               importCommitting ||
               payeeChoicesNeeded.some(
-                (row) => approvedNew.has(row.txnGuid) && confirmedPayeeIds[row.txnGuid] === undefined,
+                (row) =>
+                  approvedNew.has(row.txnGuid) && confirmedPayeeIds[row.txnGuid] === undefined,
               )
             }
             onClick={() => void commitImport()}
@@ -1172,6 +1508,8 @@ export function GnuCashPage({
         return renderMappingTab();
       case "import":
         return renderImportTab();
+      case "full-import":
+        return renderFullImportTab();
     }
   }
 

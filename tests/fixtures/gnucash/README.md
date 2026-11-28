@@ -9,9 +9,19 @@ The script is applied to an empty SQLite database at test time (see `gnucash_rea
 ## How it was derived
 
 - Schema tables: `versions`, `commodities`, `books`, `accounts`, `transactions`, `splits`, `slots` (empty), `gnclock` (empty).
-- `post_date` values use GnuCash 5.x's stored format: **`YYYYMMDDHHMMSS`** with neutral time **`105900`** (see `docs/RESEARCH.md` §4 / piecash object model).
+- `post_date` values in `fixture-book.sql` use the **legacy `YYYYMMDDHHMMSS`** form with neutral time **`105900`**, kept on purpose. GnuCash >= 2.7/3.0 SQLite books actually store **`YYYY-MM-DD HH:MM:SS`** (as `full-book.sql` does); the reader accepts both.
 - Account tree: ROOT → Assets:Checking (BANK, `"Checking …9002"`), Liabilities:Visa (CREDIT), Expenses:Utilities:Electric, Expenses:Groceries, Income:Salary; plus a hidden `ROOT-template` branch with a template account excluded by the reader.
 - **13 balanced transactions** span January and February 2026, including edge amounts **$10,673.91** and **$0.01**, and one transaction with an **inexact rational** (`1/3`) to exercise the `errors` path.
+
+## Whole-book import fixtures (`gnucash-full-import`)
+
+Three files describe the **same** placeholder book (22 accounts incl. the root, 15 non-template transactions, 1 price, 1 scheduled transaction, 1 budget):
+
+- `full-book.sql` - GnuCash 5.x-shaped SQLite book (`YYYY-MM-DD HH:MM:SS` dates, `Root Account` / `Template Root` without a commodity, namespace `CURRENCY`, nullable `hidden`/`placeholder`). Scenarios: multi-split transactions, memos/actions, reconcile states `n y c f v`, a EUR transaction, a stock account (scu 10000), a non-standard-scu account with a cross-scale quantity, an inexact `1/3` rational (skipped), a template account/transaction, a scheduled transaction, a budget and a price.
+- `full-book-output.json` - the golden `GnucashBook` the SQLite reader produces for `full-book.sql` (`format` `sqlite`).
+- `full-book.gnucash.xml` - the same book in GnuCash XML form (uncompressed in the repo; tests gzip a temp copy), modelled on what GnuCash 4.8 writes: `gnc:count-data`, `gnc:commodity` definitions incl. the `template` space, `gnc:pricedb`, `gnc:template-transactions`, `trn:date-entered`, a `trn:slots` frame with a nested `gdate`, `split:quantity` on every split, an `act:slots` frame (`import-map-bayes`) whose nested keys deliberately repeat `placeholder`/`hidden`, `&amp;` entities (budget description, commodity name), omitted empty memo/action/num elements. The XML reader must produce the golden JSON with `format` `xml` / `xml-gzip`. It opens in GnuCash 4.8 read-only (checked with the Python bindings on a scratch copy).
+
+All three use **placeholder data only** (names, last-4s, GUIDs) - never real bill or account data.
 
 ## Schema-version pin
 

@@ -104,6 +104,8 @@ export type {
 } from "./ledger";
 export type {
   AccountBalanceRow,
+  GnucashBookImportInput,
+  GnucashBookImportResult,
   LedgerRepo,
   RegisterQuery,
   RegisterSplitRow,
@@ -225,7 +227,13 @@ export { SUPPORTED_GNUCASH_RESAVE } from "./gnucash-types";
 export type {
   GnucashAccount,
   GnucashAccountType,
+  GnucashBook,
+  GnucashBookAccount,
+  GnucashBookCounts,
   GnucashBookProbe,
+  GnucashBookSplit,
+  GnucashBookTransaction,
+  GnucashSkippedItem,
   GnucashSplit,
   GnucashTransaction,
   GnucashTransactionError,
@@ -241,6 +249,23 @@ export {
   suggestCategoryMappings,
 } from "./gnucash-mapping";
 export type { MappingKind, MappingStatus, MappingSuggestion } from "./gnucash-mapping";
+export {
+  FullImportConflictError,
+  commitFullGnucashImport,
+  planFullGnucashImport,
+} from "./gnucash-full-import";
+export type {
+  FullImportAccountPlan,
+  FullImportAlreadyImported,
+  FullImportDecisions,
+  FullImportNotImported,
+  FullImportOptions,
+  FullImportOverlap,
+  FullImportPayeePlan,
+  FullImportPlan,
+  FullImportResult,
+  FullImportTxnPlan,
+} from "./gnucash-full-import";
 export { commitGnucashImport, planGnucashImport } from "./gnucash-import";
 export type {
   GnucashImportApproval,

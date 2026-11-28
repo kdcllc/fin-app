@@ -32,4 +32,6 @@ printpdf = { version = "0.12.5", features = ["png"] }
 rust_xlsxwriter = "0.98.1"
 tauri-plugin-updater = "2.10.1"
 tauri-plugin-process = "2.3.1"
+flate2 = "1.1"
+quick-xml = "0.37"
 

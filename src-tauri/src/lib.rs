@@ -1,6 +1,8 @@
 mod backup;
 mod db;
+mod gnucash_book;
 mod gnucash_reader;
+mod gnucash_xml;
 mod report_csv;
 mod report_pdf;
 mod report_xlsx;
@@ -59,7 +61,8 @@ pub fn run() {
             report_xlsx::export_report_xlsx,
             gnucash_reader::gnucash_probe_book,
             gnucash_reader::gnucash_list_accounts,
-            gnucash_reader::gnucash_list_transactions
+            gnucash_reader::gnucash_list_transactions,
+            gnucash_book::gnucash_read_book
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
