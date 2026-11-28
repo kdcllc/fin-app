@@ -77,6 +77,46 @@ export interface RegisterQuery {
  * Account structure rules (parent type, subtype, cycles, system accounts) ARE
  * enforced here. Every write is one `db.batch`, so it is atomic.
  */
+export interface GnucashBookImportInput {
+  /** Accounts to CREATE, parents before children; reused/mapped accounts are never modified. */
+  accounts: {
+    gnucash_guid: string;
+    name: string;
+    type: AccountType;
+    subtype: AccountSubtype | null;
+    parent: { gnucash_guid: string } | { account_id: number };
+    placeholder: boolean;
+    archived: boolean;
+  }[];
+  /** Payees to CREATE. */
+  payees: { name: string }[];
+  transactions: {
+    txn_guid: string;
+    date: string;
+    payee: { payee_id: number } | { name: string } | null;
+    memo: string | null;
+    splits: {
+      account: { gnucash_guid: string } | { account_id: number };
+      amount_cents: number;
+      memo: string | null;
+      reconcile_state: ReconcileState;
+    }[];
+  }[];
+  /** Sets ONLY `gnucash_guid` on existing matched accounts. */
+  account_links: { account_id: number; gnucash_guid: string }[];
+  links: { txn_guid: string; transaction_id: number }[];
+  /** Test-only atomicity hook. */
+  fail_after_statement_count?: number;
+}
+
+export interface GnucashBookImportResult {
+  accounts_created: number;
+  accounts_linked: number;
+  payees_created: number;
+  transactions_inserted: number;
+  links_created: number;
+}
+
 export interface LedgerRepo {
   /** All accounts ordered by id (placeholders and archived included). */
   listAccounts(): Promise<LedgerAccount[]>;
@@ -142,6 +182,12 @@ export interface LedgerRepo {
   listSplitsForAccount(accountId: number, query?: RegisterQuery): Promise<RegisterSplitRow[]>;
   /** Raw split sums per account for transactions dated on or before `asOf` (default: all dates). */
   sumSplitsByAccount(asOf?: string): Promise<AccountBalanceRow[]>;
+  /** Existing GnuCash overlap links for the given transaction GUIDs. */
+  listGnucashImportLinks(
+    txnGuids: string[],
+  ): Promise<{ txn_guid: string; transaction_id: number }[]>;
+  /** Write a whole GnuCash book import (accounts, payees, transactions, links) in one batch. */
+  importGnucashBook(input: GnucashBookImportInput): Promise<GnucashBookImportResult>;
 }
 
 interface AccountRow {
@@ -204,6 +250,85 @@ function assertValidLast4(last4: string | null | undefined): void {
   if (last4 !== undefined && last4 !== null && !/^\d{4}$/.test(last4)) {
     throw new ValidationError("Account last4 must be exactly four digits when provided.");
   }
+}
+
+/** An account reference inside the import batch: a bound id, or the account just created with this guid. */
+function accountRef(ref: { gnucash_guid: string } | { account_id: number }): {
+  sql: string;
+  params: SqlValue[];
+} {
+  return "gnucash_guid" in ref
+    ? { sql: "(SELECT MAX(id) FROM accounts WHERE gnucash_guid = ?)", params: [ref.gnucash_guid] }
+    : { sql: "?", params: [ref.account_id] };
+}
+
+/**
+ * Every statement of one GnuCash book import, in write order. None of them
+ * returns rows: the Rust backend runs each with rusqlite `execute`, which
+ * rejects row-returning statements (better-sqlite3 would not notice).
+ */
+function importStatements(input: GnucashBookImportInput): BatchStatement[] {
+  const statements: BatchStatement[] = [];
+  for (const account of input.accounts) {
+    const parent = accountRef(account.parent);
+    statements.push({
+      sql: `INSERT INTO accounts (name, type, subtype, parent_id, placeholder, gnucash_guid, archived) VALUES (?, ?, ?, ${parent.sql}, ?, ?, ?)`,
+      params: [
+        account.name,
+        account.type,
+        account.subtype,
+        ...parent.params,
+        account.placeholder ? 1 : 0,
+        account.gnucash_guid,
+        account.archived ? 1 : 0,
+      ],
+    });
+  }
+  for (const payee of input.payees) {
+    statements.push({ sql: "INSERT INTO payees (name) VALUES (?)", params: [payee.name] });
+  }
+  for (const transaction of input.transactions) {
+    let payeeSql = "?";
+    let payeeParams: SqlValue[] = [null];
+    if (transaction.payee !== null) {
+      if ("payee_id" in transaction.payee) {
+        payeeParams = [transaction.payee.payee_id];
+      } else {
+        payeeSql = "(SELECT MAX(id) FROM payees WHERE name = ?)";
+        payeeParams = [transaction.payee.name];
+      }
+    }
+    statements.push({
+      sql: `INSERT INTO transactions (date, payee_id, memo, source, external_ref) VALUES (?, ${payeeSql}, ?, 'gnucash', ?)`,
+      params: [transaction.date, ...payeeParams, transaction.memo, transaction.txn_guid],
+    });
+    for (const split of transaction.splits) {
+      const account = accountRef(split.account);
+      statements.push({
+        sql: `INSERT INTO splits (transaction_id, account_id, amount_cents, memo, reconcile_state) VALUES ((SELECT MAX(id) FROM transactions), ${account.sql}, ?, ?, ?)`,
+        params: [...account.params, split.amount_cents, split.memo, split.reconcile_state],
+      });
+    }
+  }
+  for (const link of input.account_links) {
+    statements.push({
+      sql: "UPDATE accounts SET gnucash_guid = ? WHERE id = ? AND gnucash_guid IS NULL",
+      params: [link.gnucash_guid, link.account_id],
+    });
+    // Guard (returns no rows): raises integer overflow unless the account now
+    // holds the guid, which rolls the whole batch back.
+    statements.push({
+      sql: "UPDATE accounts SET gnucash_guid = gnucash_guid WHERE id = (CASE WHEN (SELECT gnucash_guid FROM accounts WHERE id = ?) IS ? THEN ? ELSE abs(-9223372036854775808) END)",
+      params: [link.account_id, link.gnucash_guid, link.account_id],
+    });
+  }
+  for (const link of input.links) {
+    statements.push({
+      sql: "INSERT INTO gnucash_import_links (txn_guid, transaction_id) VALUES (?, ?)",
+      params: [link.txn_guid, link.transaction_id],
+    });
+  }
+  return statements;
 }
 
 export function createLedgerRepo(db: Database): LedgerRepo {
@@ -618,6 +743,51 @@ export function createLedgerRepo(db: Database): LedgerRepo {
          GROUP BY s.account_id`,
         params,
       );
+    },
+
+    async listGnucashImportLinks(txnGuids) {
+      const unique = [...new Set(txnGuids)];
+      const links: { txn_guid: string; transaction_id: number }[] = [];
+      for (let offset = 0; offset < unique.length; offset += EXTERNAL_REF_CHUNK_SIZE) {
+        const chunk = unique.slice(offset, offset + EXTERNAL_REF_CHUNK_SIZE);
+        const placeholders = chunk.map(() => "?").join(", ");
+        const rows = await db.select<{ txn_guid: string; transaction_id: number }>(
+          `SELECT txn_guid, transaction_id FROM gnucash_import_links
+           WHERE txn_guid IN (${placeholders})
+           ORDER BY txn_guid`,
+          chunk,
+        );
+        links.push(...rows);
+      }
+      return links;
+    },
+
+    async importGnucashBook(input) {
+      const statements = importStatements(input);
+      if (statements.length === 0) {
+        return {
+          accounts_created: 0,
+          accounts_linked: 0,
+          payees_created: 0,
+          transactions_inserted: 0,
+          links_created: 0,
+        };
+      }
+      if (input.fail_after_statement_count !== undefined) {
+        // Test-only: poison the batch after N statements so atomicity is provable.
+        statements.splice(Math.max(0, input.fail_after_statement_count), 0, {
+          sql: 'INSERT INTO "injected failure after gnucash import statement" DEFAULT VALUES',
+          params: [],
+        });
+      }
+      await db.batch(statements);
+      return {
+        accounts_created: input.accounts.length,
+        accounts_linked: input.account_links.length,
+        payees_created: input.payees.length,
+        transactions_inserted: input.transactions.length,
+        links_created: input.links.length,
+      };
     },
   };
 }

@@ -25,14 +25,7 @@ export type GnucashBookProbe =
 
 /** GnuCash account type as returned by the reader (piecash / GnuCash schema). */
 export type GnucashAccountType =
-  | "BANK"
-  | "CASH"
-  | "CREDIT"
-  | "LIABILITY"
-  | "INCOME"
-  | "EXPENSE"
-  | "EQUITY"
-  | "ROOT";
+  "BANK" | "CASH" | "CREDIT" | "LIABILITY" | "INCOME" | "EXPENSE" | "EQUITY" | "ROOT";
 
 /**
  * One GnuCash account row.
@@ -89,4 +82,77 @@ export interface GnucashTransactionError {
 export interface GnucashTransactionList {
   transactions: GnucashTransaction[];
   errors: GnucashTransactionError[];
+}
+
+// ---------------------------------------------------------------------------
+// Whole-book payload — mirrors `src-tauri/src/gnucash_book.rs` field-for-field
+// (`gnucash_read_book(path)`).
+// ---------------------------------------------------------------------------
+
+/** One GnuCash account of the whole-book read (ROOT included, templates excluded). */
+export interface GnucashBookAccount {
+  guid: string;
+  name: string;
+  /** Raw GnuCash account type string (e.g. `BANK`, `ROOT`). */
+  account_type: string;
+  parent_guid: string | null;
+  placeholder: boolean;
+  hidden: boolean;
+  description: string;
+  commodity_namespace: string;
+  commodity_mnemonic: string;
+  /** The account's smallest commodity unit (`commodity_scu`). */
+  commodity_fraction: number;
+  /** Colon-joined path, excluding ROOT. */
+  full_path: string;
+}
+
+/** One split of a whole-book transaction. */
+export interface GnucashBookSplit {
+  split_guid: string;
+  account_guid: string;
+  memo: string;
+  action: string;
+  /** Exact integer cents, debit-positive. */
+  value_cents: number;
+  /** Raw GnuCash reconcile state (`n|c|y|f|v`). */
+  reconcile_state: string;
+}
+
+/** One transaction of the whole-book read (at least two splits). */
+export interface GnucashBookTransaction {
+  txn_guid: string;
+  /** ISO date `YYYY-MM-DD`. */
+  post_date: string;
+  num: string;
+  description: string;
+  currency_mnemonic: string;
+  splits: GnucashBookSplit[];
+}
+
+/** An item the reader could not represent — surfaced, never dropped. */
+export interface GnucashSkippedItem {
+  kind: "transaction" | "template_transaction" | "price" | "scheduled_transaction" | "budget";
+  guid: string | null;
+  description: string;
+  reason: string;
+}
+
+/** Counts in the book before skipping. */
+export interface GnucashBookCounts {
+  accounts: number;
+  transactions: number;
+  prices: number;
+  scheduled_transactions: number;
+  budgets: number;
+}
+
+/** Result of `gnucash_read_book`. */
+export interface GnucashBook {
+  format: "sqlite" | "xml-gzip" | "xml";
+  root_guid: string;
+  accounts: GnucashBookAccount[];
+  transactions: GnucashBookTransaction[];
+  skipped: GnucashSkippedItem[];
+  counts: GnucashBookCounts;
 }

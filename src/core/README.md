@@ -29,11 +29,12 @@ etc. are forbidden and blocked by the `no-restricted-imports` rule in
 | `entities.ts`             | Entity types: legacy facade types (`Account`, `Payment`, `Category`, …) and ledger types (`LedgerAccount`, `Transaction`, `Split`, `AccountType`, `ReconcileState`). |
 | `errors.ts`               | Typed errors (`ForeignKeyViolationError`) + driver-error mapping.                             |
 | `repositories/`           | One repository per entity; the home of SQL strings (see Boundary rule exceptions). `payments`/`categories`/`accounts`/`payees` are facades over the ledger. |
-| `repositories/ledger.ts`  | `LedgerRepo`: the ledger's SQL over `accounts`/`transactions`/`splits`.                       |
+| `repositories/ledger.ts`  | `LedgerRepo`: the ledger's SQL over `accounts`/`transactions`/`splits`, plus the GnuCash import links (`listGnucashImportLinks`, `importGnucashBook`; `gnucash_import_links` table). |
 | `ledger.ts`               | Ledger domain API (post/update/delete/get transaction, register, account tree, balances, transfer, income, opening balance); no SQL. |
-| `gnucash-types.ts`        | Frozen GnuCash IPC types + `SUPPORTED_GNUCASH_RESAVE`.                                        |
+| `gnucash-types.ts`        | Frozen GnuCash IPC types (incl. the full-book `GnucashBook` types) + `SUPPORTED_GNUCASH_RESAVE`. |
 | `gnucash-mapping.ts`      | Account/category ↔ GnuCash GUID suggestions + apply via repositories.                         |
 | `gnucash-import.ts`       | Review-plan + transactional commit of GnuCash transactions as payment-shaped ledger transactions. |
+| `gnucash-full-import.ts`  | Full-book import: `planFullGnucashImport` (reviewable plan) + `commitFullGnucashImport` (one atomic batch); no SQL, goes through the repositories. |
 | `adapters/rust-sqlite.ts` | Production adapter over the Rust backend commands (`db_select`/`db_execute`/`db_batch`).      |
 | `index.ts`                | Public entry: types, errors, `createRepositories`, `openRustSqliteDatabase`; re-exports GnuCash modules, the ledger API, and `LedgerRepo`. |
 
