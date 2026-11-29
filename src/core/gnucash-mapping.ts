@@ -1,5 +1,5 @@
 import type { Account, Category } from "./entities";
-import type { GnucashAccount, GnucashAccountType } from "./gnucash-types";
+import type { GnucashAccount } from "./gnucash-types";
 import type { Repositories } from "./index";
 
 /** Thrown when applying a mapping would duplicate a GUID within an entity kind. */
@@ -25,12 +25,16 @@ export interface MappingStatus {
   unmappedGnucashAccounts: GnucashAccount[];
 }
 
-const ACCOUNT_ELIGIBLE_TYPES = new Set<GnucashAccountType>([
+/** GnuCash types that can be linked to a fin-app account (`ASSET` is not in `GnucashAccountType`). */
+export const MAPPING_ACCOUNT_TYPES: ReadonlySet<string> = new Set([
   "BANK",
   "CASH",
   "CREDIT",
   "LIABILITY",
+  "ASSET",
 ]);
+/** GnuCash types that can be linked to a fin-app category. */
+export const MAPPING_CATEGORY_TYPES: ReadonlySet<string> = new Set(["EXPENSE"]);
 
 function collapseWhitespace(value: string): string {
   return value.replaceAll(/\s+/g, " ").trim();
@@ -40,18 +44,15 @@ function normalizeLabel(value: string): string {
   return collapseWhitespace(value).toLowerCase();
 }
 
-function eligibleAccountTargets(gnucashAccounts: GnucashAccount[]): GnucashAccount[] {
+export function mappingAccountTargets(gnucashAccounts: GnucashAccount[]): GnucashAccount[] {
   return gnucashAccounts
-    .filter(
-      (account) =>
-        !account.placeholder && ACCOUNT_ELIGIBLE_TYPES.has(account.account_type),
-    )
+    .filter((account) => !account.placeholder && MAPPING_ACCOUNT_TYPES.has(account.account_type))
     .sort((a, b) => a.guid.localeCompare(b.guid));
 }
 
-function eligibleCategoryTargets(gnucashAccounts: GnucashAccount[]): GnucashAccount[] {
+export function mappingCategoryTargets(gnucashAccounts: GnucashAccount[]): GnucashAccount[] {
   return gnucashAccounts
-    .filter((account) => !account.placeholder && account.account_type === "EXPENSE")
+    .filter((account) => !account.placeholder && MAPPING_CATEGORY_TYPES.has(account.account_type))
     .sort((a, b) => a.guid.localeCompare(b.guid));
 }
 
@@ -112,8 +113,9 @@ function findCategorySuggestion(
   for (const candidate of candidates) {
     if (pathSegments(candidate.full_path).includes(normalizedName)) {
       const matchedSegment =
-        candidate.full_path.split(":").find((segment) => normalizeLabel(segment) === normalizedName) ??
-        category.name;
+        candidate.full_path
+          .split(":")
+          .find((segment) => normalizeLabel(segment) === normalizedName) ?? category.name;
       return {
         kind: "category",
         finEntityId: category.id,
@@ -130,7 +132,7 @@ export function suggestAccountMappings(
   finAccounts: Account[],
   gnucashAccounts: GnucashAccount[],
 ): MappingSuggestion[] {
-  const candidates = eligibleAccountTargets(gnucashAccounts);
+  const candidates = mappingAccountTargets(gnucashAccounts);
   const suggestions: MappingSuggestion[] = [];
 
   const unmapped = finAccounts
@@ -152,7 +154,7 @@ export function suggestCategoryMappings(
   categories: Category[],
   gnucashAccounts: GnucashAccount[],
 ): MappingSuggestion[] {
-  const candidates = eligibleCategoryTargets(gnucashAccounts);
+  const candidates = mappingCategoryTargets(gnucashAccounts);
   const suggestions: MappingSuggestion[] = [];
 
   const unmapped = categories
@@ -245,9 +247,16 @@ export function mappingStatus(
     if (category.gnucash_guid !== null) mappedGuids.add(category.gnucash_guid);
   }
 
+  const mappable = (account: GnucashAccount): boolean =>
+    !account.placeholder &&
+    (MAPPING_ACCOUNT_TYPES.has(account.account_type) ||
+      MAPPING_CATEGORY_TYPES.has(account.account_type));
+
   return {
     unmappedFinAccounts: finAccounts.filter((account) => account.gnucash_guid === null),
     unmappedCategories: categories.filter((category) => category.gnucash_guid === null),
-    unmappedGnucashAccounts: gnucashAccounts.filter((account) => !mappedGuids.has(account.guid)),
+    unmappedGnucashAccounts: gnucashAccounts.filter(
+      (account) => mappable(account) && !mappedGuids.has(account.guid),
+    ),
   };
 }

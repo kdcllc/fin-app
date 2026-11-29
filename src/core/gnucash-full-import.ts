@@ -53,13 +53,20 @@ export interface FullImportAccountPlan {
   archived: boolean;
   placeholder: boolean;
   reason: string | null;
+  /** For `create`: the parent's GnuCash full path, or the fin-app root account name; else `""`. */
+  parent_label: string;
   match: {
     account_id: number;
     account_name: string;
     source: "suggested" | "chosen";
     reason: string;
   } | null;
-  match_candidates: { account_id: number; name: string }[];
+  match_candidates: {
+    account_id: number;
+    name: string;
+    archived: boolean;
+    last4: string | null;
+  }[];
 }
 
 export interface FullImportPayeePlan {
@@ -119,6 +126,17 @@ export interface FullImportDecisions {
 }
 
 export type FullImportResult = GnucashBookImportResult;
+
+/** What a commit with the given decisions will write. */
+export interface FullImportSummary {
+  transactions_to_insert: number;
+  payees_to_create: string[];
+  accounts_to_create: number;
+  accounts_to_match: number;
+  overlaps_to_link: number;
+  overlaps_to_import: number;
+  nothing_to_write: boolean;
+}
 
 /** Raised when the book changed between preview and commit. */
 export class FullImportConflictError extends Error {
@@ -259,6 +277,7 @@ function newAccountPlan(account: GnucashBookAccount): FullImportAccountPlan {
     archived: account.hidden,
     placeholder: account.placeholder,
     reason: null,
+    parent_label: "",
     match: null,
     match_candidates: [],
   };
@@ -380,19 +399,26 @@ export async function planFullGnucashImport(
   const candidatesByGuid = new Map<string, LedgerAccount[]>();
   for (const account of matchEligible) {
     const type = plans.get(account.guid)?.ledger_type;
-    const candidates = ledgerAccounts.filter(
+    // Archived accounts are explicit choices only (never suggested), listed after live ones.
+    const eligible = ledgerAccounts.filter(
       (ledgerAccount) =>
         ledgerAccount.system_role === null &&
         !ledgerAccount.placeholder &&
         ledgerAccount.gnucash_guid === null &&
         ledgerAccount.type === type,
     );
+    const candidates = [
+      ...eligible.filter((ledgerAccount) => !ledgerAccount.archived),
+      ...eligible.filter((ledgerAccount) => ledgerAccount.archived),
+    ];
     candidatesByGuid.set(account.guid, candidates);
     const plan = plans.get(account.guid);
     if (plan !== undefined) {
       plan.match_candidates = candidates.map((candidate) => ({
         account_id: candidate.id,
         name: candidate.name,
+        archived: candidate.archived,
+        last4: candidate.last4,
       }));
     }
   }
@@ -415,7 +441,10 @@ export async function planFullGnucashImport(
   const suggestionByGuid = new Map<string, MappingSuggestion>();
   for (const suggestion of suggestions) {
     const allowed = candidatesByGuid.get(suggestion.gnucashGuid) ?? [];
-    if (!allowed.some((candidate) => candidate.id === suggestion.finEntityId)) continue;
+    if (
+      !allowed.some((candidate) => candidate.id === suggestion.finEntityId && !candidate.archived)
+    )
+      continue;
     const current = suggestionByGuid.get(suggestion.gnucashGuid);
     if (current === undefined || suggestion.finEntityId < current.finEntityId) {
       suggestionByGuid.set(suggestion.gnucashGuid, suggestion);
@@ -493,6 +522,13 @@ export async function planFullGnucashImport(
       current = sourceByGuid.get(current)?.parent_guid ?? null;
     }
     plan.parent_guid = chosen;
+    const chosenPlan = chosen === null ? undefined : plans.get(chosen);
+    plan.parent_label =
+      chosenPlan !== undefined
+        ? chosenPlan.full_path
+        : plan.ledger_type === null
+          ? ""
+          : (systemByRole.get(ROOT_ROLE[plan.ledger_type])?.name ?? "");
     plan.reparented =
       chosen === null
         ? account.parent_guid !== null && !rootGuids.has(account.parent_guid)
@@ -764,6 +800,52 @@ function assertPostable(txn: FullImportTxnPlan, plans: Map<string, FullImportAcc
   }
 }
 
+/** Shared selection rules: which transactions are inserted, which overlaps are linked, which payees are created. */
+function selectWrites(plan: FullImportPlan, decisions: FullImportDecisions) {
+  const overlapImports = plan.overlaps.filter(
+    (overlap) => decisions.overlapActions[overlap.txn.txn_guid] === "import",
+  );
+  const overlapLinks = plan.overlaps.filter(
+    (overlap) => decisions.overlapActions[overlap.txn.txn_guid] !== "import",
+  );
+  const inserting = [...plan.new, ...overlapImports.map((overlap) => overlap.txn)];
+  const usedKeys = new Set<string>();
+  for (const txn of inserting) {
+    if (txn.payee_name !== null) usedKeys.add(payeeKey(txn.payee_name));
+  }
+  const payeesToCreate = plan.payees
+    .filter((payee) => payee.action === "create" && usedKeys.has(payeeKey(payee.name)))
+    .map((payee) => payee.name);
+  return { overlapImports, overlapLinks, inserting, payeesToCreate };
+}
+
+/** Pure summary of what committing `plan` with `decisions` writes. */
+export function summarizeFullImport(
+  plan: FullImportPlan,
+  decisions: FullImportDecisions,
+): FullImportSummary {
+  const { overlapImports, overlapLinks, inserting, payeesToCreate } = selectWrites(plan, decisions);
+  const accountsToCreate = plan.accounts.filter((a) => a.action === "create").length;
+  const accountsToMatch = plan.accounts.filter(
+    (a) => a.action === "match" && a.ledger_account_id !== null,
+  ).length;
+  return {
+    transactions_to_insert: inserting.length,
+    payees_to_create: payeesToCreate,
+    accounts_to_create: accountsToCreate,
+    accounts_to_match: accountsToMatch,
+    overlaps_to_link: overlapLinks.length,
+    overlaps_to_import: overlapImports.length,
+    nothing_to_write:
+      inserting.length === 0 &&
+      payeesToCreate.length === 0 &&
+      accountsToCreate === 0 &&
+      accountsToMatch === 0 &&
+      overlapLinks.length === 0 &&
+      overlapImports.length === 0,
+  };
+}
+
 /**
  * Apply a full import in ONE atomic batch. The book is re-planned first (a
  * stale preview is never trusted); overlaps decided `"import"` are inserted,
@@ -780,13 +862,7 @@ export async function commitFullGnucashImport(
   const plans = new Map(plan.accounts.map((account) => [account.guid, account]));
   const names = new Map(book.accounts.map((account) => [account.guid, account.name]));
 
-  const overlapImports = plan.overlaps.filter(
-    (overlap) => decisions.overlapActions[overlap.txn.txn_guid] === "import",
-  );
-  const overlapLinks = plan.overlaps.filter(
-    (overlap) => decisions.overlapActions[overlap.txn.txn_guid] !== "import",
-  );
-  const inserting = [...plan.new, ...overlapImports.map((overlap) => overlap.txn)];
+  const { overlapLinks, inserting, payeesToCreate } = selectWrites(plan, decisions);
   for (const txn of inserting) assertPostable(txn, plans);
 
   // A created GnuCash placeholder keeps its flag unless an inserted transaction posts to it
@@ -863,7 +939,6 @@ export async function commitFullGnucashImport(
   }
 
   const payeePlans = new Map(plan.payees.map((payee) => [payeeKey(payee.name), payee]));
-  const payeesToCreate = new Map<string, { name: string }>();
   const transactions: GnucashBookImportInput["transactions"] = inserting.map((txn) => {
     let payee: GnucashBookImportInput["transactions"][number]["payee"] = null;
     if (txn.payee_name !== null) {
@@ -875,7 +950,6 @@ export async function commitFullGnucashImport(
         payee = { payee_id: payeePlan.payee_id };
       } else {
         payee = { name: payeePlan.name };
-        payeesToCreate.set(payeeKey(payeePlan.name), { name: payeePlan.name });
       }
     }
     return {
@@ -901,7 +975,7 @@ export async function commitFullGnucashImport(
 
   const input: GnucashBookImportInput = {
     accounts,
-    payees: [...payeesToCreate.values()],
+    payees: payeesToCreate.map((name) => ({ name })),
     transactions,
     account_links: accountLinks,
     links: overlapLinks.map((overlap) => ({

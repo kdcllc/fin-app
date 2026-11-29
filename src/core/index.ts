@@ -241,9 +241,13 @@ export type {
 } from "./gnucash-types";
 export {
   GnucashMappingConflictError,
+  MAPPING_ACCOUNT_TYPES,
+  MAPPING_CATEGORY_TYPES,
   applyAccountMapping,
   applyCategoryMapping,
   clearMapping,
+  mappingAccountTargets,
+  mappingCategoryTargets,
   mappingStatus,
   suggestAccountMappings,
   suggestCategoryMappings,
@@ -253,6 +257,7 @@ export {
   FullImportConflictError,
   commitFullGnucashImport,
   planFullGnucashImport,
+  summarizeFullImport,
 } from "./gnucash-full-import";
 export type {
   FullImportAccountPlan,
@@ -264,6 +269,7 @@ export type {
   FullImportPayeePlan,
   FullImportPlan,
   FullImportResult,
+  FullImportSummary,
   FullImportTxnPlan,
 } from "./gnucash-full-import";
 export { commitGnucashImport, planGnucashImport } from "./gnucash-import";

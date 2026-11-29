@@ -9,7 +9,10 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   commitFullGnucashImport,
+  mappingStatus,
   planFullGnucashImport,
+  summarizeFullImport,
+  type GnucashAccount,
   runReportQuery,
   type FullImportPlan,
   type GnucashBook,
@@ -542,5 +545,111 @@ describe("R7 atomicity", () => {
     expect(await snapshot()).toEqual(counts);
     expect(await t.repos.ledger.listAccounts()).toEqual(accountsBefore);
     expect((await t.repos.ledger.getAccount(s.visaId))?.gnucash_guid).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Polish — mapping status, summary == commit, nothing_to_write
+// ---------------------------------------------------------------------------
+
+describe("polish: mappingStatus after the default commit", () => {
+  it("reports only Euro Cash (eligible CASH skipped as EUR); never ROOT, placeholder, INCOME or EQUITY; the held ASSET Savings is not reported", async () => {
+    await seed();
+    const book = golden();
+    await commitFullGnucashImport(t.repos, book, LINK_ALL);
+
+    const gnucashAccounts = book.accounts as GnucashAccount[];
+    const status = mappingStatus(
+      await t.repos.accounts.list({ includeArchived: true }),
+      await t.repos.categories.list({ includeArchived: true }),
+      gnucashAccounts,
+    );
+    const guids = status.unmappedGnucashAccounts.map((a) => a.guid);
+    expect(guids).toEqual([A("14")]);
+    expect(guids).not.toContain(SAVINGS);
+    for (const guid of [
+      A("0"), // ROOT
+      A("1"), // Assets (placeholder)
+      A("9"), // Income (placeholder)
+      A("a"), // Salary INCOME
+      A("11"), // Refunds INCOME
+      A("12"), // Equity (placeholder)
+      OPENING, // EQUITY
+      SAVINGS, // held ASSET
+    ]) {
+      expect(guids, `account ${guid} must never be reported`).not.toContain(guid);
+    }
+  });
+});
+
+describe("polish: summarizeFullImport equals the commit result", () => {
+  it("default decisions: literal counts from the golden book and seeding", async () => {
+    await seed();
+    const book = golden();
+    const plan = await planFullGnucashImport(t.repos, book);
+    const summary = summarizeFullImport(plan, LINK_ALL);
+    const result = await commitFullGnucashImport(t.repos, book, LINK_ALL);
+
+    // 12 imported transactions, 2 of them overlap seeded payments and are linked.
+    expect(summary.transactions_to_insert, "transactions").toBe(10);
+    expect(summary.overlaps_to_link, "links").toBe(2);
+    expect(summary.overlaps_to_import).toBe(0);
+    expect(summary.nothing_to_write).toBe(false);
+
+    expect(result.transactions_inserted).toBe(summary.transactions_to_insert);
+    expect(result.links_created).toBe(summary.overlaps_to_link);
+    expect(result.accounts_created).toBe(summary.accounts_to_create);
+    expect(result.accounts_linked).toBe(summary.accounts_to_match);
+    expect(result.payees_created).toBe(summary.payees_to_create.length);
+    expect(result.transactions_inserted).toBe(10);
+    expect(result.links_created).toBe(2);
+    // 21 non-root accounts - 6 system-mapped - 2 skipped = 13: 9 created, 2 matched, 2 already guid-linked (reused).
+    expect(summary.accounts_to_create, "accounts created").toBe(9);
+    expect(summary.accounts_to_match, "accounts matched").toBe(2);
+    // One new payee per non-overlap imported transaction (10 distinct descriptions).
+    expect(summary.payees_to_create).toHaveLength(10);
+    expect(result.accounts_created).toBe(9);
+    expect(result.accounts_linked).toBe(2);
+    expect(result.payees_created).toBe(10);
+  });
+
+  it("one overlap switched to import on a fresh DB: counts shift by one and still equal the commit", async () => {
+    await seed();
+    const book = golden();
+    const decisions = { overlapActions: { [ELECTRIC_FEB]: "import" as const } };
+    const plan = await planFullGnucashImport(t.repos, book);
+    const summary = summarizeFullImport(plan, decisions);
+    const result = await commitFullGnucashImport(t.repos, book, decisions);
+
+    expect(summary.transactions_to_insert).toBe(11);
+    expect(summary.overlaps_to_link).toBe(1);
+    expect(summary.overlaps_to_import).toBe(1);
+    expect(result.transactions_inserted, "transactions").toBe(11);
+    expect(result.links_created, "links").toBe(1);
+    expect(result.accounts_created).toBe(summary.accounts_to_create);
+    expect(result.accounts_linked).toBe(summary.accounts_to_match);
+    expect(result.payees_created).toBe(summary.payees_to_create.length);
+  });
+});
+
+describe("polish: re-plan after the default commit", () => {
+  it("summary reports nothing_to_write, and the first plan's summary does not", async () => {
+    await seed();
+    const book = golden();
+    const first = await planFullGnucashImport(t.repos, book);
+    expect(summarizeFullImport(first, LINK_ALL).nothing_to_write).toBe(false);
+    await commitFullGnucashImport(t.repos, book, LINK_ALL);
+
+    const second = await planFullGnucashImport(t.repos, book);
+    const summary = summarizeFullImport(second, LINK_ALL);
+    expect(summary).toEqual({
+      transactions_to_insert: 0,
+      payees_to_create: [],
+      accounts_to_create: 0,
+      accounts_to_match: 0,
+      overlaps_to_link: 0,
+      overlaps_to_import: 0,
+      nothing_to_write: true,
+    });
   });
 });

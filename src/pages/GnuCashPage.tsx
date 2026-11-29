@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   DatabaseLockedError,
@@ -10,11 +10,14 @@ import {
   commitFullGnucashImport,
   commitGnucashImport,
   formatCentsDecimal,
+  mappingAccountTargets,
+  mappingCategoryTargets,
   mappingStatus,
   planFullGnucashImport,
   planGnucashImport,
   suggestAccountMappings,
   suggestCategoryMappings,
+  summarizeFullImport,
   type Account,
   type Category,
   type Database,
@@ -118,7 +121,9 @@ interface AccountTreeNode {
   children: AccountTreeNode[];
 }
 
-function buildAccountTree(accounts: GnucashAccount[]): AccountTreeNode[] {
+function buildAccountTree(allAccounts: GnucashAccount[]): AccountTreeNode[] {
+  // The ROOT account is bookkeeping, never a row; its children render at the top level.
+  const accounts = allAccounts.filter((account) => account.account_type !== "ROOT");
   const knownGuids = new Set(accounts.map((account) => account.guid));
   const childrenByParent = new Map<string | null, GnucashAccount[]>();
   for (const account of accounts) {
@@ -146,20 +151,18 @@ function buildAccountTree(accounts: GnucashAccount[]): AccountTreeNode[] {
   return build(null);
 }
 
+function normalizeName(value: string): string {
+  return value.replaceAll(/\s+/g, " ").trim().toLowerCase();
+}
+
+const LINK_CHANGE_WARNING =
+  "Changing this link means a later Full import may create a second account for it.";
+const LINK_CHANGE_WARNING_ORPHAN = `${LINK_CHANGE_WARNING} This can't be undone here.`;
+
 function eligibleImportAccounts(accounts: GnucashAccount[]): GnucashAccount[] {
   return accounts.filter(
     (account) => !account.placeholder && ACCOUNT_ELIGIBLE_TYPES.has(account.account_type),
   );
-}
-
-function eligibleMappingAccounts(accounts: GnucashAccount[]): GnucashAccount[] {
-  return eligibleImportAccounts(accounts);
-}
-
-function eligibleMappingCategories(accounts: GnucashAccount[]): GnucashAccount[] {
-  return accounts
-    .filter((account) => !account.placeholder && account.account_type === "EXPENSE")
-    .sort((a, b) => a.full_path.localeCompare(b.full_path));
 }
 
 function isTabBlocked(
@@ -208,6 +211,10 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
   const [mappingError, setMappingError] = useState<string | null>(null);
   const [mappingActionError, setMappingActionError] = useState<string | null>(null);
   const [mappingBusy, setMappingBusy] = useState(false);
+  const [pendingLinkChange, setPendingLinkChange] = useState<{
+    key: string;
+    run: () => void;
+  } | null>(null);
 
   const [importAccountGuids, setImportAccountGuids] = useState<string[]>([]);
   const [importFrom, setImportFrom] = useState(() => defaultYearDateWindow().from);
@@ -234,6 +241,22 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
   const [fullConfirming, setFullConfirming] = useState(false);
   const [fullError, setFullError] = useState<string | null>(null);
   const [fullResult, setFullResult] = useState<string | null>(null);
+  const confirmPanelRef = useRef<HTMLElement | null>(null);
+  const resultRef = useRef<HTMLParagraphElement | null>(null);
+
+  useEffect(() => {
+    const el = confirmPanelRef.current;
+    if (fullConfirming && el !== null && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [fullConfirming]);
+
+  useEffect(() => {
+    const el = resultRef.current;
+    if (fullResult !== null && el !== null && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [fullResult]);
 
   const bookPath = bookState?.bookPath ?? null;
   const blocked = isTabBlocked(tab, bookPath, probe, probing);
@@ -479,13 +502,16 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
     const mapped = plan?.accounts.filter((a) => a.action === "map") ?? [];
     const matchRows =
       plan?.accounts.filter((a) => a.match !== null || a.match_candidates.length > 0) ?? [];
-    const payeesToCreate = plan?.payees.filter((p) => p.action === "create") ?? [];
+    const summary = plan === null ? null : summarizeFullImport(plan, { overlapActions });
+    const payeesToCreate = summary?.payees_to_create ?? [];
+    const nothingToImport = summary?.nothing_to_write === true;
 
     return (
       <>
         <p className="muted">
           Read the whole linked book, review what will be created, then back up and import.
         </p>
+        <p className="muted">{`Book: ${bookPath}`}</p>
         <div className="import-actions">
           <button
             type="button"
@@ -501,7 +527,11 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
             {fullError}
           </p>
         )}
-        {fullResult !== null && <p className="status">{fullResult}</p>}
+        {fullResult !== null && (
+          <p className="status" ref={resultRef}>
+            {fullResult}
+          </p>
+        )}
         {plan !== null && (
           <>
             <section className="import-panel">
@@ -510,6 +540,7 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
                 {`Accounts: ${count("create")} to create, ${count("reuse")} reuse, ${count("match")} matched, ${count("map")} map to fin-app system accounts, ${count("skip")} skip`}
               </p>
               <p>{`Payees to create: ${payeesToCreate.length}`}</p>
+              {nothingToImport && <p>Nothing to import — this book is already up to date.</p>}
               <p>
                 {`Transactions: ${plan.new.length} new, ${plan.already_imported.length} already imported, ${plan.overlaps.length} overlaps, ${plan.not_imported.length} not imported`}
               </p>
@@ -521,7 +552,7 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
                 <ul>
                   {created.map((account) => {
                     const flags: string[] = [];
-                    if (account.reparented) flags.push("re-parented");
+                    if (account.reparented) flags.push(`re-parented under ${account.parent_label}`);
                     if (account.archived) flags.push("archived");
                     if (account.placeholder) flags.push("placeholder");
                     if (account.reason === "placeholder has splits") {
@@ -553,38 +584,76 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {matchRows.map((account) => (
-                      <tr key={`full-match-${account.guid}`}>
-                        <td>{account.full_path}</td>
-                        <td>
-                          <select
-                            aria-label={`Match for ${account.full_path}`}
-                            disabled={busy}
-                            value={
-                              account.match !== null ? String(account.match.account_id) : "create"
-                            }
-                            onChange={(event) => {
-                              const value = event.currentTarget.value;
-                              void changeAccountMatch(
-                                account.guid,
-                                value === "create" ? "create" : Number.parseInt(value, 10),
-                              );
-                            }}
-                          >
-                            {account.match_candidates.map((candidate) => (
-                              <option
-                                key={candidate.account_id}
-                                value={String(candidate.account_id)}
-                              >
-                                {candidate.name}
-                              </option>
-                            ))}
-                            <option value="create">Create new</option>
-                          </select>
-                        </td>
-                        <td>{account.match !== null ? account.match.reason : ""}</td>
-                      </tr>
-                    ))}
+                    {matchRows.map((account) => {
+                      const leaf = normalizeName(account.full_path.split(":").pop() ?? "");
+                      const duplicate =
+                        account.match === null
+                          ? account.match_candidates.find(
+                              (candidate) =>
+                                !candidate.archived && normalizeName(candidate.name) === leaf,
+                            )
+                          : undefined;
+                      const archivedLookalike =
+                        account.match === null
+                          ? account.match_candidates.find(
+                              (candidate) =>
+                                candidate.archived &&
+                                (normalizeName(candidate.name) === leaf ||
+                                  (candidate.last4 !== null &&
+                                    /^\d{4}$/.test(candidate.last4) &&
+                                    account.full_path
+                                      .split(":")
+                                      .pop()
+                                      ?.includes(candidate.last4) === true)),
+                            )
+                          : undefined;
+                      return (
+                        <tr key={`full-match-${account.guid}`}>
+                          <td>{account.full_path}</td>
+                          <td>
+                            <select
+                              aria-label={`Match for ${account.full_path}`}
+                              disabled={busy}
+                              value={
+                                account.match !== null ? String(account.match.account_id) : "create"
+                              }
+                              onChange={(event) => {
+                                const value = event.currentTarget.value;
+                                void changeAccountMatch(
+                                  account.guid,
+                                  value === "create" ? "create" : Number.parseInt(value, 10),
+                                );
+                              }}
+                            >
+                              {account.match_candidates.map((candidate) => (
+                                <option
+                                  key={candidate.account_id}
+                                  value={String(candidate.account_id)}
+                                >
+                                  {candidate.archived
+                                    ? `${candidate.name} (archived)`
+                                    : candidate.name}
+                                </option>
+                              ))}
+                              <option value="create">Create new</option>
+                            </select>
+                          </td>
+                          <td>
+                            {account.match !== null ? account.match.reason : ""}
+                            {duplicate !== undefined && (
+                              <p className="error">
+                                {`fin-app already has an account named “${duplicate.name}” — Create new adds a second one.`}
+                              </p>
+                            )}
+                            {archivedLookalike !== undefined && (
+                              <p className="error">
+                                {`An archived fin-app account “${archivedLookalike.name}” exists — its payments won't be checked for duplicates unless you choose it above.`}
+                              </p>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </section>
@@ -607,8 +676,8 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
               <section className="import-panel">
                 <h2>Payees to create</h2>
                 <ul>
-                  {payeesToCreate.map((payee) => (
-                    <li key={`full-payee-${payee.name}`}>{payee.name}</li>
+                  {payeesToCreate.map((name) => (
+                    <li key={`full-payee-${name}`}>{name}</li>
                   ))}
                 </ul>
               </section>
@@ -673,14 +742,14 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
               <button
                 type="button"
                 className="primary"
-                disabled={busy || fullConfirming}
+                disabled={busy || fullConfirming || nothingToImport}
                 onClick={() => setFullConfirming(true)}
               >
                 Back up and import
               </button>
             </div>
             {fullConfirming && (
-              <section className="import-panel">
+              <section className="import-panel" ref={confirmPanelRef}>
                 <p>This backs up your fin-app book, then imports the reviewed items. Continue?</p>
                 <div className="import-actions">
                   <button
@@ -934,6 +1003,9 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
         )}
         {bookPath !== null && probe !== null && probe.status === "xml" && (
           <section className="import-panel">
+            <p>
+              <strong>Path:</strong> {bookPath}
+            </p>
             <p className="status">{XML_LINKED_NOTE}</p>
           </section>
         )}
@@ -946,13 +1018,102 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
     );
   }
 
+  function requestLinkChange(key: string, currentGuid: string | null, run: () => void): void {
+    if (currentGuid === null) {
+      run();
+    } else {
+      setPendingLinkChange({ key, run });
+    }
+  }
+
+  function renderLinkCells(
+    kind: "account" | "category",
+    entity: { id: number; gnucash_guid: string | null },
+    targets: GnucashAccount[],
+  ): ReactNode {
+    const key = `${kind}-${entity.id}`;
+    const current = entity.gnucash_guid;
+    const orphanLink = current !== null && !targets.some((target) => target.guid === current);
+    const linkedLabel = gnucashAccounts.find((account) => account.guid === current)?.full_path;
+    const apply = (guid: string) =>
+      kind === "account"
+        ? handleApplyAccountMapping(entity.id, guid)
+        : handleApplyCategoryMapping(entity.id, guid);
+    return (
+      <>
+        <td>
+          <select
+            value={current ?? ""}
+            onChange={(event) => {
+              const guid = event.currentTarget.value;
+              requestLinkChange(key, current, () => {
+                if (guid.length === 0) {
+                  void handleClearMapping(kind, entity.id);
+                } else {
+                  void apply(guid);
+                }
+              });
+            }}
+            disabled={mappingBusy}
+          >
+            <option value="">— unmapped —</option>
+            {orphanLink && <option value={current}>{`${linkedLabel ?? current} (linked)`}</option>}
+            {targets.map((target) => (
+              <option key={target.guid} value={target.guid}>
+                {target.full_path}
+              </option>
+            ))}
+          </select>
+        </td>
+        <td>
+          {current !== null && (
+            <button
+              type="button"
+              disabled={mappingBusy}
+              onClick={() =>
+                requestLinkChange(key, current, () => void handleClearMapping(kind, entity.id))
+              }
+            >
+              Clear
+            </button>
+          )}
+          {pendingLinkChange?.key === key && (
+            <div role="group" aria-label="Confirm link change">
+              <p className="error">
+                {orphanLink ? LINK_CHANGE_WARNING_ORPHAN : LINK_CHANGE_WARNING}
+              </p>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  const { run } = pendingLinkChange;
+                  setPendingLinkChange(null);
+                  run();
+                }}
+              >
+                Continue
+              </button>{" "}
+              <button type="button" onClick={() => setPendingLinkChange(null)}>
+                Cancel
+              </button>
+            </div>
+          )}
+        </td>
+      </>
+    );
+  }
+
   function renderMappingTab(): ReactNode {
     if (blocked) return renderBlockingPanel();
     if (mappingLoading) return <p className="muted">Loading mappings…</p>;
     if (mappingError !== null) return <p className="error">{mappingError}</p>;
 
-    const accountTargets = eligibleMappingAccounts(gnucashAccounts);
-    const categoryTargets = eligibleMappingCategories(gnucashAccounts);
+    const accountTargets = mappingAccountTargets(gnucashAccounts).sort((a, b) =>
+      a.full_path.localeCompare(b.full_path),
+    );
+    const categoryTargets = mappingCategoryTargets(gnucashAccounts).sort((a, b) =>
+      a.full_path.localeCompare(b.full_path),
+    );
 
     return (
       <>
@@ -1046,38 +1207,7 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
               {finAccounts.map((account) => (
                 <tr key={`fin-account-${account.id}`}>
                   <td>{account.name}</td>
-                  <td>
-                    <select
-                      value={account.gnucash_guid ?? ""}
-                      onChange={(event) => {
-                        const guid = event.currentTarget.value;
-                        if (guid.length === 0) {
-                          void handleClearMapping("account", account.id);
-                        } else {
-                          void handleApplyAccountMapping(account.id, guid);
-                        }
-                      }}
-                      disabled={mappingBusy}
-                    >
-                      <option value="">— unmapped —</option>
-                      {accountTargets.map((target) => (
-                        <option key={target.guid} value={target.guid}>
-                          {target.full_path}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    {account.gnucash_guid !== null && (
-                      <button
-                        type="button"
-                        disabled={mappingBusy}
-                        onClick={() => void handleClearMapping("account", account.id)}
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </td>
+                  {renderLinkCells("account", account, accountTargets)}
                 </tr>
               ))}
             </tbody>
@@ -1145,38 +1275,7 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
               {finCategories.map((category) => (
                 <tr key={`fin-category-${category.id}`}>
                   <td>{category.name}</td>
-                  <td>
-                    <select
-                      value={category.gnucash_guid ?? ""}
-                      onChange={(event) => {
-                        const guid = event.currentTarget.value;
-                        if (guid.length === 0) {
-                          void handleClearMapping("category", category.id);
-                        } else {
-                          void handleApplyCategoryMapping(category.id, guid);
-                        }
-                      }}
-                      disabled={mappingBusy}
-                    >
-                      <option value="">— unmapped —</option>
-                      {categoryTargets.map((target) => (
-                        <option key={target.guid} value={target.guid}>
-                          {target.full_path}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    {category.gnucash_guid !== null && (
-                      <button
-                        type="button"
-                        disabled={mappingBusy}
-                        onClick={() => void handleClearMapping("category", category.id)}
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </td>
+                  {renderLinkCells("category", category, categoryTargets)}
                 </tr>
               ))}
             </tbody>

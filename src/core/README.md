@@ -32,9 +32,9 @@ etc. are forbidden and blocked by the `no-restricted-imports` rule in
 | `repositories/ledger.ts`  | `LedgerRepo`: the ledger's SQL over `accounts`/`transactions`/`splits`, plus the GnuCash import links (`listGnucashImportLinks`, `importGnucashBook`; `gnucash_import_links` table). |
 | `ledger.ts`               | Ledger domain API (post/update/delete/get transaction, register, account tree, balances, transfer, income, opening balance); no SQL. |
 | `gnucash-types.ts`        | Frozen GnuCash IPC types (incl. the full-book `GnucashBook` types) + `SUPPORTED_GNUCASH_RESAVE`. |
-| `gnucash-mapping.ts`      | Account/category ↔ GnuCash GUID suggestions + apply via repositories.                         |
+| `gnucash-mapping.ts`      | Account/category ↔ GnuCash GUID suggestions + apply via repositories; shared target sets/helpers (`MAPPING_ACCOUNT_TYPES`, `MAPPING_CATEGORY_TYPES`, `mappingAccountTargets`, `mappingCategoryTargets` — non-placeholder GnuCash accounts of the mappable types); `mappingStatus` reports only mappable (non-placeholder, account/category-type) GnuCash accounts not already mapped. |
 | `gnucash-import.ts`       | Review-plan + transactional commit of GnuCash transactions as payment-shaped ledger transactions. |
-| `gnucash-full-import.ts`  | Full-book import: `planFullGnucashImport` (reviewable plan) + `commitFullGnucashImport` (one atomic batch); no SQL, goes through the repositories. |
+| `gnucash-full-import.ts`  | Full-book import: `planFullGnucashImport` (reviewable plan) + `commitFullGnucashImport` (one atomic batch) + `summarizeFullImport` (pure summary of what a commit writes for given decisions, sharing the commit's selection); no SQL, goes through the repositories. |
 | `adapters/rust-sqlite.ts` | Production adapter over the Rust backend commands (`db_select`/`db_execute`/`db_batch`).      |
 | `index.ts`                | Public entry: types, errors, `createRepositories`, `openRustSqliteDatabase`; re-exports GnuCash modules, the ledger API, and `LedgerRepo`. |
 

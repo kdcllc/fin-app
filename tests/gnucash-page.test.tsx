@@ -509,7 +509,7 @@ describe("GnuCashPage", () => {
       full_path,
     });
     gnucashListAccountsMock.mockResolvedValue([
-      acct("r00", "Root Account", "ROOT", null, "Root Account", true),
+      acct("r00", "Root Account", "ROOT", null, "", true),
       acct("r01", "Assets", "ASSET", "r00", "Assets", true),
       acct("r02", "Liabilities", "LIABILITY", "r00", "Liabilities", true),
       acct("r03", "Checking", "BANK", "r01", "Assets:Checking"),
@@ -922,7 +922,7 @@ describe("GnuCashPage Full import tab", () => {
     expect(await count("transactions")).toBe(before + 1);
   });
 
-  it("re-plans after commit and a second commit reports zeros", async () => {
+  it("re-plans after commit; a second import is not offered (nothing to write)", async () => {
     await openFullImport(await richScenario());
     await loadBook();
     await startImport();
@@ -930,9 +930,403 @@ describe("GnuCashPage Full import tab", () => {
     expect(
       screen.getByText("Transactions: 0 new, 2 already imported, 0 overlaps, 1 not imported"),
     ).toBeTruthy();
-    await startImport();
-    await screen.findByText(
-      "Imported 0 transactions, created 0 accounts and 0 payees, matched 0 existing accounts, linked 0 existing payments.",
+    expect(screen.getByText("Nothing to import — this book is already up to date.")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Back up and import" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(backupNowMock).toHaveBeenCalledTimes(1);
+  });
+
+  // -------------------------------------------------------------------------
+  // Polish: mapping links, summary-driven preview, scrolling, warnings
+  // -------------------------------------------------------------------------
+
+  const gcAcct = (
+    guid: string,
+    type: string,
+    full_path: string,
+    extra: { placeholder?: boolean; parent_guid?: string | null } = {},
+  ) => ({
+    guid,
+    name: full_path.split(":").pop() ?? full_path,
+    account_type: type,
+    parent_guid: extra.parent_guid ?? null,
+    placeholder: extra.placeholder ?? false,
+    commodity_mnemonic: "USD",
+    commodity_fraction: 100,
+    full_path,
+  });
+
+  async function openMapping(accounts: ReturnType<typeof gcAcct>[]) {
+    gnucashListAccountsMock.mockResolvedValue(accounts);
+    render(<GnuCashPage db={t.db} repos={t.repos} />);
+    await screen.findByRole("heading", { name: "GnuCash" });
+    await clickTab(userEventInstance, "Account mapping");
+    await screen.findByRole("heading", { name: "Fin-app accounts" });
+  }
+
+  const CONFIRM_TEXT =
+    "Changing this link means a later Full import may create a second account for it.";
+  const rowOf = (name: string) => screen.getByText(name).closest("tr") as HTMLElement;
+  const guidOf = async (id: number) => (await t.repos.accounts.get(id))?.gnucash_guid ?? null;
+
+  const MAPPING_BOOK = [
+    gcAcct("gc-checking", "BANK", "Assets:Checking"),
+    gcAcct("gc-savings", "BANK", "Assets:Savings"),
+    gcAcct("gc-brokerage", "INCOME", "Assets:Brokerage"),
+    gcAcct("gc-property", "ASSET", "Assets:Property"),
+  ];
+
+  it("shows a link to a non-eligible or unknown GnuCash account as selected '(linked)'", async () => {
+    const brokerage = await t.repos.accounts.insert({
+      name: "Brokerage",
+      kind: "checking",
+      gnucash_guid: "gc-brokerage",
+    });
+    await t.repos.accounts.insert({ name: "Ghost", kind: "checking", gnucash_guid: "gone-guid" });
+    await openMapping(MAPPING_BOOK);
+
+    const select = within(rowOf("Brokerage")).getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("gc-brokerage");
+    expect(select.selectedOptions[0].textContent).toBe("Assets:Brokerage (linked)");
+    const ghost = within(rowOf("Ghost")).getByRole("combobox") as HTMLSelectElement;
+    expect(ghost.selectedOptions[0].textContent).toBe("gone-guid (linked)");
+    expect(await guidOf(brokerage.id)).toBe("gc-brokerage");
+  });
+
+  it("offers the ASSET target again after a change so the original link can be restored", async () => {
+    const acc = await t.repos.accounts.insert({
+      name: "Property",
+      kind: "savings",
+      gnucash_guid: "gc-property",
+    });
+    await openMapping(MAPPING_BOOK);
+    const select = () => within(rowOf("Property")).getByRole("combobox") as HTMLSelectElement;
+    expect(select().selectedOptions[0].textContent).toBe("Assets:Property");
+
+    await userEventInstance.selectOptions(select(), "gc-savings");
+    expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
+    await userEventInstance.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(async () => expect(await guidOf(acc.id)).toBe("gc-savings"));
+
+    await userEventInstance.selectOptions(select(), "gc-property");
+    await userEventInstance.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(async () => expect(await guidOf(acc.id)).toBe("gc-property"));
+  });
+
+  it("lists the account and category targets in full_path order regardless of guid order", async () => {
+    await t.repos.accounts.insert({ name: "Sorted Acct", kind: "checking" });
+    await t.repos.categories.insert({ name: "Sorted Cat" });
+    await openMapping([
+      gcAcct("gc-a", "BANK", "Assets:Zeta"),
+      gcAcct("gc-b", "BANK", "Assets:Alpha"),
+      gcAcct("gc-c", "EXPENSE", "Expenses:Zulu"),
+      gcAcct("gc-d", "EXPENSE", "Expenses:Apple"),
+    ]);
+    const labels = (name: string) =>
+      Array.from((within(rowOf(name)).getByRole("combobox") as HTMLSelectElement).options).map(
+        (o) => o.textContent,
+      );
+    expect(labels("Sorted Acct")).toEqual(["— unmapped —", "Assets:Alpha", "Assets:Zeta"]);
+    expect(labels("Sorted Cat")).toEqual(["— unmapped —", "Expenses:Apple", "Expenses:Zulu"]);
+  });
+
+  it("adds 'This can't be undone here.' only when the current link is not an offered target", async () => {
+    await t.repos.accounts.insert({
+      name: "Brokerage",
+      kind: "checking",
+      gnucash_guid: "gc-brokerage",
+    });
+    await t.repos.accounts.insert({
+      name: "Checking X",
+      kind: "checking",
+      gnucash_guid: "gc-checking",
+    });
+    await openMapping(MAPPING_BOOK);
+    const undone = `${CONFIRM_TEXT} This can't be undone here.`;
+
+    await userEventInstance.click(
+      within(rowOf("Brokerage")).getByRole("button", { name: "Clear" }),
     );
+    expect(within(rowOf("Brokerage")).getByText(undone)).toBeTruthy();
+    await userEventInstance.click(
+      within(rowOf("Brokerage")).getByRole("button", { name: "Cancel" }),
+    );
+
+    await userEventInstance.click(
+      within(rowOf("Checking X")).getByRole("button", { name: "Clear" }),
+    );
+    expect(within(rowOf("Checking X")).getByText(CONFIRM_TEXT)).toBeTruthy();
+    expect(screen.queryByText(undone)).toBeNull();
+  });
+
+  it("confirms before the Clear button removes a link; Cancel keeps it, Continue clears it", async () => {
+    const acc = await t.repos.accounts.insert({
+      name: "Checking X",
+      kind: "checking",
+      gnucash_guid: "gc-checking",
+    });
+    await openMapping(MAPPING_BOOK);
+
+    await userEventInstance.click(
+      within(rowOf("Checking X")).getByRole("button", { name: "Clear" }),
+    );
+    expect(within(rowOf("Checking X")).getByText(CONFIRM_TEXT)).toBeTruthy();
+    expect(await guidOf(acc.id)).toBe("gc-checking");
+    await userEventInstance.click(
+      within(rowOf("Checking X")).getByRole("button", { name: "Cancel" }),
+    );
+    expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+    expect(await guidOf(acc.id)).toBe("gc-checking");
+
+    await userEventInstance.click(
+      within(rowOf("Checking X")).getByRole("button", { name: "Clear" }),
+    );
+    await userEventInstance.click(
+      within(rowOf("Checking X")).getByRole("button", { name: "Continue" }),
+    );
+    await waitFor(async () => expect(await guidOf(acc.id)).toBeNull());
+    expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+  });
+
+  it("confirms before choosing '— unmapped —'; Cancel keeps the link, Continue clears it", async () => {
+    const acc = await t.repos.accounts.insert({
+      name: "Checking X",
+      kind: "checking",
+      gnucash_guid: "gc-checking",
+    });
+    await openMapping(MAPPING_BOOK);
+    const select = () => within(rowOf("Checking X")).getByRole("combobox") as HTMLSelectElement;
+
+    await userEventInstance.selectOptions(select(), "— unmapped —");
+    expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
+    expect(await guidOf(acc.id)).toBe("gc-checking");
+    await userEventInstance.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await guidOf(acc.id)).toBe("gc-checking");
+    expect(select().value).toBe("gc-checking");
+
+    await userEventInstance.selectOptions(select(), "— unmapped —");
+    await userEventInstance.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(async () => expect(await guidOf(acc.id)).toBeNull());
+  });
+
+  it("confirms before choosing a different target; Cancel keeps the link, Continue replaces it", async () => {
+    const acc = await t.repos.accounts.insert({
+      name: "Checking X",
+      kind: "checking",
+      gnucash_guid: "gc-checking",
+    });
+    await openMapping(MAPPING_BOOK);
+    const select = () => within(rowOf("Checking X")).getByRole("combobox") as HTMLSelectElement;
+
+    await userEventInstance.selectOptions(select(), "gc-savings");
+    expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
+    expect(await guidOf(acc.id)).toBe("gc-checking");
+    await userEventInstance.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await guidOf(acc.id)).toBe("gc-checking");
+
+    await userEventInstance.selectOptions(select(), "gc-savings");
+    await userEventInstance.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(async () => expect(await guidOf(acc.id)).toBe("gc-savings"));
+  });
+
+  it("setting a link on an unlinked row needs no confirmation", async () => {
+    const acc = await t.repos.accounts.insert({ name: "Fresh", kind: "checking" });
+    await openMapping(MAPPING_BOOK);
+    await userEventInstance.selectOptions(
+      within(rowOf("Fresh")).getByRole("combobox"),
+      "gc-savings",
+    );
+    await waitFor(async () => expect(await guidOf(acc.id)).toBe("gc-savings"));
+    expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+  });
+
+  it("confirms before clearing the link of an archived account", async () => {
+    const acc = await t.repos.accounts.insert({
+      name: "Old Checking",
+      kind: "checking",
+      gnucash_guid: "gc-checking",
+    });
+    await t.repos.ledger.archiveAccount(acc.id);
+    await openMapping(MAPPING_BOOK);
+
+    await userEventInstance.click(
+      within(rowOf("Old Checking")).getByRole("button", { name: "Clear" }),
+    );
+    expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
+    expect(await guidOf(acc.id)).toBe("gc-checking");
+    await userEventInstance.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await guidOf(acc.id)).toBe("gc-checking");
+  });
+
+  it("does not list placeholder, INCOME or ROOT GnuCash accounts as unmapped", async () => {
+    await openMapping([
+      gcAcct("gc-root", "ROOT", ""),
+      gcAcct("gc-parent", "BANK", "Assets", { placeholder: true }),
+      gcAcct("gc-income", "INCOME", "Income:Salary"),
+      gcAcct("gc-free", "BANK", "Assets:Free"),
+    ]);
+    const warning = screen.getByText(/^Unmapped GnuCash accounts:/);
+    expect(warning.textContent).toBe("Unmapped GnuCash accounts: Assets:Free");
+  });
+
+  it("never renders a row for the ROOT account in the account tree", async () => {
+    await openMapping([
+      gcAcct("gc-root", "ROOT", ""),
+      gcAcct("gc-assets", "ASSET", "Assets", { parent_guid: "gc-root", placeholder: true }),
+      gcAcct("gc-liab", "LIABILITY", "Liabilities", { parent_guid: "gc-root", placeholder: true }),
+    ]);
+    const tree = screen.getByRole("heading", { name: "GnuCash account tree" }).closest("section")!;
+    const topLevel = Array.from(tree.children).filter((el) => el.tagName === "DIV");
+    expect(topLevel.map((el) => el.textContent)).toEqual(["Assets", "Liabilities"]);
+  });
+
+  it("shows the book path on the Link tab for an XML book and on the Full import tab", async () => {
+    gnucashProbeBookMock.mockResolvedValue({ status: "xml" });
+    render(<GnuCashPage db={t.db} repos={t.repos} />);
+    await screen.findByText(/XML book linked — use Full import/);
+    expect(screen.getByText("/tmp/fixture-book.gnucash")).toBeTruthy();
+    await clickTab(userEventInstance, "Full import");
+    expect(screen.getByText("Book: /tmp/fixture-book.gnucash")).toBeTruthy();
+  });
+
+  it("scrolls the confirm panel and the result line into view", async () => {
+    const scrolled: Element[] = [];
+    const scrollSpy = vi.fn(function (this: Element) {
+      scrolled.push(this);
+    });
+    Element.prototype.scrollIntoView = scrollSpy;
+    try {
+      await openFullImport(await richScenario());
+      await loadBook();
+      scrollSpy.mockClear();
+      scrolled.length = 0;
+      await userEventInstance.click(screen.getByRole("button", { name: "Back up and import" }));
+      expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+      expect(scrolled[scrolled.length - 1].textContent).toContain(
+        "This backs up your fin-app book",
+      );
+      await userEventInstance.click(screen.getByRole("button", { name: "Confirm" }));
+      await screen.findByText(/^Imported /);
+      expect(scrolled[scrolled.length - 1].textContent).toMatch(/^Imported /);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("counts payees from the current overlap decisions and updates when one is switched", async () => {
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const groceries = await t.repos.categories.insert({ name: "Groceries" });
+    const acme = await t.repos.payees.insert({ name: "Acme Market" });
+    await t.repos.payments.insert({
+      payee_id: acme.id,
+      account_id: checking.id,
+      category_id: groceries.id,
+      date: "2024-03-10",
+      amount_cents: 2500,
+      source: "manual",
+    });
+    await openFullImport(
+      makeBook(
+        [bookAcct("Checking", "BANK"), bookAcct("Groceries", "EXPENSE")],
+        [bookTxn("t-overlap", "2024-03-12", "Fresh Vendor", "Checking", "Groceries", 2500)],
+      ),
+    );
+    await loadBook();
+    expect(screen.getByText("Payees to create: 0")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Payees to create" })).toBeNull();
+
+    const overlapRow = screen.getByText("2024-03-12").closest("tr") as HTMLElement;
+    await userEventInstance.selectOptions(within(overlapRow).getByRole("combobox"), "import");
+    expect(screen.getByText("Payees to create: 1")).toBeTruthy();
+    const list = screen.getByRole("heading", { name: "Payees to create" }).closest("section")!;
+    expect(within(list).getByText("Fresh Vendor")).toBeTruthy();
+
+    await userEventInstance.selectOptions(within(overlapRow).getByRole("combobox"), "link");
+    expect(screen.getByText("Payees to create: 0")).toBeTruthy();
+  });
+
+  it("disables Back up and import and takes no backup when there is nothing to write", async () => {
+    await openFullImport(makeBook([]));
+    await loadBook();
+    expect(screen.getByText("Nothing to import — this book is already up to date.")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Back up and import" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    await userEventInstance.click(button);
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(backupNowMock).not.toHaveBeenCalled();
+  });
+
+  it("warns when Create new would duplicate a same-named fin-app account", async () => {
+    await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    await openFullImport(makeBook([bookAcct("Checking", "BANK")]));
+    await loadBook();
+    const warning =
+      "fin-app already has an account named “Checking” — Create new adds a second one.";
+    expect(screen.queryByText(warning)).toBeNull();
+
+    const select = () =>
+      screen.getByRole("combobox", { name: "Match for Checking" }) as HTMLSelectElement;
+    await userEventInstance.selectOptions(select(), "create");
+    await screen.findByText(warning);
+  });
+
+  it("lists an archived candidate last, labelled (archived), and choosing it matches", async () => {
+    const old = await t.repos.accounts.insert({ name: "Visa", kind: "credit", last4: "4417" });
+    await t.repos.accounts.archive(old.id);
+    await t.repos.accounts.insert({ name: "Spare", kind: "credit" });
+    await openFullImport(makeBook([bookAcct("Visa 4417", "CREDIT")]));
+    await loadBook();
+    const select = () =>
+      screen.getByRole("combobox", { name: "Match for Visa 4417" }) as HTMLSelectElement;
+    expect(Array.from(select().options).map((o) => o.textContent)).toEqual([
+      "Spare",
+      "Visa (archived)",
+      "Create new",
+    ]);
+    await userEventInstance.selectOptions(select(), String(old.id));
+    await waitFor(() => expect(select().value).toBe(String(old.id)));
+  });
+
+  it("warns about an archived look-alike on Create new and clears once it is chosen", async () => {
+    const old = await t.repos.accounts.insert({ name: "Visa", kind: "credit", last4: "4417" });
+    await t.repos.accounts.archive(old.id);
+    await openFullImport(makeBook([bookAcct("Visa 4417", "CREDIT")]));
+    await loadBook();
+    const warning =
+      "An archived fin-app account “Visa” exists — its payments won't be checked for duplicates unless you choose it above.";
+    await screen.findByText(warning);
+    await userEventInstance.selectOptions(
+      screen.getByRole("combobox", { name: "Match for Visa 4417" }),
+      String(old.id),
+    );
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
+  it("does not fire the duplicate-name warning for an archived same-name candidate", async () => {
+    const old = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    await t.repos.accounts.archive(old.id);
+    await openFullImport(makeBook([bookAcct("Checking", "BANK")]));
+    await loadBook();
+    await screen.findByText(
+      "An archived fin-app account “Checking” exists — its payments won't be checked for duplicates unless you choose it above.",
+    );
+    expect(screen.queryByText(/already has an account named/)).toBeNull();
+  });
+
+  it("says where a re-parented created account will go", async () => {
+    const assetRoot = (await t.repos.ledger.listAccounts()).find(
+      (a) => a.system_role === "root_asset",
+    )!;
+    await openFullImport(
+      makeBook([
+        bookAcct("Expenses", "EXPENSE", { placeholder: true }),
+        bookAcct("Expenses:Wallet", "CASH"),
+      ]),
+    );
+    await loadBook();
+    expect(
+      screen.getByText(`Expenses:Wallet — parent: top level [re-parented under ${assetRoot.name}]`),
+    ).toBeTruthy();
   });
 });
