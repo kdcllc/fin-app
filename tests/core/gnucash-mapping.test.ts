@@ -4,6 +4,10 @@ import {
   applyCategoryMapping,
   clearMapping,
   GnucashMappingConflictError,
+  MAPPING_ACCOUNT_TYPES,
+  MAPPING_CATEGORY_TYPES,
+  mappingAccountTargets,
+  mappingCategoryTargets,
   mappingStatus,
   suggestAccountMappings,
   suggestCategoryMappings,
@@ -370,9 +374,7 @@ describe("GnucashMappingConflictError", () => {
     const category = await t.repos.categories.insert({ name: "Misc" });
 
     await applyAccountMapping(t.repos, account.id, "cross-kind");
-    await expect(
-      applyCategoryMapping(t.repos, category.id, "cross-kind"),
-    ).resolves.toBeUndefined();
+    await expect(applyCategoryMapping(t.repos, category.id, "cross-kind")).resolves.toBeUndefined();
 
     expect(await t.repos.accounts.get(account.id)).toEqual({
       ...account,
@@ -425,6 +427,56 @@ describe("mappingStatus", () => {
     expect(status.unmappedFinAccounts.map((a) => a.id)).toEqual([2]);
     expect(status.unmappedCategories.map((c) => c.id)).toEqual([2]);
     expect(status.unmappedGnucashAccounts.map((g) => g.guid)).toEqual(["g3"]);
+  });
+
+  it("mappingStatus lists only mappable unmapped accounts", () => {
+    const asType = (type: string) => type as GnucashAccount["account_type"];
+    const gnucashAccounts = [
+      gnucashAccount({ guid: "root", name: "Root", account_type: "ROOT" }),
+      gnucashAccount({ guid: "inc", name: "Income", account_type: "INCOME" }),
+      gnucashAccount({ guid: "eq", name: "Equity", account_type: "EQUITY" }),
+      gnucashAccount({ guid: "ph", name: "Folder", account_type: "BANK", placeholder: true }),
+      gnucashAccount({ guid: "bank", name: "Bank", account_type: "BANK" }),
+      gnucashAccount({ guid: "exp", name: "Food", account_type: "EXPENSE" }),
+      gnucashAccount({ guid: "asset2", name: "Savings Asset", account_type: asType("ASSET") }),
+      gnucashAccount({
+        guid: "assetph",
+        name: "Asset Folder",
+        account_type: asType("ASSET"),
+        placeholder: true,
+      }),
+    ];
+    expect(
+      mappingStatus([], [], gnucashAccounts).unmappedGnucashAccounts.map((a) => a.guid),
+    ).toEqual(["bank", "exp", "asset2"]);
+    const held = [
+      finAccount({ id: 1, name: "Held", gnucash_guid: "bank" }),
+      finAccount({ id: 2, name: "Held Asset", gnucash_guid: "asset2" }),
+    ];
+    expect(
+      mappingStatus(held, [], gnucashAccounts).unmappedGnucashAccounts.map((a) => a.guid),
+    ).toEqual(["exp"]);
+  });
+
+  it("mapping targets include non-placeholder ASSET accounts, and expose the shared type sets", () => {
+    const asType = (type: string) => type as GnucashAccount["account_type"];
+    const accounts = [
+      gnucashAccount({ guid: "b", name: "A", account_type: asType("ASSET") }),
+      gnucashAccount({ guid: "a", name: "B", account_type: "BANK" }),
+      gnucashAccount({ guid: "p", name: "C", account_type: asType("ASSET"), placeholder: true }),
+      gnucashAccount({ guid: "e", name: "D", account_type: "EXPENSE" }),
+      gnucashAccount({ guid: "i", name: "E", account_type: "INCOME" }),
+    ];
+    expect(mappingAccountTargets(accounts).map((a) => a.guid)).toEqual(["a", "b"]);
+    expect(mappingCategoryTargets(accounts).map((a) => a.guid)).toEqual(["e"]);
+    expect([...MAPPING_ACCOUNT_TYPES].sort()).toEqual([
+      "ASSET",
+      "BANK",
+      "CASH",
+      "CREDIT",
+      "LIABILITY",
+    ]);
+    expect([...MAPPING_CATEGORY_TYPES]).toEqual(["EXPENSE"]);
   });
 
   it("is pure — operates on supplied arrays only", () => {

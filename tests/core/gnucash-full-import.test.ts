@@ -9,6 +9,7 @@ import {
   ValidationError,
   commitFullGnucashImport,
   planFullGnucashImport,
+  summarizeFullImport,
   type BatchStatement,
   type FullImportPlan,
   type GnucashBook,
@@ -467,7 +468,9 @@ describe("R3c account matching", () => {
       source: "suggested",
     });
     expect(account.match?.reason).toMatch(/Name match/);
-    expect(account.match_candidates).toEqual([{ account_id: checking.id, name: "Checking" }]);
+    expect(account.match_candidates).toEqual([
+      { account_id: checking.id, name: "Checking", archived: false, last4: null },
+    ]);
     expect(accountPlan(plan, "Groceries")).toMatchObject({
       action: "match",
       ledger_account_id: groceries.id,
@@ -585,13 +588,57 @@ describe("R3c account matching", () => {
     });
   });
 
-  it("lists an archived account as a candidate but never suggests it", async () => {
-    const old = await finAccount("Checking");
+  it("lists archived accounts as labelled candidates but never suggests them; an explicit choice matches", async () => {
+    const old = await finAccount("Checking", "checking", "4417");
     await t.repos.accounts.archive(old.id);
-    const plan = await planFullGnucashImport(t.repos, book([acct("Checking", "BANK")]));
-    const entry = accountPlan(plan, "Checking");
+    const live = await finAccount("Other");
+    const b = book([acct("Checking 4417", "BANK")]);
+    const plan = await planFullGnucashImport(t.repos, b);
+    const entry = accountPlan(plan, "Checking 4417");
     expect(entry.action).toBe("create");
-    expect(entry.match_candidates.map((c) => c.account_id)).toEqual([old.id]);
+    expect(entry.match).toBeNull();
+    expect(entry.match_candidates).toEqual([
+      { account_id: live.id, name: "Other", archived: false, last4: null },
+      { account_id: old.id, name: "Checking", archived: true, last4: "4417" },
+    ]);
+    const named = await planFullGnucashImport(t.repos, book([acct("Checking", "BANK")]));
+    expect(accountPlan(named, "Checking")).toMatchObject({ action: "create", match: null });
+    const chosen = await planFullGnucashImport(t.repos, b, {
+      accountMatches: { [g("Checking 4417")]: old.id },
+    });
+    expect(accountPlan(chosen, "Checking 4417")).toMatchObject({
+      action: "match",
+      ledger_account_id: old.id,
+    });
+    expect(accountPlan(chosen, "Checking 4417").match?.source).toBe("chosen");
+  });
+
+  it("an explicitly matched archived account makes its payments overlaps; Create new leaves the bill new", async () => {
+    const visa = await finAccount("Old Visa", "credit", "4417");
+    const groceries = await t.repos.categories.insert({ name: "Groceries" });
+    const acme = await t.repos.payees.insert({ name: "Acme Market" });
+    await t.repos.payments.insert({
+      payee_id: acme.id,
+      account_id: visa.id,
+      category_id: groceries.id,
+      date: "2024-03-10",
+      amount_cents: 2500,
+      source: "manual",
+    });
+    await t.repos.accounts.archive(visa.id);
+    const b = book(
+      [acct("Visa 4417", "CREDIT"), acct("Groceries", "EXPENSE")],
+      [txn("t1", "2024-03-12", "Acme Market", [sp("Visa 4417", -2500), sp("Groceries", 2500)])],
+    );
+    const matched = await planFullGnucashImport(t.repos, b, {
+      accountMatches: { [g("Visa 4417")]: visa.id },
+    });
+    expect(matched.overlaps).toHaveLength(1);
+    expect(matched.overlaps[0]).toMatchObject({ funding_account_id: visa.id, amount_cents: 2500 });
+    const created = await planFullGnucashImport(t.repos, b, {
+      accountMatches: { [g("Visa 4417")]: "create" },
+    });
+    expect(created.overlaps).toHaveLength(0);
   });
 
   it("excludes system, placeholder, already-linked and wrong-type accounts from candidates", async () => {
@@ -612,7 +659,7 @@ describe("R3c account matching", () => {
     });
     const plan = await planFullGnucashImport(t.repos, book([acct("Zed", "BANK")]));
     expect(accountPlan(plan, "Zed").match_candidates).toEqual([
-      { account_id: good.id, name: "Good" },
+      { account_id: good.id, name: "Good", archived: false, last4: null },
     ]);
   });
 
@@ -1497,5 +1544,81 @@ describe("R12 idempotent re-run and ledger integrity", () => {
       [savings.id],
     );
     expect(sum.s).toBe(10000);
+  });
+});
+
+describe("parent_label", () => {
+  it("parent_label for created accounts", async () => {
+    await finAccount("Checking");
+    const incomeRoot = await systemAccount("root_income");
+    const plan = await planFullGnucashImport(
+      t.repos,
+      book([
+        acct("Expenses", "EXPENSE", { placeholder: true }),
+        acct("Expenses:Refunds", "INCOME"),
+        acct("Expenses:Food", "EXPENSE", { placeholder: true }),
+        acct("Expenses:Food:Dining", "EXPENSE"),
+        acct("Checking", "BANK"),
+        acct("Euro", "BANK", { commodity_mnemonic: "EUR" }),
+        acct("Stock", "STOCK"),
+      ]),
+    );
+    expect(accountPlan(plan, "Expenses:Refunds")).toMatchObject({
+      action: "create",
+      reparented: true,
+      parent_label: incomeRoot.name,
+    });
+    expect(accountPlan(plan, "Expenses:Food:Dining")).toMatchObject({
+      action: "create",
+      parent_label: "Expenses:Food",
+    });
+    expect(accountPlan(plan, "Expenses:Food").parent_label).toBe(
+      (await systemAccount("root_expense")).name,
+    );
+    expect(accountPlan(plan, "Expenses")).toMatchObject({ action: "map", parent_label: "" });
+    expect(accountPlan(plan, "Checking")).toMatchObject({ action: "match", parent_label: "" });
+    expect(accountPlan(plan, "Euro")).toMatchObject({ action: "skip", parent_label: "" });
+    expect(accountPlan(plan, "Stock")).toMatchObject({ action: "skip", parent_label: "" });
+  });
+});
+
+describe("summarizeFullImport", () => {
+  it("summarizeFullImport matches the commit", async () => {
+    const { b } = await scenario();
+    const plan = await planFullGnucashImport(t.repos, b);
+    const summary = summarizeFullImport(plan, NO_DECISIONS);
+    expect(summary).toEqual({
+      transactions_to_insert: 3,
+      payees_to_create: ["Employer Inc"],
+      accounts_to_create: 5,
+      accounts_to_match: 2,
+      overlaps_to_link: 2,
+      overlaps_to_import: 0,
+      nothing_to_write: false,
+    });
+    // "t-pay" (Acme exists) imported: one more transaction, no new payee.
+    expect(summarizeFullImport(plan, { overlapActions: { "t-pay": "import" } })).toMatchObject({
+      transactions_to_insert: 4,
+      payees_to_create: ["Employer Inc"],
+      overlaps_to_link: 1,
+      overlaps_to_import: 1,
+    });
+    // "t-linked" imported: its new payee joins; linked-only it did not.
+    expect(summarizeFullImport(plan, { overlapActions: { "t-linked": "import" } })).toMatchObject({
+      transactions_to_insert: 4,
+      payees_to_create: ["Linked Shop", "Employer Inc"],
+    });
+    expect(summary.payees_to_create).not.toContain("Linked Shop");
+
+    const result = await commitFullGnucashImport(t.repos, b, NO_DECISIONS);
+    expect(result).toEqual({
+      accounts_created: summary.accounts_to_create,
+      accounts_linked: summary.accounts_to_match,
+      payees_created: summary.payees_to_create.length,
+      transactions_inserted: summary.transactions_to_insert,
+      links_created: summary.overlaps_to_link,
+    });
+    const after = summarizeFullImport(await planFullGnucashImport(t.repos, b), NO_DECISIONS);
+    expect(after.nothing_to_write).toBe(true);
   });
 });
