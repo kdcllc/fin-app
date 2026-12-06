@@ -1413,7 +1413,7 @@ mod tests {
         )
         .expect("list txns");
 
-        assert!(list.transactions.len() >= 1);
+        assert!(!list.transactions.is_empty());
         assert_eq!(list.errors.len(), 1);
 
         let err = &list.errors[0];

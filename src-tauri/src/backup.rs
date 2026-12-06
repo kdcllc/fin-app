@@ -160,20 +160,158 @@ fn verify_backup_copy(source_path: &Path, backup_path: &Path) -> Result<(), Back
     Ok(())
 }
 
+/// Lowercase-hex SHA-256 of a file's bytes plus its length.
+fn file_len_and_sha256(path: &Path) -> Result<(u64, [u8; 32]), BackendError> {
+    let bytes = fs::read(path).map_err(|e| BackendError::Io(e.to_string()))?;
+    Ok((bytes.len() as u64, Sha256::digest(&bytes).into()))
+}
+
+/// Verify a plain copy against its source by length and SHA-256 (never opens SQLite).
+fn verify_plain_copy(source: &Path, copy: &Path) -> Result<(), BackendError> {
+    let (src_len, src_hash) = file_len_and_sha256(source)?;
+    let (copy_len, copy_hash) = file_len_and_sha256(copy)?;
+    if copy_len == 0 {
+        return Err(BackendError::BackupFailed(
+            "backup verification failed: empty file".into(),
+        ));
+    }
+    if src_len != copy_len {
+        return Err(BackendError::BackupFailed(
+            "backup verification failed: byte length mismatch".into(),
+        ));
+    }
+    if src_hash != copy_hash {
+        return Err(BackendError::BackupFailed(
+            "backup verification failed: digest mismatch".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn book_stem_of(book_path: &Path) -> Result<&str, BackendError> {
+    book_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| BackendError::BackupFailed("book path has no file stem".into()))
+}
+
+/// Backup of a local working copy into an explicit `backups_dir` that may be on a
+/// network share: checkpoint + `quick_check` on `conn`, plain copy, length/SHA-256
+/// verification (the copy is never opened with SQLite, so no sidecars appear there),
+/// then rotation.
+pub fn create_backup_in(
+    book_path: &Path,
+    backups_dir: &Path,
+    retention: u32,
+    conn: &Connection,
+) -> Result<PathBuf, BackendError> {
+    validate_retention(Some(retention))?;
+    let book_stem = book_stem_of(book_path)?;
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        let _busy: i32 = row.get(0)?;
+        let _log: i32 = row.get(1)?;
+        let _checkpointed: i32 = row.get(2)?;
+        Ok(())
+    })
+    .map_err(|e| BackendError::BackupFailed(format!("wal checkpoint failed: {e}")))?;
+    let quick_check: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+    if quick_check != "ok" {
+        return Err(BackendError::BackupFailed(format!(
+            "source quick_check returned {quick_check}"
+        )));
+    }
+    copy_verify_rotate(book_path, backups_dir, book_stem, retention)
+}
+
+/// Copy a file that no connection has open into `backups_dir` with the standard
+/// naming, verify it, and rotate to `retention`. The source is only read.
+pub fn backup_closed_file(
+    source: &Path,
+    backups_dir: &Path,
+    book_stem: &str,
+    retention: u32,
+) -> Result<PathBuf, BackendError> {
+    validate_retention(Some(retention))?;
+    copy_verify_rotate(source, backups_dir, book_stem, retention)
+}
+
+fn copy_verify_rotate(
+    source: &Path,
+    backups_dir: &Path,
+    book_stem: &str,
+    retention: u32,
+) -> Result<PathBuf, BackendError> {
+    if !source.is_file() {
+        return Err(BackendError::Io(format!(
+            "backup source not found: {}",
+            source.display()
+        )));
+    }
+    fs::create_dir_all(backups_dir).map_err(|e| BackendError::Io(e.to_string()))?;
+    let timestamp = format_utc_filename_timestamp(SystemTime::now());
+    let backup_path = unique_backup_path(backups_dir, book_stem, &timestamp);
+    if let Err(e) = fs::copy(source, &backup_path) {
+        let _ = fs::remove_file(&backup_path);
+        return Err(BackendError::Io(e.to_string()));
+    }
+    if let Err(err) = verify_plain_copy(source, &backup_path) {
+        let _ = fs::remove_file(&backup_path);
+        return Err(err);
+    }
+    rotate_backups(backups_dir, book_stem, retention)?;
+    Ok(backup_path)
+}
+
+/// Plain-copy `backup_path` into `scratch_dir/.restore-probe.tmp`, verify it, and run
+/// the integrity probe on the local copy. Returns the local copy's path; the caller
+/// removes it and its `-wal`/`-shm` after use. On error everything is removed here.
+pub fn probe_backup_via_local_copy(
+    backup_path: &Path,
+    scratch_dir: &Path,
+) -> Result<PathBuf, BackendError> {
+    fs::create_dir_all(scratch_dir).map_err(|e| BackendError::Io(e.to_string()))?;
+    let local = scratch_dir.join(".restore-probe.tmp");
+    let cleanup = |local: &Path| {
+        let _ = fs::remove_file(local);
+        for ext in ["-wal", "-shm", "-journal"] {
+            let _ = fs::remove_file(PathBuf::from(format!("{}{ext}", local.display())));
+        }
+    };
+    if let Err(e) = fs::copy(backup_path, &local) {
+        cleanup(&local);
+        return Err(BackendError::Io(e.to_string()));
+    }
+    if let Err(err) = verify_plain_copy(backup_path, &local) {
+        cleanup(&local);
+        return Err(err);
+    }
+    if let Err(err) = probe_backup_integrity(&local) {
+        cleanup(&local);
+        return Err(err);
+    }
+    Ok(local)
+}
+
 /// List pattern-matched backups for `book_path`, newest first.
 pub fn list_backups(book_path: &Path) -> Result<Vec<BackupInfo>, BackendError> {
-    let backups_dir = backups_dir_for_book(book_path);
-    if !backups_dir.is_dir() {
-        return Ok(Vec::new());
-    }
-
     let book_stem = book_path
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| BackendError::BackupFailed("book path has no file stem".into()))?;
+    list_backups_in(&backups_dir_for_book(book_path), book_stem)
+}
+
+/// List pattern-matched backups for `book_stem` in an explicit `backups_dir`, newest first.
+pub fn list_backups_in(
+    backups_dir: &Path,
+    book_stem: &str,
+) -> Result<Vec<BackupInfo>, BackendError> {
+    if !backups_dir.is_dir() {
+        return Ok(Vec::new());
+    }
 
     let mut entries = Vec::new();
-    for entry in fs::read_dir(&backups_dir).map_err(|e| BackendError::Io(e.to_string()))? {
+    for entry in fs::read_dir(backups_dir).map_err(|e| BackendError::Io(e.to_string()))? {
         let entry = entry.map_err(|e| BackendError::Io(e.to_string()))?;
         let path = entry.path();
         if !path.is_file() {
@@ -209,7 +347,11 @@ pub fn validate_backup_in_backups_folder(
     book_path: &Path,
     backup_path: &Path,
 ) -> Result<(), BackendError> {
-    let backups_dir = backups_dir_for_book(book_path);
+    validate_backup_in_dir(&backups_dir_for_book(book_path), backup_path)
+}
+
+/// Reject `backup_path` unless it resolves inside the explicit `backups_dir`.
+pub fn validate_backup_in_dir(backups_dir: &Path, backup_path: &Path) -> Result<(), BackendError> {
     let backup_path = backup_path
         .canonicalize()
         .map_err(|e| BackendError::InvalidBackupPath(format!("{}: {e}", backup_path.display())))?;
@@ -219,7 +361,7 @@ pub fn validate_backup_in_backups_folder(
             .canonicalize()
             .map_err(|e| BackendError::Io(e.to_string()))?
     } else {
-        backups_dir.clone()
+        backups_dir.to_path_buf()
     };
 
     if !backup_path.starts_with(&canonical_backups) {
@@ -414,9 +556,9 @@ fn civil_from_unix_secs(mut secs: u64) -> (u64, u64, u64, u64, u64, u64) {
 
 #[cfg(test)]
 std::thread_local! {
-    static FORCE_INSTALL_FAILURE: std::cell::Cell<bool> = std::cell::Cell::new(false);
-    static SEED_STALE_WAL_ON_RESTORE: std::cell::Cell<bool> = std::cell::Cell::new(false);
-    static CORRUPT_BACKUP_AFTER_COPY: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static FORCE_INSTALL_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SEED_STALE_WAL_ON_RESTORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CORRUPT_BACKUP_AFTER_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -548,10 +690,115 @@ mod tests {
     }
 
     fn conn_backup(book: &TempBook, state: &OpenBookState, retention: u32) -> PathBuf {
-        with_conn(state, |conn| {
-            create_backup(&book.path, retention, conn).map_err(|e| e)
-        })
-        .expect("backup should succeed")
+        with_conn(state, |conn| create_backup(&book.path, retention, conn))
+            .expect("backup should succeed")
+    }
+
+    // -- explicit backups dir (shared books) ---------------------------------
+
+    fn only_db_files(dir: &Path) -> bool {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .all(|e| e.path().extension().and_then(|x| x.to_str()) == Some("db"))
+    }
+
+    #[test]
+    fn create_backup_in_leaves_only_db_files() {
+        let book = TempBook::new("in-dir");
+        let state = open_session(&book.path_str());
+        let share = book.root.join("share-backups");
+        let out = with_conn(&state, |conn| create_backup_in(&book.path, &share, 5, conn))
+            .expect("backup in dir");
+        assert!(out.starts_with(&share));
+        assert!(only_db_files(&share));
+        assert_eq!(fs::read(&out).unwrap(), fs::read(&book.path).unwrap());
+        assert_eq!(list_backups_in(&share, "book").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn probe_backup_via_local_copy_adds_no_sidecar_to_backups_dir() {
+        let book = TempBook::new("probe-local");
+        let state = open_session(&book.path_str());
+        let share = book.root.join("share-backups");
+        let backup = with_conn(&state, |conn| create_backup_in(&book.path, &share, 5, conn))
+            .expect("backup in dir");
+        let scratch = book.root.join("scratch");
+        let names = |dir: &Path| {
+            let mut v: Vec<String> = fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        assert!(
+            only_db_files(&share),
+            "precondition: no sidecar before the probe"
+        );
+        let before = names(&share);
+        let local = probe_backup_via_local_copy(&backup, &scratch).expect("probe");
+        assert!(local.is_file());
+        assert_eq!(names(&share), before);
+        assert!(only_db_files(&share));
+        let _ = fs::remove_file(&local);
+        let junk = book.root.join("junk.db");
+        fs::write(&junk, b"not a database at all").unwrap();
+        assert!(probe_backup_via_local_copy(&junk, &scratch).is_err());
+        assert!(!scratch.join(".restore-probe.tmp").exists());
+    }
+
+    #[test]
+    fn backup_closed_file_copies_rotates_and_fails_cleanly() {
+        let root = std::env::temp_dir().join(format!(
+            "fin-app-backup-closed-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src = root.join("fin-app.db");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&src, b"closed file bytes").unwrap();
+        let dir = root.join("backups");
+        let first = backup_closed_file(&src, &dir, "fin-app", 2).expect("backup");
+        assert_eq!(fs::read(&first).unwrap(), fs::read(&src).unwrap());
+        let mut last = first.clone();
+        for i in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(&src, format!("closed file bytes {i}")).unwrap();
+            last = backup_closed_file(&src, &dir, "fin-app", 2).unwrap();
+        }
+        let kept = list_backups_in(&dir, "fin-app").unwrap();
+        assert_eq!(kept.len(), 2);
+        let mut contents: Vec<Vec<u8>> = kept.iter().map(|b| fs::read(&b.path).unwrap()).collect();
+        contents.sort();
+        assert_eq!(
+            contents,
+            vec![
+                b"closed file bytes 1".to_vec(),
+                b"closed file bytes 2".to_vec()
+            ],
+            "rotation keeps the newest copies"
+        );
+        assert!(last.is_file(), "the newest copy is kept");
+
+        let missing_dir = root.join("none");
+        let err = backup_closed_file(&root.join("missing.db"), &missing_dir, "fin-app", 2);
+        assert!(err.is_err());
+        assert!(!missing_dir.exists() || fs::read_dir(&missing_dir).unwrap().next().is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_backup_in_dir_accepts_inside_and_rejects_outside() {
+        let book = TempBook::new("validate-dir");
+        let state = open_session(&book.path_str());
+        let backup = conn_backup(&book, &state, 5);
+        validate_backup_in_dir(&book.backups_dir(), &backup).expect("inside");
+        assert!(validate_backup_in_dir(&book.root.join("other"), &backup).is_err());
     }
 
     // -- create_backup core -------------------------------------------------

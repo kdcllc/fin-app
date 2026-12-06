@@ -637,3 +637,47 @@ select {
 .reports-table th:nth-child(3) {
   text-align: right;
 }
+
+/* Shared book */
+
+.shared-status-bar {
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.75rem;
+  background-color: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.shared-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.shared-banner {
+  margin: 0.5rem 0 0;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--error);
+  border-radius: 6px;
+  color: var(--text);
+}
+
+.close-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background-color: rgba(0, 0, 0, 0.5);
+}
+
+.close-overlay-card {
+  max-width: 30rem;
+  padding: 1.5rem;
+  background-color: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}

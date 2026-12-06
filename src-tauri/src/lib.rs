@@ -6,6 +6,12 @@ mod gnucash_xml;
 mod report_csv;
 mod report_pdf;
 mod report_xlsx;
+mod shared_book;
+#[cfg(test)]
+mod shared_book_scenarios;
+mod shared_lock;
+mod shared_sync;
+mod shared_types;
 mod xlsx_reader;
 
 use std::fs::OpenOptions;
@@ -31,6 +37,35 @@ pub(crate) fn materialize_book_file(book_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Id of the custom Quit item that routes through the window close request.
+#[cfg(desktop)]
+const APP_QUIT_ID: &str = "app-quit";
+
+/// Default app menu with the macOS app submenu's predefined Quit replaced by a
+/// custom item, so Cmd+Q goes through the window's close flow (save overlay).
+#[cfg(desktop)]
+fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+
+    let menu = Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(first)) = menu.items()?.into_iter().next() {
+        let count = first.items()?.len();
+        if count > 0 && matches!(first.items()?.last(), Some(MenuItemKind::Predefined(_))) {
+            first.remove_at(count - 1)?;
+            first.append(&MenuItem::with_id(
+                app,
+                APP_QUIT_ID,
+                "Quit fin-app",
+                true,
+                Some("CmdOrCtrl+Q"),
+            )?)?;
+            return Ok(menu);
+        }
+    }
+    eprintln!("app menu: no predefined Quit item found; keeping the default menu");
+    Ok(menu)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
@@ -45,8 +80,35 @@ pub fn run() {
             .plugin(tauri_plugin_process::init());
     }
 
+    #[cfg(desktop)]
+    {
+        builder = builder.on_menu_event(|app, event| {
+            if event.id() == APP_QUIT_ID {
+                use tauri::Manager;
+                let closed = app
+                    .get_webview_window("main")
+                    .is_some_and(|w| w.close().is_ok());
+                if !closed {
+                    app.exit(0);
+                }
+            }
+        });
+    }
+
     builder
         .manage(db::OpenBookState::new())
+        .manage(shared_book::SharedSession::new())
+        .setup(|app| {
+            #[cfg(desktop)]
+            if cfg!(target_os = "macos") {
+                app.set_menu(app_menu(app.handle())?)?;
+            }
+            let handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("shared-book-heartbeat".into())
+                .spawn(move || shared_book::heartbeat_loop(handle))?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             db::open_book,
             db::db_select,
@@ -55,6 +117,12 @@ pub fn run() {
             db::backup_now,
             db::list_backups,
             db::restore_backup,
+            shared_book::shared_book_probe,
+            shared_book::shared_book_open,
+            shared_book::shared_book_status,
+            shared_book::shared_book_save,
+            shared_book::shared_book_close,
+            shared_book::move_book_to_shared,
             xlsx_reader::read_xlsx_workbook_raw,
             report_pdf::export_report_pdf,
             report_csv::export_report_csv,
@@ -64,8 +132,13 @@ pub fn run() {
             gnucash_reader::gnucash_list_transactions,
             gnucash_book::gnucash_read_book
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                shared_book::on_app_exit(app);
+            }
+        });
 }
 
 #[cfg(test)]

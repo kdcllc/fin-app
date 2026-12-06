@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
 import type { Database, LedgerAccount, Repositories } from "../src/core";
+import type { SharedBookStatus, SharedOpenResult } from "../src/shared-book";
 
 const revealItemInDirMock = vi.fn(async () => {});
 const reposStub: Repositories = {
@@ -35,6 +36,11 @@ const openBookMock = vi.fn(async () => ({ db: dbStub, repos: reposStub }));
 const dialogOpenMock = vi.fn(async () => null as string | null);
 const appConfigDirMock = vi.fn(async () => "/home/test/.config/fin-app/");
 const joinPathMock = vi.fn(async (a: string, b: string) => `${a}/${b}`);
+
+const invokeMock = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => undefined);
+const destroyMock = vi.fn(async () => {});
+type CloseEvent = { preventDefault: () => void };
+const closeHandlers: Array<(event: CloseEvent) => Promise<void>> = [];
 
 let persistedSettings: AppSettings;
 
@@ -83,6 +89,21 @@ vi.mock("../src/settings", () => ({
   updateSettings: (patch: Partial<AppSettings>) => updateSettingsMock(patch),
 }));
 
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke: (cmd: string, args?: unknown) => invokeMock(cmd, args),
+}));
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    onCloseRequested: async (handler: (event: CloseEvent) => Promise<void>) => {
+      closeHandlers.push(handler);
+      return () => {};
+    },
+    destroy: () => destroyMock(),
+  }),
+}));
+
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (options: unknown) => dialogOpenMock(options),
 }));
@@ -119,6 +140,7 @@ describe("app shell acceptance behavior", () => {
   beforeEach(() => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
+      bookMode: "local",
       defaultYear: null,
       backups: {
         enabled: false,
@@ -134,6 +156,10 @@ describe("app shell acceptance behavior", () => {
     joinPathMock.mockClear();
     loadSettingsMock.mockClear();
     updateSettingsMock.mockClear();
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+    destroyMock.mockClear();
+    closeHandlers.length = 0;
   });
 
   afterEach(() => {
@@ -355,6 +381,414 @@ describe("app shell acceptance behavior", () => {
     await waitFor(() => {
       expect(restartedYearField.value).toBe("2031");
       expect(restartedBackupsField.checked).toBe(true);
+    });
+  });
+
+  describe("shared book", () => {
+    const makeStatus = (patch: Partial<SharedBookStatus> = {}): SharedBookStatus => ({
+      mode: "shared",
+      sharedPath: "/share/fin-app.db",
+      localPath: "/local/copy.db",
+      state: "saved",
+      lastWriteBackUnix: null,
+      readOnlyReason: null,
+      lockHolder: null,
+      lastError: null,
+      conflictCopyPath: null,
+      ...patch,
+    });
+    const probeResult = {
+      sharedPath: "/share/fin-app.db",
+      reachable: true,
+      exists: true,
+      lock: null,
+      lockStale: false,
+      lockIsOwnComputer: false,
+      local: { kind: "none" },
+      hasLocalCopy: false,
+      openHere: false,
+    };
+    // Mutable per-test session state served by the mocked backend.
+    let sessionStatus: SharedBookStatus;
+    let closeResult: () => Promise<unknown>;
+
+    function installBackend(openStatus: SharedBookStatus, probePending = false) {
+      sessionStatus = openStatus;
+      closeResult = async () => sessionStatus;
+      invokeMock.mockImplementation(async (cmd: string) => {
+        switch (cmd) {
+          case "shared_book_probe":
+            return probePending ? new Promise(() => {}) : probeResult;
+          case "shared_book_open":
+            return { localPath: "/local/copy.db", status: openStatus } satisfies SharedOpenResult;
+          case "shared_book_status":
+            return sessionStatus;
+          case "shared_book_save":
+            return sessionStatus;
+          case "shared_book_close":
+            return closeResult();
+          default:
+            return undefined;
+        }
+      });
+    }
+
+    function useSharedSettings() {
+      persistedSettings.bookPath = "/share/fin-app.db";
+      persistedSettings.bookMode = "shared";
+    }
+
+    async function waitForCloseHandler() {
+      await waitFor(() => expect(closeHandlers.length).toBeGreaterThan(0));
+      return closeHandlers[closeHandlers.length - 1];
+    }
+
+    async function requestClose() {
+      const event = { preventDefault: vi.fn() };
+      const handler = await waitForCloseHandler();
+      await act(async () => {
+        await handler(event);
+      });
+      return event;
+    }
+
+    // Starts a close whose shared_book_close stays pending; returns a function that lets it finish.
+    async function requestCloseHeld() {
+      let release: (value: unknown) => void = () => {};
+      closeResult = () =>
+        new Promise((resolve) => {
+          release = resolve;
+        });
+      const handler = await waitForCloseHandler();
+      let done: Promise<void> = Promise.resolve();
+      await act(async () => {
+        done = handler({ preventDefault: vi.fn() });
+        await Promise.resolve();
+      });
+      await waitFor(() =>
+        expect(invokeMock.mock.calls.map((c) => c[0])).toContain("shared_book_close"),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      return async () => {
+        await act(async () => {
+          release(sessionStatus);
+          await done;
+        });
+      };
+    }
+
+    it("shared startup renders the gate and opens the returned local copy", async () => {
+      useSharedSettings();
+      installBackend(makeStatus());
+      render(<App />);
+
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      expect(invokeMock).toHaveBeenCalledWith("shared_book_open", {
+        path: "/share/fin-app.db",
+        intent: "write",
+        recovery: null,
+      });
+      expect(openBookMock).toHaveBeenCalledWith("/local/copy.db");
+      expect(openBookMock).not.toHaveBeenCalledWith("/share/fin-app.db");
+      expect(screen.getByRole("button", { name: "Save to share" })).toBeTruthy();
+    });
+
+    it("first-run shared choice persists bookMode shared and starts the gate", async () => {
+      persistedSettings.bookPath = null;
+      dialogOpenMock.mockResolvedValueOnce("/share");
+      installBackend(makeStatus(), true);
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(await screen.findByRole("button", { name: "Open a shared book…" }));
+
+      await waitFor(() => {
+        expect(updateSettingsMock).toHaveBeenCalledWith({
+          bookPath: "/share/fin-app.db",
+          bookMode: "shared",
+        });
+      });
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith("shared_book_probe", expect.anything()),
+      );
+      expect(screen.queryByRole("heading", { name: "Welcome to fin-app" })).toBeNull();
+    });
+
+    it("choosing another book from the gate resets to local first run", async () => {
+      useSharedSettings();
+      installBackend(makeStatus(), true);
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === "shared_book_probe") return { ...probeResult, reachable: false };
+        return undefined;
+      });
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(await screen.findByRole("button", { name: "Choose another book" }));
+
+      await screen.findByRole("heading", { level: 1, name: "Welcome to fin-app" });
+      expect(updateSettingsMock).toHaveBeenCalledWith({ bookPath: null, bookMode: "local" });
+    });
+
+    async function renderFreshApp() {
+      vi.resetModules();
+      const rtl = await import("@testing-library/react");
+      const FreshApp = (await import("../src/App")).default;
+      const backup = await import("../src/backup");
+      const backupMock = backup.runScheduledBackupIfDue as unknown as Mock;
+      backupMock.mockClear();
+      rtl.render(<FreshApp />);
+      return { rtl, backupMock };
+    }
+
+    it("skips the scheduled backup when the shared book opens read-only", async () => {
+      useSharedSettings();
+      installBackend(makeStatus({ state: "read_only", readOnlyReason: "in use" }));
+      const { rtl, backupMock } = await renderFreshApp();
+      try {
+        await rtl.screen.findByRole("heading", { level: 1, name: "Dashboard" });
+        expect(backupMock).not.toHaveBeenCalled();
+      } finally {
+        rtl.cleanup();
+      }
+    });
+
+    it("runs the scheduled backup when the shared book opens writable", async () => {
+      useSharedSettings();
+      installBackend(makeStatus());
+      const { rtl, backupMock } = await renderFreshApp();
+      try {
+        await rtl.screen.findByRole("heading", { level: 1, name: "Dashboard" });
+        expect(backupMock).toHaveBeenCalledTimes(1);
+      } finally {
+        rtl.cleanup();
+      }
+    });
+
+    it("does not render the status bar when the session status mode is local", async () => {
+      useSharedSettings();
+      installBackend(makeStatus({ mode: "local", state: null }));
+      render(<App />);
+
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      expect(screen.queryByRole("button", { name: "Save to share" })).toBeNull();
+    });
+
+    it("renders no status bar and registers no close listener in local mode", async () => {
+      render(<App />);
+
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      expect(screen.queryByRole("button", { name: "Save to share" })).toBeNull();
+      expect(closeHandlers).toHaveLength(0);
+    });
+
+    it("close in shared mode saves then destroys the window", async () => {
+      useSharedSettings();
+      installBackend(makeStatus());
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+
+      const event = await requestClose();
+
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+      expect(invokeMock).toHaveBeenCalledWith("shared_book_close", undefined);
+      expect(destroyMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("close of a read-only session closes without the overlay", async () => {
+      useSharedSettings();
+      installBackend(makeStatus({ state: "read_only", readOnlyReason: "in use" }));
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+
+      const finish = await requestCloseHeld();
+
+      expect(screen.queryByText("Saving to the shared folder…")).toBeNull();
+      await finish();
+      expect(destroyMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the saving overlay while a writable session closes", async () => {
+      useSharedSettings();
+      installBackend(makeStatus());
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+
+      const finish = await requestCloseHeld();
+
+      expect(screen.getByText("Saving to the shared folder…")).toBeTruthy();
+      expect(destroyMock).not.toHaveBeenCalled();
+      await finish();
+      expect(destroyMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("a rejected status lookup still closes through the save path", async () => {
+      useSharedSettings();
+      installBackend(makeStatus());
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      const backend = invokeMock.getMockImplementation()!;
+      invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "shared_book_status") throw new Error("status unavailable");
+        return backend(cmd, args);
+      });
+
+      const event = await requestClose();
+
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+      expect(invokeMock.mock.calls.filter((c) => c[0] === "shared_book_close")).toHaveLength(1);
+      expect(destroyMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("a second close request during a close does not start another save", async () => {
+      useSharedSettings();
+      installBackend(makeStatus());
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+
+      const finish = await requestCloseHeld();
+      const second = { preventDefault: vi.fn() };
+      let secondDone: Promise<void> = Promise.resolve();
+      await act(async () => {
+        secondDone = closeHandlers[closeHandlers.length - 1](second);
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(second.preventDefault).toHaveBeenCalledTimes(1);
+      expect(invokeMock.mock.calls.filter((c) => c[0] === "shared_book_close")).toHaveLength(1);
+      await finish();
+      await secondDone;
+      expect(destroyMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("a close request during a Retry does not start another save", async () => {
+      const user = userEvent.setup();
+      useSharedSettings();
+      installBackend(makeStatus());
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      closeResult = async () => {
+        throw new Error("share offline");
+      };
+      await requestClose();
+      let release: (value: unknown) => void = () => {};
+      closeResult = () =>
+        new Promise((resolve) => {
+          release = resolve;
+        });
+      await user.click(await screen.findByRole("button", { name: "Retry" }));
+      await screen.findByText("Saving to the shared folder…");
+
+      const second = { preventDefault: vi.fn() };
+      await act(async () => {
+        void closeHandlers[closeHandlers.length - 1](second);
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(second.preventDefault).toHaveBeenCalledTimes(1);
+      expect(invokeMock.mock.calls.filter((c) => c[0] === "shared_book_close")).toHaveLength(2);
+      await act(async () => {
+        release(sessionStatus);
+      });
+      await waitFor(() => expect(destroyMock).toHaveBeenCalledTimes(1));
+    });
+
+    it("a failed destroy with no shared session can be retried by closing again", async () => {
+      useSharedSettings();
+      installBackend(makeStatus(), true);
+      sessionStatus = makeStatus({ mode: "local", state: null });
+      render(<App />);
+      await screen.findByText("Checking the shared folder…");
+      destroyMock.mockRejectedValueOnce(new Error("destroy failed"));
+      const handler = await waitForCloseHandler();
+      await act(async () => {
+        await handler({ preventDefault: vi.fn() }).catch(() => {});
+      });
+      expect(destroyMock).toHaveBeenCalledTimes(1);
+
+      const second = await requestClose();
+
+      expect(second.preventDefault).not.toHaveBeenCalled();
+      expect(destroyMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("close in the gate phase destroys without calling shared_book_close", async () => {
+      useSharedSettings();
+      installBackend(makeStatus(), true);
+      sessionStatus = makeStatus({ mode: "local", state: null });
+      render(<App />);
+      await screen.findByText("Checking the shared folder…");
+
+      const event = await requestClose();
+
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(destroyMock).toHaveBeenCalledTimes(1);
+      expect(invokeMock.mock.calls.map((c) => c[0])).not.toContain("shared_book_close");
+    });
+
+    describe("close failure", () => {
+      async function openAndFailClose() {
+        useSharedSettings();
+        installBackend(makeStatus());
+        render(<App />);
+        await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+        closeResult = async () => {
+          throw new Error("share offline");
+        };
+        await requestClose();
+        await screen.findByRole("button", { name: "Retry" });
+      }
+
+      it("shows the error with Retry, Quit anyway and Cancel, without destroying", async () => {
+        await openAndFailClose();
+
+        expect(screen.getByText("share offline")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Quit anyway" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+        expect(
+          screen.getByText(/Your changes stay on this computer and will be offered next time/),
+        ).toBeTruthy();
+        expect(destroyMock).not.toHaveBeenCalled();
+      });
+
+      it("Retry repeats the close and destroys on success", async () => {
+        const user = userEvent.setup();
+        await openAndFailClose();
+        closeResult = async () => sessionStatus;
+
+        await user.click(screen.getByRole("button", { name: "Retry" }));
+
+        await waitFor(() => expect(destroyMock).toHaveBeenCalledTimes(1));
+        expect(invokeMock.mock.calls.filter((c) => c[0] === "shared_book_close")).toHaveLength(2);
+      });
+
+      it("Quit anyway destroys the window", async () => {
+        const user = userEvent.setup();
+        await openAndFailClose();
+
+        await user.click(screen.getByRole("button", { name: "Quit anyway" }));
+
+        expect(destroyMock).toHaveBeenCalledTimes(1);
+      });
+
+      it("Cancel dismisses the overlay and keeps the app running", async () => {
+        const user = userEvent.setup();
+        await openAndFailClose();
+
+        await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+        expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+        expect(destroyMock).not.toHaveBeenCalled();
+        expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeTruthy();
+      });
     });
   });
 });
