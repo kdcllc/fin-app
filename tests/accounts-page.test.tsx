@@ -3,7 +3,14 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { postTransaction, type LedgerAccount } from "../src/core";
+import {
+  finish,
+  getRegister,
+  postTransaction,
+  setCleared,
+  startOrResume,
+  type LedgerAccount,
+} from "../src/core";
 import { AccountsPage } from "../src/pages/AccountsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -66,8 +73,10 @@ afterEach(() => {
   t.close();
 });
 
-function renderPage() {
-  return render(<AccountsPage repos={t.repos} onOpenRegister={onOpenRegister} />);
+function renderPage(onReconcile?: (accountId: number) => void) {
+  return render(
+    <AccountsPage repos={t.repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />,
+  );
 }
 
 async function ownCell(id: number) {
@@ -428,5 +437,34 @@ describe("AccountsPage subtype and parent rules", () => {
       const saved = await t.repos.ledger.getAccount(checking.id);
       expect(saved).toMatchObject({ parent_id: other.id, subtype: "bank" });
     });
+  });
+});
+
+describe("AccountsPage reconcile info", () => {
+  it("shows reconciled balance and last date (never when none), and the Reconcile button calls back", async () => {
+    const user = userEvent.setup();
+    const onReconcile = vi.fn();
+    const rows = await getRegister(t.repos.ledger, checking.id, {});
+    await setCleared(t.repos.ledger, checking.id, rows[0].transaction_id, true);
+    await startOrResume(t.repos.ledger, checking.id, "2020-02-01", 50000);
+    await finish(t.repos.ledger, checking.id);
+
+    renderPage(onReconcile);
+    expect((await screen.findByTestId(`reconciled-${checking.id}`)).textContent).toBe("$500.00");
+    expect(screen.getByTestId(`last-reconciled-${checking.id}`).textContent).toBe("2020-02-01");
+    expect(screen.getByTestId(`last-reconciled-${card.id}`).textContent).toBe("never");
+    expect(screen.getByTestId(`reconciled-${groceries.id}`).textContent).toBe("");
+    expect(screen.queryByRole("button", { name: "Reconcile Groceries" })).toBeNull();
+    const rootAsset = await sys("root_asset");
+    expect(rootAsset.placeholder).toBe(true);
+    expect(screen.queryByRole("button", { name: `Reconcile ${rootAsset.name}` })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Reconcile Checking X" }));
+    expect(onReconcile).toHaveBeenCalledWith(checking.id);
+  });
+
+  it("renders no Reconcile buttons without the prop", async () => {
+    renderPage();
+    await screen.findByTestId(`own-${checking.id}`);
+    expect(screen.queryByRole("button", { name: /^Reconcile/ })).toBeNull();
   });
 });

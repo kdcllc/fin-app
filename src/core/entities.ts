@@ -232,6 +232,33 @@ export interface NewLedgerAccount {
 
 export type LedgerAccountPatch = Partial<Omit<NewLedgerAccount, "type">> & { archived?: boolean };
 
+/** One reconciliation session of an account (`in_progress` until finished). */
+export interface Reconciliation {
+  id: number;
+  account_id: number;
+  /** ISO date `YYYY-MM-DD`. */
+  statement_date: string;
+  /** Statement ending balance in natural sign, integer cents. */
+  ending_balance_cents: number;
+  status: "in_progress" | "finished";
+  /** Splits turned reconciled by `finish`; 0 while in progress. */
+  split_count: number;
+  started_at: string;
+  finished_at: string | null;
+}
+
+/** One unreconciled/cleared transaction of an account, as the reconcile screen lists it. */
+export interface ReconcileCandidate {
+  transaction_id: number;
+  /** ISO date `YYYY-MM-DD`. */
+  date: string;
+  payee_id: number | null;
+  memo: string | null;
+  /** Raw (debit-positive) integer cents, summed over this account's splits in the transaction. */
+  amount_cents: number;
+  reconcile_state: "n" | "c";
+}
+
 export interface Split {
   id: number;
   transaction_id: number;

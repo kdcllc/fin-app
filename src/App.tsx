@@ -21,6 +21,7 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { GnuCashPage } from "./pages/GnuCashPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { ReconcilePage } from "./pages/ReconcilePage";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
 import { SharedBookGate } from "./SharedBookGate";
 import { SharedStatusBar } from "./SharedStatusBar";
@@ -34,6 +35,7 @@ import "./App.css";
 
 type PageId =
   | "dashboard"
+  | "reconcile"
   | "accounts"
   | "register"
   | "bills"
@@ -129,6 +131,7 @@ function App() {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [page, setPage] = useState<PageId>("dashboard");
   const [registerAccountId, setRegisterAccountId] = useState<number | undefined>(undefined);
+  const [reconcileAccountId, setReconcileAccountId] = useState<number | undefined>(undefined);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [updateNotice, setUpdateNotice] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState(false);
@@ -357,6 +360,11 @@ function App() {
     setPage("register");
   }
 
+  function handleReconcile(accountId: number) {
+    setReconcileAccountId(accountId);
+    setPage("reconcile");
+  }
+
   const active = PAGES.find((p) => p.id === page) ?? PAGES[0];
   return (
     <>
@@ -403,7 +411,13 @@ function App() {
               </button>
             </div>
           )}
-          {active.id === "settings" ? (
+          {page === "reconcile" && reconcileAccountId !== undefined ? (
+            <ReconcilePage
+              repos={phase.repos}
+              accountId={reconcileAccountId}
+              onClose={handleOpenRegister}
+            />
+          ) : active.id === "settings" ? (
             <SettingsPage
               settings={phase.settings}
               onUpdate={handleSettingsUpdate}
@@ -416,9 +430,17 @@ function App() {
               initialYear={phase.settings.defaultYear ?? undefined}
             />
           ) : active.id === "accounts" ? (
-            <AccountsPage repos={phase.repos} onOpenRegister={handleOpenRegister} />
+            <AccountsPage
+              repos={phase.repos}
+              onOpenRegister={handleOpenRegister}
+              onReconcile={handleReconcile}
+            />
           ) : active.id === "register" ? (
-            <RegisterPage repos={phase.repos} initialAccountId={registerAccountId} />
+            <RegisterPage
+              repos={phase.repos}
+              initialAccountId={registerAccountId}
+              onReconcile={handleReconcile}
+            />
           ) : active.id === "entities" ? (
             <EntityManagementPage repos={phase.repos} />
           ) : active.id === "payments" ? (

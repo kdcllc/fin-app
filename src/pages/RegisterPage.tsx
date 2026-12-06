@@ -8,6 +8,7 @@ import {
   DatabaseLockedError,
   ForeignKeyViolationError,
   ReconciledTransactionError,
+  ReconciliationError,
   UnbalancedTransactionError,
   ValidationError,
   createIncome,
@@ -15,8 +16,11 @@ import {
   deleteTransaction,
   formatLocalIsoDate,
   getRegister,
+  isReconcilable,
   naturalBalance,
   postTransaction,
+  setCleared,
+  unreconcile,
   updateTransaction,
   type LedgerAccount,
   type Payee,
@@ -30,6 +34,8 @@ export interface RegisterPageProps {
   repos: Repositories;
   /** Account to show first; a missing or placeholder id falls back to the first funding account. */
   initialAccountId?: number;
+  /** Opens the Reconcile page for an account; the Reconcile button renders only when given. */
+  onReconcile?: (accountId: number) => void;
 }
 
 interface SplitDraft {
@@ -58,7 +64,8 @@ function toUiErrorMessage(error: unknown): string {
     error instanceof ValidationError ||
     error instanceof ForeignKeyViolationError ||
     error instanceof UnbalancedTransactionError ||
-    error instanceof ReconciledTransactionError
+    error instanceof ReconciledTransactionError ||
+    error instanceof ReconciliationError
   ) {
     return error.message;
   }
@@ -112,7 +119,7 @@ function blankSplit(accountId = ""): SplitDraft {
   return { key: nextSplitKey++, accountId, amount: "", memo: "", reconcileState: "n" };
 }
 
-export function RegisterPage({ repos, initialAccountId }: RegisterPageProps) {
+export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterPageProps) {
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
   const [payees, setPayees] = useState<Payee[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
@@ -128,6 +135,7 @@ export function RegisterPage({ repos, initialAccountId }: RegisterPageProps) {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
+  const [unreconcileConfirmId, setUnreconcileConfirmId] = useState<number | null>(null);
 
   const [transferFrom, setTransferFrom] = useState("");
   const [transferTo, setTransferTo] = useState("");
@@ -339,6 +347,35 @@ export function RegisterPage({ repos, initialAccountId }: RegisterPageProps) {
     }
   }
 
+  async function handleReconcileClick(row: RegisterRow) {
+    if (selectedId === null) return;
+    clearMessages();
+    if (row.reconcile_state === "y") {
+      setUnreconcileConfirmId(row.transaction_id);
+      return;
+    }
+    try {
+      await setCleared(repos.ledger, selectedId, row.transaction_id, row.reconcile_state === "n");
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setError(toUiErrorMessage(e));
+    }
+  }
+
+  async function handleConfirmUnreconcile(transactionId: number) {
+    if (selectedId === null) return;
+    clearMessages();
+    try {
+      await unreconcile(repos.ledger, selectedId, transactionId);
+      setUnreconcileConfirmId(null);
+      setStatus("Transaction un-reconciled.");
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setUnreconcileConfirmId(null);
+      setError(toUiErrorMessage(e));
+    }
+  }
+
   async function handleTransfer(event: FormEvent) {
     event.preventDefault();
     clearMessages();
@@ -420,6 +457,7 @@ export function RegisterPage({ repos, initialAccountId }: RegisterPageProps) {
             value={selectedId === null ? "" : String(selectedId)}
             onChange={(e) => {
               setChoice(Number(e.target.value));
+              setUnreconcileConfirmId(null);
               setDeleteConfirmId(null);
             }}
           >
@@ -440,6 +478,17 @@ export function RegisterPage({ repos, initialAccountId }: RegisterPageProps) {
         <button type="button" onClick={openNewEditor} disabled={selectedId === null}>
           Add transaction
         </button>
+        {onReconcile !== undefined &&
+          selectedId !== null &&
+          selectedType !== null &&
+          isReconcilable(selectedType) && (
+            <>
+              {" "}
+              <button type="button" onClick={() => onReconcile(selectedId)}>
+                Reconcile
+              </button>
+            </>
+          )}
       </div>
 
       {editor !== null && (
@@ -579,6 +628,7 @@ export function RegisterPage({ repos, initialAccountId }: RegisterPageProps) {
               <th scope="col">Increase</th>
               <th scope="col">Decrease</th>
               <th scope="col">Balance</th>
+              <th scope="col">R</th>
               <th scope="col">Actions</th>
             </tr>
           </thead>
@@ -602,6 +652,30 @@ export function RegisterPage({ repos, initialAccountId }: RegisterPageProps) {
                   </td>
                   <td data-testid={`balance-${row.transaction_id}`}>
                     {formatReportDollars(balance)}
+                  </td>
+                  <td>
+                    {unreconcileConfirmId === row.transaction_id ? (
+                      <span role="group" aria-label={`Confirm un-reconcile ${row.date}`}>
+                        Un-reconcile this transaction? It becomes editable again.{" "}
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmUnreconcile(row.transaction_id)}
+                        >
+                          Confirm un-reconcile
+                        </button>{" "}
+                        <button type="button" onClick={() => setUnreconcileConfirmId(null)}>
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Reconcile state ${row.transaction_id}`}
+                        onClick={() => void handleReconcileClick(row)}
+                      >
+                        {row.reconcile_state}
+                      </button>
+                    )}
                   </td>
                   <td>
                     {confirming ? (

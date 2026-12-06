@@ -15,6 +15,7 @@ const reposStub: Repositories = {
   ledger: {
     listAccounts: vi.fn(async () => []),
     sumSplitsByAccount: vi.fn(async () => []),
+    listReconcileSummaries: vi.fn(async () => []),
   } as unknown as Repositories["ledger"],
   payees: {
     list: vi.fn(async () => []),
@@ -260,6 +261,29 @@ describe("app shell acceptance behavior", () => {
       await screen.findByRole("heading", { level: 1, name: "Register" });
       const select = (await screen.findByLabelText("Register account")) as HTMLSelectElement;
       await waitFor(() => expect(select.value).toBe("3"));
+    });
+
+    it("opens the Reconcile page from Accounts and Back returns to that Register", async () => {
+      ledgerStub.getInProgressReconciliation = vi.fn(async () => null);
+      ledgerStub.listFinishedReconciliations = vi.fn(async () => []);
+      try {
+        const user = userEvent.setup();
+        await openAccounts(user);
+
+        await user.click(await screen.findByRole("button", { name: "Reconcile Savings Z" }));
+        await screen.findByRole("heading", { level: 1, name: "Reconcile" });
+        expect(await screen.findByText("Savings Z")).toBeTruthy();
+        const current = document.querySelectorAll(".nav-item.active");
+        expect(current.length).toBe(0);
+
+        await user.click(screen.getByRole("button", { name: "Back" }));
+        await screen.findByRole("heading", { level: 1, name: "Register" });
+        const select = (await screen.findByLabelText("Register account")) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe("3"));
+      } finally {
+        delete ledgerStub.getInProgressReconciliation;
+        delete ledgerStub.listFinishedReconciliations;
+      }
     });
 
     it("falls back to the first funding account when a placeholder row is clicked", async () => {

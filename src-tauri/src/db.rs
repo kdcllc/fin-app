@@ -69,6 +69,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         10,
         include_str!("../migrations/0010_gnucash_import_links.sql"),
     ),
+    (
+        11,
+        include_str!("../migrations/0011_reconciliations.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1116,13 +1120,14 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0010).
+    /// Tables after all shipped migrations (0001–0011).
     const EXPECTED_TABLES: &[&str] = &[
         "accounts",
         "gnucash_import_links",
         "import_log",
         "legacy_category_map",
         "payees",
+        "reconciliations",
         "recurring_bill_suggestion_dismissals",
         "recurring_bills",
         "splits",
@@ -1223,7 +1228,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 10, "latest migration should be version 10");
+        assert_eq!(LATEST_VERSION, 11, "latest migration should be version 11");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -1884,10 +1889,37 @@ mod tests {
         let _state = open_session(&book.path_str());
 
         let conn = inspect(&book.path);
-        assert_eq!(user_version(&conn).unwrap(), 10);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
         assert!(table_names(&conn).contains(&"gnucash_import_links".to_string()));
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn open_book_migrates_v10_book_to_v11_with_reconciliations_table() {
+        let book = TempBook::new("v10to11");
+        fs::create_dir_all(book.path.parent().unwrap()).unwrap();
+        {
+            let mut conn = Connection::open(&book.path).unwrap();
+            apply_migrations(&mut conn, &MIGRATIONS[..10]).unwrap();
+        }
+        assert_eq!(user_version(&inspect(&book.path)).unwrap(), 10);
+
+        let _state = open_session(&book.path_str());
+
+        let conn = inspect(&book.path);
+        assert_eq!(user_version(&conn).unwrap(), 11);
+        assert!(table_names(&conn).contains(&"reconciliations".to_string()));
+        assert_eq!(table_names(&conn), EXPECTED_TABLES);
+
+        let insert = "INSERT INTO reconciliations
+             (account_id, statement_date, ending_balance_cents, status, started_at)
+             VALUES (1, '2026-01-31', 0, 'in_progress', '2026-02-01T00:00:00Z')";
+        conn.execute(insert, []).unwrap();
+        assert!(
+            conn.execute(insert, []).is_err(),
+            "a second in_progress reconciliation for the same account must fail"
+        );
     }
 
     #[test]

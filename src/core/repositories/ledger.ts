@@ -7,7 +7,9 @@ import type {
   LedgerAccountPatch,
   NewLedgerAccount,
   NewTransaction,
+  ReconcileCandidate,
   ReconcileState,
+  Reconciliation,
   Split,
   Transaction,
   TransactionSource,
@@ -58,6 +60,13 @@ export interface TransactionRefRow {
   external_ref: string;
   /** Same predicate as the payments facade: payee, exactly two splits, EXPENSE + ASSET/LIABILITY. */
   payment_shaped: boolean;
+}
+
+/** Per-account reconcile summary row (raw, debit-positive sum of the account's `y` splits). */
+export interface ReconcileSummaryRow {
+  account_id: number;
+  reconciled_raw_cents: number;
+  last_statement_date: string | null;
 }
 
 /** 4 bound params per key; 100 keys stays far below SQLite's variable limit. */
@@ -188,6 +197,48 @@ export interface LedgerRepo {
   ): Promise<{ txn_guid: string; transaction_id: number }[]>;
   /** Write a whole GnuCash book import (accounts, payees, transactions, links) in one batch. */
   importGnucashBook(input: GnucashBookImportInput): Promise<GnucashBookImportResult>;
+  /** Raw (debit-positive) sum of the account's reconciled (`y`) splits. */
+  sumReconciledRaw(accountId: number): Promise<number>;
+  /** Raw sum of the account's cleared (`c`) splits in transactions dated on or before `toDate`. */
+  sumClearedRaw(accountId: number, toDate: string): Promise<number>;
+  /** The account's `n`/`c` splits grouped per transaction, dated on or before `toDate` when given; by date then id. */
+  listReconcileCandidates(accountId: number, toDate?: string): Promise<ReconcileCandidate[]>;
+  /** Set `toState` on the account's splits in `transactionId` that currently have a state in `fromStates` (one batch). */
+  setSplitStates(
+    accountId: number,
+    transactionId: number,
+    fromStates: ReconcileState[],
+    toState: ReconcileState,
+  ): Promise<void>;
+  /** The account's in-progress reconciliation, or `null`. */
+  getInProgressReconciliation(accountId: number): Promise<Reconciliation | null>;
+  /** Insert an in-progress reconciliation (one per account, enforced by the schema). */
+  insertInProgressReconciliation(
+    accountId: number,
+    statementDate: string,
+    endingBalanceCents: number,
+    startedAt: string,
+  ): Promise<Reconciliation>;
+  /** Update the date and ending balance of an in-progress row. */
+  updateInProgressReconciliation(
+    id: number,
+    statementDate: string,
+    endingBalanceCents: number,
+  ): Promise<Reconciliation | null>;
+  /**
+   * One batch: record `split_count`/`finished_at` and mark the row finished, and turn the
+   * account's `c` splits dated on or before `toDate` into `y`. Returns the finished row.
+   */
+  finishReconciliation(
+    id: number,
+    accountId: number,
+    toDate: string,
+    finishedAt: string,
+  ): Promise<Reconciliation | null>;
+  /** The account's finished reconciliations, newest first. */
+  listFinishedReconciliations(accountId: number): Promise<Reconciliation[]>;
+  /** For every account: raw reconciled sum and the latest finished statement date. */
+  listReconcileSummaries(): Promise<ReconcileSummaryRow[]>;
 }
 
 interface AccountRow {
@@ -228,6 +279,9 @@ interface TransactionRow {
 
 const TRANSACTION_COLUMNS =
   "id, date, payee_id, memo, source, external_ref, source_sheet, source_row, source_col, occurrence_index, import_account_id, import_amount_cents, created_at";
+
+const RECONCILIATION_COLUMNS =
+  "id, account_id, statement_date, ending_balance_cents, status, split_count, started_at, finished_at";
 
 const SPLIT_INSERT_SQL =
   "INSERT INTO splits (transaction_id, account_id, amount_cents, memo, reconcile_state) VALUES (?, ?, ?, ?, ?)";
@@ -451,6 +505,14 @@ export function createLedgerRepo(db: Database): LedgerRepo {
     return false;
   }
 
+  async function getReconciliation(id: number): Promise<Reconciliation | null> {
+    const rows = await db.select<Reconciliation>(
+      `SELECT ${RECONCILIATION_COLUMNS} FROM reconciliations WHERE id = ?`,
+      [id],
+    );
+    return rows[0] ?? null;
+  }
+
   return {
     async listAccounts() {
       const rows = await db.select<AccountRow>(
@@ -581,7 +643,7 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       if (existing.system_role !== null) {
         throw new ValidationError("System accounts cannot be deleted.");
       }
-      const [splits, children, payees, imports] = await Promise.all([
+      const [splits, children, payees, imports, reconciliations] = await Promise.all([
         count("SELECT COUNT(*) AS count FROM splits WHERE account_id = ?", [id]),
         count("SELECT COUNT(*) AS count FROM accounts WHERE parent_id = ?", [id]),
         count(
@@ -589,8 +651,9 @@ export function createLedgerRepo(db: Database): LedgerRepo {
           [id, id],
         ),
         count("SELECT COUNT(*) AS count FROM transactions WHERE import_account_id = ?", [id]),
+        count("SELECT COUNT(*) AS count FROM reconciliations WHERE account_id = ?", [id]),
       ]);
-      if (splits > 0 || children > 0 || payees > 0 || imports > 0) {
+      if (splits > 0 || children > 0 || payees > 0 || imports > 0 || reconciliations > 0) {
         throw new EntityInUseError(
           `Account ${id} is still referenced by splits, child accounts or payee defaults.`,
         );
@@ -788,6 +851,125 @@ export function createLedgerRepo(db: Database): LedgerRepo {
         transactions_inserted: input.transactions.length,
         links_created: input.links.length,
       };
+    },
+
+    async sumReconciledRaw(accountId) {
+      const rows = await db.select<{ total: number }>(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM splits WHERE account_id = ? AND reconcile_state = 'y'",
+        [accountId],
+      );
+      return rows[0]?.total ?? 0;
+    },
+
+    async sumClearedRaw(accountId, toDate) {
+      const rows = await db.select<{ total: number }>(
+        `SELECT COALESCE(SUM(s.amount_cents), 0) AS total
+         FROM splits s JOIN transactions t ON t.id = s.transaction_id
+         WHERE s.account_id = ? AND s.reconcile_state = 'c' AND t.date <= ?`,
+        [accountId, toDate],
+      );
+      return rows[0]?.total ?? 0;
+    },
+
+    async listReconcileCandidates(accountId, toDate) {
+      const params: SqlValue[] = [accountId];
+      let dateFilter = "";
+      if (toDate !== undefined) {
+        dateFilter = " AND t.date <= ?";
+        params.push(toDate);
+      }
+      return db.select<ReconcileCandidate>(
+        `SELECT t.id AS transaction_id, t.date AS date, t.payee_id AS payee_id, t.memo AS memo,
+                SUM(s.amount_cents) AS amount_cents, MAX(s.reconcile_state) AS reconcile_state
+         FROM splits s JOIN transactions t ON t.id = s.transaction_id
+         WHERE s.account_id = ? AND s.reconcile_state IN ('n', 'c')${dateFilter}
+         GROUP BY t.id
+         ORDER BY t.date, t.id`,
+        params,
+      );
+    },
+
+    async setSplitStates(accountId, transactionId, fromStates, toState) {
+      if (fromStates.length === 0) return;
+      const placeholders = fromStates.map(() => "?").join(", ");
+      await db.batch([
+        {
+          sql: `UPDATE splits SET reconcile_state = ? WHERE account_id = ? AND transaction_id = ? AND reconcile_state IN (${placeholders})`,
+          params: [toState, accountId, transactionId, ...fromStates],
+        },
+      ]);
+    },
+
+    async getInProgressReconciliation(accountId) {
+      const rows = await db.select<Reconciliation>(
+        `SELECT ${RECONCILIATION_COLUMNS} FROM reconciliations WHERE account_id = ? AND status = 'in_progress'`,
+        [accountId],
+      );
+      return rows[0] ?? null;
+    },
+
+    async insertInProgressReconciliation(accountId, statementDate, endingBalanceCents, startedAt) {
+      const [result] = await db.batch([
+        {
+          sql: "INSERT INTO reconciliations (account_id, statement_date, ending_balance_cents, status, started_at) VALUES (?, ?, ?, 'in_progress', ?)",
+          params: [accountId, statementDate, endingBalanceCents, startedAt],
+        },
+      ]);
+      const created = await getReconciliation(result.lastInsertId);
+      if (created === null) throw new Error("Reconciliation insert did not persist.");
+      return created;
+    },
+
+    async updateInProgressReconciliation(id, statementDate, endingBalanceCents) {
+      await db.batch([
+        {
+          sql: "UPDATE reconciliations SET statement_date = ?, ending_balance_cents = ? WHERE id = ? AND status = 'in_progress'",
+          params: [statementDate, endingBalanceCents, id],
+        },
+      ]);
+      return getReconciliation(id);
+    },
+
+    async finishReconciliation(id, accountId, toDate, finishedAt) {
+      await db.batch([
+        // Counts the `c` splits BEFORE the next statement converts them.
+        {
+          sql: `UPDATE reconciliations
+                SET status = 'finished', finished_at = ?,
+                    split_count = (SELECT COUNT(*) FROM splits s JOIN transactions t ON t.id = s.transaction_id
+                                   WHERE s.account_id = ? AND s.reconcile_state = 'c' AND t.date <= ?)
+                WHERE id = ? AND status = 'in_progress'`,
+          params: [finishedAt, accountId, toDate, id],
+        },
+        {
+          sql: `UPDATE splits SET reconcile_state = 'y'
+                WHERE account_id = ? AND reconcile_state = 'c'
+                  AND transaction_id IN (SELECT id FROM transactions WHERE date <= ?)`,
+          params: [accountId, toDate],
+        },
+      ]);
+      return getReconciliation(id);
+    },
+
+    async listFinishedReconciliations(accountId) {
+      return db.select<Reconciliation>(
+        `SELECT ${RECONCILIATION_COLUMNS} FROM reconciliations
+         WHERE account_id = ? AND status = 'finished'
+         ORDER BY statement_date DESC, id DESC`,
+        [accountId],
+      );
+    },
+
+    async listReconcileSummaries() {
+      return db.select<ReconcileSummaryRow>(
+        `SELECT a.id AS account_id,
+                COALESCE((SELECT SUM(s.amount_cents) FROM splits s
+                          WHERE s.account_id = a.id AND s.reconcile_state = 'y'), 0) AS reconciled_raw_cents,
+                (SELECT MAX(r.statement_date) FROM reconciliations r
+                 WHERE r.account_id = a.id AND r.status = 'finished') AS last_statement_date
+         FROM accounts a
+         ORDER BY a.id`,
+      );
     },
   };
 }
