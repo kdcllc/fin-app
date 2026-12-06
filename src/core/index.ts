@@ -94,6 +94,20 @@ export {
   setOpeningBalance,
   updateTransaction,
 } from "./ledger";
+export {
+  ReconciliationError,
+  finish,
+  getBalances,
+  getInProgress,
+  getReconcileSummaries,
+  isReconcilable,
+  listCandidates,
+  listHistory,
+  setCleared,
+  startOrResume,
+  unreconcile,
+} from "./reconciliation";
+export type { ReconcileBalances, ReconcileSummary } from "./reconciliation";
 export type {
   AccountTreeNode,
   AccountTreeOptions,
@@ -108,6 +122,7 @@ export type {
   GnucashBookImportResult,
   LedgerRepo,
   RegisterQuery,
+  ReconcileSummaryRow,
   RegisterSplitRow,
 } from "./repositories/ledger";
 export type {
@@ -119,7 +134,9 @@ export type {
   NewLedgerAccount,
   NewSplit,
   NewTransaction,
+  ReconcileCandidate,
   ReconcileState,
+  Reconciliation,
   Split,
   Transaction,
   TransactionSource,

@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { listHistory, postTransaction, type LedgerAccount } from "../src/core";
+import { ReconcilePage } from "../src/pages/ReconcilePage";
+import { openTestDb, type TestDb } from "./support/test-db";
+
+let t: TestDb;
+let checking: LedgerAccount;
+let card: LedgerAccount;
+let onClose: ReturnType<typeof vi.fn>;
+
+async function sys(role: "root_asset" | "root_liability" | "root_expense" | "opening_balances") {
+  const account = await t.repos.ledger.getSystemAccount(role);
+  if (account === null) throw new Error(`missing ${role}`);
+  return account;
+}
+
+beforeEach(async () => {
+  t = openTestDb();
+  onClose = vi.fn();
+  const ledger = t.repos.ledger;
+  checking = await ledger.insertAccount({
+    name: "Checking Q",
+    type: "ASSET",
+    subtype: "bank",
+    parent_id: (await sys("root_asset")).id,
+  });
+  card = await ledger.insertAccount({
+    name: "Card Q",
+    type: "LIABILITY",
+    subtype: "credit_card",
+    parent_id: (await sys("root_liability")).id,
+  });
+  const groceries = await ledger.insertAccount({
+    name: "Groceries Q",
+    type: "EXPENSE",
+    parent_id: (await sys("root_expense")).id,
+  });
+  const equity = (await sys("opening_balances")).id;
+  const store = await t.repos.payees.insert({ name: "Corner Store" });
+  await postTransaction(ledger, {
+    date: "2020-01-02",
+    memo: "Opening",
+    splits: [
+      { account_id: checking.id, amount_cents: 50000 },
+      { account_id: equity, amount_cents: -50000 },
+    ],
+  });
+  await postTransaction(ledger, {
+    date: "2020-02-01",
+    payee_id: store.id,
+    memo: "Food",
+    splits: [
+      { account_id: groceries.id, amount_cents: 3000 },
+      { account_id: checking.id, amount_cents: -3000 },
+    ],
+  });
+  await postTransaction(ledger, {
+    date: "2020-06-01",
+    memo: "Later food",
+    splits: [
+      { account_id: groceries.id, amount_cents: 1000 },
+      { account_id: checking.id, amount_cents: -1000 },
+    ],
+  });
+  await postTransaction(ledger, {
+    date: "2020-02-05",
+    memo: "Card food",
+    splits: [
+      { account_id: groceries.id, amount_cents: 4000 },
+      { account_id: card.id, amount_cents: -4000 },
+    ],
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  t.close();
+});
+
+function renderPage(accountId: number) {
+  return render(<ReconcilePage repos={t.repos} accountId={accountId} onClose={onClose} />);
+}
+
+async function start(
+  user: ReturnType<typeof userEvent.setup>,
+  date: string,
+  balance: string,
+  label = "Start",
+) {
+  fireEvent.change(await screen.findByLabelText("Statement date"), { target: { value: date } });
+  const input = screen.getByLabelText("Ending balance");
+  await user.clear(input);
+  await user.type(input, balance);
+  await user.click(screen.getByRole("button", { name: label }));
+}
+
+const difference = () => screen.getByTestId("reconcile-difference").textContent;
+
+describe("ReconcilePage", () => {
+  it("starts a reconciliation and lists candidates in natural sign", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    expect(await screen.findByText("Checking Q")).toBeTruthy();
+    await start(user, "2020-02-15", "470.00");
+    await screen.findByLabelText(/Clear 2020-01-02/);
+    expect(screen.getByLabelText(/Clear 2020-02-01 Corner Store/)).toBeTruthy();
+    expect(screen.getByText("500.00")).toBeTruthy();
+    expect(screen.getByText("-30.00")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+    expect(screen.queryByLabelText(/Clear 2020-06-01/)).toBeNull();
+  });
+
+  it("ticking changes the difference; Finish enabled only at zero; finishing records history", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await start(user, "2020-02-15", "470.00");
+    const opening = await screen.findByLabelText(/Clear 2020-01-02/);
+    await waitFor(() => expect(difference()).toBe("470.00"));
+    const finishBtn = screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement;
+    expect(finishBtn.disabled).toBe(true);
+
+    await user.click(opening);
+    await waitFor(() => expect(difference()).toBe("-30.00"));
+    expect(finishBtn.disabled).toBe(true);
+
+    await user.click(screen.getByLabelText(/Clear 2020-02-01/));
+    await waitFor(() => expect(difference()).toBe("0.00"));
+    await waitFor(() => expect(finishBtn.disabled).toBe(false));
+
+    await user.click(finishBtn);
+    await screen.findByText("Reconciled 2 transactions");
+    const history = await listHistory(t.repos.ledger, checking.id);
+    expect(history).toHaveLength(1);
+    expect(history[0].split_count).toBe(2);
+    expect(screen.getByText("2020-02-15")).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(onClose).toHaveBeenCalledWith(checking.id);
+  });
+
+  it("Save and close then reopening resumes with ticks kept", async () => {
+    const user = userEvent.setup();
+    const first = renderPage(checking.id);
+    await start(user, "2020-02-15", "470.00");
+    await user.click(await screen.findByLabelText(/Clear 2020-01-02/));
+    await waitFor(() => expect(difference()).toBe("-30.00"));
+    await user.click(screen.getByRole("button", { name: "Save and close" }));
+    expect(onClose).toHaveBeenCalledWith(checking.id);
+    first.unmount();
+
+    renderPage(checking.id);
+    const box = (await screen.findByLabelText(/Clear 2020-01-02/)) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect((screen.getByLabelText("Statement date") as HTMLInputElement).value).toBe("2020-02-15");
+    expect((screen.getByLabelText("Ending balance") as HTMLInputElement).value).toBe("470.00");
+    await waitFor(() => expect(difference()).toBe("-30.00"));
+  });
+
+  it("later toggle shows a disabled later-dated row that never changes the difference", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await start(user, "2020-02-15", "470.00");
+    await screen.findByLabelText(/Clear 2020-01-02/);
+    await waitFor(() => expect(difference()).toBe("470.00"));
+    expect(screen.queryByLabelText(/Clear 2020-06-01/)).toBeNull();
+
+    await user.click(screen.getByLabelText("Show transactions after the statement date"));
+    const later = (await screen.findByLabelText(/Clear 2020-06-01/)) as HTMLInputElement;
+    expect(later.disabled).toBe(true);
+    expect(screen.getByText(/after statement date/)).toBeTruthy();
+    await user.click(later);
+    expect(difference()).toBe("470.00");
+  });
+
+  it("handles a LIABILITY account in natural sign", async () => {
+    const user = userEvent.setup();
+    renderPage(card.id);
+    await start(user, "2020-02-28", "40.00");
+    const box = await screen.findByLabelText(/Clear 2020-02-05/);
+    expect(screen.getByText("40.00", { selector: "td" })).toBeTruthy();
+    await waitFor(() => expect(difference()).toBe("40.00"));
+    await user.click(box);
+    await waitFor(() => expect(difference()).toBe("0.00"));
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+  });
+
+  it("shows errors in an alert for a non-reconcilable account", async () => {
+    const user = userEvent.setup();
+    const root = await sys("root_asset");
+    renderPage(root.id);
+    await start(user, "2020-02-15", "1.00");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/cannot be reconciled/);
+  });
+});

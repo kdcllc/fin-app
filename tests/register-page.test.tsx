@@ -127,8 +127,10 @@ afterEach(() => {
   t.close();
 });
 
-function renderPage(initialAccountId?: number) {
-  return render(<RegisterPage repos={t.repos} initialAccountId={initialAccountId} />);
+function renderPage(initialAccountId?: number, onReconcile?: (accountId: number) => void) {
+  return render(
+    <RegisterPage repos={t.repos} initialAccountId={initialAccountId} onReconcile={onReconcile} />,
+  );
 }
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -592,5 +594,103 @@ describe("RegisterPage quick forms", () => {
         counterpart: "Bonus R",
       });
     });
+  });
+});
+
+describe("RegisterPage reconcile column", () => {
+  function rButton(tx: Transaction) {
+    return screen.getByRole("button", { name: `Reconcile state ${tx.id}` });
+  }
+  async function checkingState(tx: Transaction) {
+    const stored = await t.repos.ledger.getTransaction(tx.id);
+    return stored!.splits.find((x) => x.account_id === checking.id)!.reconcile_state;
+  }
+
+  it("renders the R column with each row's state", async () => {
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    expect(screen.getByRole("columnheader", { name: "R" })).toBeTruthy();
+    expect(rButton(shop1).textContent).toBe("n");
+  });
+
+  it("toggles n -> c -> n and persists through core", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await user.click(rButton(shop1));
+    await waitFor(() => expect(rButton(shop1).textContent).toBe("c"));
+    expect(await checkingState(shop1)).toBe("c");
+    await user.click(rButton(shop1));
+    await waitFor(() => expect(rButton(shop1).textContent).toBe("n"));
+    expect(await checkingState(shop1)).toBe("n");
+  });
+
+  it("confirms before un-reconciling; Cancel keeps y, confirm makes it c and editable", async () => {
+    const user = userEvent.setup();
+    const locked = await postTransaction(t.repos.ledger, {
+      date: "2020-04-01",
+      memo: "Locked",
+      splits: [
+        { account_id: groceries.id, amount_cents: 700 },
+        { account_id: checking.id, amount_cents: -700, reconcile_state: "y" },
+      ],
+    });
+    renderPage(checking.id);
+    await waitForRow(locked);
+    await user.click(rButton(locked));
+    expect(
+      screen.getByText(/Un-reconcile this transaction\? It becomes editable again\./),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(rButton(locked).textContent).toBe("y");
+    expect(await checkingState(locked)).toBe("y");
+
+    await user.click(rButton(locked));
+    await user.click(screen.getByRole("button", { name: "Confirm un-reconcile" }));
+    await waitFor(() => expect(rButton(locked).textContent).toBe("c"));
+    expect(await checkingState(locked)).toBe("c");
+    // editable again: delete is no longer blocked
+    await user.click(screen.getByRole("button", { name: `Delete transaction ${locked.id}` }));
+    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+    await waitFor(async () => expect(await t.repos.ledger.getTransaction(locked.id)).toBeNull());
+  });
+
+  it("drops an open un-reconcile confirm when the account is switched", async () => {
+    const user = userEvent.setup();
+    await t.repos.ledger.setSplitStates(checking.id, cardPayment.id, ["n"], "y");
+    renderPage(checking.id);
+    await waitForRow(cardPayment);
+    await user.click(rButton(cardPayment));
+    expect(screen.getByRole("button", { name: "Confirm un-reconcile" })).toBeTruthy();
+    await user.selectOptions(selector(), String(card.id));
+    await waitForRow(cardSpend);
+    expect(screen.queryByRole("button", { name: "Confirm un-reconcile" })).toBeNull();
+  });
+
+  it("shows the already-reconciled error in the page alert and keeps the split y", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await t.repos.ledger.setSplitStates(checking.id, shop1.id, ["n"], "y");
+    await user.click(rButton(shop1));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/already reconciled/);
+    expect(await checkingState(shop1)).toBe("y");
+  });
+
+  it("shows Reconcile only for reconcilable accounts and only with the prop", async () => {
+    const user = userEvent.setup();
+    const onReconcile = vi.fn();
+    const { unmount } = renderPage(checking.id);
+    await waitForRow(shop1);
+    expect(screen.queryByRole("button", { name: "Reconcile" })).toBeNull();
+    unmount();
+
+    renderPage(checking.id, onReconcile);
+    await waitForRow(shop1);
+    await user.click(screen.getByRole("button", { name: "Reconcile" }));
+    expect(onReconcile).toHaveBeenCalledWith(checking.id);
+
+    await user.selectOptions(selector(), String(groceries.id));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reconcile" })).toBeNull());
   });
 });

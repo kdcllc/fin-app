@@ -681,3 +681,68 @@ select {
   border: 1px solid var(--border);
   border-radius: 12px;
 }
+
+.reconcile-page .reconcile-form {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-end;
+  margin-bottom: 1rem;
+}
+
+.reconcile-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.reconcile-balances {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 0.25rem 1rem;
+  margin: 1rem 0;
+}
+
+.reconcile-balances dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.reconcile-toggle {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+.reconcile-candidates,
+.reconcile-history {
+  border-collapse: collapse;
+  margin-bottom: 1rem;
+}
+
+.reconcile-candidates th,
+.reconcile-candidates td,
+.reconcile-history th,
+.reconcile-history td {
+  padding: 0.25rem 0.75rem;
+  text-align: left;
+}
+
+.reconcile-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.reconcile-later {
+  opacity: 0.6;
+}
+
+.reconcile-later-label {
+  font-style: italic;
+}
+
+.reconcile-success {
+  font-weight: 600;
+}
+
+.reconcile-actions {
+  margin: 1rem 0;
+}

@@ -11,12 +11,15 @@ import {
   ValidationError,
   formatLocalIsoDate,
   getAccountTree,
+  getReconcileSummaries,
+  isReconcilable,
   naturalBalance,
   setOpeningBalance,
   type AccountSubtype,
   type AccountTreeNode,
   type AccountType,
   type LedgerAccount,
+  type ReconcileSummary,
   type Repositories,
 } from "../core";
 import { formatReportDollars } from "./report-charts";
@@ -25,6 +28,8 @@ export interface AccountsPageProps {
   repos: Repositories;
   /** Called with the account id when the user opens an account's register. */
   onOpenRegister: (accountId: number) => void;
+  /** Opens the Reconcile page for an account; the Reconcile button renders only when given. */
+  onReconcile?: (accountId: number) => void;
 }
 
 type FormMode = { kind: "add" } | { kind: "edit"; accountId: number } | null;
@@ -124,12 +129,13 @@ function descendantIds(accounts: LedgerAccount[], rootId: number): Set<number> {
   return ids;
 }
 
-export function AccountsPage({ repos, onOpenRegister }: AccountsPageProps) {
+export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPageProps) {
   const [asOf, setAsOf] = useState(() => formatLocalIsoDate(new Date()));
   const [showArchived, setShowArchived] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [tree, setTree] = useState<AccountTreeNode[]>([]);
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
+  const [summaries, setSummaries] = useState<Map<number, ReconcileSummary>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -146,13 +152,15 @@ export function AccountsPage({ repos, onOpenRegister }: AccountsPageProps) {
     let cancelled = false;
     (async () => {
       try {
-        const [nextTree, nextAccounts] = await Promise.all([
+        const [nextTree, nextAccounts, nextSummaries] = await Promise.all([
           getAccountTree(repos.ledger, { asOf, includeArchived: showArchived }),
           repos.ledger.listAccounts(),
+          getReconcileSummaries(repos.ledger),
         ]);
         if (cancelled) return;
         setTree(nextTree);
         setAccounts(nextAccounts);
+        setSummaries(nextSummaries);
         setError(null);
       } catch (e) {
         if (!cancelled) setError(toUiErrorMessage(e));
@@ -456,6 +464,8 @@ export function AccountsPage({ repos, onOpenRegister }: AccountsPageProps) {
               <th scope="col">Last 4</th>
               <th scope="col">Balance</th>
               <th scope="col">Rolled-up balance</th>
+              <th scope="col">Reconciled balance</th>
+              <th scope="col">Last reconciled</th>
               <th scope="col">Actions</th>
             </tr>
           </thead>
@@ -463,6 +473,8 @@ export function AccountsPage({ repos, onOpenRegister }: AccountsPageProps) {
             {rows.map(({ node, depth }) => {
               const { account } = node;
               const confirming = archiveConfirmId === account.id;
+              const reconcilable = isReconcilable(account.type) && !account.placeholder;
+              const summary = summaries.get(account.id);
               return (
                 <tr key={account.id} data-account-id={account.id}>
                   <td style={{ paddingLeft: `${depth * 1.25 + 0.5}rem` }}>
@@ -486,7 +498,24 @@ export function AccountsPage({ repos, onOpenRegister }: AccountsPageProps) {
                       naturalBalance(account.type, node.rolled_up_balance_cents),
                     )}
                   </td>
+                  <td data-testid={`reconciled-${account.id}`}>
+                    {reconcilable ? formatReportDollars(summary?.reconciledCents ?? 0) : ""}
+                  </td>
+                  <td data-testid={`last-reconciled-${account.id}`}>
+                    {reconcilable ? (summary?.lastStatementDate ?? "never") : ""}
+                  </td>
                   <td>
+                    {reconcilable && onReconcile !== undefined && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`Reconcile ${account.name}`}
+                          onClick={() => onReconcile(account.id)}
+                        >
+                          Reconcile
+                        </button>{" "}
+                      </>
+                    )}
                     {isProtected(account) ? null : confirming ? (
                       <span role="group" aria-label={`Confirm archive ${account.name}`}>
                         Archive {account.name}?{" "}
