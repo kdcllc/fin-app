@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 
+use crate::shared_types::{BookKind, BookOptions};
+
 /// All schema migrations in order: (`user_version` after applying, SQL).
 /// Every future schema change is appended here as a new version — never edit
 /// an already-shipped migration file.
@@ -102,6 +104,27 @@ pub enum BackendError {
     BackupNotValid(String),
     /// Restore failed after validation; see message for the stage.
     RestoreFailed(String),
+    /// A write was attempted on a book opened read-only.
+    ReadOnlyBook(String),
+    /// Another computer holds the shared book lock.
+    SharedLockHeld {
+        computer: String,
+        user: String,
+        #[allow(dead_code)] // read only by tests; the UI takes the lock time from the probe
+        since_unix: u64,
+    },
+    /// The shared folder cannot be reached.
+    ShareUnreachable(String),
+    /// The shared book changed since it was copied.
+    SharedConflict(String),
+    /// This computer no longer holds the shared book lock.
+    LockLost,
+    /// A shared-book operation was requested on a non-shared book.
+    NotSharedBook,
+    /// Move-to-shared found an existing book at the target.
+    SharedTargetExists(String),
+    /// The shared book file is missing at the shared path.
+    SharedBookMissing(String),
 }
 
 impl fmt::Display for BackendError {
@@ -142,6 +165,26 @@ impl fmt::Display for BackendError {
             }
             Self::BackupNotValid(message) => write!(f, "backup file is not valid: {message}"),
             Self::RestoreFailed(message) => write!(f, "restore failed: {message}"),
+            Self::ReadOnlyBook(reason) => write!(f, "the book is open read-only: {reason}"),
+            Self::SharedLockHeld { computer, user, .. } => {
+                write!(f, "the shared book is in use on {computer} ({user})")
+            }
+            Self::ShareUnreachable(msg) => {
+                write!(f, "the shared folder cannot be reached: {msg}")
+            }
+            Self::SharedConflict(msg) => {
+                write!(f, "the shared book changed since it was copied: {msg}")
+            }
+            Self::LockLost => write!(f, "this computer no longer holds the shared book lock"),
+            Self::NotSharedBook => write!(f, "the open book is not a shared book"),
+            Self::SharedTargetExists(path) => write!(
+                f,
+                "a book already exists at {path}; use Open a shared book instead"
+            ),
+            Self::SharedBookMissing(path) => write!(
+                f,
+                "the shared book was not found at {path}; check that the shared folder is connected"
+            ),
         }
     }
 }
@@ -165,6 +208,10 @@ impl From<rusqlite::Error> for BackendError {
 struct Book {
     path: PathBuf,
     conn: Connection,
+    kind: BookKind,
+    read_only: Option<String>,
+    backups_dir: PathBuf,
+    dirty: bool,
 }
 
 /// Tauri managed state: at most one open book per session (same rule as the
@@ -234,7 +281,7 @@ pub fn db_execute(
     sql: String,
     params: Vec<JsonValue>,
 ) -> Result<ExecResult, BackendError> {
-    with_conn(&state, |conn| execute_impl(conn, &sql, &params))
+    db_execute_impl(&state, &sql, &params)
 }
 
 /// Run every statement inside ONE transaction on the book's single
@@ -245,7 +292,7 @@ pub fn db_batch(
     state: State<'_, OpenBookState>,
     statements: Vec<BatchStatement>,
 ) -> Result<Vec<ExecResult>, BackendError> {
-    with_conn(&state, |conn| batch_impl(conn, &statements))
+    db_batch_impl(&state, &statements)
 }
 
 /// Create a verified backup of the open book; optional `retention` (default 20).
@@ -287,13 +334,178 @@ pub(crate) fn with_conn<T>(
     f(&mut book.conn)
 }
 
+// ---------------------------------------------------------------------------
+// Shared-book hooks
+// ---------------------------------------------------------------------------
+
+fn lock_book(state: &OpenBookState) -> std::sync::MutexGuard<'_, Option<Book>> {
+    state.0.lock().expect("OpenBookState mutex poisoned")
+}
+
+const NEWER_BOOK_REASON: &str =
+    "this book was saved by a newer version of fin-app; update fin-app to make changes";
+
+/// Effective read-only reason for a freshly opened connection: a shared book
+/// saved by a newer fin-app is forced read-only; otherwise the caller's choice.
+fn effective_read_only(
+    conn: &Connection,
+    kind: &BookKind,
+    requested: Option<String>,
+) -> Result<Option<String>, BackendError> {
+    if matches!(kind, BookKind::Shared { .. }) && user_version(conn)? > latest_migration_version() {
+        return Ok(Some(NEWER_BOOK_REASON.to_string()));
+    }
+    Ok(requested)
+}
+
+fn set_query_only(conn: &Connection, on: bool) -> Result<(), BackendError> {
+    conn.pragma_update(None, "query_only", if on { "ON" } else { "OFF" })?;
+    Ok(())
+}
+
+/// Open the connection for a book and install it as a `Book` (caller holds the
+/// slot lock and has verified the slot is empty).
+fn open_book_slot(
+    slot: &mut Option<Book>,
+    book_path: PathBuf,
+    kind: BookKind,
+    requested_read_only: Option<String>,
+    backups_dir: PathBuf,
+) -> Result<(), BackendError> {
+    crate::materialize_book_file(&book_path).map_err(BackendError::Io)?;
+    let (conn, migrated) = open_book_connection_with(&book_path, &kind, &backups_dir)?;
+    let read_only = effective_read_only(&conn, &kind, requested_read_only)?;
+    if read_only.is_some() {
+        set_query_only(&conn, true)?;
+    }
+    *slot = Some(Book {
+        path: book_path,
+        conn,
+        kind,
+        read_only,
+        backups_dir,
+        dirty: migrated,
+    });
+    Ok(())
+}
+
+pub(crate) fn open_book_with(
+    state: &OpenBookState,
+    local_path: &Path,
+    opts: BookOptions,
+) -> Result<(), BackendError> {
+    if !local_path.is_absolute() {
+        return Err(BackendError::PathNotAbsolute(
+            local_path.display().to_string(),
+        ));
+    }
+    let mut guard = lock_book(state);
+    if let Some(book) = guard.as_ref() {
+        return Err(BackendError::BookAlreadyOpen {
+            open_path: book.path.display().to_string(),
+        });
+    }
+    let backups_dir = opts
+        .backups_dir
+        .unwrap_or_else(|| crate::backup::backups_dir_for_book(local_path));
+    open_book_slot(
+        &mut guard,
+        local_path.to_path_buf(),
+        opts.kind,
+        opts.read_only,
+        backups_dir,
+    )
+}
+
+pub(crate) fn set_read_only(
+    state: &OpenBookState,
+    reason: Option<String>,
+) -> Result<(), BackendError> {
+    let mut guard = lock_book(state);
+    let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
+    set_query_only(&book.conn, reason.is_some())?;
+    book.read_only = reason;
+    Ok(())
+}
+
+pub(crate) fn has_unsaved_changes(state: &OpenBookState) -> Result<bool, BackendError> {
+    let guard = lock_book(state);
+    Ok(guard.as_ref().ok_or(BackendError::NoBookOpen)?.dirty)
+}
+
+pub(crate) fn close_book(state: &OpenBookState) -> Result<Option<PathBuf>, BackendError> {
+    let mut guard = lock_book(state);
+    let Some(book) = guard.as_ref() else {
+        return Ok(None);
+    };
+    book.conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            let _busy: i32 = row.get(0)?;
+            let _log: i32 = row.get(1)?;
+            let _checkpointed: i32 = row.get(2)?;
+            Ok(())
+        })?;
+    Ok(guard.take().map(|book| book.path))
+}
+
+pub(crate) fn book_kind(
+    state: &OpenBookState,
+) -> Result<Option<(BookKind, Option<String>)>, BackendError> {
+    let guard = lock_book(state);
+    Ok(guard
+        .as_ref()
+        .map(|book| (book.kind.clone(), book.read_only.clone())))
+}
+
+pub(crate) fn db_execute_impl(
+    state: &OpenBookState,
+    sql: &str,
+    params: &[JsonValue],
+) -> Result<ExecResult, BackendError> {
+    let mut guard = lock_book(state);
+    let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
+    if let Some(reason) = &book.read_only {
+        return Err(BackendError::ReadOnlyBook(reason.clone()));
+    }
+    let result = execute_impl(&book.conn, sql, params)?;
+    book.dirty = true;
+    Ok(result)
+}
+
+pub(crate) fn db_batch_impl(
+    state: &OpenBookState,
+    statements: &[BatchStatement],
+) -> Result<Vec<ExecResult>, BackendError> {
+    let mut guard = lock_book(state);
+    let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
+    if let Some(reason) = &book.read_only {
+        return Err(BackendError::ReadOnlyBook(reason.clone()));
+    }
+    let results = batch_impl(&mut book.conn, statements)?;
+    book.dirty = true;
+    Ok(results)
+}
+
+/// Like [`with_conn`], but clears the dirty flag when `f` returns `Ok`
+/// (within the same lock scope) — for write-back of the working copy.
+pub(crate) fn with_conn_saving<T>(
+    state: &OpenBookState,
+    f: impl FnOnce(&mut Connection) -> Result<T, BackendError>,
+) -> Result<T, BackendError> {
+    let mut guard = lock_book(state);
+    let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
+    let value = f(&mut book.conn)?;
+    book.dirty = false;
+    Ok(value)
+}
+
 pub(crate) fn open_book_impl(state: &OpenBookState, path: &str) -> Result<String, BackendError> {
     let book_path = PathBuf::from(path);
     if !book_path.is_absolute() {
         return Err(BackendError::PathNotAbsolute(path.to_string()));
     }
 
-    let mut guard = state.0.lock().expect("OpenBookState mutex poisoned");
+    let mut guard = lock_book(state);
     if let Some(book) = guard.as_ref() {
         if book.path == book_path {
             return Ok(path.to_string());
@@ -303,20 +515,20 @@ pub(crate) fn open_book_impl(state: &OpenBookState, path: &str) -> Result<String
         });
     }
 
-    crate::materialize_book_file(&book_path).map_err(BackendError::Io)?;
-    let conn = open_book_connection(&book_path)?;
-
-    *guard = Some(Book {
-        path: book_path,
-        conn,
-    });
+    let backups_dir = crate::backup::backups_dir_for_book(&book_path);
+    open_book_slot(&mut guard, book_path, BookKind::Local, None, backups_dir)?;
     Ok(path.to_string())
 }
 
 /// Open the connection for a book file: legacy-file guard first (pure reads,
 /// so a rejected file is left byte-identical), then session PRAGMAs, then
-/// pending migrations.
-pub(crate) fn open_book_connection(path: &Path) -> Result<Connection, BackendError> {
+/// pending migrations. The bool is true when migrations were applied to a
+/// non-fresh book.
+fn open_book_connection_with(
+    path: &Path,
+    kind: &BookKind,
+    backups_dir: &Path,
+) -> Result<(Connection, bool), BackendError> {
     #[cfg(test)]
     if FORCE_OPEN_BOOK_CONNECTION_FAILURE.with(|flag| {
         let enabled = flag.get();
@@ -341,9 +553,9 @@ pub(crate) fn open_book_connection(path: &Path) -> Result<Connection, BackendErr
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
 
-    maybe_backup_before_migration(&conn, path)?;
+    let migrated = maybe_backup_before_migration(&conn, path, kind, backups_dir)?;
     run_migrations(&mut conn)?;
-    Ok(conn)
+    Ok((conn, migrated))
 }
 
 fn latest_migration_version() -> i64 {
@@ -371,13 +583,44 @@ fn is_fresh_book(conn: &Connection) -> Result<bool, BackendError> {
     Ok(true)
 }
 
-/// Pre-migration verified backup for existing books with pending migrations.
-fn maybe_backup_before_migration(conn: &Connection, path: &Path) -> Result<(), BackendError> {
-    if !has_pending_migrations(conn)? || is_fresh_book(conn)? {
-        return Ok(());
+/// Verified backup of the book via its open connection: shared books use the
+/// plain-copy `create_backup_in` (SQLite never opens a file in the share).
+fn backup_open_book(
+    kind: &BookKind,
+    path: &Path,
+    backups_dir: &Path,
+    retention: u32,
+    conn: &Connection,
+) -> Result<PathBuf, BackendError> {
+    if matches!(kind, BookKind::Local)
+        && backups_dir == crate::backup::backups_dir_for_book(path).as_path()
+    {
+        crate::backup::create_backup(path, retention, conn)
+    } else {
+        crate::backup::create_backup_in(path, backups_dir, retention, conn)
     }
-    crate::backup::create_backup(path, crate::backup::DEFAULT_RETENTION, conn)?;
-    Ok(())
+}
+
+/// Pre-migration verified backup for existing books with pending migrations.
+/// Returns true when a non-fresh book has pending migrations (it is about to
+/// be modified).
+fn maybe_backup_before_migration(
+    conn: &Connection,
+    path: &Path,
+    kind: &BookKind,
+    backups_dir: &Path,
+) -> Result<bool, BackendError> {
+    if !has_pending_migrations(conn)? || is_fresh_book(conn)? {
+        return Ok(false);
+    }
+    backup_open_book(
+        kind,
+        path,
+        backups_dir,
+        crate::backup::DEFAULT_RETENTION,
+        conn,
+    )?;
+    Ok(true)
 }
 
 pub(crate) fn backup_now_impl(
@@ -385,9 +628,18 @@ pub(crate) fn backup_now_impl(
     retention: Option<u32>,
 ) -> Result<crate::backup::BackupInfo, BackendError> {
     let effective = crate::backup::validate_retention(retention)?;
-    let mut guard = state.0.lock().expect("OpenBookState mutex poisoned");
+    let mut guard = lock_book(state);
     let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
-    let backup_path = crate::backup::create_backup(&book.path, effective, &book.conn)?;
+    if let Some(reason) = &book.read_only {
+        return Err(BackendError::ReadOnlyBook(reason.clone()));
+    }
+    let backup_path = backup_open_book(
+        &book.kind,
+        &book.path,
+        &book.backups_dir,
+        effective,
+        &book.conn,
+    )?;
     let file_name = backup_path
         .file_name()
         .and_then(|s| s.to_str())
@@ -399,9 +651,42 @@ pub(crate) fn backup_now_impl(
 pub(crate) fn list_backups_impl(
     state: &OpenBookState,
 ) -> Result<Vec<crate::backup::BackupInfo>, BackendError> {
-    let guard = state.0.lock().expect("OpenBookState mutex poisoned");
+    let guard = lock_book(state);
     let book = guard.as_ref().ok_or(BackendError::NoBookOpen)?;
-    crate::backup::list_backups(&book.path)
+    if matches!(book.kind, BookKind::Local)
+        && book.backups_dir == crate::backup::backups_dir_for_book(&book.path)
+    {
+        return crate::backup::list_backups(&book.path);
+    }
+    let stem = book
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| BackendError::BackupFailed("book path has no file stem".into()))?;
+    crate::backup::list_backups_in(&book.backups_dir, stem)
+}
+
+/// Reopen a book after restore work, preserving its session mode.
+fn reopen_book(
+    path: &Path,
+    kind: &BookKind,
+    read_only: &Option<String>,
+    backups_dir: &Path,
+    dirty: bool,
+) -> Result<Book, BackendError> {
+    let (conn, _migrated) = open_book_connection_with(path, kind, backups_dir)?;
+    let read_only = effective_read_only(&conn, kind, read_only.clone())?;
+    if read_only.is_some() {
+        set_query_only(&conn, true)?;
+    }
+    Ok(Book {
+        path: path.to_path_buf(),
+        conn,
+        kind: kind.clone(),
+        read_only,
+        backups_dir: backups_dir.to_path_buf(),
+        dirty,
+    })
 }
 
 pub(crate) fn restore_backup_impl(
@@ -409,70 +694,125 @@ pub(crate) fn restore_backup_impl(
     backup_path: &str,
 ) -> Result<(), BackendError> {
     let backup_path = PathBuf::from(backup_path);
-    let mut guard = state.0.lock().expect("OpenBookState mutex poisoned");
+    let mut guard = lock_book(state);
 
-    let book_path = {
+    let (book_path, kind, read_only, backups_dir, was_dirty) = {
         let book = guard.as_ref().ok_or(BackendError::NoBookOpen)?;
-        // Step 1 — path must live inside this book's backups/ folder.
-        crate::backup::validate_backup_in_backups_folder(&book.path, &backup_path)?;
-        // Step 2 — open/read probe (magic bytes alone are insufficient).
-        crate::backup::probe_backup_integrity(&backup_path)?;
-        book.path.clone()
+        if let Some(reason) = &book.read_only {
+            return Err(BackendError::ReadOnlyBook(reason.clone()));
+        }
+        // Step 1 — path must live inside this book's backups folder.
+        if matches!(book.kind, BookKind::Local)
+            && book.backups_dir == crate::backup::backups_dir_for_book(&book.path)
+        {
+            crate::backup::validate_backup_in_backups_folder(&book.path, &backup_path)?;
+        } else {
+            crate::backup::validate_backup_in_dir(&book.backups_dir, &backup_path)?;
+        }
+        (
+            book.path.clone(),
+            book.kind.clone(),
+            book.read_only.clone(),
+            book.backups_dir.clone(),
+            book.dirty,
+        )
     };
 
+    // Step 2 — open/read probe (magic bytes alone are insufficient). Shared
+    // books probe a plain local copy so SQLite never opens a file on the share.
+    let (install_source, probe_copy) = match &kind {
+        BookKind::Shared { .. } => {
+            let scratch = book_path.parent().ok_or_else(|| {
+                BackendError::RestoreFailed("book path has no parent directory".into())
+            })?;
+            let local = crate::backup::probe_backup_via_local_copy(&backup_path, scratch)?;
+            (local.clone(), Some(local))
+        }
+        BookKind::Local => {
+            crate::backup::probe_backup_integrity(&backup_path)?;
+            (backup_path.clone(), None)
+        }
+    };
+
+    let result = restore_install(
+        &mut guard,
+        &book_path,
+        &kind,
+        &read_only,
+        &backups_dir,
+        was_dirty,
+        &install_source,
+    );
+
+    if let Some(local) = probe_copy {
+        let _ = std::fs::remove_file(&local);
+        for ext in ["-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(PathBuf::from(format!("{}{ext}", local.display())));
+        }
+    }
+    result
+}
+
+fn restore_install(
+    guard: &mut std::sync::MutexGuard<'_, Option<Book>>,
+    book_path: &Path,
+    kind: &BookKind,
+    read_only: &Option<String>,
+    backups_dir: &Path,
+    was_dirty: bool,
+    install_source: &Path,
+) -> Result<(), BackendError> {
     let safety_backup_path = {
         let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
         // Step 3 — safety backup of the current live book.
-        crate::backup::create_backup(&book.path, crate::backup::DEFAULT_RETENTION, &book.conn)?
+        backup_open_book(
+            kind,
+            &book.path,
+            backups_dir,
+            crate::backup::DEFAULT_RETENTION,
+            &book.conn,
+        )?
     };
 
     // Step 4 — drop the open connection and clear the session slot.
-    *guard = None;
+    **guard = None;
 
     #[cfg(test)]
-    crate::backup::maybe_seed_stale_wal_for_restore(&book_path);
+    crate::backup::maybe_seed_stale_wal_for_restore(book_path);
 
     let reopen_original = |guard: &mut std::sync::MutexGuard<'_, Option<Book>>,
-                           book_path: &Path,
                            err: BackendError|
      -> Result<(), BackendError> {
-        let conn = open_book_connection(book_path)?;
-        **guard = Some(Book {
-            path: book_path.to_path_buf(),
-            conn,
-        });
+        let book = reopen_book(book_path, kind, read_only, backups_dir, was_dirty)?;
+        **guard = Some(book);
         Err(err)
     };
 
-    if let Err(err) = crate::backup::delete_wal_shm_sidecars(&book_path) {
-        return reopen_original(&mut guard, &book_path, err);
+    if let Err(err) = crate::backup::delete_wal_shm_sidecars(book_path) {
+        return reopen_original(guard, err);
     }
 
     // Step 6 — install validated backup over the live book path.
-    if let Err(err) = crate::backup::install_backup_over_book(&backup_path, &book_path) {
-        return reopen_original(&mut guard, &book_path, err);
+    if let Err(err) = crate::backup::install_backup_over_book(install_source, book_path) {
+        return reopen_original(guard, err);
     }
 
     // Step 7 — reopen through the normal path (migrations re-apply when needed).
-    match open_book_connection(&book_path) {
-        Ok(conn) => {
-            *guard = Some(Book {
-                path: book_path,
-                conn,
-            });
+    match reopen_book(book_path, kind, read_only, backups_dir, true) {
+        Ok(book) => {
+            **guard = Some(book);
             Ok(())
         }
         Err(err) => {
-            let _ = crate::backup::rollback_book_from_backup(&safety_backup_path, &book_path);
-            let conn = open_book_connection(&book_path).map_err(|reopen_err| {
-                BackendError::RestoreFailed(format!(
-                    "{err}; rollback reopen also failed: {reopen_err}"
-                ))
-            })?;
-            *guard = Some(Book {
-                path: book_path,
-                conn,
-            });
+            let _ = crate::backup::rollback_book_from_backup(&safety_backup_path, book_path);
+            let book = reopen_book(book_path, kind, read_only, backups_dir, was_dirty).map_err(
+                |reopen_err| {
+                    BackendError::RestoreFailed(format!(
+                        "{err}; rollback reopen also failed: {reopen_err}"
+                    ))
+                },
+            )?;
+            **guard = Some(book);
             Err(BackendError::RestoreFailed(err.to_string()))
         }
     }
@@ -480,7 +820,7 @@ pub(crate) fn restore_backup_impl(
 
 #[cfg(test)]
 std::thread_local! {
-    static FORCE_OPEN_BOOK_CONNECTION_FAILURE: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static FORCE_OPEN_BOOK_CONNECTION_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -723,6 +1063,55 @@ mod tests {
     use serde_json::json;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn shared_book_error_texts_are_exact() {
+        assert_eq!(
+            BackendError::ReadOnlyBook("why".into()).to_string(),
+            "the book is open read-only: why"
+        );
+        assert_eq!(
+            BackendError::SharedLockHeld {
+                computer: "OFFICE-PC".into(),
+                user: "ana".into(),
+                since_unix: 123
+            }
+            .to_string(),
+            "the shared book is in use on OFFICE-PC (ana)"
+        );
+        assert_eq!(
+            BackendError::ShareUnreachable("No such file or directory (os error 2)".into())
+                .to_string(),
+            "the shared folder cannot be reached: No such file or directory (os error 2)"
+        );
+        assert_eq!(
+            BackendError::SharedConflict("m".into()).to_string(),
+            "the shared book changed since it was copied: m"
+        );
+        assert_eq!(
+            BackendError::SharedConflict("the shared file differs from the last synced copy".into())
+                .to_string()
+                .matches("the shared book changed since it was copied")
+                .count(),
+            1
+        );
+        assert_eq!(
+            BackendError::LockLost.to_string(),
+            "this computer no longer holds the shared book lock"
+        );
+        assert_eq!(
+            BackendError::NotSharedBook.to_string(),
+            "the open book is not a shared book"
+        );
+        assert_eq!(
+            BackendError::SharedTargetExists("/s/fin-app.db".into()).to_string(),
+            "a book already exists at /s/fin-app.db; use Open a shared book instead"
+        );
+        assert_eq!(
+            BackendError::SharedBookMissing("/s/fin-app.db".into()).to_string(),
+            "the shared book was not found at /s/fin-app.db; check that the shared folder is connected"
+        );
+    }
 
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -1353,7 +1742,11 @@ mod tests {
 
         let state = open_session(&book.path_str());
         assert_eq!(count(&state, "payees"), 1);
-        assert_eq!(count(&state, "accounts"), 8, "7 seeded system accounts + Checking");
+        assert_eq!(
+            count(&state, "accounts"),
+            8,
+            "7 seeded system accounts + Checking"
+        );
         assert_eq!(count(&state, "transactions"), 1);
         assert_eq!(count(&state, "splits"), 1);
         let rows = with_conn(&state, |conn| {
@@ -1534,5 +1927,418 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
             .unwrap();
         assert_eq!(foreign_keys, 1, "foreign_keys must be restored ON on error");
+    }
+
+    // -- shared-book session hooks -------------------------------------------
+
+    struct SharedFixture {
+        book: TempBook,
+        share: PathBuf,
+    }
+
+    impl SharedFixture {
+        fn new(label: &str) -> Self {
+            let book = TempBook::new(label);
+            let share = book.root.join("share");
+            fs::create_dir_all(&share).unwrap();
+            Self { book, share }
+        }
+
+        fn backups(&self) -> PathBuf {
+            self.share.join("backups")
+        }
+
+        fn opts(&self, read_only: Option<&str>) -> BookOptions {
+            BookOptions {
+                kind: BookKind::Shared {
+                    shared_path: self.share.join("fin-app.db"),
+                },
+                read_only: read_only.map(str::to_string),
+                backups_dir: Some(self.backups()),
+            }
+        }
+
+        fn open(&self, read_only: Option<&str>) -> OpenBookState {
+            let state = OpenBookState::new();
+            open_book_with(&state, &self.book.path, self.opts(read_only))
+                .expect("shared open should succeed");
+            state
+        }
+    }
+
+    fn make_v1_book(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(MIGRATIONS[0].1).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+    }
+
+    fn insert_payee(state: &OpenBookState, name: &str) -> Result<ExecResult, BackendError> {
+        db_execute_impl(
+            state,
+            "INSERT INTO payees (name) VALUES (?)",
+            &[json!(name)],
+        )
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .map(|rd| {
+                rd.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    fn assert_no_sidecars(dir: &Path) {
+        for name in files_in(dir) {
+            assert!(
+                !(name.ends_with("-wal")
+                    || name.ends_with("-shm")
+                    || name.ends_with("-journal")
+                    || name.ends_with(".tmp")),
+                "unexpected sidecar/temp file {name} in {}",
+                dir.display()
+            );
+        }
+    }
+
+    #[test]
+    fn open_with_shared_kind_writes_premigration_backup_to_custom_dir() {
+        let fx = SharedFixture::new("sh-premig");
+        make_v1_book(&fx.book.path);
+
+        let state = fx.open(None);
+
+        let backups = files_in(&fx.backups());
+        assert_eq!(
+            backups.len(),
+            1,
+            "one pre-migration backup in the share dir"
+        );
+        assert!(
+            !crate::backup::backups_dir_for_book(&fx.book.path).exists(),
+            "nothing may land in the local backups folder"
+        );
+        assert_no_sidecars(&fx.backups());
+        assert!(
+            has_unsaved_changes(&state).unwrap(),
+            "migrated book is dirty"
+        );
+        assert_eq!(book_kind(&state).unwrap(), Some((fx.opts(None).kind, None)));
+    }
+
+    #[test]
+    fn open_with_fresh_book_is_not_dirty_and_local_open_is_local_kind() {
+        let fx = SharedFixture::new("sh-fresh");
+        let state = fx.open(None);
+        assert!(!has_unsaved_changes(&state).unwrap());
+
+        let local = TempBook::new("sh-local");
+        let state = open_session(&local.path_str());
+        assert_eq!(book_kind(&state).unwrap(), Some((BookKind::Local, None)));
+        assert!(!has_unsaved_changes(&state).unwrap());
+    }
+
+    #[test]
+    fn shared_open_of_newer_book_is_read_only_local_open_is_not() {
+        let fx = SharedFixture::new("sh-newer");
+        {
+            let state = fx.open(None);
+            close_book(&state).unwrap();
+            let conn = inspect(&fx.book.path);
+            conn.pragma_update(None, "user_version", LATEST_VERSION + 1)
+                .unwrap();
+        }
+        let state = fx.open(None);
+        let (_, reason) = book_kind(&state).unwrap().unwrap();
+        assert_eq!(
+            reason.as_deref(),
+            Some(
+                "this book was saved by a newer version of fin-app; update fin-app to make changes"
+            )
+        );
+        assert!(matches!(
+            insert_payee(&state, "x"),
+            Err(BackendError::ReadOnlyBook(_))
+        ));
+        drop(state);
+
+        let state = open_session(&fx.book.path_str());
+        assert_eq!(book_kind(&state).unwrap(), Some((BookKind::Local, None)));
+        insert_payee(&state, "x").expect("local open of the same file stays writable");
+    }
+
+    #[test]
+    fn read_only_rejects_writes_backup_restore_but_allows_reads_and_listing() {
+        let fx = SharedFixture::new("sh-ro");
+        let state = fx.open(None);
+        let info = backup_now_impl(&state, None).unwrap();
+        set_read_only(&state, Some("because".into())).unwrap();
+
+        let ro = |r: Result<_, BackendError>| match r {
+            Err(BackendError::ReadOnlyBook(reason)) => assert_eq!(reason, "because"),
+            Err(other) => panic!("expected ReadOnlyBook, got {other}"),
+            Ok(_) => panic!("expected ReadOnlyBook, got Ok"),
+        };
+        ro(insert_payee(&state, "x").map(|_| ()));
+        ro(db_batch_impl(
+            &state,
+            &[BatchStatement {
+                sql: "INSERT INTO payees (name) VALUES ('y')".into(),
+                params: vec![],
+            }],
+        )
+        .map(|_| ()));
+        ro(backup_now_impl(&state, None).map(|_| ()));
+        ro(restore_backup_impl(&state, &info.path));
+        assert_eq!(count(&state, "payees"), 0, "no SQL ran");
+
+        let err = with_conn(&state, |conn| {
+            select_impl(conn, "INSERT INTO payees (name) VALUES ('z')", &[])
+        })
+        .expect_err("a write through db_select must fail under query_only");
+        assert!(
+            err.to_string().to_lowercase().contains("readonly"),
+            "got: {err}"
+        );
+
+        assert_eq!(list_backups_impl(&state).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn set_read_only_toggles_and_needs_a_book() {
+        let state = OpenBookState::new();
+        assert!(matches!(
+            set_read_only(&state, Some("r".into())),
+            Err(BackendError::NoBookOpen)
+        ));
+        assert!(matches!(
+            has_unsaved_changes(&state),
+            Err(BackendError::NoBookOpen)
+        ));
+        assert!(book_kind(&state).unwrap().is_none());
+
+        let fx = SharedFixture::new("sh-toggle");
+        let state = fx.open(None);
+        set_read_only(&state, Some("r".into())).unwrap();
+        assert!(insert_payee(&state, "x").is_err());
+        assert_eq!(book_kind(&state).unwrap().unwrap().1.as_deref(), Some("r"));
+        set_read_only(&state, None).unwrap();
+        assert_eq!(book_kind(&state).unwrap().unwrap().1, None);
+        insert_payee(&state, "x").expect("writable again after clearing");
+        with_conn(&state, |conn| {
+            select_impl(conn, "INSERT INTO payees (name) VALUES ('ok')", &[]).map(|_| ())
+        })
+        .expect("query_only cleared");
+    }
+
+    #[test]
+    fn dirty_tracking_follows_writes_saves_and_failures() {
+        let fx = SharedFixture::new("sh-dirty");
+        let state = fx.open(None);
+        assert!(!has_unsaved_changes(&state).unwrap());
+
+        // Zero rows affected still counts.
+        db_execute_impl(&state, "UPDATE payees SET name = 'a' WHERE id = -1", &[]).unwrap();
+        assert!(has_unsaved_changes(&state).unwrap());
+
+        with_conn_saving(&state, |_| Ok(())).unwrap();
+        assert!(!has_unsaved_changes(&state).unwrap());
+
+        db_batch_impl(
+            &state,
+            &[BatchStatement {
+                sql: "INSERT INTO payees (name) VALUES ('b')".into(),
+                params: vec![],
+            }],
+        )
+        .unwrap();
+        assert!(has_unsaved_changes(&state).unwrap());
+
+        let err = with_conn_saving(&state, |_| -> Result<(), BackendError> {
+            Err(BackendError::Io("boom".into()))
+        });
+        assert!(err.is_err());
+        assert!(
+            has_unsaved_changes(&state).unwrap(),
+            "a failed save keeps dirty"
+        );
+
+        // A failed write leaves a clean book clean.
+        with_conn_saving(&state, |_| Ok(())).unwrap();
+        assert!(db_execute_impl(&state, "INSERT INTO nope VALUES (1)", &[]).is_err());
+        assert!(!has_unsaved_changes(&state).unwrap());
+    }
+
+    #[test]
+    fn restore_in_shared_session_keeps_mode_and_uses_custom_backups_only() {
+        let fx = SharedFixture::new("sh-restore");
+        let state = fx.open(None);
+        insert_payee(&state, "before").unwrap();
+        let info = backup_now_impl(&state, None).unwrap();
+        assert!(Path::new(&info.path).starts_with(fx.backups()));
+        insert_payee(&state, "after").unwrap();
+        with_conn_saving(&state, |_| Ok(())).unwrap();
+        assert!(!has_unsaved_changes(&state).unwrap());
+
+        restore_backup_impl(&state, &info.path).expect("restore should succeed");
+
+        assert_eq!(count(&state, "payees"), 1, "restored to the backup content");
+        assert!(has_unsaved_changes(&state).unwrap(), "restore marks dirty");
+        assert_eq!(
+            book_kind(&state).unwrap(),
+            Some((fx.opts(None).kind, None)),
+            "kind preserved"
+        );
+        // Safety backup + the manual one, only in the custom dir.
+        assert_eq!(list_backups_impl(&state).unwrap().len(), 2);
+        assert!(!crate::backup::backups_dir_for_book(&fx.book.path).exists());
+        assert_no_sidecars(&fx.backups());
+        assert!(
+            !files_in(fx.book.path.parent().unwrap())
+                .iter()
+                .any(|n| n.contains("restore-probe")),
+            "probe copy removed"
+        );
+        insert_payee(&state, "again").expect("still writable");
+        assert_eq!(
+            count(&state, "payees"),
+            2,
+            "session backups dir still the custom one"
+        );
+    }
+
+    #[test]
+    fn restore_failure_in_shared_session_reopens_with_same_mode() {
+        let fx = SharedFixture::new("sh-restore-fail");
+        let state = fx.open(None);
+        let info = backup_now_impl(&state, None).unwrap();
+        crate::backup::force_next_install_failure();
+
+        let err = restore_backup_impl(&state, &info.path).expect_err("forced failure");
+        assert!(matches!(err, BackendError::RestoreFailed(_)), "got {err}");
+        assert_eq!(book_kind(&state).unwrap(), Some((fx.opts(None).kind, None)));
+        assert!(!crate::backup::backups_dir_for_book(&fx.book.path).exists());
+        assert_no_sidecars(&fx.backups());
+    }
+
+    #[test]
+    fn shared_backup_now_and_migrating_open_leave_no_sidecars_in_share() {
+        let fx = SharedFixture::new("sh-sidecars");
+        make_v1_book(&fx.book.path);
+        let state = fx.open(None);
+        backup_now_impl(&state, None).unwrap();
+        assert_eq!(
+            files_in(&fx.backups()).len(),
+            2,
+            "precondition: the pre-migration and manual backups are in the share dir"
+        );
+        assert_no_sidecars(&fx.backups());
+    }
+
+    #[test]
+    fn close_book_checkpoints_frees_the_slot_and_reports_path() {
+        let state = OpenBookState::new();
+        assert_eq!(close_book(&state).unwrap(), None);
+
+        let fx = SharedFixture::new("sh-close");
+        let state = fx.open(None);
+        insert_payee(&state, "x").unwrap();
+        // A second idle connection stops SQLite's checkpoint-on-last-close, so
+        // only close_book's own checkpoint can empty the WAL.
+        let other = inspect(&fx.book.path);
+        let seen: i64 = other
+            .query_row("SELECT COUNT(*) FROM payees", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(seen, 1);
+        let wal = PathBuf::from(format!("{}-wal", fx.book.path.display()));
+        assert!(
+            fs::metadata(&wal).unwrap().len() > 0,
+            "precondition: the WAL has bytes before close"
+        );
+        let closed = close_book(&state).unwrap();
+        assert_eq!(closed, Some(fx.book.path.clone()));
+
+        assert!(
+            !wal.exists() || fs::metadata(&wal).unwrap().len() == 0,
+            "no WAL bytes left after close"
+        );
+        let conn = inspect(&fx.book.path);
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM payees", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "data is in the main file");
+        drop(conn);
+
+        assert!(matches!(
+            with_conn(&state, |_| Ok(())),
+            Err(BackendError::NoBookOpen)
+        ));
+        open_book_with(&state, &fx.book.path, fx.opts(None)).expect("slot is free again");
+    }
+
+    #[test]
+    fn open_book_with_enforces_absolute_path_and_single_book() {
+        let state = OpenBookState::new();
+        assert!(matches!(
+            open_book_with(&state, Path::new("rel/book.db"), BookOptions::default()),
+            Err(BackendError::PathNotAbsolute(_))
+        ));
+        let fx = SharedFixture::new("sh-twice");
+        let state = fx.open(None);
+        assert!(matches!(
+            open_book_with(&state, &fx.book.path, fx.opts(None)),
+            Err(BackendError::BookAlreadyOpen { .. })
+        ));
+    }
+
+    #[test]
+    fn open_book_impl_attaches_to_a_shared_kind_session() {
+        let fx = SharedFixture::new("sh-attach");
+        let state = fx.open(Some("ro"));
+        let path = fx.book.path_str();
+        assert_eq!(open_book_impl(&state, &path).unwrap(), path);
+        assert_eq!(
+            book_kind(&state).unwrap(),
+            Some((fx.opts(None).kind, Some("ro".into()))),
+            "attaching leaves the shared session untouched"
+        );
+        let err = with_conn(&state, |conn| {
+            select_impl(conn, "INSERT INTO payees (name) VALUES ('z')", &[])
+        })
+        .expect_err("a book opened read-only runs under query_only");
+        assert!(
+            err.to_string().to_lowercase().contains("readonly"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn local_kind_with_custom_backups_dir_uses_it_for_every_backup() {
+        let fx = SharedFixture::new("local-custom");
+        make_v1_book(&fx.book.path);
+        let custom = fx.backups();
+        let state = OpenBookState::new();
+        open_book_with(
+            &state,
+            &fx.book.path,
+            BookOptions {
+                kind: BookKind::Local,
+                read_only: None,
+                backups_dir: Some(custom.clone()),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(files_in(&custom).len(), 1, "pre-migration backup in custom");
+        assert!(!crate::backup::backups_dir_for_book(&fx.book.path).exists());
+        assert_eq!(list_backups_impl(&state).unwrap().len(), 1);
+        let info = backup_now_impl(&state, None).unwrap();
+        assert!(Path::new(&info.path).starts_with(&custom));
+        restore_backup_impl(&state, &info.path).expect("restore from the custom dir");
+        assert!(!crate::backup::backups_dir_for_book(&fx.book.path).exists());
     }
 }

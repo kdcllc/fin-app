@@ -4,13 +4,9 @@
  * restart.
  */
 import { useCallback, useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import {
-  backupNow,
-  listBackups,
-  restoreBackup,
-  type BackupInfo,
-} from "../backup";
+import { backupNow, listBackups, restoreBackup, type BackupInfo } from "../backup";
 import {
   checkForUpdate,
   downloadAndInstall,
@@ -20,6 +16,24 @@ import {
   type DownloadProgress,
 } from "../updater";
 import type { AppSettings, BackupPreferences } from "../settings";
+import {
+  closeSharedBook,
+  moveBookToShared,
+  sharedBookStatus,
+  statusLabel,
+  type SharedBookStatus,
+} from "../shared-book";
+
+const BOOK_FILE_NAME = "fin-app.db";
+
+function joinPath(dir: string, name: string): string {
+  const sep = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  return dir.endsWith("/") || dir.endsWith("\\") ? `${dir}${name}` : `${dir}${sep}${name}`;
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
 
 interface SettingsPageProps {
   settings: AppSettings;
@@ -98,9 +112,7 @@ export function SettingsPage({
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [currentVersion, setCurrentVersion] = useState<string>("…");
   const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
-  const [updateCheckResult, setUpdateCheckResult] = useState<CheckForUpdateResult | null>(
-    null,
-  );
+  const [updateCheckResult, setUpdateCheckResult] = useState<CheckForUpdateResult | null>(null);
   const [updateDownloadBusy, setUpdateDownloadBusy] = useState(false);
   const [updateDownloadProgress, setUpdateDownloadProgress] = useState<DownloadProgress | null>(
     null,
@@ -108,8 +120,84 @@ export function SettingsPage({
   const [updateInstalled, setUpdateInstalled] = useState(false);
   const [updateActionError, setUpdateActionError] = useState<string | null>(null);
   const [relaunchBusy, setRelaunchBusy] = useState(false);
+  const [sharedStatus, setSharedStatus] = useState<SharedBookStatus | null>(null);
+  const [sharedStatusAt, setSharedStatusAt] = useState(0);
+  const [moveTargetDir, setMoveTargetDir] = useState<string | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [moveDone, setMoveDone] = useState(false);
+  const [moveRelaunchError, setMoveRelaunchError] = useState<string | null>(null);
 
+  const isShared = settings.bookMode === "shared";
+  const readOnly = sharedStatus?.state === "read_only" || sharedStatus?.state === "lock_lost";
   const folderPath = backupsFolderPath(settings.bookPath);
+
+  const refreshSharedStatus = useCallback(async () => {
+    if (!isShared) {
+      setSharedStatus(null);
+      return;
+    }
+    try {
+      const status = await sharedBookStatus();
+      setSharedStatus(status);
+      setSharedStatusAt(Date.now());
+    } catch (e) {
+      console.warn("Could not read shared book status:", errorMessage(e));
+    }
+  }, [isShared]);
+
+  useEffect(() => {
+    const timeoutId = setTimeout(() => {
+      void refreshSharedStatus();
+    }, 0);
+    return () => {
+      clearTimeout(timeoutId);
+    };
+  }, [refreshSharedStatus]);
+
+  async function handlePickSharedFolder() {
+    setMoveError(null);
+    try {
+      const dir = await open({ directory: true, title: "Choose the shared folder" });
+      if (typeof dir === "string") {
+        setMoveTargetDir(dir);
+      }
+    } catch (e) {
+      setMoveError(errorMessage(e));
+    }
+  }
+
+  async function handleMoveConfirm() {
+    if (moveTargetDir === null) {
+      return;
+    }
+    setMoveError(null);
+    setMoveBusy(true);
+    try {
+      const newPath = await moveBookToShared(moveTargetDir);
+      await onUpdate({ bookPath: newPath, bookMode: "shared" });
+      setMoveTargetDir(null);
+      setMoveDone(true);
+      await refreshSharedStatus();
+    } catch (e) {
+      setMoveError(errorMessage(e));
+    } finally {
+      setMoveBusy(false);
+    }
+  }
+
+  async function handleMoveRestart() {
+    setMoveRelaunchError(null);
+    setRelaunchBusy(true);
+    try {
+      const result = await relaunch();
+      if (result.status === "error") {
+        setMoveRelaunchError(result.message);
+      }
+    } finally {
+      setRelaunchBusy(false);
+    }
+  }
 
   async function run(action: () => Promise<void>) {
     setError(null);
@@ -186,14 +274,33 @@ export function SettingsPage({
     setUpdateDownloadBusy(true);
     setUpdateDownloadProgress({ downloaded: 0, total: null });
     try {
+      if (isShared) {
+        try {
+          await closeSharedBook();
+        } catch (e) {
+          setUpdateActionError(errorMessage(e));
+          return;
+        }
+      }
       const result = await downloadAndInstall((progress) => {
         setUpdateDownloadProgress(progress);
       });
       if (result.status === "installed") {
+        if (isShared) {
+          const relaunched = await relaunch();
+          if (relaunched.status === "error") {
+            setUpdateActionError(relaunched.message);
+            window.location.reload();
+          }
+          return;
+        }
         setUpdateInstalled(true);
         return;
       }
       setUpdateActionError(result.message);
+      if (isShared) {
+        window.location.reload();
+      }
     } finally {
       setUpdateDownloadBusy(false);
     }
@@ -203,9 +310,20 @@ export function SettingsPage({
     setUpdateActionError(null);
     setRelaunchBusy(true);
     try {
+      if (isShared) {
+        try {
+          await closeSharedBook();
+        } catch (e) {
+          setUpdateActionError(errorMessage(e));
+          return;
+        }
+      }
       const result = await relaunch();
       if (result.status === "error") {
         setUpdateActionError(result.message);
+        if (isShared) {
+          window.location.reload();
+        }
       }
     } finally {
       setRelaunchBusy(false);
@@ -223,6 +341,7 @@ export function SettingsPage({
       });
       setBackupMessage(`Backed up ${info.fileName}`);
       await refreshBackupList();
+      await refreshSharedStatus();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -260,9 +379,26 @@ export function SettingsPage({
       <h1>Settings</h1>
 
       <h2>Book</h2>
-      <p>
-        Location: <code>{settings.bookPath ?? "(not set)"}</code>
-      </p>
+      {isShared ? (
+        <div>
+          <p>
+            <strong>Shared book</strong>
+          </p>
+          <p>
+            Location: <code>{settings.bookPath ?? "(not set)"}</code>
+          </p>
+          {sharedStatus !== null && (
+            <p className="muted">{statusLabel(sharedStatus, sharedStatusAt)}</p>
+          )}
+          {readOnly && sharedStatus?.readOnlyReason != null && (
+            <p className="muted">{sharedStatus.readOnlyReason}</p>
+          )}
+        </div>
+      ) : (
+        <p>
+          Location: <code>{settings.bookPath ?? "(not set)"}</code>
+        </p>
+      )}
       <button
         type="button"
         disabled={settings.bookPath === null}
@@ -276,6 +412,72 @@ export function SettingsPage({
       >
         Open book folder
       </button>
+
+      {!isShared && moveTargetDir === null && !moveDone && (
+        <div>
+          <p className="muted">
+            Keep one book on a network folder and use it from several computers, one at a time.
+          </p>
+          <button
+            type="button"
+            disabled={settings.bookPath === null || moveBusy || appBusy}
+            onClick={() => void handlePickSharedFolder()}
+          >
+            Move book to shared location…
+          </button>
+        </div>
+      )}
+
+      {moveTargetDir !== null && (
+        <div>
+          <p>
+            Move your book to <code>{joinPath(moveTargetDir, BOOK_FILE_NAME)}</code>? Your current
+            book stays where it is as a fallback. fin-app restarts to open the shared book.
+          </p>
+          <button
+            type="button"
+            disabled={moveBusy || appBusy}
+            onClick={() => void handleMoveConfirm()}
+          >
+            {moveBusy ? "Moving…" : "Move"}
+          </button>{" "}
+          <button
+            type="button"
+            disabled={moveBusy}
+            onClick={() => {
+              setMoveTargetDir(null);
+              setMoveError(null);
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+      {moveError !== null && (
+        <p className="error" role="alert">
+          {moveError}
+        </p>
+      )}
+      {moveDone && (
+        <div>
+          <p className="muted">
+            The book was copied to the shared folder. Restart fin-app to open it; until then this
+            book is read-only.
+          </p>
+          <button
+            type="button"
+            disabled={relaunchBusy || appBusy}
+            onClick={() => void handleMoveRestart()}
+          >
+            {relaunchBusy ? "Restarting…" : "Restart now"}
+          </button>
+          {moveRelaunchError !== null && (
+            <p className="error" role="alert">
+              {moveRelaunchError}
+            </p>
+          )}
+        </div>
+      )}
 
       <h2>Defaults</h2>
       <label className="field">
@@ -311,9 +513,7 @@ export function SettingsPage({
           checked={settings.backups.enabled}
           onChange={(e) => {
             const enabled = e.currentTarget.checked;
-            void run(() =>
-              onUpdate({ backups: mergeBackups(settings.backups, { enabled }) }),
-            );
+            void run(() => onUpdate({ backups: mergeBackups(settings.backups, { enabled }) }));
           }}
         />
         Enable automatic backups
@@ -365,9 +565,14 @@ export function SettingsPage({
         Last backup: <span>{formatBackupTime(settings.backups.lastBackupAt)}</span>
       </p>
 
-      <button type="button" disabled={backupBusy || settings.bookPath === null} onClick={() => void handleBackupNow()}>
+      <button
+        type="button"
+        disabled={backupBusy || settings.bookPath === null || readOnly}
+        onClick={() => void handleBackupNow()}
+      >
         {backupBusy ? "Backing up…" : "Back up now"}
       </button>
+      {readOnly && <p className="muted">Backups are unavailable while the book is read-only.</p>}
       {backupMessage !== null && <p className="muted">{backupMessage}</p>}
 
       <h3>Available backups</h3>
@@ -383,7 +588,7 @@ export function SettingsPage({
               {formatBytes(backup.sizeBytes)}{" "}
               <button
                 type="button"
-                disabled={restoreBusy || restoreTarget !== null}
+                disabled={restoreBusy || restoreTarget !== null || readOnly}
                 onClick={() => {
                   setRestoreError(null);
                   setRestoreTarget(backup);
@@ -399,8 +604,8 @@ export function SettingsPage({
       {restoreTarget !== null && (
         <div>
           <p>
-            Restore <code>{restoreTarget.fileName}</code>? The current book will be replaced after
-            a safety backup is taken first.
+            Restore <code>{restoreTarget.fileName}</code>? The current book will be replaced after a
+            safety backup is taken first.
           </p>
           <button type="button" disabled={restoreBusy} onClick={() => void handleRestoreConfirm()}>
             {restoreBusy ? "Restoring…" : "Confirm restore"}
@@ -479,7 +684,11 @@ export function SettingsPage({
         </div>
       )}
 
-      {updateActionError !== null && <p className="error">{updateActionError}</p>}
+      {updateActionError !== null && (
+        <p className="error" role="alert">
+          {updateActionError}
+        </p>
+      )}
     </section>
   );
 }

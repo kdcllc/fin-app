@@ -13,9 +13,13 @@ export interface BackupPreferences {
   lastBackupAt: string | null;
 }
 
+/** `local`: book opened in place; `shared`: book on a network share, worked on as a local copy. */
+export type BookMode = "local" | "shared";
+
 export interface AppSettings {
-  /** Absolute path to the SQLite book file; null until first run completes. */
+  /** Absolute path to the SQLite book file; null until first run completes. In shared mode, the shared `fin-app.db`. */
   bookPath: string | null;
+  bookMode: BookMode;
   /** Year the bills grid opens on; null means the current year. */
   defaultYear: number | null;
   backups: BackupPreferences;
@@ -46,13 +50,15 @@ export function normalizeBackups(
 }
 
 export async function loadSettings(): Promise<AppSettings> {
-  const [bookPath, defaultYear, backups] = await Promise.all([
+  const [bookPath, bookMode, defaultYear, backups] = await Promise.all([
     store.get<string>("bookPath"),
+    store.get<string>("bookMode"),
     store.get<number>("defaultYear"),
     store.get<Partial<BackupPreferences>>("backups"),
   ]);
   return {
     bookPath: bookPath ?? null,
+    bookMode: bookMode === "shared" ? "shared" : "local",
     defaultYear: defaultYear ?? null,
     backups: normalizeBackups(backups),
   };
@@ -62,6 +68,9 @@ export async function loadSettings(): Promise<AppSettings> {
 export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
   if (patch.bookPath !== undefined) {
     await setOrClear("bookPath", patch.bookPath);
+  }
+  if (patch.bookMode !== undefined) {
+    await setOrClear("bookMode", patch.bookMode === "shared" ? "shared" : null);
   }
   if (patch.defaultYear !== undefined) {
     await setOrClear("defaultYear", patch.defaultYear);

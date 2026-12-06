@@ -12,9 +12,11 @@ import { BOOK_FILE_NAME } from "./book";
 interface FirstRunProps {
   /** Called with the absolute book file path once the user has chosen. */
   onChoose: (bookPath: string) => Promise<void>;
+  /** Called with the shared book file path; the shared button shows only when given. */
+  onChooseShared?: (sharedBookPath: string) => Promise<void>;
 }
 
-export function FirstRun({ onChoose }: FirstRunProps) {
+export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
   const [defaultDir, setDefaultDir] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +32,23 @@ export function FirstRun({ onChoose }: FirstRunProps) {
     setError(null);
     try {
       await onChoose(await join(dir, BOOK_FILE_NAME));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  }
+
+  async function pickSharedFolder() {
+    if (onChooseShared === undefined) return;
+    setError(null);
+    const dir = await open({
+      directory: true,
+      title: "Choose the shared folder",
+    });
+    if (typeof dir !== "string") return;
+    setBusy(true);
+    try {
+      await onChooseShared(await join(dir, BOOK_FILE_NAME));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -53,8 +72,8 @@ export function FirstRun({ onChoose }: FirstRunProps) {
         <h1>Welcome to fin-app</h1>
         <p>
           Your book is a single SQLite file (<code>{BOOK_FILE_NAME}</code>) that holds all your
-          data. Pick a folder that is easy to find and back up — for example Documents or a synced
-          folder.
+          data. Pick a folder that is easy to find and back up — for example Documents. To use one
+          book from several computers, choose Open a shared book.
         </p>
         <p className="muted">
           If a book file already exists in the folder you pick, it is opened as-is.
@@ -70,7 +89,18 @@ export function FirstRun({ onChoose }: FirstRunProps) {
           >
             Keep the current location
           </button>
+          {onChooseShared !== undefined && (
+            <button type="button" onClick={pickSharedFolder} disabled={busy}>
+              Open a shared book…
+            </button>
+          )}
         </div>
+        {onChooseShared !== undefined && (
+          <p className="muted">
+            Use a network folder to share one book between computers. Only one computer can make
+            changes at a time.
+          </p>
+        )}
         {defaultDir !== null && (
           <p className="muted">
             Current location: <code>{defaultDir}</code>

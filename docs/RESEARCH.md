@@ -13,7 +13,7 @@ The user currently tracks monthly bill payments in an Excel workbook (`2026-bill
 2. **Generate reports** (spending by category, payee, account, trends over time).
 3. Run as a **desktop app on Windows, macOS, and Linux** — explicitly *not* a website.
 4. **Two-way integration with GnuCash** so bank-account data and bill-pay data stay consistent.
-5. **Local-only data** — no cloud, no server; all data stays on the machine.
+5. **Local-only data** — no cloud, no server; all data stays on the machine. _[Implemented: in 0.4.0 a book can optionally live on a network share, edited by one computer at a time (others can open it read-only) via a lock file next to the book and a local working copy that is written back to the share (`src-tauri/src/shared_book.rs`, `shared_lock.rs`, `shared_sync.rs`). There is still no server, and the default is a local book; cloud-sync folders (Dropbox/OneDrive/iCloud) are not designed for or tested.]_
 
 ## 2. Analysis of the Current Spreadsheet
 
@@ -141,7 +141,7 @@ _[Superseded by the ledger-core goal (schema v9, migration `0009_double_entry_le
 
 ### Non-functional requirements
 
-- All data local (single SQLite file, user-chosen location, easy to back up/sync via Dropbox-style tools if desired).
+- All data local (single SQLite file, user-chosen location, easy to back up/sync via Dropbox-style tools if desired). _[Implemented: for use across computers, 0.4.0 supports a shared book on a network share (lock file + local working copy, one computer editing at a time); keeping a live shared book in a cloud-sync folder (Dropbox/OneDrive/iCloud) is not designed for or tested.]_
 - Signed installers + auto-update on Windows/macOS/Linux via Tauri updater + GitHub Releases. _(Amended 2026-08-25: shipped without OS code signing — no Windows/Apple certs; SmartScreen/Gatekeeper workarounds documented in `docs/RELEASING.md`. Updater bundles are minisign-signed and verified against the pubkey pinned in `src-tauri/tauri.conf.json` — see `docs/RELEASING.md`.)_
 - Schema migrations from day one (`tauri-plugin-sql` migrations). _(Amended 2026-08-04: `tauri-plugin-sql` was replaced by an app-owned `rusqlite` backend with `PRAGMA user_version` migrations over the same SQL files — its sqlx connection pool broke transaction atomicity; see Goal 08, `goals/08-sqlite-backend-rework/GOAL.md`.)_
 

@@ -3,7 +3,7 @@
 A cross-platform, local-first personal-finance desktop app that replaces a yearly Excel
 bill-pay workbook and integrates with GnuCash: multi-year expense tracking, reports
 (by category, payee, account, and trends over time), with all data stored on the local
-machine — no cloud, no server. Built with Tauri 2.x (Rust core + React/TypeScript UI over
+machine (or, optionally, in a book on a network share you choose) — no cloud, no server. Built with Tauri 2.x (Rust core + React/TypeScript UI over
 SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
 
 ## Features
@@ -26,6 +26,13 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   again, and a backup is taken before commit.
 - **Automatic backups** — Settings configures timestamped book backups (interval and
   retention); back up on demand or restore from prior backups.
+- **Shared book** — optionally keep the book in a folder on a network share: open or
+  create one from first run, or move an existing book there in Settings. One computer
+  edits at a time (a lock file next to the book); others open read-only or take over a
+  stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
+  and on close; after a crash you choose how to recover unsaved changes. Backups are
+  kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
+  designed for or tested.
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and
   prompts to restart; release publishing is documented in
   [docs/RELEASING.md](docs/RELEASING.md).

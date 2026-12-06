@@ -5,16 +5,15 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
 import type { BackupInfo } from "../src/backup";
+import type { RelaunchResult } from "../src/updater";
 
-const backupNowMock = vi.fn<
-  (retention: number) => Promise<BackupInfo>
->();
+const backupNowMock = vi.fn<(retention: number) => Promise<BackupInfo>>();
 const listBackupsMock = vi.fn<() => Promise<BackupInfo[]>>();
 const restoreBackupMock = vi.fn<(backupPath: string) => Promise<void>>();
 const checkForUpdateMock = vi.fn();
 const downloadAndInstallMock = vi.fn();
 const getAppVersionMock = vi.fn(async () => "0.1.1");
-const relaunchMock = vi.fn(async () => ({ status: "ok" as const }));
+const relaunchMock = vi.fn<() => Promise<RelaunchResult>>(async () => ({ status: "ok" }));
 const revealItemInDirMock = vi.fn(async () => {});
 
 vi.mock("../src/backup", () => ({
@@ -25,10 +24,22 @@ vi.mock("../src/backup", () => ({
 
 vi.mock("../src/updater", () => ({
   checkForUpdate: () => checkForUpdateMock(),
-  downloadAndInstall: (onProgress: (progress: { downloaded: number; total: number | null }) => void) =>
-    downloadAndInstallMock(onProgress),
+  downloadAndInstall: (
+    onProgress: (progress: { downloaded: number; total: number | null }) => void,
+  ) => downloadAndInstallMock(onProgress),
   getAppVersion: () => getAppVersionMock(),
   relaunch: () => relaunchMock(),
+}));
+
+const invokeMock = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>();
+const openDialogMock = vi.fn<(opts: unknown) => Promise<string | null>>();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args?: unknown) => invokeMock(cmd, args),
+}));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: (opts: unknown) => openDialogMock(opts),
 }));
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
@@ -53,6 +64,7 @@ function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   };
   return {
     bookPath: "/tmp/fin-app/fin-app.db",
+    bookMode: "local",
     defaultYear: null,
     ...overrides,
     backups: { ...baseBackups, ...overrides.backups },
@@ -87,19 +99,12 @@ describe("SettingsPage backups section", () => {
     render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
 
     await screen.findByText("/tmp/fin-app/backups");
-    expect((screen.getByLabelText("Retention (max backups)") as HTMLInputElement).value).toBe(
-      "20",
-    );
+    expect((screen.getByLabelText("Retention (max backups)") as HTMLInputElement).value).toBe("20");
     expect(screen.getByText("Never")).toBeTruthy();
   });
 
   it("shows muted placeholder when book path is unset", async () => {
-    render(
-      <SettingsPage
-        settings={makeSettings({ bookPath: null })}
-        onUpdate={onUpdate}
-      />,
-    );
+    render(<SettingsPage settings={makeSettings({ bookPath: null })} onUpdate={onUpdate} />);
 
     expect(screen.getByText("(set a book location first)")).toBeTruthy();
     expect(screen.queryByText("/tmp/fin-app/backups")).toBeNull();
@@ -421,9 +426,7 @@ describe("SettingsPage retention and busy-guard", () => {
   });
 
   it("persists retention edits through onUpdate", async () => {
-    const { rerender } = render(
-      <SettingsPage settings={makeSettings()} onUpdate={onUpdate} />,
-    );
+    const { rerender } = render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
 
     const retentionField = screen.getByLabelText("Retention (max backups)") as HTMLInputElement;
     fireEvent.change(retentionField, { target: { value: "8" } });
@@ -436,14 +439,14 @@ describe("SettingsPage retention and busy-guard", () => {
 
     rerender(
       <SettingsPage
-        settings={makeSettings({ backups: { enabled: true, retention: 8, intervalDays: 7, lastBackupAt: null } })}
+        settings={makeSettings({
+          backups: { enabled: true, retention: 8, intervalDays: 7, lastBackupAt: null },
+        })}
         onUpdate={onUpdate}
       />,
     );
 
-    expect((screen.getByLabelText("Retention (max backups)") as HTMLInputElement).value).toBe(
-      "8",
-    );
+    expect((screen.getByLabelText("Retention (max backups)") as HTMLInputElement).value).toBe("8");
   });
 
   async function reachPostInstallState(user: ReturnType<typeof userEvent.setup>) {
@@ -505,5 +508,324 @@ describe("SettingsPage retention and busy-guard", () => {
     await waitFor(() => {
       expect(relaunchMock).toHaveBeenCalled();
     });
+  });
+});
+
+function sharedStatus(overrides: Record<string, unknown> = {}) {
+  return {
+    mode: "shared",
+    sharedPath: "/mnt/share/fin-app.db",
+    localPath: "/tmp/cache/fin-app.db",
+    state: "saved",
+    lastWriteBackUnix: null,
+    readOnlyReason: null,
+    lockHolder: null,
+    lastError: null,
+    conflictCopyPath: null,
+    ...overrides,
+  };
+}
+
+describe("SettingsPage shared book", () => {
+  let onUpdate: ReturnType<typeof vi.fn<(patch: Partial<AppSettings>) => Promise<void>>>;
+  let reloadMock: ReturnType<typeof vi.fn>;
+  const sharedSettings = () =>
+    makeSettings({ bookPath: "/mnt/share/fin-app.db", bookMode: "shared" });
+
+  function mockInvoke(status: unknown, extra: Record<string, () => Promise<unknown>> = {}) {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (extra[cmd]) {
+        return extra[cmd]();
+      }
+      if (cmd === "shared_book_status") {
+        return status;
+      }
+      if (cmd === "shared_book_close") {
+        return status;
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+  }
+
+  beforeEach(() => {
+    onUpdate = vi.fn(async () => {});
+    reloadMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload: reloadMock },
+    });
+    invokeMock.mockReset();
+    openDialogMock.mockReset();
+    backupNowMock.mockReset();
+    listBackupsMock.mockReset();
+    checkForUpdateMock.mockReset();
+    downloadAndInstallMock.mockReset();
+    relaunchMock.mockReset();
+    listBackupsMock.mockResolvedValue([]);
+    getAppVersionMock.mockResolvedValue("0.1.1");
+    relaunchMock.mockResolvedValue({ status: "ok" });
+    downloadAndInstallMock.mockResolvedValue({ status: "installed" });
+    checkForUpdateMock.mockResolvedValue({
+      status: "available",
+      version: "0.2.0",
+      notes: "",
+      date: "",
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("moves the book: picker, confirm, invoke, onUpdate, restart", async () => {
+    mockInvoke(null, { move_book_to_shared: async () => "/mnt/share/fin-app.db" });
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: "Move book to shared location…" }));
+    expect(openDialogMock).toHaveBeenCalledWith(
+      expect.objectContaining({ directory: true, title: "Choose the shared folder" }),
+    );
+    expect(await screen.findByText("/mnt/share/fin-app.db")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Move" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("move_book_to_shared", { targetDir: "/mnt/share" });
+      expect(onUpdate).toHaveBeenCalledWith({
+        bookPath: "/mnt/share/fin-app.db",
+        bookMode: "shared",
+      });
+    });
+    expect(
+      await screen.findByText(/The book was copied to the shared folder\. Restart fin-app/),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(relaunchMock).toHaveBeenCalled());
+  });
+
+  it("cancel does nothing", async () => {
+    mockInvoke(null);
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: "Move book to shared location…" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
+  });
+
+  it("shows move error inline", async () => {
+    mockInvoke(null, {
+      move_book_to_shared: async () => {
+        throw new Error("a book already exists at /mnt/share/fin-app.db");
+      },
+    });
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: "Move book to shared location…" }));
+    await user.click(await screen.findByRole("button", { name: "Move" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("a book already exists at");
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("shared mode shows path and status label and no move button", async () => {
+    mockInvoke(sharedStatus({ state: "unsaved" }));
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    expect(screen.getByText("Shared book")).toBeTruthy();
+    expect((await screen.findAllByText("/mnt/share/fin-app.db")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("Shared · unsaved changes")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Move book to shared location/ })).toBeNull();
+    expect(screen.getByText("/mnt/share/backups")).toBeTruthy();
+  });
+
+  it("read-only status disables backup and restore", async () => {
+    mockInvoke(sharedStatus({ state: "read_only", readOnlyReason: "opened by PC-1" }));
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    await screen.findByText("Backups are unavailable while the book is read-only.");
+    expect(
+      (screen.getByRole("button", { name: "Back up now" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+    expect((screen.getByRole("button", { name: "Restore" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  async function reachInstalledShared(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Check for updates" }));
+    await user.click(await screen.findByRole("button", { name: "Download and install" }));
+  }
+
+  it("shared download calls close before the updater; installed relaunches", async () => {
+    mockInvoke(sharedStatus());
+    const user = userEvent.setup();
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+    await reachInstalledShared(user);
+
+    await waitFor(() => expect(relaunchMock).toHaveBeenCalled());
+    const closeOrder = invokeMock.mock.calls.findIndex((c) => c[0] === "shared_book_close");
+    expect(closeOrder).toBeGreaterThanOrEqual(0);
+    expect(invokeMock.mock.invocationCallOrder[closeOrder]).toBeLessThan(
+      downloadAndInstallMock.mock.invocationCallOrder[0],
+    );
+    expect(reloadMock).not.toHaveBeenCalled();
+  });
+
+  it("shared download close failure shows error and does not download", async () => {
+    mockInvoke(sharedStatus(), {
+      shared_book_close: async () => {
+        throw new Error("cannot release lock");
+      },
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+    await reachInstalledShared(user);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("cannot release lock");
+    expect(downloadAndInstallMock).not.toHaveBeenCalled();
+  });
+
+  it("shared download error reloads the page", async () => {
+    mockInvoke(sharedStatus());
+    downloadAndInstallMock.mockResolvedValue({ status: "error", kind: "unknown", message: "boom" });
+    const user = userEvent.setup();
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+    await reachInstalledShared(user);
+
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled());
+    expect(relaunchMock).not.toHaveBeenCalled();
+  });
+
+  it("shared install: relaunch failure after close shows error and reloads", async () => {
+    mockInvoke(sharedStatus());
+    const user = userEvent.setup();
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+    // Reach the restart button via local-mode style install: relaunch fails once so restart is not auto.
+    relaunchMock.mockResolvedValueOnce({ status: "error", message: "nope" });
+    await reachInstalledShared(user);
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled());
+    expect(screen.getByRole("alert").textContent).toContain("nope");
+  });
+
+  it("restart in shared mode: close failure blocks relaunch; relaunch failure reloads", async () => {
+    // updateInstalled is only reachable in local mode; rerender to shared to exercise handleRelaunch.
+    mockInvoke(sharedStatus(), {
+      shared_book_close: async () => {
+        throw new Error("close failed");
+      },
+    });
+    const user = userEvent.setup();
+    const { rerender } = render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await reachInstalledShared(user);
+    await screen.findByRole("button", { name: "Restart now" });
+    rerender(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: "Restart now" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("close failed");
+    expect(relaunchMock).not.toHaveBeenCalled();
+
+    mockInvoke(sharedStatus());
+    relaunchMock.mockResolvedValueOnce({
+      status: "error",
+      message: "relaunch bad",
+    });
+    await user.click(screen.getByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled());
+    expect(screen.getByRole("alert").textContent).toContain("relaunch bad");
+  });
+
+  it("after a move the read-only message and Restart stay once bookMode is shared", async () => {
+    mockInvoke(null, { move_book_to_shared: async () => "/mnt/share/fin-app.db" });
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    const { rerender } = render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: "Move book to shared location…" }));
+    await user.click(await screen.findByRole("button", { name: "Move" }));
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled());
+    rerender(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    expect(
+      await screen.findByText(
+        "The book was copied to the shared folder. Restart fin-app to open it; until then this book is read-only.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Shared book")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(relaunchMock).toHaveBeenCalled());
+  });
+
+  it("lock-lost status disables backup and restore", async () => {
+    mockInvoke(sharedStatus({ state: "lock_lost" }));
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    await screen.findByText("Backups are unavailable while the book is read-only.");
+    expect(
+      (screen.getByRole("button", { name: "Back up now" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+    expect((screen.getByRole("button", { name: "Restore" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("read-only status shows the status label and the read-only reason", async () => {
+    mockInvoke(sharedStatus({ state: "read_only", readOnlyReason: "opened by PC-1" }));
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    expect(await screen.findByText("Read-only — opened by PC-1")).toBeTruthy();
+    expect(screen.getByText("opened by PC-1")).toBeTruthy();
+  });
+
+  it("move buttons are disabled while appBusy and while the move runs", async () => {
+    mockInvoke(null, { move_book_to_shared: () => new Promise(() => {}) });
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <SettingsPage settings={makeSettings()} onUpdate={onUpdate} appBusy={true} />,
+    );
+    const disabled = (name: string) =>
+      (screen.getByRole("button", { name }) as HTMLButtonElement).disabled;
+
+    expect(disabled("Move book to shared location…")).toBe(true);
+    rerender(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} appBusy={false} />);
+    await user.click(screen.getByRole("button", { name: "Move book to shared location…" }));
+    await screen.findByRole("button", { name: "Move" });
+    rerender(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} appBusy={true} />);
+    expect(disabled("Move")).toBe(true);
+    rerender(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} appBusy={false} />);
+    await user.click(screen.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(disabled("Moving…")).toBe(true));
+    expect(disabled("Cancel")).toBe(true);
+  });
+
+  it("refreshes the shared status after a backup", async () => {
+    let status = sharedStatus({ state: "unsaved" });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "shared_book_status") {
+        return status;
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    backupNowMock.mockResolvedValue(SAMPLE_BACKUP);
+    const user = userEvent.setup();
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    await screen.findByText("Shared · unsaved changes");
+    status = sharedStatus({ state: "saved" });
+    await user.click(screen.getByRole("button", { name: "Back up now" }));
+    expect(await screen.findByText("Shared · not saved yet")).toBeTruthy();
   });
 });
