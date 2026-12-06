@@ -303,10 +303,24 @@ describe("SharedBookGate", () => {
 
   it("a lock-held error on write re-probes and shows the lock screen", async () => {
     probes = [probe(), probe({ lock: lock() })];
-    openError = "the shared book is in use on OFFICE-PC (sam) since 1700000000";
+    openError = "the shared book is in use on OFFICE-PC (sam)";
     setup();
     await screen.findByText(/The shared book is open on OFFICE-PC/);
     expect(screen.getByRole("alert").textContent).toContain("in use on OFFICE-PC");
+  });
+
+  it("a take-over rejected with lock-held re-probes and shows the new holder", async () => {
+    probes = [
+      probe({ lock: lock(), lockStale: true }),
+      probe({ lock: lock({ computer: "LAPTOP-2", user: "ana" }) }),
+    ];
+    openError = "the shared book is in use on LAPTOP-2 (ana)";
+    setup();
+    await click("Take over");
+    await click("Take over");
+    await screen.findByText(/The shared book is open on LAPTOP-2/);
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "shared_book_probe")).toHaveLength(2);
+    expect(screen.getByRole("alert").textContent).toContain("in use on LAPTOP-2");
   });
 
   it("disables the take-over warning buttons while a call is in flight", async () => {
@@ -387,7 +401,7 @@ describe("SharedBookGate", () => {
         // Bounded: if the gate ever loops, the 11th open hangs so the test fails on its
         // assertions instead of exhausting the worker's memory.
         if (opens > 10) return new Promise(() => {});
-        throw "the shared book is in use on OFFICE-PC (sam) since 1700000000";
+        throw "the shared book is in use on OFFICE-PC (sam)";
       }
       throw new Error(`unexpected ${cmd}`);
     });

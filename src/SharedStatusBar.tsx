@@ -24,6 +24,11 @@ export function SharedStatusBar({ initialStatus }: SharedStatusBarProps) {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), STATUS_POLL_MS);
+    return () => clearInterval(tick);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     const timer = setInterval(() => {
       void sharedBookStatus()
@@ -67,7 +72,9 @@ export function SharedStatusBar({ initialStatus }: SharedStatusBarProps) {
       </div>
       {status.state === "read_only" && (
         <p className="shared-banner" role="status">
-          Read-only: {status.readOnlyReason ?? ""}. Changes can&apos;t be saved.
+          {status.readOnlyReason
+            ? `Read-only: ${status.readOnlyReason}. Changes can't be saved.`
+            : "Read-only. Changes can't be saved."}
         </p>
       )}
       {status.state === "lock_lost" && (

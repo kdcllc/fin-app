@@ -466,7 +466,7 @@ fn open_locked(
 fn read_only_reason_for(lock: Option<&LockInfo>) -> String {
     match lock {
         Some(l) => format!("in use on {} ({})", l.computer, l.user),
-        None => "opened read-only".to_string(),
+        None => "opened as a snapshot".to_string(),
     }
 }
 
@@ -1245,7 +1245,7 @@ mod tests {
         let r = b.open(&fx, OpenIntent::ReadOnly, None, T0).unwrap();
         assert_eq!(
             r.status.read_only_reason.as_deref(),
-            Some("opened read-only")
+            Some("opened as a snapshot")
         );
         assert!(r.status.lock_holder.is_none());
         assert!(!fx.lock().exists());

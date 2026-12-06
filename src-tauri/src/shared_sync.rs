@@ -313,7 +313,7 @@ pub(crate) fn write_back(
             };
             if !current.same_content(expected) {
                 return Err(BackendError::SharedConflict(
-                    "the shared book changed since it was copied".into(),
+                    "the shared file differs from the last synced copy".into(),
                 ));
             }
         }
@@ -563,7 +563,7 @@ pub(crate) fn copy_book_to_share(
     })();
     remove_with_sidecars(&local_tmp);
     result?;
-    Ok(fs::canonicalize(&target).unwrap_or(target))
+    Ok(std::path::absolute(&target).unwrap_or(target))
 }
 
 #[cfg(test)]
@@ -966,6 +966,12 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, BackendError::SharedConflict(_)), "{err:?}");
+        assert_eq!(
+            err.to_string()
+                .matches("the shared book changed since it was copied")
+                .count(),
+            1
+        );
         assert_eq!(fs::read(&shared).unwrap(), changed);
         assert_eq!(count_backups(), backups_before, "conflict must not back up");
         assert_no_tmp(&dir);

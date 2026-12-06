@@ -50,6 +50,33 @@ describe("SharedStatusBar", () => {
     expect(screen.getByText("Read-only: in use on Desk. Changes can't be saved.")).toBeTruthy();
   });
 
+  it("shows a plain read-only banner when the reason is null or empty", () => {
+    const { unmount } = render(
+      <SharedStatusBar initialStatus={status({ state: "read_only", readOnlyReason: null })} />,
+    );
+    expect(screen.getByText("Read-only. Changes can't be saved.")).toBeTruthy();
+    expect(document.querySelector(".shared-status-label")?.textContent).toBe("Read-only");
+    unmount();
+    render(<SharedStatusBar initialStatus={status({ state: "read_only", readOnlyReason: "" })} />);
+    expect(screen.getByText("Read-only. Changes can't be saved.")).toBeTruthy();
+    expect(document.querySelector(".shared-status-label")?.textContent).toBe("Read-only");
+  });
+
+  it("keeps advancing the saved-minutes label while status polls fail", async () => {
+    vi.useFakeTimers();
+    const t0 = new Date("2026-01-01T00:00:00Z");
+    vi.setSystemTime(t0);
+    invokeMock.mockRejectedValue(new Error("unreachable"));
+    render(
+      <SharedStatusBar initialStatus={status({ lastWriteBackUnix: t0.getTime() / 1000 - 120 })} />,
+    );
+    expect(screen.getByText("Shared · saved 2 min ago")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_000);
+    });
+    expect(screen.getByText("Shared · saved 5 min ago")).toBeTruthy();
+  });
+
   it("shows the lock-lost banner with the conflict copy path when set", () => {
     render(
       <SharedStatusBar

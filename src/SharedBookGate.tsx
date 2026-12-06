@@ -62,7 +62,11 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
       const message = errorMessage(e);
       // A lock-held failure re-probes at most once per user action or mount, so a
       // probe/open disagreement can never loop on its own.
-      if (intent === "write" && message.startsWith(LOCK_HELD_PREFIX) && !chained) {
+      if (
+        (intent === "write" || intent === "take_over") &&
+        message.startsWith(LOCK_HELD_PREFIX) &&
+        !chained
+      ) {
         await probe(true, true);
       }
       setError(message);

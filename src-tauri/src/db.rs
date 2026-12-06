@@ -110,6 +110,7 @@ pub enum BackendError {
     SharedLockHeld {
         computer: String,
         user: String,
+        #[allow(dead_code)] // read only by tests; the UI takes the lock time from the probe
         since_unix: u64,
     },
     /// The shared folder cannot be reached.
@@ -165,14 +166,9 @@ impl fmt::Display for BackendError {
             Self::BackupNotValid(message) => write!(f, "backup file is not valid: {message}"),
             Self::RestoreFailed(message) => write!(f, "restore failed: {message}"),
             Self::ReadOnlyBook(reason) => write!(f, "the book is open read-only: {reason}"),
-            Self::SharedLockHeld {
-                computer,
-                user,
-                since_unix,
-            } => write!(
-                f,
-                "the shared book is in use on {computer} ({user}) since {since_unix}"
-            ),
+            Self::SharedLockHeld { computer, user, .. } => {
+                write!(f, "the shared book is in use on {computer} ({user})")
+            }
             Self::ShareUnreachable(msg) => {
                 write!(f, "the shared folder cannot be reached: {msg}")
             }
@@ -1081,7 +1077,7 @@ mod tests {
                 since_unix: 123
             }
             .to_string(),
-            "the shared book is in use on OFFICE-PC (ana) since 123"
+            "the shared book is in use on OFFICE-PC (ana)"
         );
         assert_eq!(
             BackendError::ShareUnreachable("No such file or directory (os error 2)".into())
@@ -1091,6 +1087,13 @@ mod tests {
         assert_eq!(
             BackendError::SharedConflict("m".into()).to_string(),
             "the shared book changed since it was copied: m"
+        );
+        assert_eq!(
+            BackendError::SharedConflict("the shared file differs from the last synced copy".into())
+                .to_string()
+                .matches("the shared book changed since it was copied")
+                .count(),
+            1
         );
         assert_eq!(
             BackendError::LockLost.to_string(),

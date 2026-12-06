@@ -38,12 +38,7 @@ export interface SharedProbe {
 export type OpenIntent = "write" | "take_over" | "read_only" | "local_copy_read_only";
 export type RecoveryChoice = "write_back_local" | "discard_local" | "keep_local" | "keep_shared";
 export type SharedState =
-  | "saved"
-  | "unsaved"
-  | "read_only"
-  | "lock_lost"
-  | "share_unreachable"
-  | "conflict";
+  "saved" | "unsaved" | "read_only" | "lock_lost" | "share_unreachable" | "conflict";
 
 export interface SharedBookStatus {
   mode: "local" | "shared";
@@ -113,7 +108,7 @@ export function statusLabel(status: SharedBookStatus, nowMs: number): string {
     case "unsaved":
       return "Shared · unsaved changes";
     case "read_only":
-      return `Read-only — ${status.readOnlyReason ?? ""}`;
+      return status.readOnlyReason ? `Read-only — ${status.readOnlyReason}` : "Read-only";
     case "lock_lost":
       return "Lock lost — read-only";
     case "share_unreachable":
