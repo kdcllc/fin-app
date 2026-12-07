@@ -27,6 +27,10 @@ describe("test database schema (v9 ledger)", () => {
         "recurring_bill_suggestion_dismissals",
         "import_log",
         "gnucash_import_links",
+        "statement_accounts", // migration 0013
+        "csv_profiles",
+        "statement_imports",
+        "statement_import_lines",
       ]),
     );
     for (const dropped of ["payments", "categories", "payment_exports", "gnucash_matches"]) {
@@ -48,6 +52,10 @@ describe("test database schema (v9 ledger)", () => {
         "idx_transactions_xlsx_identity",
         "idx_transactions_xlsx_business",
         "idx_gnucash_import_links_transaction", // migration 0010
+        "idx_csv_profiles_header", // migration 0013
+        "idx_statement_imports_account",
+        "idx_statement_import_lines_import",
+        "idx_statement_import_lines_transaction",
       ]),
     );
     expect(indexes).not.toContain("idx_payments_xlsx_identity");
@@ -564,5 +572,125 @@ describe("migration 0009 on a v8 book", () => {
     expect(await t.db.select("PRAGMA foreign_key_check")).toEqual([]);
     const [{ n }] = await t.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM accounts");
     expect(n).toBe(7);
+  });
+});
+
+describe("migration 0013 statement import tables", () => {
+  let t: TestDb;
+  beforeEach(() => (t = openTestDb()));
+  afterEach(() => t.close());
+
+  async function newAccount(name: string): Promise<number> {
+    return (
+      await t.db.execute(
+        "INSERT INTO accounts (name, type, subtype, parent_id) VALUES (?, 'ASSET', 'bank', (SELECT id FROM accounts WHERE system_role = 'root_asset'))",
+        [name],
+      )
+    ).lastInsertId;
+  }
+  async function newImport(
+    accountId: number,
+    balance: [number, string] | [null, null] = [null, null],
+  ) {
+    return (
+      await t.db.execute(
+        "INSERT INTO statement_imports (account_id, format, source_file, content_hash, ledger_balance_cents, ledger_balance_date) VALUES (?, 'ofx', 'a.ofx', 'h', ?, ?)",
+        [accountId, balance[0], balance[1]],
+      )
+    ).lastInsertId;
+  }
+  async function newTxn(): Promise<number> {
+    return (
+      await t.db.execute("INSERT INTO transactions (date, source) VALUES ('2026-01-01', 'manual')")
+    ).lastInsertId;
+  }
+  const insertLine = (
+    importId: number,
+    accountId: number,
+    key: string,
+    action: string,
+    txnId: number | null,
+    prior: string | null,
+  ) =>
+    t.db.execute(
+      "INSERT INTO statement_import_lines (import_id, account_id, line_key, action, transaction_id, prior_state) VALUES (?, ?, ?, ?, ?, ?)",
+      [importId, accountId, key, action, txnId, prior],
+    );
+
+  it("rejects a duplicate (account_id, line_key)", async () => {
+    const acct = await newAccount("Checking");
+    const imp = await newImport(acct);
+    await expect(insertLine(imp, acct, "k1", "ignored", null, null)).resolves.toBeDefined();
+    await expect(insertLine(imp, acct, "k1", "ignored", null, null)).rejects.toThrow(/UNIQUE/);
+  });
+
+  it("enforces the action / transaction_id / prior_state CHECKs", async () => {
+    const acct = await newAccount("Checking");
+    const imp = await newImport(acct);
+    const txn = await newTxn();
+    await expect(insertLine(imp, acct, "k1", "ignored", txn, null)).rejects.toThrow();
+    await expect(insertLine(imp, acct, "k2", "linked", txn, null)).rejects.toThrow();
+    await expect(insertLine(imp, acct, "k3", "created", null, null)).rejects.toThrow();
+    await expect(insertLine(imp, acct, "k4", "linked", txn, "c")).resolves.toBeDefined();
+    await expect(insertLine(imp, acct, "k5", "created", txn, null)).resolves.toBeDefined();
+  });
+
+  it("cascades a line row when its transaction is deleted", async () => {
+    const acct = await newAccount("Checking");
+    const imp = await newImport(acct);
+    const txn = await newTxn();
+    await insertLine(imp, acct, "k1", "created", txn, null);
+    expect(await t.db.select("SELECT id FROM statement_import_lines")).toHaveLength(1);
+    await t.db.execute("DELETE FROM transactions WHERE id = ?", [txn]);
+    expect(await t.db.select("SELECT id FROM statement_import_lines")).toEqual([]);
+  });
+
+  it("requires ledger_balance_cents and ledger_balance_date to be set together", async () => {
+    const acct = await newAccount("Checking");
+    await expect(
+      t.db.execute(
+        "INSERT INTO statement_imports (account_id, format, source_file, content_hash, ledger_balance_cents) VALUES (?, 'ofx', 'a', 'h', 100)",
+        [acct],
+      ),
+    ).rejects.toThrow();
+    await expect(
+      t.db.execute(
+        "INSERT INTO statement_imports (account_id, format, source_file, content_hash, ledger_balance_date) VALUES (?, 'ofx', 'a', 'h', '2026-01-31')",
+        [acct],
+      ),
+    ).rejects.toThrow();
+    await expect(newImport(acct, [100, "2026-01-31"])).resolves.toBeDefined();
+  });
+
+  it("cascades every statement table on account delete, and deleteAccount allows undone-import accounts", async () => {
+    const acct = await newAccount("Checking");
+    await t.db.execute(
+      "INSERT INTO statement_accounts (statement_key, account_id) VALUES ('ofx::1', ?)",
+      [acct],
+    );
+    await t.db.execute(
+      "INSERT INTO csv_profiles (account_id, header_signature, mapping_json) VALUES (?, 'a|b', '{}')",
+      [acct],
+    );
+    const imp = await newImport(acct);
+    const txn = await newTxn();
+    await insertLine(imp, acct, "k1", "created", txn, null);
+    await t.db.execute("DELETE FROM accounts WHERE id = ?", [acct]);
+    for (const table of [
+      "statement_accounts",
+      "csv_profiles",
+      "statement_imports",
+      "statement_import_lines",
+    ]) {
+      expect(await t.db.select(`SELECT 1 FROM ${table}`)).toEqual([]);
+    }
+
+    const undone = await newAccount("Savings");
+    const undoneImp = await newImport(undone);
+    await t.db.execute("UPDATE statement_imports SET undone_at = datetime('now') WHERE id = ?", [
+      undoneImp,
+    ]);
+    await expect(t.repos.ledger.deleteAccount(undone)).resolves.toBe(true);
+    expect(await t.db.select("SELECT 1 FROM statement_imports")).toEqual([]);
   });
 });

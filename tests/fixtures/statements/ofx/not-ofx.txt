@@ -1,0 +1,2 @@
+This is not an OFX file.
+Just some text.
