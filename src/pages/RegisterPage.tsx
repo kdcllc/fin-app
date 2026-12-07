@@ -3,12 +3,12 @@
  * editor for balanced multi-split transactions, and Transfer / Income quick
  * forms. Data access goes through `repos` and the core public entry only.
  */
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   DatabaseLockedError,
   ForeignKeyViolationError,
   ReconciledTransactionError,
-  ReconciliationError,
+  TransactionNotFoundError,
   UnbalancedTransactionError,
   ValidationError,
   createIncome,
@@ -16,6 +16,7 @@ import {
   deleteTransaction,
   formatLocalIsoDate,
   getRegister,
+  hasOtherReconciledSplits,
   isReconcilable,
   naturalBalance,
   postTransaction,
@@ -47,6 +48,14 @@ interface SplitDraft {
   reconcileState: ReconcileState;
 }
 
+/** An open un-reconcile confirm; stores the account it was opened for (transaction ids are shared across registers). */
+interface UnreconcileConfirm {
+  transactionId: number;
+  accountId: number;
+  /** True when a reconciled split in another account keeps the transaction locked. */
+  otherLocked: boolean;
+}
+
 interface EditorState {
   /** `null` while adding a new transaction. */
   transactionId: number | null;
@@ -65,7 +74,7 @@ function toUiErrorMessage(error: unknown): string {
     error instanceof ForeignKeyViolationError ||
     error instanceof UnbalancedTransactionError ||
     error instanceof ReconciledTransactionError ||
-    error instanceof ReconciliationError
+    error instanceof TransactionNotFoundError
   ) {
     return error.message;
   }
@@ -135,7 +144,13 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
-  const [unreconcileConfirmId, setUnreconcileConfirmId] = useState<number | null>(null);
+  const [unreconcileConfirm, setUnreconcileConfirm] = useState<UnreconcileConfirm | null>(null);
+  const [toggleBusy, setToggleBusy] = useState(false);
+  const toggleInFlight = useRef(false);
+  /** Keeps a not-found alert visible through the reload it triggers. */
+  const keepErrorOnReload = useRef(false);
+  const mounted = useRef(true);
+  const selectedIdRef = useRef<number | null>(null);
 
   const [transferFrom, setTransferFrom] = useState("");
   const [transferTo, setTransferTo] = useState("");
@@ -197,6 +212,16 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
   const selectedType = selectedAccount?.type ?? null;
 
   useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (selectedId === null) return; // no register table is shown without an account
     let cancelled = false;
     (async () => {
@@ -207,7 +232,8 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
         });
         if (cancelled) return;
         setRows(next);
-        setError(null);
+        if (keepErrorOnReload.current) keepErrorOnReload.current = false;
+        else setError(null);
       } catch (e) {
         if (!cancelled) setError(toUiErrorMessage(e));
       }
@@ -348,31 +374,71 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
   }
 
   async function handleReconcileClick(row: RegisterRow) {
-    if (selectedId === null) return;
+    if (selectedId === null || toggleInFlight.current) return;
+    toggleInFlight.current = true;
+    setToggleBusy(true);
     clearMessages();
-    if (row.reconcile_state === "y") {
-      setUnreconcileConfirmId(row.transaction_id);
-      return;
-    }
+    const startedFor = selectedId;
     try {
-      await setCleared(repos.ledger, selectedId, row.transaction_id, row.reconcile_state === "n");
-      setRefresh((n) => n + 1);
+      if (row.reconcile_state === "y") {
+        const otherLocked = await hasOtherReconciledSplits(
+          repos.ledger,
+          startedFor,
+          row.transaction_id,
+        );
+        if (!mounted.current || selectedIdRef.current !== startedFor) return;
+        setUnreconcileConfirm({
+          transactionId: row.transaction_id,
+          accountId: startedFor,
+          otherLocked,
+        });
+        return;
+      }
+      await setCleared(repos.ledger, startedFor, row.transaction_id, row.reconcile_state === "n");
+      if (mounted.current) setRefresh((n) => n + 1);
     } catch (e) {
+      if (!mounted.current) return;
       setError(toUiErrorMessage(e));
+      if (e instanceof TransactionNotFoundError) {
+        keepErrorOnReload.current = true;
+        setRefresh((n) => n + 1);
+      }
+    } finally {
+      toggleInFlight.current = false;
+      if (mounted.current) setToggleBusy(false);
     }
   }
 
-  async function handleConfirmUnreconcile(transactionId: number) {
-    if (selectedId === null) return;
+  async function handleConfirmUnreconcile(confirm: UnreconcileConfirm) {
+    if (selectedId === null || toggleInFlight.current) return;
+    if (confirm.accountId !== selectedId) {
+      setUnreconcileConfirm(null);
+      return;
+    }
+    toggleInFlight.current = true;
+    setToggleBusy(true);
     clearMessages();
     try {
-      await unreconcile(repos.ledger, selectedId, transactionId);
-      setUnreconcileConfirmId(null);
-      setStatus("Transaction un-reconciled.");
+      const changed = await unreconcile(repos.ledger, selectedId, confirm.transactionId);
+      if (!mounted.current) return;
+      setUnreconcileConfirm(null);
+      setStatus(
+        changed > 0
+          ? "Transaction un-reconciled."
+          : "Nothing to un-reconcile — the transaction was already changed.",
+      );
       setRefresh((n) => n + 1);
     } catch (e) {
-      setUnreconcileConfirmId(null);
+      if (!mounted.current) return;
+      setUnreconcileConfirm(null);
       setError(toUiErrorMessage(e));
+      if (e instanceof TransactionNotFoundError) {
+        keepErrorOnReload.current = true;
+        setRefresh((n) => n + 1);
+      }
+    } finally {
+      toggleInFlight.current = false;
+      if (mounted.current) setToggleBusy(false);
     }
   }
 
@@ -457,7 +523,7 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
             value={selectedId === null ? "" : String(selectedId)}
             onChange={(e) => {
               setChoice(Number(e.target.value));
-              setUnreconcileConfirmId(null);
+              setUnreconcileConfirm(null);
               setDeleteConfirmId(null);
             }}
           >
@@ -654,23 +720,28 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
                     {formatReportDollars(balance)}
                   </td>
                   <td>
-                    {unreconcileConfirmId === row.transaction_id ? (
+                    {unreconcileConfirm !== null &&
+                    unreconcileConfirm.transactionId === row.transaction_id ? (
                       <span role="group" aria-label={`Confirm un-reconcile ${row.date}`}>
-                        Un-reconcile this transaction? It becomes editable again.{" "}
+                        {unreconcileConfirm.otherLocked
+                          ? "Un-reconcile this transaction for this account? It stays locked until its reconciled splits in other accounts are un-reconciled too."
+                          : "Un-reconcile this transaction? It becomes editable again."}{" "}
                         <button
                           type="button"
-                          onClick={() => void handleConfirmUnreconcile(row.transaction_id)}
+                          disabled={toggleBusy}
+                          onClick={() => void handleConfirmUnreconcile(unreconcileConfirm)}
                         >
                           Confirm un-reconcile
                         </button>{" "}
-                        <button type="button" onClick={() => setUnreconcileConfirmId(null)}>
+                        <button type="button" onClick={() => setUnreconcileConfirm(null)}>
                           Cancel
                         </button>
                       </span>
                     ) : (
                       <button
                         type="button"
-                        aria-label={`Reconcile state ${row.transaction_id}`}
+                        aria-label={`Reconcile state ${row.reconcile_state} for transaction on ${row.date}`}
+                        disabled={toggleBusy}
                         onClick={() => void handleReconcileClick(row)}
                       >
                         {row.reconcile_state}

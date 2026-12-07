@@ -96,10 +96,12 @@ export {
 } from "./ledger";
 export {
   ReconciliationError,
+  TransactionNotFoundError,
   finish,
   getBalances,
   getInProgress,
   getReconcileSummaries,
+  hasOtherReconciledSplits,
   isReconcilable,
   listCandidates,
   listHistory,

@@ -21,14 +21,19 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   editor that blocks saving while unbalanced, delete with confirmation, and transfer and
   income forms. An R column shows each transaction's state (n not cleared, c cleared,
   y reconciled); clicking n or c toggles it, and clicking y asks to confirm, then
-  un-reconciles that account's splits to c. Reconciled transactions cannot be edited. Asset
-  and liability accounts have a Reconcile button.
+  un-reconciles that account's splits to c. The confirm says the transaction becomes
+  editable again — or, when its splits in other accounts stay reconciled, that it stays
+  locked until those are un-reconciled too. Reconciled transactions cannot be edited or
+  deleted. Asset and liability accounts have a Reconcile button.
 - **Reconciliation** — reconcile an asset or liability account (bank, cash, credit card)
   against a statement: enter the statement date and ending balance, then tick transactions
-  dated on or before the statement date until the difference is 0.00 (later-dated
+  dated on or before the statement date until the difference is $0.00 (later-dated
   transactions can be shown but not ticked). Finish marks the ticked transactions
-  reconciled and records the reconciliation in a history list; Save and close keeps the
-  session for later. There are no adjustment entries.
+  reconciled and records the reconciliation in a history list; a statement period with no
+  cleared transactions cannot be recorded. After Finish the form resets and reads
+  "Reconciled 1 transaction" or "Reconciled N transactions"; the history counts transactions (older rows show splits).
+  Balances and amounts are shown as `$` currency. Save and close keeps the session for
+  later. There are no adjustment entries.
 - **GnuCash integration** — on the GnuCash page: link a GnuCash book; map fin-app accounts
   and expense accounts to GnuCash accounts; import transactions (read-only) with a review
   step. Account mapping and Import need a sqlite3 book. A **Full import** tab does a
@@ -43,9 +48,9 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. Version 0.5.0 upgrades the book's schema, and an older fin-app
-  opens a book saved by a newer version read-only, so update every computer sharing a book
-  to 0.5.0.
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does), and an
+  older fin-app opens a shared book saved by a newer version read-only, so update every
+  computer sharing a book to the same version.
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and
   prompts to restart; release publishing is documented in
   [docs/RELEASING.md](docs/RELEASING.md).
@@ -103,7 +108,7 @@ See the [Tauri Linux prerequisites](https://tauri.app/start/prerequisites/) for 
 | `npm run tauri build`  | Build the release binary + installers (`src-tauri/target/release`) |
 | `npm run dev`          | Frontend-only Vite dev server                                      |
 | `npm run build`        | Type-check (`tsc`) and build the frontend bundle                   |
-| `npm run lint`         | ESLint over `src/`                                                 |
+| `npm run lint`         | ESLint over `src/` and `tests/`                                    |
 | `npm run format`       | Prettier write                                                     |
 | `npm run format:check` | Prettier check (CI-safe)                                           |
 | `cargo fmt --check`    | Rust formatting check (run in `src-tauri/`)                        |

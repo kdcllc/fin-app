@@ -54,9 +54,7 @@ vi.mock("../src/gnucash-book", () => ({
 
 interface ReaderFixture {
   probe: { status: string; schemaVersion: number };
-  accounts: ReturnType<typeof loadFixture> extends infer _T
-    ? import("../src/core").GnucashAccount[]
-    : never;
+  accounts: import("../src/core").GnucashAccount[];
   transactionList: GnucashTransactionList;
 }
 

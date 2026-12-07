@@ -3,10 +3,12 @@ import {
   EntityInUseError,
   ReconciledTransactionError,
   ReconciliationError,
+  TransactionNotFoundError,
   finish,
   getBalances,
   getInProgress,
   getReconcileSummaries,
+  hasOtherReconciledSplits,
   isReconcilable,
   listCandidates,
   listHistory,
@@ -18,6 +20,7 @@ import {
   type LedgerAccount,
   type LedgerRepo,
 } from "../../src/core";
+import { createLedgerRepo } from "../../src/core/repositories/ledger";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
@@ -158,14 +161,112 @@ describe("candidates and ticking", () => {
     expect(await states(checking.id)).toEqual(["n"]);
   });
 
-  it("throws when setCleared touches a y split", async () => {
+  it("throws a readable error when every own split is y", async () => {
     const tx = await spend(checking, "2025-03-10", 500);
     await setCleared(ledger, checking.id, tx.id, true);
     await startOrResume(ledger, checking.id, "2025-03-31", -500);
     await finish(ledger, checking.id);
-    await expect(setCleared(ledger, checking.id, tx.id, false)).rejects.toThrow(
-      ReconciliationError,
+    const error = await setCleared(ledger, checking.id, tx.id, false).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ReconciliationError);
+    expect((error as Error).message).toBe(
+      "This transaction is already reconciled for this account.",
     );
+    expect((error as Error).message).not.toMatch(/\d/);
+  });
+
+  it("throws a readable error when the transaction has no split in the account", async () => {
+    const tx = await spend(checking, "2025-03-10", 500);
+    const error = await setCleared(ledger, card.id, tx.id, true).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ReconciliationError);
+    expect((error as Error).message).toBe("This transaction has no split in this account.");
+    expect((error as Error).message).not.toMatch(/\d/);
+  });
+
+  it("throws TransactionNotFoundError for a missing transaction (setCleared and unreconcile)", async () => {
+    for (const run of [
+      () => setCleared(ledger, checking.id, 999999, true),
+      () => unreconcile(ledger, checking.id, 999999),
+    ]) {
+      const error = await run().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TransactionNotFoundError);
+      expect((error as Error).name).toBe("TransactionNotFoundError");
+      expect((error as Error).message).toBe(
+        "That transaction no longer exists. Refresh and try again.",
+      );
+      expect((error as Error).message).not.toMatch(/\d/);
+    }
+  });
+});
+
+/** Seed transaction with explicit own-split states (own account split plus an expense counter-split). */
+async function seedStates(account: LedgerAccount, date: string, ownStates: string[]) {
+  const posted = await postTransaction(ledger, {
+    date,
+    splits: [
+      ...ownStates.map(() => ({ account_id: account.id, amount_cents: 100 })),
+      { account_id: groceries.id, amount_cents: -100 * ownStates.length },
+    ],
+  });
+  const own = posted.splits.filter((s) => s.account_id === account.id);
+  for (const [i, state] of ownStates.entries()) {
+    await t.db.execute("UPDATE splits SET reconcile_state = ? WHERE id = ?", [state, own[i].id]);
+  }
+  return posted;
+}
+
+describe("mixed split states", () => {
+  it("lists amount/state over open splits, ticks only open splits, counts only qualifying transactions", async () => {
+    const t1 = await seedStates(checking, "2025-03-01", ["y", "n"]); // open: n (100)
+    const t2 = await seedStates(checking, "2025-03-02", ["n", "c"]); // open: n+c (200), state n
+    const t3 = await seedStates(checking, "2025-03-03", ["y", "y"]); // not a candidate
+    const base = { statementDate: "2025-03-31" };
+    expect(
+      (await listCandidates(ledger, checking.id, base)).map((c) => [
+        c.transaction_id,
+        c.amount_cents,
+        c.reconcile_state,
+      ]),
+    ).toEqual([
+      [t1.id, 100, "n"],
+      [t2.id, 200, "n"],
+    ]);
+    expect(t3.id).toBeGreaterThan(0);
+
+    await startOrResume(ledger, checking.id, "2025-03-31", 0);
+    // starting = sum of y splits (4 x 100 = 300 from t1 and t3); t2's lone c does not count.
+    await setCleared(ledger, checking.id, t1.id, true);
+    expect(await states(checking.id)).toEqual(["y", "c", "n", "c", "y", "y"]);
+    const afterT1 = await getBalances(ledger, checking.id, 0);
+    expect(afterT1.startingCents).toBe(300);
+    expect(afterT1.clearedCents).toBe(300 + 100); // T1 qualifies now, T2 (n+c) does not
+    expect((await listCandidates(ledger, checking.id, base))[0].reconcile_state).toBe("c");
+
+    await setCleared(ledger, checking.id, t2.id, true);
+    expect((await getBalances(ledger, checking.id, 0)).clearedCents).toBe(300 + 100 + 200);
+    await startOrResume(ledger, checking.id, "2025-03-31", 600);
+    const done = await finish(ledger, checking.id);
+    expect(done).toMatchObject({ split_count: 3, transaction_count: 2 });
+    expect(await states(checking.id)).toEqual(["y", "y", "y", "y", "y", "y"]);
+  });
+
+  it("finish converts only qualifying transactions and never n, later or other-account splits", async () => {
+    const q = await seedStates(checking, "2025-03-01", ["c"]);
+    const mixed = await seedStates(checking, "2025-03-02", ["n", "c"]);
+    const later = await seedStates(checking, "2025-04-02", ["c"]);
+    await startOrResume(ledger, checking.id, "2025-03-31", 100);
+    const done = await finish(ledger, checking.id);
+    expect(done).toMatchObject({ split_count: 1, transaction_count: 1 });
+    const stateOf = async (id: number) =>
+      (
+        await t.db.select<{ s: string }>(
+          "SELECT reconcile_state AS s FROM splits WHERE transaction_id = ? AND account_id = ? ORDER BY id",
+          [id, checking.id],
+        )
+      ).map((r) => r.s);
+    expect(await stateOf(q.id)).toEqual(["y"]);
+    expect(await stateOf(mixed.id)).toEqual(["n", "c"]);
+    expect(await stateOf(later.id)).toEqual(["c"]);
+    expect(await states(groceries.id)).toEqual(["n", "n", "n"]);
   });
 });
 
@@ -233,11 +334,82 @@ describe("finish", () => {
     await startOrResume(ledger, checking.id, "2025-03-31", 1500);
     for (const tx of [a, b, late]) await setCleared(ledger, checking.id, tx.id, true);
     const done = await finish(ledger, checking.id);
-    expect(done).toMatchObject({ status: "finished", split_count: 2, ending_balance_cents: 1500 });
+    expect(done).toMatchObject({
+      status: "finished",
+      split_count: 2,
+      transaction_count: 2,
+      ending_balance_cents: 1500,
+    });
     expect(done.finished_at).not.toBeNull();
     expect(await states(checking.id)).toEqual(["y", "y", "c"]);
     expect(await getInProgress(ledger, checking.id)).toBeNull();
     expect((await listHistory(ledger, checking.id)).map((r) => r.id)).toEqual([done.id]);
+  });
+
+  it("counts distinct transactions apart from splits", async () => {
+    await seedStates(checking, "2025-03-01", ["c", "c"]);
+    await seedStates(checking, "2025-03-02", ["c"]);
+    await startOrResume(ledger, checking.id, "2025-03-31", 300);
+    expect(await finish(ledger, checking.id)).toMatchObject({
+      split_count: 3,
+      transaction_count: 2,
+    });
+  });
+
+  it("refuses when no transaction qualifies, even at difference 0, and stays in progress", async () => {
+    await seedStates(checking, "2025-03-01", ["n"]);
+    await startOrResume(ledger, checking.id, "2025-03-31", 0);
+    const error = await finish(ledger, checking.id).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ReconciliationError);
+    expect((error as Error).message).toMatch(/^Nothing to reconcile:/);
+    expect((error as Error).message).toBe(
+      "Nothing to reconcile: no cleared transactions on or before 2025-03-31.",
+    );
+    expect((await getInProgress(ledger, checking.id))?.status).toBe("in_progress");
+  });
+
+  it("rolls everything back when the row UPDATE matches no row (split UPDATE ran first)", async () => {
+    const a = await deposit(checking, "2025-03-01", 1000);
+    await setCleared(ledger, checking.id, a.id, true);
+    const session = await startOrResume(ledger, checking.id, "2025-03-31", 1000);
+    const splitsBefore = await t.db.select("SELECT id, reconcile_state FROM splits ORDER BY id");
+
+    // A tx handle that, just before the row UPDATE, finishes the row inside the SAME
+    // transaction, so the row UPDATE (`... AND status = 'in_progress'`) matches 0 rows.
+    // The split UPDATE already ran by then, so only a rollback restores the splits.
+    let injected = false;
+    const hooked = {
+      ...t.db,
+      transaction: <T>(work: (tx: typeof t.db) => Promise<T>) =>
+        t.db.transaction((tx) =>
+          work({
+            ...tx,
+            execute: async (sql: string, params?: (string | number | null)[]) => {
+              if (sql.includes("UPDATE reconciliations")) {
+                injected = true;
+                await tx.execute("UPDATE reconciliations SET status = 'finished' WHERE id = ?", [
+                  session.id,
+                ]);
+              }
+              return tx.execute(sql, params);
+            },
+          }),
+        ),
+    };
+    const hookedLedger = createLedgerRepo(hooked);
+    await expect(finish(hookedLedger, checking.id)).rejects.toThrow(ReconciliationError);
+    expect(injected).toBe(true);
+    expect(await t.db.select("SELECT id, reconcile_state FROM splits ORDER BY id")).toEqual(
+      splitsBefore,
+    );
+    const [row] = await t.db.select<{
+      status: string;
+      split_count: number;
+      transaction_count: number | null;
+    }>("SELECT status, split_count, transaction_count FROM reconciliations WHERE id = ?", [
+      session.id,
+    ]);
+    expect(row).toEqual({ status: "in_progress", split_count: 0, transaction_count: null });
   });
 
   it("starts the next session from the reconciled balance", async () => {
@@ -255,6 +427,26 @@ describe("finish", () => {
 });
 
 describe("unreconcile", () => {
+  it("returns the number of splits changed and 0 when none were y", async () => {
+    const tx = await seedStates(checking, "2025-03-01", ["y", "y", "n"]);
+    expect(await unreconcile(ledger, checking.id, tx.id)).toBe(2);
+    expect(await states(checking.id)).toEqual(["c", "c", "n"]);
+    expect(await unreconcile(ledger, checking.id, tx.id)).toBe(0);
+  });
+
+  it("hasOtherReconciledSplits is true only for a y split in another account", async () => {
+    const tx = await spend(checking, "2025-03-01", 500);
+    expect(await hasOtherReconciledSplits(ledger, checking.id, tx.id)).toBe(false);
+    await t.db.execute("UPDATE splits SET reconcile_state = 'y' WHERE account_id = ?", [
+      checking.id,
+    ]);
+    expect(await hasOtherReconciledSplits(ledger, checking.id, tx.id)).toBe(false);
+    expect(await hasOtherReconciledSplits(ledger, groceries.id, tx.id)).toBe(true);
+    await expect(hasOtherReconciledSplits(ledger, checking.id, 999999)).rejects.toBeInstanceOf(
+      TransactionNotFoundError,
+    );
+  });
+
   it("moves y back to c so updateTransaction works again", async () => {
     const tx = await deposit(checking, "2025-03-01", 1000);
     await setCleared(ledger, checking.id, tx.id, true);
@@ -301,5 +493,6 @@ describe("summaries and deleteAccount", () => {
   it("deleteAccount refuses an account with a reconciliation row", async () => {
     await startOrResume(ledger, checking.id, "2025-03-31", 0);
     await expect(ledger.deleteAccount(checking.id)).rejects.toThrow(EntityInUseError);
+    await expect(ledger.deleteAccount(checking.id)).rejects.toThrow(/reconciliations\.$/);
   });
 });

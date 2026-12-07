@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   SPLIT_COUNTERPART_LABEL,
+  deleteTransaction,
   getRegister,
   postTransaction,
   type LedgerAccount,
   type Payee,
+  type Repositories,
   type Transaction,
 } from "../src/core";
 import { RegisterPage } from "../src/pages/RegisterPage";
@@ -599,7 +601,9 @@ describe("RegisterPage quick forms", () => {
 
 describe("RegisterPage reconcile column", () => {
   function rButton(tx: Transaction) {
-    return screen.getByRole("button", { name: `Reconcile state ${tx.id}` });
+    const row = document.querySelector(`tr[data-transaction-id="${tx.id}"]`);
+    if (row === null) throw new Error(`no register row for transaction ${tx.id}`);
+    return within(row as HTMLElement).getByRole("button", { name: /^Reconcile state / });
   }
   async function checkingState(tx: Transaction) {
     const stored = await t.repos.ledger.getTransaction(tx.id);
@@ -639,7 +643,7 @@ describe("RegisterPage reconcile column", () => {
     await waitForRow(locked);
     await user.click(rButton(locked));
     expect(
-      screen.getByText(/Un-reconcile this transaction\? It becomes editable again\./),
+      await screen.findByText(/Un-reconcile this transaction\? It becomes editable again\./),
     ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(rButton(locked).textContent).toBe("y");
@@ -661,7 +665,7 @@ describe("RegisterPage reconcile column", () => {
     renderPage(checking.id);
     await waitForRow(cardPayment);
     await user.click(rButton(cardPayment));
-    expect(screen.getByRole("button", { name: "Confirm un-reconcile" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Confirm un-reconcile" })).toBeTruthy();
     await user.selectOptions(selector(), String(card.id));
     await waitForRow(cardSpend);
     expect(screen.queryByRole("button", { name: "Confirm un-reconcile" })).toBeNull();
@@ -673,7 +677,9 @@ describe("RegisterPage reconcile column", () => {
     await waitForRow(shop1);
     await t.repos.ledger.setSplitStates(checking.id, shop1.id, ["n"], "y");
     await user.click(rButton(shop1));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/already reconciled/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /already reconciled for this account/,
+    );
     expect(await checkingState(shop1)).toBe("y");
   });
 
@@ -692,5 +698,174 @@ describe("RegisterPage reconcile column", () => {
 
     await user.selectOptions(selector(), String(groceries.id));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Reconcile" })).toBeNull());
+  });
+});
+
+describe("RegisterPage reconcile column polish", () => {
+  function rowOf(tx: Transaction): HTMLElement {
+    const row = document.querySelector(`tr[data-transaction-id="${tx.id}"]`);
+    if (row === null) throw new Error(`no register row for transaction ${tx.id}`);
+    return row as HTMLElement;
+  }
+  function rButton(tx: Transaction) {
+    return within(rowOf(tx)).getByRole("button", { name: /^Reconcile state / });
+  }
+  async function stateIn(tx: Transaction, accountId: number) {
+    const stored = await t.repos.ledger.getTransaction(tx.id);
+    return stored!.splits.find((x) => x.account_id === accountId)!.reconcile_state;
+  }
+
+  /** Wraps `getTransaction` so a test can hold calls pending and count them. */
+  function gatedRepos() {
+    const gate = { hold: false, calls: 0, release: [] as Array<() => void> };
+    const ledger = new Proxy(t.repos.ledger, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver) as unknown;
+        if (prop !== "getTransaction" || typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          if (gate.hold) {
+            gate.calls += 1;
+            await new Promise<void>((resolve) => gate.release.push(resolve));
+          }
+          return (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+        };
+      },
+    });
+    const repos: Repositories = { ...t.repos, ledger };
+    return { gate, repos };
+  }
+
+  async function lockedTransfer(): Promise<Transaction> {
+    return postTransaction(t.repos.ledger, {
+      date: "2020-04-10",
+      memo: "Move",
+      splits: [
+        { account_id: checking.id, amount_cents: -500, reconcile_state: "y" },
+        { account_id: savings.id, amount_cents: 500, reconcile_state: "y" },
+      ],
+    });
+  }
+
+  it("names the R button by state and date", async () => {
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    expect(
+      within(rowOf(shop1)).getByRole("button", {
+        name: "Reconcile state n for transaction on 2020-02-01",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("explains a transfer stays locked while the other account is reconciled, then drops the warning", async () => {
+    const user = userEvent.setup();
+    const move = await lockedTransfer();
+    renderPage(checking.id);
+    await waitForRow(move);
+    await user.click(rButton(move));
+    expect(
+      await screen.findByText(
+        "Un-reconcile this transaction for this account? It stays locked until its reconciled splits in other accounts are un-reconciled too.",
+      ),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Confirm un-reconcile" }));
+    await waitFor(() => expect(rButton(move).textContent).toBe("c"));
+    expect(await stateIn(move, checking.id)).toBe("c");
+    expect(await stateIn(move, savings.id)).toBe("y");
+
+    await user.selectOptions(selector(), String(savings.id));
+    await waitFor(() => expect(rButton(move).textContent).toBe("y"));
+    await user.click(rButton(move));
+    expect(
+      await screen.findByText("Un-reconcile this transaction? It becomes editable again."),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Confirm un-reconcile" }));
+    await waitFor(() => expect(rButton(move).textContent).toBe("c"));
+    expect(await stateIn(move, savings.id)).toBe("c");
+  });
+
+  it("opens no confirm and changes nothing when the account is switched while the lookup is pending", async () => {
+    const user = userEvent.setup();
+    const move = await lockedTransfer();
+    const { gate, repos } = gatedRepos();
+    render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    await waitForRow(move);
+    gate.hold = true;
+    await user.click(rButton(move));
+    await waitFor(() => expect(gate.calls).toBe(1));
+    await user.selectOptions(selector(), String(savings.id));
+    gate.hold = false;
+    await waitFor(() => expect(rButton(move).textContent).toBe("y"));
+    await act(async () => {
+      gate.release.forEach((release) => release());
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("button", { name: "Confirm un-reconcile" })).toBeNull();
+    expect(await stateIn(move, savings.id)).toBe("y");
+    expect(await stateIn(move, checking.id)).toBe("y");
+  });
+
+  it("shows the zero-change status when the split was already un-reconciled behind the confirm", async () => {
+    const user = userEvent.setup();
+    const locked = await postTransaction(t.repos.ledger, {
+      date: "2020-04-01",
+      memo: "Locked",
+      splits: [
+        { account_id: groceries.id, amount_cents: 700 },
+        { account_id: checking.id, amount_cents: -700, reconcile_state: "y" },
+      ],
+    });
+    renderPage(checking.id);
+    await waitForRow(locked);
+    await user.click(rButton(locked));
+    const confirm = await screen.findByRole("button", { name: "Confirm un-reconcile" });
+    await t.repos.ledger.setSplitStates(checking.id, locked.id, ["y"], "c");
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Nothing to un-reconcile — the transaction was already changed.",
+      ),
+    );
+    await waitFor(() => expect(rButton(locked).textContent).toBe("c"));
+  });
+
+  it("disables every R button while a toggle is in flight and starts only one request", async () => {
+    const user = userEvent.setup();
+    const { gate, repos } = gatedRepos();
+    render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    await waitForRow(shop1);
+    gate.hold = true;
+    await user.click(rButton(shop1));
+    await waitFor(() => expect(gate.calls).toBe(1));
+    const buttons = screen.getAllByRole("button", { name: /^Reconcile state / });
+    expect(buttons.length).toBeGreaterThan(1);
+    for (const button of buttons) expect((button as HTMLButtonElement).disabled).toBe(true);
+    await user.click(rButton(shop1));
+    await user.click(rButton(shop2));
+    expect(gate.calls).toBe(1);
+    gate.hold = false;
+    await act(async () => {
+      gate.release.forEach((release) => release());
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(rButton(shop1).textContent).toBe("c"));
+    for (const button of screen.getAllByRole("button", { name: /^Reconcile state / })) {
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+    }
+    expect(await stateIn(shop1, checking.id)).toBe("c");
+    expect(await stateIn(shop2, checking.id)).toBe("n");
+  });
+
+  it("shows the not-found message and reloads when the transaction was deleted elsewhere", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await waitForRow(shop2);
+    await deleteTransaction(t.repos.ledger, shop2.id);
+    await user.click(rButton(shop2));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "That transaction no longer exists. Refresh and try again.",
+    );
+    await waitFor(() =>
+      expect(document.querySelector(`tr[data-transaction-id="${shop2.id}"]`)).toBeNull(),
+    );
   });
 });

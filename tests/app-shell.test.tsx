@@ -37,8 +37,7 @@ const openBookMock = vi.fn(async () => ({ db: dbStub, repos: reposStub }));
 const dialogOpenMock = vi.fn(async () => null as string | null);
 const appConfigDirMock = vi.fn(async () => "/home/test/.config/fin-app/");
 const joinPathMock = vi.fn(async (a: string, b: string) => `${a}/${b}`);
-
-const invokeMock = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => undefined);
+const invokeMock = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(async () => undefined);
 const destroyMock = vi.fn(async () => {});
 type CloseEvent = { preventDefault: () => void };
 const closeHandlers: Array<(event: CloseEvent) => Promise<void>> = [];
@@ -457,7 +456,7 @@ describe("app shell acceptance behavior", () => {
       });
     }
 
-    function useSharedSettings() {
+    function applySharedSettings() {
       persistedSettings.bookPath = "/share/fin-app.db";
       persistedSettings.bookMode = "shared";
     }
@@ -504,7 +503,7 @@ describe("app shell acceptance behavior", () => {
     }
 
     it("shared startup renders the gate and opens the returned local copy", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus());
       render(<App />);
 
@@ -541,7 +540,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("choosing another book from the gate resets to local first run", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus(), true);
       invokeMock.mockImplementation(async (cmd: string) => {
         if (cmd === "shared_book_probe") return { ...probeResult, reachable: false };
@@ -568,7 +567,7 @@ describe("app shell acceptance behavior", () => {
     }
 
     it("skips the scheduled backup when the shared book opens read-only", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus({ state: "read_only", readOnlyReason: "in use" }));
       const { rtl, backupMock } = await renderFreshApp();
       try {
@@ -580,7 +579,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("runs the scheduled backup when the shared book opens writable", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus());
       const { rtl, backupMock } = await renderFreshApp();
       try {
@@ -592,7 +591,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("does not render the status bar when the session status mode is local", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus({ mode: "local", state: null }));
       render(<App />);
 
@@ -609,7 +608,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("close in shared mode saves then destroys the window", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus());
       render(<App />);
       await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -622,7 +621,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("close of a read-only session closes without the overlay", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus({ state: "read_only", readOnlyReason: "in use" }));
       render(<App />);
       await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -635,7 +634,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("shows the saving overlay while a writable session closes", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus());
       render(<App />);
       await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -649,7 +648,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("a rejected status lookup still closes through the save path", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus());
       render(<App />);
       await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -667,7 +666,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("a second close request during a close does not start another save", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus());
       render(<App />);
       await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -692,7 +691,7 @@ describe("app shell acceptance behavior", () => {
 
     it("a close request during a Retry does not start another save", async () => {
       const user = userEvent.setup();
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus());
       render(<App />);
       await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -726,7 +725,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("a failed destroy with no shared session can be retried by closing again", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus(), true);
       sessionStatus = makeStatus({ mode: "local", state: null });
       render(<App />);
@@ -745,7 +744,7 @@ describe("app shell acceptance behavior", () => {
     });
 
     it("close in the gate phase destroys without calling shared_book_close", async () => {
-      useSharedSettings();
+      applySharedSettings();
       installBackend(makeStatus(), true);
       sessionStatus = makeStatus({ mode: "local", state: null });
       render(<App />);
@@ -760,7 +759,7 @@ describe("app shell acceptance behavior", () => {
 
     describe("close failure", () => {
       async function openAndFailClose() {
-        useSharedSettings();
+        applySharedSettings();
         installBackend(makeStatus());
         render(<App />);
         await screen.findByRole("heading", { level: 1, name: "Dashboard" });

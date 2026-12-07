@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ReconciliationError,
+  TransactionNotFoundError,
   finish,
   formatCentsDecimal,
   formatLocalIsoDate,
@@ -24,6 +25,7 @@ import {
   type Reconciliation,
   type Repositories,
 } from "../core";
+import { formatReportDollars } from "./report-charts";
 
 export interface ReconcilePageProps {
   repos: Repositories;
@@ -33,11 +35,13 @@ export interface ReconcilePageProps {
 }
 
 function errorMessage(error: unknown): string {
-  if (error instanceof ReconciliationError) return error.message;
+  if (error instanceof ReconciliationError || error instanceof TransactionNotFoundError) {
+    return error.message;
+  }
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Same rules as `parseCurrencyToCents` in AccountsPage.tsx (duplicated: that one is module-private). */
+/** Local helper; same rules as the module-private copies in AccountsPage.tsx and PaymentsPage.tsx. */
 function parseCurrencyToCents(input: string): number | null {
   const normalized = input.trim().replace(/[$,\s]/g, "");
   if (normalized.length === 0) return null;
@@ -49,6 +53,17 @@ function parseCurrencyToCents(input: string): number | null {
   if (!Number.isInteger(dollars) || !Number.isInteger(cents)) return null;
   const total = sign * (dollars * 100 + cents);
   return Number.isSafeInteger(total) ? total : null;
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** Transactions finished in a row; a pre-0.5.1 row has no transaction count, so its splits are shown. */
+function historyCount(h: Reconciliation): string {
+  return h.transaction_count === null
+    ? plural(h.split_count, "split", "splits")
+    : plural(h.transaction_count, "transaction", "transactions");
 }
 
 export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps) {
@@ -170,7 +185,12 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
   async function handleToggle(candidate: ReconcileCandidate) {
     setError(null);
     try {
-      await setCleared(ledger, accountId, candidate.transaction_id, candidate.reconcile_state !== "c");
+      await setCleared(
+        ledger,
+        accountId,
+        candidate.transaction_id,
+        candidate.reconcile_state !== "c",
+      );
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -182,8 +202,10 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
     setError(null);
     try {
       const finished = await finish(ledger, accountId);
-      setFinishedCount(finished.split_count);
+      setFinishedCount(finished.transaction_count ?? finished.split_count);
       setSession(null);
+      setDateText(formatLocalIsoDate(new Date()));
+      setBalanceText("");
       setBalances(null);
       setCandidates([]);
       setHistory(await listHistory(ledger, accountId));
@@ -201,7 +223,7 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
     session !== null && !isDirty && balances !== null && balances.differenceCents === 0 && !busy;
 
   function natural(raw: number): string {
-    return formatCentsDecimal(account === null ? raw : naturalBalance(account.type, raw));
+    return formatReportDollars(account === null ? raw : naturalBalance(account.type, raw));
   }
 
   if (!loaded) return <p>Loading…</p>;
@@ -217,7 +239,7 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
       )}
       {finishedCount !== null && (
         <p className="reconcile-success" role="status">
-          Reconciled {finishedCount} transactions
+          {`Reconciled ${plural(finishedCount, "transaction", "transactions")}`}
         </p>
       )}
       <div className="reconcile-form">
@@ -244,15 +266,15 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
           <dl className="reconcile-balances">
             <dt>Starting balance</dt>
             <dd data-testid="reconcile-starting">
-              {balances === null ? "" : formatCentsDecimal(balances.startingCents)}
+              {balances === null ? "" : formatReportDollars(balances.startingCents)}
             </dd>
             <dt>Cleared balance</dt>
             <dd data-testid="reconcile-cleared">
-              {balances === null ? "" : formatCentsDecimal(balances.clearedCents)}
+              {balances === null ? "" : formatReportDollars(balances.clearedCents)}
             </dd>
             <dt>Difference</dt>
             <dd data-testid="reconcile-difference">
-              {balances === null ? "" : formatCentsDecimal(balances.differenceCents)}
+              {balances === null ? "" : formatReportDollars(balances.differenceCents)}
             </dd>
           </dl>
           <label className="reconcile-toggle">
@@ -295,7 +317,9 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
                     </td>
                     <td>
                       {c.date}
-                      {later && <span className="reconcile-later-label"> after statement date</span>}
+                      {later && (
+                        <span className="reconcile-later-label"> after statement date</span>
+                      )}
                     </td>
                     <td>{payee}</td>
                     <td>{c.memo ?? ""}</td>
@@ -340,8 +364,8 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
           {history.map((h) => (
             <tr key={h.id}>
               <td>{h.statement_date}</td>
-              <td>{formatCentsDecimal(h.ending_balance_cents)}</td>
-              <td>{h.split_count}</td>
+              <td>{formatReportDollars(h.ending_balance_cents)}</td>
+              <td>{historyCount(h)}</td>
             </tr>
           ))}
         </tbody>

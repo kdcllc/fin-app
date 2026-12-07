@@ -66,7 +66,7 @@ function openCalls() {
 }
 
 function setup() {
-  const onOpened = vi.fn(async (_r: unknown) => {});
+  const onOpened = vi.fn<(r: unknown) => Promise<void>>(async () => {});
   const onChooseAnotherBook = vi.fn();
   render(
     <SharedBookGate

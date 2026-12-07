@@ -34,8 +34,10 @@ const reposStub: Repositories = {
   ),
 };
 const dbStub = {} as Database;
-const openBookMock = vi.fn(async (_path: string) => ({ db: dbStub, repos: reposStub }));
-const invokeMock = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => undefined);
+const openBookMock = vi.fn<(path: string) => Promise<{ db: Database; repos: typeof reposStub }>>(
+  async () => ({ db: dbStub, repos: reposStub }),
+);
+const invokeMock = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(async () => undefined);
 
 let persistedSettings: AppSettings;
 

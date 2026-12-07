@@ -226,8 +226,10 @@ function paymentSnapshot(
 
 function assertNotReconciled(transaction: Transaction, verb: string): void {
   if (transaction.splits.some((split) => split.reconcile_state === "y")) {
+    const memo =
+      transaction.memo === null || transaction.memo === "" ? "" : ` "${transaction.memo}"`;
     throw new ReconciledTransactionError(
-      `Transaction ${transaction.id} has a reconciled split and cannot be ${verb}.`,
+      `Transaction on ${transaction.date}${memo} is reconciled and cannot be ${verb}. Un-reconcile it in the Register first.`,
     );
   }
 }
