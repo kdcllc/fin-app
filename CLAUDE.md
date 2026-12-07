@@ -28,6 +28,16 @@ The orchestration kit (`agent-kit` v2.4.1, compiler at `.claude/skills/agent-kit
 - Path-scoped rules in `.claude/rules/` (`rust-backend.md`, `typescript-ui.md`, `tests.md`)
   load when a touched file matches their `paths:` globs.
 
+**Token economy (permanent rule; quality gates are never traded for tokens)**:
+
+- Orchestrator reads kit docs (`ORCHESTRATION.md`, skill `reference/*.md`) by section, once per session; never re-reads a file already in context.
+- Context packages point to task files and reports by path instead of pasting them; spawn prompts are one line pointing to `spawns/NN-context.md`.
+- Re-evaluations resume the same evaluator with a delta and re-run only the criteria the change could affect; `[line-patch]` fixes resume or reuse one light-tier implementer.
+- Subagent reports stay short (verdict, per-criterion one-liners, required fixes, ≤ ~60 lines); never echo file contents or full command output. Noisy commands go through `terminal`.
+- Run independent tasks, evaluators and read-only checks in parallel; batch tool calls.
+- Workers format and lint only files inside their write fence (e.g. `npx prettier --write <fenced files>`), never a directory or the repo.
+- Never skip to save tokens: evaluator gates, acceptance criteria, regression proofs, the rung-3 full suite, or fence checks.
+
 **Model tiers** are configuration with a single source:
 `.claude/skills/agent-kit-models.map.md`.
 
