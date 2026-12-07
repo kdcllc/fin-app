@@ -5,11 +5,17 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
 import type { Database, LedgerAccount, Repositories } from "../src/core";
+import { DEFAULT_ACCOUNT_VIEW_STATE } from "../src/core/account-view-types";
 import type { SharedBookStatus, SharedOpenResult } from "../src/shared-book";
 
 const revealItemInDirMock = vi.fn(async () => {});
 const reposStub: Repositories = {
   accounts: {} as Repositories["accounts"],
+  accountViews: {
+    list: vi.fn(async () => []),
+    getState: vi.fn(async () => DEFAULT_ACCOUNT_VIEW_STATE),
+    setState: vi.fn(async () => {}),
+  } as unknown as Repositories["accountViews"],
   categories: {} as Repositories["categories"],
   importLog: {} as Repositories["importLog"],
   ledger: {

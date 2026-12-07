@@ -694,3 +694,49 @@ describe("migration 0013 statement import tables", () => {
     expect(await t.db.select("SELECT 1 FROM statement_imports")).toEqual([]);
   });
 });
+
+describe("account view tables (migration 0014)", () => {
+  let t: TestDb;
+  beforeEach(() => (t = openTestDb()));
+  afterEach(() => t.close());
+
+  async function columns(table: string): Promise<string[]> {
+    return (
+      await t.db.select<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`)
+    ).map((row) => row.name);
+  }
+
+  it("creates account_views and account_view_state with the frozen columns", async () => {
+    const tables = await names(t, "table");
+    expect(tables).toEqual(expect.arrayContaining(["account_views", "account_view_state"]));
+    expect(await columns("account_views")).toEqual([
+      "id",
+      "name",
+      "criteria_json",
+      "sort_json",
+      "created_at",
+      "updated_at",
+    ]);
+    expect(await columns("account_view_state")).toEqual([
+      "scope",
+      "view_ref",
+      "sort_json",
+      "updated_at",
+    ]);
+  });
+
+  it("enforces case-insensitive name uniqueness", async () => {
+    const insert =
+      "INSERT INTO account_views (name, criteria_json, sort_json) VALUES (?, '{}', '{}')";
+    await t.db.execute(insert, ["Bank"]);
+    await expect(t.db.execute(insert, ["bank"])).rejects.toThrow();
+  });
+
+  it("rejects a scope other than accounts_page", async () => {
+    const insert =
+      "INSERT INTO account_view_state (scope, view_ref, sort_json) VALUES (?, 'preset:all', '{}')";
+    await expect(t.db.execute(insert, ["reports_page"])).rejects.toThrow();
+    await t.db.execute(insert, ["accounts_page"]);
+    expect(await t.db.select("SELECT 1 FROM account_view_state")).toHaveLength(1);
+  });
+});

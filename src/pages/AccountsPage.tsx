@@ -9,13 +9,22 @@ import {
   EntityInUseError,
   ForeignKeyViolationError,
   ValidationError,
+  ACCOUNT_VIEW_PRESETS,
+  DEFAULT_ACCOUNT_VIEW_SORT,
+  EMPTY_ACCOUNT_VIEW_CRITERIA,
   formatLocalIsoDate,
   getAccountTree,
   getReconcileSummaries,
   isReconcilable,
-  naturalBalance,
+  resolveAccountView,
   setOpeningBalance,
+  validateAccountViewCriteria,
   type AccountSubtype,
+  type AccountViewCriteria,
+  type AccountViewRef,
+  type AccountViewSort,
+  type AccountViewSortKey,
+  type SavedAccountView,
   type AccountTreeNode,
   type AccountType,
   type LedgerAccount,
@@ -92,13 +101,80 @@ function describeSubtype(subtype: AccountSubtype | null): string {
   return subtype === null ? "" : subtype.replace("_", " ");
 }
 
-interface FlatRow {
-  node: AccountTreeNode;
-  depth: number;
+const TYPE_FILTERS: ReadonlyArray<{ value: AccountType; label: string }> = [
+  { value: "ASSET", label: "Asset" },
+  { value: "LIABILITY", label: "Liability" },
+  { value: "INCOME", label: "Income" },
+  { value: "EXPENSE", label: "Expense" },
+  { value: "EQUITY", label: "Equity" },
+];
+
+const SUBTYPE_FILTERS: ReadonlyArray<{ value: AccountSubtype | "none"; label: string }> = [
+  { value: "bank", label: "Bank" },
+  { value: "cash", label: "Cash" },
+  { value: "savings", label: "Savings" },
+  { value: "credit_card", label: "Credit card" },
+  { value: "loan", label: "Loan" },
+  { value: "none", label: "No subtype" },
+];
+
+const SORT_OPTIONS: ReadonlyArray<{ value: AccountViewSortKey; label: string }> = [
+  { value: "tree", label: "Tree" },
+  { value: "name", label: "Name" },
+  { value: "balance", label: "Balance" },
+  { value: "type", label: "Type" },
+];
+
+const TOTAL_LABELS: Record<AccountType, string> = {
+  ASSET: "Assets",
+  LIABILITY: "Liabilities",
+  INCOME: "Income",
+  EXPENSE: "Expenses",
+  EQUITY: "Equity",
+};
+
+const PRESET_ALL_REF: AccountViewRef = { kind: "preset", id: "all" };
+
+function refValue(ref: AccountViewRef): string {
+  return `${ref.kind}:${ref.id}`;
 }
 
-function flatten(nodes: AccountTreeNode[], depth = 0): FlatRow[] {
-  return nodes.flatMap((node) => [{ node, depth }, ...flatten(node.children, depth + 1)]);
+function parseRefValue(value: string): AccountViewRef | null {
+  const [kind, id] = value.split(":");
+  if (kind === "preset") {
+    const found = ACCOUNT_VIEW_PRESETS.find((p) => p.id === id);
+    return found ? { kind: "preset", id: found.id } : null;
+  }
+  if (kind === "saved" && Number.isSafeInteger(Number(id)))
+    return { kind: "saved", id: Number(id) };
+  return null;
+}
+
+function cloneCriteria(criteria: AccountViewCriteria): AccountViewCriteria {
+  return {
+    ...criteria,
+    types: [...criteria.types],
+    subtypes: [...criteria.subtypes],
+    accountIds: [...criteria.accountIds],
+  };
+}
+
+function toggled<T>(list: readonly T[], value: T, on: boolean): T[] {
+  const without = list.filter((item) => item !== value);
+  return on ? [...without, value] : without;
+}
+
+/** The stored definition of a view reference, or null when a saved view is missing. */
+function definitionOf(
+  ref: AccountViewRef,
+  saved: SavedAccountView[],
+): { criteria: AccountViewCriteria; sort: AccountViewSort } | null {
+  if (ref.kind === "preset") {
+    const preset = ACCOUNT_VIEW_PRESETS.find((p) => p.id === ref.id);
+    return preset ? { criteria: preset.criteria, sort: DEFAULT_ACCOUNT_VIEW_SORT } : null;
+  }
+  const view = saved.find((v) => v.id === ref.id);
+  return view ? { criteria: view.criteria, sort: view.sort } : null;
 }
 
 function accountPath(account: LedgerAccount, byId: Map<number, LedgerAccount>): string {
@@ -131,7 +207,18 @@ function descendantIds(accounts: LedgerAccount[], rootId: number): Set<number> {
 
 export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPageProps) {
   const [asOf, setAsOf] = useState(() => formatLocalIsoDate(new Date()));
-  const [showArchived, setShowArchived] = useState(false);
+  const [criteria, setCriteria] = useState<AccountViewCriteria>(() =>
+    cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA),
+  );
+  const [sort, setSort] = useState<AccountViewSort>(DEFAULT_ACCOUNT_VIEW_SORT);
+  const [viewRef, setViewRef] = useState<AccountViewRef>(PRESET_ALL_REF);
+  const [savedViews, setSavedViews] = useState<SavedAccountView[]>([]);
+  const [viewsReady, setViewsReady] = useState(false);
+  const [viewsError, setViewsError] = useState<string | null>(null);
+  const [viewForm, setViewForm] = useState<"create" | "rename" | null>(null);
+  const [viewName, setViewName] = useState("");
+  const [viewFormError, setViewFormError] = useState<string | null>(null);
+  const [confirmingDeleteView, setConfirmingDeleteView] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [tree, setTree] = useState<AccountTreeNode[]>([]);
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
@@ -153,7 +240,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     (async () => {
       try {
         const [nextTree, nextAccounts, nextSummaries] = await Promise.all([
-          getAccountTree(repos.ledger, { asOf, includeArchived: showArchived }),
+          getAccountTree(repos.ledger, { asOf, includeArchived: true }),
           repos.ledger.listAccounts(),
           getReconcileSummaries(repos.ledger),
         ]);
@@ -171,10 +258,178 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     return () => {
       cancelled = true;
     };
-  }, [repos, asOf, showArchived, refresh]);
+  }, [repos, asOf, refresh]);
+
+  // Restore the last-used view and sort once on mount.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [list, state] = await Promise.all([
+          repos.accountViews.list(),
+          repos.accountViews.getState(),
+        ]);
+        if (cancelled) return;
+        const def = definitionOf(state.ref, list);
+        setSavedViews(list);
+        if (def !== null) {
+          setViewRef(state.ref);
+          setCriteria(cloneCriteria(def.criteria));
+          setSort(state.sort);
+        }
+      } catch (e) {
+        if (!cancelled) setViewsError(toUiErrorMessage(e));
+      } finally {
+        if (!cancelled) setViewsReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repos]);
 
   const accountsById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
-  const rows = useMemo(() => flatten(tree), [tree]);
+  const resolved = useMemo(() => resolveAccountView(tree, criteria, sort), [tree, criteria, sort]);
+  const rows = resolved.rows;
+  const pickRows = useMemo(
+    () =>
+      resolveAccountView(
+        tree,
+        { ...cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA), includeArchived: true },
+        DEFAULT_ACCOUNT_VIEW_SORT,
+      ).rows.filter(
+        (row) =>
+          row.account.parent_id !== null && (criteria.includeArchived || !row.account.archived),
+      ),
+    [tree, criteria.includeArchived],
+  );
+
+  const effectiveRef = definitionOf(viewRef, savedViews) === null ? PRESET_ALL_REF : viewRef;
+  const selectedSaved =
+    effectiveRef.kind === "saved"
+      ? (savedViews.find((v) => v.id === effectiveRef.id) ?? null)
+      : null;
+  const modified = useMemo(() => {
+    const def = definitionOf(effectiveRef, savedViews);
+    if (def === null) return false;
+    try {
+      return (
+        JSON.stringify(validateAccountViewCriteria(criteria)) !==
+          JSON.stringify(validateAccountViewCriteria(def.criteria)) ||
+        sort.key !== def.sort.key ||
+        sort.direction !== def.sort.direction
+      );
+    } catch {
+      return true;
+    }
+  }, [criteria, sort, effectiveRef, savedViews]);
+
+  function patchCriteria(patch: Partial<AccountViewCriteria>) {
+    setCriteria((prev) => ({ ...prev, ...patch }));
+  }
+
+  async function persistViewState(ref: AccountViewRef, nextSort: AccountViewSort) {
+    try {
+      await repos.accountViews.setState({ ref, sort: nextSort });
+    } catch {
+      // Best-effort: remembering the last view/sort is a convenience (fails in read-only books).
+    }
+  }
+
+  function selectView(ref: AccountViewRef, list: SavedAccountView[] = savedViews) {
+    const def = definitionOf(ref, list) ?? definitionOf(PRESET_ALL_REF, list);
+    if (def === null) return;
+    setViewRef(ref);
+    setCriteria(cloneCriteria(def.criteria));
+    setSort(def.sort);
+    setViewForm(null);
+    setConfirmingDeleteView(false);
+    void persistViewState(ref, def.sort);
+  }
+
+  function changeSort(next: AccountViewSort) {
+    setSort(next);
+    void persistViewState(effectiveRef, next);
+  }
+
+  async function reloadViews(): Promise<SavedAccountView[] | null> {
+    try {
+      const list = await repos.accountViews.list();
+      setSavedViews(list);
+      return list;
+    } catch (e) {
+      setError(toUiErrorMessage(e));
+      return null;
+    }
+  }
+
+  function openViewForm(kind: "create" | "rename") {
+    setError(null);
+    setViewFormError(null);
+    setConfirmingDeleteView(false);
+    setViewName(kind === "rename" && selectedSaved !== null ? selectedSaved.name : "");
+    setViewForm(kind);
+  }
+
+  async function handleSubmitViewForm(event: FormEvent) {
+    event.preventDefault();
+    if (viewForm === null) return;
+    setViewFormError(null);
+    try {
+      if (viewForm === "create") {
+        const created = await repos.accountViews.create({
+          name: viewName,
+          criteria: validateAccountViewCriteria(criteria),
+          sort,
+        });
+        const list = await reloadViews();
+        setViewForm(null);
+        if (list !== null) selectView({ kind: "saved", id: created.id }, list);
+      } else if (selectedSaved !== null) {
+        const updated = await repos.accountViews.update(selectedSaved.id, {
+          name: viewName,
+          criteria: selectedSaved.criteria,
+          sort: selectedSaved.sort,
+        });
+        if (updated === null) throw new Error("That saved view no longer exists.");
+        await reloadViews();
+        setViewForm(null);
+      }
+    } catch (e) {
+      if (e instanceof ValidationError) setViewFormError(e.message);
+      else setError(toUiErrorMessage(e));
+    }
+  }
+
+  async function handleSaveView() {
+    if (selectedSaved === null) return;
+    setError(null);
+    try {
+      const updated = await repos.accountViews.update(selectedSaved.id, {
+        name: selectedSaved.name,
+        criteria: validateAccountViewCriteria(criteria),
+        sort,
+      });
+      if (updated === null) throw new Error("That saved view no longer exists.");
+      await reloadViews();
+    } catch (e) {
+      setError(toUiErrorMessage(e));
+    }
+  }
+
+  async function handleDeleteView() {
+    if (selectedSaved === null) return;
+    setError(null);
+    try {
+      await repos.accountViews.delete(selectedSaved.id);
+      setConfirmingDeleteView(false);
+      const list = await reloadViews();
+      selectView(PRESET_ALL_REF, list ?? []);
+    } catch (e) {
+      setConfirmingDeleteView(false);
+      setError(toUiErrorMessage(e));
+    }
+  }
 
   const editingAccount =
     formMode?.kind === "edit" ? (accountsById.get(formMode.accountId) ?? null) : null;
@@ -331,9 +586,9 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
       <h1>Accounts</h1>
       <p className="muted">Your account tree and balances.</p>
 
-      {error !== null && (
+      {(error ?? viewsError) !== null && (
         <p className="error" role="alert">
-          {error}
+          {error ?? viewsError}
         </p>
       )}
       {status !== null && <p role="status">{status}</p>}
@@ -342,16 +597,203 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         <label>
           As of <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
         </label>{" "}
+        <button type="button" onClick={openAddForm}>
+          Add account
+        </button>
+      </div>
+
+      <div className="toolbar view-bar">
+        <select
+          aria-label="Account view"
+          value={refValue(effectiveRef)}
+          onChange={(e) => {
+            const ref = parseRefValue(e.target.value);
+            if (ref !== null) selectView(ref);
+          }}
+        >
+          <optgroup label="Presets">
+            {ACCOUNT_VIEW_PRESETS.map((p) => (
+              <option key={p.id} value={`preset:${p.id}`}>
+                {p.name}
+              </option>
+            ))}
+          </optgroup>
+          {savedViews.length > 0 && (
+            <optgroup label="Saved views">
+              {savedViews.map((v) => (
+                <option key={v.id} value={`saved:${v.id}`}>
+                  {v.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+        {modified && (
+          <span className="muted" aria-label="View modified">
+            Modified
+          </span>
+        )}{" "}
+        <button
+          type="button"
+          disabled={selectedSaved === null || !modified}
+          onClick={() => void handleSaveView()}
+        >
+          Save view
+        </button>{" "}
+        <button type="button" onClick={() => openViewForm("create")}>
+          Save as new view
+        </button>
+        {selectedSaved !== null && (
+          <>
+            {" "}
+            <button type="button" onClick={() => openViewForm("rename")}>
+              Rename view
+            </button>{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setViewForm(null);
+                setConfirmingDeleteView(true);
+              }}
+            >
+              Delete view
+            </button>
+          </>
+        )}
+        {confirmingDeleteView && selectedSaved !== null && (
+          <span role="group" aria-label="Confirm delete view">
+            {" "}
+            Delete view {selectedSaved.name}?{" "}
+            <button type="button" onClick={() => void handleDeleteView()}>
+              Delete
+            </button>{" "}
+            <button type="button" onClick={() => setConfirmingDeleteView(false)}>
+              Keep
+            </button>
+          </span>
+        )}
+      </div>
+
+      {viewForm !== null && (
+        <form
+          onSubmit={handleSubmitViewForm}
+          aria-label={viewForm === "create" ? "Save view form" : "Rename view form"}
+        >
+          <label>
+            View name{" "}
+            <input
+              type="text"
+              value={viewName}
+              maxLength={80}
+              onChange={(e) => setViewName(e.target.value)}
+            />
+          </label>{" "}
+          <button type="submit">Save</button>{" "}
+          <button type="button" onClick={() => setViewForm(null)}>
+            Cancel
+          </button>
+          {viewFormError !== null && (
+            <p className="error" role="alert">
+              {viewFormError}
+            </p>
+          )}
+        </form>
+      )}
+
+      <div className="filter-bar" role="group" aria-label="Account filters">
+        {TYPE_FILTERS.map(({ value, label }) => (
+          <label key={value}>
+            <input
+              type="checkbox"
+              checked={criteria.types.includes(value)}
+              onChange={(e) =>
+                patchCriteria({ types: toggled(criteria.types, value, e.target.checked) })
+              }
+            />{" "}
+            {label}
+          </label>
+        ))}
+        {SUBTYPE_FILTERS.map(({ value, label }) => (
+          <label key={value}>
+            <input
+              type="checkbox"
+              checked={criteria.subtypes.includes(value)}
+              onChange={(e) =>
+                patchCriteria({ subtypes: toggled(criteria.subtypes, value, e.target.checked) })
+              }
+            />{" "}
+            {label}
+          </label>
+        ))}
+        <input
+          type="search"
+          aria-label="Search accounts"
+          placeholder="Search accounts"
+          maxLength={200}
+          value={criteria.search}
+          onChange={(e) => patchCriteria({ search: e.target.value })}
+        />
+        <select
+          multiple
+          aria-label="Pick accounts"
+          value={criteria.accountIds.map(String)}
+          onChange={(e) =>
+            patchCriteria({
+              accountIds: Array.from(e.target.selectedOptions, (o) => Number(o.value)),
+            })
+          }
+        >
+          {pickRows.map((row) => (
+            <option key={row.account.id} value={row.account.id}>
+              {row.path}
+            </option>
+          ))}
+        </select>
         <label>
           <input
             type="checkbox"
-            checked={showArchived}
-            onChange={(e) => setShowArchived(e.target.checked)}
+            checked={criteria.hideZero}
+            onChange={(e) => patchCriteria({ hideZero: e.target.checked })}
+          />{" "}
+          Hide zero balances
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={criteria.includeArchived}
+            onChange={(e) => patchCriteria({ includeArchived: e.target.checked })}
           />{" "}
           Show archived
-        </label>{" "}
-        <button type="button" onClick={openAddForm}>
-          Add account
+        </label>
+        <button
+          type="button"
+          onClick={() => setCriteria(cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA))}
+        >
+          Clear filters
+        </button>
+        <select
+          aria-label="Sort accounts"
+          value={sort.key}
+          onChange={(e) => {
+            const key = e.target.value as AccountViewSortKey;
+            changeSort({ key, direction: key === "tree" ? "asc" : sort.direction });
+          }}
+        >
+          {SORT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          aria-label="Sort direction"
+          disabled={sort.key === "tree"}
+          onClick={() =>
+            changeSort({ ...sort, direction: sort.direction === "asc" ? "desc" : "asc" })
+          }
+        >
+          {sort.direction === "asc" ? "Ascending" : "Descending"}
         </button>
       </div>
 
@@ -452,7 +894,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         <button type="submit">Set opening balance</button>
       </form>
 
-      {loading && tree.length === 0 ? (
+      {(loading && tree.length === 0) || !viewsReady ? (
         <p className="muted">Loading accounts…</p>
       ) : (
         <table>
@@ -470,20 +912,26 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ node, depth }) => {
-              const { account } = node;
+            {rows.map((row) => {
+              const { account, depth } = row;
               const confirming = archiveConfirmId === account.id;
               const reconcilable = isReconcilable(account.type) && !account.placeholder;
               const summary = summaries.get(account.id);
               return (
-                <tr key={account.id} data-account-id={account.id}>
-                  <td style={{ paddingLeft: `${depth * 1.25 + 0.5}rem` }}>
+                <tr
+                  key={account.id}
+                  data-account-id={account.id}
+                  className={row.matched ? undefined : "account-row--context"}
+                >
+                  <td
+                    style={{ paddingLeft: `${(sort.key === "tree" ? depth : 0) * 1.25 + 0.5}rem` }}
+                  >
                     <button
                       type="button"
                       className="link-button"
                       onClick={() => onOpenRegister(account.id)}
                     >
-                      {account.name}
+                      {sort.key === "tree" ? account.name : row.path}
                     </button>
                     {account.archived ? <span className="muted"> (archived)</span> : null}
                   </td>
@@ -491,12 +939,10 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
                   <td>{describeSubtype(account.subtype)}</td>
                   <td>{account.last4 ?? ""}</td>
                   <td data-testid={`own-${account.id}`}>
-                    {formatReportDollars(naturalBalance(account.type, node.own_balance_cents))}
+                    {formatReportDollars(row.own_balance_cents)}
                   </td>
                   <td data-testid={`rolled-${account.id}`}>
-                    {formatReportDollars(
-                      naturalBalance(account.type, node.rolled_up_balance_cents),
-                    )}
+                    {formatReportDollars(row.rolled_up_balance_cents)}
                   </td>
                   <td data-testid={`reconciled-${account.id}`}>
                     {reconcilable ? formatReportDollars(summary?.reconciledCents ?? 0) : ""}
@@ -552,6 +998,25 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
             })}
           </tbody>
         </table>
+      )}
+
+      {viewsReady && (
+        <div className="view-totals" role="group" aria-label="View totals">
+          {resolved.matchedIds.length === 0 ? (
+            <p className="muted">No accounts match this view.</p>
+          ) : (
+            <ul>
+              {resolved.totals.byType.map((t) => (
+                <li key={t.type}>
+                  {TOTAL_LABELS[t.type]}: {formatReportDollars(t.total_cents)}
+                </li>
+              ))}
+              {resolved.totals.net_cents !== null && (
+                <li>Net: {formatReportDollars(resolved.totals.net_cents)}</li>
+              )}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );

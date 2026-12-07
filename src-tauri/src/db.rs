@@ -78,6 +78,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0012_reconciliation_transaction_count.sql"),
     ),
     (13, include_str!("../migrations/0013_statement_import.sql")),
+    (14, include_str!("../migrations/0014_account_views.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1125,8 +1126,10 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0013).
+    /// Tables after all shipped migrations (0001–0014).
     const EXPECTED_TABLES: &[&str] = &[
+        "account_view_state",
+        "account_views",
         "accounts",
         "csv_profiles",
         "gnucash_import_links",
@@ -1237,7 +1240,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 13, "latest migration should be version 13");
+        assert_eq!(LATEST_VERSION, 14, "latest migration should be version 14");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2001,7 +2004,7 @@ mod tests {
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, &MIGRATIONS[..12]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 12);
-        apply_migrations(&mut conn, &MIGRATIONS[12..]).unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[12..13]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 13);
         let tables = table_names(&conn);
         for name in [
@@ -2010,6 +2013,21 @@ mod tests {
             "statement_import_lines",
             "statement_imports",
         ] {
+            assert!(tables.iter().any(|t| t == name), "missing table {name}");
+        }
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn v13_book_upgrades_to_v14_with_account_view_tables() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..13]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 13);
+        apply_migrations(&mut conn, &MIGRATIONS[13..]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 14);
+        let tables = table_names(&conn);
+        for name in ["account_view_state", "account_views"] {
             assert!(tables.iter().any(|t| t == name), "missing table {name}");
         }
         assert!(foreign_key_violations(&conn).unwrap().is_empty());

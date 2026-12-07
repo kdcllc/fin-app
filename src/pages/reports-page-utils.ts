@@ -1,4 +1,10 @@
-import { yoyWindowForCalendarYear, type ReportFilter } from "../core";
+import {
+  EMPTY_ACCOUNT_VIEW_CRITERIA,
+  yoyWindowForCalendarYear,
+  type AccountViewCriteria,
+  type ReportAccountScope,
+  type ReportFilter,
+} from "../core";
 
 export type WindowPreset = "calendar-year" | "trailing-12" | "all-time" | "custom";
 
@@ -42,6 +48,7 @@ export function buildReportFilter(
   window: { from: string; to: string },
   accountIdText: string,
   categorySelection: CategoryFilterSelection,
+  scope?: ReportAccountScope,
 ): ReportFilter {
   const filter: ReportFilter = { ...window };
 
@@ -53,8 +60,26 @@ export function buildReportFilter(
   } else if (categorySelection !== "all") {
     filter.categoryId = categorySelection;
   }
+  if (scope?.scoped) {
+    filter.accountIds = scope.accountIds;
+    filter.categoryIds = scope.categoryIds;
+    filter.includeUncategorized = scope.includeUncategorized;
+  }
 
   return filter;
+}
+
+/** True when the criteria equal EMPTY_ACCOUNT_VIEW_CRITERIA (an unrestricted view). */
+export function isEmptyViewCriteria(criteria: AccountViewCriteria): boolean {
+  const e = EMPTY_ACCOUNT_VIEW_CRITERIA;
+  return (
+    criteria.types.length === 0 &&
+    criteria.subtypes.length === 0 &&
+    criteria.search.trim() === e.search &&
+    criteria.accountIds.length === 0 &&
+    criteria.hideZero === e.hideZero &&
+    criteria.includeArchived === e.includeArchived
+  );
 }
 
 const REPORT_PDF_SLUGS: Record<ReportTypeId, string> = {

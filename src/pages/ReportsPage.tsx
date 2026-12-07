@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "echarts";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
+  ACCOUNT_VIEW_PRESETS,
   ValidationError,
   allTimeWindow,
   calendarYearWindow,
@@ -11,9 +12,12 @@ import {
   formatYearSheetCsv,
   getBillPayGridForYear,
   listPaymentsForReport,
+  reportScopeForView,
   runReportQuery,
   trailing12Window,
+  type ReportAccountScope,
   type ReportRow,
+  type SavedAccountView,
   type Repositories,
 } from "../core";
 import { exportReportCsv, type ExportReportCsvError } from "../report-csv";
@@ -34,6 +38,7 @@ import { buildChartOption, type ChartTheme } from "./report-charts";
 import {
   buildReportFilter,
   buildReportPeriodLabel,
+  isEmptyViewCriteria,
   paymentsDefaultFileName,
   reportPdfDefaultFileName,
   reportTableDefaultFileName,
@@ -161,6 +166,12 @@ export function ReportsPage({
   const [accountIdText, setAccountIdText] = useState("");
   const [categorySelection, setCategorySelection] = useState<CategoryFilterSelection>("all");
   const [reportTypeId, setReportTypeId] = useState<ReportTypeId>("category-breakdown");
+  const [viewValue, setViewValue] = useState("preset:all");
+  const [savedViews, setSavedViews] = useState<SavedAccountView[]>([]);
+  const [viewScope, setViewScope] = useState<ReportAccountScope | undefined>(undefined);
+  const [viewNotice, setViewNotice] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const viewRequestRef = useRef(0);
 
   const [accounts, setAccounts] = useState<Array<{ id: number; name: string; archived: boolean }>>(
     [],
@@ -212,7 +223,7 @@ export function ReportsPage({
 
       setEmptyBook(false);
       const queryWindow = resolveQueryWindow(reportTypeId, windowPreset, calendarYear, baseWindow);
-      const filter = buildReportFilter(queryWindow, accountIdText, categorySelection);
+      const filter = buildReportFilter(queryWindow, accountIdText, categorySelection, viewScope);
       const result = await runReportQuery(repos, {
         dimension: activeReport.dimension,
         grain: activeReport.grain,
@@ -233,6 +244,7 @@ export function ReportsPage({
     calendarYear,
     accountIdText,
     categorySelection,
+    viewScope,
     repos,
     activeReport.dimension,
     activeReport.grain,
@@ -255,6 +267,42 @@ export function ReportsPage({
       }
     })();
   }, [repos]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setSavedViews(await repos.accountViews.list());
+      } catch (e) {
+        setViewError(toUiErrorMessage(e));
+      }
+    })();
+  }, [repos]);
+
+  const handleViewChange = useCallback(
+    async (value: string) => {
+      setViewValue(value);
+      const request = ++viewRequestRef.current;
+      try {
+        const criteria = value.startsWith("saved:")
+          ? savedViews.find((view) => `saved:${view.id}` === value)?.criteria
+          : ACCOUNT_VIEW_PRESETS.find((preset) => `preset:${preset.id}` === value)?.criteria;
+        if (!criteria) throw new Error("Selected account view is no longer available.");
+        const ledgerAccounts = await repos.ledger.listAccounts();
+        const uncategorized = await repos.ledger.getSystemAccount("uncategorized");
+        const scope = reportScopeForView(criteria, ledgerAccounts, uncategorized?.id ?? null);
+        if (request !== viewRequestRef.current) return;
+        setViewError(null);
+        setViewNotice(!scope.scoped && !isEmptyViewCriteria(criteria));
+        setViewScope(scope);
+      } catch (e) {
+        if (request !== viewRequestRef.current) return;
+        setViewNotice(false);
+        setViewScope(undefined);
+        setViewError(toUiErrorMessage(e));
+      }
+    },
+    [repos, savedViews],
+  );
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
@@ -308,7 +356,7 @@ export function ReportsPage({
     if (!baseWindow) return null;
 
     const queryWindow = resolveQueryWindow(reportTypeId, windowPreset, calendarYear, baseWindow);
-    const filter = buildReportFilter(queryWindow, accountIdText, categorySelection);
+    const filter = buildReportFilter(queryWindow, accountIdText, categorySelection, viewScope);
     const exportYear = yearFromFilterTo(queryWindow.to);
     return { queryWindow, filter, exportYear };
   }, [
@@ -318,6 +366,7 @@ export function ReportsPage({
     calendarYear,
     accountIdText,
     categorySelection,
+    viewScope,
   ]);
 
   const runExport = useCallback(
@@ -708,6 +757,32 @@ export function ReportsPage({
         )}
 
         <label className="field">
+          Account view
+          <select
+            aria-label="Account view"
+            value={viewValue}
+            onChange={(event) => void handleViewChange(event.currentTarget.value)}
+          >
+            <optgroup label="Presets">
+              {ACCOUNT_VIEW_PRESETS.map((preset) => (
+                <option key={preset.id} value={`preset:${preset.id}`}>
+                  {preset.name}
+                </option>
+              ))}
+            </optgroup>
+            {savedViews.length > 0 && (
+              <optgroup label="Saved views">
+                {savedViews.map((view) => (
+                  <option key={view.id} value={`saved:${view.id}`}>
+                    {view.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </label>
+
+        <label className="field">
           Account
           <select
             aria-label="Account filter"
@@ -762,6 +837,12 @@ export function ReportsPage({
         </label>
       </div>
 
+      {viewNotice && (
+        <p className="muted" role="status">
+          This view has no bank, card, loan or expense accounts, so reports are not limited by it.
+        </p>
+      )}
+      {viewError && <p className="error">{viewError}</p>}
       {error && <p className="error">{error}</p>}
       {exportError && <p className="error">{exportError}</p>}
       {loadState === "loading" && <p className="muted">Loading report…</p>}
