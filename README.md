@@ -29,11 +29,24 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   against a statement: enter the statement date and ending balance, then tick transactions
   dated on or before the statement date until the difference is $0.00 (later-dated
   transactions can be shown but not ticked). Finish marks the ticked transactions
-  reconciled and records the reconciliation in a history list; a statement period with no
-  cleared transactions cannot be recorded. After Finish the form resets and reads
+  reconciled and records the reconciliation in a history list; Finish does not record a
+  statement period with no cleared transactions; when the difference is $0.00, "Record
+  empty statement" records it after a confirmation. After Finish the form resets and reads
   "Reconciled 1 transaction" or "Reconciled N transactions"; the history counts transactions (older rows show splits).
   Balances and amounts are shown as `$` currency. Save and close keeps the session for
   later. There are no adjustment entries.
+- **Statements page** — import bank and card statements (OFX 1.x/2.x, QFX, CSV) into an
+  asset or liability account. The account is suggested and remembered (OFX bank/account
+  id; for CSV, a per-account column profile). Review every line before committing: lines
+  already imported or skipped before are flagged, and a line with the same amount within
+  ±3 days of an existing transaction can be linked to it instead of imported again. The
+  counterpart account is suggested (payee default, then last used, then Uncategorized).
+  Lines that cannot be read are listed, never dropped. Imported lines are marked cleared
+  (`c`). Import history lists past imports with undo, which is refused once any of its
+  transactions is reconciled (`y`). Reconcile is prefilled from an OFX statement balance,
+  and the Reconcile page has a "Record empty statement" button. Only USD statements are
+  imported, files over 10 MiB are refused, and investment (INVSTMTRS) statements are not
+  imported.
 - **GnuCash integration** — on the GnuCash page: link a GnuCash book; map fin-app accounts
   and expense accounts to GnuCash accounts; import transactions (read-only) with a review
   step. Account mapping and Import need a sqlite3 book. A **Full import** tab does a
@@ -48,7 +61,7 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and

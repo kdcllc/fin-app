@@ -77,6 +77,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         12,
         include_str!("../migrations/0012_reconciliation_transaction_count.sql"),
     ),
+    (13, include_str!("../migrations/0013_statement_import.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1124,9 +1125,10 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0011).
+    /// Tables after all shipped migrations (0001–0013).
     const EXPECTED_TABLES: &[&str] = &[
         "accounts",
+        "csv_profiles",
         "gnucash_import_links",
         "import_log",
         "legacy_category_map",
@@ -1135,6 +1137,9 @@ mod tests {
         "recurring_bill_suggestion_dismissals",
         "recurring_bills",
         "splits",
+        "statement_accounts",
+        "statement_import_lines",
+        "statement_imports",
         "transactions",
     ];
 
@@ -1232,7 +1237,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 12, "latest migration should be version 12");
+        assert_eq!(LATEST_VERSION, 13, "latest migration should be version 13");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -1987,6 +1992,26 @@ mod tests {
             .query_row("SELECT account_id FROM reconciliations WHERE id = 7", [], |r| r.get(0))
             .unwrap();
         assert_eq!(account_id_after, account_id_before, "account_id must be unchanged");
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn v12_book_upgrades_to_v13_with_statement_import_tables() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..12]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 12);
+        apply_migrations(&mut conn, &MIGRATIONS[12..]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 13);
+        let tables = table_names(&conn);
+        for name in [
+            "csv_profiles",
+            "statement_accounts",
+            "statement_import_lines",
+            "statement_imports",
+        ] {
+            assert!(tables.iter().any(|t| t == name), "missing table {name}");
+        }
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }
 

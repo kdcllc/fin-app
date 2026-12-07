@@ -12,6 +12,7 @@ mod shared_book_scenarios;
 mod shared_lock;
 mod shared_sync;
 mod shared_types;
+mod statement_file;
 mod xlsx_reader;
 
 use std::fs::OpenOptions;
@@ -130,7 +131,8 @@ pub fn run() {
             gnucash_reader::gnucash_probe_book,
             gnucash_reader::gnucash_list_accounts,
             gnucash_reader::gnucash_list_transactions,
-            gnucash_book::gnucash_read_book
+            gnucash_book::gnucash_read_book,
+            statement_file::read_statement_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

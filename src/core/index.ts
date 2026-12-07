@@ -8,6 +8,7 @@
  */
 import type { BatchStatement, Database, ExecuteResult } from "./db";
 import { createAccountsRepo, type AccountsRepo } from "./repositories/accounts";
+import { createStatementsRepo, type StatementsRepo } from "./repositories/statements";
 import { createCategoriesRepo, type CategoriesRepo } from "./repositories/categories";
 import {
   annotateImportRowsWithDedup,
@@ -101,6 +102,7 @@ export {
   getBalances,
   getInProgress,
   getReconcileSummaries,
+  getStatementPrefill,
   hasOtherReconciledSplits,
   isReconcilable,
   listCandidates,
@@ -187,6 +189,46 @@ export type { ImportLogRepo } from "./repositories/import-log";
 export type { PaymentFilter, PaymentsRepo } from "./repositories/payments";
 export type { PayeesRepo } from "./repositories/payees";
 export type { RecurringBillsRepo } from "./repositories/recurring-bills";
+export { createStatementsRepo } from "./repositories/statements";
+export type { StatementCommitInput, StatementsRepo } from "./repositories/statements";
+export {
+  DEFAULT_MATCH_WINDOW_DAYS,
+  StatementImportError,
+  StatementParseError,
+} from "./statement-types";
+export type {
+  AccountStatement,
+  CsvAmountMapping,
+  CsvDateFormat,
+  CsvMapping,
+  CsvTable,
+  LineDecision,
+  ParsedStatementFile,
+  PlanLineStatus,
+  PlanMatch,
+  PlanSuggestion,
+  StatementAccountKey,
+  StatementFormat,
+  StatementImportDecisions,
+  StatementImportPlan,
+  StatementImportResult,
+  StatementImportSummary,
+  StatementLine,
+  StatementPlanLine,
+  UnparsedLine,
+} from "./statement-types";
+export { applyCsvMapping, csvHeaderSignature, parseCsvTable } from "./statement-csv";
+export { isOfx, parseOfx } from "./statement-ofx";
+export { decodeStatementBytes, sha256Hex } from "./statement-text";
+export {
+  commitStatementImport,
+  listStatementImports,
+  parseStatementFile,
+  planStatementImport,
+  suggestAccountForStatement,
+  suggestCsvProfile,
+  undoStatementImport,
+} from "./statement-import";
 export type {
   ReportDimension,
   ReportFilter,
@@ -315,6 +357,7 @@ export interface Repositories {
   payees: PayeesRepo;
   payments: PaymentsRepo;
   recurringBills: RecurringBillsRepo;
+  statements: StatementsRepo;
   /**
    * Run a prebuilt statement list as ONE atomic SQLite transaction in a
    * single round trip — the import-commit path. Must not be called inside
@@ -337,6 +380,7 @@ export function createRepositories(db: Database): Repositories {
       payees: createPayeesRepo(database, ledger),
       payments: createPaymentsRepo(database, ledger),
       recurringBills: createRecurringBillsRepo(database),
+      statements: createStatementsRepo(database),
       batch(statements: BatchStatement[]): Promise<ExecuteResult[]> {
         return database.batch(statements);
       },

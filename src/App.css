@@ -746,3 +746,30 @@ select {
 .reconcile-actions {
   margin: 1rem 0;
 }
+
+.statements-page table {
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+}
+.statements-page th,
+.statements-page td {
+  padding: 0.2rem 0.5rem;
+  text-align: left;
+}
+.statements-page .statements-date {
+  white-space: nowrap;
+}
+.statements-page .statements-amount {
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.statements-page .statements-mapping {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+}
+.statements-page .statements-hint {
+  color: var(--muted, #666);
+}

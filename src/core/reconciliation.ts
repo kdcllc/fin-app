@@ -1,7 +1,8 @@
 /**
  * Account reconciliation domain API.
  *
- * Every function takes the `LedgerRepo` as its FIRST parameter. Amounts are
+ * Every function takes the `LedgerRepo` as its FIRST parameter, except `getStatementPrefill`,
+ * which takes `Repositories`. Amounts are
  * integer cents; balances returned here are in natural sign (ASSET as-is,
  * LIABILITY negated). One `in_progress` session per account.
  *
@@ -15,6 +16,7 @@
  */
 import type { AccountType, LedgerAccount, ReconcileCandidate, Reconciliation } from "./entities";
 import { naturalBalance } from "./ledger";
+import type { Repositories } from "./index";
 import type { LedgerRepo } from "./repositories/ledger";
 
 /** Thrown when a reconcile operation is not allowed (bad account, no session, locked split, non-zero difference). */
@@ -185,10 +187,16 @@ async function computeBalances(
  * and the row records `split_count` and `transaction_count`. Uses the row's STORED ending
  * balance. Everything runs inside the repository's single database transaction
  * (`inTransaction`); `ledger` must not already be wired to a transaction.
+ * `options.allowEmpty` (default `false`) lets a statement period with no qualifying
+ * transaction be recorded as a finished row with zero counts (the difference must still be 0).
  * @throws ReconciliationError without a session, unless the difference is 0, when nothing
  *   qualifies, or when the row can no longer be finished (everything rolls back)
  */
-export async function finish(ledger: LedgerRepo, accountId: number): Promise<Reconciliation> {
+export async function finish(
+  ledger: LedgerRepo,
+  accountId: number,
+  options?: { allowEmpty?: boolean },
+): Promise<Reconciliation> {
   return ledger.inTransaction(async (tx) => {
     const session = await requireInProgress(tx, accountId);
     const balances = await computeBalances(
@@ -203,7 +211,7 @@ export async function finish(ledger: LedgerRepo, accountId: number): Promise<Rec
       );
     }
     const counts = await tx.countQualifying(accountId, session.statement_date);
-    if (counts.transactionCount === 0) {
+    if (counts.transactionCount === 0 && options?.allowEmpty !== true) {
       throw new ReconciliationError(
         `Nothing to reconcile: no cleared transactions on or before ${session.statement_date}.`,
       );
@@ -276,4 +284,27 @@ export async function getReconcileSummaries(
     });
   }
   return summaries;
+}
+
+/**
+ * The newest imported statement balance for the account, to prefill the reconcile start form.
+ * `ending_balance_cents` is in natural sign. Null when there is no import balance, or when a
+ * finished reconciliation already covers that balance date.
+ * @throws ReconciliationError for an unknown account
+ */
+export async function getStatementPrefill(
+  repos: Repositories,
+  accountId: number,
+): Promise<{ statement_date: string; ending_balance_cents: number; source_file: string } | null> {
+  const account = await repos.ledger.getAccount(accountId);
+  if (account === null) throw new ReconciliationError(`Account ${accountId} does not exist.`);
+  const latest = await repos.statements.latestStatementBalance(accountId);
+  if (latest === null) return null;
+  const history = await repos.ledger.listFinishedReconciliations(accountId);
+  if (history.some((row) => row.statement_date >= latest.date)) return null;
+  return {
+    statement_date: latest.date,
+    ending_balance_cents: naturalBalance(account.type, latest.amount_cents),
+    source_file: latest.source_file,
+  };
 }

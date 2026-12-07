@@ -12,6 +12,7 @@ import {
   formatLocalIsoDate,
   getBalances,
   getInProgress,
+  getStatementPrefill,
   isReconcilable,
   listCandidates,
   listHistory,
@@ -82,6 +83,9 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
   const [finishedCount, setFinishedCount] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [prefillNote, setPrefillNote] = useState<string | null>(null);
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
+  const [emptyRecorded, setEmptyRecorded] = useState<string | null>(null);
 
   const enteredCents = parseCurrencyToCents(balanceText);
 
@@ -107,6 +111,20 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
           setSession(row);
           setDateText(row.statement_date);
           setBalanceText(formatCentsDecimal(row.ending_balance_cents));
+        } else if (nextAccount !== null && isReconcilable(nextAccount.type)) {
+          try {
+            const prefill = await getStatementPrefill(repos, accountId);
+            if (cancelled) return;
+            if (prefill !== null) {
+              setDateText(prefill.statement_date);
+              setBalanceText(formatCentsDecimal(prefill.ending_balance_cents));
+              setPrefillNote(
+                `Prefilled from statement ${prefill.source_file} (balance as of ${prefill.statement_date}).`,
+              );
+            }
+          } catch (e) {
+            if (!cancelled) setError(errorMessage(e));
+          }
         }
       } catch (e) {
         if (!cancelled) setError(errorMessage(e));
@@ -171,6 +189,8 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
     setBusy(true);
     setError(null);
     setFinishedCount(null);
+    setEmptyRecorded(null);
+    setPrefillNote(null);
     try {
       const row = await startOrResume(ledger, accountId, dateText, enteredCents);
       setSession(row);
@@ -197,12 +217,18 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
     setRefresh((n) => n + 1);
   }
 
-  async function handleFinish() {
+  async function handleFinish(allowEmpty = false) {
     setBusy(true);
     setError(null);
+    setEmptyRecorded(null);
+    setConfirmEmpty(false);
     try {
-      const finished = await finish(ledger, accountId);
-      setFinishedCount(finished.transaction_count ?? finished.split_count);
+      const finished = allowEmpty
+        ? await finish(ledger, accountId, { allowEmpty: true })
+        : await finish(ledger, accountId);
+      const count = finished.transaction_count ?? finished.split_count;
+      if (allowEmpty && count === 0) setEmptyRecorded(finished.statement_date);
+      else setFinishedCount(count);
       setSession(null);
       setDateText(formatLocalIsoDate(new Date()));
       setBalanceText("");
@@ -221,6 +247,14 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
     (dateText !== session.statement_date || enteredCents !== session.ending_balance_cents);
   const canFinish =
     session !== null && !isDirty && balances !== null && balances.differenceCents === 0 && !busy;
+
+  const canRecordEmpty =
+    session !== null &&
+    !isDirty &&
+    balances !== null &&
+    balances.differenceCents === 0 &&
+    !busy &&
+    !candidates.some((c) => c.reconcile_state === "c" && c.date <= session.statement_date);
 
   function natural(raw: number): string {
     return formatReportDollars(account === null ? raw : naturalBalance(account.type, raw));
@@ -242,10 +276,23 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
           {`Reconciled ${plural(finishedCount, "transaction", "transactions")}`}
         </p>
       )}
+      {emptyRecorded !== null && (
+        <p className="reconcile-success" role="status">
+          {`Recorded an empty statement for ${emptyRecorded}.`}
+        </p>
+      )}
+      {prefillNote !== null && <p className="reconcile-prefill-note">{prefillNote}</p>}
       <div className="reconcile-form">
         <label>
           Statement date
-          <input type="date" value={dateText} onChange={(e) => setDateText(e.target.value)} />
+          <input
+            type="date"
+            value={dateText}
+            onChange={(e) => {
+              setDateText(e.target.value);
+              setPrefillNote(null);
+            }}
+          />
         </label>
         <label>
           Ending balance
@@ -253,7 +300,10 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
             type="text"
             inputMode="decimal"
             value={balanceText}
-            onChange={(e) => setBalanceText(e.target.value)}
+            onChange={(e) => {
+              setBalanceText(e.target.value);
+              setPrefillNote(null);
+            }}
           />
         </label>
         <button type="button" disabled={busy} onClick={() => void handleStart()}>
@@ -336,6 +386,24 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
         <button type="button" disabled={!canFinish} onClick={() => void handleFinish()}>
           Finish
         </button>{" "}
+        {canRecordEmpty && !confirmEmpty && (
+          <>
+            <button type="button" onClick={() => setConfirmEmpty(true)}>
+              Record empty statement
+            </button>{" "}
+          </>
+        )}
+        {canRecordEmpty && confirmEmpty && session !== null && (
+          <span className="reconcile-confirm" role="group" aria-label="Confirm empty statement">
+            {`Record a reconciliation with no transactions for ${session.statement_date}?`}{" "}
+            <button type="button" onClick={() => void handleFinish(true)}>
+              Record
+            </button>{" "}
+            <button type="button" onClick={() => setConfirmEmpty(false)}>
+              Cancel
+            </button>{" "}
+          </span>
+        )}
         {session !== null && (
           <button type="button" onClick={() => onClose(accountId)}>
             Save and close

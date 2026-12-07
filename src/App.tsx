@@ -12,6 +12,7 @@ import { checkForUpdate } from "./updater";
 import { FirstRun } from "./FirstRun";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
 import { ImportPage } from "./pages/ImportPage";
+import { StatementsPage } from "./pages/StatementsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { EntityManagementPage } from "./pages/EntityManagementPage";
 import { PaymentsPage } from "./pages/PaymentsPage";
@@ -42,6 +43,7 @@ type PageId =
   | "payments"
   | "reports"
   | "import"
+  | "statements"
   | "entities"
   | "gnucash"
   | "settings";
@@ -54,6 +56,11 @@ const PAGES: { id: PageId; label: string; blurb: string }[] = [
   { id: "payments", label: "Payments", blurb: "Record and browse bill payments." },
   { id: "reports", label: "Reports", blurb: "Spending summaries and printable reports." },
   { id: "import", label: "Import", blurb: "Import your bill-pay spreadsheet." },
+  {
+    id: "statements",
+    label: "Statements",
+    blurb: "Import bank and card statements (OFX, QFX, CSV).",
+  },
   { id: "entities", label: "Manage Entities", blurb: "Manage payees, accounts, and categories." },
   { id: "gnucash", label: "GnuCash", blurb: "Import from your GnuCash book." },
   { id: "settings", label: "Settings", blurb: "" },
@@ -449,6 +456,12 @@ function App() {
             <BillsGridPage repos={phase.repos} />
           ) : active.id === "import" ? (
             <ImportPage repos={phase.repos} onBusyChange={handleBusyChange} />
+          ) : active.id === "statements" ? (
+            <StatementsPage
+              repos={phase.repos}
+              onBusyChange={handleBusyChange}
+              onReconcile={handleReconcile}
+            />
           ) : active.id === "reports" ? (
             <ReportsPage repos={phase.repos} />
           ) : active.id === "gnucash" ? (

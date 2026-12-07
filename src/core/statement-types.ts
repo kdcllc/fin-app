@@ -1,0 +1,140 @@
+/**
+ * Shared types for bank statement import (OFX / CSV). Money is integer cents.
+ * Pure types and error classes only; no SQL and no I/O.
+ */
+export type StatementFormat = "ofx" | "csv";
+export interface StatementLine {
+  line_key: string;
+  date: string /* YYYY-MM-DD */;
+  amount_cents: number /* signed, OFX convention */;
+  payee: string | null;
+  memo: string | null;
+  check_number: string | null;
+  raw: string;
+}
+export interface UnparsedLine {
+  raw: string;
+  reason: string;
+  location: string; /* e.g. "STMTTRN #4" or "row 7" */
+}
+export interface StatementAccountKey {
+  statement_key: string;
+  bank_id: string | null;
+  acct_id: string;
+  acct_type: string; /* OFX ACCTTYPE or "CREDITCARD" */
+}
+export interface AccountStatement {
+  key: StatementAccountKey | null /* null for CSV */;
+  currency: string | null;
+  period_start: string | null;
+  period_end: string | null;
+  ledger_balance: { amount_cents: number; date: string } | null;
+  lines: StatementLine[];
+  unparsed: UnparsedLine[];
+}
+export interface ParsedStatementFile {
+  format: StatementFormat;
+  statements: AccountStatement[];
+  file_unparsed: UnparsedLine[];
+}
+export type CsvDateFormat = "YYYY-MM-DD" | "MM/DD/YYYY" | "DD/MM/YYYY" | "M/D/YY" | "D/M/YY";
+export type CsvAmountMapping =
+  | { kind: "signed"; column: number }
+  | { kind: "debit_credit"; debit_column: number; credit_column: number };
+export interface CsvMapping {
+  delimiter: "," | ";" | "\t";
+  has_header: boolean;
+  date_column: number;
+  date_format: CsvDateFormat;
+  description_column: number;
+  memo_column: number | null;
+  amount: CsvAmountMapping;
+  invert_sign: boolean;
+}
+export interface CsvTable {
+  delimiter: "," | ";" | "\t";
+  rows: string[][];
+  header_signature: string; /* from row 0 */
+}
+export type PlanLineStatus = "new" | "match" | "already_imported" | "ignored_before";
+export interface PlanMatch {
+  transaction_id: number;
+  date: string;
+  payee_name: string | null;
+  memo: string | null;
+  reconcile_state: "n" | "c";
+}
+export interface PlanSuggestion {
+  account_id: number;
+  source: "payee_default" | "payee_history" | "uncategorized";
+}
+export interface StatementPlanLine extends StatementLine {
+  status: PlanLineStatus;
+  match: PlanMatch | null;
+  payee_id: number | null;
+  suggestion: PlanSuggestion;
+}
+export interface StatementImportPlan {
+  account_id: number;
+  format: StatementFormat;
+  source_file: string;
+  content_hash: string;
+  statement_key: string | null;
+  csv_profile: { header_signature: string; mapping: CsvMapping } | null;
+  period_start: string | null;
+  period_end: string | null;
+  ledger_balance: { amount_cents: number; date: string } | null;
+  lines: StatementPlanLine[];
+  unparsed: UnparsedLine[];
+}
+export type LineDecision =
+  | { action: "import"; counterpart_account_id: number; payee_name: string | null }
+  | { action: "link" }
+  | { action: "ignore" };
+export interface StatementImportDecisions {
+  lines: Record<
+    string /* line_key */,
+    LineDecision
+  >; /* missing key = default: match → link; new → import with suggestion + plan payee */
+}
+export interface StatementImportResult {
+  import_id: number;
+  created_count: number;
+  linked_count: number;
+  ignored_count: number;
+  skipped_count: number;
+  unparsed_count: number;
+}
+export interface StatementImportSummary {
+  id: number;
+  account_id: number;
+  account_name: string;
+  format: StatementFormat;
+  source_file: string;
+  period_start: string | null;
+  period_end: string | null;
+  created_count: number;
+  linked_count: number;
+  ignored_count: number;
+  skipped_count: number;
+  unparsed_count: number;
+  imported_at: string;
+  undone_at: string | null;
+  undoable: boolean;
+}
+/** Thrown when a whole statement file is refused (unreadable, unsupported, or malformed). */
+export class StatementParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StatementParseError";
+  }
+}
+/** Thrown when a plan, commit or undo is refused (bad account, reconciled, stale plan). */
+export class StatementImportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StatementImportError";
+  }
+}
+/** Default +/- day window for matching a statement line to an existing transaction. */
+export const DEFAULT_MATCH_WINDOW_DAYS = 3;
