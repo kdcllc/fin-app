@@ -214,7 +214,7 @@ describe("DashboardPage", () => {
     );
 
     view.unmount();
-  view = render(<DashboardPage repos={fixtureDb.repos} initialYear={2026} initialMonth={4} />);
+  render(<DashboardPage repos={fixtureDb.repos} initialYear={2026} initialMonth={4} />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await screen.findByText(
       "No suggestions right now. Import more history or add recurring bills manually.",

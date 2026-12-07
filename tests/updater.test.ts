@@ -38,6 +38,7 @@ function makeUpdate(overrides: Partial<MockUpdate> = {}): MockUpdate {
 function simulateLaunchCheckConsumer(
   result: CheckForUpdateResult,
   onAvailable: (version: string) => void,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- parameter mirrors the App.tsx consumer signature; call sites pass it to assert it is never called
   setErrorUi: (message: string) => void,
 ): void {
   if (result.status === "available") {

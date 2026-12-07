@@ -3,9 +3,15 @@
  *
  * Every function takes the `LedgerRepo` as its FIRST parameter. Amounts are
  * integer cents; balances returned here are in natural sign (ASSET as-is,
- * LIABILITY negated). One `in_progress` session per account; `finish` turns
- * cleared (`c`) splits dated on or before the statement date into reconciled
- * (`y`). All SQL lives in `repositories/ledger.ts`.
+ * LIABILITY negated). One `in_progress` session per account.
+ *
+ * Mixed split states: a transaction's *open* own splits are the account's splits in
+ * it that are `n` or `c`; `y` splits are reconciled and never touched by ticking. A
+ * transaction *qualifies for finish* when it is dated on or before the statement
+ * date, has an open own split, and none of them is `n`. The cleared sum and `finish`
+ * only count and convert qualifying transactions. `finish` runs in ONE database
+ * transaction (opened by the repository's `inTransaction`) and refuses when nothing
+ * qualifies. All SQL lives in `repositories/ledger.ts`.
  */
 import type { AccountType, LedgerAccount, ReconcileCandidate, Reconciliation } from "./entities";
 import { naturalBalance } from "./ledger";
@@ -16,6 +22,14 @@ export class ReconciliationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ReconciliationError";
+  }
+}
+
+/** Thrown when a transaction id does not exist (deleted elsewhere); the message names no internal id. */
+export class TransactionNotFoundError extends Error {
+  constructor() {
+    super("That transaction no longer exists. Refresh and try again.");
+    this.name = "TransactionNotFoundError";
   }
 }
 
@@ -94,7 +108,10 @@ export function getInProgress(
   return ledger.getInProgressReconciliation(accountId);
 }
 
-/** Unreconciled and cleared transactions; with `includeLater` false (default) only those dated on or before `statementDate`. */
+/**
+ * One row per transaction with an open (`n`/`c`) split of the account; the amount sums the
+ * open splits only and the state is `n` when any open split is `n`, else `c`. With `includeLater` false (default) only those dated on or before `statementDate`.
+ */
 export function listCandidates(
   ledger: LedgerRepo,
   accountId: number,
@@ -107,8 +124,10 @@ export function listCandidates(
 }
 
 /**
- * Mark (or unmark) the account's splits in a transaction as cleared.
- * @throws ReconciliationError when any of them is already reconciled (`y`)
+ * Mark (or unmark) the account's open (`n`/`c`) splits in a transaction as cleared;
+ * reconciled (`y`) splits are left as they are.
+ * @throws TransactionNotFoundError when the transaction does not exist
+ * @throws ReconciliationError when the transaction has no split in the account, or all of them are reconciled
  */
 export async function setCleared(
   ledger: LedgerRepo,
@@ -117,17 +136,19 @@ export async function setCleared(
   cleared: boolean,
 ): Promise<void> {
   const transaction = await ledger.getTransaction(transactionId);
-  const own = transaction?.splits.filter((split) => split.account_id === accountId) ?? [];
-  if (own.some((split) => split.reconcile_state === "y")) {
-    throw new ReconciliationError(
-      `Transaction ${transactionId} is already reconciled for account ${accountId}.`,
-    );
+  if (transaction === null) throw new TransactionNotFoundError();
+  const own = transaction.splits.filter((split) => split.account_id === accountId);
+  if (own.length === 0) {
+    throw new ReconciliationError("This transaction has no split in this account.");
+  }
+  if (own.every((split) => split.reconcile_state === "y")) {
+    throw new ReconciliationError("This transaction is already reconciled for this account.");
   }
   await ledger.setSplitStates(accountId, transactionId, ["n", "c"], cleared ? "c" : "n");
 }
 
 /**
- * Natural-sign balances of the in-progress session. The passed
+ * Natural-sign balances of the in-progress session; the cleared sum counts only qualifying transactions. The passed
  * `endingBalanceCents` (a live, possibly unsaved edit) drives `differenceCents`;
  * the cleared cut-off is the in-progress row's `statement_date`.
  * @throws ReconciliationError when there is no in-progress row
@@ -159,40 +180,76 @@ async function computeBalances(
 }
 
 /**
- * Finish the in-progress session in one batch: cleared splits dated on or
- * before the statement date become reconciled. Uses the row's STORED ending balance.
- * @throws ReconciliationError without a session or unless the difference is 0
+ * Finish the in-progress session atomically: the `c` splits of qualifying transactions
+ * (dated on or before the statement date, no `n` split of the account) become reconciled
+ * and the row records `split_count` and `transaction_count`. Uses the row's STORED ending
+ * balance. Everything runs inside the repository's single database transaction
+ * (`inTransaction`); `ledger` must not already be wired to a transaction.
+ * @throws ReconciliationError without a session, unless the difference is 0, when nothing
+ *   qualifies, or when the row can no longer be finished (everything rolls back)
  */
 export async function finish(ledger: LedgerRepo, accountId: number): Promise<Reconciliation> {
-  const session = await requireInProgress(ledger, accountId);
-  const balances = await computeBalances(
-    ledger,
-    accountId,
-    session.statement_date,
-    session.ending_balance_cents,
-  );
-  if (balances.differenceCents !== 0) {
-    throw new ReconciliationError(
-      `Cannot finish: difference is ${balances.differenceCents} cents, expected 0.`,
+  return ledger.inTransaction(async (tx) => {
+    const session = await requireInProgress(tx, accountId);
+    const balances = await computeBalances(
+      tx,
+      accountId,
+      session.statement_date,
+      session.ending_balance_cents,
     );
-  }
-  const finished = await ledger.finishReconciliation(
-    session.id,
-    accountId,
-    session.statement_date,
-    new Date().toISOString(),
-  );
-  if (finished === null) throw new ReconciliationError("Reconciliation finish did not persist.");
-  return finished;
+    if (balances.differenceCents !== 0) {
+      throw new ReconciliationError(
+        `Cannot finish: difference is ${balances.differenceCents} cents, expected 0.`,
+      );
+    }
+    const counts = await tx.countQualifying(accountId, session.statement_date);
+    if (counts.transactionCount === 0) {
+      throw new ReconciliationError(
+        `Nothing to reconcile: no cleared transactions on or before ${session.statement_date}.`,
+      );
+    }
+    const finished = await tx.finishReconciliation(
+      session.id,
+      accountId,
+      session.statement_date,
+      new Date().toISOString(),
+      counts,
+    );
+    if (finished === null) throw new ReconciliationError("Reconciliation finish did not persist.");
+    return finished;
+  });
 }
 
-/** Move the account's reconciled (`y`) splits in a transaction back to cleared (`c`). */
+/**
+ * Move the account's reconciled (`y`) splits in a transaction back to cleared (`c`).
+ * @returns the number of splits changed (0 when none were reconciled)
+ * @throws TransactionNotFoundError when the transaction does not exist
+ */
 export async function unreconcile(
   ledger: LedgerRepo,
   accountId: number,
   transactionId: number,
-): Promise<void> {
-  await ledger.setSplitStates(accountId, transactionId, ["y"], "c");
+): Promise<number> {
+  const transaction = await ledger.getTransaction(transactionId);
+  if (transaction === null) throw new TransactionNotFoundError();
+  return ledger.setSplitStates(accountId, transactionId, ["y"], "c");
+}
+
+/**
+ * Whether the transaction has a reconciled (`y`) split in an account OTHER than `accountId`
+ * (so it stays locked after un-reconciling this account).
+ * @throws TransactionNotFoundError when the transaction does not exist
+ */
+export async function hasOtherReconciledSplits(
+  ledger: LedgerRepo,
+  accountId: number,
+  transactionId: number,
+): Promise<boolean> {
+  const transaction = await ledger.getTransaction(transactionId);
+  if (transaction === null) throw new TransactionNotFoundError();
+  return transaction.splits.some(
+    (split) => split.account_id !== accountId && split.reconcile_state === "y",
+  );
 }
 
 /** Finished reconciliations of the account, newest first. */

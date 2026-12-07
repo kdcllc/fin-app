@@ -481,7 +481,7 @@ describe("ReportsPage", () => {
 
   it("exports raw payments xlsx from listPaymentsForReport with current filters", async () => {
     if (!fixtureDb) throw new Error("fixture db not available");
-    const ids = await seedFixtureBook();
+    await seedFixtureBook();
 
     const exportPath = uniqueExportPath("xlsx");
     pickSavePathMock.mockResolvedValueOnce(exportPath);

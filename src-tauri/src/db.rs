@@ -73,6 +73,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         11,
         include_str!("../migrations/0011_reconciliations.sql"),
     ),
+    (
+        12,
+        include_str!("../migrations/0012_reconciliation_transaction_count.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1228,7 +1232,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 11, "latest migration should be version 11");
+        assert_eq!(LATEST_VERSION, 12, "latest migration should be version 12");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -1908,9 +1912,10 @@ mod tests {
         let _state = open_session(&book.path_str());
 
         let conn = inspect(&book.path);
-        assert_eq!(user_version(&conn).unwrap(), 11);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
         assert!(table_names(&conn).contains(&"reconciliations".to_string()));
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
 
         let insert = "INSERT INTO reconciliations
              (account_id, statement_date, ending_balance_cents, status, started_at)
@@ -1920,6 +1925,69 @@ mod tests {
             conn.execute(insert, []).is_err(),
             "a second in_progress reconciliation for the same account must fail"
         );
+    }
+
+    #[test]
+    fn open_book_migrates_v11_book_to_v12_with_null_transaction_count() {
+        let book = TempBook::new("v11to12");
+        fs::create_dir_all(book.path.parent().unwrap()).unwrap();
+        {
+            let mut conn = Connection::open(&book.path).unwrap();
+            apply_migrations(&mut conn, &MIGRATIONS[..11]).unwrap();
+            conn.execute(CHECKING_ACCOUNT_INSERT, ["Checking"]).unwrap();
+            let account_id: i64 = conn
+                .query_row("SELECT id FROM accounts WHERE name = 'Checking'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            conn.execute(
+                "INSERT INTO reconciliations
+                 (id, account_id, statement_date, ending_balance_cents, status, split_count, started_at, finished_at)
+                 VALUES (7, ?1, '2026-01-31', 12345, 'finished', 3, '2026-02-01T00:00:00Z', '2026-02-02T00:00:00Z')",
+                [account_id],
+            )
+            .unwrap();
+        }
+        assert_eq!(user_version(&inspect(&book.path)).unwrap(), 11);
+        let account_id_before: i64 = inspect(&book.path)
+            .query_row("SELECT account_id FROM reconciliations WHERE id = 7", [], |r| r.get(0))
+            .unwrap();
+
+        let _state = open_session(&book.path_str());
+
+        let conn = inspect(&book.path);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
+        let row: (Option<i64>, String, i64, String, i64, String, Option<String>) = conn
+            .query_row(
+                "SELECT transaction_count, statement_date, ending_balance_cents, status,
+                        split_count, started_at, finished_at
+                 FROM reconciliations WHERE id = 7",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(row.0, None, "old finished rows keep transaction_count NULL");
+        assert_eq!(row.1, "2026-01-31");
+        assert_eq!(row.2, 12345);
+        assert_eq!(row.3, "finished");
+        assert_eq!(row.4, 3);
+        assert_eq!(row.5, "2026-02-01T00:00:00Z");
+        assert_eq!(row.6.as_deref(), Some("2026-02-02T00:00:00Z"));
+        let account_id_after: i64 = conn
+            .query_row("SELECT account_id FROM reconciliations WHERE id = 7", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(account_id_after, account_id_before, "account_id must be unchanged");
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }
 
     #[test]

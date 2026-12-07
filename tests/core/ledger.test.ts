@@ -241,6 +241,18 @@ describe("updateTransaction / deleteTransaction", () => {
     expect(await getTransaction(ledger, original.id)).toEqual(original);
   });
 
+  it("quotes a non-empty memo in the reconciled-transaction message", async () => {
+    const original = await postTransaction(ledger, pay("2025-03-01", 1000, { memo: "Rent" }));
+    await t.db.execute("UPDATE splits SET reconcile_state = 'y' WHERE id = ?", [
+      original.splits[0].id,
+    ]);
+    const error = await deleteTransaction(ledger, original.id).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ReconciledTransactionError);
+    expect((error as Error).message).toBe(
+      'Transaction on 2025-03-01 "Rent" is reconciled and cannot be deleted. Un-reconcile it in the Register first.',
+    );
+  });
+
   it("refuses to update or delete a transaction with a reconciled split", async () => {
     const original = await postTransaction(ledger, pay("2025-03-01", 1000));
     await t.db.execute("UPDATE splits SET reconcile_state = 'y' WHERE id = ?", [
@@ -253,6 +265,13 @@ describe("updateTransaction / deleteTransaction", () => {
       ReconciledTransactionError,
     );
     expect((await getTransaction(ledger, original.id))?.date).toBe("2025-03-01");
+    // R12: readable message naming the date, no internal id, pointing to un-reconcile.
+    await expect(deleteTransaction(ledger, original.id)).rejects.toThrow(
+      "Transaction on 2025-03-01 is reconciled and cannot be deleted. Un-reconcile it in the Register first.",
+    );
+    await expect(updateTransaction(ledger, original.id, pay("2025-03-02", 5))).rejects.toThrow(
+      "Transaction on 2025-03-01 is reconciled and cannot be edited. Un-reconcile it in the Register first.",
+    );
     // A cleared ('c') split does not lock.
     await t.db.execute("UPDATE splits SET reconcile_state = 'c' WHERE transaction_id = ?", [
       original.id,

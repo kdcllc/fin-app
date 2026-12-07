@@ -84,7 +84,13 @@ export interface RegisterQuery {
  * SQL-level ledger operations. No transaction-level domain validation lives
  * here (balance, placeholder, reconcile locks) — that is `src/core/ledger.ts`.
  * Account structure rules (parent type, subtype, cycles, system accounts) ARE
- * enforced here. Every write is one `db.batch`, so it is atomic.
+ * enforced here. Every write is one `db.batch`, so it is atomic, except `finishReconciliation`:
+ * its two statements are atomic only when run inside `inTransaction`.
+ *
+ * `inTransaction` opens ONE `Database.transaction` and hands the work a repo wired to
+ * the transaction handle. Calling it, or `finish` (`reconciliation.ts`), which uses it, on a
+ * repo already wired to a transaction (`Repositories.withTransaction`) would nest transactions
+ * and is not supported.
  */
 export interface GnucashBookImportInput {
   /** Accounts to CREATE, parents before children; reused/mapped accounts are never modified. */
@@ -199,17 +205,38 @@ export interface LedgerRepo {
   importGnucashBook(input: GnucashBookImportInput): Promise<GnucashBookImportResult>;
   /** Raw (debit-positive) sum of the account's reconciled (`y`) splits. */
   sumReconciledRaw(accountId: number): Promise<number>;
-  /** Raw sum of the account's cleared (`c`) splits in transactions dated on or before `toDate`. */
+  /**
+   * Raw sum of the account's cleared (`c`) splits in transactions that qualify for finish:
+   * dated on or before `toDate` and with no `n` split of this account.
+   */
   sumClearedRaw(accountId: number, toDate: string): Promise<number>;
-  /** The account's `n`/`c` splits grouped per transaction, dated on or before `toDate` when given; by date then id. */
+  /**
+   * One row per transaction with an open (`n`/`c`) split of the account, dated on or before
+   * `toDate` when given; by date then id. `amount_cents` sums the open splits only;
+   * `reconcile_state` is `n` when any open split is `n`, else `c`.
+   */
   listReconcileCandidates(accountId: number, toDate?: string): Promise<ReconcileCandidate[]>;
-  /** Set `toState` on the account's splits in `transactionId` that currently have a state in `fromStates` (one batch). */
+  /** Set `toState` on the account's splits in `transactionId` that currently have a state in `fromStates` (one batch); returns the rows changed. */
   setSplitStates(
     accountId: number,
     transactionId: number,
     fromStates: ReconcileState[],
     toState: ReconcileState,
-  ): Promise<void>;
+  ): Promise<number>;
+  /**
+   * Run `work` inside ONE `Database.transaction`, passing a repo wired to the transaction
+   * handle. A throw rolls everything back. Nesting (calling this on a transaction-wired
+   * repo) is not supported.
+   */
+  inTransaction<T>(work: (tx: LedgerRepo) => Promise<T>): Promise<T>;
+  /**
+   * Distinct transactions and splits that a finish at `toDate` would reconcile: the `c`
+   * splits of the account in qualifying transactions (dated on or before `toDate`, no `n` split).
+   */
+  countQualifying(
+    accountId: number,
+    toDate: string,
+  ): Promise<{ transactionCount: number; splitCount: number }>;
   /** The account's in-progress reconciliation, or `null`. */
   getInProgressReconciliation(accountId: number): Promise<Reconciliation | null>;
   /** Insert an in-progress reconciliation (one per account, enforced by the schema). */
@@ -226,14 +253,17 @@ export interface LedgerRepo {
     endingBalanceCents: number,
   ): Promise<Reconciliation | null>;
   /**
-   * One batch: record `split_count`/`finished_at` and mark the row finished, and turn the
-   * account's `c` splits dated on or before `toDate` into `y`. Returns the finished row.
+   * Two statements, meant to run inside `inTransaction`: first turn the `c` splits of
+   * qualifying transactions into `y`, then mark the in-progress row finished with the
+   * given counts. Returns the finished row, or `null` when the row UPDATE matched no
+   * in-progress row (the caller must then throw so the transaction rolls back).
    */
   finishReconciliation(
     id: number,
     accountId: number,
     toDate: string,
     finishedAt: string,
+    counts: { transactionCount: number; splitCount: number },
   ): Promise<Reconciliation | null>;
   /** The account's finished reconciliations, newest first. */
   listFinishedReconciliations(accountId: number): Promise<Reconciliation[]>;
@@ -281,7 +311,10 @@ const TRANSACTION_COLUMNS =
   "id, date, payee_id, memo, source, external_ref, source_sheet, source_row, source_col, occurrence_index, import_account_id, import_amount_cents, created_at";
 
 const RECONCILIATION_COLUMNS =
-  "id, account_id, statement_date, ending_balance_cents, status, split_count, started_at, finished_at";
+  "id, account_id, statement_date, ending_balance_cents, status, split_count, transaction_count, started_at, finished_at";
+
+/** SQL fragment (alias `s`): the split's transaction has no `n` split in the same account. */
+const NO_OPEN_N_SPLIT = `NOT EXISTS (SELECT 1 FROM splits n WHERE n.transaction_id = s.transaction_id AND n.account_id = s.account_id AND n.reconcile_state = 'n')`;
 
 const SPLIT_INSERT_SQL =
   "INSERT INTO splits (transaction_id, account_id, amount_cents, memo, reconcile_state) VALUES (?, ?, ?, ?, ?)";
@@ -655,7 +688,7 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       ]);
       if (splits > 0 || children > 0 || payees > 0 || imports > 0 || reconciliations > 0) {
         throw new EntityInUseError(
-          `Account ${id} is still referenced by splits, child accounts or payee defaults.`,
+          `Account ${id} is still referenced by splits, child accounts, payee defaults, imported transactions or reconciliations.`,
         );
       }
       await db.batch([{ sql: "DELETE FROM accounts WHERE id = ?", params: [id] }]);
@@ -865,7 +898,8 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       const rows = await db.select<{ total: number }>(
         `SELECT COALESCE(SUM(s.amount_cents), 0) AS total
          FROM splits s JOIN transactions t ON t.id = s.transaction_id
-         WHERE s.account_id = ? AND s.reconcile_state = 'c' AND t.date <= ?`,
+         WHERE s.account_id = ? AND s.reconcile_state = 'c' AND t.date <= ?
+           AND ${NO_OPEN_N_SPLIT}`,
         [accountId, toDate],
       );
       return rows[0]?.total ?? 0;
@@ -880,7 +914,8 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       }
       return db.select<ReconcileCandidate>(
         `SELECT t.id AS transaction_id, t.date AS date, t.payee_id AS payee_id, t.memo AS memo,
-                SUM(s.amount_cents) AS amount_cents, MAX(s.reconcile_state) AS reconcile_state
+                SUM(s.amount_cents) AS amount_cents,
+                CASE WHEN SUM(s.reconcile_state = 'n') > 0 THEN 'n' ELSE 'c' END AS reconcile_state
          FROM splits s JOIN transactions t ON t.id = s.transaction_id
          WHERE s.account_id = ? AND s.reconcile_state IN ('n', 'c')${dateFilter}
          GROUP BY t.id
@@ -890,14 +925,30 @@ export function createLedgerRepo(db: Database): LedgerRepo {
     },
 
     async setSplitStates(accountId, transactionId, fromStates, toState) {
-      if (fromStates.length === 0) return;
+      if (fromStates.length === 0) return 0;
       const placeholders = fromStates.map(() => "?").join(", ");
-      await db.batch([
+      const [result] = await db.batch([
         {
           sql: `UPDATE splits SET reconcile_state = ? WHERE account_id = ? AND transaction_id = ? AND reconcile_state IN (${placeholders})`,
           params: [toState, accountId, transactionId, ...fromStates],
         },
       ]);
+      return result.rowsAffected;
+    },
+
+    inTransaction(work) {
+      return db.transaction((tx) => work(createLedgerRepo(tx)));
+    },
+
+    async countQualifying(accountId, toDate) {
+      const rows = await db.select<{ transactions: number; splits: number }>(
+        `SELECT COUNT(DISTINCT s.transaction_id) AS transactions, COUNT(*) AS splits
+         FROM splits s JOIN transactions t ON t.id = s.transaction_id
+         WHERE s.account_id = ? AND s.reconcile_state = 'c' AND t.date <= ?
+           AND ${NO_OPEN_N_SPLIT}`,
+        [accountId, toDate],
+      );
+      return { transactionCount: rows[0]?.transactions ?? 0, splitCount: rows[0]?.splits ?? 0 };
     },
 
     async getInProgressReconciliation(accountId) {
@@ -930,24 +981,23 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       return getReconciliation(id);
     },
 
-    async finishReconciliation(id, accountId, toDate, finishedAt) {
-      await db.batch([
-        // Counts the `c` splits BEFORE the next statement converts them.
-        {
-          sql: `UPDATE reconciliations
-                SET status = 'finished', finished_at = ?,
-                    split_count = (SELECT COUNT(*) FROM splits s JOIN transactions t ON t.id = s.transaction_id
-                                   WHERE s.account_id = ? AND s.reconcile_state = 'c' AND t.date <= ?)
-                WHERE id = ? AND status = 'in_progress'`,
-          params: [finishedAt, accountId, toDate, id],
-        },
-        {
-          sql: `UPDATE splits SET reconcile_state = 'y'
-                WHERE account_id = ? AND reconcile_state = 'c'
-                  AND transaction_id IN (SELECT id FROM transactions WHERE date <= ?)`,
-          params: [accountId, toDate],
-        },
-      ]);
+    async finishReconciliation(id, accountId, toDate, finishedAt, counts) {
+      // The splits go first, then the row: a row UPDATE that matches nothing is the
+      // last statement, so the caller's rollback has to undo the split changes.
+      await db.execute(
+        `UPDATE splits AS s SET reconcile_state = 'y'
+         WHERE s.account_id = ? AND s.reconcile_state = 'c'
+           AND s.transaction_id IN (SELECT id FROM transactions WHERE date <= ?)
+           AND ${NO_OPEN_N_SPLIT}`,
+        [accountId, toDate],
+      );
+      const result = await db.execute(
+        `UPDATE reconciliations
+         SET status = 'finished', finished_at = ?, split_count = ?, transaction_count = ?
+         WHERE id = ? AND status = 'in_progress'`,
+        [finishedAt, counts.splitCount, counts.transactionCount, id],
+      );
+      if (result.rowsAffected === 0) return null;
       return getReconciliation(id);
     },
 

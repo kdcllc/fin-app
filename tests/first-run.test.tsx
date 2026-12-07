@@ -3,8 +3,9 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-
-const dialogOpenMock = vi.fn(async (_options: unknown) => "/mnt/share" as string | null);
+const dialogOpenMock = vi.fn<(options: unknown) => Promise<string | null>>(
+  async () => "/mnt/share",
+);
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (options: unknown) => dialogOpenMock(options),
@@ -29,7 +30,7 @@ describe("FirstRun", () => {
   });
 
   it("passes <dir>/fin-app.db to onChooseShared", async () => {
-    const onChooseShared = vi.fn(async (_p: string) => {});
+    const onChooseShared = vi.fn<(p: string) => Promise<void>>(async () => {});
     render(<FirstRun onChoose={vi.fn(async () => {})} onChooseShared={onChooseShared} />);
     await userEvent.click(screen.getByRole("button", { name: "Open a shared book…" }));
     await waitFor(() => expect(onChooseShared).toHaveBeenCalledWith("/mnt/share/fin-app.db"));
@@ -41,12 +42,12 @@ describe("FirstRun", () => {
   });
 
   it("existing buttons still call onChoose", async () => {
-    const onChoose = vi.fn(async (_p: string) => {});
+    const onChoose = vi.fn<(p: string) => Promise<void>>(async () => {});
     render(<FirstRun onChoose={onChoose} onChooseShared={vi.fn(async () => {})} />);
     await userEvent.click(screen.getByRole("button", { name: "Choose a folder…" }));
     await waitFor(() => expect(onChoose).toHaveBeenCalledWith("/mnt/share/fin-app.db"));
     cleanup();
-    const onChoose2 = vi.fn(async (_p: string) => {});
+    const onChoose2 = vi.fn<(p: string) => Promise<void>>(async () => {});
     render(<FirstRun onChoose={onChoose2} />);
     const keep = screen.getByRole("button", { name: "Keep the current location" });
     await waitFor(() => expect((keep as HTMLButtonElement).disabled).toBe(false));

@@ -243,6 +243,8 @@ export interface Reconciliation {
   status: "in_progress" | "finished";
   /** Splits turned reconciled by `finish`; 0 while in progress. */
   split_count: number;
+  /** Distinct transactions `finish` reconciled; `null` for rows finished before this was recorded, and while in progress. */
+  transaction_count: number | null;
   started_at: string;
   finished_at: string | null;
 }

@@ -6,7 +6,7 @@
  */
 import React, { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { listHistory, postTransaction, type LedgerAccount, type Transaction } from "../src/core";
 import { AccountsPage } from "../src/pages/AccountsPage";
@@ -136,8 +136,11 @@ async function startSession(user: User, date: string, balance: string, label = "
 
 const difference = () => screen.getByTestId("reconcile-difference").textContent;
 const finishButton = () => screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement;
-const rButton = (tx: Transaction) =>
-  screen.getByRole("button", { name: `Reconcile state ${tx.id}` });
+const rButton = (tx: Transaction) => {
+  const row = document.querySelector(`tr[data-transaction-id="${tx.id}"]`);
+  if (row === null) throw new Error(`no register row for transaction ${tx.id}`);
+  return within(row as HTMLElement).getByRole("button", { name: /^Reconcile state / });
+};
 
 async function splitState(tx: Transaction, accountId: number) {
   const stored = await t.repos.ledger.getTransaction(tx.id);
@@ -146,9 +149,9 @@ async function splitState(tx: Transaction, accountId: number) {
 
 async function tickOpeningAndFood(user: User) {
   await user.click(await screen.findByLabelText(/Clear 2020-01-02/));
-  await waitFor(() => expect(difference()).toBe("-30.00"));
+  await waitFor(() => expect(difference()).toBe("-$30.00"));
   await user.click(screen.getByLabelText(/Clear 2020-02-01/));
-  await waitFor(() => expect(difference()).toBe("0.00"));
+  await waitFor(() => expect(difference()).toBe("$0.00"));
 }
 
 describe("reconciliation flow", () => {
@@ -157,7 +160,7 @@ describe("reconciliation flow", () => {
     render(<Host />);
     await openReconcileFor(user, "Checking F");
     await startSession(user, "2020-02-15", "470.00");
-    await waitFor(() => expect(difference()).toBe("470.00"));
+    await waitFor(() => expect(difference()).toBe("$470.00"));
     expect(finishButton().disabled).toBe(true);
     await tickOpeningAndFood(user);
     await waitFor(() => expect(finishButton().disabled).toBe(false));
@@ -194,7 +197,7 @@ describe("reconciliation flow", () => {
     await screen.findByRole("heading", { level: 1, name: "Register" });
     await waitFor(() => expect(rButton(food).textContent).toBe("y"));
     await user.click(rButton(food));
-    await user.click(screen.getByRole("button", { name: "Confirm un-reconcile" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm un-reconcile" }));
     await waitFor(() => expect(rButton(food).textContent).toBe("c"));
     expect(rButton(opening).textContent).toBe("y");
     expect(await splitState(food, checking.id)).toBe("c");
@@ -222,14 +225,14 @@ describe("reconciliation flow", () => {
     await openReconcileFor(user, "Card F");
     await startSession(user, "2020-02-28", "40.00");
     await screen.findByLabelText(/Clear 2020-02-05/);
-    expect(screen.getByText("40.00", { selector: "td" })).toBeTruthy();
-    await waitFor(() => expect(difference()).toBe("40.00"));
+    expect(screen.getByText("$40.00", { selector: "td" })).toBeTruthy();
+    await waitFor(() => expect(difference()).toBe("$40.00"));
     expect(finishButton().disabled).toBe(true);
     await user.click(screen.getByLabelText(/Clear 2020-02-05/));
-    await waitFor(() => expect(difference()).toBe("0.00"));
+    await waitFor(() => expect(difference()).toBe("$0.00"));
     await waitFor(() => expect(finishButton().disabled).toBe(false));
     await user.click(finishButton());
-    await screen.findByText("Reconciled 1 transactions");
+    await screen.findByText("Reconciled 1 transaction");
     expect(await splitState(cardFood, card.id)).toBe("y");
     const history = await listHistory(t.repos.ledger, card.id);
     expect(history).toHaveLength(1);
@@ -244,7 +247,7 @@ describe("reconciliation flow", () => {
     await openReconcileFor(user, "Checking F");
     await startSession(user, "2020-02-15", "470.00");
     await user.click(await screen.findByLabelText(/Clear 2020-01-02/));
-    await waitFor(() => expect(difference()).toBe("-30.00"));
+    await waitFor(() => expect(difference()).toBe("-$30.00"));
     expect(screen.queryByLabelText(/Clear 2020-06-01/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Save and close" }));
@@ -258,7 +261,7 @@ describe("reconciliation flow", () => {
     expect((screen.getByLabelText("Statement date") as HTMLInputElement).value).toBe("2020-02-15");
     expect((screen.getByLabelText("Ending balance") as HTMLInputElement).value).toBe("470.00");
     expect((screen.getByLabelText(/Clear 2020-02-01/) as HTMLInputElement).checked).toBe(false);
-    await waitFor(() => expect(difference()).toBe("-30.00"));
+    await waitFor(() => expect(difference()).toBe("-$30.00"));
     expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
     expect(screen.queryByLabelText(/Clear 2020-06-01/)).toBeNull();
 
@@ -266,7 +269,7 @@ describe("reconciliation flow", () => {
     const laterBox = (await screen.findByLabelText(/Clear 2020-06-01/)) as HTMLInputElement;
     expect(laterBox.disabled).toBe(true);
     expect(laterBox.checked).toBe(false);
-    expect(difference()).toBe("-30.00");
+    expect(difference()).toBe("-$30.00");
   });
 
   it("Flow D: unsaved edits to the statement values keep Finish disabled until Update", async () => {
@@ -275,16 +278,16 @@ describe("reconciliation flow", () => {
     await openReconcileFor(user, "Checking F");
     await startSession(user, "2020-02-15", "480.00");
     await user.click(await screen.findByLabelText(/Clear 2020-01-02/));
-    await waitFor(() => expect(difference()).toBe("-20.00"));
+    await waitFor(() => expect(difference()).toBe("-$20.00"));
     await user.click(screen.getByLabelText(/Clear 2020-02-01/));
-    await waitFor(() => expect(difference()).toBe("10.00"));
+    await waitFor(() => expect(difference()).toBe("$10.00"));
     expect(finishButton().disabled).toBe(true);
 
     // Unsaved edit makes the preview difference 0, but the stored row still says 480.00.
     const input = screen.getByLabelText("Ending balance");
     await user.clear(input);
     await user.type(input, "470.00");
-    await waitFor(() => expect(difference()).toBe("0.00"));
+    await waitFor(() => expect(difference()).toBe("$0.00"));
     expect(finishButton().disabled).toBe(true);
 
     await user.click(screen.getByRole("button", { name: "Update" }));
@@ -301,14 +304,14 @@ describe("reconciliation flow", () => {
     render(<Host />);
     await openReconcileFor(user, "Checking F");
     await startSession(user, "2020-02-15", "470.00");
-    await waitFor(() => expect(difference()).toBe("470.00"));
+    await waitFor(() => expect(difference()).toBe("$470.00"));
     await tickOpeningAndFood(user);
     await waitFor(() => expect(finishButton().disabled).toBe(false));
 
     await user.click(screen.getByLabelText("Show transactions after the statement date"));
     const laterBox = (await screen.findByLabelText(/Clear 2020-06-01/)) as HTMLInputElement;
     expect(laterBox.checked).toBe(true);
-    expect(difference()).toBe("0.00");
+    expect(difference()).toBe("$0.00");
 
     await user.click(finishButton());
     await screen.findByText("Reconciled 2 transactions");

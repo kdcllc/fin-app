@@ -3,7 +3,6 @@ import type { GnucashTransaction, GnucashTransactionList } from "../../src/core/
 import {
   commitGnucashImport,
   planGnucashImport,
-  type GnucashImportApproval,
   type GnucashImportOptions,
 } from "../../src/core/gnucash-import";
 import { postTransaction } from "../../src/core";
@@ -206,7 +205,7 @@ describe("planGnucashImport", () => {
       });
 
       const list = { transactions: [txn], errors: [] };
-      const plan = await planGnucashImport(t.repos, list, defaultOptions());
+      await planGnucashImport(t.repos, list, defaultOptions());
       const result = await commitGnucashImport(t.db, t.repos, {
         approvedNewTxnGuids: [],
         approvedUpdateTxnGuids: [],

@@ -24,7 +24,7 @@ function clonePayment(payment: Payment): Payment {
 }
 
 function createMockRepos(): Repositories {
-  let payees: Payee[] = [
+  const payees: Payee[] = [
     {
       id: 1,
       name: "Power Co",
@@ -105,16 +105,16 @@ function createMockRepos(): Repositories {
         const row = accounts.find((item) => item.id === id) ?? null;
         return row ? cloneAccount(row) : null;
       },
-      insert: async (_input: Parameters<Repositories["accounts"]["insert"]>[0]) => {
+      insert: async () => {
         throw new Error("not used in this test");
       },
-      update: async (_id: number, _patch: Parameters<Repositories["accounts"]["update"]>[1]) => {
+      update: async () => {
         throw new Error("not used in this test");
       },
-      archive: async (_id: number) => {
+      archive: async () => {
         throw new Error("not used in this test");
       },
-      delete: async (_id: number) => {
+      delete: async () => {
         throw new Error("not used in this test");
       },
     },
@@ -128,16 +128,16 @@ function createMockRepos(): Repositories {
         const row = categories.find((item) => item.id === id) ?? null;
         return row ? cloneCategory(row) : null;
       },
-      insert: async (_input: Parameters<Repositories["categories"]["insert"]>[0]) => {
+      insert: async () => {
         throw new Error("not used in this test");
       },
-      update: async (_id: number, _patch: Parameters<Repositories["categories"]["update"]>[1]) => {
+      update: async () => {
         throw new Error("not used in this test");
       },
-      archive: async (_id: number) => {
+      archive: async () => {
         throw new Error("not used in this test");
       },
-      delete: async (_id: number) => {
+      delete: async () => {
         throw new Error("not used in this test");
       },
     },
@@ -151,19 +151,19 @@ function createMockRepos(): Repositories {
         const row = payees.find((item) => item.id === id) ?? null;
         return row ? clonePayee(row) : null;
       },
-      insert: async (_input: Parameters<Repositories["payees"]["insert"]>[0]) => {
+      insert: async () => {
         throw new Error("not used in this test");
       },
-      update: async (_id: number, _patch: Parameters<Repositories["payees"]["update"]>[1]) => {
+      update: async () => {
         throw new Error("not used in this test");
       },
-      archive: async (_id: number) => {
+      archive: async () => {
         throw new Error("not used in this test");
       },
-      delete: async (_id: number) => {
+      delete: async () => {
         throw new Error("not used in this test");
       },
-      merge: async (_survivorId: number, _sourceId: number) => {
+      merge: async () => {
         throw new Error("not used in this test");
       },
     },
@@ -172,9 +172,7 @@ function createMockRepos(): Repositories {
         const rows = payments.filter((row) => row.date >= filter.from && row.date <= filter.to);
         return rows.map(clonePayment);
       },
-      async listXlsxByBusinessKeys(
-        _keys: Parameters<Repositories["payments"]["listXlsxByBusinessKeys"]>[0],
-      ) {
+      async listXlsxByBusinessKeys() {
         throw new Error("not used in this test");
       },
       async get(id: number) {

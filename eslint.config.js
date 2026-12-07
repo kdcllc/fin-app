@@ -21,6 +21,18 @@ export default tseslint.config(
     },
   },
   {
+    files: ["tests/**/*.{ts,tsx}"],
+    extends: [
+      js.configs.recommended,
+      ...tseslint.configs.recommended,
+      reactHooks.configs.flat["recommended-latest"],
+    ],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: { ...globals.browser, ...globals.node },
+    },
+  },
+  {
     // Core boundary (src/core/README.md): everything outside src/core imports
     // core ONLY via its public entry (src/core/index.ts) — deep imports into
     // adapters/repositories/SQL modules are forbidden.
