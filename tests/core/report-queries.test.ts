@@ -552,6 +552,88 @@ describe("report query engine fixture book", () => {
   });
 });
 
+describe("report filter account/category sets", () => {
+  let t: TestDb;
+  let ids: Awaited<ReturnType<typeof seedReportingFixture>>;
+  let savingsId: number;
+
+  beforeEach(async () => {
+    t = openTestDb();
+    ids = await seedReportingFixture(t);
+    savingsId = (await t.repos.accounts.insert({ name: "Savings", kind: "cash" })).id;
+    await t.repos.payments.insert({
+      payee_id: ids.powerCoId,
+      account_id: savingsId,
+      category_id: ids.utilitiesId,
+      date: "2026-04-01",
+      amount_cents: 400,
+      source: "manual",
+    });
+  });
+  afterEach(() => t.close());
+
+  // In-window: Chk/Util 5000, Visa/Groc 7500, Chk/Unc 1200, Chk/Groc 3300, Sav/Util 400.
+  async function check(
+    extra: Partial<Parameters<typeof listPaymentsForReport>[1]>,
+    expected: number,
+  ) {
+    const filter = { ...FIXTURE_WINDOW, ...extra };
+    const payments = await listPaymentsForReport(t.repos, filter);
+    expect(payments.reduce((sum, row) => sum + row.amount_cents, 0)).toBe(expected);
+    for (const dimension of ["category", "account"] as const) {
+      const rows = await runReportQuery(t.repos, { dimension, grain: "all", filter });
+      expect(rows.reduce((sum, row) => sum + row.total_cents, 0)).toBe(expected);
+    }
+  }
+
+  it("accountIds subset restricts results", async () => {
+    await check({ accountIds: [ids.checkingId, savingsId] }, 5000 + 1200 + 3300 + 400);
+    await check({ accountIds: [ids.visaId] }, 7500);
+  });
+
+  it("categoryIds subset restricts results", async () => {
+    await check({ categoryIds: [ids.utilitiesId] }, 5400);
+    await check({ categoryIds: [ids.utilitiesId, ids.groceriesId] }, 5400 + 10800);
+  });
+
+  it("includeUncategorized adds Uncategorized payments", async () => {
+    await check({ categoryIds: [ids.groceriesId], includeUncategorized: true }, 10800 + 1200);
+    await check({ categoryIds: [], includeUncategorized: true }, 1200);
+    await check({ categoryIds: [ids.groceriesId], includeUncategorized: false }, 10800);
+    // no effect when categoryIds is undefined
+    await check({ includeUncategorized: true }, 5000 + 7500 + 1200 + 3300 + 400);
+  });
+
+  it("empty arrays match nothing", async () => {
+    await check({ accountIds: [] }, 0);
+    await check({ categoryIds: [] }, 0);
+    expect(await listPaymentsForReport(t.repos, { ...FIXTURE_WINDOW, accountIds: [] })).toEqual([]);
+  });
+
+  it("ANDs with accountId and categoryId", async () => {
+    await check({ accountId: ids.checkingId, accountIds: [ids.visaId] }, 0);
+    await check({ accountId: ids.checkingId, accountIds: [ids.checkingId, ids.visaId] }, 9500);
+    await check({ accountIds: [ids.checkingId], categoryIds: [ids.groceriesId] }, 3300);
+    await check({ categoryId: ids.utilitiesId, categoryIds: [ids.groceriesId] }, 0);
+  });
+
+  it("rejects invalid sets", async () => {
+    const invalid = [{ accountIds: [0] }, { accountIds: [1.5] }, { categoryIds: ["x" as never] }];
+    for (const bad of invalid) {
+      await expect(
+        listPaymentsForReport(t.repos, { ...FIXTURE_WINDOW, ...bad }),
+      ).rejects.toThrow(ValidationError);
+      await expect(
+        runReportQuery(t.repos, {
+          dimension: "category",
+          grain: "all",
+          filter: { ...FIXTURE_WINDOW, ...bad },
+        }),
+      ).rejects.toThrow(ValidationError);
+    }
+  });
+});
+
 describe("report CSV formatters", () => {
   it("formatCentsDecimal uses integer abs/100 and abs%100", () => {
     expect(formatCentsDecimal(12_345)).toBe("123.45");

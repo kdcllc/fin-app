@@ -9,6 +9,8 @@
 import type { BatchStatement, Database, ExecuteResult } from "./db";
 import { createAccountsRepo, type AccountsRepo } from "./repositories/accounts";
 import { createStatementsRepo, type StatementsRepo } from "./repositories/statements";
+import { createAccountViewsRepo } from "./repositories/account-views";
+import type { AccountViewsRepo } from "./account-view-types";
 import { createCategoriesRepo, type CategoriesRepo } from "./repositories/categories";
 import {
   annotateImportRowsWithDedup,
@@ -189,6 +191,38 @@ export type { ImportLogRepo } from "./repositories/import-log";
 export type { PaymentFilter, PaymentsRepo } from "./repositories/payments";
 export type { PayeesRepo } from "./repositories/payees";
 export type { RecurringBillsRepo } from "./repositories/recurring-bills";
+export {
+  ACCOUNT_VIEW_PRESETS,
+  DEFAULT_ACCOUNT_VIEW_SORT,
+  DEFAULT_ACCOUNT_VIEW_STATE,
+  EMPTY_ACCOUNT_VIEW_CRITERIA,
+} from "./account-view-types";
+export type {
+  AccountViewCriteria,
+  AccountViewInput,
+  AccountViewPreset,
+  AccountViewPresetId,
+  AccountViewRef,
+  AccountViewRow,
+  AccountViewSort,
+  AccountViewSortKey,
+  AccountViewState,
+  AccountViewTotals,
+  AccountViewTypeTotal,
+  AccountViewsRepo,
+  ReportAccountScope,
+  ResolvedAccountView,
+  SavedAccountView,
+} from "./account-view-types";
+export {
+  matchAccountView,
+  presetById,
+  reportScopeForView,
+  resolveAccountView,
+  validateAccountViewCriteria,
+  validateAccountViewSort,
+} from "./account-views";
+export { createAccountViewsRepo } from "./repositories/account-views";
 export { createStatementsRepo } from "./repositories/statements";
 export type { StatementCommitInput, StatementsRepo } from "./repositories/statements";
 export {
@@ -351,6 +385,7 @@ export type {
 /** Every repository, wired to one database connection. */
 export interface Repositories {
   accounts: AccountsRepo;
+  accountViews: AccountViewsRepo;
   categories: CategoriesRepo;
   importLog: ImportLogRepo;
   ledger: LedgerRepo;
@@ -374,6 +409,7 @@ export function createRepositories(db: Database): Repositories {
     const ledger = createLedgerRepo(database);
     const repos: Repositories = {
       accounts: createAccountsRepo(database, ledger),
+      accountViews: createAccountViewsRepo(database),
       categories: createCategoriesRepo(database, ledger),
       importLog: createImportLogRepo(database),
       ledger,

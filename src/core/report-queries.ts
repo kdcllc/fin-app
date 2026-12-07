@@ -17,6 +17,21 @@ export interface ReportFilter {
   to: string;
   accountId?: number;
   categoryId?: number | null;
+  /**
+   * Restrict to these funding-account ids. Default: undefined (no restriction);
+   * `[]` matches no payments.
+   */
+  accountIds?: number[];
+  /**
+   * Restrict to these category (EXPENSE account) ids. Default: undefined (no
+   * restriction); `[]` matches no payments unless `includeUncategorized` is true.
+   */
+  categoryIds?: number[];
+  /**
+   * Also match Uncategorized payments. Default: false. Only has an effect when
+   * `categoryIds` is defined.
+   */
+  includeUncategorized?: boolean;
 }
 
 export interface ReportQuerySpec {
@@ -111,6 +126,15 @@ export function validateReportFilter(filter: ReportFilter): void {
   if (filter.from > filter.to) {
     throw new ValidationError("Start date must be on or before end date.");
   }
+  for (const [name, ids] of [
+    ["accountIds", filter.accountIds],
+    ["categoryIds", filter.categoryIds],
+  ] as const) {
+    if (ids === undefined) continue;
+    if (!Array.isArray(ids) || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
+      throw new ValidationError(`${name} must be an array of positive integers.`);
+    }
+  }
 }
 
 function buildFilterClauses(filter: ReportFilter): { clauses: string[]; params: SqlValue[] } {
@@ -127,6 +151,24 @@ function buildFilterClauses(filter: ReportFilter): { clauses: string[]; params: 
   } else if (filter.categoryId !== undefined) {
     clauses.push("p.category_id = ?");
     params.push(filter.categoryId);
+  }
+  if (filter.accountIds !== undefined) {
+    if (filter.accountIds.length === 0) {
+      clauses.push("0 = 1");
+    } else {
+      clauses.push(`p.account_id IN (${filter.accountIds.map(() => "?").join(", ")})`);
+      params.push(...filter.accountIds);
+    }
+  }
+  if (filter.categoryIds !== undefined) {
+    const includeNull = filter.includeUncategorized === true;
+    if (filter.categoryIds.length === 0) {
+      clauses.push(includeNull ? "p.category_id IS NULL" : "0 = 1");
+    } else {
+      const inList = `p.category_id IN (${filter.categoryIds.map(() => "?").join(", ")})`;
+      clauses.push(includeNull ? `(${inList} OR p.category_id IS NULL)` : inList);
+      params.push(...filter.categoryIds);
+    }
   }
 
   return { clauses, params };

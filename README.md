@@ -16,7 +16,15 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
 - **Accounts page** — the account tree with balances rolled up to a date, add, edit, and
   archive accounts, and set opening balances. Asset and liability accounts (not
   placeholders) also show the reconciled balance, the last reconciled statement date (or
-  "never"), and a Reconcile button.
+  "never"), and a Reconcile button. An "Account view" selector offers presets (All
+  accounts, Bank & cash, Credit cards, Loans, Income, Expenses) and saved views you can
+  save, rename, and delete. Filter by type and subtype, search, pick accounts (a parent
+  includes its descendants), hide zero balances, or show archived; sort by tree, name,
+  balance, or type. View totals show per-type subtotals (Net only for asset/liability-only
+  views). The page reopens on the last view and sort. The Reports page has the same
+  "Account view" selector (defaults to All accounts each visit): bank, card, and loan
+  accounts in the view limit funding accounts and expense accounts limit categories, on
+  top of the existing filters; year-sheet exports stay unscoped.
 - **Register page** — one account's transactions with a running balance, a multi-split
   editor that blocks saving while unbalanced, delete with confirmation, and transfer and
   income forms. An R column shows each transaction's state (n not cleared, c cleared,
@@ -61,7 +69,7 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and

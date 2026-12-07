@@ -26,6 +26,7 @@ const pickSavePathMock = vi.fn(async () => null as string | null);
 import * as core from "../src/core";
 import { ReportsPage } from "../src/pages/ReportsPage";
 import { REPORT_TYPES, resolveQueryWindow } from "../src/pages/reports-page-utils";
+import { buildReportFilter } from "../src/pages/reports-page-utils";
 import {
   REPORT_FIXTURE_ALL_TIME,
   seedReportingFixture,
@@ -613,4 +614,300 @@ describe("ReportsPage", () => {
 
     await screen.findByText(`Could not write file to ${exportPath}: permission denied`);
   });
+});
+
+describe("buildReportFilter account-view scope", () => {
+  const window = { from: "2026-01-01", to: "2026-12-31" };
+
+  it("is identical to the legacy shape without a scope or with an unscoped scope", () => {
+    const legacy = { ...window, accountId: 7, categoryId: null };
+    expect(buildReportFilter(window, "7", "uncategorized")).toEqual(legacy);
+    expect(
+      buildReportFilter(window, "7", "uncategorized", {
+        includeUncategorized: false,
+        scoped: false,
+      }),
+    ).toEqual(legacy);
+    expect(buildReportFilter(window, "", "all")).toEqual(window);
+  });
+
+  it("copies the scope fields when scoped and keeps the existing filters", () => {
+    expect(
+      buildReportFilter(window, "7", 3, {
+        accountIds: [1, 2],
+        categoryIds: [3, 4],
+        includeUncategorized: true,
+        scoped: true,
+      }),
+    ).toEqual({
+      ...window,
+      accountId: 7,
+      categoryId: 3,
+      accountIds: [1, 2],
+      categoryIds: [3, 4],
+      includeUncategorized: true,
+    });
+    const accountsOnly = buildReportFilter(window, "", "all", {
+      accountIds: [],
+      includeUncategorized: false,
+      scoped: true,
+    });
+    expect(accountsOnly.accountIds).toEqual([]);
+    expect(accountsOnly.categoryIds).toBeUndefined();
+    expect(accountsOnly.includeUncategorized).toBe(false);
+  });
+});
+
+describe("ReportsPage account view selector", () => {
+  const NOTICE =
+    "This view has no bank, card, loan or expense accounts, so reports are not limited by it.";
+  let fixtureDb: TestDb | null = null;
+  let runReportQuerySpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    fixtureDb = openTestDb();
+    runReportQuerySpy = vi.spyOn(core, "runReportQuery");
+  });
+
+  afterEach(() => {
+    runReportQuerySpy.mockRestore();
+    fixtureDb?.close();
+    fixtureDb = null;
+    cleanup();
+  });
+
+  /** Two bank accounts, one card; Utilities/Groceries/Dining, Home > Rent, and Uncategorized. */
+  async function seedViewBook() {
+    const { repos } = fixtureDb!;
+    const checking = await repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const savings = await repos.accounts.insert({ name: "Savings", kind: "savings" });
+    const visa = await repos.accounts.insert({ name: "Visa", kind: "credit" });
+    const payee = await repos.payees.insert({ name: "Acme" });
+    const utilities = await repos.categories.insert({ name: "Utilities" });
+    const groceries = await repos.categories.insert({ name: "Groceries" });
+    const dining = await repos.categories.insert({ name: "Dining" });
+    const home = await repos.categories.insert({ name: "Home" });
+    const rent = await repos.categories.insert({ name: "Rent", parent_id: home.id });
+
+    // The ids the report query groups by must be ledger account ids.
+    const ledger = await repos.ledger.listAccounts();
+    const byId = new Map(ledger.map((a) => [a.id, a]));
+    for (const [id, name, type] of [
+      [checking.id, "Checking", "ASSET"],
+      [savings.id, "Savings", "ASSET"],
+      [visa.id, "Visa", "LIABILITY"],
+      [utilities.id, "Utilities", "EXPENSE"],
+      [rent.id, "Rent", "EXPENSE"],
+    ] as const) {
+      expect(byId.get(id)).toMatchObject({ name, type });
+    }
+    expect(byId.get(rent.id)?.parent_id).toBe(home.id);
+
+    const pay = (
+      account_id: number,
+      category_id: number | null,
+      amount_cents: number,
+      day: string,
+    ) =>
+      repos.payments.insert({
+        payee_id: payee.id,
+        account_id,
+        category_id,
+        date: `2026-03-${day}`,
+        amount_cents,
+        source: "manual",
+      });
+    await pay(checking.id, utilities.id, 1000, "01");
+    await pay(savings.id, groceries.id, 2000, "02");
+    await pay(visa.id, dining.id, 4000, "03");
+    await pay(checking.id, null, 8000, "04");
+    await pay(savings.id, rent.id, 16000, "05");
+    return { checking, savings, visa, home, rent };
+  }
+
+  function renderPage() {
+    return render(<ReportsPage repos={fixtureDb!.repos} asOfDate={AS_OF} initialYear={2026} />);
+  }
+
+  /** Category totals (label -> cents) from the most recent report query. */
+  async function latestTotals(): Promise<Record<string, number>> {
+    const result = runReportQuerySpy.mock.results.at(-1);
+    const rows = (await result?.value) as core.ReportRow[];
+    return Object.fromEntries(rows.map((row) => [row.groupLabel, row.total_cents]));
+  }
+
+  const ALL_TOTALS = {
+    Utilities: 1000,
+    Groceries: 2000,
+    Dining: 4000,
+    Uncategorized: 8000,
+    Rent: 16000,
+  };
+
+  async function expectTotals(expected: Record<string, number>) {
+    await vi.waitFor(async () => expect(await latestTotals()).toEqual(expected), {
+      timeout: 10_000,
+    });
+  }
+
+  async function waitForViewSelect() {
+    const select = screen.getByLabelText("Account view");
+    await within(select).findByRole("option", { name: "Bank & cash" });
+    return select;
+  }
+
+  it("offers six presets, defaults to All accounts, omits an empty Saved views group", async () => {
+    await seedViewBook();
+    renderPage();
+    const select = (await waitForViewSelect()) as HTMLSelectElement;
+
+    expect(select.value).toBe("preset:all");
+    const groups = Array.from(select.querySelectorAll("optgroup"));
+    expect(groups.map((g) => g.label)).toEqual(["Presets"]);
+    expect(Array.from(groups[0].querySelectorAll("option")).map((o) => o.textContent)).toEqual([
+      "All accounts",
+      "Bank & cash",
+      "Credit cards",
+      "Loans",
+      "Income",
+      "Expenses",
+    ]);
+    await expectTotals(ALL_TOTALS);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("Bank & cash limits the report to bank-funded payments; All accounts restores it", async () => {
+    await seedViewBook();
+    const user = userEvent.setup();
+    renderPage();
+    const select = await waitForViewSelect();
+    await expectTotals(ALL_TOTALS);
+
+    await user.selectOptions(select, "preset:bank-cash");
+    await expectTotals({ Utilities: 1000, Groceries: 2000, Uncategorized: 8000, Rent: 16000 });
+    expect(screen.queryByRole("status")).toBeNull();
+
+    await user.selectOptions(select, "preset:all");
+    await expectTotals(ALL_TOTALS);
+  }, 20_000);
+
+  it("a saved view over one expense parent shows only that parent's categories", async () => {
+    const { home } = await seedViewBook();
+    await fixtureDb!.repos.accountViews.create({
+      name: "Home spending",
+      criteria: { ...core.EMPTY_ACCOUNT_VIEW_CRITERIA, types: ["EXPENSE"], accountIds: [home.id] },
+      sort: core.DEFAULT_ACCOUNT_VIEW_SORT,
+    });
+    const user = userEvent.setup();
+    renderPage();
+    const select = (await waitForViewSelect()) as HTMLSelectElement;
+    await within(select).findByRole("option", { name: "Home spending" });
+    expect(Array.from(select.querySelectorAll("optgroup")).map((g) => g.label)).toEqual([
+      "Presets",
+      "Saved views",
+    ]);
+
+    await user.selectOptions(select, within(select).getByRole("option", { name: "Home spending" }));
+    await expectTotals({ Rent: 16000 });
+  }, 20_000);
+
+  it("ANDs the Account filter with the selected view", async () => {
+    const { checking, visa } = await seedViewBook();
+    const user = userEvent.setup();
+    renderPage();
+    const select = await waitForViewSelect();
+    await within(screen.getByLabelText("Account filter")).findByRole("option", {
+      name: "Checking",
+    });
+
+    await user.selectOptions(select, "preset:bank-cash");
+    await user.selectOptions(screen.getByLabelText("Account filter"), String(checking.id));
+    await expectTotals({ Utilities: 1000, Uncategorized: 8000 });
+
+    // A card is outside Bank & cash, so the intersection is empty.
+    await user.selectOptions(screen.getByLabelText("Account filter"), String(visa.id));
+    await screen.findByText("No payments match the current filters for this period.");
+  }, 20_000);
+
+  it("shows the not-limited notice for the Income preset and leaves reports unscoped", async () => {
+    await seedViewBook();
+    const user = userEvent.setup();
+    renderPage();
+    const select = await waitForViewSelect();
+    await expectTotals(ALL_TOTALS);
+
+    await user.selectOptions(select, "preset:income");
+    expect((await screen.findByRole("status")).textContent).toBe(NOTICE);
+    await expectTotals(ALL_TOTALS);
+
+    await user.selectOptions(select, "preset:bank-cash");
+    await vi.waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  }, 20_000);
+
+  it("passes the scoped filter to the payments export", async () => {
+    await seedViewBook();
+    const exportPath = path.join(
+      os.tmpdir(),
+      `fin-app-view-export-${Date.now()}-${process.pid}.csv`,
+    );
+    pickSavePathMock.mockResolvedValue(exportPath);
+    const listPaymentsSpy = vi.spyOn(core, "listPaymentsForReport");
+    const user = userEvent.setup();
+    render(
+      <ReportsPage
+        repos={fixtureDb!.repos}
+        asOfDate={AS_OF}
+        initialYear={2026}
+        pickSavePath={pickSavePathMock}
+        exportReportPdfFn={exportReportPdfMock}
+        exportReportCsvFn={exportReportCsvMock}
+        exportReportXlsxFn={exportReportXlsxMock}
+      />,
+    );
+    const select = await waitForViewSelect();
+    await user.selectOptions(select, "preset:bank-cash");
+    await expectTotals({ Utilities: 1000, Groceries: 2000, Uncategorized: 8000, Rent: 16000 });
+
+    await user.click(screen.getByTestId("export-payments-csv"));
+    expect(listPaymentsSpy).toHaveBeenLastCalledWith(
+      fixtureDb!.repos,
+      expect.objectContaining({ accountIds: expect.any(Array), includeUncategorized: false }),
+    );
+    listPaymentsSpy.mockRestore();
+    pickSavePathMock.mockReset();
+    pickSavePathMock.mockResolvedValue(null);
+  }, 20_000);
+
+  it("shows a load error for the view list and still renders reports unscoped", async () => {
+    await seedViewBook();
+    const listSpy = vi
+      .spyOn(fixtureDb!.repos.accountViews, "list")
+      .mockRejectedValue(new Error("views unavailable"));
+    renderPage();
+
+    await screen.findByText("views unavailable");
+    await expectTotals(ALL_TOTALS);
+    await screen.findByRole("table");
+    expect(screen.getByText("views unavailable")).toBeTruthy();
+    listSpy.mockRestore();
+  }, 20_000);
+
+  it("shows a scope-load error and falls back to unscoped reports", async () => {
+    await seedViewBook();
+    const user = userEvent.setup();
+    renderPage();
+    const select = await waitForViewSelect();
+    await user.selectOptions(select, "preset:bank-cash");
+    await expectTotals({ Utilities: 1000, Groceries: 2000, Uncategorized: 8000, Rent: 16000 });
+
+    const listSpy = vi
+      .spyOn(fixtureDb!.repos.ledger, "listAccounts")
+      .mockRejectedValue(new Error("ledger unavailable"));
+    await user.selectOptions(select, "preset:credit-cards");
+
+    await screen.findByText("ledger unavailable");
+    await expectTotals(ALL_TOTALS);
+    await screen.findByRole("table");
+    listSpy.mockRestore();
+  }, 20_000);
 });

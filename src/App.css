@@ -773,3 +773,24 @@ select {
 .statements-page .statements-hint {
   color: var(--muted, #666);
 }
+
+/* Accounts page views */
+.account-row--context,
+.account-row--context .link-button {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+
+.view-totals ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+}

@@ -468,3 +468,330 @@ describe("AccountsPage reconcile info", () => {
     expect(screen.queryByRole("button", { name: /^Reconcile/ })).toBeNull();
   });
 });
+
+describe("AccountsPage views", () => {
+  let savings: LedgerAccount;
+  let loan: LedgerAccount;
+  let food: LedgerAccount;
+  let oldBank: LedgerAccount;
+
+  beforeEach(async () => {
+    const ledger = t.repos.ledger;
+    const rootAsset = await sys("root_asset");
+    savings = await ledger.insertAccount({
+      name: "Savings X",
+      type: "ASSET",
+      subtype: "savings",
+      parent_id: rootAsset.id,
+    });
+    oldBank = await ledger.insertAccount({
+      name: "Old Bank",
+      type: "ASSET",
+      subtype: "bank",
+      parent_id: rootAsset.id,
+    });
+    await ledger.archiveAccount(oldBank.id);
+    loan = await ledger.insertAccount({
+      name: "Car Loan",
+      type: "LIABILITY",
+      subtype: "loan",
+      parent_id: (await sys("root_liability")).id,
+    });
+    const rootExpense = await sys("root_expense");
+    food = await ledger.insertAccount({ name: "Food", type: "EXPENSE", parent_id: rootExpense.id });
+    await ledger.insertAccount({ name: "Dining", type: "EXPENSE", parent_id: food.id });
+    await ledger.insertAccount({ name: "Coffee", type: "EXPENSE", parent_id: food.id });
+    const rootIncome = (await ledger.listAccounts()).find(
+      (a) => a.type === "INCOME" && a.parent_id === null,
+    );
+    await ledger.insertAccount({
+      name: "Salary",
+      type: "INCOME",
+      parent_id: rootIncome!.id,
+    });
+    // Savings $200.00 and a $1000.00 loan, both from the opening-balance account.
+    const opening = (await ledger.getSystemAccount("opening_balances"))!;
+    await postTransaction(ledger, {
+      date: "2020-01-04",
+      splits: [
+        { account_id: savings.id, amount_cents: 20000 },
+        { account_id: opening.id, amount_cents: -20000 },
+      ],
+    });
+    await postTransaction(ledger, {
+      date: "2020-01-05",
+      splits: [
+        { account_id: opening.id, amount_cents: 100000 },
+        { account_id: loan.id, amount_cents: -100000 },
+      ],
+    });
+  });
+
+  function names(): string[] {
+    return Array.from(document.querySelectorAll("tbody tr")).map(
+      (tr) => tr.querySelector("td button")?.textContent ?? "",
+    );
+  }
+
+  async function selectView(user: ReturnType<typeof userEvent.setup>, value: string) {
+    await user.selectOptions(await screen.findByLabelText("Account view"), value);
+  }
+
+  async function saveAs(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(screen.getByRole("button", { name: "Save as new view" }));
+    const form = screen.getByRole("form", { name: "Save view form" });
+    await user.clear(within(form).getByLabelText("View name"));
+    await user.type(within(form).getByLabelText("View name"), name);
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+  }
+
+  it("starts on All accounts with nothing filtered and archived hidden", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    expect((screen.getByLabelText("Account view") as HTMLSelectElement).value).toBe("preset:all");
+    expect(names()).not.toContain("Old Bank");
+    expect(screen.queryByLabelText("View modified")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Confirm delete view" })).toBeNull();
+  });
+
+  it("Bank & cash shows only the active bank accounts with context ancestors and an Assets total", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await selectView(user, "preset:bank-cash");
+    await waitFor(() => expect(names()).not.toContain("Card X"));
+    expect(names()).toContain("Checking X");
+    expect(names()).toContain("Savings X");
+    expect(names()).not.toContain("Old Bank");
+    const bankRow = screen.getByRole("button", { name: "Bank Group" }).closest("tr");
+    expect(bankRow?.className).toContain("account-row--context");
+    const totals = screen.getByLabelText("View totals");
+    expect(within(totals).getByText("Assets: $700.00")).toBeTruthy();
+    expect(within(totals).queryByText(/Liabilities/)).toBeNull();
+    expect(within(totals).getByText("Net: $700.00")).toBeTruthy();
+    await waitFor(async () =>
+      expect((await t.repos.accountViews.getState()).ref).toEqual({
+        kind: "preset",
+        id: "bank-cash",
+      }),
+    );
+  });
+
+  it("narrows rows with search, pick-accounts and hide-zero", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    await user.type(screen.getByLabelText("Search accounts"), "sAvIngs");
+    await waitFor(() => expect(names()).not.toContain("Checking X"));
+    expect(names()).toContain("Savings X");
+    expect(screen.getByLabelText("View modified")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(names()).toContain("Checking X"));
+
+    await user.selectOptions(screen.getByLabelText("Pick accounts"), String(food.id));
+    await waitFor(() => expect(names()).not.toContain("Checking X"));
+    expect(names()).toEqual(expect.arrayContaining(["Food", "Dining", "Coffee"]));
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+
+    await user.click(screen.getByLabelText("Hide zero balances"));
+    await waitFor(() => expect(names()).not.toContain("Coffee"));
+    expect(names()).toContain("Checking X");
+  });
+
+  it("lists archived accounts in the picker only when Show archived is on", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    const picker = screen.getByLabelText("Pick accounts");
+    expect(within(picker).queryByText("Assets:Old Bank")).toBeNull();
+    await user.click(screen.getByLabelText("Show archived"));
+    expect(await screen.findByRole("button", { name: "Old Bank" })).toBeTruthy();
+    expect(within(picker).getByText("Assets:Old Bank")).toBeTruthy();
+    expect(
+      within(screen.getByRole("group", { name: "Account filters" })).getByLabelText(
+        "Show archived",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("returning to Tree resets the direction so a preset is not shown as modified", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    await selectView(user, "preset:bank-cash");
+    await user.selectOptions(screen.getByLabelText("Sort accounts"), "balance");
+    await user.click(screen.getByLabelText("Sort direction"));
+    await user.selectOptions(screen.getByLabelText("Sort accounts"), "tree");
+    await waitFor(() => expect(names()).toContain("Checking X"));
+    expect(screen.queryByLabelText("View modified")).toBeNull();
+    expect((await t.repos.accountViews.getState()).sort).toEqual({ key: "tree", direction: "asc" });
+  });
+
+  it("sorts flat by balance desc with full paths, and Tree restores indentation", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    expect((screen.getByLabelText("Sort direction") as HTMLButtonElement).disabled).toBe(true);
+    await selectView(user, "preset:bank-cash");
+    await user.selectOptions(screen.getByLabelText("Sort accounts"), "balance");
+    expect(await screen.findByLabelText("View modified")).toBeTruthy();
+    await user.click(screen.getByLabelText("Sort direction"));
+    await waitFor(() =>
+      expect(names()).toEqual(["Assets:Bank Group:Checking X", "Assets:Savings X"]),
+    );
+    const state = await t.repos.accountViews.getState();
+    expect(state.sort).toEqual({ key: "balance", direction: "desc" });
+
+    await user.selectOptions(screen.getByLabelText("Sort accounts"), "tree");
+    await waitFor(() => expect(names()).toContain("Checking X"));
+    const row = screen.getByRole("button", { name: "Checking X" }).closest("td") as HTMLElement;
+    expect(row.style.paddingLeft).toBe("3rem");
+  });
+
+  it("applies a view and sort without an error banner when persisting the state fails (read-only book)", async () => {
+    const user = userEvent.setup();
+    const spy = vi
+      .spyOn(t.repos.accountViews, "setState")
+      .mockRejectedValue(new Error("the book is open read-only"));
+    try {
+      renderPage();
+      await screen.findByRole("button", { name: "Checking X" });
+      await selectView(user, "preset:bank-cash");
+      await user.selectOptions(screen.getByLabelText("Sort accounts"), "balance");
+      await waitFor(() =>
+        expect(names()).toEqual(["Assets:Savings X", "Assets:Bank Group:Checking X"]),
+      );
+      expect(spy).toHaveBeenCalled();
+      expect(screen.queryByText(/read-only/)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("saves, rejects duplicates, renames and deletes a view through inline forms", async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const promptSpy = vi.spyOn(window, "prompt");
+    renderPage();
+    await selectView(user, "preset:bank-cash");
+    await saveAs(user, "My banks");
+    const select = (await screen.findByLabelText("Account view")) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toMatch(/^saved:/));
+    const savedGroup = select.querySelector('optgroup[label="Saved views"]') as HTMLElement;
+    expect(within(savedGroup).getByText("My banks")).toBeTruthy();
+    expect(screen.queryByLabelText("View modified")).toBeNull();
+    expect((screen.getByRole("button", { name: "Save view" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    await saveAs(user, "my BANKS");
+    expect(
+      (await within(screen.getByRole("form", { name: "Save view form" })).findByRole("alert"))
+        .textContent,
+    ).toContain("already exists");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Modify then Save view updates the stored view.
+    await user.click(screen.getByLabelText("Hide zero balances"));
+    expect(await screen.findByLabelText("View modified")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save view" }));
+    await waitFor(() => expect(screen.queryByLabelText("View modified")).toBeNull());
+    expect((await t.repos.accountViews.list())[0].criteria.hideZero).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Rename view" }));
+    const rename = screen.getByRole("form", { name: "Rename view form" });
+    await user.clear(within(rename).getByLabelText("View name"));
+    await user.type(within(rename).getByLabelText("View name"), "Cash pile");
+    await user.click(within(rename).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(select).getByText("Cash pile")).toBeTruthy());
+    expect((await t.repos.accountViews.list()).map((v) => v.name)).toEqual(["Cash pile"]);
+
+    await user.click(screen.getByRole("button", { name: "Delete view" }));
+    const confirm = screen.getByRole("group", { name: "Confirm delete view" });
+    await user.click(within(confirm).getByRole("button", { name: "Keep" }));
+    expect(screen.queryByRole("group", { name: "Confirm delete view" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Delete view" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Confirm delete view" })).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+    await waitFor(() => expect(select.value).toBe("preset:all"));
+    expect(await t.repos.accountViews.list()).toEqual([]);
+    expect(select.querySelector('optgroup[label="Saved views"]')).toBeNull();
+    expect((await t.repos.accountViews.getState()).ref).toEqual({ kind: "preset", id: "all" });
+    await waitFor(() => expect(names()).toContain("Card X"));
+    expect(screen.queryByLabelText("View modified")).toBeNull();
+    await waitFor(async () =>
+      expect(
+        await t.db.select("SELECT view_ref FROM account_view_state WHERE scope = 'accounts_page'"),
+      ).toEqual([{ view_ref: "preset:all" }]),
+    );
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(promptSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+    promptSpy.mockRestore();
+  });
+
+  it("restores the last view and sort after unmount and re-render", async () => {
+    const user = userEvent.setup();
+    const first = renderPage();
+    await selectView(user, "preset:bank-cash");
+    await saveAs(user, "My banks");
+    await waitFor(() =>
+      expect((screen.getByLabelText("Account view") as HTMLSelectElement).value).toMatch(/^saved:/),
+    );
+    await user.selectOptions(screen.getByLabelText("Sort accounts"), "name");
+    await waitFor(async () =>
+      expect((await t.repos.accountViews.getState()).sort.key).toBe("name"),
+    );
+    first.unmount();
+
+    renderPage();
+    const select = (await screen.findByLabelText("Account view")) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toMatch(/^saved:/));
+    expect((screen.getByLabelText("Sort accounts") as HTMLSelectElement).value).toBe("name");
+    await waitFor(() => expect(names()).not.toContain("Card X"));
+    expect(names()).toContain("Assets:Bank Group:Checking X");
+  });
+
+  it("shows a Net line for a bank+card view but not when an expense is included", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    await user.click(screen.getByLabelText("Asset"));
+    await user.click(screen.getByLabelText("Liability"));
+    await user.click(screen.getByLabelText("Bank"));
+    await user.click(screen.getByLabelText("Credit card"));
+    await waitFor(() => expect(names()).not.toContain("Savings X"));
+    const totals = screen.getByLabelText("View totals");
+    // Checking $500.00 (bank) minus card $120.50.
+    expect(within(totals).getByText("Net: $379.50")).toBeTruthy();
+
+    await user.click(screen.getByLabelText("Expense"));
+    await user.click(screen.getByLabelText("No subtype"));
+    await waitFor(() => expect(names()).toContain("Groceries"));
+    expect(within(screen.getByLabelText("View totals")).queryByText(/^Net:/)).toBeNull();
+  });
+
+  it("shows an empty-state message when nothing matches", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    await user.type(screen.getByLabelText("Search accounts"), "zzz-no-such");
+    expect(await screen.findByText("No accounts match this view.")).toBeTruthy();
+  });
+
+  it("still lists accounts with preset All when a saved view row is corrupt", async () => {
+    await t.db.execute(
+      "INSERT INTO account_views (name, criteria_json, sort_json) VALUES (?, ?, ?)",
+      ["Broken", "{not json", "{}"],
+    );
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Checking X" })).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("Broken");
+    const select = screen.getByLabelText("Account view") as HTMLSelectElement;
+    expect(select.value).toBe("preset:all");
+    expect(select.querySelector('optgroup[label="Saved views"]')).toBeNull();
+    expect((screen.getByLabelText("Sort accounts") as HTMLSelectElement).value).toBe("tree");
+  });
+});

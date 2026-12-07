@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
 import type { Database, Repositories } from "../src/core";
+import { DEFAULT_ACCOUNT_VIEW_STATE } from "../src/core/account-view-types";
 
 // Flow test: <App /> from a real-shaped shared state with nothing pre-selected.
 // The invoke mock returns the exact JSON shapes the Rust commands serialize
@@ -16,6 +17,11 @@ const NOW_S = Math.floor(Date.now() / 1000);
 
 const reposStub: Repositories = {
   accounts: {} as Repositories["accounts"],
+  accountViews: {
+    list: vi.fn(async () => []),
+    getState: vi.fn(async () => DEFAULT_ACCOUNT_VIEW_STATE),
+    setState: vi.fn(async () => {}),
+  } as unknown as Repositories["accountViews"],
   categories: {} as Repositories["categories"],
   importLog: {} as Repositories["importLog"],
   ledger: {
