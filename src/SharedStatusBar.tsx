@@ -83,7 +83,7 @@ export function SharedStatusBar({ initialStatus }: SharedStatusBarProps) {
           <span className="shared-status-label">{statusLabel(status, now)}</span>
         </span>
         <Button size="sm" disabled={saving || locked} onClick={() => void handleSave()}>
-          Save to share
+          {saving ? "Saving…" : "Save to share"}
         </Button>
       </div>
       {status.state === "read_only" && (

@@ -116,6 +116,9 @@ describe("BillsGridPage", () => {
   let fixtureDb: TestDb | null = null;
 
   beforeEach(() => {
+    window.localStorage.clear();
+    // The pre-existing tests exercise payees with no payments, so they run with "Show all payees" on.
+    window.localStorage.setItem("finapp.bills.showAll", "true");
     fixtureDb = openTestDb();
   });
 
@@ -123,6 +126,7 @@ describe("BillsGridPage", () => {
     fixtureDb?.close();
     fixtureDb = null;
     cleanup();
+    window.localStorage.clear();
   });
 
   it("renders payee x month cells with deterministic row and month totals", async () => {
@@ -289,7 +293,7 @@ describe("BillsGridPage", () => {
     if (!fixtureDb) throw new Error("fixture db not available");
     render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
 
-    await screen.findByText("No payees found for this year.");
+    await screen.findByText("No payees found.");
     expect(screen.getByText("Add payees to start tracking payments.")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
   });
@@ -385,5 +389,65 @@ describe("BillsGridPage", () => {
     expect(
       await fixtureDb.repos.payments.list({ from: "2026-01-01", to: "2026-12-31" }),
     ).toHaveLength(1);
+  });
+
+  async function seedHiddenPayee(db: TestDb) {
+    const checking = await db.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await db.repos.payees.insert({
+      name: "Power Co",
+      default_account_id: checking.id,
+    });
+    await db.repos.payees.insert({ name: "Idle Co", default_account_id: checking.id });
+    await db.repos.payments.insert({
+      payee_id: power.id,
+      account_id: checking.id,
+      date: "2026-01-10",
+      amount_cents: 5000,
+      source: "manual",
+    });
+  }
+
+  describe("Show all payees toggle", () => {
+    beforeEach(() => {
+      window.localStorage.removeItem("finapp.bills.showAll");
+    });
+
+    it("hides payees without payments by default and shows them when toggled", async () => {
+      if (!fixtureDb) throw new Error("fixture db not available");
+      await seedHiddenPayee(fixtureDb);
+      const user = userEvent.setup();
+      render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+
+      await screen.findByRole("button", { name: "Open Power Co January 2026" });
+      expect(screen.queryByRole("rowheader", { name: "Idle Co" })).toBeNull();
+      const toggle = screen.getByRole("checkbox", { name: "Show all payees" }) as HTMLInputElement;
+      expect(toggle.checked).toBe(false);
+
+      await user.click(toggle);
+      await screen.findByRole("rowheader", { name: "Idle Co" });
+      expect(window.localStorage.getItem("finapp.bills.showAll")).toBe("true");
+
+      await user.click(screen.getByRole("button", { name: "Open Idle Co March 2026" }));
+      await user.type(screen.getByLabelText("Amount"), "12.34");
+      await user.click(screen.getByRole("button", { name: "Add payment" }));
+      await screen.findByText("Payment saved.");
+    });
+
+    it("remembers the toggle across remounts and explains an empty year", async () => {
+      if (!fixtureDb) throw new Error("fixture db not available");
+      await seedHiddenPayee(fixtureDb);
+      window.localStorage.setItem("finapp.bills.showAll", "true");
+      const first = render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+      await screen.findByRole("rowheader", { name: "Idle Co" });
+      expect(
+        (screen.getByRole("checkbox", { name: "Show all payees" }) as HTMLInputElement).checked,
+      ).toBe(true);
+      first.unmount();
+
+      window.localStorage.setItem("finapp.bills.showAll", "false");
+      render(<BillsGridPage repos={fixtureDb.repos} initialYear={2030} />);
+      await screen.findByText("No payments in 2030.");
+      expect(screen.getByText(/Show all payees/, { selector: "p" })).toBeTruthy();
+    });
   });
 });

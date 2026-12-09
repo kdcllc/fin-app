@@ -83,7 +83,11 @@ export const SORT_OPTIONS: ReadonlyArray<{ value: AccountViewSortKey; label: str
   { value: "tree", label: "Tree" },
   { value: "name", label: "Name" },
   { value: "balance", label: "Balance" },
+  { value: "own", label: "Own balance" },
   { value: "type", label: "Type" },
+  { value: "subtype", label: "Subtype" },
+  { value: "last4", label: "Last 4" },
+  { value: "reconciled", label: "Reconciled" },
 ];
 
 export const TOTAL_LABELS: Record<AccountType, string> = {

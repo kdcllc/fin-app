@@ -4,7 +4,7 @@
  * imbalance indicator and an inline error row when the split view or an error is active.
  */
 import { useId, type FocusEvent, type KeyboardEvent, type Ref } from "react";
-import { Button, InlineAlert, Money, TextInput } from "../../components";
+import { Button, DateInput, InlineAlert, Money, TextInput } from "../../components";
 import { SPLIT_COUNTERPART_LABEL } from "../../core";
 import { Combobox, type ComboboxOption } from "./Combobox";
 import { newKey, type Draft, type EntryError, type SplitDraft } from "./draft";
@@ -84,15 +84,14 @@ export function EntryRow({
         onFocus={onFocus}
       >
         <td role="gridcell">
-          <TextInput
+          <DateInput
             ref={dateRef}
-            type="date"
             aria-label={`${prefix} date`}
             aria-invalid={invalid("date") ? true : undefined}
             aria-describedby={describedBy("date")}
             autoFocus={autoFocus}
             value={draft.date}
-            onChange={(e) => onChange({ date: e.target.value })}
+            onChange={(iso) => onChange({ date: iso })}
           />
         </td>
         <td role="gridcell">

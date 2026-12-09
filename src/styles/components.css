@@ -152,6 +152,14 @@
   gap: var(--space-2);
 }
 
+.ui-tab__button:hover {
+  color: var(--color-text);
+}
+
+.ui-tab__button:focus-visible {
+  outline-offset: -2px; /* .ui-tabs scrolls horizontally and would clip an outset ring */
+}
+
 .ui-tab__icon {
   display: inline-flex;
   align-items: center;
@@ -259,6 +267,13 @@
   font-size: var(--text-sm);
 }
 
+/* Form controls size with their border included, so `width: 100%` never overflows its cell. */
+.ui-input,
+.ui-select,
+textarea {
+  box-sizing: border-box;
+}
+
 .ui-input,
 .ui-select {
   min-height: var(--control-height);
@@ -274,6 +289,125 @@
 .ui-input[aria-invalid="true"],
 .ui-select[aria-invalid="true"] {
   border-color: var(--color-negative);
+}
+
+.ui-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.ui-input:disabled,
+.ui-select:disabled {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+/* Date input and calendar popover */
+.ui-date-input {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.ui-date-input__field {
+  flex: 1 1 auto;
+  width: 10.5rem;
+  min-width: 0;
+  padding-inline-end: calc(var(--control-height) + var(--space-1));
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-date-input__button {
+  position: absolute;
+  inset-block: 1px;
+  inset-inline-end: 1px;
+  min-height: 0;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.ui-date-popover {
+  position: fixed;
+  top: var(--ui-popover-top, 0);
+  left: var(--ui-popover-left, 0);
+  z-index: var(--z-popover);
+  box-sizing: border-box;
+  width: 17.5rem;
+  max-width: calc(100vw - var(--space-4));
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-base);
+  animation: ui-popover-in var(--duration-fast) ease-out;
+}
+
+@keyframes ui-popover-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.ui-date-popover__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.ui-date-popover__month {
+  font-weight: var(--font-weight-semibold);
+}
+
+.ui-date-popover__row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.ui-date-popover__weekday {
+  padding: var(--space-1) 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.ui-date-popover__day {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.ui-date-popover__day:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+.ui-date-popover__day--today {
+  border-color: var(--color-accent);
+}
+
+.ui-date-popover__day--selected,
+.ui-date-popover__day--selected:hover:not(:disabled) {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.ui-date-popover__day:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .ui-checkbox {
@@ -338,12 +472,55 @@
 .ui-table th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-sticky);
   padding: var(--cell-padding-y) var(--cell-padding-x);
   border-bottom: 1px solid var(--color-border-strong);
   background: var(--color-surface-sunken);
   font-size: var(--text-sm);
   font-weight: var(--font-weight-semibold);
+}
+
+.ui-table__sort {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  margin-block: calc(-1 * var(--cell-padding-y));
+  padding: var(--cell-padding-y) 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ui-align--end .ui-table__sort {
+  justify-content: flex-end;
+}
+
+.ui-align--center .ui-table__sort {
+  justify-content: center;
+}
+
+.ui-table__sort:hover {
+  background: var(--color-hover);
+}
+
+.ui-table__sort-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.ui-table__sort--active .ui-table__sort-icon {
+  color: var(--color-accent);
+}
+
+/* The wrapper and sticky header clip outlines, so draw focus rings inside the element. */
+.ui-table__sort:focus-visible,
+.ui-table__row:focus-visible {
+  outline-offset: -2px;
 }
 
 .ui-table td {
@@ -571,7 +748,7 @@
 
 .ui-column-chooser__menu {
   position: absolute;
-  z-index: 10;
+  z-index: var(--z-dropdown);
   top: 100%;
   right: 0;
   display: flex;
@@ -587,7 +764,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ui-spinner__dot,
-  .ui-skeleton {
+  .ui-skeleton,
+  .ui-date-popover {
     animation: none;
   }
 }

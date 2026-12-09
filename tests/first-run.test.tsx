@@ -34,6 +34,21 @@ describe("FirstRun", () => {
     expect(screen.getByRole("button", { name: "Choose a folder…" })).toBeTruthy();
   });
 
+  it("announces Opening your book… while the choice is pending", async () => {
+    let finish!: () => void;
+    const onChoose = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<FirstRun onChoose={onChoose} />);
+    await userEvent.click(screen.getByRole("button", { name: "Choose a folder…" }));
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("Opening your book…");
+    finish();
+  });
+
   it("passes <dir>/fin-app.db to onChooseShared", async () => {
     const onChooseShared = vi.fn<(p: string) => Promise<void>>(async () => {});
     render(<FirstRun onChoose={vi.fn(async () => {})} onChooseShared={onChooseShared} />);

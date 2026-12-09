@@ -40,6 +40,24 @@ describe("SharedStatusBar", () => {
     expect(screen.getByText("Shared · unsaved changes")).toBeTruthy();
   });
 
+  it("labels the button Saving… while a save is pending", async () => {
+    let finish!: (v: unknown) => void;
+    invokeMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<SharedStatusBar initialStatus={status({ state: "unsaved" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save to share" }));
+    const busy = await screen.findByRole("button", { name: "Saving…" });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      finish(status({ state: "saved" }));
+    });
+    expect(await screen.findByRole("button", { name: "Save to share" })).toBeTruthy();
+  });
+
   it("shows the read-only banner with the reason", () => {
     render(
       <SharedStatusBar

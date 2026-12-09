@@ -77,6 +77,16 @@ export function RegisterGrid({
         aria-rowcount={rows.length + 2}
         className="register-grid"
       >
+        <colgroup>
+          <col className="register-col register-col--date" />
+          <col className="register-col register-col--description" />
+          <col className="register-col register-col--memo" />
+          <col className="register-col register-col--transfer" />
+          <col className="register-col register-col--r" />
+          <col className="register-col register-col--amount" />
+          <col className="register-col register-col--amount" />
+          <col className="register-col register-col--balance" />
+        </colgroup>
         <thead>
           <tr role="row">
             <th role="columnheader" scope="col">

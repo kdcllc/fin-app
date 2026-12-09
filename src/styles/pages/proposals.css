@@ -69,8 +69,22 @@
   color: var(--color-positive);
 }
 
+.proposal-status:empty {
+  padding: 0;
+  background: none;
+}
+
 .proposal-table-wrap {
   overflow-x: auto;
+}
+
+.proposal-set[tabindex="-1"]:focus {
+  outline: none; /* programmatic focus target; the focused card already shows an accent border */
+}
+
+.proposal-set__header h3,
+.proposal-set__meta {
+  overflow-wrap: anywhere;
 }
 
 .proposal-table {

@@ -23,7 +23,7 @@ export function ItemTable({
 }: ItemTableProps) {
   const editable = decisions !== undefined && onDecide !== undefined;
   return (
-    <div className="proposal-table-wrap">
+    <div className="proposal-table-wrap" tabIndex={0} role="region" aria-label="Proposed changes">
       <table className="proposal-table">
         <thead>
           <tr>

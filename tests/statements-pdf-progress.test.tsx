@@ -152,6 +152,14 @@ afterEach(() => {
   t.close();
 });
 
+vi.mock("../src/import-archive", () => ({
+  archiveImportFile: vi.fn(async () => ({
+    archivedPath: "/archive/statements/file",
+    sha256: "a".repeat(64),
+    deduplicated: false,
+  })),
+}));
+
 describe("Statements PDF progress, cancel and guidance", () => {
   it("shows OCR page progress, and Cancel stops further ocrPage calls keeping the previous outcome", async () => {
     const user = userEvent.setup();

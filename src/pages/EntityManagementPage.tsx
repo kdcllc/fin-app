@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DatabaseLockedError,
   EntityInUseError,
@@ -31,6 +31,9 @@ import {
   type DataTableColumn,
   type TabItem,
 } from "../components";
+import { matchesSearch } from "./entities/entity-search";
+import { EntitySearchBox } from "./entities/EntitySearchBox";
+import { EntityTransactionsPane } from "./entities/EntityTransactionsPane";
 
 interface EntityManagementPageProps {
   repos: Repositories;
@@ -64,6 +67,10 @@ interface PendingDelete {
 }
 
 const TABS_ID_PREFIX = "entities";
+
+function tableLabel(kind: EntityKind): string {
+  return KIND_PLURAL[kind].replace(/^./, (c) => c.toUpperCase());
+}
 
 interface PayeeFormState {
   editingId: number | null;
@@ -142,6 +149,18 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   const [accountForm, setAccountForm] = useState<AccountFormState>(EMPTY_ACCOUNT_FORM);
   const [categoryForm, setCategoryForm] = useState<CategoryFormState>(EMPTY_CATEGORY_FORM);
 
+  const [queries, setQueries] = useState<Record<EntityKind, string>>({
+    payee: "",
+    account: "",
+    category: "",
+  });
+  const [selectedIds, setSelectedIds] = useState<Record<EntityKind, number | null>>({
+    payee: null,
+    account: null,
+    category: null,
+  });
+  const sectionRef = useRef<HTMLElement>(null);
+
   const [mergeSurvivorId, setMergeSurvivorId] = useState<string>("");
   const [mergeSourceId, setMergeSourceId] = useState<string>("");
 
@@ -155,6 +174,50 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     () => new Map(categories.map((category) => [category.id, category.name])),
     [categories],
   );
+
+  const filteredPayees = useMemo(
+    () => payees.filter((payee) => matchesSearch(queries.payee, [payee.name])),
+    [payees, queries.payee],
+  );
+  const filteredAccounts = useMemo(
+    () =>
+      accounts.filter((account) =>
+        matchesSearch(queries.account, [account.name, account.last4, account.kind]),
+      ),
+    [accounts, queries.account],
+  );
+  const filteredCategories = useMemo(
+    () =>
+      categories.filter((category) =>
+        matchesSearch(queries.category, [
+          category.name,
+          category.parent_id === null ? null : categoryNames.get(category.parent_id),
+        ]),
+      ),
+    [categories, categoryNames, queries.category],
+  );
+
+  /** The selected entity's name, or null when nothing is selected or it no longer exists. */
+  function selectedName(kind: EntityKind): string | null {
+    const id = selectedIds[kind];
+    if (id === null) return null;
+    const list: Array<{ id: number; name: string }> =
+      kind === "payee" ? payees : kind === "account" ? accounts : categories;
+    return list.find((entity) => entity.id === id)?.name ?? null;
+  }
+
+  function selectEntity(kind: EntityKind, id: number) {
+    setSelectedIds((current) => ({ ...current, [kind]: id }));
+  }
+
+  function closePane(kind: EntityKind) {
+    // Move focus back to the selected row before the pane unmounts.
+    const row = sectionRef.current?.querySelector<HTMLElement>(
+      `table[aria-label="${tableLabel(kind)}"] tr[aria-selected="true"]`,
+    );
+    row?.focus();
+    setSelectedIds((current) => ({ ...current, [kind]: null }));
+  }
 
   async function reloadEntities() {
     setLoadState("loading");
@@ -475,6 +538,72 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   }
 
   const showEmpty = loadState === "idle" && !error;
+
+  function searchEmpty(kind: EntityKind) {
+    return (
+      <EmptyState
+        title={`No ${KIND_PLURAL[kind]} match “${queries[kind]}”`}
+        action={
+          <Button onClick={() => setQueries((q) => ({ ...q, [kind]: "" }))}>Clear search</Button>
+        }
+      />
+    );
+  }
+
+  /** Search box + table (+ optional extras) with the transactions pane beside or below it. */
+  function entityTab<Row extends { id: number }>(
+    kind: EntityKind,
+    all: Row[],
+    filtered: Row[],
+    columns: Array<DataTableColumn<Row>>,
+    extra?: ReactNode,
+  ) {
+    const name = selectedName(kind);
+    const selectedId = selectedIds[kind];
+    return (
+      <div className={`entity-split${name !== null ? " entity-split--open" : ""}`}>
+        <div className="entity-tab-stack">
+          <Card title={tableLabel(kind)} actions={newButton(kind)}>
+            <EntitySearchBox
+              noun={KIND_PLURAL[kind]}
+              value={queries[kind]}
+              onChange={(value) => setQueries((q) => ({ ...q, [kind]: value }))}
+              matchCount={filtered.length}
+              totalCount={all.length}
+            />
+            <DataTable
+              aria-label={tableLabel(kind)}
+              columns={columns}
+              rows={filtered}
+              getRowId={(row) => String(row.id)}
+              zebra
+              selectedId={selectedId === null ? null : String(selectedId)}
+              onSelect={(_id, row) => selectEntity(kind, row.id)}
+              emptyState={
+                !showEmpty
+                  ? undefined
+                  : all.length === 0
+                    ? emptyList(kind)
+                    : queries[kind].trim() !== ""
+                      ? searchEmpty(kind)
+                      : undefined
+              }
+            />
+          </Card>
+          {extra}
+        </div>
+        {name !== null && selectedId !== null && (
+          <EntityTransactionsPane
+            repos={repos}
+            kind={kind}
+            id={selectedId}
+            name={name}
+            onClose={() => closePane(kind)}
+          />
+        )}
+      </div>
+    );
+  }
   const dialogError = formDialog !== null && error ? error : null;
   const pageError = formDialog === null ? error : null;
 
@@ -490,7 +619,12 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   }
 
   return (
-    <section className="page entity-management-page">
+    <section
+      ref={sectionRef}
+      className={`page entity-management-page${
+        selectedName(activeTab) !== null ? " entity-management-page--pane" : ""
+      }`}
+    >
       <PageHeader
         title="Manage Entities"
         subtitle="Create, edit, archive, delete, and merge your payees/accounts/categories."
@@ -509,17 +643,11 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       />
 
       <TabPanel idPrefix={TABS_ID_PREFIX} id="payee" selected={activeTab === "payee"}>
-        <div className="entity-tab-stack">
-          <Card title="Payees" actions={newButton("payee")}>
-            <DataTable
-              aria-label="Payees"
-              columns={payeeColumns}
-              rows={payees}
-              getRowId={(payee) => String(payee.id)}
-              zebra
-              emptyState={showEmpty ? emptyList("payee") : undefined}
-            />
-          </Card>
+        {entityTab(
+          "payee",
+          payees,
+          filteredPayees,
+          payeeColumns,
           <Card title="Merge payees">
             <div className="entity-merge">
               <Field label="Survivor">
@@ -560,34 +688,16 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
                 Merge payees
               </Button>
             </div>
-          </Card>
-        </div>
+          </Card>,
+        )}
       </TabPanel>
 
       <TabPanel idPrefix={TABS_ID_PREFIX} id="account" selected={activeTab === "account"}>
-        <Card title="Accounts" actions={newButton("account")}>
-          <DataTable
-            aria-label="Accounts"
-            columns={accountColumns}
-            rows={accounts}
-            getRowId={(account) => String(account.id)}
-            zebra
-            emptyState={showEmpty ? emptyList("account") : undefined}
-          />
-        </Card>
+        {entityTab("account", accounts, filteredAccounts, accountColumns)}
       </TabPanel>
 
       <TabPanel idPrefix={TABS_ID_PREFIX} id="category" selected={activeTab === "category"}>
-        <Card title="Categories" actions={newButton("category")}>
-          <DataTable
-            aria-label="Categories"
-            columns={categoryColumns}
-            rows={categories}
-            getRowId={(category) => String(category.id)}
-            zebra
-            emptyState={showEmpty ? emptyList("category") : undefined}
-          />
-        </Card>
+        {entityTab("category", categories, filteredCategories, categoryColumns)}
       </TabPanel>
 
       <Dialog
@@ -610,6 +720,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
           {dialogError && <InlineAlert tone="error">{dialogError}</InlineAlert>}
           <Field label="Name">
             <TextInput
+              autoComplete="off"
               value={payeeForm.name}
               onChange={(event) => {
                 const { value } = event.currentTarget;
@@ -651,6 +762,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
           </Field>
           <Field label="Notes">
             <TextInput
+              autoComplete="off"
               value={payeeForm.notes}
               onChange={(event) => {
                 const { value } = event.currentTarget;
@@ -681,6 +793,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
           {dialogError && <InlineAlert tone="error">{dialogError}</InlineAlert>}
           <Field label="Name">
             <TextInput
+              autoComplete="off"
               value={accountForm.name}
               onChange={(event) => {
                 const { value } = event.currentTarget;
@@ -703,6 +816,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
           </Field>
           <Field label="Last 4 (optional)">
             <TextInput
+              autoComplete="off"
               value={accountForm.last4}
               onChange={(event) => {
                 const { value } = event.currentTarget;
@@ -733,6 +847,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
           {dialogError && <InlineAlert tone="error">{dialogError}</InlineAlert>}
           <Field label="Name">
             <TextInput
+              autoComplete="off"
               value={categoryForm.name}
               onChange={(event) => {
                 const { value } = event.currentTarget;

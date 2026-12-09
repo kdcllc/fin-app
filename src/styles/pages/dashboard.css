@@ -14,6 +14,11 @@
   align-items: flex-end;
 }
 
+.dashboard-filters [aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .dashboard-loading {
   display: flex;
   flex-direction: column;
@@ -94,7 +99,14 @@
   gap: var(--space-2);
 }
 
+.dashboard-suggestion-item .entity-inline-controls,
+.dashboard-suggestion-item .entity-actions-cell {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
 .dashboard-suggestion-item {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);

@@ -31,14 +31,51 @@
 
 .register-grid {
   width: 100%;
+  /* Sum of the .register-col widths below; narrower windows scroll inside .register-grid-wrap. */
+  min-width: 74.5rem;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--text-base);
+}
+
+.register-col--date {
+  width: 11rem;
+}
+
+.register-col--description {
+  width: 13rem;
+}
+
+.register-col--memo {
+  width: 12rem;
+}
+
+.register-col--transfer {
+  width: 13rem;
+}
+
+.register-col--r {
+  width: 3.5rem;
+}
+
+.register-col--amount {
+  width: 7rem;
+}
+
+.register-col--balance {
+  width: 7.5rem;
+}
+
+/* Entry rows must not clip: the combobox list is absolutely positioned inside its cell. */
+.register-row:not(.register-entry) td {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .register-grid th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-sticky);
   padding: var(--cell-padding-y) var(--cell-padding-x);
   border-bottom: 1px solid var(--color-border-strong);
   background: var(--color-surface-sunken);
@@ -62,7 +99,6 @@
 
 .register-grid .register-r {
   text-align: center;
-  width: 3rem;
 }
 
 .register-r-button {
@@ -113,13 +149,13 @@
   background: var(--color-surface-raised);
 }
 
-.register-entry .ui-input {
+.register-entry .ui-input,
+.register-entry .ui-date-input {
   width: 100%;
-  min-width: 5rem;
+  min-width: 0;
 }
 
 .register-entry .register-amount .ui-input {
-  min-width: 6rem;
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
@@ -145,7 +181,7 @@
 .register-combobox__list {
   position: absolute;
   inset-inline: 0;
-  z-index: 3;
+  z-index: var(--z-dropdown);
   max-height: 14rem;
   margin: 0;
   padding: var(--space-1) 0;

@@ -214,7 +214,7 @@ describe("SettingsPage restore flow", () => {
     );
 
     await screen.findByText(SAMPLE_BACKUP.fileName);
-    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: /^Restore / }));
 
     const dialog = screen.getByRole("dialog", { name: "Restore backup" });
     expect(within(dialog).getByText(SAMPLE_BACKUP.fileName)).toBeTruthy();
@@ -228,7 +228,7 @@ describe("SettingsPage restore flow", () => {
     );
 
     await screen.findByText(SAMPLE_BACKUP.fileName);
-    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: /^Restore / }));
     await user.click(screen.getByRole("button", { name: "Confirm restore" }));
 
     await waitFor(() => {
@@ -245,7 +245,7 @@ describe("SettingsPage restore flow", () => {
     );
 
     await screen.findByText(SAMPLE_BACKUP.fileName);
-    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: /^Restore / }));
     await user.click(screen.getByRole("button", { name: "Confirm restore" }));
 
     await waitFor(() => {
@@ -262,7 +262,7 @@ describe("SettingsPage restore flow", () => {
     );
 
     await screen.findByText(SAMPLE_BACKUP.fileName);
-    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: /^Restore / }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(restoreBackupMock).not.toHaveBeenCalled();
@@ -319,6 +319,38 @@ describe("SettingsPage updates section", () => {
     await waitFor(() => {
       expect(screen.getByText("You're up to date.")).toBeTruthy();
     });
+  });
+
+  it("announces update checks through a status region", async () => {
+    let resolveCheck!: (value: unknown) => void;
+    checkForUpdateMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCheck = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await user.click(screen.getByRole("button", { name: "Check for updates" }));
+    expect(
+      screen.getAllByRole("status").some((el) => el.textContent === "Checking for updates…"),
+    ).toBe(true);
+    resolveCheck({ status: "up-to-date" });
+    await screen.findByText("You're up to date.");
+  });
+
+  it("announces a pending backup through a status region", async () => {
+    let resolveBackup!: (value: BackupInfo) => void;
+    backupNowMock.mockReturnValueOnce(
+      new Promise<BackupInfo>((resolve) => {
+        resolveBackup = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await user.click(screen.getByRole("button", { name: "Back up now" }));
+    expect(screen.getAllByRole("status").some((el) => el.textContent === "Backing up…")).toBe(true);
+    resolveBackup(SAMPLE_BACKUP);
+    await screen.findByText(`Backed up ${SAMPLE_BACKUP.fileName}`);
   });
 
   it("shows up-to-date message after check", async () => {
@@ -691,7 +723,7 @@ describe("SettingsPage shared book", () => {
       (screen.getByRole("button", { name: "Back up now" }) as HTMLButtonElement).disabled,
     ).toBe(true);
     await screen.findByText(SAMPLE_BACKUP.fileName);
-    expect((screen.getByRole("button", { name: "Restore" }) as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByRole("button", { name: /^Restore / }) as HTMLButtonElement).disabled).toBe(
       true,
     );
   });
@@ -810,7 +842,7 @@ describe("SettingsPage shared book", () => {
       (screen.getByRole("button", { name: "Back up now" }) as HTMLButtonElement).disabled,
     ).toBe(true);
     await screen.findByText(SAMPLE_BACKUP.fileName);
-    expect((screen.getByRole("button", { name: "Restore" }) as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByRole("button", { name: /^Restore / }) as HTMLButtonElement).disabled).toBe(
       true,
     );
   });
@@ -995,7 +1027,7 @@ describe("SettingsPage layout", () => {
     listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
     const user = userEvent.setup();
     render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} />);
-    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    await user.click(await screen.findByRole("button", { name: /^Restore / }));
     expect(screen.getByRole("dialog", { name: "Restore backup" })).toBeTruthy();
 
     await user.keyboard("{Escape}");

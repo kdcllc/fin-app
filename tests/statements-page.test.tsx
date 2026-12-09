@@ -121,6 +121,14 @@ afterEach(() => {
   t.close();
 });
 
+vi.mock("../src/import-archive", () => ({
+  archiveImportFile: vi.fn(async () => ({
+    archivedPath: "/archive/statements/file",
+    sha256: "a".repeat(64),
+    deduplicated: false,
+  })),
+}));
+
 describe("StatementsPage", () => {
   it("renders the heading and an empty history", async () => {
     renderPage();

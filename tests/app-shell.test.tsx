@@ -226,6 +226,24 @@ describe("app shell acceptance behavior", () => {
     await screen.findByRole("heading", { level: 1, name: "Import" });
   });
 
+  it("has a skip link as first focusable element and nav/main landmarks", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+
+    const skip = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skip.getAttribute("href")).toBe("#main-content");
+    await user.tab();
+    expect(document.activeElement).toBe(skip);
+
+    const main = screen.getByRole("main");
+    expect(main.id).toBe("main-content");
+    expect(screen.getByRole("navigation", { name: "Main" })).toBeTruthy();
+
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(main);
+  });
+
   it("navigates to the accounts page", async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -712,6 +730,19 @@ describe("app shell acceptance behavior", () => {
       expect(destroyMock).toHaveBeenCalledTimes(1);
     });
 
+    it("moves focus into the close overlay while saving", async () => {
+      applySharedSettings();
+      installBackend(makeStatus());
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+
+      const finish = await requestCloseHeld();
+
+      const dialog = screen.getByRole("alertdialog", { name: "Closing the shared book" });
+      expect(document.activeElement).toBe(dialog.querySelector(".close-overlay-card"));
+      await finish();
+    });
+
     it("a rejected status lookup still closes through the save path", async () => {
       applySharedSettings();
       installBackend(makeStatus());
@@ -839,6 +870,7 @@ describe("app shell acceptance behavior", () => {
         await openAndFailClose();
 
         expect(screen.getByText("share offline")).toBeTruthy();
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry" }));
         expect(screen.getByRole("button", { name: "Quit anyway" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
         expect(

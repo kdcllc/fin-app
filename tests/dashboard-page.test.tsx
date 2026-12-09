@@ -315,6 +315,11 @@ describe("DashboardPage", () => {
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
 
     await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Dismiss suggestion?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.queryByText("Dismissed recurring suggestion for Power Co.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm dismiss" }));
     await screen.findByText("Dismissed recurring suggestion for Power Co.");
     await screen.findByText(NO_SUGGESTIONS);
   });

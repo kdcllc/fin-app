@@ -4,12 +4,12 @@ import {
   Button,
   Card,
   DataTable,
+  DateInput,
   EmptyState,
   Field,
   InlineAlert,
   Money,
   Select,
-  TextInput,
 } from "../../components";
 import type { DataTableColumn } from "../../components";
 import { AccountTree } from "./AccountTree";
@@ -70,20 +70,26 @@ function ImportSetup({
       <Card title="Date window">
         <div className="gnucash-dates">
           <Field label="From">
-            <TextInput
-              aria-label="Import from date"
-              type="date"
-              value={imp.importFrom}
-              onChange={(event) => imp.setImportFrom(event.currentTarget.value)}
-            />
+            {(props) => (
+              <DateInput
+                {...props}
+                aria-label="Import from date"
+                value={imp.importFrom}
+                max={imp.importTo || undefined}
+                onChange={imp.setImportFrom}
+              />
+            )}
           </Field>
           <Field label="To">
-            <TextInput
-              aria-label="Import to date"
-              type="date"
-              value={imp.importTo}
-              onChange={(event) => imp.setImportTo(event.currentTarget.value)}
-            />
+            {(props) => (
+              <DateInput
+                {...props}
+                aria-label="Import to date"
+                value={imp.importTo}
+                min={imp.importFrom || undefined}
+                onChange={imp.setImportTo}
+              />
+            )}
           </Field>
         </div>
       </Card>
@@ -176,6 +182,7 @@ function ImportReview({ imp, plan }: { imp: ImportState; plan: GnucashImportPlan
       cell: (row) => (
         <input
           type="checkbox"
+          className="gnucash-approve-checkbox"
           aria-label={`Approve new transaction ${row.txnGuid}`}
           checked={approvedNew.has(row.txnGuid)}
           onChange={(event) => {

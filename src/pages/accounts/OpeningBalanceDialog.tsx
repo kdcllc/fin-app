@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { Button, Dialog, Field, InlineAlert, Select, TextInput } from "../../components";
+import { Button, DateInput, Dialog, Field, InlineAlert, Select, TextInput } from "../../components";
 import type { LedgerAccount } from "../../core";
 import { accountPath } from "./account-utils";
 
@@ -38,11 +38,7 @@ export function OpeningBalanceDialog(props: OpeningBalanceDialogProps) {
           </Select>
         </Field>
         <Field label="Opening balance date">
-          <TextInput
-            type="date"
-            value={props.date}
-            onChange={(e) => props.onDate(e.target.value)}
-          />
+          <DateInput value={props.date} onChange={props.onDate} />
         </Field>
         <Field label="Opening balance amount">
           <TextInput

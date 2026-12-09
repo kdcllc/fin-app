@@ -3,7 +3,7 @@
  * pages. Routing is a minimal hand-rolled page state — no router dependency.
  * Data access goes through the core public entry only (via `openBook`).
  */
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type MouseEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Database, LedgerAccount, Repositories } from "./core";
 import { openBook } from "./book";
@@ -125,6 +125,7 @@ function App() {
   const [closeState, setCloseState] = useState<CloseState | null>(null);
   const settingsRef = useRef<AppSettings | null>(null);
   const closingRef = useRef(false);
+  const closeCardRef = useRef<HTMLDivElement | null>(null);
 
   const handleBusyChange = useCallback((busy: boolean) => {
     setAppBusy(busy);
@@ -293,10 +294,26 @@ function App() {
     void attemptClose(true);
   }
 
+  // Move focus into the close alertdialog when it opens or changes state: the card while saving,
+  // the Retry button once it failed.
+  const closeKind = closeState?.kind ?? null;
+  useEffect(() => {
+    if (closeKind === null) return;
+    const card = closeCardRef.current;
+    if (card === null) return;
+    if (closeKind === "failed") card.querySelector("button")?.focus();
+    else card.focus();
+  }, [closeKind]);
+
   const overlay =
     closeState === null ? null : (
-      <div className="close-overlay" role="alertdialog" aria-modal="true">
-        <div className="close-overlay-card">
+      <div
+        className="close-overlay"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="Closing the shared book"
+      >
+        <div className="close-overlay-card" ref={closeCardRef} tabIndex={-1}>
           {closeState.kind === "saving" ? (
             <p>Saving to the shared folder…</p>
           ) : (
@@ -321,10 +338,10 @@ function App() {
 
   if (phase.kind === "loading") {
     return (
-      <div className="centered muted shell-loading">
+      <main className="centered muted shell-loading">
         <Spinner label="Opening your book…" />
         <span aria-hidden="true">Opening your book…</span>
-      </div>
+      </main>
     );
   }
   if (phase.kind === "first-run") {
@@ -344,9 +361,9 @@ function App() {
   }
   if (phase.kind === "error") {
     return (
-      <div className="centered">
+      <main className="centered">
         <InlineAlert tone="error">Could not open the book: {phase.message}</InlineAlert>
-      </div>
+      </main>
     );
   }
 
@@ -594,11 +611,19 @@ function ReadyShell({
     dispatch({ type: "openRegister", accountId });
   }, []);
 
+  const focusMain = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    document.getElementById("main-content")?.focus();
+  }, []);
+
   const pinned = tabState.tabs[0];
   const activePageId = tabState.activeId === PINNED_TAB_ID ? (pinned.pageId ?? "dashboard") : null;
 
   return (
     <div className="app">
+      <a className="skip-link" href="#main-content" onClick={focusMain}>
+        Skip to main content
+      </a>
       <Sidebar
         activePageId={activePageId}
         collapsed={collapsed}
@@ -607,7 +632,7 @@ function ReadyShell({
         onToggleCollapsed={() => setCollapsed((c) => !c)}
         onOpenSearch={openPalette}
       />
-      <main className="shell-main">
+      <main className="shell-main" id="main-content" tabIndex={-1}>
         {(sharedStatus?.mode === "shared" || backupNotice !== null || updateNotice !== null) && (
           <div className="shell-banners">
             {sharedStatus?.mode === "shared" && <SharedStatusBar initialStatus={sharedStatus} />}

@@ -309,6 +309,26 @@ describe("ChatPage", () => {
     expect(await screen.findByText(/It is not tax advice/)).toBeTruthy();
   });
 
+  it("labels the log, describes the composer and returns focus to it after a turn", async () => {
+    provider.steps = [{ content: "Done." }];
+    const ctx = await renderPage();
+    const log = screen.getByRole("log", { name: "Conversation" });
+    expect(log.getAttribute("aria-live")).toBe("polite");
+    const hint = document.getElementById(ctx.input.getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toMatch(/Enter sends/);
+    // Send stays enabled when ready; an empty submit just returns focus to the field.
+    const send = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    ctx.input.blur();
+    await ctx.user.click(send);
+    expect(document.activeElement).toBe(ctx.input);
+    expect(ctx.input.placeholder).toMatch(/…$/);
+    await ask(ctx, "hello");
+    await screen.findByText("Done.");
+    await waitFor(() => expect(document.activeElement).toBe(ctx.input));
+    expect(log.getAttribute("aria-busy")).toBe("false");
+  });
+
   it("Stop cancels the active request id and no further provider round runs", async () => {
     let seen: string | null = null;
     let release: (r: LlmChatResult) => void = () => {};

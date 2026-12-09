@@ -951,7 +951,7 @@ describe("AccountsPage views", () => {
     expect((await t.repos.accountViews.getState()).sort).toEqual({ key: "tree", direction: "asc" });
   });
 
-  it("sorts flat by balance desc with full paths and no chevrons, and Tree restores levels", async () => {
+  it("sorts by balance desc keeping the hierarchy, and Tree restores the natural order", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("button", { name: "Checking X" });
@@ -961,13 +961,10 @@ describe("AccountsPage views", () => {
     expect(await screen.findByLabelText("View modified")).toBeTruthy();
     await user.click(screen.getByLabelText("Sort direction"));
     await waitFor(() =>
-      expect(names()).toEqual(["Assets:Bank Group:Checking X", "Assets:Savings X"]),
+      expect(names()).toEqual(["Assets", "Bank Group", "Checking X", "Savings X"]),
     );
-    for (const row of dataRows()) {
-      expect(row.getAttribute("aria-level")).toBe("1");
-      expect(row.hasAttribute("aria-expanded")).toBe(false);
-    }
-    expect(screen.queryByRole("button", { name: /^(Expand|Collapse) / })).toBeNull();
+    expect((await rowFor("Checking X")).getAttribute("aria-level")).toBe("3");
+    expect(screen.getByRole("button", { name: "Collapse Bank Group" })).toBeTruthy();
     expect((await t.repos.accountViews.getState()).sort).toEqual({
       key: "balance",
       direction: "desc",
@@ -989,7 +986,7 @@ describe("AccountsPage views", () => {
     await selectView(user, "preset:bank-cash");
     await user.selectOptions(screen.getByLabelText("Sort accounts"), "balance");
     await waitFor(() =>
-      expect(names()).toEqual(["Assets:Savings X", "Assets:Bank Group:Checking X"]),
+      expect(names()).toEqual(["Assets", "Savings X", "Bank Group", "Checking X"]),
     );
     expect(spy).toHaveBeenCalled();
     expect(screen.queryByText(/read-only/)).toBeNull();
@@ -1072,7 +1069,7 @@ describe("AccountsPage views", () => {
     await waitFor(() => expect(select.value).toMatch(/^saved:/));
     expect((screen.getByLabelText("Sort accounts") as HTMLSelectElement).value).toBe("name");
     await waitFor(() => expect(names()).not.toContain("Card X"));
-    expect(names()).toContain("Assets:Bank Group:Checking X");
+    expect(names()).toContain("Checking X");
   });
 
   it("shows a Net item for a bank+card view but not when an expense is included", async () => {

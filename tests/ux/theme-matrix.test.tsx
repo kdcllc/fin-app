@@ -199,7 +199,8 @@ const NAMED_ROLES = [
   "listbox",
   "slider",
 ];
-const ROLELESS_INPUT = "input[type=date], input[type=file], input[type=time], input[type=month]";
+const ROLELESS_INPUT =
+  ".ui-date-input__field, input[type=file], input[type=time], input[type=month]";
 
 /** Collect elements of `role` whose accessible name is empty (via Testing Library's name matching). */
 function unnamed(root: HTMLElement, role: string): string[] {

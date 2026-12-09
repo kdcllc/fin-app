@@ -47,6 +47,14 @@ function reposWithInjectedCommitFailure(baseRepos: Repositories): Repositories {
   };
 }
 
+vi.mock("../src/import-archive", () => ({
+  archiveImportFile: vi.fn(async () => ({
+    archivedPath: "/archive/statements/file",
+    sha256: "a".repeat(64),
+    deduplicated: false,
+  })),
+}));
+
 describe("import review UI", () => {
   let t: TestDb;
 

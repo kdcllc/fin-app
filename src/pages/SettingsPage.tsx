@@ -409,6 +409,15 @@ export function SettingsPage({
   return (
     <section className="page settings-page">
       <PageHeader title="Settings" />
+      <p className="ui-visually-hidden" role="status">
+        {backupBusy
+          ? "Backing up…"
+          : updateCheckBusy
+            ? "Checking for updates…"
+            : updateDownloadBusy
+              ? "Downloading update…"
+              : ""}
+      </p>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
           <ul>
@@ -429,11 +438,21 @@ export function SettingsPage({
         </nav>
 
         <div className="settings-sections">
-          <div id="settings-appearance" className="settings-section" tabIndex={-1}>
+          <section
+            id="settings-appearance"
+            className="settings-section"
+            tabIndex={-1}
+            aria-label="Appearance"
+          >
             <AppearanceSection settings={settings} onUpdate={onUpdate} />
-          </div>
+          </section>
 
-          <div id="settings-backups" className="settings-section" tabIndex={-1}>
+          <section
+            id="settings-backups"
+            className="settings-section"
+            tabIndex={-1}
+            aria-label="Backups"
+          >
             <Card title="Backups">
               <div className="settings-stack">
                 <p>
@@ -536,6 +555,7 @@ export function SettingsPage({
                         <Button
                           size="sm"
                           disabled={restoreBusy || restoreTarget !== null || readOnly}
+                          aria-label={`Restore ${backup.fileName}`}
                           onClick={() => {
                             setRestoreError(null);
                             setRestoreTarget(backup);
@@ -551,9 +571,14 @@ export function SettingsPage({
                 {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
               </div>
             </Card>
-          </div>
+          </section>
 
-          <div id="settings-updates" className="settings-section" tabIndex={-1}>
+          <section
+            id="settings-updates"
+            className="settings-section"
+            tabIndex={-1}
+            aria-label="Updates"
+          >
             <Card title="Updates">
               <div className="settings-stack">
                 <p>
@@ -633,9 +658,14 @@ export function SettingsPage({
                 )}
               </div>
             </Card>
-          </div>
+          </section>
 
-          <div id="settings-shared-book" className="settings-section" tabIndex={-1}>
+          <section
+            id="settings-shared-book"
+            className="settings-section"
+            tabIndex={-1}
+            aria-label="Shared book"
+          >
             <Card title="Shared book">
               <div className="settings-stack">
                 {isShared ? (
@@ -753,11 +783,16 @@ export function SettingsPage({
                 </Field>
               </div>
             </Card>
-          </div>
+          </section>
 
-          <div id="settings-ai" className="settings-section" tabIndex={-1}>
+          <section
+            id="settings-ai"
+            className="settings-section"
+            tabIndex={-1}
+            aria-label="AI assistant"
+          >
             <AiSettingsSection />
-          </div>
+          </section>
         </div>
       </div>
 

@@ -26,13 +26,13 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
+  DateInput,
   Field,
   InlineAlert,
   PageHeader,
   Select,
   Spinner,
   StatusBar,
-  TextInput,
   Toolbar,
   ToolbarButton,
   Money,
@@ -742,10 +742,10 @@ export function RegisterPage({
             <>
               <div className="register-view" role="group" aria-label="View">
                 <Field label="From date">
-                  <TextInput type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+                  <DateInput value={from} onChange={setFrom} />
                 </Field>
                 <Field label="To date">
-                  <TextInput type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+                  <DateInput value={to} onChange={setTo} />
                 </Field>
               </div>
 

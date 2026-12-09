@@ -215,15 +215,21 @@ function SqlDetails({ call }: { call: ToolCallView }) {
   }
   return (
     <div className="chat-sql">
-      {sql !== null && <pre className="chat-sql-text">{sql}</pre>}
+      {sql !== null && (
+        <pre className="chat-sql-text" tabIndex={0} aria-label="SQL query">
+          {sql}
+        </pre>
+      )}
       {columns.length > 0 && (
         <>
-          <div className="chat-table-wrap">
+          <div className="chat-table-wrap" tabIndex={0} role="region" aria-label="Query results">
             <table className="chat-table">
               <thead>
                 <tr>
                   {columns.map((c, i) => (
-                    <th key={i}>{c}</th>
+                    <th key={i} scope="col">
+                      {c}
+                    </th>
                   ))}
                 </tr>
               </thead>
@@ -323,14 +329,21 @@ function Sources({ repos, ids }: { repos: Repositories; ids: number[] }) {
           ) : loaded === null ? (
             <Spinner label="Loading…" />
           ) : (
-            <div className="chat-table-wrap">
+            <div
+              className="chat-table-wrap"
+              tabIndex={0}
+              role="region"
+              aria-label="Cited transactions"
+            >
               <table className="chat-table">
                 <thead>
                   <tr>
                     <th scope="col">Date</th>
-                    <th>Payee</th>
-                    <th>Account</th>
-                    <th className="chat-amount">Amount</th>
+                    <th scope="col">Payee</th>
+                    <th scope="col">Account</th>
+                    <th scope="col" className="chat-amount">
+                      Amount
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -454,6 +467,8 @@ export function ChatPage({
   const depsRef = useRef<AgentLoopDeps | null>(null);
   const loadTokenRef = useRef(0);
   const mountedRef = useRef(true);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const wasBusyRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -540,7 +555,11 @@ export function ChatPage({
   async function send(e?: FormEvent): Promise<void> {
     e?.preventDefault();
     const text = input.trim();
-    if (readiness.kind !== "ready" || busy || text === "") return;
+    if (readiness.kind !== "ready" || busy) return;
+    if (text === "") {
+      inputRef.current?.focus(); // empty submit: send stays enabled, so point at the field
+      return;
+    }
     const { settings, model } = readiness;
     const history = buildHistory(messages);
     const userView: MessageView = {
@@ -679,6 +698,13 @@ export function ChatPage({
   }
 
   const ready = readiness.kind === "ready";
+
+  // The composer is disabled while a turn runs, which drops focus; hand it back when the turn ends.
+  useEffect(() => {
+    if (wasBusyRef.current && !busy && ready) inputRef.current?.focus();
+    wasBusyRef.current = busy;
+  }, [busy, ready]);
+
   const badgeModel = readiness.kind === "ready" ? readiness.model : "no model";
   const badgeHost = hostOf(baseUrl);
 
@@ -744,7 +770,14 @@ export function ChatPage({
               Stopped.
             </p>
           )}
-          <div className="chat-messages" role="log" aria-label="Conversation" aria-live="polite">
+          <div
+            className="chat-messages"
+            role="log"
+            aria-label="Conversation"
+            aria-live="polite"
+            aria-busy={pending !== null}
+            tabIndex={0}
+          >
             {messages.length === 0 && pending === null && (
               <EmptyState
                 title="Ask a question about your books"
@@ -780,8 +813,16 @@ export function ChatPage({
           </div>
           <form className="chat-form" onSubmit={(e) => void send(e)}>
             <textarea
+              ref={inputRef}
               className="chat-input"
               aria-label="Your question"
+              aria-describedby="chat-input-hint"
+              placeholder={
+                ready
+                  ? "e.g. How much did I spend on groceries last year…"
+                  : "Set up the assistant to ask questions…"
+              }
+              autoComplete="off"
               value={input}
               rows={2}
               disabled={!ready || busy}
@@ -793,17 +834,17 @@ export function ChatPage({
                 }
               }}
             />
+            <span id="chat-input-hint" className="chat-hint">
+              {ready
+                ? "Enter sends, Shift+Enter adds a line."
+                : "Set up a local model in Settings to enable questions."}
+            </span>
             {busy ? (
               <Button aria-label="Stop" onClick={stop}>
                 Stop
               </Button>
             ) : (
-              <Button
-                type="submit"
-                variant="primary"
-                aria-label="Send"
-                disabled={!ready || input.trim() === ""}
-              >
+              <Button type="submit" variant="primary" aria-label="Send" disabled={!ready}>
                 Send
               </Button>
             )}
