@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../../src/settings";
 import type { LedgerAccount, Repositories } from "../../src/core";
@@ -151,7 +151,7 @@ describe("keep-alive Statements and Import pages", () => {
     const select = (await screen.findByLabelText("Account")) as HTMLSelectElement;
     await user.selectOptions(select, "Checking Z");
     expect(select.selectedOptions[0]?.textContent).toBe("Checking Z");
-    expect(mounts.Statements).toBe(1);
+    await waitFor(() => expect(mounts.Statements).toBe(1));
     expect(pageProps.Statements?.active).toBe(true);
 
     await go(user, "Import");
@@ -168,7 +168,7 @@ describe("keep-alive Statements and Import pages", () => {
     await go(user, "Statements");
     await screen.findByRole("heading", { level: 1, name: "Statements" });
     expect(pageProps.Statements?.active).toBe(true);
-    expect(mounts.Statements).toBe(1);
+    await waitFor(() => expect(mounts.Statements).toBe(1));
     expect(
       (screen.getByLabelText("Account") as HTMLSelectElement).selectedOptions[0]?.textContent,
     ).toBe("Checking Z");
@@ -187,17 +187,17 @@ describe("keep-alive Statements and Import pages", () => {
       "value",
       "abc",
     );
-    expect(mounts.Import).toBe(1);
+    await waitFor(() => expect(mounts.Import).toBe(1));
   });
 
   it("does not keep other pages alive: Dashboard remounts", async () => {
     const user = await ready();
-    expect(mounts.Dashboard).toBe(1);
+    await waitFor(() => expect(mounts.Dashboard).toBe(1));
     await go(user, "Accounts");
     await screen.findByRole("heading", { level: 1, name: "Accounts" });
     await go(user, "Dashboard");
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    expect(mounts.Dashboard).toBe(2);
+    await waitFor(() => expect(mounts.Dashboard).toBe(2));
     expect(document.querySelectorAll("[hidden] h1")).toHaveLength(0);
   });
 
