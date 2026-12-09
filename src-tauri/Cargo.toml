@@ -48,3 +48,87 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Graphics_Dxgi", "Win32_Foundation"] }
+
+# Dev-profile optimisation of the OCR/PDF render path. These crates run unoptimised
+# (opt-level 0) under `tauri dev`, which made OCR of one page take minutes: ocrs and
+# the rten-* crates (inference/tensor math), rayon and crossbeam (parallel work),
+# image/png/fdeflate/flate2/miniz_oxide/adler2/simd-adler32/crc32fast (page decode),
+# and pdfium-render (page render). Listed per crate, not with a "*" wildcard. The app
+# crate (fin-app) keeps the default dev opt-level and the release profile is unchanged.
+[profile.dev.package.ocrs]
+opt-level = 3
+
+[profile.dev.package.rten]
+opt-level = 3
+
+[profile.dev.package.rten-base]
+opt-level = 3
+
+[profile.dev.package.rten-gemm]
+opt-level = 3
+
+[profile.dev.package.rten-imageproc]
+opt-level = 3
+
+[profile.dev.package.rten-onnx]
+opt-level = 3
+
+[profile.dev.package.rten-parallel]
+opt-level = 3
+
+[profile.dev.package.rten-sequence]
+opt-level = 3
+
+[profile.dev.package.rten-shape-inference]
+opt-level = 3
+
+[profile.dev.package.rten-simd]
+opt-level = 3
+
+[profile.dev.package.rten-tensor]
+opt-level = 3
+
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+
+[profile.dev.package.rayon]
+opt-level = 3
+
+[profile.dev.package.rayon-core]
+opt-level = 3
+
+[profile.dev.package.crossbeam-deque]
+opt-level = 3
+
+[profile.dev.package.crossbeam-epoch]
+opt-level = 3
+
+[profile.dev.package.crossbeam-utils]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.adler2]
+opt-level = 3
+
+[profile.dev.package.simd-adler32]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.pdfium-render]
+opt-level = 3

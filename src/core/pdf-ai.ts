@@ -20,6 +20,7 @@ import {
   type PdfLayout,
   type PdfParseOutcome,
   type PdfPort,
+  type PdfProgress,
   type PdfTextDocument,
 } from "./pdf-types";
 import type { AccountStatement, StatementLine, UnparsedLine } from "./statement-types";
@@ -29,6 +30,8 @@ export interface PdfAiOptions {
   requestId?: string;
   /** Absent or null: unknown, no vision pre-check. */
   capabilities?: string[] | null;
+  /** Called with {stage:"vision"} before the first request and after each chunk. */
+  onProgress?: (p: PdfProgress) => void;
 }
 
 export class PdfAiError extends Error {
@@ -429,6 +432,14 @@ export async function extractPdfWithVision(
   const chunkCount = Math.ceil(pageCount / VISION_PAGES_PER_REQUEST);
   const baseId = options?.requestId ?? generatedRequestId();
   const chunks: VisionChunk[] = [];
+  const report = (done: number) => {
+    try {
+      options?.onProgress?.({ stage: "vision", done, total: chunkCount });
+    } catch {
+      // a broken progress callback must not corrupt the extraction
+    }
+  };
+  report(0);
   for (let c = 0; c < chunkCount; c++) {
     const first = c * VISION_PAGES_PER_REQUEST;
     const last = Math.min(first + VISION_PAGES_PER_REQUEST, pageCount);
@@ -460,6 +471,7 @@ export async function extractPdfWithVision(
       numCtx: VISION_NUM_CTX,
     });
     chunks.push(parseVisionReply(reply, first + 1));
+    report(c + 1);
   }
 
   const sign = chunks[0].statement_kind;

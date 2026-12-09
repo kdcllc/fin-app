@@ -334,7 +334,8 @@ pub(crate) fn render_page_rgb(
     let rgba = bitmap.as_rgba_bytes();
     let (bw, bh) = (bitmap.width() as u32, bitmap.height() as u32);
     let mut rgb = Vec::with_capacity((bw * bh * 3) as usize);
-    for px in rgba.chunks_exact(4) {
+    let (pixels, _remainder) = rgba.as_chunks::<4>();
+    for px in pixels {
         rgb.extend_from_slice(&px[..3]);
     }
     image::RgbImage::from_raw(bw, bh, rgb).ok_or_else(|| "rendered bitmap size mismatch".into())

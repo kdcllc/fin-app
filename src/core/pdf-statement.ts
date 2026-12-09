@@ -13,6 +13,7 @@ import {
   type PdfLayout,
   type PdfParseOutcome,
   type PdfPort,
+  type PdfProgress,
   type PdfTextDocument,
   type PdfTextPage,
   type PdfTextRun,
@@ -1055,19 +1056,42 @@ export function parsePdfText(
   };
 }
 
+export class PdfCancelledError extends Error {
+  constructor() {
+    super("Cancelled");
+    this.name = "PdfCancelledError";
+  }
+}
+
 export async function extractPdfStatement(
   repos: Repositories,
   port: PdfPort,
   path: string,
-  options?: { method?: "text" | "ocr"; layout?: PdfLayout },
+  options?: {
+    method?: "text" | "ocr";
+    layout?: PdfLayout;
+    onProgress?: (p: PdfProgress) => void;
+    signal?: AbortSignal;
+  },
 ): Promise<PdfParseOutcome> {
   const method = options?.method ?? "text";
   const textDoc = await port.extractText(path);
   let doc = textDoc;
   if (method === "ocr") {
     const pages: PdfTextPage[] = [];
-    for (let i = 0; i < textDoc.page_count; i++) {
+    const total = textDoc.page_count;
+    const report = (done: number) => {
+      try {
+        options?.onProgress?.({ stage: "ocr", done, total });
+      } catch {
+        // a broken progress callback must not corrupt the extraction
+      }
+    };
+    report(0);
+    for (let i = 0; i < total; i++) {
+      if (options?.signal?.aborted) throw new PdfCancelledError();
       pages.push(await port.ocrPage(path, i, PDF_RENDER_DPI));
+      report(i + 1);
     }
     doc = {
       page_count: textDoc.page_count,

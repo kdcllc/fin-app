@@ -593,7 +593,7 @@ describe("RegisterPage transaction editor", () => {
     await user.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(screen.queryByTestId(`balance-${shop1.id}`)).toBeNull());
     expect(await t.repos.ledger.getTransaction(shop1.id)).toBeNull();
-    expect(cell("balance", shop2)).toBe("$480.00");
+    await waitFor(() => expect(cell("balance", shop2)).toBe("$480.00"));
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(alertSpy).not.toHaveBeenCalled();
     confirmSpy.mockRestore();

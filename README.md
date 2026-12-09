@@ -76,8 +76,17 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   can reach Review; a PDF that fails them stays on the import screen with the failed
   checks shown. From there you can use "Try OCR" (needs the OCR models from Settings),
   "Learn layout with AI" (PDFs with a text layer), or "Try vision model" (the last two
-  need a local Ollama model). A "Save this layout for future statements" checkbox
-  remembers the column layout.
+  need a local Ollama model). When a PDF fails the checks, a hint recommends the
+  retry: "Learn layout with AI" for a PDF with a text layer (or Settings → AI assistant
+  when no model is set), "Try OCR" for a scanned PDF. While a PDF is being read, a
+  status line shows the current step ("Running OCR — page N of M", "Learning layout
+  with AI…", or "Reading pages with the vision model — part N of M") and the elapsed
+  time. An OCR run can be cancelled; it stops after the current page and shows
+  "Cancelled", and the previous result stays. "Learn layout with AI" and "Try vision
+  model" runs can also be cancelled when the AI provider supports it. A "Save this layout for future
+  statements" checkbox remembers the column layout. The Statements and Import pages
+  keep their state when you switch to another page and back; a running OCR continues
+  meanwhile, and Statements refreshes its accounts and history on return.
 - **GnuCash integration** — on the GnuCash page: link a GnuCash book; map fin-app accounts
   and expense accounts to GnuCash accounts; import transactions (read-only) with a review
   step. Account mapping and Import need a sqlite3 book. A **Full import** tab does a
@@ -188,6 +197,10 @@ put it in `src-tauri/pdfium/`, which `npm run tauri dev` and builds use. Optiona
 `node scripts/fetch-ocr-models.mjs` to fetch the OCR models for the OCR tests (point
 `OCRS_MODEL_DIR` at the directory); the app can instead download the models from
 Settings.
+
+In dev builds the OCR and PDF crates are compiled optimised (one
+`[profile.dev.package.<crate>]` table per crate in `src-tauri/Cargo.toml`), so OCR in
+`npm run tauri dev` is no longer slowed by unoptimised dependencies.
 
 ### Linux Snap note (VS Code / Code Insiders)
 

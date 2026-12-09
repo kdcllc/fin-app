@@ -33,6 +33,7 @@ import {
   type PdfExtractionMethod,
   type PdfParseOutcome,
   type PdfPort,
+  type PdfProgress,
   type PdfTextDocument,
   type PlanLineStatus,
   type Repositories,
@@ -78,6 +79,11 @@ export interface StatementsPageProps {
    * known (null/absent: unknown, no vision pre-check).
    */
   llm?: LlmConfig | null;
+  /**
+   * False while the page is kept mounted but hidden. On false -> true the accounts, import
+   * history and AI settings are re-loaded (deferred while a PDF action runs).
+   */
+  active?: boolean;
 }
 
 export interface LlmConfig {
@@ -225,6 +231,7 @@ export function StatementsPage({
   readFile,
   pdfPort = tauriPdfPort,
   llm: llmProp,
+  active = true,
 }: StatementsPageProps) {
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -240,7 +247,19 @@ export function StatementsPage({
   const [saveLayout, setSaveLayout] = useState(false);
   const [activeRequest, setActiveRequest] = useState<string | null>(null);
   const [defaultLlm, setDefaultLlm] = useState<LlmConfig | null>(null);
+  const [pdfStep, setPdfStep] = useState<"ocr" | "layout" | "vision" | null>(null);
+  const [pdfProgress, setPdfProgress] = useState<PdfProgress | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const pdfSeq = useRef(0);
+  const mounted = useRef(true);
+  const currentRun = useRef<{
+    controller: AbortController;
+    cancelled: boolean;
+    requestId: string | null;
+    provider: LlmProvider | null;
+  } | null>(null);
+  const wasInactive = useRef(false);
+  const refreshPending = useRef(false);
   const requestCounter = useRef(0);
   const llm = llmProp !== undefined ? llmProp : defaultLlm;
   const [parsed, setParsed] = useState<ParsedStatementFile | null>(null);
@@ -290,7 +309,37 @@ export function StatementsPage({
     return () => {
       cancelled = true;
     };
-  }, [repos]);
+  }, [repos, refreshKey]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const run = currentRun.current;
+      if (run === null) return;
+      run.cancelled = true;
+      run.controller.abort();
+      const provider = run.provider;
+      if (run.requestId !== null && provider !== null && typeof provider.cancel === "function") {
+        void Promise.resolve(provider.cancel(run.requestId)).catch(() => undefined);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!active) {
+      wasInactive.current = true;
+      return;
+    }
+    if (wasInactive.current) {
+      wasInactive.current = false;
+      refreshPending.current = true;
+    }
+    if (refreshPending.current && !pdfBusy) {
+      refreshPending.current = false;
+      setRefreshKey((k) => k + 1);
+    }
+  }, [active, pdfBusy]);
 
   useEffect(() => {
     if (llmProp !== undefined) return;
@@ -298,11 +347,9 @@ export function StatementsPage({
     void (async () => {
       try {
         const settings = await loadAiSettings();
-        if (
-          cancelled ||
-          typeof settings.primaryModel !== "string" ||
-          settings.primaryModel === ""
-        ) {
+        if (cancelled) return;
+        if (typeof settings.primaryModel !== "string" || settings.primaryModel === "") {
+          setDefaultLlm(null);
           return;
         }
         const model = settings.primaryModel;
@@ -323,7 +370,7 @@ export function StatementsPage({
     return () => {
       cancelled = true;
     };
-  }, [llmProp]);
+  }, [llmProp, refreshKey]);
 
   const openAccounts = accounts.filter((a) => !a.placeholder && !a.archived);
   const targetAccounts = openAccounts.filter((a) => a.type === "ASSET" || a.type === "LIABILITY");
@@ -404,20 +451,47 @@ export function StatementsPage({
     adoptOutcome(first, true);
   }
 
-  async function runPdfAction(work: () => Promise<PdfParseOutcome>) {
+  async function runPdfAction(
+    step: "ocr" | "layout" | "vision",
+    work: (run: {
+      signal: AbortSignal;
+      onProgress: (p: PdfProgress) => void;
+    }) => Promise<PdfParseOutcome>,
+    requestId: string | null,
+  ) {
     const seq = pdfSeq.current;
+    const run = {
+      controller: new AbortController(),
+      cancelled: false,
+      requestId,
+      provider: llm?.provider ?? null,
+    };
+    currentRun.current = run;
+    const live = () => mounted.current && seq === pdfSeq.current;
     setPdfBusy(true);
     setPdfError(null);
+    setPdfStep(step);
+    setPdfProgress(null);
     try {
-      const next = await work();
-      if (seq !== pdfSeq.current) return;
-      adoptOutcome(next, true);
+      const next = await work({
+        signal: run.controller.signal,
+        onProgress: (p) => {
+          if (live()) setPdfProgress(p);
+        },
+      });
+      if (!live()) return;
+      // A result that arrives after Cancel (the last page / reply was already in flight) is dropped.
+      if (run.cancelled) setPdfError("Cancelled");
+      else adoptOutcome(next, true);
     } catch (e) {
-      if (seq === pdfSeq.current) setPdfError(errorMessage(e));
+      if (live()) setPdfError(run.cancelled ? "Cancelled" : errorMessage(e));
     } finally {
-      if (seq === pdfSeq.current) {
+      if (currentRun.current === run) currentRun.current = null;
+      if (live()) {
         setPdfBusy(false);
         setActiveRequest(null);
+        setPdfStep(null);
+        setPdfProgress(null);
       }
     }
   }
@@ -430,7 +504,13 @@ export function StatementsPage({
   function handleTryOcr() {
     if (pdfPath === null) return;
     const path = pdfPath;
-    void runPdfAction(() => extractPdfStatement(repos, pdfPort, path, { method: "ocr" }));
+    setActiveRequest(null);
+    void runPdfAction(
+      "ocr",
+      ({ signal, onProgress }) =>
+        extractPdfStatement(repos, pdfPort, path, { method: "ocr", signal, onProgress }),
+      null,
+    );
   }
 
   function handleLearnLayout() {
@@ -438,13 +518,17 @@ export function StatementsPage({
     const doc = pdfDoc;
     const requestId = newRequestId();
     setActiveRequest(requestId);
-    void runPdfAction(async () => {
-      const layout = await learnPdfLayout(llm.provider, llm.model, doc, {
-        requestId,
-        capabilities: llm.capabilities ?? null,
-      });
-      return parsePdfWithLearnedLayout(doc, layout);
-    });
+    void runPdfAction(
+      "layout",
+      async () => {
+        const layout = await learnPdfLayout(llm.provider, llm.model, doc, {
+          requestId,
+          capabilities: llm.capabilities ?? null,
+        });
+        return parsePdfWithLearnedLayout(doc, layout);
+      },
+      requestId,
+    );
   }
 
   function handleTryVision() {
@@ -453,17 +537,40 @@ export function StatementsPage({
     const path = pdfPath;
     const requestId = newRequestId();
     setActiveRequest(requestId);
-    void runPdfAction(() =>
-      extractPdfWithVision(llm.provider, llm.model, pdfPort, doc, path, {
-        requestId,
-        capabilities: llm.capabilities ?? null,
-      }),
+    void runPdfAction(
+      "vision",
+      ({ onProgress }) =>
+        extractPdfWithVision(llm.provider, llm.model, pdfPort, doc, path, {
+          requestId,
+          capabilities: llm.capabilities ?? null,
+          onProgress,
+        }),
+      requestId,
     );
   }
 
   function handleCancelPdf() {
+    const run = currentRun.current;
+    if (run === null) return;
+    run.cancelled = true;
+    run.controller.abort();
     if (llm === null || activeRequest === null) return;
     void Promise.resolve(llm.provider.cancel(activeRequest)).catch(() => undefined);
+  }
+
+  function pdfStatusText(): string {
+    const part = (done: number, total: number) => Math.min(done + 1, total);
+    if (pdfStep === "ocr") {
+      return pdfProgress === null
+        ? "Running OCR…"
+        : `Running OCR — page ${part(pdfProgress.done, pdfProgress.total)} of ${pdfProgress.total}`;
+    }
+    if (pdfStep === "vision") {
+      return pdfProgress === null
+        ? "Reading pages with the vision model…"
+        : `Reading pages with the vision model — part ${part(pdfProgress.done, pdfProgress.total)} of ${pdfProgress.total}`;
+    }
+    return "Learning layout with AI…";
   }
 
   async function handleChoose() {
@@ -1149,8 +1256,10 @@ export function StatementsPage({
           onTryOcr={handleTryOcr}
           onLearnLayout={handleLearnLayout}
           onTryVision={handleTryVision}
+          statusText={pdfStatusText()}
           onCancel={
-            activeRequest !== null && llm !== null && typeof llm.provider.cancel === "function"
+            pdfStep === "ocr" ||
+            (activeRequest !== null && llm !== null && typeof llm.provider.cancel === "function")
               ? handleCancelPdf
               : undefined
           }

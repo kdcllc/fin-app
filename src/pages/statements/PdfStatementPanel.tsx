@@ -3,8 +3,9 @@
  * retry actions (OCR, AI layout, vision). Pure presentation; every value from the PDF or a
  * model is rendered as plain text and money comes from integer cents.
  */
+import { useEffect, useState } from "react";
 import type { PdfGateCheck, PdfParseOutcome } from "../../core";
-import { Button, Card, Checkbox, InlineAlert, Money, Spinner } from "../../components";
+import { Button, Card, Checkbox, InlineAlert, Money } from "../../components";
 
 const CHECK_LABELS: Record<PdfGateCheck["id"], string> = {
   balance_equation: "Balance equation",
@@ -27,10 +28,34 @@ export interface PdfStatementPanelProps {
   onTryOcr: () => void;
   onLearnLayout: () => void;
   onTryVision: () => void;
+  /** Names the running step ("Running OCR — page 2 of 5"); shown with the elapsed time while busy. */
+  statusText?: string;
   /** Present only while an LLM call runs and the provider can cancel it. */
   onCancel?: () => void;
   /** Present only when the outcome has a layout worth saving. */
   saveLayout?: { checked: boolean; onChange: (checked: boolean) => void };
+}
+
+function formatElapsed(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  return `${m}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** Whole seconds since `busy` became true, ticking once per second; cleared on idle/unmount. */
+function useElapsedSeconds(busy: boolean): number {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!busy) return;
+    const started = Date.now();
+    const id = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return () => {
+      clearInterval(id);
+      setElapsed(0);
+    };
+  }, [busy]);
+  return elapsed;
 }
 
 export function PdfStatementPanel({
@@ -45,8 +70,10 @@ export function PdfStatementPanel({
   onLearnLayout,
   onTryVision,
   onCancel,
+  statusText,
   saveLayout,
 }: PdfStatementPanelProps) {
+  const elapsed = useElapsedSeconds(busy);
   const statement = outcome.statement;
   const opening = statement?.opening_balance ?? null;
   const closing = statement?.ledger_balance ?? null;
@@ -58,7 +85,11 @@ export function PdfStatementPanel({
         <span className="statements-pdf__method">
           Extraction: <span className="statements-flag">{methodLabel}</span>
         </span>
-        {busy && <Spinner label="Reading PDF" />}
+        {busy && (
+          <span className="ui-spinner" aria-hidden="true">
+            <span className="ui-spinner__dot" />
+          </span>
+        )}
       </div>
 
       {outcome.status === "no_text_layer" ? (
@@ -67,6 +98,13 @@ export function PdfStatementPanel({
         </p>
       ) : (
         failed && <p className="statements-pdf__notice">{outcome.message}</p>
+      )}
+
+      {busy && (
+        <p className="statements-pdf__status">
+          <span role="status">{statusText ?? "Working…"}</span>
+          {` · ${formatElapsed(elapsed)}`}
+        </p>
       )}
 
       {outcome.gate !== null && (
@@ -101,8 +139,22 @@ export function PdfStatementPanel({
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
 
       {failed && (
+        <p className="statements-pdf__retry-hint">
+          {!hasTextLayer
+            ? "This looks like a scan: Try OCR is the recommended retry."
+            : llmAvailable
+              ? "The text layer was read but not understood. Learn layout with AI is the recommended retry; Try OCR is for scanned PDFs."
+              : "The text layer was read but not understood. Set up a model in Settings → AI assistant to use Learn layout with AI; Try OCR is for scanned PDFs."}
+        </p>
+      )}
+
+      {failed && (
         <div className="statements-pdf__actions">
-          <Button disabled={busy || !ocrInstalled} onClick={onTryOcr}>
+          <Button
+            disabled={busy || !ocrInstalled}
+            onClick={onTryOcr}
+            title={hasTextLayer ? "For scanned PDFs" : "Recommended for scanned PDFs"}
+          >
             Try OCR
           </Button>
           {!ocrInstalled && (

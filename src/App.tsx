@@ -383,7 +383,12 @@ interface PinnedPageProps {
   onReconcile: (accountId: number) => void;
   onOpenProposals: (changeSetId: number) => void;
   focusChangeSetId: number | null;
+  /** True when this page is the one visible in the pinned tab (keep-alive pages stay mounted hidden). */
+  active?: boolean;
 }
+
+/** Pages that stay mounted (hidden) in the pinned tab once visited, so wizard state survives navigation. */
+const KEEP_ALIVE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["statements", "import"]);
 
 function PinnedPage({
   pageId,
@@ -397,6 +402,7 @@ function PinnedPage({
   onReconcile,
   onOpenProposals,
   focusChangeSetId,
+  active = true,
 }: PinnedPageProps) {
   switch (pageId) {
     case "settings":
@@ -423,7 +429,14 @@ function PinnedPage({
     case "import":
       return <ImportPage repos={repos} onBusyChange={onBusyChange} />;
     case "statements":
-      return <StatementsPage repos={repos} onBusyChange={onBusyChange} onReconcile={onReconcile} />;
+      return (
+        <StatementsPage
+          repos={repos}
+          onBusyChange={onBusyChange}
+          onReconcile={onReconcile}
+          active={active}
+        />
+      );
     case "reports":
       return <ReportsPage repos={repos} />;
     case "ask":
@@ -433,6 +446,32 @@ function PinnedPage({
     case "gnucash":
       return <GnuCashPage db={db} repos={repos} />;
   }
+}
+
+/** Renders the pinned page; keep-alive pages stay mounted (hidden) after first visit. Visited set resets when the book (repos) changes. */
+function KeepAlivePinnedPages(props: PinnedPageProps) {
+  const { pageId, repos } = props;
+  const [state, setState] = useState<{ repos: Repositories; visited: PageId[] }>({
+    repos,
+    visited: [],
+  });
+  let visited = state.repos === repos ? state.visited : [];
+  if (KEEP_ALIVE_PAGES.has(pageId) && !visited.includes(pageId)) {
+    visited = [...visited, pageId];
+  }
+  if (visited !== state.visited || state.repos !== repos) {
+    setState({ repos, visited });
+  }
+  return (
+    <>
+      {visited.map((id) => (
+        <div key={`keep-alive:${id}`} hidden={id !== pageId}>
+          <PinnedPage {...props} pageId={id} active={id === pageId} />
+        </div>
+      ))}
+      {KEEP_ALIVE_PAGES.has(pageId) ? null : <PinnedPage key={pageId} {...props} />}
+    </>
+  );
 }
 
 interface ReadyShellProps {
@@ -619,8 +658,7 @@ function ReadyShell({
             className="content shell-panel"
           >
             {tab.kind === "page" ? (
-              <PinnedPage
-                key={tab.pageId}
+              <KeepAlivePinnedPages
                 pageId={tab.pageId ?? "dashboard"}
                 repos={repos}
                 db={db}

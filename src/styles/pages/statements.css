@@ -175,3 +175,9 @@
   font-size: var(--text-sm);
   text-decoration: underline;
 }
+
+.statements-pdf__status,
+.statements-pdf__retry-hint {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+}

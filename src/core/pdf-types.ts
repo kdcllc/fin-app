@@ -97,6 +97,9 @@ export interface PdfPort {
   ocrStatus(): Promise<OcrModelStatus>;
 }
 
+/** Progress of a long extraction: pages (ocr) or request chunks (vision) completed so far. */
+export type PdfProgress = { stage: "ocr" | "vision"; done: number; total: number };
+
 export const PDF_MAX_BYTES = 25 * 1024 * 1024;
 export const PDF_MAX_PAGES = 60;
 export const PDF_RENDER_DPI = 200;
