@@ -30,6 +30,7 @@ import {
   type LoadedModel,
   type OllamaStatus,
 } from "../core";
+import { OcrModelsSection } from "./OcrModelsSection";
 
 const GIB = 2 ** 30;
 
@@ -95,6 +96,7 @@ export function AiSettingsSection() {
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [ocrOpen, setOcrOpen] = useState(false);
   const probeSeq = useRef(0);
 
   const probe = useCallback(async (baseUrl: string) => {
@@ -374,6 +376,11 @@ export function AiSettingsSection() {
         </div>
         {saveMessage !== null && <InlineAlert tone="success">{saveMessage}</InlineAlert>}
         {saveError !== null && <InlineAlert tone="error">{saveError}</InlineAlert>}
+
+        <details className="ocr-models-details" onToggle={(e) => setOcrOpen(e.currentTarget.open)}>
+          <summary className="ai-subheading">Statement OCR</summary>
+          {ocrOpen && <OcrModelsSection />}
+        </details>
       </div>
     </Card>
   );

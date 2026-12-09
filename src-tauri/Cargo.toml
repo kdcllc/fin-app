@@ -1,6 +1,6 @@
 [package]
 name = "fin-app"
-version = "0.7.0"
+version = "0.8.0"
 description = "Local-first personal-finance desktop app"
 authors = ["King David Consulting LLC"]
 license = "MIT"
@@ -34,13 +34,101 @@ tauri-plugin-updater = "2.10.1"
 tauri-plugin-process = "2.3.1"
 flate2 = "1.1"
 quick-xml = "0.37"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 futures-util = "0.3"
 tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "net", "io-util"] }
 tokio-util = "0.7"
 url = "2"
 sysinfo = "0.33"
 nvml-wrapper = "0.10"
+pdfium-render = { version = "0.8.37", features = ["sync"] }
+ocrs = "0.14"
+rten = "0.28"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Graphics_Dxgi", "Win32_Foundation"] }
+
+# Dev-profile optimisation of the OCR/PDF render path. These crates run unoptimised
+# (opt-level 0) under `tauri dev`, which made OCR of one page take minutes: ocrs and
+# the rten-* crates (inference/tensor math), rayon and crossbeam (parallel work),
+# image/png/fdeflate/flate2/miniz_oxide/adler2/simd-adler32/crc32fast (page decode),
+# and pdfium-render (page render). Listed per crate, not with a "*" wildcard. The app
+# crate (fin-app) keeps the default dev opt-level and the release profile is unchanged.
+[profile.dev.package.ocrs]
+opt-level = 3
+
+[profile.dev.package.rten]
+opt-level = 3
+
+[profile.dev.package.rten-base]
+opt-level = 3
+
+[profile.dev.package.rten-gemm]
+opt-level = 3
+
+[profile.dev.package.rten-imageproc]
+opt-level = 3
+
+[profile.dev.package.rten-onnx]
+opt-level = 3
+
+[profile.dev.package.rten-parallel]
+opt-level = 3
+
+[profile.dev.package.rten-sequence]
+opt-level = 3
+
+[profile.dev.package.rten-shape-inference]
+opt-level = 3
+
+[profile.dev.package.rten-simd]
+opt-level = 3
+
+[profile.dev.package.rten-tensor]
+opt-level = 3
+
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+
+[profile.dev.package.rayon]
+opt-level = 3
+
+[profile.dev.package.rayon-core]
+opt-level = 3
+
+[profile.dev.package.crossbeam-deque]
+opt-level = 3
+
+[profile.dev.package.crossbeam-epoch]
+opt-level = 3
+
+[profile.dev.package.crossbeam-utils]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.adler2]
+opt-level = 3
+
+[profile.dev.package.simd-adler32]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.pdfium-render]
+opt-level = 3

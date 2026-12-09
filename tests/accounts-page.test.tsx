@@ -1274,6 +1274,15 @@ describe("AccountsPage tax lines", () => {
     expect(screen.queryByRole("table", { name: "Accounts with tax lines" })).toBeNull();
   });
 
+  it("the Tax lines dialog offers Export TXF and opens the export dialog", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Groceries" });
+    await user.click(toolbarButton("Tax lines"));
+    await user.click(screen.getByRole("button", { name: "Export TXF…" }));
+    expect(await screen.findByText("Export TXF")).toBeTruthy();
+  });
+
   it("shows a notice when tax lines fail to load and the rest of the page still works", async () => {
     await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
     vi.spyOn(t.repos.taxLines, "list").mockRejectedValue(new Error("tax boom"));

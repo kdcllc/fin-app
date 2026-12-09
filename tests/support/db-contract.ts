@@ -70,10 +70,9 @@ export function describeDatabaseContract(
 
         const names = ["Water Co", "Power Co", "Gas Co"];
         for (const [index, result] of results.entries()) {
-          const rows = await db.select<{ name: string }>(
-            "SELECT name FROM payees WHERE id = ?",
-            [result.lastInsertId],
-          );
+          const rows = await db.select<{ name: string }>("SELECT name FROM payees WHERE id = ?", [
+            result.lastInsertId,
+          ]);
           expect(rows).toHaveLength(1);
           expect(rows[0].name).toBe(names[index]);
         }
@@ -171,15 +170,6 @@ export function describeDatabaseContract(
         expect(missingTableError).toBeInstanceOf(Error);
         expect((missingTableError as Error).message).toContain("no such table");
       });
-
-      it("rejects batch calls made inside a transaction (SQLite cannot nest)", async () => {
-        await expect(
-          db.transaction(async (tx) => {
-            await tx.batch([{ sql: "INSERT INTO payees (name) VALUES (?)", params: ["Nested"] }]);
-          }),
-        ).rejects.toThrow(/transaction within a transaction/);
-        expect(await count("payees")).toBe(0);
-      });
     });
 
     describe("transaction", () => {
@@ -211,14 +201,93 @@ export function describeDatabaseContract(
         await expect(
           db.transaction(async (tx) => {
             await tx.execute("INSERT INTO payees (name) VALUES (?)", ["Water Co"]);
-            await tx.execute(
-              "INSERT INTO payees (name, default_account_id) VALUES (?, ?)",
-              ["Ghost", 999],
-            );
+            await tx.execute("INSERT INTO payees (name, default_account_id) VALUES (?, ?)", [
+              "Ghost",
+              999,
+            ]);
           }),
         ).rejects.toBeInstanceOf(ForeignKeyViolationError);
 
         expect(await count("payees")).toBe(0);
+      });
+
+      const ins = (name: string) => ({
+        sql: "INSERT INTO payees (name) VALUES (?)",
+        params: [name],
+      });
+
+      it("runs a batch inline: commits with the transaction and returns per-statement results", async () => {
+        const results = await db.transaction(async (tx) => {
+          await tx.execute("INSERT INTO payees (name) VALUES (?)", ["First"]);
+          return tx.batch([ins("A"), ins("B")]);
+        });
+        expect(results).toHaveLength(2);
+        expect(results.every((r) => r.rowsAffected === 1)).toBe(true);
+        expect(results[1].lastInsertId).toBe(results[0].lastInsertId + 1);
+        expect(await count("payees")).toBe(3);
+      });
+
+      it("rolls the whole transaction back when an inline batch statement fails", async () => {
+        await expect(
+          db.transaction(async (tx) => {
+            await tx.execute("INSERT INTO payees (name) VALUES (?)", ["Before"]);
+            await tx.batch([
+              ins("A"),
+              {
+                sql: "INSERT INTO payees (name, default_account_id) VALUES (?, ?)",
+                params: ["Ghost", 999],
+              },
+            ]);
+          }),
+        ).rejects.toThrow(/batch statement 1 failed/);
+        expect(await count("payees")).toBe(0);
+      });
+
+      it("rolls an inline batch back when the work throws afterwards", async () => {
+        await expect(
+          db.transaction(async (tx) => {
+            await tx.batch([ins("A"), ins("B")]);
+            throw new Error("late failure");
+          }),
+        ).rejects.toThrow(/late failure/);
+        expect(await count("payees")).toBe(0);
+      });
+
+      it("commits a nested transaction with the outer one and rolls back with it", async () => {
+        await db.transaction(async (tx) => {
+          await tx.execute("INSERT INTO payees (name) VALUES (?)", ["Outer"]);
+          await tx.transaction(async (inner) => {
+            await inner.execute("INSERT INTO payees (name) VALUES (?)", ["Inner"]);
+          });
+        });
+        expect(await count("payees")).toBe(2);
+
+        await expect(
+          db.transaction(async (tx) => {
+            await tx.transaction(async (inner) => {
+              await inner.execute("INSERT INTO payees (name) VALUES (?)", ["Inner2"]);
+            });
+            throw new Error("outer failure");
+          }),
+        ).rejects.toThrow(/outer failure/);
+        expect(await count("payees")).toBe(2);
+      });
+
+      it("leaves none of a caught failed inline batch applied while earlier work commits", async () => {
+        await db.transaction(async (tx) => {
+          await tx.execute("INSERT INTO payees (name) VALUES (?)", ["Kept"]);
+          await tx
+            .batch([
+              ins("Doomed"),
+              {
+                sql: "INSERT INTO payees (name, default_account_id) VALUES (?, ?)",
+                params: ["Ghost", 999],
+              },
+            ])
+            .catch(() => undefined);
+        });
+        const names = await db.select<{ name: string }>("SELECT name FROM payees ORDER BY id");
+        expect(names.map((r) => r.name)).toEqual(["Kept"]);
       });
     });
   });

@@ -195,3 +195,20 @@
   margin: 0;
   padding-left: var(--space-5);
 }
+
+/* Statement OCR subsection (OcrModelsSection) */
+.ocr-models__list,
+.ocr-models__progress {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.ocr-models__progress {
+  list-style: none;
+  padding-left: 0;
+}
+
+.ocr-models__progress progress {
+  width: 12rem;
+  vertical-align: middle;
+}

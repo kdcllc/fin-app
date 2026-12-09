@@ -37,9 +37,16 @@ pub enum WorkbookWarning {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReadWorkbookError {
-    MissingFile { path: String },
-    NonXlsx { path: String },
-    OpenFailed { path: String, message: String },
+    MissingFile {
+        path: String,
+    },
+    NonXlsx {
+        path: String,
+    },
+    OpenFailed {
+        path: String,
+        message: String,
+    },
     ReadFailed {
         path: String,
         sheet_name: String,
@@ -65,12 +72,11 @@ pub fn read_xlsx_workbook_raw(path: String) -> Result<RawWorkbookPayload, ReadWo
         return Err(ReadWorkbookError::NonXlsx { path });
     }
 
-    let file_sha256 = compute_file_sha256(&workbook_path).map_err(|error| {
-        ReadWorkbookError::OpenFailed {
+    let file_sha256 =
+        compute_file_sha256(&workbook_path).map_err(|error| ReadWorkbookError::OpenFailed {
             path: path.clone(),
             message: format!("failed to read file bytes for hashing: {error}"),
-        }
-    })?;
+        })?;
 
     let mut workbook = open_workbook::<Xlsx<_>, _>(&workbook_path).map_err(|error| {
         ReadWorkbookError::OpenFailed {
@@ -97,13 +103,13 @@ pub fn read_xlsx_workbook_raw(path: String) -> Result<RawWorkbookPayload, ReadWo
             continue;
         }
 
-        let range = workbook
-            .worksheet_range(&sheet_name)
-            .map_err(|error| ReadWorkbookError::ReadFailed {
+        let range = workbook.worksheet_range(&sheet_name).map_err(|error| {
+            ReadWorkbookError::ReadFailed {
                 path: path.clone(),
                 sheet_name: sheet_name.clone(),
                 message: error.to_string(),
-            })?;
+            }
+        })?;
 
         let extracted = extract_sheet_rows(&range);
         sheets.push(RawSheetData {
@@ -330,7 +336,11 @@ mod tests {
     #[test]
     fn command_reads_fixture_year_sheet_and_surfaces_non_year_warning() {
         let fixture = fixture_path("task-02-1-reader.xlsx");
-        assert!(fixture.is_file(), "fixture must exist: {}", fixture.display());
+        assert!(
+            fixture.is_file(),
+            "fixture must exist: {}",
+            fixture.display()
+        );
 
         let payload = read_xlsx_workbook_raw(fixture.display().to_string())
             .expect("fixture workbook should load successfully");

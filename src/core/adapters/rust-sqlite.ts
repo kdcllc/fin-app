@@ -60,14 +60,44 @@ export async function openRustSqliteDatabase(bookPath: string): Promise<Database
     return runDirect(() => invoke<ExecuteResult>("db_execute", { sql, params }));
   }
 
+  let savepointCounter = 0;
+
+  /**
+   * Batch inside an open transaction: each statement runs inline via
+   * `db_execute` (no BEGIN/COMMIT of its own) wrapped in a SAVEPOINT so a
+   * failed batch leaves none of its statements applied even if the caller
+   * catches the error. The outer transaction owns commit/rollback.
+   */
+  async function inlineBatch(statements: BatchStatement[]): Promise<ExecuteResult[]> {
+    savepointCounter += 1;
+    const name = `batch_sp_${savepointCounter}`;
+    await directExecute(`SAVEPOINT ${name}`);
+    try {
+      const results: ExecuteResult[] = [];
+      for (const [index, statement] of statements.entries()) {
+        try {
+          results.push(await directExecute(statement.sql, statement.params));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw mapSqliteError(new Error(`batch statement ${index} failed: ${message}`));
+        }
+      }
+      await directExecute(`RELEASE ${name}`);
+      return results;
+    } catch (error) {
+      await directExecute(`ROLLBACK TO ${name}`);
+      await directExecute(`RELEASE ${name}`);
+      throw error;
+    }
+  }
+
   /** The Database handle the transaction work callback sees: dispatches
    * immediately (the transaction already owns the queue slot). */
   const txHandle: Database = {
     execute: directExecute,
     select: <T>(sql: string, params: SqlValue[] = []) =>
       runDirect(() => invoke<T[]>("db_select", { sql, params })),
-    batch: (statements: BatchStatement[]) =>
-      runDirect(() => invoke<ExecuteResult[]>("db_batch", { statements })),
+    batch: inlineBatch,
     transaction: <T>(work: (tx: Database) => Promise<T>) => work(txHandle),
   };
 

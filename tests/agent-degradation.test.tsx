@@ -13,8 +13,14 @@ import { DEFAULT_ACCOUNT_VIEW_STATE } from "../src/core/account-view-types";
 
 const reposStub: Repositories = {
   accounts: {} as Repositories["accounts"],
-  agentQueries: {} as Repositories["agentQueries"],
+  agentQueries: {
+    accountTree: vi.fn(async () => []),
+  } as unknown as Repositories["agentQueries"],
   chat: { listConversations: vi.fn(async () => []) } as unknown as Repositories["chat"],
+  changeSets: {
+    list: vi.fn(async () => []),
+  } as unknown as Repositories["changeSets"],
+  pdfLayouts: {} as Repositories["pdfLayouts"],
   taxLines: {
     list: vi.fn(async () => []),
     listMappings: vi.fn(async () => []),
@@ -155,6 +161,7 @@ const PAGE_HEADINGS: [nav: string, heading: string][] = [
   ["Payments", "Payments"],
   ["Reports", "Reports"],
   ["Ask", "Ask"],
+  ["Proposals", "Proposals"],
   ["Import", "Import"],
   ["Statements", "Statements"],
   ["Manage Entities", "Manage Entities"],
@@ -206,6 +213,12 @@ describe("app without Ollama", () => {
     for (const [label, heading] of PAGE_HEADINGS) {
       await user.click(within(nav).getByRole("button", { name: label }));
       await screen.findByRole("heading", { level: 1, name: heading });
+      if (label === "Proposals") {
+        // Wait for the async load to settle (real empty state), then assert no load error.
+        await screen.findByText("Nothing to review");
+        expect(screen.queryByText(/Could not load proposals/)).toBeNull();
+        expect(screen.queryByRole("alert")).toBeNull();
+      }
     }
     expect(openBookMock).toHaveBeenCalledWith("/tmp/fin-app/fin-app.db");
   });

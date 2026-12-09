@@ -43,3 +43,6 @@ _memory/loop/breaker-state.json
 _memory/loop/breaker-state.json.tmp.*
 _memory/loop/ledger.jsonl
 _memory/loop/attempts/
+
+# PDFium shared library (fetched by scripts/fetch-pdfium.mjs) — never commit
+src-tauri/pdfium/

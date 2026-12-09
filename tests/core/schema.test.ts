@@ -36,6 +36,9 @@ describe("test database schema (v9 ledger)", () => {
         "chat_tool_calls",
         "tax_lines",
         "account_tax_lines",
+        "pdf_layouts", // migration 0016
+        "change_sets",
+        "change_set_items",
       ]),
     );
     for (const dropped of ["payments", "categories", "payment_exports", "gnucash_matches"]) {
@@ -825,7 +828,7 @@ describe("migration 0015 ledger chat", () => {
     ).lastInsertId;
   }
 
-  it("seeds exactly the 30 tax lines in order with NULL txf_code", async () => {
+  it("seeds exactly the 30 tax lines in order with the 0017 txf codes", async () => {
     const rows = await t.db.select<{
       code: string;
       form: string;
@@ -837,7 +840,8 @@ describe("migration 0015 ledger chat", () => {
     }>("SELECT * FROM tax_lines ORDER BY sort_order");
     expect(rows).toHaveLength(30);
     expect(rows.map((r) => [r.code, r.form, r.line, r.kind])).toEqual(EXPECTED_TAX_LINES);
-    expect(rows.every((r) => r.txf_code === null && r.archived === 0)).toBe(true);
+    expect(rows.every((r) => r.archived === 0)).toBe(true);
+    expect(Object.fromEntries(rows.map((r) => [r.code, r.txf_code]))).toEqual(EXPECTED_TXF_CODES);
     const orders = rows.map((r) => r.sort_order);
     expect([...orders].sort((a, b) => a - b)).toEqual(orders);
     expect(new Set(orders).size).toBe(30);
@@ -987,5 +991,188 @@ describe("migration 0015 ledger chat", () => {
       { payee: null, amount_cents: 500 },
       { payee: null, amount_cents: -500 },
     ]);
+  });
+});
+
+/** Exact TXF codes from migration 0017 (GnuCash 5.9 txf.scm); HSA lines have none. */
+const EXPECTED_TXF_CODES: Record<string, string | null> = {
+  SCH_A_MEDICAL: "484",
+  SCH_A_STATE_LOCAL_TAX: "275",
+  SCH_A_REAL_ESTATE_TAX: "276",
+  SCH_A_PERSONAL_PROPERTY_TAX: "535",
+  SCH_A_MORTGAGE_INTEREST: "283",
+  SCH_A_CHARITY_CASH: "280",
+  SCH_A_CHARITY_NONCASH: "485",
+  SCH_C_GROSS_RECEIPTS: "293",
+  SCH_C_ADVERTISING: "304",
+  SCH_C_CAR_TRUCK: "306",
+  SCH_C_COMMISSIONS: "307",
+  SCH_C_CONTRACT_LABOR: "685",
+  SCH_C_INSURANCE: "310",
+  SCH_C_INTEREST_OTHER: "312",
+  SCH_C_LEGAL_PROFESSIONAL: "298",
+  SCH_C_OFFICE: "313",
+  SCH_C_RENT_OTHER: "300",
+  SCH_C_REPAIRS: "315",
+  SCH_C_SUPPLIES: "301",
+  SCH_C_TAXES_LICENSES: "316",
+  SCH_C_TRAVEL: "317",
+  SCH_C_MEALS: "294",
+  SCH_C_UTILITIES: "318",
+  SCH_C_OTHER: "302",
+  W2_WAGES: "460",
+  F1099_INT: "287",
+  F1099_DIV: "286",
+  F1099_NEC: "561",
+  HSA_CONTRIB: null,
+  HSA_DIST: null,
+};
+
+describe("migration 0016 pdf statements and change sets", () => {
+  let t: TestDb;
+  beforeEach(() => (t = openTestDb()));
+  afterEach(() => t.close());
+
+  async function account(): Promise<number> {
+    return (
+      await t.db.execute(
+        "INSERT INTO accounts (name, type, subtype, parent_id) VALUES ('Bank', 'ASSET', 'bank', (SELECT id FROM accounts WHERE system_role = 'root_asset'))",
+      )
+    ).lastInsertId;
+  }
+  const insertImport = (accountId: number, extra: string, values: unknown[]) =>
+    t.db.execute(
+      `INSERT INTO statement_imports (account_id, format, source_file, content_hash${extra ? ", " + extra.split("|")[0] : ""}) VALUES (?, ?, 'a', 'h'${extra ? ", " + extra.split("|")[1] : ""})`,
+      [accountId, ...values] as never[],
+    );
+
+  it("accepts format pdf and rejects unknown formats", async () => {
+    const a = await account();
+    await insertImport(a, "", ["pdf"]);
+    await expect(insertImport(a, "", ["xls"])).rejects.toThrow();
+  });
+
+  it("keeps the account index and defaults the new columns to NULL", async () => {
+    expect(await names(t, "index")).toContain("idx_statement_imports_account");
+    const a = await account();
+    const id = (await insertImport(a, "", ["ofx"])).lastInsertId;
+    const [row] = await t.db.select<Record<string, unknown>>(
+      "SELECT opening_balance_cents, opening_balance_date, extraction_method, checks_json FROM statement_imports WHERE id = ?",
+      [id],
+    );
+    expect(row).toEqual({
+      opening_balance_cents: null,
+      opening_balance_date: null,
+      extraction_method: null,
+      checks_json: null,
+    });
+  });
+
+  it("requires opening balance cents and date together and validates extraction_method", async () => {
+    const a = await account();
+    await insertImport(a, "opening_balance_cents, opening_balance_date|?, ?", [
+      "pdf",
+      100,
+      "2026-01-01",
+    ]);
+    await expect(insertImport(a, "opening_balance_cents|?", ["pdf", 100])).rejects.toThrow();
+    await expect(
+      insertImport(a, "opening_balance_date|?", ["pdf", "2026-01-01"]),
+    ).rejects.toThrow();
+    for (const method of ["text", "layout_ai", "ocr", "vision"]) {
+      await insertImport(a, "extraction_method|?", ["pdf", method]);
+    }
+    await expect(insertImport(a, "extraction_method|?", ["pdf", "magic"])).rejects.toThrow();
+  });
+
+  it("enforces pdf_layouts CHECK and UNIQUE(fingerprint), and nulls account_id on account delete", async () => {
+    const a = await account();
+    const ins = (fp: string, source: string, acct: number | null) =>
+      t.db.execute(
+        "INSERT INTO pdf_layouts (fingerprint, account_id, name, layout_json, source, created_at, updated_at) VALUES (?, ?, 'n', '{}', ?, 't', 't')",
+        [fp, acct, source],
+      );
+    const id = (await ins("fp1", "manual", a)).lastInsertId;
+    await expect(ins("fp1", "manual", null)).rejects.toThrow();
+    await expect(ins("fp2", "bogus", null)).rejects.toThrow();
+    await t.db.execute("DELETE FROM accounts WHERE id = ?", [a]);
+    const [row] = await t.db.select<{ account_id: number | null }>(
+      "SELECT account_id FROM pdf_layouts WHERE id = ?",
+      [id],
+    );
+    expect(row.account_id).toBeNull();
+  });
+
+  it("enforces change_sets and change_set_items CHECKs, UNIQUE(seq) and cascade", async () => {
+    const insSet = (origin: string, status: string) =>
+      t.db.execute(
+        "INSERT INTO change_sets (title, origin, status, created_at) VALUES ('t', ?, ?, 'now')",
+        [origin, status],
+      );
+    await expect(insSet("robot", "staged")).rejects.toThrow();
+    await expect(insSet("agent", "weird")).rejects.toThrow();
+    const setId = (await insSet("agent", "staged")).lastInsertId;
+    const insItem = (seq: number, kind: string, extra = "", values: unknown[] = []) =>
+      t.db.execute(
+        `INSERT INTO change_set_items (change_set_id, seq, kind, before_json, after_json${extra ? ", " + extra.split("|")[0] : ""}) VALUES (?, ?, ?, '{}', '{}'${extra ? ", " + extra.split("|")[1] : ""})`,
+        [setId, seq, kind, ...values] as never[],
+      );
+    const itemId = (await insItem(1, "set_payee")).lastInsertId;
+    await expect(insItem(1, "set_payee")).rejects.toThrow();
+    await expect(insItem(2, "bogus_kind")).rejects.toThrow();
+    await expect(insItem(3, "set_payee", "decision|?", ["maybe"])).rejects.toThrow();
+    await expect(insItem(4, "set_payee", "applied|?", [2])).rejects.toThrow();
+    const [row] = await t.db.select<{ decision: string; applied: number }>(
+      "SELECT decision, applied FROM change_set_items WHERE id = ?",
+      [itemId],
+    );
+    expect(row).toEqual({ decision: "pending", applied: 0 });
+    await t.db.execute("DELETE FROM change_sets WHERE id = ?", [setId]);
+    expect(await t.db.select("SELECT 1 FROM change_set_items")).toEqual([]);
+  });
+
+  it("upgrades a v15 book preserving statement rows and lines", async () => {
+    const old = openTestDb({ upToVersion: 15 });
+    try {
+      const acct = (
+        await old.db.execute(
+          "INSERT INTO accounts (name, type, subtype, parent_id) VALUES ('Bank', 'ASSET', 'bank', (SELECT id FROM accounts WHERE system_role = 'root_asset'))",
+        )
+      ).lastInsertId;
+      const imp = (
+        await old.db.execute(
+          "INSERT INTO statement_imports (account_id, format, source_file, content_hash, ledger_balance_cents, ledger_balance_date, created_count) VALUES (?, 'csv', 'a.csv', 'h', 500, '2026-01-31', 3)",
+          [acct],
+        )
+      ).lastInsertId;
+      await old.db.execute(
+        "INSERT INTO statement_import_lines (import_id, account_id, line_key, action) VALUES (?, ?, 'k', 'ignored')",
+        [imp, acct],
+      );
+      old.applyRemainingMigrations();
+      const [row] = await old.db.select<Record<string, unknown>>(
+        "SELECT id, format, content_hash, ledger_balance_cents, created_count, opening_balance_cents, checks_json FROM statement_imports",
+      );
+      expect(row).toEqual({
+        id: imp,
+        format: "csv",
+        content_hash: "h",
+        ledger_balance_cents: 500,
+        created_count: 3,
+        opening_balance_cents: null,
+        checks_json: null,
+      });
+      expect(
+        await old.db.select("SELECT line_key FROM statement_import_lines WHERE import_id = ?", [
+          imp,
+        ]),
+      ).toEqual([{ line_key: "k" }]);
+      await old.db.execute(
+        "INSERT INTO statement_imports (account_id, format, source_file, content_hash) VALUES (?, 'pdf', 'a.pdf', 'h2')",
+        [acct],
+      );
+    } finally {
+      old.close();
+    }
   });
 });

@@ -821,3 +821,51 @@ describe("batch SQL shape", () => {
     }
   });
 });
+
+describe("PDF statement columns", () => {
+  it("persists and lists opening balance, extraction method and checks for a pdf import", async () => {
+    const checks = JSON.stringify({ ok: true, checks: [] });
+    const r = await repo.commitImport(
+      baseInput({
+        format: "pdf",
+        statement_key: null,
+        source_file: "march.pdf",
+        content_hash: "pdfhash",
+        opening_balance: { amount_cents: -2500, date: "2024-03-01" },
+        extraction_method: "layout_ai",
+        checks_json: checks,
+        ignored: [{ line_key: "p1" }],
+      }),
+    );
+    const [row] = await repo.listImports(checking.id);
+    expect(row.id).toBe(r.import_id);
+    expect(row.format).toBe("pdf");
+    expect(row.opening_balance_cents).toBe(-2500);
+    expect(row.opening_balance_date).toBe("2024-03-01");
+    expect(row.extraction_method).toBe("layout_ai");
+    expect(row.checks_json).toBe(checks);
+  });
+
+  it("leaves the new columns NULL for OFX and CSV commits (fields absent or explicit null)", async () => {
+    await repo.commitImport(baseInput({ ignored: [{ line_key: "a" }] }));
+    await repo.commitImport(
+      baseInput({
+        format: "csv",
+        statement_key: null,
+        source_file: "x.csv",
+        opening_balance: null,
+        extraction_method: null,
+        checks_json: null,
+        ignored: [{ line_key: "b" }],
+      }),
+    );
+    const rows = await repo.listImports(checking.id);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.opening_balance_cents).toBeNull();
+      expect(row.opening_balance_date).toBeNull();
+      expect(row.extraction_method).toBeNull();
+      expect(row.checks_json).toBeNull();
+    }
+  });
+});

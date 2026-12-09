@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Button, DataTable, Dialog, EmptyState, InlineAlert } from "../../components";
-import type { LedgerAccount, TaxLine } from "../../core";
+import type { LedgerAccount, Repositories, TaxLine } from "../../core";
 import { accountPath, taxLineShortLabel } from "./account-utils";
+import { TxfExportDialog } from "./TxfExportDialog";
 
 export interface TaxLineRow {
   account: LedgerAccount;
@@ -13,16 +15,35 @@ export interface TaxLinesDialogProps {
   accountsById: Map<number, LedgerAccount>;
   unavailable: string | null;
   onClose: () => void;
+  /** When provided, the dialog offers "Export TXF…". */
+  repos?: Repositories;
 }
 
 /** Read-only summary of which accounts carry a tax line; editing happens in the account form. */
-export function TaxLinesDialog({ rows, accountsById, unavailable, onClose }: TaxLinesDialogProps) {
+export function TaxLinesDialog({
+  rows,
+  accountsById,
+  unavailable,
+  onClose,
+  repos,
+}: TaxLinesDialogProps) {
+  const [exportOpen, setExportOpen] = useState(false);
+  if (exportOpen && repos !== undefined) {
+    return <TxfExportDialog repos={repos} onClose={() => setExportOpen(false)} />;
+  }
   return (
     <Dialog
       open
       title="Tax lines"
       onClose={onClose}
-      footer={<Button onClick={onClose}>Close</Button>}
+      footer={
+        <>
+          {repos !== undefined ? (
+            <Button onClick={() => setExportOpen(true)}>Export TXF…</Button>
+          ) : null}
+          <Button onClick={onClose}>Close</Button>
+        </>
+      }
     >
       {unavailable !== null ? (
         <InlineAlert tone="error">Tax lines are unavailable: {unavailable}</InlineAlert>

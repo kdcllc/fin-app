@@ -46,6 +46,15 @@ updater public key. Any build that produces updater artifacts (including
 `~/.tauri/fin-app.key`. Without it, Tauri fails the bundle when a pubkey is
 configured but no signing key is present.
 
+Before `npm run tauri build`, run `node scripts/fetch-pdfium.mjs` to download the
+pinned PDFium library into `src-tauri/pdfium/` (`bundle.resources` in
+`tauri.conf.json` lists `pdfium`). Without it, `build.rs` creates an empty
+`src-tauri/pdfium/` and the bundle ships without PDFium, so PDF import fails at
+runtime. The fetch script extracts only the library file, so the PDFium licence
+text (`LICENSE` in the pdfium-binaries archive) is not copied into the bundle;
+this is a known gap tracked as a backlog item. Licence details are in
+`THIRD_PARTY_NOTICES.md`.
+
 In CI, the platform build jobs (`build-tauri`) run on PRs, pushes to `main`, and
 `v*` tags. Non-release builds disable updater artifacts via a workflow overlay
 (`src-tauri/ci-updater-off.json`, written at build time) so they never need the
@@ -54,6 +63,11 @@ installers are uploaded as workflow artifacts and `verify-release` checks that
 Linux, Windows, and macOS installers are all present. Because `fin-app` is a public
 repo, these standard GitHub-hosted runner jobs (including macOS and Windows) do not
 consume Actions minutes; the 10x/2x minute multipliers apply only to private repos.
+
+Each `build-tauri` job runs `node scripts/fetch-pdfium.mjs --target <platform>`
+(`linux-x64`, `win-x64`, or `mac-arm64`) so the bundle includes PDFium, and the
+`quality-rust` job fetches PDFium plus the OCR models
+(`scripts/fetch-ocr-models.mjs`) before `cargo test`.
 
 ## Private key backup
 
@@ -97,7 +111,8 @@ CI on a release run:
 - Runs quality gates (lint, tests, clippy).
 - Builds installers on Linux, Windows, and macOS — on release runs these jobs are
   serialized to avoid a `latest.json` race (see workflow comments in
-  `.github/workflows/ci.yml`); pushes to `main` never run concurrently.
+  `.github/workflows/ci.yml`); pushes to `main` never run concurrently. Each build
+  job fetches the PDFium library for its target before bundling.
 - Signs updater artifacts with the minisign key.
 - Publishes bundles, `.sig` files, and `latest.json` to
   the GitHub Release for the tag on `kdcllc/fin-app`.

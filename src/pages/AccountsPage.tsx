@@ -834,6 +834,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
 
       {taxDialogOpen ? (
         <TaxLinesDialog
+          repos={repos}
           rows={taxRows}
           accountsById={accountsById}
           unavailable={taxError}

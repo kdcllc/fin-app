@@ -216,3 +216,31 @@
   justify-content: flex-end;
   gap: var(--space-2);
 }
+
+/* TXF export dialog */
+.accounts-txf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.accounts-txf__modes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+}
+
+.accounts-txf__hint {
+  margin-left: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.accounts-txf__skipped h3 {
+  margin: 0 0 var(--space-1);
+}
+
+.accounts-txf__note {
+  color: var(--color-text-muted);
+}

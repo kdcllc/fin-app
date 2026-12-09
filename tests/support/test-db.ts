@@ -106,44 +106,78 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
 
   const calls: RecordedDbCall[] = [];
 
-  const db: Database = {
-    async execute(sql: string, params: SqlValue[] = []): Promise<ExecuteResult> {
-      calls.push({ kind: "execute", sql });
+  async function execute(sql: string, params: SqlValue[] = []): Promise<ExecuteResult> {
+    calls.push({ kind: "execute", sql });
+    try {
+      const result = raw.prepare(sql).run(...params);
+      return { lastInsertId: Number(result.lastInsertRowid), rowsAffected: result.changes };
+    } catch (error) {
+      throw mapSqliteError(error);
+    }
+  }
+
+  async function select<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
+    calls.push({ kind: "select", sql });
+    try {
+      return raw.prepare(sql).all(...params) as T[];
+    } catch (error) {
+      throw mapSqliteError(error);
+    }
+  }
+
+  // Identical semantics to the Rust backend's db_batch statement loop:
+  // per-statement results, and the error names the failing statement index
+  // (same message shape). Transaction control is the caller's job.
+  function runStatements(statements: BatchStatement[]): ExecuteResult[] {
+    calls.push({ kind: "batch", sql: statements.map((statement) => statement.sql).join(";\n") });
+    const results: ExecuteResult[] = [];
+    for (const [index, statement] of statements.entries()) {
       try {
-        const result = raw.prepare(sql).run(...params);
-        return { lastInsertId: Number(result.lastInsertRowid), rowsAffected: result.changes };
+        const result = raw.prepare(statement.sql).run(...statement.params);
+        results.push({
+          lastInsertId: Number(result.lastInsertRowid),
+          rowsAffected: result.changes,
+        });
       } catch (error) {
-        throw mapSqliteError(error);
+        const message = error instanceof Error ? error.message : String(error);
+        throw mapSqliteError(new Error(`batch statement ${index} failed: ${message}`));
       }
-    },
-    async select<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
-      calls.push({ kind: "select", sql });
-      try {
-        return raw.prepare(sql).all(...params) as T[];
-      } catch (error) {
-        throw mapSqliteError(error);
-      }
-    },
-    // Identical semantics to the Rust backend's db_batch: every statement in
-    // ONE transaction, rollback-all on any failure, per-statement results,
-    // and the error names the failing statement index (same message shape).
+    }
+    return results;
+  }
+
+  let savepointCounter = 0;
+
+  // The handle `transaction` work callbacks see: a plain object of closures
+  // (spreadable). Batch runs inline inside a SAVEPOINT; a nested transaction
+  // runs inline in the already-open transaction.
+  const txHandle: Database = {
+    execute,
+    select,
     async batch(statements: BatchStatement[]): Promise<ExecuteResult[]> {
-      calls.push({ kind: "batch", sql: statements.map((statement) => statement.sql).join(";\n") });
+      savepointCounter += 1;
+      const name = `batch_sp_${savepointCounter}`;
+      raw.exec(`SAVEPOINT ${name}`);
+      try {
+        const results = runStatements(statements);
+        raw.exec(`RELEASE ${name}`);
+        return results;
+      } catch (error) {
+        raw.exec(`ROLLBACK TO ${name}`);
+        raw.exec(`RELEASE ${name}`);
+        throw error;
+      }
+    },
+    transaction: <T>(work: (tx: Database) => Promise<T>) => work(txHandle),
+  };
+
+  const db: Database = {
+    execute,
+    select,
+    async batch(statements: BatchStatement[]): Promise<ExecuteResult[]> {
       raw.exec("BEGIN");
       try {
-        const results: ExecuteResult[] = [];
-        for (const [index, statement] of statements.entries()) {
-          try {
-            const result = raw.prepare(statement.sql).run(...statement.params);
-            results.push({
-              lastInsertId: Number(result.lastInsertRowid),
-              rowsAffected: result.changes,
-            });
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            throw mapSqliteError(new Error(`batch statement ${index} failed: ${message}`));
-          }
-        }
+        const results = runStatements(statements);
         raw.exec("COMMIT");
         return results;
       } catch (error) {
@@ -154,7 +188,7 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
     async transaction<T>(work: (tx: Database) => Promise<T>): Promise<T> {
       raw.exec("BEGIN IMMEDIATE");
       try {
-        const result = await work(db);
+        const result = await work(txHandle);
         raw.exec("COMMIT");
         return result;
       } catch (error) {

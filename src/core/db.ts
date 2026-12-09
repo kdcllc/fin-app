@@ -33,14 +33,18 @@ export interface Database {
    * Run every statement inside ONE SQLite transaction, in order, and return
    * one `ExecuteResult` per statement. If any statement fails, the whole
    * batch rolls back and the error names the failing statement index.
-   * Must not be called from inside `transaction` — SQLite cannot nest
-   * transactions, and the adapters let that failure propagate.
+   * Called on the handle passed to `transaction`, the statements run inline
+   * in that already-open transaction (inside a SAVEPOINT, so a failed batch
+   * leaves none of its statements applied even if the caller catches the
+   * error); the outer transaction decides commit or rollback.
    */
   batch(statements: BatchStatement[]): Promise<ExecuteResult[]>;
   /**
    * Run all operations in `work` in a single SQLite transaction.
    * The adapter must commit on success and roll back on error; commit and
    * rollback failures propagate — they are never swallowed.
+   * `transaction` called on the handle passed to `work` runs its work inline,
+   * atomic with the outer transaction (no BEGIN/COMMIT of its own).
    */
   transaction<T>(work: (tx: Database) => Promise<T>): Promise<T>;
 }

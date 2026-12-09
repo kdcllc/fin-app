@@ -1,0 +1,76 @@
+V042
+Afin-app 0.8.0
+D02/03/2026
+^
+TD
+N484
+C1
+L1
+D03/15/2025
+$-123.45
+PDr. Smith
+XCheckup
+^
+TD
+N484
+C1
+L1
+D04/01/2025
+$23.45
+PDr. Smith
+XRefund
+^
+TD
+N276
+C1
+L1
+D04/10/2025
+$-1000.00
+PCounty
+X
+^
+TD
+N276
+C1
+L1
+D10/10/2025
+$-1000.01
+PCounty
+X
+^
+TD
+N280
+C1
+L1
+D12/25/2025
+$-50.00
+PChurch
+X
+^
+TD
+N460
+C1
+L1
+D01/01/2025
+$5000.00
+PAcme Corp
+XJan pay
+^
+TD
+N460
+C1
+L1
+D12/31/2025
+$2500.50
+PAcme Corp
+XDecpay bonus
+^
+TD
+N287
+C1
+L1
+D06/30/2025
+$0.05
+PFirst Bank
+X
+^

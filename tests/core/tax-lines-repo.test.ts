@@ -25,7 +25,7 @@ describe("tax lines repo", () => {
     expect(lines[0]).toMatchObject({
       code: "SCH_A_MEDICAL",
       line: "1",
-      txfCode: null,
+      txfCode: "484",
       archived: false,
     });
     expect(lines[24].line).toBeNull();

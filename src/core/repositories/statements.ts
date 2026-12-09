@@ -5,6 +5,7 @@
  */
 import type { BatchStatement, Database, SqlValue } from "../db";
 import { mapSqliteError } from "../errors";
+import type { PdfExtractionMethod } from "../pdf-types";
 import {
   StatementImportError,
   type CsvMapping,
@@ -75,6 +76,10 @@ export interface StatementCommitInput {
   period_start: string | null;
   period_end: string | null;
   ledger_balance: { amount_cents: number; date: string } | null;
+  /** Absent = NULL (OFX/CSV). */
+  opening_balance?: { amount_cents: number; date: string } | null;
+  extraction_method?: PdfExtractionMethod | null;
+  checks_json?: string | null;
   statement_key: string | null;
   csv_profile: { header_signature: string; mapping: CsvMapping } | null;
   payees_to_create: string[];
@@ -295,8 +300,9 @@ export function createStatementsRepo(db: Database): StatementsRepo {
       add(
         `INSERT INTO statement_imports (account_id, format, source_file, content_hash, period_start,
            period_end, ledger_balance_cents, ledger_balance_date, created_count, linked_count,
-           ignored_count, skipped_count, unparsed_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ignored_count, skipped_count, unparsed_count, opening_balance_cents,
+           opening_balance_date, extraction_method, checks_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           input.account_id,
           input.format,
@@ -311,6 +317,10 @@ export function createStatementsRepo(db: Database): StatementsRepo {
           input.ignored.length,
           input.skipped_count,
           input.unparsed_count,
+          input.opening_balance?.amount_cents ?? null,
+          input.opening_balance?.date ?? null,
+          input.extraction_method ?? null,
+          input.checks_json ?? null,
         ],
       );
       for (const name of input.payees_to_create) {
@@ -442,6 +452,9 @@ export function createStatementsRepo(db: Database): StatementsRepo {
                 i.linked_count AS linked_count, i.ignored_count AS ignored_count,
                 i.skipped_count AS skipped_count, i.unparsed_count AS unparsed_count,
                 i.imported_at AS imported_at, i.undone_at AS undone_at,
+                i.opening_balance_cents AS opening_balance_cents,
+                i.opening_balance_date AS opening_balance_date,
+                i.extraction_method AS extraction_method, i.checks_json AS checks_json,
                 (i.undone_at IS NULL AND NOT EXISTS (
                   SELECT 1 FROM statement_import_lines l
                   JOIN splits s ON s.transaction_id = l.transaction_id

@@ -6,6 +6,10 @@ mod gnucash_xml;
 mod hardware;
 mod llm_ollama;
 mod llm_types;
+mod ocr;
+mod pdf;
+#[cfg(test)]
+mod pdf_fixtures_tests;
 mod readonly_sql;
 mod report_csv;
 mod report_pdf;
@@ -17,6 +21,7 @@ mod shared_lock;
 mod shared_sync;
 mod shared_types;
 mod statement_file;
+mod txf_file;
 mod xlsx_reader;
 
 use std::fs::OpenOptions;
@@ -109,6 +114,12 @@ pub fn run() {
             if cfg!(target_os = "macos") {
                 app.set_menu(app_menu(app.handle())?)?;
             }
+            {
+                use tauri::Manager;
+                if let Ok(dir) = app.path().resource_dir() {
+                    pdf::set_resource_dir(dir.join("pdfium"));
+                }
+            }
             let handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("shared-book-heartbeat".into())
@@ -138,6 +149,12 @@ pub fn run() {
             gnucash_reader::gnucash_list_transactions,
             gnucash_book::gnucash_read_book,
             statement_file::read_statement_file,
+            pdf::pdf_extract_text,
+            pdf::pdf_render_page,
+            ocr::ocr_models_status,
+            ocr::ocr_models_download,
+            ocr::ocr_pdf_page,
+            txf_file::write_txf_file,
             llm_ollama::llm_status,
             llm_ollama::llm_list_models,
             llm_ollama::llm_loaded_models,

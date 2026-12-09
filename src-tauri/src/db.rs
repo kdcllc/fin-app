@@ -69,10 +69,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         10,
         include_str!("../migrations/0010_gnucash_import_links.sql"),
     ),
-    (
-        11,
-        include_str!("../migrations/0011_reconciliations.sql"),
-    ),
+    (11, include_str!("../migrations/0011_reconciliations.sql")),
     (
         12,
         include_str!("../migrations/0012_reconciliation_transaction_count.sql"),
@@ -80,6 +77,11 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     (13, include_str!("../migrations/0013_statement_import.sql")),
     (14, include_str!("../migrations/0014_account_views.sql")),
     (15, include_str!("../migrations/0015_ledger_chat.sql")),
+    (
+        16,
+        include_str!("../migrations/0016_pdf_statements_proposals.sql"),
+    ),
+    (17, include_str!("../migrations/0017_txf_codes.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1108,10 +1110,12 @@ mod tests {
             "the shared book changed since it was copied: m"
         );
         assert_eq!(
-            BackendError::SharedConflict("the shared file differs from the last synced copy".into())
-                .to_string()
-                .matches("the shared book changed since it was copied")
-                .count(),
+            BackendError::SharedConflict(
+                "the shared file differs from the last synced copy".into()
+            )
+            .to_string()
+            .matches("the shared book changed since it was copied")
+            .count(),
             1
         );
         assert_eq!(
@@ -1135,12 +1139,14 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0015).
+    /// Tables after all shipped migrations (0001–0017).
     const EXPECTED_TABLES: &[&str] = &[
         "account_tax_lines",
         "account_view_state",
         "account_views",
         "accounts",
+        "change_set_items",
+        "change_sets",
         "chat_conversations",
         "chat_messages",
         "chat_tool_calls",
@@ -1149,6 +1155,7 @@ mod tests {
         "import_log",
         "legacy_category_map",
         "payees",
+        "pdf_layouts",
         "reconciliations",
         "recurring_bill_suggestion_dismissals",
         "recurring_bills",
@@ -1254,7 +1261,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 15, "latest migration should be version 15");
+        assert_eq!(LATEST_VERSION, 17, "latest migration should be version 17");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -1972,14 +1979,26 @@ mod tests {
         }
         assert_eq!(user_version(&inspect(&book.path)).unwrap(), 11);
         let account_id_before: i64 = inspect(&book.path)
-            .query_row("SELECT account_id FROM reconciliations WHERE id = 7", [], |r| r.get(0))
+            .query_row(
+                "SELECT account_id FROM reconciliations WHERE id = 7",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
 
         let _state = open_session(&book.path_str());
 
         let conn = inspect(&book.path);
         assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
-        let row: (Option<i64>, String, i64, String, i64, String, Option<String>) = conn
+        let row: (
+            Option<i64>,
+            String,
+            i64,
+            String,
+            i64,
+            String,
+            Option<String>,
+        ) = conn
             .query_row(
                 "SELECT transaction_count, statement_date, ending_balance_cents, status,
                         split_count, started_at, finished_at
@@ -2006,9 +2025,16 @@ mod tests {
         assert_eq!(row.5, "2026-02-01T00:00:00Z");
         assert_eq!(row.6.as_deref(), Some("2026-02-02T00:00:00Z"));
         let account_id_after: i64 = conn
-            .query_row("SELECT account_id FROM reconciliations WHERE id = 7", [], |r| r.get(0))
+            .query_row(
+                "SELECT account_id FROM reconciliations WHERE id = 7",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
-        assert_eq!(account_id_after, account_id_before, "account_id must be unchanged");
+        assert_eq!(
+            account_id_after, account_id_before,
+            "account_id must be unchanged"
+        );
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }
 
@@ -2053,7 +2079,7 @@ mod tests {
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, &MIGRATIONS[..14]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 14);
-        apply_migrations(&mut conn, &MIGRATIONS[14..]).unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[14..15]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 15);
         let tables = table_names(&conn);
         for name in [
@@ -2069,6 +2095,112 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM tax_lines", [], |r| r.get(0))
             .unwrap();
         assert_eq!(seeded, 30);
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn v15_book_upgrades_to_v16_preserving_statement_rows_and_accepting_pdf() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..15]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 15);
+        let account_id: i64 = conn
+            .query_row("SELECT id FROM accounts ORDER BY id LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        conn.execute(
+            "INSERT INTO statement_imports (id, account_id, format, source_file, content_hash,
+               period_start, period_end, ledger_balance_cents, ledger_balance_date, created_count)
+             VALUES (7, ?1, 'ofx', 'a.ofx', 'abc', '2026-01-01', '2026-01-31', 12345, '2026-01-31', 2)",
+            [account_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO statement_import_lines (id, import_id, account_id, line_key, action)
+             VALUES (9, 7, ?1, 'k1', 'ignored')",
+            [account_id],
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn, &MIGRATIONS[15..]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 17);
+
+        let row: (i64, String, String, i64, i64, Option<i64>, Option<String>) = conn
+            .query_row(
+                "SELECT id, format, content_hash, ledger_balance_cents, created_count,
+                        opening_balance_cents, extraction_method
+                 FROM statement_imports WHERE id = 7",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (7, "ofx".into(), "abc".into(), 12345, 2, None, None),
+            "existing statement_imports row must survive with NULL new columns"
+        );
+        let line_key: String = conn
+            .query_row(
+                "SELECT line_key FROM statement_import_lines WHERE id = 9 AND import_id = 7",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(line_key, "k1");
+        assert!(
+            index_names(&conn).contains(&"idx_statement_imports_account".to_string()),
+            "idx_statement_imports_account must be recreated"
+        );
+
+        conn.execute(
+            "INSERT INTO statement_imports (account_id, format, source_file, content_hash,
+               opening_balance_cents, opening_balance_date, extraction_method, checks_json)
+             VALUES (?1, 'pdf', 'a.pdf', 'def', 100, '2026-01-01', 'text', '{}')",
+            [account_id],
+        )
+        .expect("format='pdf' must be accepted");
+        assert!(
+            conn.execute(
+                "INSERT INTO statement_imports (account_id, format, source_file, content_hash)
+                 VALUES (?1, 'xls', 'a', 'b')",
+                [account_id],
+            )
+            .is_err(),
+            "unknown format must be rejected"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO statement_imports (account_id, format, source_file, content_hash,
+                   opening_balance_cents) VALUES (?1, 'pdf', 'a', 'b', 5)",
+                [account_id],
+            )
+            .is_err(),
+            "opening balance cents without date must be rejected"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO statement_imports (account_id, format, source_file, content_hash,
+                   extraction_method) VALUES (?1, 'pdf', 'a', 'b', 'magic')",
+                [account_id],
+            )
+            .is_err(),
+            "unknown extraction method must be rejected"
+        );
+        let tables = table_names(&conn);
+        for name in ["change_set_items", "change_sets", "pdf_layouts"] {
+            assert!(tables.iter().any(|t| t == name), "missing table {name}");
+        }
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }
 
