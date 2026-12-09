@@ -69,12 +69,13 @@ fn remove_with_sidecars(path: &Path) {
 
 /// Copy `from` to `to`, fsync it, and verify the SHA-256 equals `expected_sha`.
 fn copy_synced_verified(from: &Path, to: &Path, expected_sha: &str) -> Result<(), BackendError> {
-    fs::copy(from, to).map_err(io_err)?;
+    let ctx = |e: std::io::Error| BackendError::Io(format!("copy to {}: {e}", to.display()));
+    backup::copy_contents(from, to).map_err(ctx)?;
     fs::OpenOptions::new()
         .write(true)
         .open(to)
         .and_then(|f| f.sync_all())
-        .map_err(io_err)?;
+        .map_err(ctx)?;
     let (_, sha) = sha256_file(to)?;
     if sha != expected_sha {
         return Err(BackendError::Io("copy verification failed".into()));
@@ -383,7 +384,8 @@ fn write_back_steps(
     // (e) caller's lock-ownership check
     precheck()?;
     // (f) atomic replace
-    fs::rename(share_tmp, shared_path).map_err(io_err)?;
+    fs::rename(share_tmp, shared_path)
+        .map_err(|e| BackendError::Io(format!("replace {}: {e}", shared_path.display())))?;
     let shared_fingerprint = fingerprint(shared_path)?;
     // (g) record the sync
     let (_, local_sha256) = sha256_file(&working_copy_path(local_dir))?;
