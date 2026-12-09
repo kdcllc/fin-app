@@ -271,7 +271,9 @@ describe("page states and validation", () => {
   it("shows the account name under the page heading", async () => {
     renderPage();
     const heading = await screen.findByRole("heading", { level: 1, name: "Reconcile" });
-    expect(within(heading.closest("header") as HTMLElement).getByText("Checking E")).toBeTruthy();
+    expect(
+      await within(heading.closest("header") as HTMLElement).findByText("Checking E"),
+    ).toBeTruthy();
   });
 
   it("refuses Start without a parsable ending balance and shows the message", async () => {
@@ -467,7 +469,7 @@ describe("page parts and fallbacks", () => {
     renderPage({ ...t.repos, ledger: missingLedger } as Repositories);
     const heading = await screen.findByRole("heading", { level: 1, name: "Reconcile" });
     expect(
-      within(heading.closest("header") as HTMLElement).getByText(`Account ${checking.id}`),
+      await within(heading.closest("header") as HTMLElement).findByText(`Account ${checking.id}`),
     ).toBeTruthy();
   });
 

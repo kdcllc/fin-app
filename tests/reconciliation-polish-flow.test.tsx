@@ -186,7 +186,7 @@ describe("Register -> Reconcile button (B19)", () => {
     const header = (await screen.findByRole("heading", { level: 1, name: "Reconcile" })).closest(
       "header",
     ) as HTMLElement;
-    expect(within(header).getByText("Checking P")).toBeTruthy();
+    expect(await within(header).findByText("Checking P")).toBeTruthy();
   });
 
   it("disables the Reconcile button for an EXPENSE account", async () => {

@@ -113,7 +113,7 @@ describe("GnuCashPage", () => {
     await renderPage();
 
     expect(screen.getByRole("tab", { name: "Link book", selected: true })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
 
     await clickTab(user, "Account mapping");
     await screen.findByRole("heading", { name: "Fin-app accounts" });
@@ -1477,10 +1477,10 @@ describe("GnuCashPage link, mapping and import review", () => {
     await renderPage();
     const facts = await screen.findByRole("heading", { name: "Linked book" });
     const card = facts.closest("section") as HTMLElement;
-    expect(within(card).getByText("/tmp/fixture-book.gnucash")).toBeTruthy();
-    expect(within(card).getByText(String(fixture.probe.schemaVersion))).toBeTruthy();
-    expect(within(card).getByText(String(fixture.accounts.length))).toBeTruthy();
-    expect(within(card).getByText("2026-01-02T03:04:05.000Z")).toBeTruthy();
+    expect(await within(card).findByText("/tmp/fixture-book.gnucash")).toBeTruthy();
+    expect(await within(card).findByText(String(fixture.probe.schemaVersion))).toBeTruthy();
+    expect(await within(card).findByText(String(fixture.accounts.length))).toBeTruthy();
+    expect(await within(card).findByText("2026-01-02T03:04:05.000Z")).toBeTruthy();
   });
 
   it("offers an empty state and a blocking reason when no book is linked", async () => {
