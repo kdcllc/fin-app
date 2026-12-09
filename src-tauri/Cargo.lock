@@ -1354,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "fin-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "calamine",
  "flate2",
