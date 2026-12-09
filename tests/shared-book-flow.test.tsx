@@ -17,6 +17,12 @@ const NOW_S = Math.floor(Date.now() / 1000);
 
 const reposStub: Repositories = {
   accounts: {} as Repositories["accounts"],
+  agentQueries: {} as Repositories["agentQueries"],
+  chat: { listConversations: vi.fn(async () => []) } as unknown as Repositories["chat"],
+  taxLines: {
+    list: vi.fn(async () => []),
+    listMappings: vi.fn(async () => []),
+  } as unknown as Repositories["taxLines"],
   accountViews: {
     list: vi.fn(async () => []),
     getState: vi.fn(async () => DEFAULT_ACCOUNT_VIEW_STATE),

@@ -69,9 +69,20 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
+- **Ask page** — a local chat over the open book. It uses only a local Ollama model over
+  loopback; cloud models are refused. Answers cite the transactions they come from, and
+  amounts are checked against the tool results (a figure check, plus one repair turn when
+  a figure is not found). Tax answers carry a "not tax advice" disclaimer. Chat history is
+  saved in the book. Without Ollama the page asks you to set it up in Settings.
+- **AI assistant settings** — in Settings: pick the Ollama model, with a hardware profile
+  and tier recommendation, and context size. An opt-in read-only SQL tool is off by
+  default; when on, queries can only read the assistant views and results are shown with
+  the SQL.
+- **Tax lines** — assign a tax line to an account on the Accounts page; the assistant's
+  tax questions use these assignments (its `tax_line_summary` tool).
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and
   prompts to restart; release publishing is documented in
   [docs/RELEASING.md](docs/RELEASING.md).
@@ -122,18 +133,19 @@ See the [Tauri Linux prerequisites](https://tauri.app/start/prerequisites/) for 
 
 ## Commands
 
-| Command                | What it does                                                       |
-| ---------------------- | ------------------------------------------------------------------ |
-| `npm install`          | Install JS dependencies                                            |
-| `npm run tauri dev`    | Launch the desktop app with hot reload (Vite on :1420)             |
-| `npm run tauri build`  | Build the release binary + installers (`src-tauri/target/release`) |
-| `npm run dev`          | Frontend-only Vite dev server                                      |
-| `npm run build`        | Type-check (`tsc`) and build the frontend bundle                   |
-| `npm run lint`         | ESLint over `src/` and `tests/`                                    |
-| `npm run format`       | Prettier write                                                     |
-| `npm run format:check` | Prettier check (CI-safe)                                           |
-| `cargo fmt --check`    | Rust formatting check (run in `src-tauri/`)                        |
-| `cargo clippy`         | Rust lints (run in `src-tauri/`; needs Linux packages above)       |
+| Command                                                            | What it does                                                                                                                               |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm install`                                                      | Install JS dependencies                                                                                                                    |
+| `npm run tauri dev`                                                | Launch the desktop app with hot reload (Vite on :1420)                                                                                     |
+| `npm run tauri build`                                              | Build the release binary + installers (`src-tauri/target/release`)                                                                         |
+| `npm run dev`                                                      | Frontend-only Vite dev server                                                                                                              |
+| `npm run build`                                                    | Type-check (`tsc`) and build the frontend bundle                                                                                           |
+| `npm run lint`                                                     | ESLint over `src/` and `tests/`                                                                                                            |
+| `npm run format`                                                   | Prettier write                                                                                                                             |
+| `npm run format:check`                                             | Prettier check (CI-safe)                                                                                                                   |
+| `cargo fmt --check`                                                | Rust formatting check (run in `src-tauri/`)                                                                                                |
+| `AGENT_LIVE=1 npx vitest run tests/live/agent-golden.live.test.ts` | Opt-in live evaluation of the Ask assistant against a local Ollama model (`AGENT_LIVE_MODEL` picks the model); not run by `npm test` or CI |
+| `cargo clippy`                                                     | Rust lints (run in `src-tauri/`; needs Linux packages above)                                                                               |
 
 ### Linux Snap note (VS Code / Code Insiders)
 

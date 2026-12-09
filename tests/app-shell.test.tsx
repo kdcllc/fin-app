@@ -11,6 +11,12 @@ import type { SharedBookStatus, SharedOpenResult } from "../src/shared-book";
 const revealItemInDirMock = vi.fn(async () => {});
 const reposStub: Repositories = {
   accounts: {} as Repositories["accounts"],
+  agentQueries: {} as Repositories["agentQueries"],
+  chat: { listConversations: vi.fn(async () => []) } as unknown as Repositories["chat"],
+  taxLines: {
+    list: vi.fn(async () => []),
+    listMappings: vi.fn(async () => []),
+  } as unknown as Repositories["taxLines"],
   accountViews: {
     list: vi.fn(async () => []),
     getState: vi.fn(async () => DEFAULT_ACCOUNT_VIEW_STATE),
@@ -125,6 +131,35 @@ vi.mock("@tauri-apps/api/path", () => ({
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: (path: string) => revealItemInDirMock(path),
+}));
+
+vi.mock("../src/llm-bridge", () => ({
+  llmStatus: vi.fn(async () => {
+    throw { kind: "unreachable", message: "connection refused" };
+  }),
+  llmListModels: vi.fn(async () => []),
+  hardwareProfile: vi.fn(async () => {
+    throw { kind: "protocol", message: "no hardware" };
+  }),
+  createOllamaProvider: vi.fn(),
+  createReadonlySqlPort: vi.fn(),
+}));
+
+vi.mock("../src/ai-settings", () => ({
+  DEFAULT_AI_SETTINGS: {
+    baseUrl: "http://127.0.0.1:11434",
+    primaryModel: null,
+    numCtx: 16384,
+    sqlToolEnabled: false,
+  },
+  loadAiSettings: vi.fn(async () => ({
+    baseUrl: "http://127.0.0.1:11434",
+    primaryModel: null,
+    numCtx: 16384,
+    sqlToolEnabled: false,
+  })),
+  saveAiSettings: vi.fn(async () => {}),
+  validateAiSettings: vi.fn(() => ({ ok: true })),
 }));
 
 vi.mock("../src/pages/PaymentsPage", () => ({
@@ -304,6 +339,24 @@ describe("app shell acceptance behavior", () => {
       const select = (await screen.findByLabelText("Register account")) as HTMLSelectElement;
       await waitFor(() => expect(select.value).toBe("2"));
     });
+  });
+
+  it("lists Ask right after Reports and shows the page with the setup notice", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    const labels = Array.from(screen.getAllByRole("navigation")[0].querySelectorAll("button")).map(
+      (b) => b.textContent,
+    );
+    expect(labels.indexOf("Ask")).toBe(labels.indexOf("Reports") + 1);
+
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    await screen.findByRole("heading", { level: 1, name: "Ask" });
+    expect(await screen.findByText(/The assistant needs a local Ollama model/)).toBeTruthy();
+    expect(
+      (screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement).disabled,
+    ).toBe(true);
   });
 
   it("navigates to payments page", async () => {

@@ -17,6 +17,7 @@ import {
   getReconcileSummaries,
   isReconcilable,
   resolveAccountView,
+  resolveEffectiveTaxLines,
   setOpeningBalance,
   validateAccountViewCriteria,
   type AccountSubtype,
@@ -25,11 +26,13 @@ import {
   type AccountViewSort,
   type AccountViewSortKey,
   type SavedAccountView,
+  type AccountTaxLineMapping,
   type AccountTreeNode,
   type AccountType,
   type LedgerAccount,
   type ReconcileSummary,
   type Repositories,
+  type TaxLine,
 } from "../core";
 import { formatReportDollars } from "./report-charts";
 
@@ -48,9 +51,16 @@ interface AccountFormState {
   parentId: string;
   subtype: string;
   last4: string;
+  taxLineId: string;
 }
 
-const EMPTY_FORM: AccountFormState = { name: "", parentId: "", subtype: "", last4: "" };
+const EMPTY_FORM: AccountFormState = {
+  name: "",
+  parentId: "",
+  subtype: "",
+  last4: "",
+  taxLineId: "",
+};
 
 const SUBTYPES_BY_TYPE: Partial<Record<AccountType, readonly AccountSubtype[]>> = {
   ASSET: ["bank", "cash", "savings"],
@@ -87,6 +97,16 @@ function parseCurrencyToCents(input: string): number | null {
   if (!Number.isInteger(dollars) || !Number.isInteger(cents)) return null;
   const total = sign * (dollars * 100 + cents);
   return Number.isSafeInteger(total) ? total : null;
+}
+
+/** `<form abbreviation> <line>` (e.g. "Sch A 8a"); forms without a line show the form name. */
+function taxLineShortLabel(taxLine: TaxLine): string {
+  if (taxLine.line === null) return taxLine.form;
+  return `${taxLine.form.replace(/^Schedule /, "Sch ")} ${taxLine.line}`;
+}
+
+function taxLineOptionText(taxLine: TaxLine): string {
+  return taxLine.line === null ? taxLine.label : `${taxLine.line} — ${taxLine.label}`;
 }
 
 function isRoot(account: LedgerAccount): boolean {
@@ -226,6 +246,11 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [taxLines, setTaxLines] = useState<TaxLine[]>([]);
+  const [taxMappings, setTaxMappings] = useState<AccountTaxLineMapping[]>([]);
+  const [taxLoaded, setTaxLoaded] = useState(false);
+  const [taxError, setTaxError] = useState<string | null>(null);
+  const [taxSaveError, setTaxSaveError] = useState<string | null>(null);
 
   const [formMode, setFormMode] = useState<FormMode>(null);
   const [form, setForm] = useState<AccountFormState>(EMPTY_FORM);
@@ -260,6 +285,33 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     };
   }, [repos, asOf, refresh]);
 
+  // Tax lines are a side concern: a failure shows a notice and leaves the page working.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [lines, mappings] = await Promise.all([
+          repos.taxLines.list(),
+          repos.taxLines.listMappings(),
+        ]);
+        if (cancelled) return;
+        setTaxLines(lines);
+        setTaxMappings(mappings);
+        setTaxLoaded(true);
+        setTaxError(null);
+      } catch (e) {
+        if (cancelled) return;
+        setTaxLines([]);
+        setTaxMappings([]);
+        setTaxLoaded(false);
+        setTaxError(toUiErrorMessage(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, refresh]);
+
   // Restore the last-used view and sort once on mount.
   useEffect(() => {
     let cancelled = false;
@@ -289,6 +341,42 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
   }, [repos]);
 
   const accountsById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const taxLinesById = useMemo(() => new Map(taxLines.map((l) => [l.id, l])), [taxLines]);
+  const ownTaxLineByAccount = useMemo(
+    () => new Map(taxMappings.map((m) => [m.accountId, m.taxLineId])),
+    [taxMappings],
+  );
+  // Full account list (not a filtered view) so inheritance sees every ancestor.
+  const effectiveTaxLines = useMemo(
+    () =>
+      resolveEffectiveTaxLines(
+        accounts.map((a) => ({ id: a.id, parentId: a.parent_id })),
+        taxMappings,
+      ),
+    [accounts, taxMappings],
+  );
+  const taxLineGroups = useMemo(() => {
+    const groups = new Map<string, TaxLine[]>();
+    for (const line of taxLines) {
+      const group = groups.get(line.form);
+      if (group === undefined) groups.set(line.form, [line]);
+      else group.push(line);
+    }
+    return Array.from(groups, ([form, lines]) => ({ form, lines }));
+  }, [taxLines]);
+
+  /** Name of the nearest ancestor that has its own tax-line mapping. */
+  function taxLineSourceName(account: LedgerAccount): string | null {
+    const seen = new Set<number>([account.id]);
+    let current = account.parent_id === null ? undefined : accountsById.get(account.parent_id);
+    while (current !== undefined && !seen.has(current.id)) {
+      if (ownTaxLineByAccount.has(current.id)) return current.name;
+      seen.add(current.id);
+      current = current.parent_id === null ? undefined : accountsById.get(current.parent_id);
+    }
+    return null;
+  }
+
   const resolved = useMemo(() => resolveAccountView(tree, criteria, sort), [tree, criteria, sort]);
   const rows = resolved.rows;
   const pickRows = useMemo(
@@ -467,6 +555,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
 
   function openAddForm() {
     setError(null);
+    setTaxSaveError(null);
     setStatus(null);
     setForm(EMPTY_FORM);
     setFormMode({ kind: "add" });
@@ -474,12 +563,14 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
 
   function openEditForm(account: LedgerAccount) {
     setError(null);
+    setTaxSaveError(null);
     setStatus(null);
     setForm({
       name: account.name,
       parentId: account.parent_id === null ? "" : String(account.parent_id),
       subtype: account.subtype ?? "",
       last4: account.last4 ?? "",
+      taxLineId: String(ownTaxLineByAccount.get(account.id) ?? ""),
     });
     setFormMode({ kind: "edit", accountId: account.id });
   }
@@ -493,6 +584,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     event.preventDefault();
     if (formMode === null) return;
     setError(null);
+    setTaxSaveError(null);
     setStatus(null);
 
     const name = form.name.trim();
@@ -513,17 +605,22 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
       subtypeChoices !== undefined && form.subtype !== "" ? form.subtype : null
     ) as AccountSubtype | null;
 
+    let savedAccountId: number;
+    let previousTaxLineId: number | null = null;
     try {
       if (formMode.kind === "add") {
-        await repos.ledger.insertAccount({
+        const created = await repos.ledger.insertAccount({
           name,
           type: formType,
           subtype,
           parent_id: Number(form.parentId),
           last4: last4.length > 0 ? last4 : null,
         });
+        savedAccountId = created.id;
         setStatus(`Added account "${name}".`);
       } else {
+        savedAccountId = formMode.accountId;
+        previousTaxLineId = ownTaxLineByAccount.get(formMode.accountId) ?? null;
         await repos.ledger.updateAccount(formMode.accountId, {
           name,
           parent_id: Number(form.parentId),
@@ -532,11 +629,23 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         });
         setStatus(`Updated account "${name}".`);
       }
-      closeForm();
-      setRefresh((n) => n + 1);
     } catch (e) {
       setError(toUiErrorMessage(e));
+      return;
     }
+
+    // The account change is committed; a tax-line failure must not undo it. When tax lines
+    // failed to load the picker is disabled and empty, so the value never differs from "none".
+    const wanted = form.taxLineId === "" ? null : Number(form.taxLineId);
+    if (wanted !== previousTaxLineId) {
+      try {
+        await repos.taxLines.setAccountTaxLine(savedAccountId, wanted);
+      } catch (e) {
+        setTaxSaveError(`Account saved, but the tax line was not saved: ${toUiErrorMessage(e)}`);
+      }
+    }
+    closeForm();
+    setRefresh((n) => n + 1);
   }
 
   async function handleConfirmArchive(account: LedgerAccount) {
@@ -592,6 +701,16 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         </p>
       )}
       {status !== null && <p role="status">{status}</p>}
+      {taxSaveError !== null && (
+        <p className="error" role="alert">
+          {taxSaveError}
+        </p>
+      )}
+      {taxError !== null && (
+        <p className="error" role="alert">
+          Tax lines are unavailable: {taxError}
+        </p>
+      )}
 
       <div className="toolbar">
         <label>
@@ -856,6 +975,25 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
               onChange={(e) => setForm({ ...form, last4: e.target.value })}
             />
           </label>{" "}
+          <label>
+            Tax line{" "}
+            <select
+              value={form.taxLineId}
+              disabled={!taxLoaded}
+              onChange={(e) => setForm({ ...form, taxLineId: e.target.value })}
+            >
+              <option value="">None</option>
+              {taxLineGroups.map((group) => (
+                <optgroup key={group.form} label={group.form}>
+                  {group.lines.map((line) => (
+                    <option key={line.id} value={line.id}>
+                      {taxLineOptionText(line)}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>{" "}
           <button type="submit">
             {formMode.kind === "add" ? "Create account" : "Save changes"}
           </button>{" "}
@@ -934,6 +1072,26 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
                       {sort.key === "tree" ? account.name : row.path}
                     </button>
                     {account.archived ? <span className="muted"> (archived)</span> : null}
+                    {(() => {
+                      const taxLineId = effectiveTaxLines.get(account.id) ?? null;
+                      const taxLine = taxLineId === null ? undefined : taxLinesById.get(taxLineId);
+                      if (taxLine === undefined) return null;
+                      const source = ownTaxLineByAccount.has(account.id)
+                        ? null
+                        : taxLineSourceName(account);
+                      return (
+                        <>
+                          {" "}
+                          <small
+                            data-testid={`tax-tag-${account.id}`}
+                            className={source === null ? undefined : "muted"}
+                            title={source === null ? taxLine.label : `Inherited from ${source}`}
+                          >
+                            {taxLineShortLabel(taxLine)}
+                          </small>
+                        </>
+                      );
+                    })()}
                   </td>
                   <td>{account.type}</td>
                   <td>{describeSubtype(account.subtype)}</td>

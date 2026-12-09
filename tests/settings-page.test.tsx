@@ -38,6 +38,36 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) => invokeMock(cmd, args),
 }));
 
+vi.mock("../src/llm-bridge", () => ({
+  llmStatus: async () => ({
+    reachable: false,
+    version: null,
+    baseUrl: "http://127.0.0.1:11434",
+    localOnly: "unknown",
+    error: null,
+  }),
+  llmListModels: async () => [],
+  llmLoadedModels: async () => [],
+  hardwareProfile: async () => null,
+}));
+
+vi.mock("../src/ai-settings", () => ({
+  DEFAULT_AI_SETTINGS: {
+    baseUrl: "http://127.0.0.1:11434",
+    primaryModel: null,
+    numCtx: 16384,
+    sqlToolEnabled: false,
+  },
+  loadAiSettings: async () => ({
+    baseUrl: "http://127.0.0.1:11434",
+    primaryModel: null,
+    numCtx: 16384,
+    sqlToolEnabled: false,
+  }),
+  saveAiSettings: async () => {},
+  validateAiSettings: () => ({ ok: true }),
+}));
+
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (opts: unknown) => openDialogMock(opts),
 }));
@@ -93,6 +123,11 @@ describe("SettingsPage backups section", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("renders the AI assistant section heading", async () => {
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    expect(await screen.findByRole("heading", { name: "AI assistant", level: 2 })).toBeTruthy();
   });
 
   it("renders backup folder, retention, and Never for last backup", async () => {

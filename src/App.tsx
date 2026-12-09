@@ -19,6 +19,7 @@ import { PaymentsPage } from "./pages/PaymentsPage";
 import { BillsGridPage } from "./pages/BillsGridPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ReportsPage } from "./pages/ReportsPage";
+import { ChatPage } from "./pages/ChatPage";
 import { GnuCashPage } from "./pages/GnuCashPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
@@ -42,6 +43,7 @@ type PageId =
   | "bills"
   | "payments"
   | "reports"
+  | "ask"
   | "import"
   | "statements"
   | "entities"
@@ -55,6 +57,7 @@ const PAGES: { id: PageId; label: string; blurb: string }[] = [
   { id: "bills", label: "Bills Grid", blurb: "The yearly bills-by-month grid." },
   { id: "payments", label: "Payments", blurb: "Record and browse bill payments." },
   { id: "reports", label: "Reports", blurb: "Spending summaries and printable reports." },
+  { id: "ask", label: "Ask", blurb: "Ask questions about your books with a local AI model." },
   { id: "import", label: "Import", blurb: "Import your bill-pay spreadsheet." },
   {
     id: "statements",
@@ -464,6 +467,8 @@ function App() {
             />
           ) : active.id === "reports" ? (
             <ReportsPage repos={phase.repos} />
+          ) : active.id === "ask" ? (
+            <ChatPage repos={phase.repos} />
           ) : active.id === "gnucash" ? (
             <GnuCashPage db={phase.db} repos={phase.repos} />
           ) : (
