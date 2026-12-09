@@ -61,7 +61,11 @@ function createEmptyCells(): BillPayGridCell[] {
   }));
 }
 
-export async function getBillPayGridForYear(repos: Repositories, year: number): Promise<BillPayGrid> {
+export async function getBillPayGridForYear(
+  repos: Repositories,
+  year: number,
+  opts?: { hideEmpty?: boolean },
+): Promise<BillPayGrid> {
   if (!Number.isInteger(year)) {
     throw new Error("Year must be an integer.");
   }
@@ -76,7 +80,11 @@ export async function getBillPayGridForYear(repos: Repositories, year: number): 
   const inYearPayeeIds = new Set(payments.map((payment) => payment.payee_id));
 
   const rowPayees = payees
-    .filter((payee) => !payee.archived || inYearPayeeIds.has(payee.id))
+    .filter((payee) =>
+      opts?.hideEmpty
+        ? inYearPayeeIds.has(payee.id)
+        : !payee.archived || inYearPayeeIds.has(payee.id),
+    )
     .sort((left, right) => {
       const nameOrder = left.name.localeCompare(right.name);
       return nameOrder !== 0 ? nameOrder : left.id - right.id;

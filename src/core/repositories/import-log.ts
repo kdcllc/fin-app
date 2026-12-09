@@ -1,7 +1,13 @@
 import type { Database } from "../db";
 import type { ImportLogEntry, NewImportLogEntry } from "../entities";
+import {
+  ImportRecordNotFoundError,
+  validateImportArchive,
+  type ImportArchive,
+} from "../import-archive";
 
-const COLUMNS = "id, source_file, content_hash, imported_at, row_count";
+const COLUMNS =
+  "id, source_file, content_hash, imported_at, row_count, archived_path, archived_sha256";
 
 export interface ImportLogRepo {
   /** Append-only: record one completed import run (`imported_at` defaults in the DB). */
@@ -10,14 +16,15 @@ export interface ImportLogRepo {
   findLatestByContentHash(contentHash: string): Promise<ImportLogEntry | null>;
   /** All entries, oldest first. */
   list(): Promise<ImportLogEntry[]>;
+  /** Record where the source file was archived. @throws ValidationError / ImportRecordNotFoundError */
+  setArchive(id: number, archive: ImportArchive): Promise<void>;
 }
 
 export function createImportLogRepo(db: Database): ImportLogRepo {
   async function get(id: number): Promise<ImportLogEntry | null> {
-    const rows = await db.select<ImportLogEntry>(
-      `SELECT ${COLUMNS} FROM import_log WHERE id = ?`,
-      [id],
-    );
+    const rows = await db.select<ImportLogEntry>(`SELECT ${COLUMNS} FROM import_log WHERE id = ?`, [
+      id,
+    ]);
     return rows.length > 0 ? rows[0] : null;
   }
 
@@ -30,6 +37,17 @@ export function createImportLogRepo(db: Database): ImportLogRepo {
       const created = await get(result.lastInsertId);
       if (!created) throw new Error(`import_log.append: row ${result.lastInsertId} missing`);
       return created;
+    },
+
+    async setArchive(id, archive) {
+      validateImportArchive(archive);
+      const result = await db.execute(
+        "UPDATE import_log SET archived_path = ?, archived_sha256 = ? WHERE id = ?",
+        [archive.archived_path, archive.archived_sha256, id],
+      );
+      if (result.rowsAffected !== 1) {
+        throw new ImportRecordNotFoundError(`import_log row ${id} not found`);
+      }
     },
 
     async list() {

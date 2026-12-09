@@ -158,6 +158,8 @@ export interface ImportLogEntry {
   /** Set by the DB default `datetime('now')`. */
   imported_at: string;
   row_count: number;
+  archived_path: string | null;
+  archived_sha256: string | null;
 }
 
 export interface NewImportLogEntry {

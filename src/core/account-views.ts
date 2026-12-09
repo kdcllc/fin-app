@@ -17,7 +17,16 @@ import { naturalBalance, type AccountTreeNode } from "./ledger";
 
 const ACCOUNT_TYPES: readonly AccountType[] = ["ASSET", "LIABILITY", "INCOME", "EXPENSE", "EQUITY"];
 const SUBTYPES: readonly string[] = ["bank", "cash", "savings", "credit_card", "loan", "none"];
-const SORT_KEYS: readonly string[] = ["tree", "name", "balance", "type"];
+const SORT_KEYS: readonly string[] = [
+  "tree",
+  "name",
+  "type",
+  "subtype",
+  "last4",
+  "own",
+  "balance",
+  "reconciled",
+];
 const CRITERIA_FIELDS = [
   "types",
   "subtypes",
@@ -103,7 +112,7 @@ export function validateAccountViewCriteria(value: unknown): AccountViewCriteria
 export function validateAccountViewSort(value: unknown): AccountViewSort {
   if (!isPlainObject(value)) throw new ValidationError("sort must be an object.");
   if (typeof value.key !== "string" || !SORT_KEYS.includes(value.key)) {
-    throw new ValidationError("sort.key must be one of tree, name, balance, type.");
+    throw new ValidationError(`sort.key must be one of ${SORT_KEYS.join(", ")}.`);
   }
   if (value.direction !== "asc" && value.direction !== "desc") {
     throw new ValidationError("sort.direction must be asc or desc.");
@@ -173,6 +182,7 @@ export function resolveAccountView(
   tree: AccountTreeNode[],
   criteria: AccountViewCriteria,
   sort: AccountViewSort,
+  opts?: { reconciledCents?: ReadonlyMap<number, number> },
 ): ResolvedAccountView {
   const flat: Array<{ node: AccountTreeNode; depth: number }> = [];
   const walk = (nodes: AccountTreeNode[], depth: number) => {
@@ -201,37 +211,61 @@ export function resolveAccountView(
     matched: matchedSet.has(node.account.id),
   });
 
-  let rows: AccountViewRow[];
-  if (sort.key === "tree") {
-    rows = [];
-    const visit = (nodes: AccountTreeNode[], depth: number): boolean => {
-      let any = false;
-      for (const node of nodes) {
-        const at = rows.length;
-        rows.push(toRow(node, depth));
-        const childAny = visit(node.children, depth + 1);
-        if (matchedSet.has(node.account.id) || childAny) any = true;
-        else rows.splice(at, 1);
-      }
-      return any;
-    };
-    visit(tree, 0);
-  } else {
-    rows = flat.filter((f) => matchedSet.has(f.node.account.id)).map((f) => toRow(f.node, 0));
-    const dir = sort.direction === "desc" ? -1 : 1;
-    const byPath = (a: AccountViewRow, b: AccountViewRow) => a.path.localeCompare(b.path);
-    rows.sort((a, b) => {
-      let primary: number;
-      if (sort.key === "balance") {
-        primary = a.rolled_up_balance_cents - b.rolled_up_balance_cents;
-      } else if (sort.key === "type") {
-        primary = TYPE_ORDER.indexOf(a.account.type) - TYPE_ORDER.indexOf(b.account.type);
-      } else {
-        primary = byPath(a, b);
-      }
-      return primary !== 0 ? primary * dir : byPath(a, b);
-    });
-  }
+  const dir = sort.direction === "desc" ? -1 : 1;
+  const nameCmp = (a: AccountTreeNode, b: AccountTreeNode): number =>
+    a.account.name.toLowerCase().localeCompare(b.account.name.toLowerCase());
+  const sortValue = (node: AccountTreeNode): string | number | null => {
+    const acc = node.account;
+    switch (sort.key) {
+      case "name":
+        return acc.name.toLowerCase();
+      case "type":
+        return TYPE_ORDER.indexOf(acc.type);
+      case "subtype":
+        return acc.subtype;
+      case "last4":
+        return acc.last4;
+      case "own":
+        return naturalBalance(acc.type, node.own_balance_cents);
+      case "balance":
+        return rolled.get(acc.id) ?? 0;
+      case "reconciled":
+        return opts?.reconciledCents?.get(acc.id) ?? null;
+      default:
+        return null;
+    }
+  };
+  const compareSiblings = (a: AccountTreeNode, b: AccountTreeNode): number => {
+    const va = sortValue(a);
+    const vb = sortValue(b);
+    let primary = 0;
+    // Missing values sort last in both directions.
+    if (va === null || vb === null) {
+      if (va !== vb) return va === null ? 1 : -1;
+    } else if (typeof va === "number" && typeof vb === "number") {
+      primary = (va - vb) * dir;
+    } else {
+      primary = String(va).localeCompare(String(vb)) * dir;
+    }
+    if (primary !== 0) return primary;
+    return nameCmp(a, b) || a.account.id - b.account.id;
+  };
+  const ordered = (nodes: AccountTreeNode[]): AccountTreeNode[] =>
+    sort.key === "tree" ? nodes : [...nodes].sort(compareSiblings);
+
+  const rows: AccountViewRow[] = [];
+  const visit = (nodes: AccountTreeNode[], depth: number): boolean => {
+    let any = false;
+    for (const node of ordered(nodes)) {
+      const at = rows.length;
+      rows.push(toRow(node, depth));
+      const childAny = visit(node.children, depth + 1);
+      if (matchedSet.has(node.account.id) || childAny) any = true;
+      else rows.splice(at, 1);
+    }
+    return any;
+  };
+  visit(tree, 0);
 
   const matchedRows = rows.filter((r) => r.matched);
   const byType = TYPE_ORDER.flatMap((type) => {
