@@ -24,6 +24,7 @@ The `ui-ux-pro-max` design-system search for "fintech personal finance dashboard
 | Space | `--space-1`..`--space-8` |
 | Shape | `--radius-sm/md/lg/full`, `--shadow-sm/md/lg` |
 | Sizing | `--row-height`, `--control-height`, `--cell-padding-y/x`, `--sidebar-width` |
+| Layering | `--z-sticky` (1), `--z-dropdown` (10), `--z-popover` (1100) |
 | Motion | `--duration-fast` (120ms), `--duration-normal` (200ms); both `0ms` under `prefers-reduced-motion: reduce` |
 
 Legacy aliases `--bg --panel --text --muted --border --accent --accent-text --hover --error` remain and map to the tokens above; new code uses the `--color-*` names. Colour literals are allowed only in `tokens.css`.
@@ -54,12 +55,16 @@ Comfortable is the default (no attribute). `data-density="compact"` lowers `--ro
 | dark | muted on surface-sunken `#101318` | 8.32 |
 | dark | negative `#ff9a92` on surface | 8.10 |
 | dark | accent-text `#0b1020` on accent `#7aa2f0` | 7.44 |
+| light | border-strong `#767f8f` on bg | 3.77 |
+| light | border-strong on surface | 4.04 |
+| dark | border-strong `#7a8696` on bg | 4.86 |
+| dark | border-strong `#7a8696` on surface | 4.47 |
 
-All at or above 4.5:1.
+All text pairs are at or above 4.5:1; `--color-border-strong` (form control borders) is at or above 3:1 against both backgrounds.
 
 ## Component inventory (`src/components/`, exported from `src/components/index.ts`)
 
-Button and IconButton, Toolbar and ToolbarButton, Tabs and TabPanel (a tab item takes an optional decorative `icon`, hidden from assistive tech), Card and StatCard (KPI tile), Field, TextInput, Select and Checkbox, Dialog and ConfirmDialog, DataTable, Money, ColumnChooser, and the feedback set StatusBar, EmptyState, Spinner, Skeleton, InlineAlert and PageHeader.
+Button and IconButton, Toolbar and ToolbarButton, Tabs and TabPanel (a tab item takes an optional decorative `icon`, hidden from assistive tech), Card and StatCard (KPI tile), Field (its `error` renders with `role="alert"` so it is announced), TextInput, Select and Checkbox (form controls are `box-sizing: border-box`, so `width: 100%` never overflows a cell), DateInput (the shared date field: type or pick from a calendar popover; use it for every date field), Dialog (optional `describedBy` sets `aria-describedby`) and ConfirmDialog, DataTable (opt-in header sorting: a column with `sortValue` is sortable, `sort` / `onSortChange` control it, header clicks cycle ascending, descending, off, and the header carries `aria-sort`), Money, ColumnChooser, and the feedback set StatusBar, EmptyState, Spinner (default label "Loading…"), Skeleton, InlineAlert and PageHeader.
 
 ## Layout rules
 
@@ -90,7 +95,7 @@ Register keys (`src/pages/RegisterPage.tsx`): Enter in an entry row saves it, Es
 ## Worker checklist (from `web-design-guidelines` and `vercel-react-best-practices`)
 
 - Semantic elements first (button, a, label, table, th scope); form controls have labels; errors tied with `aria-describedby`; status via `role="status"`.
-- No colour-only meaning; contrast >= 4.5:1 for text via tokens; honour `prefers-reduced-motion`.
+- No colour-only meaning; contrast >= 4.5:1 for text via tokens; honour `prefers-reduced-motion` (the duration tokens drop to `0ms` and Reports chart animation is disabled).
 - Visible focus; no `outline: none` without replacement; no keyboard traps; modals trap and restore focus.
 - Responsive from 1024 px down; no horizontal page scroll; long text wraps (`overflow-wrap`).
 - Tabular numerals for numbers; `Intl` formatting for dates; truncate with `text-overflow` plus a title.

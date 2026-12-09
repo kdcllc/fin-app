@@ -29,8 +29,9 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   last reconciled statement date, or "Never reconciled"), and the toolbar's Reconcile button opens them. An "Account view" selector offers presets (All
   accounts, Bank & cash, Credit cards, Loans, Income, Expenses) and saved views you can
   save, rename, and delete. Filter by type and subtype, search, pick accounts (a parent
-  includes its descendants), hide zero balances, or show archived; sort by tree, name,
-  balance, or type. View totals show per-type subtotals (Net only for asset/liability-only
+  includes its descendants), hide zero balances, or show archived. Click any column
+  header to sort ascending, then descending, then off; the tree hierarchy is kept
+  (children sort within their parent); saving a view saves its sort. View totals show per-type subtotals (Net only for asset/liability-only
   views). The page reopens on the last view and sort. The Reports page has the same
   "Account view" selector (defaults to All accounts each visit): bank, card, and loan
   accounts in the view limit funding accounts and expense accounts limit categories, on
@@ -39,7 +40,8 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   balance (negative balances in red) and a toolbar (Add transaction, Edit, Delete,
   Duplicate, Jump, Reconcile, Enter, Cancel, Split). A blank entry row at the bottom adds
   a transaction inline: Enter posts it, Esc cancels, and Ctrl/Cmd+D duplicates the
-  selected transaction into it. Existing rows edit inline. Splits expand inline in a
+  selected transaction into it. Existing rows edit inline; the entry row's inputs use a fixed column layout, and the
+  grid scrolls horizontally on narrow windows. Splits expand inline in a
   multi-split editor with an imbalance indicator that blocks saving while unbalanced;
   delete asks for confirmation. A footer shows the Present, Future, Cleared, Reconciled,
   and Projected Minimum totals. An R column shows each transaction's state (n not cleared, c cleared,
@@ -65,7 +67,10 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   ±3 days of an existing transaction can be linked to it instead of imported again. The
   counterpart account is suggested (payee default, then last used, then Uncategorized).
   Lines that cannot be read are listed, never dropped. Imported lines are marked cleared
-  (`c`). Import history lists past imports with undo, which is refused once any of its
+  (`c`). After a successful import the source file is copied (never moved) to
+  `statements/<account>/<year>/` next to the book (next to the shared book when shared);
+  identical content is not copied twice, and a failed copy shows a warning while the
+  import stays; spreadsheet imports are archived the same way (under "Spreadsheet imports" when rows span several accounts). Import history has "Show archived file", and lists past imports with undo, which is refused once any of its
   transactions is reconciled (`y`). Reconcile is prefilled from an OFX statement balance,
   and the Reconcile page has a "Record empty statement" button. Only USD statements are
   imported, OFX/QFX/CSV files over 10 MiB are refused, PDFs over 25 MiB or 60 pages are
@@ -87,6 +92,17 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   statements" checkbox remembers the column layout. The Statements and Import pages
   keep their state when you switch to another page and back; a running OCR continues
   meanwhile, and Statements refreshes its accounts and history on return.
+- **Manage Entities** — manage payees, accounts, and categories on tabs, each with a
+  search box (case- and accent-insensitive, shows "N of M", Esc clears). Selecting a row
+  opens a transactions pane (date, account, payee, category, memo, amount; sortable, with
+  count and total, and a notice when the list is truncated).
+- **Bills Grid** — hides payees with no payments in the selected year; the "Show all
+  payees" checkbox (remembered) shows them.
+- **Dates and window** — every date field is typed or picked, shows yyyy-mm-dd, and
+  accepts m/d/yyyy; the calendar closes on outside click, Esc, Tab, or when focus leaves.
+  The window's size, position, and maximized state are remembered; the first launch is
+  about 80% of the current monitor, centered, a saved position on a disconnected monitor
+  moves onto a visible one, and the minimum size is 900×600.
 - **GnuCash integration** — on the GnuCash page: link a GnuCash book; map fin-app accounts
   and expense accounts to GnuCash accounts; import transactions (read-only) with a review
   step. Account mapping and Import need a sqlite3 book. A **Full import** tab does a
@@ -101,7 +117,7 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; the import archive columns bring it to schema version 18), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Ask page** — a local chat over the open book. It uses only a local Ollama model over
