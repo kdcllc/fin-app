@@ -123,7 +123,7 @@ describe("statement import flow", () => {
 
     await user.click(screen.getByRole("button", { name: "Statements" }));
     await screen.findByRole("heading", { level: 1, name: "Statements" });
-    expect(screen.getByText("No statements imported yet.")).toBeTruthy();
+    expect(await screen.findByText("No statements imported yet.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
     await screen.findByText("checking-jan.ofx");

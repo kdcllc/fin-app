@@ -1,51 +1,71 @@
 /**
- * Register page: one account's transactions with a running balance, a split
- * editor for balanced multi-split transactions, and Transfer / Income quick
- * forms. Data access goes through `repos` and the core public entry only.
+ * Register page: one account's transactions as a dense ledger grid with a running balance,
+ * a toolbar, a footer summary, a GnuCash-style blank entry row, inline edit and split
+ * expansion. Data access goes through `repos` and the core barrel only.
  */
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  DatabaseLockedError,
-  ForeignKeyViolationError,
-  ReconciledTransactionError,
   TransactionNotFoundError,
-  UnbalancedTransactionError,
-  ValidationError,
-  createIncome,
-  createTransfer,
   deleteTransaction,
   formatLocalIsoDate,
   getRegister,
+  getRegisterSummary,
   hasOtherReconciledSplits,
   isReconcilable,
-  naturalBalance,
   postTransaction,
   setCleared,
   unreconcile,
   updateTransaction,
   type LedgerAccount,
   type Payee,
-  type ReconcileState,
   type RegisterRow,
+  type RegisterSummary,
   type Repositories,
 } from "../core";
-import { formatReportDollars } from "./report-charts";
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  InlineAlert,
+  PageHeader,
+  Select,
+  Spinner,
+  StatusBar,
+  TextInput,
+  Toolbar,
+  ToolbarButton,
+  Money,
+  type StatusBarItem,
+} from "../components";
+import { EntryRow } from "./register/EntryRow";
+import { RegisterGrid } from "./register/RegisterGrid";
+import {
+  draftFromTransaction,
+  draftSignature,
+  isDraftBlank,
+  makeBlankDraft,
+  splitTotals,
+  toSimpleView,
+  toSplitView,
+  validateDraft,
+  type AccountChoice,
+  type Draft,
+  type EntryError,
+  type SplitDraft,
+} from "./register/draft";
+import { accountPath, amountColumns, toUiErrorMessage } from "./register/helpers";
 
 export interface RegisterPageProps {
   repos: Repositories;
-  /** Account to show first; a missing or placeholder id falls back to the first funding account. */
+  /** Account to show; without a valid postable account the page shows an account picker. */
   initialAccountId?: number;
-  /** Opens the Reconcile page for an account; the Reconcile button renders only when given. */
+  /** Opens the Reconcile page for an account; the Reconcile button is disabled without it. */
   onReconcile?: (accountId: number) => void;
-}
-
-interface SplitDraft {
-  key: number;
-  accountId: string;
-  /** Signed dollars text, debit-positive (credit is negative). */
-  amount: string;
-  memo: string;
-  reconcileState: ReconcileState;
+  /** Opens another account's register (Jump to the counterpart account). */
+  onOpenRegister?: (accountId: number) => void;
+  /** Called whenever unsaved entry (blank-row input or a changed inline edit) appears or clears. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** An open un-reconcile confirm; stores the account it was opened for (transaction ids are shared across registers). */
@@ -56,79 +76,25 @@ interface UnreconcileConfirm {
   otherLocked: boolean;
 }
 
-interface EditorState {
-  /** `null` while adding a new transaction. */
-  transactionId: number | null;
-  date: string;
-  payeeId: string;
-  memo: string;
-  splits: SplitDraft[];
+interface BlankState {
+  draft: Draft;
+  error: EntryError | null;
 }
 
-function toUiErrorMessage(error: unknown): string {
-  if (error instanceof DatabaseLockedError) {
-    return "Database is locked by another program — most likely an external SQLite tool has this book file open. Close it, then try again.";
-  }
-  if (
-    error instanceof ValidationError ||
-    error instanceof ForeignKeyViolationError ||
-    error instanceof UnbalancedTransactionError ||
-    error instanceof ReconciledTransactionError ||
-    error instanceof TransactionNotFoundError
-  ) {
-    return error.message;
-  }
-  return error instanceof Error ? error.message : String(error);
+interface EditState extends BlankState {
+  /** Signature of the draft as first opened, to detect unsaved changes. */
+  original: string;
 }
 
-/** Same rules as `parseCurrencyToCents` in AccountsPage.tsx (duplicated: that one is module-private). */
-function parseCurrencyToCents(input: string): number | null {
-  const normalized = input.trim().replace(/[$,\s]/g, "");
-  if (normalized.length === 0) return null;
+type EntryTarget = "new" | "edit";
 
-  const match = normalized.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
-  if (!match) return null;
-
-  const sign = match[1] === "-" ? -1 : 1;
-  const dollars = Number.parseInt(match[2], 10);
-  const centsRaw = match[3] ?? "";
-  const cents = Number.parseInt(centsRaw.padEnd(2, "0") || "0", 10);
-
-  if (!Number.isInteger(dollars) || !Number.isInteger(cents)) return null;
-  const total = sign * (dollars * 100 + cents);
-  return Number.isSafeInteger(total) ? total : null;
-}
-
-/** Integer cents to an editable decimal string, using integer arithmetic only. */
-function centsToInput(cents: number): string {
-  const abs = Math.abs(cents);
-  const whole = Math.trunc(abs / 100);
-  const frac = String(abs % 100).padStart(2, "0");
-  return `${cents < 0 ? "-" : ""}${whole}.${frac}`;
-}
-
-function accountPath(account: LedgerAccount, byId: Map<number, LedgerAccount>): string {
-  const names: string[] = [];
-  const seen = new Set<number>();
-  let current: LedgerAccount | undefined = account;
-  while (current !== undefined && !seen.has(current.id)) {
-    seen.add(current.id);
-    names.unshift(current.name);
-    current = current.parent_id === null ? undefined : byId.get(current.parent_id);
-  }
-  return names.join(" : ");
-}
-
-function isFunding(account: LedgerAccount): boolean {
-  return account.type === "ASSET" || account.type === "LIABILITY";
-}
-
-let nextSplitKey = 1;
-function blankSplit(accountId = ""): SplitDraft {
-  return { key: nextSplitKey++, accountId, amount: "", memo: "", reconcileState: "n" };
-}
-
-export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterPageProps) {
+export function RegisterPage({
+  repos,
+  initialAccountId,
+  onReconcile,
+  onOpenRegister,
+  onDirtyChange,
+}: RegisterPageProps) {
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
   const [payees, setPayees] = useState<Payee[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
@@ -137,38 +103,49 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const [rows, setRows] = useState<RegisterRow[]>([]);
+  const [loaded, setLoaded] = useState<{ accountId: number; rows: RegisterRow[] } | null>(null);
+  const [summaryState, setSummaryState] = useState<{
+    accountId: number;
+    value: RegisterSummary | null;
+    error: string | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [selectedTxId, setSelectedTxId] = useState<number | null>(null);
 
-  const [editor, setEditor] = useState<EditorState | null>(null);
-  const [editorError, setEditorError] = useState<string | null>(null);
+  const [blank, setBlank] = useState<BlankState>(() => ({
+    draft: makeBlankDraft(formatLocalIsoDate(new Date())),
+    error: null,
+  }));
+  const [edit, setEdit] = useState<EditState | null>(null);
+  /** True while focus is in the blank row; decides which row the Split action targets. */
+  const [blankActive, setBlankActive] = useState(false);
+  const [draftFor, setDraftFor] = useState<number | null>(null);
+  const [discardPending, setDiscardPending] = useState<{ run: () => void } | null>(null);
+  const [reconciledEdit, setReconciledEdit] = useState<{ row: RegisterRow; split: boolean } | null>(
+    null,
+  );
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [unreconcileConfirm, setUnreconcileConfirm] = useState<UnreconcileConfirm | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
   const toggleInFlight = useRef(false);
+  const saveInFlight = useRef(false);
   /** Keeps a not-found alert visible through the reload it triggers. */
   const keepErrorOnReload = useRef(false);
   const mounted = useRef(true);
   const selectedIdRef = useRef<number | null>(null);
-
-  const [transferFrom, setTransferFrom] = useState("");
-  const [transferTo, setTransferTo] = useState("");
-  const [transferAmount, setTransferAmount] = useState("");
-  const [transferDate, setTransferDate] = useState(() => formatLocalIsoDate(new Date()));
-  const [transferMemo, setTransferMemo] = useState("");
-
-  const [incomeAccount, setIncomeAccount] = useState("");
-  const [incomeDeposit, setIncomeDeposit] = useState("");
-  const [incomeAmount, setIncomeAmount] = useState("");
-  const [incomeDate, setIncomeDate] = useState(() => formatLocalIsoDate(new Date()));
-  const [incomePayee, setIncomePayee] = useState("");
-  const [incomeMemo, setIncomeMemo] = useState("");
+  const blankDateRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
 
   if (prevInitial !== initialAccountId) {
     setPrevInitial(initialAccountId);
     setChoice(null);
+    setSelectedTxId(null);
+    setDeleteConfirmId(null);
+    setUnreconcileConfirm(null);
   }
+
+  const today = formatLocalIsoDate(new Date());
 
   useEffect(() => {
     let cancelled = false;
@@ -195,21 +172,28 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
   const accountsById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const payeesById = useMemo(() => new Map(payees.map((p) => [p.id, p])), [payees]);
   const postable = useMemo(() => accounts.filter((a) => !a.placeholder), [accounts]);
-  const activePostable = useMemo(() => postable.filter((a) => !a.archived), [postable]);
 
+  const initialAccount = useMemo(() => {
+    const account = initialAccountId === undefined ? undefined : accountsById.get(initialAccountId);
+    return account !== undefined && !account.placeholder ? account : null;
+  }, [initialAccountId, accountsById]);
+  const pickerMode = initialAccount === null;
   const selectedAccount = useMemo(() => {
-    const wanted = choice ?? initialAccountId;
-    const direct = wanted === undefined ? undefined : accountsById.get(wanted);
-    if (direct !== undefined && !direct.placeholder) return direct;
-    return (
-      postable.find((a) => isFunding(a) && !a.archived) ??
-      postable.find(isFunding) ??
-      postable[0] ??
-      null
-    );
-  }, [choice, initialAccountId, accountsById, postable]);
+    if (initialAccount !== null) return initialAccount;
+    const picked = choice === null ? undefined : accountsById.get(choice);
+    return picked !== undefined && !picked.placeholder ? picked : null;
+  }, [initialAccount, choice, accountsById]);
   const selectedId = selectedAccount?.id ?? null;
-  const selectedType = selectedAccount?.type ?? null;
+
+  // A different register starts with a fresh entry row and no edit or open confirm.
+  if (draftFor !== selectedId) {
+    setDraftFor(selectedId);
+    setBlank({ draft: makeBlankDraft(today), error: null });
+    setEdit(null);
+    setBlankActive(false);
+    setDiscardPending(null);
+    setReconciledEdit(null);
+  }
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
@@ -231,7 +215,7 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
           ...(to !== "" ? { to } : {}),
         });
         if (cancelled) return;
-        setRows(next);
+        setLoaded({ accountId: selectedId, rows: next });
         if (keepErrorOnReload.current) keepErrorOnReload.current = false;
         else setError(null);
       } catch (e) {
@@ -243,122 +227,322 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
     };
   }, [repos, selectedId, from, to, refresh]);
 
-  const draftCents = useMemo(() => {
-    if (editor === null) return { total: 0, invalid: false };
-    let total = 0;
-    let invalid = false;
-    for (const split of editor.splits) {
-      if (split.amount.trim() === "") continue;
-      const cents = parseCurrencyToCents(split.amount);
-      if (cents === null) invalid = true;
-      else total += cents;
-    }
-    return { total, invalid };
-  }, [editor]);
-  const canSave = editor !== null && !draftCents.invalid && draftCents.total === 0;
+  useEffect(() => {
+    if (selectedId === null) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const value = await getRegisterSummary(repos.ledger, selectedId, today);
+        if (!cancelled) setSummaryState({ accountId: selectedId, value, error: null });
+      } catch (e) {
+        if (!cancelled) {
+          setSummaryState({ accountId: selectedId, value: null, error: toUiErrorMessage(e) });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, selectedId, today, refresh]);
+
+  const rows = loaded !== null && loaded.accountId === selectedId ? loaded.rows : null;
+  const selectedRow = rows?.find((row) => row.transaction_id === selectedTxId) ?? null;
+  const summary =
+    summaryState !== null && summaryState.accountId === selectedId ? summaryState : null;
+
+  /** The inline edit, only while its row is on screen. */
+  const activeEdit =
+    edit !== null &&
+    rows !== null &&
+    rows.some((row) => row.transaction_id === edit.draft.transactionId)
+      ? edit
+      : null;
+  const editDirty = activeEdit !== null && draftSignature(activeEdit.draft) !== activeEdit.original;
+  const blankDirty = !isDraftBlank(blank.draft, today);
+  const pageDirty = editDirty || blankDirty;
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  const reportedDirtyRef = useRef(false);
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  });
+  useEffect(() => {
+    if (reportedDirtyRef.current === pageDirty) return;
+    reportedDirtyRef.current = pageDirty;
+    onDirtyChangeRef.current?.(pageDirty);
+  }, [pageDirty]);
+  useEffect(
+    () => () => {
+      if (reportedDirtyRef.current) {
+        reportedDirtyRef.current = false;
+        onDirtyChangeRef.current?.(false);
+      }
+    },
+    [],
+  );
+
+  const columns = useMemo(
+    () => amountColumns(selectedAccount?.type ?? "ASSET", selectedAccount?.subtype ?? null),
+    [selectedAccount],
+  );
+  const choices = useMemo<AccountChoice[]>(
+    () =>
+      postable.map((a) => ({
+        id: a.id,
+        path: accountPath(a, accountsById),
+        name: a.name,
+        archived: a.archived,
+      })),
+    [postable, accountsById],
+  );
+  const splitOptions = useMemo(
+    () => choices.filter((c) => !c.archived).map((c) => ({ id: c.id, label: c.path })),
+    [choices],
+  );
+  const transferOptions = useMemo(
+    () => splitOptions.filter((o) => o.id !== selectedId),
+    [splitOptions, selectedId],
+  );
+  const payeeOptions = useMemo(
+    () => payees.filter((p) => !p.archived).map((p) => ({ id: p.id, label: p.name })),
+    [payees],
+  );
+
+  const summaryItems: StatusBarItem[] | null =
+    summary?.value == null
+      ? null
+      : [
+          { id: "present", label: "Present", value: <Money cents={summary.value.present_cents} /> },
+          { id: "future", label: "Future", value: <Money cents={summary.value.future_cents} /> },
+          { id: "cleared", label: "Cleared", value: <Money cents={summary.value.cleared_cents} /> },
+          {
+            id: "reconciled",
+            label: "Reconciled",
+            value: <Money cents={summary.value.reconciled_cents} />,
+          },
+          {
+            id: "projected-minimum",
+            label: "Projected Minimum",
+            value: <Money cents={summary.value.projected_minimum_cents} />,
+          },
+        ];
 
   function accountLabel(account: LedgerAccount): string {
     return `${accountPath(account, accountsById)}${account.archived ? " (archived)" : ""}`;
   }
 
+  function labelOf(accountId: number): string {
+    const account = accountsById.get(accountId);
+    return account === undefined ? String(accountId) : accountPath(account, accountsById);
+  }
+
   function clearMessages() {
     setError(null);
     setStatus(null);
-    setEditorError(null);
   }
 
-  function openNewEditor() {
-    clearMessages();
-    setDeleteConfirmId(null);
-    setEditor({
-      transactionId: null,
-      date: formatLocalIsoDate(new Date()),
-      payeeId: "",
-      memo: "",
-      splits: [blankSplit(selectedId === null ? "" : String(selectedId)), blankSplit()],
+  function focusBlank() {
+    setBlankActive(true);
+    blankDateRef.current?.focus();
+    blankDateRef.current?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  function focusRow(transactionId: number) {
+    requestAnimationFrame(() => {
+      rootRef.current
+        ?.querySelector<HTMLElement>(`tr[data-transaction-id="${transactionId}"][tabindex]`)
+        ?.focus();
     });
   }
 
-  function openEditEditor(row: RegisterRow) {
-    clearMessages();
-    setDeleteConfirmId(null);
-    const tx = row.transaction;
-    setEditor({
-      transactionId: tx.id,
-      date: tx.date,
-      payeeId: tx.payee_id === null ? "" : String(tx.payee_id),
-      memo: tx.memo ?? "",
-      splits: tx.splits.map((split) => ({
-        key: nextSplitKey++,
-        accountId: String(split.account_id),
-        amount: centsToInput(split.amount_cents),
-        memo: split.memo ?? "",
-        reconcileState: split.reconcile_state,
-      })),
-    });
+  // ---- draft updates -------------------------------------------------------------------
+
+  function updateDraft(target: EntryTarget, change: (draft: Draft) => Draft) {
+    if (target === "new") setBlank((s) => ({ draft: change(s.draft), error: null }));
+    else setEdit((s) => (s === null ? s : { ...s, draft: change(s.draft), error: null }));
   }
 
-  function closeEditor() {
-    setEditor(null);
-    setEditorError(null);
+  function setEntryError(target: EntryTarget, entryError: EntryError | null) {
+    if (target === "new") setBlank((s) => ({ ...s, error: entryError }));
+    else setEdit((s) => (s === null ? s : { ...s, error: entryError }));
   }
 
-  function updateSplit(key: number, patch: Partial<SplitDraft>) {
-    setEditor((current) =>
-      current === null
-        ? current
-        : {
-            ...current,
-            splits: current.splits.map((split) =>
-              split.key === key ? { ...split, ...patch } : split,
-            ),
-          },
+  function patchSplit(target: EntryTarget, key: number, patch: Partial<SplitDraft>) {
+    updateDraft(target, (d) => ({
+      ...d,
+      splits: d.splits.map((s) => (s.key === key ? { ...s, ...patch } : s)),
+    }));
+  }
+
+  function removeSplit(target: EntryTarget, key: number) {
+    updateDraft(target, (d) =>
+      d.splits.length <= 2 ? d : { ...d, splits: d.splits.filter((s) => s.key !== key) },
     );
   }
 
-  async function handleSaveTransaction(event: FormEvent) {
-    event.preventDefault();
-    if (editor === null || !canSave) return;
-    setEditorError(null);
-    setStatus(null);
+  function resetBlank() {
+    setBlank({ draft: makeBlankDraft(today), error: null });
+  }
 
-    const splits = [];
-    for (const split of editor.splits) {
-      if (split.accountId === "") {
-        setEditorError("Choose an account for every split.");
-        return;
-      }
-      splits.push({
-        account_id: Number(split.accountId),
-        amount_cents: parseCurrencyToCents(split.amount) ?? 0,
-        memo: split.memo.trim() === "" ? null : split.memo.trim(),
-        reconcile_state: split.reconcileState,
-      });
+  function buildDraft(row: RegisterRow, options: { asNew?: boolean; forceSplit?: boolean }) {
+    const tx = row.transaction;
+    const base = draftFromTransaction(tx, selectedId ?? 0, labelOf, { ...options, today });
+    const payee = tx.payee_id === null ? undefined : payeesById.get(tx.payee_id);
+    return { ...base, payeeText: payee?.name ?? "" };
+  }
+
+  // ---- edit flow -----------------------------------------------------------------------
+
+  /** Runs `action` now, or after a "Discard changes?" confirm when the inline edit is dirty. */
+  function guarded(action: () => void) {
+    if (activeEdit !== null && editDirty) setDiscardPending({ run: action });
+    else action();
+  }
+
+  function requestSelect(transactionId: number) {
+    setBlankActive(false);
+    if (activeEdit !== null && activeEdit.draft.transactionId === transactionId) {
+      setSelectedTxId(transactionId);
+      return;
     }
-    const input = {
-      date: editor.date,
-      payee_id: editor.payeeId === "" ? null : Number(editor.payeeId),
-      memo: editor.memo.trim() === "" ? null : editor.memo.trim(),
-      splits,
-    };
+    guarded(() => {
+      setEdit(null);
+      setSelectedTxId(transactionId);
+    });
+  }
+
+  function beginEdit(row: RegisterRow, split: boolean) {
+    clearMessages();
+    setDeleteConfirmId(null);
+    const draft = buildDraft(row, { forceSplit: split });
+    setEdit({ draft, original: draftSignature(draft), error: null });
+  }
+
+  function requestEdit(row: RegisterRow, split = false) {
+    if (activeEdit !== null && activeEdit.draft.transactionId === row.transaction_id) {
+      if (split && !activeEdit.draft.splitView) toggleSplit();
+      return;
+    }
+    guarded(() => {
+      setEdit(null);
+      setSelectedTxId(row.transaction_id);
+      setBlankActive(false);
+      if (row.reconcile_state === "y") setReconciledEdit({ row, split });
+      else beginEdit(row, split);
+    });
+  }
+
+  function duplicateIntoBlank(row: RegisterRow) {
+    clearMessages();
+    setDeleteConfirmId(null);
+    setBlank({ draft: buildDraft(row, { asNew: true }), error: null });
+    focusBlank();
+  }
+
+  function requestCancel() {
+    if (activeEdit !== null) {
+      guarded(() => {
+        setEdit(null);
+      });
+    } else resetBlank();
+  }
+
+  function toggleSplit() {
+    const target: EntryTarget | "selected" =
+      activeEdit !== null ? "edit" : blankActive || selectedRow === null ? "new" : "selected";
+    if (target === "selected") {
+      if (selectedRow !== null) requestEdit(selectedRow, true);
+      return;
+    }
+    const draft = target === "edit" && activeEdit !== null ? activeEdit.draft : blank.draft;
+    if (!draft.splitView) {
+      updateDraft(target, (d) => toSplitView(d, selectedId === null ? "" : labelOf(selectedId)));
+      return;
+    }
+    const simple = toSimpleView(draft, selectedId ?? 0, choices);
+    if (typeof simple === "string") setEntryError(target, { field: null, message: simple });
+    else updateDraft(target, () => simple);
+  }
+
+  async function resolvePayeeId(text: string): Promise<number | null> {
+    if (text === "") return null;
+    const wanted = text.toLowerCase();
+    const matches = payees.filter((p) => p.name.trim().toLowerCase() === wanted);
+    const found = matches.find((p) => !p.archived) ?? matches[0];
+    if (found !== undefined) return found.id;
+    const created = await repos.payees.insert({ name: text });
+    setPayees((list) => [...list, created]);
+    return created.id;
+  }
+
+  async function save(target: EntryTarget) {
+    if (selectedId === null || saveInFlight.current) return;
+    const state = target === "new" ? blank : activeEdit;
+    if (state === null) return;
+    const result = validateDraft(state.draft, {
+      currentId: selectedId,
+      choices,
+      firstColumn: columns.first,
+      secondColumn: columns.second,
+    });
+    if (!result.ok) {
+      setEntryError(target, {
+        field: result.field,
+        splitKey: result.splitKey,
+        message: result.message,
+      });
+      return;
+    }
+    saveInFlight.current = true;
+    clearMessages();
     try {
-      if (editor.transactionId === null) {
+      const payee_id = await resolvePayeeId(result.payeeText);
+      const input = { date: result.date, payee_id, memo: result.memo, splits: result.splits };
+      const transactionId = state.draft.transactionId;
+      if (transactionId === null) {
         await postTransaction(repos.ledger, input);
-        setStatus("Transaction added.");
       } else {
-        const stored = await updateTransaction(repos.ledger, editor.transactionId, input);
+        const stored = await updateTransaction(repos.ledger, transactionId, input);
         if (stored === null) {
-          setEditorError("That transaction no longer exists.");
+          setEntryError(target, { field: null, message: "That transaction no longer exists." });
           return;
         }
-        setStatus("Transaction updated.");
       }
-      closeEditor();
+      if (!mounted.current) return;
+      if (transactionId === null) {
+        resetBlank();
+        setStatus("Transaction added.");
+        focusBlank();
+      } else {
+        setEdit(null);
+        setStatus("Transaction updated.");
+        focusRow(transactionId);
+      }
       setRefresh((n) => n + 1);
     } catch (e) {
-      setEditorError(toUiErrorMessage(e));
+      if (mounted.current) setEntryError(target, { field: null, message: toUiErrorMessage(e) });
+    } finally {
+      saveInFlight.current = false;
     }
   }
+
+  function onEntryKeyDown(target: EntryTarget, event: KeyboardEvent<HTMLTableRowElement>) {
+    if (event.key === "Enter") {
+      if ((event.target as HTMLElement).closest("button")) return;
+      event.preventDefault();
+      void save(target);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      if (target === "new") resetBlank();
+      else if (activeEdit !== null) {
+        const id = activeEdit.draft.transactionId;
+        setEdit(null);
+        if (id !== null) focusRow(id);
+      }
+    }
+  }
+
+  // ---- delete / reconcile --------------------------------------------------------------
 
   async function handleConfirmDelete(transactionId: number) {
     clearMessages();
@@ -442,470 +626,286 @@ export function RegisterPage({ repos, initialAccountId, onReconcile }: RegisterP
     }
   }
 
-  async function handleTransfer(event: FormEvent) {
+  /** Counterpart account of a two-split row, or null for multi-split/degenerate rows. */
+  const jumpTarget = useMemo(() => {
+    if (selectedRow === null || selectedId === null) return null;
+    const splits = selectedRow.transaction.splits;
+    if (splits.length !== 2) return null;
+    const other = splits.find((split) => split.account_id !== selectedId);
+    return other === undefined ? null : other.account_id;
+  }, [selectedRow, selectedId]);
+
+  const dialogOpen =
+    deleteConfirmId !== null ||
+    unreconcileConfirm !== null ||
+    discardPending !== null ||
+    reconciledEdit !== null;
+
+  function onPageKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "d") return;
+    const target = event.target as HTMLElement;
+    if (target.closest("input, select, textarea")) return;
     event.preventDefault();
-    clearMessages();
-    if (transferFrom === "" || transferTo === "") {
-      setError("Choose both a from and a to account for the transfer.");
-      return;
-    }
-    const cents = parseCurrencyToCents(transferAmount);
-    if (cents === null) {
-      setError("Enter the transfer amount as a dollar amount such as 1234.56.");
-      return;
-    }
-    try {
-      await createTransfer(repos.ledger, {
-        date: transferDate,
-        fromAccountId: Number(transferFrom),
-        toAccountId: Number(transferTo),
-        amount_cents: cents,
-        memo: transferMemo.trim() === "" ? null : transferMemo.trim(),
-      });
-      setStatus(`Transferred ${formatReportDollars(cents)}.`);
-      setTransferAmount("");
-      setTransferMemo("");
-      setRefresh((n) => n + 1);
-    } catch (e) {
-      setError(toUiErrorMessage(e));
-    }
+    if (dialogOpen || selectedRow === null) return;
+    duplicateIntoBlank(selectedRow);
   }
 
-  async function handleIncome(event: FormEvent) {
-    event.preventDefault();
-    clearMessages();
-    if (incomeAccount === "" || incomeDeposit === "") {
-      setError("Choose both an income account and a deposit account.");
-      return;
-    }
-    const cents = parseCurrencyToCents(incomeAmount);
-    if (cents === null) {
-      setError("Enter the income amount as a dollar amount such as 1234.56.");
-      return;
-    }
-    try {
-      await createIncome(repos.ledger, {
-        date: incomeDate,
-        incomeAccountId: Number(incomeAccount),
-        depositAccountId: Number(incomeDeposit),
-        amount_cents: cents,
-        payee_id: incomePayee === "" ? null : Number(incomePayee),
-        memo: incomeMemo.trim() === "" ? null : incomeMemo.trim(),
-      });
-      setStatus(`Recorded income of ${formatReportDollars(cents)}.`);
-      setIncomeAmount("");
-      setIncomeMemo("");
-      setRefresh((n) => n + 1);
-    } catch (e) {
-      setError(toUiErrorMessage(e));
-    }
-  }
+  const reconcilable =
+    onReconcile !== undefined && selectedAccount !== null && isReconcilable(selectedAccount.type);
 
-  const incomeChoices = activePostable.filter((a) => a.type === "INCOME");
-  const depositChoices = activePostable.filter(isFunding);
+  const headerTitle = selectedAccount === null ? "Register" : selectedAccount.name;
+  const headerSubtitle =
+    selectedAccount === null
+      ? "Choose an account to see its register."
+      : accountPath(selectedAccount, accountsById);
+
+  // ---- entry rows ----------------------------------------------------------------------
+
+  const activeDraft = activeEdit !== null ? activeEdit.draft : blank.draft;
+  const activeTotals = splitTotals(activeDraft.splits);
+  const splitReady =
+    !activeDraft.splitView ||
+    (!activeTotals.invalid && activeTotals.total === 0 && activeDraft.splits.length >= 2);
+  const enterEnabled = (activeEdit !== null || blankDirty) && splitReady && !dialogOpen;
+  const cancelEnabled = (activeEdit !== null || blankDirty) && !dialogOpen;
+  const enterTitle = !(activeEdit !== null || blankDirty)
+    ? "Nothing to save"
+    : !splitReady
+      ? "The splits must balance before saving"
+      : "Save the transaction";
+
+  function renderEntry(target: EntryTarget, state: BlankState) {
+    const totals = splitTotals(state.draft.splits);
+    return (
+      <EntryRow
+        prefix={target === "new" ? "New" : "Edit"}
+        draft={state.draft}
+        error={state.error}
+        columns={columns}
+        payeeOptions={payeeOptions}
+        transferOptions={transferOptions}
+        splitOptions={splitOptions}
+        placement={target === "new" ? "up" : "down"}
+        imbalanceCents={totals.total}
+        imbalanceInvalid={totals.invalid}
+        dateRef={target === "new" ? blankDateRef : undefined}
+        autoFocus={target === "edit"}
+        onChange={(patch) => updateDraft(target, (d) => ({ ...d, ...patch }))}
+        onSplitChange={(key, patch) => patchSplit(target, key, patch)}
+        onRemoveSplit={(key) => removeSplit(target, key)}
+        onKeyDown={(event) => onEntryKeyDown(target, event)}
+        onFocus={target === "new" ? () => setBlankActive(true) : undefined}
+      />
+    );
+  }
 
   return (
-    <section className="page">
-      <h1>Register</h1>
-      <p className="muted">Account register with running balance.</p>
+    <section ref={rootRef} className="page register-page" onKeyDown={onPageKeyDown}>
+      <PageHeader title={headerTitle} subtitle={headerSubtitle} />
 
-      {error !== null && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {status !== null && <p role="status">{status}</p>}
-
-      <div className="toolbar">
-        <label>
-          Register account{" "}
-          <select
-            value={selectedId === null ? "" : String(selectedId)}
-            onChange={(e) => {
-              setChoice(Number(e.target.value));
-              setUnreconcileConfirm(null);
-              setDeleteConfirmId(null);
-            }}
-          >
-            {selectedId === null && <option value="">No accounts</option>}
-            {postable.map((account) => (
-              <option key={account.id} value={account.id}>
-                {accountLabel(account)}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <label>
-          From date <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>{" "}
-        <label>
-          To date <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>{" "}
-        <button type="button" onClick={openNewEditor} disabled={selectedId === null}>
-          Add transaction
-        </button>
-        {onReconcile !== undefined &&
-          selectedId !== null &&
-          selectedType !== null &&
-          isReconcilable(selectedType) && (
-            <>
-              {" "}
-              <button type="button" onClick={() => onReconcile(selectedId)}>
-                Reconcile
-              </button>
-            </>
-          )}
-      </div>
-
-      {editor !== null && (
-        <form onSubmit={handleSaveTransaction} aria-label="Transaction form">
-          <h2>{editor.transactionId === null ? "Add transaction" : "Edit transaction"}</h2>
-          {editorError !== null && (
-            <p className="error" role="alert" data-testid="editor-error">
-              {editorError}
-            </p>
-          )}
-          <label>
-            Transaction date{" "}
-            <input
-              type="date"
-              value={editor.date}
-              onChange={(e) => setEditor({ ...editor, date: e.target.value })}
-            />
-          </label>{" "}
-          <label>
-            Transaction payee{" "}
-            <select
-              value={editor.payeeId}
-              onChange={(e) => setEditor({ ...editor, payeeId: e.target.value })}
-            >
-              <option value="">None</option>
-              {payees
-                .filter((p) => !p.archived || String(p.id) === editor.payeeId)
-                .map((payee) => (
-                  <option key={payee.id} value={payee.id}>
-                    {payee.name}
-                  </option>
-                ))}
-            </select>
-          </label>{" "}
-          <label>
-            Transaction memo{" "}
-            <input
-              type="text"
-              value={editor.memo}
-              onChange={(e) => setEditor({ ...editor, memo: e.target.value })}
-            />
-          </label>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Account</th>
-                <th scope="col">Amount (debit +, credit −)</th>
-                <th scope="col">Memo</th>
-                <th scope="col">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {editor.splits.map((split, index) => (
-                <tr key={split.key}>
-                  <td>
-                    <select
-                      aria-label={`Split ${index + 1} account`}
-                      value={split.accountId}
-                      onChange={(e) => updateSplit(split.key, { accountId: e.target.value })}
-                    >
-                      <option value="">Select an account…</option>
-                      {postable.map((account) => (
-                        <option key={account.id} value={account.id}>
-                          {accountLabel(account)}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      aria-label={`Split ${index + 1} amount`}
-                      value={split.amount}
-                      onChange={(e) => updateSplit(split.key, { amount: e.target.value })}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="text"
-                      aria-label={`Split ${index + 1} memo`}
-                      value={split.memo}
-                      onChange={(e) => updateSplit(split.key, { memo: e.target.value })}
-                    />
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      aria-label={`Remove split ${index + 1}`}
-                      disabled={editor.splits.length <= 2}
-                      onClick={() =>
-                        setEditor({
-                          ...editor,
-                          splits: editor.splits.filter((s) => s.key !== split.key),
-                        })
-                      }
-                    >
-                      Remove
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p data-testid="imbalance">
-            {draftCents.invalid
-              ? "Imbalance: enter every amount as a dollar amount such as 12.34."
-              : `Imbalance: ${formatReportDollars(draftCents.total)}`}
-          </p>
-          <button
-            type="button"
-            onClick={() => setEditor({ ...editor, splits: [...editor.splits, blankSplit()] })}
-          >
-            Add split
-          </button>{" "}
-          <button type="submit" disabled={!canSave}>
-            Save transaction
-          </button>{" "}
-          <button type="button" onClick={closeEditor}>
-            Cancel
-          </button>
-        </form>
-      )}
+      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
 
       {!accountsLoaded ? (
-        <p className="muted">Loading register…</p>
-      ) : selectedAccount === null ? (
-        <p className="muted">No accounts to show a register for.</p>
+        <Spinner label="Loading register…" />
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Date</th>
-              <th scope="col">Payee</th>
-              <th scope="col">Memo</th>
-              <th scope="col">Account</th>
-              <th scope="col">Increase</th>
-              <th scope="col">Decrease</th>
-              <th scope="col">Balance</th>
-              <th scope="col">R</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => {
-              const natural = naturalBalance(selectedType ?? "ASSET", row.amount_cents);
-              const balance = naturalBalance(selectedType ?? "ASSET", row.running_balance_cents);
-              const confirming = deleteConfirmId === row.transaction_id;
-              const payee = row.payee_id === null ? undefined : payeesById.get(row.payee_id);
-              return (
-                <tr key={row.transaction_id} data-transaction-id={row.transaction_id}>
-                  <td>{row.date}</td>
-                  <td>{payee?.name ?? ""}</td>
-                  <td>{row.memo ?? ""}</td>
-                  <td>{row.counterpart}</td>
-                  <td data-testid={`increase-${row.transaction_id}`}>
-                    {natural > 0 ? formatReportDollars(natural) : ""}
-                  </td>
-                  <td data-testid={`decrease-${row.transaction_id}`}>
-                    {natural < 0 ? formatReportDollars(-natural) : ""}
-                  </td>
-                  <td data-testid={`balance-${row.transaction_id}`}>
-                    {formatReportDollars(balance)}
-                  </td>
-                  <td>
-                    {unreconcileConfirm !== null &&
-                    unreconcileConfirm.transactionId === row.transaction_id ? (
-                      <span role="group" aria-label={`Confirm un-reconcile ${row.date}`}>
-                        {unreconcileConfirm.otherLocked
-                          ? "Un-reconcile this transaction for this account? It stays locked until its reconciled splits in other accounts are un-reconciled too."
-                          : "Un-reconcile this transaction? It becomes editable again."}{" "}
-                        <button
-                          type="button"
-                          disabled={toggleBusy}
-                          onClick={() => void handleConfirmUnreconcile(unreconcileConfirm)}
-                        >
-                          Confirm un-reconcile
-                        </button>{" "}
-                        <button type="button" onClick={() => setUnreconcileConfirm(null)}>
-                          Cancel
-                        </button>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={`Reconcile state ${row.reconcile_state} for transaction on ${row.date}`}
-                        disabled={toggleBusy}
-                        onClick={() => void handleReconcileClick(row)}
-                      >
-                        {row.reconcile_state}
-                      </button>
-                    )}
-                  </td>
-                  <td>
-                    {confirming ? (
-                      <span role="group" aria-label={`Confirm delete ${row.date}`}>
-                        Delete this transaction?{" "}
-                        <button
-                          type="button"
-                          onClick={() => void handleConfirmDelete(row.transaction_id)}
-                        >
-                          Confirm delete
-                        </button>{" "}
-                        <button type="button" onClick={() => setDeleteConfirmId(null)}>
-                          Keep
-                        </button>
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          aria-label={`Edit transaction ${row.transaction_id}`}
-                          onClick={() => openEditEditor(row)}
-                        >
-                          Edit
-                        </button>{" "}
-                        <button
-                          type="button"
-                          aria-label={`Delete transaction ${row.transaction_id}`}
-                          onClick={() => {
-                            clearMessages();
-                            setDeleteConfirmId(row.transaction_id);
-                          }}
-                        >
-                          Delete
-                        </button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <>
+          {pickerMode && (
+            <div className="register-picker">
+              <Field label="Register account">
+                <Select
+                  value={selectedId === null ? "" : String(selectedId)}
+                  onChange={(e) => {
+                    setChoice(e.target.value === "" ? null : Number.parseInt(e.target.value, 10));
+                    setSelectedTxId(null);
+                    setUnreconcileConfirm(null);
+                    setDeleteConfirmId(null);
+                  }}
+                >
+                  <option value="">Choose an account…</option>
+                  {postable.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {accountLabel(account)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          )}
+
+          {selectedAccount === null ? (
+            <EmptyState
+              title="Choose an account"
+              description="Pick an account above to open its register."
+            />
+          ) : (
+            <>
+              <div className="register-view" role="group" aria-label="View">
+                <Field label="From date">
+                  <TextInput type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+                </Field>
+                <Field label="To date">
+                  <TextInput type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+                </Field>
+              </div>
+
+              <Toolbar aria-label="Register actions">
+                <ToolbarButton label="Add transaction" onClick={focusBlank} />
+                <ToolbarButton
+                  label="Edit"
+                  disabled={selectedRow === null}
+                  onClick={() => selectedRow !== null && requestEdit(selectedRow)}
+                />
+                <ToolbarButton
+                  label="Delete"
+                  disabled={selectedRow === null}
+                  onClick={() => {
+                    if (selectedRow === null) return;
+                    clearMessages();
+                    setDeleteConfirmId(selectedRow.transaction_id);
+                  }}
+                />
+                <ToolbarButton
+                  label="Duplicate"
+                  shortcut="Ctrl+D"
+                  disabled={selectedRow === null}
+                  onClick={() => selectedRow !== null && duplicateIntoBlank(selectedRow)}
+                />
+                <ToolbarButton
+                  label="Jump"
+                  disabled={jumpTarget === null || onOpenRegister === undefined}
+                  title={
+                    jumpTarget === null
+                      ? "Select a two-split transaction to jump to its other account"
+                      : onOpenRegister === undefined
+                        ? "Jumping to another register is not available here"
+                        : "Open the counterpart account's register"
+                  }
+                  onClick={() => {
+                    if (jumpTarget !== null) onOpenRegister?.(jumpTarget);
+                  }}
+                />
+                <ToolbarButton
+                  label="Reconcile"
+                  disabled={!reconcilable}
+                  onClick={() => {
+                    if (reconcilable) onReconcile(selectedAccount.id);
+                  }}
+                />
+                <ToolbarButton
+                  label="Enter"
+                  disabled={!enterEnabled}
+                  title={enterTitle}
+                  onClick={() => void save(activeEdit !== null ? "edit" : "new")}
+                />
+                <ToolbarButton
+                  label="Cancel"
+                  disabled={!cancelEnabled}
+                  title={cancelEnabled ? "Discard the entry" : "Nothing to cancel"}
+                  onClick={requestCancel}
+                />
+                <ToolbarButton
+                  label="Split"
+                  disabled={dialogOpen}
+                  title="Split the selected, edited or new transaction across accounts"
+                  onClick={toggleSplit}
+                />
+              </Toolbar>
+
+              {rows === null ? (
+                <Spinner label="Loading register…" />
+              ) : (
+                <>
+                  <RegisterGrid
+                    rows={rows}
+                    accountType={selectedAccount.type}
+                    accountSubtype={selectedAccount.subtype}
+                    payeesById={payeesById}
+                    selectedId={selectedRow === null ? null : selectedRow.transaction_id}
+                    today={today}
+                    toggleBusy={toggleBusy}
+                    onSelect={requestSelect}
+                    onEdit={(row) => requestEdit(row)}
+                    onToggleR={(row) => void handleReconcileClick(row)}
+                    editingId={activeEdit === null ? null : activeEdit.draft.transactionId}
+                    editNode={activeEdit === null ? null : renderEntry("edit", activeEdit)}
+                    entryNode={renderEntry("new", blank)}
+                  />
+                  {rows.length === 0 && (
+                    <EmptyState
+                      title="No transactions"
+                      description="Add a transaction in the entry row, or widen the date range."
+                      action={<Button onClick={focusBlank}>Add transaction</Button>}
+                    />
+                  )}
+                </>
+              )}
+
+              <footer className="register-footer" aria-label="Register summary">
+                {summary?.error != null ? (
+                  <InlineAlert tone="error">{summary.error}</InlineAlert>
+                ) : summaryItems !== null ? (
+                  <StatusBar items={summaryItems} />
+                ) : (
+                  <Spinner label="Loading summary…" />
+                )}
+              </footer>
+            </>
+          )}
+        </>
       )}
 
-      <form onSubmit={handleTransfer} aria-label="Transfer form">
-        <h2>Transfer</h2>
-        <label>
-          Transfer from{" "}
-          <select value={transferFrom} onChange={(e) => setTransferFrom(e.target.value)}>
-            <option value="">Select an account…</option>
-            {activePostable.map((account) => (
-              <option key={account.id} value={account.id}>
-                {accountLabel(account)}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <label>
-          Transfer to{" "}
-          <select value={transferTo} onChange={(e) => setTransferTo(e.target.value)}>
-            <option value="">Select an account…</option>
-            {activePostable.map((account) => (
-              <option key={account.id} value={account.id}>
-                {accountLabel(account)}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <label>
-          Transfer amount{" "}
-          <input
-            type="text"
-            inputMode="decimal"
-            value={transferAmount}
-            onChange={(e) => setTransferAmount(e.target.value)}
-          />
-        </label>{" "}
-        <label>
-          Transfer date{" "}
-          <input
-            type="date"
-            value={transferDate}
-            onChange={(e) => setTransferDate(e.target.value)}
-          />
-        </label>{" "}
-        <label>
-          Transfer memo{" "}
-          <input
-            type="text"
-            value={transferMemo}
-            onChange={(e) => setTransferMemo(e.target.value)}
-          />
-        </label>{" "}
-        <button type="submit">Record transfer</button>
-      </form>
-
-      <form onSubmit={handleIncome} aria-label="Income form">
-        <h2>Income</h2>
-        <label>
-          Income account{" "}
-          <select value={incomeAccount} onChange={(e) => setIncomeAccount(e.target.value)}>
-            <option value="">Select an account…</option>
-            {incomeChoices.map((account) => (
-              <option key={account.id} value={account.id}>
-                {accountLabel(account)}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <label>
-          Deposit account{" "}
-          <select value={incomeDeposit} onChange={(e) => setIncomeDeposit(e.target.value)}>
-            <option value="">Select an account…</option>
-            {depositChoices.map((account) => (
-              <option key={account.id} value={account.id}>
-                {accountLabel(account)}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <label>
-          Income amount{" "}
-          <input
-            type="text"
-            inputMode="decimal"
-            value={incomeAmount}
-            onChange={(e) => setIncomeAmount(e.target.value)}
-          />
-        </label>{" "}
-        <label>
-          Income date{" "}
-          <input type="date" value={incomeDate} onChange={(e) => setIncomeDate(e.target.value)} />
-        </label>{" "}
-        <label>
-          Income payee{" "}
-          <select value={incomePayee} onChange={(e) => setIncomePayee(e.target.value)}>
-            <option value="">None</option>
-            {payees
-              .filter((p) => !p.archived)
-              .map((payee) => (
-                <option key={payee.id} value={payee.id}>
-                  {payee.name}
-                </option>
-              ))}
-          </select>
-        </label>{" "}
-        <label>
-          Income memo{" "}
-          <input type="text" value={incomeMemo} onChange={(e) => setIncomeMemo(e.target.value)} />
-        </label>{" "}
-        {accountsLoaded && incomeChoices.length === 0 ? (
-          <p data-testid="income-empty-hint">
-            No income accounts yet — add one under Income on the Accounts page.
-          </p>
-        ) : null}
-        <button type="submit" disabled={accountsLoaded && incomeChoices.length === 0}>
-          Record income
-        </button>
-      </form>
+      <ConfirmDialog
+        open={deleteConfirmId !== null}
+        title="Delete transaction"
+        message="Delete this transaction?"
+        confirmLabel="Confirm delete"
+        cancelLabel="Keep"
+        tone="danger"
+        onConfirm={() => deleteConfirmId !== null && void handleConfirmDelete(deleteConfirmId)}
+        onCancel={() => setDeleteConfirmId(null)}
+      />
+      <ConfirmDialog
+        open={unreconcileConfirm !== null}
+        title="Un-reconcile transaction"
+        message={
+          unreconcileConfirm?.otherLocked === true
+            ? "Un-reconcile this transaction for this account? It stays locked until its reconciled splits in other accounts are un-reconciled too."
+            : "Un-reconcile this transaction? It becomes editable again."
+        }
+        confirmLabel="Confirm un-reconcile"
+        onConfirm={() =>
+          unreconcileConfirm !== null && void handleConfirmUnreconcile(unreconcileConfirm)
+        }
+        onCancel={() => setUnreconcileConfirm(null)}
+      />
+      <ConfirmDialog
+        open={discardPending !== null}
+        title="Discard changes?"
+        message="The row being edited has unsaved changes. Discard them?"
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        tone="danger"
+        onConfirm={() => {
+          const pending = discardPending;
+          setDiscardPending(null);
+          pending?.run();
+        }}
+        onCancel={() => setDiscardPending(null)}
+      />
+      <ConfirmDialog
+        open={reconciledEdit !== null}
+        title="Edit reconciled transaction"
+        message="This transaction is reconciled. Saving changes is refused until you un-reconcile it. Edit it anyway?"
+        confirmLabel="Edit anyway"
+        cancelLabel="Keep as is"
+        onConfirm={() => {
+          const pending = reconciledEdit;
+          setReconciledEdit(null);
+          if (pending !== null) beginEdit(pending.row, pending.split);
+        }}
+        onCancel={() => setReconciledEdit(null)}
+      />
     </section>
   );
 }

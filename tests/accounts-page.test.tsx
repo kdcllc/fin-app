@@ -28,6 +28,7 @@ async function sys(role: "root_asset" | "root_liability" | "root_expense") {
 }
 
 beforeEach(async () => {
+  window.localStorage.clear();
   onOpenRegister.mockClear();
   t = openTestDb();
   const ledger = t.repos.ledger;
@@ -70,8 +71,14 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
+  vi.restoreAllMocks();
   t.close();
 });
+
+const COLUMNS_KEY = "finapp.accounts.columns";
+const ALL_COLUMNS = ["type", "subtype", "last4", "own", "total", "reconciled"];
+type User = ReturnType<typeof userEvent.setup>;
 
 function renderPage(onReconcile?: (accountId: number) => void) {
   return render(
@@ -79,42 +86,164 @@ function renderPage(onReconcile?: (accountId: number) => void) {
   );
 }
 
-async function ownCell(id: number) {
-  return (await screen.findByTestId(`own-${id}`)).textContent;
+function showAllColumns() {
+  window.localStorage.setItem(COLUMNS_KEY, JSON.stringify(ALL_COLUMNS));
 }
 
-describe("AccountsPage", () => {
-  it("shows natural-sign balances and parent roll-ups", async () => {
+function dataRows(): HTMLElement[] {
+  return within(screen.getByRole("treegrid")).getAllByRole("row").slice(1);
+}
+
+function nameOf(row: HTMLElement): string {
+  const button = within(row)
+    .getAllByRole("button")
+    .find((b) => !b.hasAttribute("aria-label"));
+  return button?.textContent ?? "";
+}
+
+function names(): string[] {
+  return dataRows().map(nameOf);
+}
+
+async function rowFor(name: string): Promise<HTMLElement> {
+  const button = await screen.findByRole("button", { name });
+  return button.closest('[role="row"]') as HTMLElement;
+}
+
+/** Cell texts of a row in column order (name, then the visible optional columns). */
+function cells(row: HTMLElement): string[] {
+  return within(row)
+    .getAllByRole("gridcell")
+    .map((c) => c.textContent ?? "");
+}
+
+async function selectRow(user: User, name: string): Promise<HTMLElement> {
+  const row = await rowFor(name);
+  await user.click(within(row).getAllByRole("gridcell")[1]);
+  return row;
+}
+
+function toolbarButton(name: string): HTMLButtonElement {
+  return within(screen.getByRole("toolbar", { name: "Account actions" })).getByRole("button", {
+    name,
+  }) as HTMLButtonElement;
+}
+
+async function waitForTree() {
+  await screen.findByRole("treegrid");
+}
+
+describe("AccountsPage treegrid", () => {
+  it("treegrid renders the hierarchy with aria levels, expansion state and roll-up totals", async () => {
+    showAllColumns();
     renderPage();
-    expect(await ownCell(card.id)).toBe("$120.50"); // owed, positive
-    expect(await ownCell(groceries.id)).toBe("$120.50");
-    expect(await ownCell(checking.id)).toBe("$500.00");
-    // Parent has no own balance but rolls up its child.
-    expect(screen.getByTestId(`own-${bank.id}`).textContent).toBe("$0.00");
-    expect(screen.getByTestId(`rolled-${bank.id}`).textContent).toBe("$500.00");
-    const liabilitiesRoot = (await sys("root_liability")).id;
-    expect(screen.getByTestId(`rolled-${liabilitiesRoot}`).textContent).toBe("$120.50");
-    // type, subtype and last4 are shown on the row
-    const cardRow = screen.getByTestId(`own-${card.id}`).closest("tr") as HTMLElement;
-    expect(within(cardRow).getByText("LIABILITY")).toBeTruthy();
-    expect(within(cardRow).getByText("credit card")).toBeTruthy();
-    expect(within(cardRow).getByText("4321")).toBeTruthy();
+    const bankRow = await rowFor("Bank Group");
+    expect(screen.getByRole("treegrid")).toBeTruthy();
+    expect(bankRow.getAttribute("aria-level")).toBe("2");
+    expect(bankRow.getAttribute("aria-expanded")).toBe("true");
+    expect((await rowFor("Assets")).getAttribute("aria-level")).toBe("1");
+    const checkingRow = await rowFor("Checking X");
+    expect(checkingRow.getAttribute("aria-level")).toBe("3");
+    expect(checkingRow.hasAttribute("aria-expanded")).toBe(false);
+
+    // type, subtype, last 4, own, total, reconciled
+    expect(cells(checkingRow).slice(1, 6)).toEqual(["Asset", "bank", "", "$500.00", "$500.00"]);
+    expect(cells(bankRow).slice(4, 6)).toEqual(["$0.00", "$500.00"]); // parent rolls up its child
+    const cardCells = cells(await rowFor("Card X"));
+    expect(cardCells.slice(1, 6)).toEqual([
+      "Liability",
+      "credit card",
+      "4321",
+      "$120.50",
+      "$120.50",
+    ]);
+    const liabilitiesRoot = await rowFor("Liabilities");
+    expect(cells(liabilitiesRoot)[5]).toBe("$120.50");
   });
 
-  it("defaults As of to today and re-queries balances when it changes", async () => {
+  it("treegrid shows muted placeholder rows, Archived badges and a type icon per row", async () => {
+    const user = userEvent.setup();
+    const oldBank = await newAsset("Old Bank");
+    await t.repos.ledger.archiveAccount(oldBank.id);
+    renderPage();
+    expect((await rowFor("Assets")).className).toContain("accounts-row--muted");
+    expect((await rowFor("Checking X")).className).not.toContain("accounts-row--muted");
+    expect(screen.queryByRole("button", { name: "Old Bank" })).toBeNull();
+    await user.click(screen.getByLabelText("Show archived"));
+    const archived = await rowFor("Old Bank");
+    expect(within(archived).getByText("Archived")).toBeTruthy();
+    expect(archived.querySelector(".accounts-type-icon svg")).not.toBeNull();
+  });
+
+  it("treegrid chevron buttons collapse and expand a parent and hide its descendants", async () => {
     const user = userEvent.setup();
     renderPage();
-    const asOf = (await screen.findByLabelText("As of")) as HTMLInputElement;
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    expect(asOf.value).toBe(today);
-    expect((screen.getByLabelText("Show archived") as HTMLInputElement).checked).toBe(false);
+    await rowFor("Checking X");
+    await user.click(screen.getByRole("button", { name: "Collapse Bank Group" }));
+    expect(names()).not.toContain("Checking X");
+    expect((await rowFor("Bank Group")).getAttribute("aria-expanded")).toBe("false");
+    await user.click(screen.getByRole("button", { name: "Expand Bank Group" }));
+    expect(names()).toContain("Checking X");
+  });
 
-    await ownCell(checking.id);
-    await user.clear(asOf);
-    await user.type(asOf, "2020-01-02");
-    await waitFor(() => expect(screen.getByTestId(`own-${card.id}`).textContent).toBe("$0.00"));
-    expect(screen.getByTestId(`own-${checking.id}`).textContent).toBe("$500.00");
+  it("treegrid keyboard: Up, Down, Home and End move the selection and keep one tab stop", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    const bankRow = await selectRow(user, "Bank Group");
+    expect(bankRow.getAttribute("aria-selected")).toBe("true");
+    await user.keyboard("{ArrowDown}");
+    const checkingRow = await rowFor("Checking X");
+    expect(checkingRow.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(checkingRow);
+    expect(bankRow.getAttribute("aria-selected")).toBe("false");
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(bankRow);
+
+    await user.keyboard("{End}");
+    const rows = dataRows();
+    expect(document.activeElement).toBe(rows[rows.length - 1]);
+    await user.keyboard("{Home}");
+    expect(document.activeElement).toBe(dataRows()[0]);
+    expect(dataRows()[0].getAttribute("aria-selected")).toBe("true");
+
+    const tabStops = dataRows().filter((r) => r.getAttribute("tabindex") === "0");
+    expect(tabStops).toHaveLength(1);
+    expect(tabStops[0]).toBe(dataRows()[0]);
+  });
+
+  it("treegrid keyboard: Left and Right collapse, expand and move between parent and child", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    const bankRow = await selectRow(user, "Bank Group");
+    await user.keyboard("{ArrowRight}"); // expanded parent: first child
+    const checkingRow = await rowFor("Checking X");
+    expect(document.activeElement).toBe(checkingRow);
+    await user.keyboard("{ArrowLeft}"); // leaf: its parent
+    expect(document.activeElement).toBe(bankRow);
+    await user.keyboard("{ArrowLeft}"); // expanded parent: collapse
+    expect(bankRow.getAttribute("aria-expanded")).toBe("false");
+    expect(names()).not.toContain("Checking X");
+    await user.keyboard("{ArrowRight}"); // collapsed parent: expand, selection stays
+    expect(bankRow.getAttribute("aria-expanded")).toBe("true");
+    expect(names()).toContain("Checking X");
+    expect(document.activeElement).toBe(bankRow);
+  });
+
+  it("treegrid keyboard: Enter and double-click open the register, also for placeholders", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    const assets = await selectRow(user, "Assets");
+    expect((await t.repos.ledger.getSystemAccount("root_asset"))!.placeholder).toBe(true);
+    await user.keyboard("{Enter}");
+    expect(onOpenRegister).toHaveBeenLastCalledWith((await sys("root_asset")).id);
+    expect(document.activeElement).toBe(assets);
+
+    const checkingRow = await rowFor("Checking X");
+    await user.dblClick(within(checkingRow).getAllByRole("gridcell")[1]);
+    expect(onOpenRegister).toHaveBeenLastCalledWith(checking.id);
   });
 
   it("opens the register when an account name is clicked", async () => {
@@ -124,159 +253,165 @@ describe("AccountsPage", () => {
     expect(onOpenRegister).toHaveBeenCalledWith(checking.id);
   });
 
-  it("adds an account under a chosen parent", async () => {
+  it("defaults As of to today and re-queries balances when it changes", async () => {
     const user = userEvent.setup();
+    showAllColumns();
     renderPage();
-    await user.click(await screen.findByRole("button", { name: "Add account" }));
-    await user.type(screen.getByLabelText("Name"), "Rainy Day");
-    await user.selectOptions(screen.getByLabelText("Parent"), String(bank.id));
-    await user.selectOptions(screen.getByLabelText("Subtype"), "savings");
-    await user.type(screen.getByLabelText("Last 4 digits"), "9876");
-    await user.click(screen.getByRole("button", { name: "Create account" }));
-
-    expect(await screen.findByRole("button", { name: "Rainy Day" })).toBeTruthy();
-    const accounts = await t.repos.ledger.listAccounts();
-    const created = accounts.find((a) => a.name === "Rainy Day");
-    expect(created).toMatchObject({
-      type: "ASSET",
-      subtype: "savings",
-      last4: "9876",
-      parent_id: bank.id,
-    });
-  });
-
-  it("offers only valid parents (no non-root placeholders)", async () => {
-    const user = userEvent.setup();
-    const ledger = t.repos.ledger;
-    const placeholder = await ledger.insertAccount({
-      name: "Placeholder Bucket",
-      type: "EXPENSE",
-      placeholder: true,
-      parent_id: (await sys("root_expense")).id,
-    });
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Add account" }));
-    const parent = screen.getByLabelText("Parent") as HTMLSelectElement;
-    const values = Array.from(parent.options).map((o) => o.value);
-    expect(values).not.toContain(String(placeholder.id));
-    expect(values).toContain(String((await sys("root_expense")).id));
-    expect(values).toContain(String(groceries.id));
-  });
-
-  it("archives an account only after in-page confirmation", async () => {
-    const user = userEvent.setup();
-    const confirmSpy = vi.spyOn(window, "confirm");
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Archive Groceries" }));
-    // Nothing is archived yet.
-    expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(false);
-    expect(screen.getByText("Archive Groceries?")).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "Confirm archive" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Groceries" })).toBeNull());
-    expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(true);
-    expect(confirmSpy).not.toHaveBeenCalled();
-
-    await user.click(screen.getByLabelText("Show archived"));
-    expect(await screen.findByRole("button", { name: "Groceries" })).toBeTruthy();
-    confirmSpy.mockRestore();
-  });
-
-  it("cancelling the archive confirmation leaves the account active", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Archive Groceries" }));
-    await user.click(screen.getByRole("button", { name: "Keep" }));
-    expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(false);
-    expect(screen.getByRole("button", { name: "Archive Groceries" })).toBeTruthy();
-  });
-
-  it("shows no edit or archive actions on roots or system accounts", async () => {
-    renderPage();
-    await screen.findByRole("button", { name: "Assets" });
-    expect(screen.queryByRole("button", { name: "Edit Assets" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Archive Assets" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Edit Uncategorized" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Archive Opening Balances" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Edit Groceries" })).toBeTruthy();
-  });
-
-  it("edits an account name", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Edit Groceries" }));
-    const name = screen.getByLabelText("Name");
-    await user.clear(name);
-    await user.type(name, "Food");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByRole("button", { name: "Food" })).toBeTruthy();
-    expect((await t.repos.ledger.getAccount(groceries.id))!.name).toBe("Food");
-  });
-
-  it("sets an opening balance (date defaults to today) and updates the tree", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await ownCell(card.id);
-    const date = screen.getByLabelText("Opening balance date") as HTMLInputElement;
+    const asOf = (await screen.findByLabelText("As of")) as HTMLInputElement;
     const now = new Date();
-    expect(date.value).toBe(
-      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`,
-    );
-    await user.selectOptions(
-      screen.getByLabelText("Opening balance account"),
-      String((await t.repos.ledger.getAccount(card.id))!.id),
-    );
-    await user.type(screen.getByLabelText("Opening balance amount"), "$1,000.05");
-    await user.click(screen.getByRole("button", { name: "Set opening balance" }));
-    // owed 120.50 + 1000.05 opening balance owed
-    await waitFor(() => expect(screen.getByTestId(`own-${card.id}`).textContent).toBe("$1120.55"));
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    expect(asOf.value).toBe(today);
+    expect((screen.getByLabelText("Show archived") as HTMLInputElement).checked).toBe(false);
+
+    await rowFor("Checking X");
+    await user.clear(asOf);
+    await user.type(asOf, "2020-01-02");
+    await waitFor(async () => expect(cells(await rowFor("Card X"))[4]).toBe("$0.00"));
+    expect(cells(await rowFor("Checking X"))[4]).toBe("$500.00");
   });
 
-  it("rejects invalid input inline and writes nothing", async () => {
+  it("shows a loading indicator, then an error alert when accounts fail to load", async () => {
+    vi.spyOn(t.repos.ledger, "listAccounts").mockRejectedValue(new Error("load boom"));
+    renderPage();
+    expect((await screen.findByRole("alert")).textContent).toContain("load boom");
+  });
+});
+
+describe("AccountsPage toolbar", () => {
+  it("disables actions until a row is selected and explains why in the title", async () => {
     const user = userEvent.setup();
     renderPage();
-    await ownCell(card.id);
-    const before = (await t.repos.ledger.listAccounts()).length;
-    const batchesBefore = t.calls.filter((c) => c.kind === "batch").length;
+    await waitForTree();
+    for (const name of ["Open", "Edit", "Archive"]) {
+      expect(toolbarButton(name).disabled).toBe(true);
+      expect(toolbarButton(name).title).toMatch(/select an account/i);
+    }
+    expect(toolbarButton("New").disabled).toBe(false);
+    expect(toolbarButton("Opening balance").disabled).toBe(false);
+    expect(toolbarButton("Tax lines").disabled).toBe(false);
+    expect(screen.getByRole("toolbar", { name: "Account actions" })).toBeTruthy();
 
-    // empty name
-    await user.click(screen.getByRole("button", { name: "Add account" }));
-    await user.selectOptions(screen.getByLabelText("Parent"), String(bank.id));
-    await user.click(screen.getByRole("button", { name: "Create account" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/name is required/i);
-
-    // bad last4
-    await user.type(screen.getByLabelText("Name"), "Oops");
-    await user.type(screen.getByLabelText("Last 4 digits"), "12a4");
-    await user.click(screen.getByRole("button", { name: "Create account" }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/four digits/i));
-
-    // non-numeric opening amount
-    await user.selectOptions(screen.getByLabelText("Opening balance account"), String(checking.id));
-    await user.type(screen.getByLabelText("Opening balance amount"), "12.345x");
-    await user.click(screen.getByRole("button", { name: "Set opening balance" }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/dollar amount/i));
-
-    expect((await t.repos.ledger.listAccounts()).length).toBe(before);
-    expect(t.calls.filter((c) => c.kind === "batch").length).toBe(batchesBefore);
-    expect(screen.getByTestId(`own-${checking.id}`).textContent).toBe("$500.00");
+    await selectRow(user, "Groceries");
+    expect(toolbarButton("Open").disabled).toBe(false);
+    expect(toolbarButton("Edit").disabled).toBe(false);
+    expect(toolbarButton("Archive").disabled).toBe(false);
+    await user.click(toolbarButton("Open"));
+    expect(onOpenRegister).toHaveBeenCalledWith(groceries.id);
   });
 
-  it("shows core validation errors inline without a stack trace", async () => {
+  it("allows Open but not Edit or Archive on roots and system accounts", async () => {
     const user = userEvent.setup();
     renderPage();
-    // Equity-less check: opening balance on a system-adjacent placeholder is not offered,
-    // so provoke a core ValidationError with an unreal calendar date.
-    await ownCell(card.id);
-    await user.selectOptions(screen.getByLabelText("Opening balance account"), String(checking.id));
-    const date = screen.getByLabelText("Opening balance date");
-    await user.clear(date);
-    await user.type(date, "2021-02-30").catch(() => undefined);
-    await user.type(screen.getByLabelText("Opening balance amount"), "5");
-    await user.click(screen.getByRole("button", { name: "Set opening balance" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toMatch(/date/i);
-    expect(alert.textContent).not.toMatch(/\bat\b.*\.(ts|tsx):\d+/);
+    await selectRow(user, "Assets");
+    expect(toolbarButton("Open").disabled).toBe(false);
+    expect(toolbarButton("Edit").disabled).toBe(true);
+    expect(toolbarButton("Edit").title).toMatch(/cannot be edited/i);
+    expect(toolbarButton("Archive").disabled).toBe(true);
+    expect(toolbarButton("Archive").title).toMatch(/cannot be archived/i);
+    await selectRow(user, "Opening Balances");
+    expect(toolbarButton("Edit").disabled).toBe(true);
+    expect(toolbarButton("Archive").disabled).toBe(true);
+  });
+
+  it("renders the Reconcile action only with the prop and enables it for reconcilable accounts", async () => {
+    const user = userEvent.setup();
+    const onReconcile = vi.fn();
+    renderPage(onReconcile);
+    await waitForTree();
+    expect(toolbarButton("Reconcile").disabled).toBe(true);
+    await selectRow(user, "Groceries");
+    expect(toolbarButton("Reconcile").disabled).toBe(true);
+    expect(toolbarButton("Reconcile").title).toMatch(/asset and liability/i);
+    await selectRow(user, "Assets"); // placeholder root
+    expect(toolbarButton("Reconcile").disabled).toBe(true);
+    await selectRow(user, "Checking X");
+    expect(toolbarButton("Reconcile").disabled).toBe(false);
+    await user.click(toolbarButton("Reconcile"));
+    expect(onReconcile).toHaveBeenCalledWith(checking.id);
+  });
+
+  it("renders no Reconcile action without the prop", async () => {
+    renderPage();
+    await waitForTree();
+    expect(screen.queryByRole("button", { name: "Reconcile" })).toBeNull();
+  });
+});
+
+describe("AccountsPage column chooser", () => {
+  function headers(): string[] {
+    return within(screen.getByRole("treegrid"))
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent ?? "");
+  }
+
+  it("shows Name, Type, Total and Reconciled by default", async () => {
+    renderPage();
+    await waitForTree();
+    expect(headers()).toEqual(["Account", "Type", "Total", "Reconciled"]);
+  });
+
+  it("toggles columns and persists the choice in localStorage", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    const group = screen.getByRole("group", { name: "Visible columns" });
+    expect(within(group).queryByLabelText("Account")).toBeNull(); // the name column is fixed
+    await user.click(within(group).getByLabelText("Own balance"));
+    expect(headers()).toEqual(["Account", "Type", "Own balance", "Total", "Reconciled"]);
+    expect(JSON.parse(window.localStorage.getItem(COLUMNS_KEY) ?? "null")).toEqual([
+      "type",
+      "own",
+      "total",
+      "reconciled",
+    ]);
+    cleanup();
+
+    renderPage(); // restored from storage
+    await waitForTree();
+    expect(headers()).toEqual(["Account", "Type", "Own balance", "Total", "Reconciled"]);
+  });
+
+  it("keeps at least one optional column visible", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(COLUMNS_KEY, JSON.stringify(["type", "total"]));
+    renderPage();
+    await waitForTree();
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    const group = screen.getByRole("group", { name: "Visible columns" });
+    await user.click(within(group).getByLabelText("Type"));
+    expect(headers()).toEqual(["Account", "Total"]);
+    expect((within(group).getByLabelText("Total") as HTMLInputElement).disabled).toBe(true);
+    await user.click(within(group).getByLabelText("Total"));
+    expect(headers()).toEqual(["Account", "Total"]);
+  });
+
+  it("falls back to the defaults for invalid or unreadable stored values", async () => {
+    for (const stored of ["not json", JSON.stringify(["bogus"]), JSON.stringify({ a: 1 }), "[]"]) {
+      window.localStorage.setItem(COLUMNS_KEY, stored);
+      renderPage();
+      await waitForTree();
+      expect(headers()).toEqual(["Account", "Type", "Total", "Reconciled"]);
+      cleanup();
+    }
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage denied");
+    });
+    renderPage();
+    await waitForTree();
+    expect(headers()).toEqual(["Account", "Type", "Total", "Reconciled"]);
+  });
+
+  it("ignores storage errors when saving the choice", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    renderPage();
+    await waitForTree();
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(screen.getByLabelText("Last 4"));
+    expect(headers()).toContain("Last 4");
   });
 });
 
@@ -289,52 +424,333 @@ async function newAsset(name: string, parentId?: number, extra: object = {}) {
   });
 }
 
-async function setOpening(
-  user: ReturnType<typeof userEvent.setup>,
-  accountId: number,
-  amount: string,
-) {
+async function openNew(user: User) {
+  await user.click(toolbarButton("New"));
+  return screen.getByRole("form", { name: "Account form" });
+}
+
+async function openEdit(user: User, name: string) {
+  await selectRow(user, name);
+  await user.click(toolbarButton("Edit"));
+  return screen.getByRole("form", { name: "Account form" });
+}
+
+describe("AccountsPage account dialogs", () => {
+  it("adds an account under a chosen parent", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    await openNew(user);
+    await user.type(screen.getByLabelText("Name"), "Rainy Day");
+    await user.selectOptions(screen.getByLabelText("Parent"), String(bank.id));
+    await user.selectOptions(screen.getByLabelText("Subtype"), "savings");
+    await user.type(screen.getByLabelText("Last 4 digits"), "9876");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByRole("button", { name: "Rainy Day" })).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Account form" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe('Added account "Rainy Day".');
+    const created = (await t.repos.ledger.listAccounts()).find((a) => a.name === "Rainy Day");
+    expect(created).toMatchObject({
+      type: "ASSET",
+      subtype: "savings",
+      last4: "9876",
+      parent_id: bank.id,
+    });
+  });
+
+  it("preselects the selected account as the parent of a new account", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await selectRow(user, "Bank Group");
+    await openNew(user);
+    expect((screen.getByLabelText("Parent") as HTMLSelectElement).value).toBe(String(bank.id));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await selectRow(user, "Card X");
+    await openNew(user);
+    expect((screen.getByLabelText("Parent") as HTMLSelectElement).value).toBe(String(card.id));
+  });
+
+  it("offers only valid parents (no non-root placeholders)", async () => {
+    const user = userEvent.setup();
+    const placeholder = await t.repos.ledger.insertAccount({
+      name: "Placeholder Bucket",
+      type: "EXPENSE",
+      placeholder: true,
+      parent_id: (await sys("root_expense")).id,
+    });
+    renderPage();
+    await waitForTree();
+    await openNew(user);
+    const values = Array.from((screen.getByLabelText("Parent") as HTMLSelectElement).options).map(
+      (o) => o.value,
+    );
+    expect(values).not.toContain(String(placeholder.id));
+    expect(values).toContain(String((await sys("root_expense")).id));
+    expect(values).toContain(String(groceries.id));
+  });
+
+  it("edits an account name", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    await openEdit(user, "Groceries");
+    const name = screen.getByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Food");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("button", { name: "Food" })).toBeTruthy();
+    expect((await t.repos.ledger.getAccount(groceries.id))!.name).toBe("Food");
+    expect(screen.getByRole("status").textContent).toBe('Updated account "Food".');
+  });
+
+  it("archives an account only after confirmation", async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, "confirm");
+    renderPage();
+    await selectRow(user, "Groceries");
+    await user.click(toolbarButton("Archive"));
+    expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(false);
+    expect(screen.getByText("Archive Groceries?")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Confirm archive" }));
+    await waitFor(() => expect(names()).not.toContain("Groceries"));
+    expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe('Archived account "Groceries".');
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByLabelText("Show archived"));
+    expect(await screen.findByRole("button", { name: "Groceries" })).toBeTruthy();
+  });
+
+  it("cancelling the archive confirmation leaves the account active", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await selectRow(user, "Groceries");
+    await user.click(toolbarButton("Archive"));
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(false);
+    expect(names()).toContain("Groceries");
+    expect(screen.queryByText("Archive Groceries?")).toBeNull();
+  });
+
+  it("rejects invalid account input inline and writes nothing", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    const before = (await t.repos.ledger.listAccounts()).length;
+    const batchesBefore = t.calls.filter((c) => c.kind === "batch").length;
+
+    await openNew(user);
+    await user.selectOptions(screen.getByLabelText("Parent"), String(bank.id));
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/name is required/i);
+
+    await user.type(screen.getByLabelText("Name"), "Oops");
+    await user.type(screen.getByLabelText("Last 4 digits"), "12a4");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/four digits/i));
+
+    await user.clear(screen.getByLabelText("Last 4 digits"));
+    await user.selectOptions(screen.getByLabelText("Parent"), "");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/parent/i));
+
+    expect((await t.repos.ledger.listAccounts()).length).toBe(before);
+    expect(t.calls.filter((c) => c.kind === "batch").length).toBe(batchesBefore);
+  });
+
+  it("offers Subtype for an ASSET parent but not EXPENSE or INCOME parents", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    await openNew(user);
+    const parent = screen.getByLabelText("Parent");
+    await user.selectOptions(parent, String(bank.id));
+    expect(screen.queryByLabelText("Subtype")).not.toBeNull();
+    await user.selectOptions(parent, String((await sys("root_expense")).id));
+    expect(screen.queryByLabelText("Subtype")).toBeNull();
+    const incomeRoot = (await t.repos.ledger.getSystemAccount("root_income"))!;
+    await user.selectOptions(parent, String(incomeRoot.id));
+    expect(screen.queryByLabelText("Subtype")).toBeNull();
+  });
+
+  it("edit form lists only same-type parents, never the account or its descendants", async () => {
+    const user = userEvent.setup();
+    await newAsset("Other Bank");
+    renderPage();
+    await waitForTree();
+    await openEdit(user, "Bank Group");
+    const labels = Array.from((screen.getByLabelText("Parent") as HTMLSelectElement).options).map(
+      (o) => o.textContent ?? "",
+    );
+    expect(labels.some((l) => l.includes("Other Bank"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Assets"))).toBe(true);
+    for (const forbidden of [
+      "Card X",
+      "Groceries",
+      "Liabilities",
+      "Expenses",
+      "Income",
+      "Equity",
+    ]) {
+      expect(labels.some((l) => l.includes(forbidden))).toBe(false);
+    }
+    expect(labels.some((l) => l.includes("Bank Group"))).toBe(false); // itself
+    expect(labels.some((l) => l.includes("Checking X"))).toBe(false); // descendant
+  });
+
+  it("keeps a placeholder or archived current parent selected in the edit form", async () => {
+    const user = userEvent.setup();
+    const hold = await newAsset("Hold", undefined, { placeholder: true });
+    await newAsset("Kid", hold.id);
+    const old = await newAsset("Old Parent");
+    await newAsset("Kid Two", old.id);
+    await t.repos.ledger.archiveAccount(old.id);
+    renderPage();
+    await waitForTree();
+    await user.click(screen.getByLabelText("Show archived"));
+    for (const [account, parent] of [
+      ["Kid", hold],
+      ["Kid Two", old],
+    ] as const) {
+      await openEdit(user, account);
+      const select = screen.getByLabelText("Parent") as HTMLSelectElement;
+      expect(select.value).toBe(String(parent.id));
+      expect(select.selectedOptions[0].textContent).toMatch(/\(current\)$/);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+    }
+  });
+
+  it("keeps the subtype when the parent changes in the edit form", async () => {
+    const user = userEvent.setup();
+    const other = await newAsset("Other Bank");
+    renderPage();
+    await waitForTree();
+    await openEdit(user, "Checking X");
+    expect((screen.getByLabelText("Subtype") as HTMLSelectElement).value).toBe("bank");
+    await user.selectOptions(screen.getByLabelText("Parent"), String(other.id));
+    expect((screen.getByLabelText("Subtype") as HTMLSelectElement).value).toBe("bank");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(async () => {
+      const saved = await t.repos.ledger.getAccount(checking.id);
+      expect(saved).toMatchObject({ parent_id: other.id, subtype: "bank" });
+    });
+  });
+});
+
+async function openOpening(user: User) {
+  await user.click(toolbarButton("Opening balance"));
+  return screen.getByRole("form", { name: "Opening balance form" });
+}
+
+async function setOpening(user: User, accountId: number, amount: string) {
+  await openOpening(user);
   await user.selectOptions(screen.getByLabelText("Opening balance account"), String(accountId));
-  const field = screen.getByLabelText("Opening balance amount");
-  await user.clear(field);
-  await user.type(field, amount);
+  await user.type(screen.getByLabelText("Opening balance amount"), amount);
   await user.click(screen.getByRole("button", { name: "Set opening balance" }));
 }
 
-describe("AccountsPage opening-balance parse rules", () => {
+async function ownTotal(name: string): Promise<string> {
+  return cells(await rowFor(name))[4];
+}
+
+describe("AccountsPage opening balance", () => {
+  beforeEach(showAllColumns);
+
+  it("sets an opening balance (date defaults to today) and updates the tree", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await rowFor("Card X");
+    await openOpening(user);
+    const now = new Date();
+    expect((screen.getByLabelText("Opening balance date") as HTMLInputElement).value).toBe(
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`,
+    );
+    await user.selectOptions(screen.getByLabelText("Opening balance account"), String(card.id));
+    await user.type(screen.getByLabelText("Opening balance amount"), "$1,000.05");
+    await user.click(screen.getByRole("button", { name: "Set opening balance" }));
+    // owed 120.50 + 1000.05 opening balance owed, formatted with a thousands separator
+    await waitFor(async () => expect(await ownTotal("Card X")).toBe("$1,120.55"));
+    expect(screen.queryByRole("form", { name: "Opening balance form" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Opening balance set to $1,000.05.");
+  });
+
+  it("preselects the selected account in the opening balance dialog", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await selectRow(user, "Checking X");
+    await openOpening(user);
+    expect((screen.getByLabelText("Opening balance account") as HTMLSelectElement).value).toBe(
+      String(checking.id),
+    );
+  });
+
+  it("rejects invalid opening balance input inline and writes nothing", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await rowFor("Card X");
+    const batches = t.calls.filter((c) => c.kind === "batch").length;
+    await openOpening(user);
+    await user.click(screen.getByRole("button", { name: "Set opening balance" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/choose an account/i);
+    await user.selectOptions(screen.getByLabelText("Opening balance account"), String(checking.id));
+    await user.type(screen.getByLabelText("Opening balance amount"), "12.345x");
+    await user.click(screen.getByRole("button", { name: "Set opening balance" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/dollar amount/i));
+    expect(t.calls.filter((c) => c.kind === "batch").length).toBe(batches);
+    expect(await ownTotal("Checking X")).toBe("$500.00");
+  });
+
   it("rejects three decimals inline and writes nothing", async () => {
     const user = userEvent.setup();
     const target = await newAsset("Blank One");
     renderPage();
-    await ownCell(target.id);
+    await rowFor("Blank One");
     const batches = t.calls.filter((c) => c.kind === "batch").length;
     await setOpening(user, target.id, "12.345");
     await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/dollar amount/i));
     expect(t.calls.filter((c) => c.kind === "batch").length).toBe(batches);
-    expect(screen.getByTestId(`own-${target.id}`).textContent).toBe("$0.00");
+    expect(await ownTotal("Blank One")).toBe("$0.00");
   });
 
   it("keeps the minus sign: -250.00 shows -$250.00", async () => {
     const user = userEvent.setup();
     const target = await newAsset("Blank Two");
     renderPage();
-    await ownCell(target.id);
+    await rowFor("Blank Two");
     await setOpening(user, target.id, "-250.00");
-    await waitFor(() =>
-      expect(screen.getByTestId(`own-${target.id}`).textContent).toBe("-$250.00"),
-    );
+    await waitFor(async () => expect(await ownTotal("Blank Two")).toBe("-$250.00"));
+    const negative = within(await rowFor("Blank Two")).getAllByText("-$250.00")[0];
+    expect(negative.className).toContain("ui-money--negative");
   });
 
   it("clears an opening balance when 0 is entered", async () => {
     const user = userEvent.setup();
     const target = await newAsset("Blank Three");
     renderPage();
-    await ownCell(target.id);
+    await rowFor("Blank Three");
     await setOpening(user, target.id, "75.00");
-    await waitFor(() => expect(screen.getByTestId(`own-${target.id}`).textContent).toBe("$75.00"));
+    await waitFor(async () => expect(await ownTotal("Blank Three")).toBe("$75.00"));
     await setOpening(user, target.id, "0");
-    await waitFor(() => expect(screen.getByTestId(`own-${target.id}`).textContent).toBe("$0.00"));
+    await waitFor(async () => expect(await ownTotal("Blank Three")).toBe("$0.00"));
     expect(screen.getByRole("status").textContent).toBe("Opening balance cleared.");
+  });
+
+  it("shows core validation errors inline without a stack trace", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await rowFor("Card X");
+    await openOpening(user);
+    await user.selectOptions(screen.getByLabelText("Opening balance account"), String(checking.id));
+    const date = screen.getByLabelText("Opening balance date");
+    await user.clear(date);
+    await user.type(date, "2021-02-30").catch(() => undefined);
+    await user.type(screen.getByLabelText("Opening balance amount"), "5");
+    await user.click(screen.getByRole("button", { name: "Set opening balance" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/date/i);
+    expect(alert.textContent).not.toMatch(/\bat\b.*\.(ts|tsx):\d+/);
   });
 });
 
@@ -353,127 +769,47 @@ describe("AccountsPage local-date defaults", () => {
   });
 
   it("uses the local date, not the UTC date, for As of and Opening balance date", async () => {
+    const user = userEvent.setup();
     const now = new Date();
     expect(now.toISOString().slice(0, 10)).toBe("2026-03-15");
     expect(now.getDate()).toBe(14); // precondition: local and UTC dates differ
     renderPage();
     expect(((await screen.findByLabelText("As of")) as HTMLInputElement).value).toBe("2026-03-14");
+    await waitForTree();
+    await user.click(toolbarButton("Opening balance"));
     expect((screen.getByLabelText("Opening balance date") as HTMLInputElement).value).toBe(
       "2026-03-14",
     );
   });
 });
 
-describe("AccountsPage subtype and parent rules", () => {
-  it("offers Subtype for an ASSET parent but not EXPENSE or INCOME parents", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Add account" }));
-    const parent = screen.getByLabelText("Parent");
-    await user.selectOptions(parent, String(bank.id));
-    expect(screen.queryByLabelText("Subtype")).not.toBeNull();
-    await user.selectOptions(parent, String((await sys("root_expense")).id));
-    expect(screen.queryByLabelText("Subtype")).toBeNull();
-    const incomeRoot = (await t.repos.ledger.getSystemAccount("root_income"))!;
-    await user.selectOptions(parent, String(incomeRoot.id));
-    expect(screen.queryByLabelText("Subtype")).toBeNull();
-  });
-
-  it("edit form lists only same-type parents, never the account or its descendants", async () => {
-    const user = userEvent.setup();
-    const other = await newAsset("Other Bank");
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Edit Bank Group" }));
-    const labels = Array.from((screen.getByLabelText("Parent") as HTMLSelectElement).options).map(
-      (o) => o.textContent ?? "",
-    );
-    expect(labels.some((l) => l.includes("Other Bank"))).toBe(true);
-    expect(labels.some((l) => l.startsWith("Assets"))).toBe(true);
-    for (const forbidden of [
-      "Card X",
-      "Groceries",
-      "Liabilities",
-      "Expenses",
-      "Income",
-      "Equity",
-    ]) {
-      expect(labels.some((l) => l.includes(forbidden))).toBe(false);
-    }
-    expect(labels.some((l) => l.includes("Bank Group"))).toBe(false); // itself
-    expect(labels.some((l) => l.includes("Checking X"))).toBe(false); // descendant
-    expect(other.id).toBeGreaterThan(0);
-  });
-
-  it("keeps a placeholder or archived current parent selected in the edit form", async () => {
-    const user = userEvent.setup();
-    const hold = await newAsset("Hold", undefined, { placeholder: true });
-    const kid = await newAsset("Kid", hold.id);
-    const old = await newAsset("Old Parent");
-    const kid2 = await newAsset("Kid Two", old.id);
-    await t.repos.ledger.archiveAccount(old.id);
-    renderPage();
-    for (const [account, parent] of [
-      [kid, hold],
-      [kid2, old],
-    ] as const) {
-      await user.click(await screen.findByRole("button", { name: `Edit ${account.name}` }));
-      const select = screen.getByLabelText("Parent") as HTMLSelectElement;
-      expect(select.value).toBe(String(parent.id));
-      expect(select.selectedOptions[0].textContent).toMatch(/\(current\)$/);
-      await user.click(screen.getByRole("button", { name: "Cancel" }));
-    }
-  });
-
-  it("keeps the subtype when the parent changes in the edit form", async () => {
-    const user = userEvent.setup();
-    const other = await newAsset("Other Bank");
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Edit Checking X" }));
-    expect((screen.getByLabelText("Subtype") as HTMLSelectElement).value).toBe("bank");
-    await user.selectOptions(screen.getByLabelText("Parent"), String(other.id));
-    expect((screen.getByLabelText("Subtype") as HTMLSelectElement).value).toBe("bank");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(async () => {
-      const saved = await t.repos.ledger.getAccount(checking.id);
-      expect(saved).toMatchObject({ parent_id: other.id, subtype: "bank" });
-    });
-  });
-});
-
 describe("AccountsPage reconcile info", () => {
-  it("shows reconciled balance and last date (never when none), and the Reconcile button calls back", async () => {
-    const user = userEvent.setup();
-    const onReconcile = vi.fn();
+  it("shows the reconciled amount with the last reconciled date, blank for non-reconcilable accounts", async () => {
     const rows = await getRegister(t.repos.ledger, checking.id, {});
     await setCleared(t.repos.ledger, checking.id, rows[0].transaction_id, true);
     await startOrResume(t.repos.ledger, checking.id, "2020-02-01", 50000);
     await finish(t.repos.ledger, checking.id);
 
-    renderPage(onReconcile);
-    expect((await screen.findByTestId(`reconciled-${checking.id}`)).textContent).toBe("$500.00");
-    expect(screen.getByTestId(`last-reconciled-${checking.id}`).textContent).toBe("2020-02-01");
-    expect(screen.getByTestId(`last-reconciled-${card.id}`).textContent).toBe("never");
-    expect(screen.getByTestId(`reconciled-${groceries.id}`).textContent).toBe("");
-    expect(screen.queryByRole("button", { name: "Reconcile Groceries" })).toBeNull();
-    const rootAsset = await sys("root_asset");
-    expect(rootAsset.placeholder).toBe(true);
-    expect(screen.queryByRole("button", { name: `Reconcile ${rootAsset.name}` })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Reconcile Checking X" }));
-    expect(onReconcile).toHaveBeenCalledWith(checking.id);
-  });
-
-  it("renders no Reconcile buttons without the prop", async () => {
     renderPage();
-    await screen.findByTestId(`own-${checking.id}`);
-    expect(screen.queryByRole("button", { name: /^Reconcile/ })).toBeNull();
+    const reconciledCell = async (name: string) => {
+      const row = await rowFor(name);
+      const all = within(row).getAllByRole("gridcell");
+      return all[all.length - 1];
+    };
+    const checkingCell = await reconciledCell("Checking X");
+    expect(checkingCell.textContent).toBe("$500.00");
+    expect(checkingCell.title).toBe("Last reconciled 2020-02-01");
+    const cardCell = await reconciledCell("Card X");
+    expect(cardCell.textContent).toBe("$0.00");
+    expect(cardCell.title).toBe("Never reconciled");
+    expect((await reconciledCell("Groceries")).textContent).toBe("");
+    expect((await reconciledCell("Assets")).textContent).toBe("");
   });
 });
 
 describe("AccountsPage views", () => {
   let savings: LedgerAccount;
-  let loan: LedgerAccount;
   let food: LedgerAccount;
-  let oldBank: LedgerAccount;
 
   beforeEach(async () => {
     const ledger = t.repos.ledger;
@@ -484,14 +820,14 @@ describe("AccountsPage views", () => {
       subtype: "savings",
       parent_id: rootAsset.id,
     });
-    oldBank = await ledger.insertAccount({
+    const oldBank = await ledger.insertAccount({
       name: "Old Bank",
       type: "ASSET",
       subtype: "bank",
       parent_id: rootAsset.id,
     });
     await ledger.archiveAccount(oldBank.id);
-    loan = await ledger.insertAccount({
+    const loan = await ledger.insertAccount({
       name: "Car Loan",
       type: "LIABILITY",
       subtype: "loan",
@@ -504,11 +840,7 @@ describe("AccountsPage views", () => {
     const rootIncome = (await ledger.listAccounts()).find(
       (a) => a.type === "INCOME" && a.parent_id === null,
     );
-    await ledger.insertAccount({
-      name: "Salary",
-      type: "INCOME",
-      parent_id: rootIncome!.id,
-    });
+    await ledger.insertAccount({ name: "Salary", type: "INCOME", parent_id: rootIncome!.id });
     // Savings $200.00 and a $1000.00 loan, both from the opening-balance account.
     const opening = (await ledger.getSystemAccount("opening_balances"))!;
     await postTransaction(ledger, {
@@ -527,17 +859,11 @@ describe("AccountsPage views", () => {
     });
   });
 
-  function names(): string[] {
-    return Array.from(document.querySelectorAll("tbody tr")).map(
-      (tr) => tr.querySelector("td button")?.textContent ?? "",
-    );
-  }
-
-  async function selectView(user: ReturnType<typeof userEvent.setup>, value: string) {
+  async function selectView(user: User, value: string) {
     await user.selectOptions(await screen.findByLabelText("Account view"), value);
   }
 
-  async function saveAs(user: ReturnType<typeof userEvent.setup>, name: string) {
+  async function saveAs(user: User, name: string) {
     await user.click(screen.getByRole("button", { name: "Save as new view" }));
     const form = screen.getByRole("form", { name: "Save view form" });
     await user.clear(within(form).getByLabelText("View name"));
@@ -551,10 +877,10 @@ describe("AccountsPage views", () => {
     expect((screen.getByLabelText("Account view") as HTMLSelectElement).value).toBe("preset:all");
     expect(names()).not.toContain("Old Bank");
     expect(screen.queryByLabelText("View modified")).toBeNull();
-    expect(screen.queryByRole("group", { name: "Confirm delete view" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete view" })).toBeNull();
   });
 
-  it("Bank & cash shows only the active bank accounts with context ancestors and an Assets total", async () => {
+  it("Bank & cash shows only the active bank accounts with context ancestors and an Assets total in the status bar", async () => {
     const user = userEvent.setup();
     renderPage();
     await selectView(user, "preset:bank-cash");
@@ -562,12 +888,11 @@ describe("AccountsPage views", () => {
     expect(names()).toContain("Checking X");
     expect(names()).toContain("Savings X");
     expect(names()).not.toContain("Old Bank");
-    const bankRow = screen.getByRole("button", { name: "Bank Group" }).closest("tr");
-    expect(bankRow?.className).toContain("account-row--context");
-    const totals = screen.getByLabelText("View totals");
-    expect(within(totals).getByText("Assets: $700.00")).toBeTruthy();
-    expect(within(totals).queryByText(/Liabilities/)).toBeNull();
-    expect(within(totals).getByText("Net: $700.00")).toBeTruthy();
+    expect((await rowFor("Bank Group")).className).toContain("accounts-row--context");
+    const totals = screen.getByRole("group", { name: "View totals" });
+    expect(within(totals).getByText("Assets").nextElementSibling?.textContent).toBe("$700.00");
+    expect(within(totals).queryByText("Liabilities")).toBeNull();
+    expect(within(totals).getByText("Net").nextElementSibling?.textContent).toBe("$700.00");
     await waitFor(async () =>
       expect((await t.repos.accountViews.getState()).ref).toEqual({
         kind: "preset",
@@ -626,7 +951,7 @@ describe("AccountsPage views", () => {
     expect((await t.repos.accountViews.getState()).sort).toEqual({ key: "tree", direction: "asc" });
   });
 
-  it("sorts flat by balance desc with full paths, and Tree restores indentation", async () => {
+  it("sorts flat by balance desc with full paths and no chevrons, and Tree restores levels", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("button", { name: "Checking X" });
@@ -638,13 +963,20 @@ describe("AccountsPage views", () => {
     await waitFor(() =>
       expect(names()).toEqual(["Assets:Bank Group:Checking X", "Assets:Savings X"]),
     );
-    const state = await t.repos.accountViews.getState();
-    expect(state.sort).toEqual({ key: "balance", direction: "desc" });
+    for (const row of dataRows()) {
+      expect(row.getAttribute("aria-level")).toBe("1");
+      expect(row.hasAttribute("aria-expanded")).toBe(false);
+    }
+    expect(screen.queryByRole("button", { name: /^(Expand|Collapse) / })).toBeNull();
+    expect((await t.repos.accountViews.getState()).sort).toEqual({
+      key: "balance",
+      direction: "desc",
+    });
 
     await user.selectOptions(screen.getByLabelText("Sort accounts"), "tree");
     await waitFor(() => expect(names()).toContain("Checking X"));
-    const row = screen.getByRole("button", { name: "Checking X" }).closest("td") as HTMLElement;
-    expect(row.style.paddingLeft).toBe("3rem");
+    expect((await rowFor("Checking X")).getAttribute("aria-level")).toBe("3");
+    expect(screen.getByRole("button", { name: "Collapse Bank Group" })).toBeTruthy();
   });
 
   it("applies a view and sort without an error banner when persisting the state fails (read-only book)", async () => {
@@ -652,22 +984,18 @@ describe("AccountsPage views", () => {
     const spy = vi
       .spyOn(t.repos.accountViews, "setState")
       .mockRejectedValue(new Error("the book is open read-only"));
-    try {
-      renderPage();
-      await screen.findByRole("button", { name: "Checking X" });
-      await selectView(user, "preset:bank-cash");
-      await user.selectOptions(screen.getByLabelText("Sort accounts"), "balance");
-      await waitFor(() =>
-        expect(names()).toEqual(["Assets:Savings X", "Assets:Bank Group:Checking X"]),
-      );
-      expect(spy).toHaveBeenCalled();
-      expect(screen.queryByText(/read-only/)).toBeNull();
-    } finally {
-      spy.mockRestore();
-    }
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    await selectView(user, "preset:bank-cash");
+    await user.selectOptions(screen.getByLabelText("Sort accounts"), "balance");
+    await waitFor(() =>
+      expect(names()).toEqual(["Assets:Savings X", "Assets:Bank Group:Checking X"]),
+    );
+    expect(spy).toHaveBeenCalled();
+    expect(screen.queryByText(/read-only/)).toBeNull();
   });
 
-  it("saves, rejects duplicates, renames and deletes a view through inline forms", async () => {
+  it("saves, rejects duplicates, renames and deletes a view through dialogs", async () => {
     const user = userEvent.setup();
     const confirmSpy = vi.spyOn(window, "confirm");
     const promptSpy = vi.spyOn(window, "prompt");
@@ -684,11 +1012,10 @@ describe("AccountsPage views", () => {
     );
 
     await saveAs(user, "my BANKS");
-    expect(
-      (await within(screen.getByRole("form", { name: "Save view form" })).findByRole("alert"))
-        .textContent,
-    ).toContain("already exists");
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const dupForm = screen.getByRole("form", { name: "Save view form" });
+    expect((await within(dupForm).findByRole("alert")).textContent).toContain("already exists");
+    await user.click(within(dupForm).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form", { name: "Save view form" })).toBeNull();
 
     // Modify then Save view updates the stored view.
     await user.click(screen.getByLabelText("Hide zero balances"));
@@ -706,15 +1033,11 @@ describe("AccountsPage views", () => {
     expect((await t.repos.accountViews.list()).map((v) => v.name)).toEqual(["Cash pile"]);
 
     await user.click(screen.getByRole("button", { name: "Delete view" }));
-    const confirm = screen.getByRole("group", { name: "Confirm delete view" });
-    await user.click(within(confirm).getByRole("button", { name: "Keep" }));
-    expect(screen.queryByRole("group", { name: "Confirm delete view" })).toBeNull();
+    expect(screen.getByText("Delete view Cash pile?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.queryByText("Delete view Cash pile?")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Delete view" }));
-    await user.click(
-      within(screen.getByRole("group", { name: "Confirm delete view" })).getByRole("button", {
-        name: "Delete",
-      }),
-    );
+    await user.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(select.value).toBe("preset:all"));
     expect(await t.repos.accountViews.list()).toEqual([]);
     expect(select.querySelector('optgroup[label="Saved views"]')).toBeNull();
@@ -728,8 +1051,6 @@ describe("AccountsPage views", () => {
     );
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(promptSpy).not.toHaveBeenCalled();
-    confirmSpy.mockRestore();
-    promptSpy.mockRestore();
   });
 
   it("restores the last view and sort after unmount and re-render", async () => {
@@ -754,7 +1075,7 @@ describe("AccountsPage views", () => {
     expect(names()).toContain("Assets:Bank Group:Checking X");
   });
 
-  it("shows a Net line for a bank+card view but not when an expense is included", async () => {
+  it("shows a Net item for a bank+card view but not when an expense is included", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("button", { name: "Checking X" });
@@ -763,22 +1084,29 @@ describe("AccountsPage views", () => {
     await user.click(screen.getByLabelText("Bank"));
     await user.click(screen.getByLabelText("Credit card"));
     await waitFor(() => expect(names()).not.toContain("Savings X"));
-    const totals = screen.getByLabelText("View totals");
+    const totals = screen.getByRole("group", { name: "View totals" });
     // Checking $500.00 (bank) minus card $120.50.
-    expect(within(totals).getByText("Net: $379.50")).toBeTruthy();
+    expect(within(totals).getByText("Net").nextElementSibling?.textContent).toBe("$379.50");
 
     await user.click(screen.getByLabelText("Expense"));
     await user.click(screen.getByLabelText("No subtype"));
     await waitFor(() => expect(names()).toContain("Groceries"));
-    expect(within(screen.getByLabelText("View totals")).queryByText(/^Net:/)).toBeNull();
+    expect(
+      within(screen.getByRole("group", { name: "View totals" })).queryByText("Net"),
+    ).toBeNull();
   });
 
-  it("shows an empty-state message when nothing matches", async () => {
+  it("shows an empty state with a Clear filters action when nothing matches", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("button", { name: "Checking X" });
     await user.type(screen.getByLabelText("Search accounts"), "zzz-no-such");
     expect(await screen.findByText("No accounts match this view.")).toBeTruthy();
+    expect(screen.queryByRole("treegrid")).toBeNull();
+    const buttons = screen.getAllByRole("button", { name: "Clear filters" });
+    await user.click(buttons[buttons.length - 1]);
+    expect(await screen.findByRole("treegrid")).toBeTruthy();
+    expect((screen.getByLabelText("Search accounts") as HTMLInputElement).value).toBe("");
   });
 
   it("still lists accounts with preset All when a saved view row is corrupt", async () => {
@@ -804,16 +1132,13 @@ describe("AccountsPage tax lines", () => {
     taxIds = new Map(lines.map((l) => [l.code, l.id]));
   });
 
-  async function openEdit(user: ReturnType<typeof userEvent.setup>, name: string) {
-    await user.click(await screen.findByRole("button", { name: `Edit ${name}` }));
-    return screen.getByRole("form", { name: "Account form" });
-  }
-
   it("lists the 30 seeded tax lines grouped by form with the line — label text", async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(await screen.findByRole("button", { name: "Add account" }));
+    await waitForTree();
+    await openNew(user);
     const select = screen.getByLabelText("Tax line") as HTMLSelectElement;
+    await waitFor(() => expect(select.disabled).toBe(false));
     expect(select.value).toBe("");
     expect(select.options[0].textContent).toBe("None");
     expect(select.querySelectorAll("option[value]:not([value=''])")).toHaveLength(30);
@@ -832,23 +1157,22 @@ describe("AccountsPage tax lines", () => {
     expect(
       within(schA).getByRole("option", { name: "8a — Home mortgage interest (Form 1098)" }),
     ).toBeTruthy();
-    // A form without a line number shows just the label.
     expect(within(select).getByRole("option", { name: "Wages and salaries" })).toBeTruthy();
   });
 
   it("sets a tax line when adding an account and shows the tag", async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(await screen.findByRole("button", { name: "Add account" }));
+    await waitForTree();
+    await openNew(user);
     await user.type(screen.getByLabelText("Name"), "Mortgage Interest");
     await user.selectOptions(
       screen.getByLabelText("Parent"),
       String((await sys("root_expense")).id),
     );
-    await user.selectOptions(
-      screen.getByLabelText("Tax line"),
-      String(taxIds.get("SCH_A_MORTGAGE_INTEREST")),
-    );
+    const taxSelect = screen.getByLabelText("Tax line") as HTMLSelectElement;
+    await waitFor(() => expect(taxSelect.disabled).toBe(false));
+    await user.selectOptions(taxSelect, String(taxIds.get("SCH_A_MORTGAGE_INTEREST")));
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
     const created = (await t.repos.ledger.listAccounts()).find(
@@ -889,6 +1213,7 @@ describe("AccountsPage tax lines", () => {
     const spy = vi.spyOn(t.repos.taxLines, "setAccountTaxLine");
     const user = userEvent.setup();
     renderPage();
+    await screen.findByTestId(`tax-tag-${groceries.id}`);
     const form = await openEdit(user, "Groceries");
     await user.clear(within(form).getByLabelText("Name"));
     await user.type(within(form).getByLabelText("Name"), "Food Stuff");
@@ -921,23 +1246,42 @@ describe("AccountsPage tax lines", () => {
     const inherited = await screen.findByTestId(`tax-tag-${child.id}`);
     expect(inherited.textContent).toBe("Sch A 8a");
     expect(inherited.getAttribute("title")).toBe("Inherited from Home Costs");
-    expect(inherited.className).toBe("muted");
+    expect(inherited.className).toContain("accounts-tax-tag--inherited");
     const parentTag = screen.getByTestId(`tax-tag-${parent.id}`);
     expect(parentTag.getAttribute("title")).not.toContain("Inherited");
-    expect(parentTag.className).toBe("");
+    expect(parentTag.className).not.toContain("inherited");
     const ownTag = screen.getByTestId(`tax-tag-${own.id}`);
     expect(ownTag.textContent).toBe("Form W-2");
     expect(ownTag.getAttribute("title")).not.toContain("Inherited");
     expect(screen.queryByTestId(`tax-tag-${groceries.id}`)).toBeNull();
   });
 
+  it("the Tax lines dialog lists mapped accounts and their source", async () => {
+    const user = userEvent.setup();
+    const kid = await t.repos.ledger.insertAccount({
+      name: "Kid Expense",
+      type: "EXPENSE",
+      parent_id: groceries.id,
+    });
+    await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
+    renderPage();
+    await screen.findByTestId(`tax-tag-${kid.id}`);
+    await user.click(toolbarButton("Tax lines"));
+    const table = screen.getByRole("table", { name: "Accounts with tax lines" });
+    expect(within(table).getByText("Own")).toBeTruthy();
+    expect(within(table).getByText("Inherited from Groceries")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("table", { name: "Accounts with tax lines" })).toBeNull();
+  });
+
   it("shows a notice when tax lines fail to load and the rest of the page still works", async () => {
     await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
     vi.spyOn(t.repos.taxLines, "list").mockRejectedValue(new Error("tax boom"));
     const user = userEvent.setup();
+    showAllColumns();
     renderPage();
     expect((await screen.findByRole("alert")).textContent).toContain("tax boom");
-    expect(await ownCell(checking.id)).toBe("$500.00");
+    expect(await ownTotal("Checking X")).toBe("$500.00");
     expect(screen.queryByTestId(`tax-tag-${groceries.id}`)).toBeNull();
 
     // Editing still works and does not clear the unseen mapping.
@@ -956,7 +1300,11 @@ describe("AccountsPage tax lines", () => {
     vi.spyOn(t.repos.taxLines, "setAccountTaxLine").mockRejectedValue(new Error("tax save boom"));
     const user = userEvent.setup();
     renderPage();
+    await waitForTree();
     const form = await openEdit(user, "Groceries");
+    await waitFor(() =>
+      expect((within(form).getByLabelText("Tax line") as HTMLSelectElement).disabled).toBe(false),
+    );
     await user.clear(within(form).getByLabelText("Name"));
     await user.type(within(form).getByLabelText("Name"), "Food Stuff");
     await user.selectOptions(

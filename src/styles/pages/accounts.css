@@ -1,0 +1,218 @@
+/* Accounts page: dense-ledger tree table, views bar and dialogs. */
+.accounts-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.accounts-views {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.accounts-views__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.accounts-asof {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.accounts-pick {
+  min-width: 14rem;
+  max-height: 5rem;
+}
+
+.accounts-sort-dir {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.accounts-badge {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* Treegrid */
+.accounts-grid-wrap {
+  overflow: auto;
+  max-height: 60vh;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.accounts-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-base);
+}
+
+.accounts-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--cell-padding-y) var(--cell-padding-x);
+  border-bottom: 1px solid var(--color-border-strong);
+  background: var(--color-surface-sunken);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: start;
+}
+
+.accounts-grid td {
+  height: var(--row-height);
+  padding: var(--cell-padding-y) var(--cell-padding-x);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.accounts-grid .accounts-amount {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.accounts-row:nth-child(even) {
+  background: var(--color-row-band);
+}
+
+.accounts-row:hover {
+  background: var(--color-hover);
+}
+
+.accounts-row--selected,
+.accounts-row--selected:nth-child(even) {
+  background: var(--color-row-selected);
+}
+
+.accounts-row:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.accounts-row--muted {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-medium);
+}
+
+.accounts-row--context,
+.accounts-row--context .accounts-name-button {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.accounts-row[aria-level="1"] {
+  --accounts-level: 1;
+}
+.accounts-row[aria-level="2"] {
+  --accounts-level: 2;
+}
+.accounts-row[aria-level="3"] {
+  --accounts-level: 3;
+}
+.accounts-row[aria-level="4"] {
+  --accounts-level: 4;
+}
+.accounts-row[aria-level="5"] {
+  --accounts-level: 5;
+}
+.accounts-row[aria-level="6"] {
+  --accounts-level: 6;
+}
+.accounts-row[aria-level="7"] {
+  --accounts-level: 7;
+}
+.accounts-row[aria-level="8"] {
+  --accounts-level: 8;
+}
+.accounts-row[aria-level="9"] {
+  --accounts-level: 9;
+}
+.accounts-row[aria-level="10"] {
+  --accounts-level: 10;
+}
+
+.accounts-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline-start: calc((var(--accounts-level, 1) - 1) * var(--space-5));
+}
+
+.accounts-chevron,
+.accounts-chevron-spacer {
+  flex: none;
+  width: var(--row-height);
+  min-width: 0;
+  height: var(--row-height);
+  min-height: 0;
+  padding: 0;
+}
+
+.accounts-type-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.accounts-name-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.accounts-name-button:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.accounts-tax-tag {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-info-bg);
+  color: var(--color-info);
+  white-space: nowrap;
+}
+
+.accounts-tax-tag--inherited {
+  background: none;
+  color: var(--color-text-muted);
+}
+
+/* Dialogs */
+.accounts-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: min(24rem, 100%);
+}
+
+.accounts-dialog-type {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.accounts-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

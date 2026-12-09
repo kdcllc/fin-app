@@ -13,6 +13,16 @@ import {
   type AiSettings,
 } from "../ai-settings";
 import {
+  Button,
+  Card,
+  Checkbox,
+  Field,
+  InlineAlert,
+  Select,
+  Skeleton,
+  TextInput,
+} from "../components";
+import {
   isToolCapableLocalModel,
   recommendModel,
   type HardwareProfile,
@@ -197,178 +207,174 @@ export function AiSettingsSection() {
   const gpu = hardware?.primaryGpu ?? null;
 
   return (
-    <div>
-      <h2>AI assistant</h2>
-
-      {!loaded ? (
-        <p className="muted">Loading AI settings…</p>
-      ) : reachable ? (
-        <p>
-          Ollama {status?.version ?? "(unknown version)"} at <code>{probedUrl}</code>
-        </p>
-      ) : (
-        <div>
+    <Card title="AI assistant">
+      <div className="ai-settings">
+        {!loaded ? (
+          <p className="ai-note">
+            <Skeleton size="md" /> Loading AI settings…
+          </p>
+        ) : reachable ? (
           <p>
-            Ollama not detected at <code>{probedUrl}</code>
+            Ollama {status?.version ?? "(unknown version)"} at <code>{probedUrl}</code>
           </p>
-          {statusError !== null && <p className="muted">{statusError}</p>}
-          <p className="muted">
-            Install Ollama from ollama.com/download, start it, then press Refresh.
-          </p>
+        ) : (
+          <div className="ai-settings">
+            <p>
+              Ollama not detected at <code>{probedUrl}</code>
+            </p>
+            {statusError !== null && <p className="ai-note">{statusError}</p>}
+            <p className="ai-note">
+              Install Ollama from ollama.com/download, start it, then press Refresh.
+            </p>
+          </div>
+        )}
+        <div className="ai-actions">
+          <Button disabled={probing || !loaded} onClick={handleRefresh}>
+            {probing ? "Checking…" : "Refresh"}
+          </Button>
         </div>
-      )}
-      <button type="button" disabled={probing || !loaded} onClick={handleRefresh}>
-        {probing ? "Checking…" : "Refresh"}
-      </button>
 
-      <label className="field">
-        Ollama endpoint
-        <input
-          type="text"
-          value={settings.baseUrl}
-          onChange={(e) => {
-            const baseUrl = e.currentTarget.value;
-            setSettings((s) => ({ ...s, baseUrl }));
-          }}
-        />
-      </label>
-      {!validation.ok && (
-        <p className="error" role="alert">
-          {validation.errors.join("; ")}
-        </p>
-      )}
-
-      <h3>Hardware</h3>
-      {hardware === null ? (
-        <p className="muted">
-          Hardware details unavailable{hardwareError !== null ? `: ${hardwareError}` : ""}
-        </p>
-      ) : (
-        <div>
-          <p>CPU: {hardware.cpuModel}</p>
-          <p>Logical cores: {hardware.logicalCores}</p>
-          <p>RAM: {gib(hardware.totalRamBytes)}</p>
-          <p>
-            {gpu === null
-              ? "No dedicated GPU detected"
-              : `GPU: ${gpu.name} — VRAM: ${gpu.vramBytes === null ? "unknown" : gib(gpu.vramBytes)}`}
-          </p>
-          {recommendation !== null && (
-            <div>
-              <p>Hardware tier: {recommendation.tier}</p>
-              <p>
-                Recommended: {recommendation.installedChoice ?? firstCandidate} —{" "}
-                {recommendation.reason}
-              </p>
-              {recommendation.warnings.length > 0 && (
-                <ul>
-                  {recommendation.warnings.map((w) => (
-                    <li key={w} className="muted">
-                      {w}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      <h3>Model</h3>
-      {modelsError !== null && <p className="error">{modelsError}</p>}
-      {loadedError !== null && (
-        <p className="muted">Loaded-model details unavailable: {loadedError}</p>
-      )}
-      {toolModels.length === 0 ? (
-        <p className="muted">
-          {`No tool-capable local model installed. Run \`ollama pull ${firstCandidate}\`.`}
-        </p>
-      ) : (
-        <label className="field">
-          Primary model
-          <select
-            value={selectedModel ?? ""}
+        <Field
+          label="Ollama endpoint"
+          error={
+            !validation.ok ? <span role="alert">{validation.errors.join("; ")}</span> : undefined
+          }
+        >
+          <TextInput
+            type="text"
+            value={settings.baseUrl}
             onChange={(e) => {
-              const v = e.currentTarget.value;
-              setSettings((s) => ({ ...s, primaryModel: v === "" ? null : v }));
+              const baseUrl = e.currentTarget.value;
+              setSettings((s) => ({ ...s, baseUrl }));
             }}
-          >
-            {selectedModel === null && <option value="">(none)</option>}
-            {toolModels.map((m) => {
-              const detail = [m.parameterSize, m.quantization].filter(Boolean).join(", ");
-              const rec =
-                settings.primaryModel === null && m.name === recommendation?.installedChoice
-                  ? " (recommended)"
-                  : "";
-              return (
-                <option key={m.name} value={m.name}>
-                  {m.name}
-                  {detail !== "" ? ` — ${detail}` : ""}
-                  {rec}
-                </option>
-              );
-            })}
-          </select>
-        </label>
-      )}
+          />
+        </Field>
 
-      <label className="field">
-        Context size
-        <input
-          type="number"
-          inputMode="numeric"
-          min={4096}
-          max={65536}
-          step={1024}
-          value={Number.isNaN(settings.numCtx) ? "" : settings.numCtx}
-          onChange={(e) => {
-            const numCtx = e.currentTarget.valueAsNumber;
-            setSettings((s) => ({ ...s, numCtx }));
-          }}
-        />
-      </label>
-      {recommendation !== null && (
-        <p className="muted">Recommended for this hardware: {recommendation.numCtx}</p>
-      )}
+        <h3 className="ai-subheading">Hardware</h3>
+        {hardware === null ? (
+          <p className="ai-note">
+            Hardware details unavailable{hardwareError !== null ? `: ${hardwareError}` : ""}
+          </p>
+        ) : (
+          <div className="ai-settings">
+            <p>CPU: {hardware.cpuModel}</p>
+            <p>Logical cores: {hardware.logicalCores}</p>
+            <p>RAM: {gib(hardware.totalRamBytes)}</p>
+            <p>
+              {gpu === null
+                ? "No dedicated GPU detected"
+                : `GPU: ${gpu.name} — VRAM: ${gpu.vramBytes === null ? "unknown" : gib(gpu.vramBytes)}`}
+            </p>
+            {recommendation !== null && (
+              <div className="ai-settings">
+                <p>Hardware tier: {recommendation.tier}</p>
+                <p>
+                  Recommended: {recommendation.installedChoice ?? firstCandidate} —{" "}
+                  {recommendation.reason}
+                </p>
+                {recommendation.warnings.length > 0 && (
+                  <ul className="ai-warnings">
+                    {recommendation.warnings.map((w) => (
+                      <li key={w} className="ai-note">
+                        {w}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
-      <label className="field checkbox">
-        <input
-          type="checkbox"
+        <h3 className="ai-subheading">Model</h3>
+        {modelsError !== null && <InlineAlert tone="error">{modelsError}</InlineAlert>}
+        {loadedError !== null && (
+          <p className="ai-note">Loaded-model details unavailable: {loadedError}</p>
+        )}
+        {toolModels.length === 0 ? (
+          <p className="ai-note">
+            {`No tool-capable local model installed. Run \`ollama pull ${firstCandidate}\`.`}
+          </p>
+        ) : (
+          <Field label="Primary model">
+            <Select
+              value={selectedModel ?? ""}
+              onChange={(e) => {
+                const v = e.currentTarget.value;
+                setSettings((s) => ({ ...s, primaryModel: v === "" ? null : v }));
+              }}
+            >
+              {selectedModel === null && <option value="">(none)</option>}
+              {toolModels.map((m) => {
+                const detail = [m.parameterSize, m.quantization].filter(Boolean).join(", ");
+                const rec =
+                  settings.primaryModel === null && m.name === recommendation?.installedChoice
+                    ? " (recommended)"
+                    : "";
+                return (
+                  <option key={m.name} value={m.name}>
+                    {m.name}
+                    {detail !== "" ? ` — ${detail}` : ""}
+                    {rec}
+                  </option>
+                );
+              })}
+            </Select>
+          </Field>
+        )}
+
+        <Field label="Context size">
+          <TextInput
+            type="number"
+            inputMode="numeric"
+            min={4096}
+            max={65536}
+            step={1024}
+            value={Number.isNaN(settings.numCtx) ? "" : settings.numCtx}
+            onChange={(e) => {
+              const numCtx = e.currentTarget.valueAsNumber;
+              setSettings((s) => ({ ...s, numCtx }));
+            }}
+          />
+        </Field>
+        {recommendation !== null && (
+          <p className="ai-note">Recommended for this hardware: {recommendation.numCtx}</p>
+        )}
+
+        <Checkbox
+          label="Allow the assistant to run read-only SQL"
           checked={settings.sqlToolEnabled}
           onChange={(e) => {
             const sqlToolEnabled = e.currentTarget.checked;
             setSettings((s) => ({ ...s, sqlToolEnabled }));
           }}
         />
-        Allow the assistant to run read-only SQL
-      </label>
-      <p className="muted">
-        Off by default. Queries can only read the assistant views; results are shown with the SQL.
-      </p>
-
-      <p>
-        {`Local model · ${selectedModel ?? "none"} · ${hostPort(settings.baseUrl)} · local-only mode: ${localOnly}`}
-      </p>
-      {localOnly !== "on" && (
-        <p className="muted">
-          To block Ollama cloud models, set OLLAMA_NO_CLOUD=1 for the Ollama service and restart it.
+        <p className="ai-note">
+          Off by default. Queries can only read the assistant views; results are shown with the SQL.
         </p>
-      )}
 
-      <button
-        type="button"
-        className="primary"
-        disabled={!validation.ok || saving || !loaded}
-        onClick={() => void handleSave()}
-      >
-        {saving ? "Saving…" : "Save"}
-      </button>
-      {saveMessage !== null && <p className="muted">{saveMessage}</p>}
-      {saveError !== null && (
-        <p className="error" role="alert">
-          {saveError}
+        <p>
+          {`Local model · ${selectedModel ?? "none"} · ${hostPort(settings.baseUrl)} · local-only mode: ${localOnly}`}
         </p>
-      )}
-    </div>
+        {localOnly !== "on" && (
+          <p className="ai-note">
+            To block Ollama cloud models, set OLLAMA_NO_CLOUD=1 for the Ollama service and restart
+            it.
+          </p>
+        )}
+
+        <div className="ai-actions">
+          <Button
+            variant="primary"
+            disabled={!validation.ok || saving || !loaded}
+            onClick={() => void handleSave()}
+          >
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </div>
+        {saveMessage !== null && <InlineAlert tone="success">{saveMessage}</InlineAlert>}
+        {saveError !== null && <InlineAlert tone="error">{saveError}</InlineAlert>}
+      </div>
+    </Card>
   );
 }

@@ -1,0 +1,63 @@
+/* Screens: first-run / shared-book gate cards and the shared-book status strip. */
+
+.first-run {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-7);
+}
+
+.first-run-card {
+  width: 100%;
+  max-width: 34rem;
+  box-shadow: var(--shadow-md);
+}
+
+.first-run-card h1 {
+  margin-top: 0;
+  font-size: var(--text-2xl);
+}
+
+.first-run-actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin: var(--space-5) 0;
+}
+
+/* Shared book status strip */
+
+.shared-status-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.shared-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.shared-status-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-medium);
+}
+
+.shared-status-icon {
+  display: inline-flex;
+}
+
+.shared-last-error {
+  margin: 0;
+}

@@ -54,11 +54,11 @@ describe("SharedStatusBar", () => {
       <SharedStatusBar initialStatus={status({ state: "read_only", readOnlyReason: null })} />,
     );
     expect(screen.getByText("Read-only. Changes can't be saved.")).toBeTruthy();
-    expect(document.querySelector(".shared-status-label")?.textContent).toBe("Read-only");
+    expect(screen.getByText("Read-only")).toBeTruthy();
     unmount();
     render(<SharedStatusBar initialStatus={status({ state: "read_only", readOnlyReason: "" })} />);
     expect(screen.getByText("Read-only. Changes can't be saved.")).toBeTruthy();
-    expect(document.querySelector(".shared-status-label")?.textContent).toBe("Read-only");
+    expect(screen.getByText("Read-only")).toBeTruthy();
   });
 
   it("keeps advancing the saved-minutes label while status polls fail", async () => {
@@ -111,9 +111,12 @@ describe("SharedStatusBar", () => {
   });
 
   it("shows no banner for saved and unsaved states", () => {
-    const { container, rerender } = render(<SharedStatusBar initialStatus={status()} />);
-    expect(container.querySelector(".shared-banner")).toBeNull();
-    rerender(<SharedStatusBar initialStatus={status()} />);
+    for (const state of ["saved", "unsaved"] as const) {
+      const { unmount } = render(<SharedStatusBar initialStatus={status({ state })} />);
+      expect(screen.getAllByRole("status")).toHaveLength(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      unmount();
+    }
   });
 
   it("shows lastError muted when present", () => {
@@ -169,7 +172,20 @@ describe("SharedStatusBar", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save to share" }));
     });
 
-    expect(screen.getByText("disk full")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("disk full");
+  });
+
+  it("announces the state through a live region with an icon and a text label", () => {
+    render(<SharedStatusBar initialStatus={status({ state: "share_unreachable" })} />);
+    const live = screen.getAllByRole("status")[0];
+    expect(live.textContent).toBe("Share unreachable — working locally");
+    expect(live.querySelector("svg")).not.toBeNull();
+    expect(live.querySelector("[aria-hidden='true']")).not.toBeNull();
+  });
+
+  it("renders state banners as polite status regions", () => {
+    render(<SharedStatusBar initialStatus={status({ state: "conflict" })} />);
+    expect(screen.getAllByRole("status")).toHaveLength(2);
   });
 
   it("refreshes the status and label on the 15 s poll and stops on unmount", async () => {

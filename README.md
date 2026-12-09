@@ -13,10 +13,20 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   from earlier versions are upgraded automatically on open: a verified backup is taken
   first, then each payment becomes a balanced two-split transaction and each category an
   expense account.
-- **Accounts page** — the account tree with balances rolled up to a date, add, edit, and
-  archive accounts, and set opening balances. Asset and liability accounts (not
-  placeholders) also show the reconciled balance, the last reconciled statement date (or
-  "never"), and a Reconcile button. An "Account view" selector offers presets (All
+- **App shell** — a sidebar of icon-labelled pages in groups, and a tab strip: a pinned
+  page tab plus closable per-account register tabs and "Reconcile · <account>" tabs that
+  stay open in the background (there is no Register sidebar entry; open a register from
+  the Accounts page, from the command palette, or with Jump in a register). Closing a register tab with unsaved changes asks "Discard unsaved
+  changes?". A command palette (Ctrl/Cmd+K) searches pages and accounts. Ctrl+W closes
+  the active tab (on macOS ⌘W stays Close Window); Ctrl+Tab and Ctrl+Shift+Tab cycle
+  tabs. The theme follows the OS, with a light/dark override under Appearance in
+  Settings, plus a comfortable or compact density.
+- **Accounts page** — the account tree as a table with a toolbar (Open, Edit, New,
+  Archive, Reconcile, Opening balance, Tax lines), keyboard navigation, and a column
+  chooser, with balances rolled up to a date; add, edit, and archive accounts, and set
+  opening balances. Asset and liability accounts (not
+  placeholders) also show the reconciled balance in a Reconciled column (hovering it shows the
+  last reconciled statement date, or "Never reconciled"), and the toolbar's Reconcile button opens them. An "Account view" selector offers presets (All
   accounts, Bank & cash, Credit cards, Loans, Income, Expenses) and saved views you can
   save, rename, and delete. Filter by type and subtype, search, pick accounts (a parent
   includes its descendants), hide zero balances, or show archived; sort by tree, name,
@@ -25,9 +35,14 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   "Account view" selector (defaults to All accounts each visit): bank, card, and loan
   accounts in the view limit funding accounts and expense accounts limit categories, on
   top of the existing filters; year-sheet exports stay unscoped.
-- **Register page** — one account's transactions with a running balance, a multi-split
-  editor that blocks saving while unbalanced, delete with confirmation, and transfer and
-  income forms. An R column shows each transaction's state (n not cleared, c cleared,
+- **Register page** — one account's transactions in a GnuCash-style grid with a running
+  balance (negative balances in red) and a toolbar (Add transaction, Edit, Delete,
+  Duplicate, Jump, Reconcile, Enter, Cancel, Split). A blank entry row at the bottom adds
+  a transaction inline: Enter posts it, Esc cancels, and Ctrl/Cmd+D duplicates the
+  selected transaction into it. Existing rows edit inline. Splits expand inline in a
+  multi-split editor with an imbalance indicator that blocks saving while unbalanced;
+  delete asks for confirmation. A footer shows the Present, Future, Cleared, Reconciled,
+  and Projected Minimum totals. An R column shows each transaction's state (n not cleared, c cleared,
   y reconciled); clicking n or c toggles it, and clicking y asks to confirm, then
   un-reconciles that account's splits to c. The confirm says the transaction becomes
   editable again — or, when its splits in other accounts stay reconciled, that it stays
@@ -168,6 +183,7 @@ lookup error above and restart using the command in this section.
 - `src/` — React + TypeScript frontend
 - `src-tauri/` — Rust backend (Tauri commands, config in `src-tauri/tauri.conf.json`)
 - `docs/RESEARCH.md` — research report the project plan is based on
+- `docs/design-system.md` — design tokens, themes, shared components, and the page standard
 - `docs/RELEASING.md` — release runbook (minisign-signed updater artifacts; OS installers unsigned)
 - `_memory/work/goals/` — goal and task scratch (gitignored)
 - `goals/` — legacy pre-kit goal archive (read-only history)

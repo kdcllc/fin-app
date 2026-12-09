@@ -6,7 +6,6 @@ import {
   ValidationError,
   allTimeWindow,
   calendarYearWindow,
-  formatCentsDecimal,
   formatPaymentsCsv,
   formatReportCsv,
   formatYearSheetCsv,
@@ -21,11 +20,7 @@ import {
   type Repositories,
 } from "../core";
 import { exportReportCsv, type ExportReportCsvError } from "../report-csv";
-import {
-  exportReportPdf,
-  type ExportReportPdfError,
-  type ReportPdfSpec,
-} from "../report-pdf";
+import { exportReportPdf, type ExportReportPdfError, type ReportPdfSpec } from "../report-pdf";
 import {
   buildPaymentsXlsxSpec,
   buildReportTableXlsxSpec,
@@ -34,7 +29,25 @@ import {
   type ExportReportXlsxError,
   type ReportXlsxSpec,
 } from "../report-xlsx";
-import { buildChartOption, type ChartTheme } from "./report-charts";
+import {
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  InlineAlert,
+  Money,
+  PageHeader,
+  Select,
+  Spinner,
+  StatCard,
+  TextInput,
+  Toolbar,
+  ToolbarButton,
+  DataTable,
+  type DataTableColumn,
+} from "../components";
+import { useResolvedTheme } from "../ui-preferences";
+import { PDF_EXPORT_BACKGROUND, buildChartOption } from "./report-charts";
 import {
   buildReportFilter,
   buildReportPeriodLabel,
@@ -70,20 +83,6 @@ function toUiErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function toCurrency(amountCents: number): string {
-  const formatted = formatCentsDecimal(amountCents);
-  if (formatted.startsWith("-")) {
-    return `-$${formatted.slice(1)}`;
-  }
-  return `$${formatted}`;
-}
-
-function detectTheme(): ChartTheme {
-  if (typeof window === "undefined") return "light";
-  if (typeof window.matchMedia !== "function") return "light";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 function decodeDataUrlToBytes(dataUrl: string): Uint8Array | null {
   const comma = dataUrl.indexOf(",");
   if (comma < 0) return null;
@@ -106,7 +105,8 @@ function captureChartPngBytes(chart: echarts.ECharts | null): number[] | null {
     const dataUrl = chart.getDataURL({
       type: "png",
       pixelRatio: 1,
-      backgroundColor: "#ffffff",
+      // Light on purpose in every theme: the PDF is a printable document.
+      backgroundColor: PDF_EXPORT_BACKGROUND,
     });
     const bytes = decodeDataUrlToBytes(dataUrl);
     return bytes ? Array.from(bytes) : null;
@@ -147,6 +147,13 @@ async function pickExportPath(
   })) as string | null;
 }
 
+interface ReportTableRow {
+  id: string;
+  label: string;
+  totalCents: number;
+  count: number;
+}
+
 export function ReportsPage({
   repos,
   asOfDate,
@@ -185,7 +192,7 @@ export function ReportsPage({
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [emptyBook, setEmptyBook] = useState(false);
-  const [theme, setTheme] = useState<ChartTheme>(detectTheme);
+  const theme = useResolvedTheme();
   const [exportState, setExportState] = useState<"idle" | "exporting">("idle");
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -312,14 +319,6 @@ export function ReportsPage({
   }, [refreshReport]);
 
   useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleChange = () => setTheme(detectTheme());
-    mediaQuery.addEventListener("change", handleChange);
-    return () => mediaQuery.removeEventListener("change", handleChange);
-  }, []);
-
-  useEffect(() => {
     const container = chartContainerRef.current;
     if (!container || loadState !== "idle" || error || emptyBook || rows.length === 0) {
       chartInstanceRef.current?.dispose();
@@ -369,20 +368,17 @@ export function ReportsPage({
     viewScope,
   ]);
 
-  const runExport = useCallback(
-    async (action: () => Promise<void>) => {
-      setExportState("exporting");
-      setExportError(null);
-      try {
-        await action();
-      } catch (exportFailure) {
-        setExportError(exportErrorMessage(exportFailure));
-      } finally {
-        setExportState("idle");
-      }
-    },
-    [],
-  );
+  const runExport = useCallback(async (action: () => Promise<void>) => {
+    setExportState("exporting");
+    setExportError(null);
+    try {
+      await action();
+    } catch (exportFailure) {
+      setExportError(exportErrorMessage(exportFailure));
+    } finally {
+      setExportState("idle");
+    }
+  }, []);
 
   const handleExportPdf = useCallback(async () => {
     if (rows.length === 0 || loadState !== "idle" || error) return;
@@ -392,12 +388,7 @@ export function ReportsPage({
 
     const { queryWindow } = context;
     const defaultPath = reportPdfDefaultFileName(reportTypeId, context.exportYear);
-    const path = await pickExportPath(
-      pickSavePath,
-      "Export report as PDF",
-      defaultPath,
-      ["pdf"],
-    );
+    const path = await pickExportPath(pickSavePath, "Export report as PDF", defaultPath, ["pdf"]);
 
     if (!path) return;
 
@@ -446,12 +437,9 @@ export function ReportsPage({
     if (!context) return;
 
     const defaultPath = reportTableDefaultFileName(reportTypeId, context.exportYear, "xlsx");
-    const path = await pickExportPath(
-      pickSavePath,
-      "Export report table as Excel",
-      defaultPath,
-      ["xlsx"],
-    );
+    const path = await pickExportPath(pickSavePath, "Export report table as Excel", defaultPath, [
+      "xlsx",
+    ]);
     if (!path) return;
 
     const spec = buildReportTableXlsxSpec(rows, showPeriodColumn);
@@ -475,12 +463,9 @@ export function ReportsPage({
     if (!context) return;
 
     const defaultPath = reportTableDefaultFileName(reportTypeId, context.exportYear, "csv");
-    const path = await pickExportPath(
-      pickSavePath,
-      "Export report table as CSV",
-      defaultPath,
-      ["csv"],
-    );
+    const path = await pickExportPath(pickSavePath, "Export report table as CSV", defaultPath, [
+      "csv",
+    ]);
     if (!path) return;
 
     await runExport(() => exportReportCsvFn(path, formatReportCsv(rows)));
@@ -502,12 +487,9 @@ export function ReportsPage({
     if (!context) return;
 
     const defaultPath = paymentsDefaultFileName(context.exportYear, "xlsx");
-    const path = await pickExportPath(
-      pickSavePath,
-      "Export raw payments as Excel",
-      defaultPath,
-      ["xlsx"],
-    );
+    const path = await pickExportPath(pickSavePath, "Export raw payments as Excel", defaultPath, [
+      "xlsx",
+    ]);
     if (!path) return;
 
     const payments = await listPaymentsForReport(repos, context.filter);
@@ -531,12 +513,9 @@ export function ReportsPage({
     if (!context) return;
 
     const defaultPath = paymentsDefaultFileName(context.exportYear, "csv");
-    const path = await pickExportPath(
-      pickSavePath,
-      "Export raw payments as CSV",
-      defaultPath,
-      ["csv"],
-    );
+    const path = await pickExportPath(pickSavePath, "Export raw payments as CSV", defaultPath, [
+      "csv",
+    ]);
     if (!path) return;
 
     const payments = await listPaymentsForReport(repos, context.filter);
@@ -559,12 +538,9 @@ export function ReportsPage({
     if (!context) return;
 
     const defaultPath = yearSheetDefaultFileName(context.exportYear, "xlsx");
-    const path = await pickExportPath(
-      pickSavePath,
-      "Export year sheet as Excel",
-      defaultPath,
-      ["xlsx"],
-    );
+    const path = await pickExportPath(pickSavePath, "Export year sheet as Excel", defaultPath, [
+      "xlsx",
+    ]);
     if (!path) return;
 
     const grid = await getBillPayGridForYear(repos, context.exportYear);
@@ -588,12 +564,9 @@ export function ReportsPage({
     if (!context) return;
 
     const defaultPath = yearSheetDefaultFileName(context.exportYear, "csv");
-    const path = await pickExportPath(
-      pickSavePath,
-      "Export year sheet as CSV",
-      defaultPath,
-      ["csv"],
-    );
+    const path = await pickExportPath(pickSavePath, "Export year sheet as CSV", defaultPath, [
+      "csv",
+    ]);
     if (!path) return;
 
     const grid = await getBillPayGridForYear(repos, context.exportYear);
@@ -614,275 +587,314 @@ export function ReportsPage({
     loadState !== "idle" || !!error || emptyBook || rows.length === 0 || exportBusy;
   const tabularExportDisabled = loadState !== "idle" || !!error || emptyBook || exportBusy;
 
+  const tableRows = useMemo<ReportTableRow[]>(
+    () =>
+      rows.map((row, index) => ({
+        id: showPeriodColumn
+          ? `${row.periodKey ?? "period"}-${index}`
+          : `${row.groupKey ?? "null"}|${row.groupLabel}|${index}`,
+        label: (showPeriodColumn ? row.periodKey : row.groupLabel) ?? "",
+        totalCents: row.total_cents,
+        count: row.count,
+      })),
+    [rows, showPeriodColumn],
+  );
+
+  const columns = useMemo<Array<DataTableColumn<ReportTableRow>>>(
+    () => [
+      { id: "label", header: showPeriodColumn ? "Period" : "Group", cell: (row) => row.label },
+      {
+        id: "total",
+        header: "Total",
+        align: "end",
+        width: "md",
+        cell: (row) => <Money cents={row.totalCents} />,
+      },
+      { id: "count", header: "Count", align: "end", width: "sm", cell: (row) => row.count },
+    ],
+    [showPeriodColumn],
+  );
+
+  const totals = useMemo(
+    () => ({
+      cents: rows.reduce((sum, row) => sum + row.total_cents, 0),
+      count: rows.reduce((sum, row) => sum + row.count, 0),
+    }),
+    [rows],
+  );
+
+  const resetFilters = useCallback(() => {
+    setWindowPreset("calendar-year");
+    setCalendarYear(defaultYear);
+    setCustomFrom(`${defaultYear}-01-01`);
+    setCustomTo(`${defaultYear}-12-31`);
+    setAccountIdText("");
+    setCategorySelection("all");
+    void handleViewChange("preset:all");
+  }, [defaultYear, handleViewChange]);
+
+  // The results DataTable renders its own <table>; tag it so page-level CSS and tests can find it.
+  const tagResultsTable = useCallback((wrap: HTMLDivElement | null) => {
+    wrap?.querySelector("table")?.classList.add("reports-table");
+  }, []);
+
+  const hasRows = loadState === "idle" && !error && !emptyBook && rows.length > 0;
+  const showEmpty = loadState === "idle" && !error && (emptyBook || rows.length === 0);
+
   return (
     <section className="page reports-page">
-      <header className="payments-header">
-        <div>
-          <h1>Reports</h1>
-          <p className="muted">Spending summaries with charts and data tables.</p>
-        </div>
-        <div className="reports-export-actions">
-          <button
-            type="button"
-            className="primary"
-            aria-label="Export PDF"
-            disabled={reportTableExportDisabled}
-            onClick={() => void handleExportPdf()}
-          >
-            {exportBusy ? "Exporting…" : "Export PDF"}
-          </button>
-          <button
-            type="button"
-            data-testid="export-report-table-xlsx"
-            aria-label="Export report table as Excel"
-            disabled={reportTableExportDisabled}
-            onClick={() => void handleExportReportTableXlsx()}
-          >
-            Export report table (.xlsx)
-          </button>
-          <button
-            type="button"
-            data-testid="export-report-table-csv"
-            aria-label="Export report table as CSV"
-            disabled={reportTableExportDisabled}
-            onClick={() => void handleExportReportTableCsv()}
-          >
-            Export report table (.csv)
-          </button>
-          <button
-            type="button"
-            data-testid="export-payments-xlsx"
-            aria-label="Export raw payments as Excel"
-            disabled={tabularExportDisabled}
-            onClick={() => void handleExportPaymentsXlsx()}
-          >
-            Export raw payments (.xlsx)
-          </button>
-          <button
-            type="button"
-            data-testid="export-payments-csv"
-            aria-label="Export raw payments as CSV"
-            disabled={tabularExportDisabled}
-            onClick={() => void handleExportPaymentsCsv()}
-          >
-            Export raw payments (.csv)
-          </button>
-          <button
-            type="button"
-            data-testid="export-year-sheet-xlsx"
-            aria-label="Year sheet (full year, ignores account/category filters) as Excel"
-            disabled={tabularExportDisabled}
-            onClick={() => void handleExportYearSheetXlsx()}
-          >
-            Year sheet (full year, ignores account/category filters) (.xlsx)
-          </button>
-          <button
-            type="button"
-            data-testid="export-year-sheet-csv"
-            aria-label="Year sheet (full year, ignores account/category filters) as CSV"
-            disabled={tabularExportDisabled}
-            onClick={() => void handleExportYearSheetCsv()}
-          >
-            Year sheet (full year, ignores account/category filters) (.csv)
-          </button>
-        </div>
-      </header>
-
-      <div className="reports-filters" aria-label="Report filters">
-        <label className="field">
-          Report type
-          <select
-            aria-label="Report type"
-            value={reportTypeId}
-            onChange={(event) => setReportTypeId(event.currentTarget.value as ReportTypeId)}
-          >
-            {REPORT_TYPES.map((report) => (
-              <option key={report.id} value={report.id}>
-                {report.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="field">
-          Window preset
-          <select
-            aria-label="Window preset"
-            value={windowPreset}
-            onChange={(event) => setWindowPreset(event.currentTarget.value as WindowPreset)}
-          >
-            <option value="calendar-year">Calendar year</option>
-            <option value="trailing-12">Trailing 12 months</option>
-            <option value="all-time">All time</option>
-            <option value="custom">Custom from/to</option>
-          </select>
-        </label>
-
-        {windowPreset === "calendar-year" && (
-          <label className="field">
-            Calendar year
-            <input
-              aria-label="Calendar year"
-              inputMode="numeric"
-              value={String(calendarYear)}
-              onChange={(event) => {
-                const next = Number.parseInt(event.currentTarget.value, 10);
-                if (Number.isInteger(next)) setCalendarYear(next);
-              }}
+      <PageHeader
+        title="Reports"
+        subtitle="Spending summaries with charts and data tables."
+        actions={
+          <Toolbar aria-label="Export" className="reports-export-actions">
+            <ToolbarButton
+              label={exportBusy ? "Exporting…" : "Export PDF"}
+              aria-label="Export PDF"
+              disabled={reportTableExportDisabled}
+              onClick={() => void handleExportPdf()}
             />
-          </label>
-        )}
+            <ToolbarButton
+              label="Report table (.xlsx)"
+              data-testid="export-report-table-xlsx"
+              aria-label="Export report table as Excel"
+              disabled={reportTableExportDisabled}
+              onClick={() => void handleExportReportTableXlsx()}
+            />
+            <ToolbarButton
+              label="Report table (.csv)"
+              data-testid="export-report-table-csv"
+              aria-label="Export report table as CSV"
+              disabled={reportTableExportDisabled}
+              onClick={() => void handleExportReportTableCsv()}
+            />
+            <ToolbarButton
+              label="Raw payments (.xlsx)"
+              data-testid="export-payments-xlsx"
+              aria-label="Export raw payments as Excel"
+              disabled={tabularExportDisabled}
+              onClick={() => void handleExportPaymentsXlsx()}
+            />
+            <ToolbarButton
+              label="Raw payments (.csv)"
+              data-testid="export-payments-csv"
+              aria-label="Export raw payments as CSV"
+              disabled={tabularExportDisabled}
+              onClick={() => void handleExportPaymentsCsv()}
+            />
+            <ToolbarButton
+              label="Year sheet (.xlsx)"
+              title="Full year, ignores account and category filters"
+              data-testid="export-year-sheet-xlsx"
+              aria-label="Year sheet (full year, ignores account/category filters) as Excel"
+              disabled={tabularExportDisabled}
+              onClick={() => void handleExportYearSheetXlsx()}
+            />
+            <ToolbarButton
+              label="Year sheet (.csv)"
+              title="Full year, ignores account and category filters"
+              data-testid="export-year-sheet-csv"
+              aria-label="Year sheet (full year, ignores account/category filters) as CSV"
+              disabled={tabularExportDisabled}
+              onClick={() => void handleExportYearSheetCsv()}
+            />
+          </Toolbar>
+        }
+      />
 
-        {windowPreset === "custom" && (
-          <>
-            <label className="field">
-              From
-              <input
-                aria-label="Custom from date"
-                type="date"
-                value={customFrom}
-                onChange={(event) => setCustomFrom(event.currentTarget.value)}
-              />
-            </label>
-            <label className="field">
-              To
-              <input
-                aria-label="Custom to date"
-                type="date"
-                value={customTo}
-                onChange={(event) => setCustomTo(event.currentTarget.value)}
-              />
-            </label>
-          </>
-        )}
-
-        <label className="field">
-          Account view
-          <select
-            aria-label="Account view"
-            value={viewValue}
-            onChange={(event) => void handleViewChange(event.currentTarget.value)}
-          >
-            <optgroup label="Presets">
-              {ACCOUNT_VIEW_PRESETS.map((preset) => (
-                <option key={preset.id} value={`preset:${preset.id}`}>
-                  {preset.name}
+      <Card title="Filters">
+        <div className="reports-filters">
+          <Field label="Report type">
+            <Select
+              value={reportTypeId}
+              onChange={(event) => setReportTypeId(event.currentTarget.value as ReportTypeId)}
+            >
+              {REPORT_TYPES.map((report) => (
+                <option key={report.id} value={report.id}>
+                  {report.label}
                 </option>
               ))}
-            </optgroup>
-            {savedViews.length > 0 && (
-              <optgroup label="Saved views">
-                {savedViews.map((view) => (
-                  <option key={view.id} value={`saved:${view.id}`}>
-                    {view.name}
+            </Select>
+          </Field>
+
+          <Field label="Window preset">
+            <Select
+              value={windowPreset}
+              onChange={(event) => setWindowPreset(event.currentTarget.value as WindowPreset)}
+            >
+              <option value="calendar-year">Calendar year</option>
+              <option value="trailing-12">Trailing 12 months</option>
+              <option value="all-time">All time</option>
+              <option value="custom">Custom from/to</option>
+            </Select>
+          </Field>
+
+          {windowPreset === "calendar-year" && (
+            <Field label="Calendar year">
+              <TextInput
+                inputMode="numeric"
+                value={String(calendarYear)}
+                onChange={(event) => {
+                  const next = Number.parseInt(event.currentTarget.value, 10);
+                  if (Number.isInteger(next)) setCalendarYear(next);
+                }}
+              />
+            </Field>
+          )}
+
+          {windowPreset === "custom" && (
+            <>
+              <Field label="Custom from date">
+                <TextInput
+                  type="date"
+                  value={customFrom}
+                  onChange={(event) => setCustomFrom(event.currentTarget.value)}
+                />
+              </Field>
+              <Field label="Custom to date">
+                <TextInput
+                  type="date"
+                  value={customTo}
+                  onChange={(event) => setCustomTo(event.currentTarget.value)}
+                />
+              </Field>
+            </>
+          )}
+
+          <Field label="Account view">
+            <Select
+              value={viewValue}
+              onChange={(event) => void handleViewChange(event.currentTarget.value)}
+            >
+              <optgroup label="Presets">
+                {ACCOUNT_VIEW_PRESETS.map((preset) => (
+                  <option key={preset.id} value={`preset:${preset.id}`}>
+                    {preset.name}
                   </option>
                 ))}
               </optgroup>
-            )}
-          </select>
-        </label>
+              {savedViews.length > 0 && (
+                <optgroup label="Saved views">
+                  {savedViews.map((view) => (
+                    <option key={view.id} value={`saved:${view.id}`}>
+                      {view.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </Select>
+          </Field>
 
-        <label className="field">
-          Account
-          <select
-            aria-label="Account filter"
-            aria-busy={!entityListsReady}
-            disabled={!entityListsReady}
-            value={accountIdText}
-            onChange={(event) => setAccountIdText(event.currentTarget.value)}
-          >
-            <option value="">All accounts</option>
-            {accounts.map((account) => (
-              <option key={account.id} value={String(account.id)}>
-                {account.name}
-                {account.archived ? " (archived)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+          <Field label="Account filter">
+            <Select
+              aria-busy={!entityListsReady}
+              disabled={!entityListsReady}
+              value={accountIdText}
+              onChange={(event) => setAccountIdText(event.currentTarget.value)}
+            >
+              <option value="">All accounts</option>
+              {accounts.map((account) => (
+                <option key={account.id} value={String(account.id)}>
+                  {account.name}
+                  {account.archived ? " (archived)" : ""}
+                </option>
+              ))}
+            </Select>
+          </Field>
 
-        <label className="field">
-          Category
-          <select
-            aria-label="Category filter"
-            aria-busy={!entityListsReady}
-            disabled={!entityListsReady}
-            value={
-              categorySelection === "all"
-                ? ""
-                : categorySelection === "uncategorized"
-                  ? "__uncategorized__"
-                  : String(categorySelection)
-            }
-            onChange={(event) => {
-              const { value } = event.currentTarget;
-              if (value === "") {
-                setCategorySelection("all");
-              } else if (value === "__uncategorized__") {
-                setCategorySelection("uncategorized");
-              } else {
-                setCategorySelection(Number.parseInt(value, 10));
+          <Field label="Category filter">
+            <Select
+              aria-busy={!entityListsReady}
+              disabled={!entityListsReady}
+              value={
+                categorySelection === "all"
+                  ? ""
+                  : categorySelection === "uncategorized"
+                    ? "__uncategorized__"
+                    : String(categorySelection)
               }
-            }}
-          >
-            <option value="">All categories</option>
-            <option value="__uncategorized__">Uncategorized</option>
-            {categories.map((category) => (
-              <option key={category.id} value={String(category.id)}>
-                {category.name}
-                {category.archived ? " (archived)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+              onChange={(event) => {
+                const { value } = event.currentTarget;
+                if (value === "") {
+                  setCategorySelection("all");
+                } else if (value === "__uncategorized__") {
+                  setCategorySelection("uncategorized");
+                } else {
+                  setCategorySelection(Number.parseInt(value, 10));
+                }
+              }}
+            >
+              <option value="">All categories</option>
+              <option value="__uncategorized__">Uncategorized</option>
+              {categories.map((category) => (
+                <option key={category.id} value={String(category.id)}>
+                  {category.name}
+                  {category.archived ? " (archived)" : ""}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+      </Card>
 
       {viewNotice && (
-        <p className="muted" role="status">
+        <InlineAlert tone="info">
           This view has no bank, card, loan or expense accounts, so reports are not limited by it.
-        </p>
+        </InlineAlert>
       )}
-      {viewError && <p className="error">{viewError}</p>}
-      {error && <p className="error">{error}</p>}
-      {exportError && <p className="error">{exportError}</p>}
-      {loadState === "loading" && <p className="muted">Loading report…</p>}
+      {viewError && <InlineAlert tone="error">{viewError}</InlineAlert>}
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {exportError && <InlineAlert tone="error">{exportError}</InlineAlert>}
 
-      {loadState === "idle" && !error && (emptyBook || rows.length === 0) && (
-        <p className="muted">No payments match the current filters for this period.</p>
+      {loadState === "loading" && (
+        <div className="reports-loading">
+          <Spinner label="Loading report…" />
+          <span className="reports-loading__text" aria-hidden="true">
+            Loading report…
+          </span>
+        </div>
       )}
 
-      {loadState === "idle" && !error && !emptyBook && rows.length > 0 && (
-        <>
-          <div
-            ref={chartContainerRef}
-            className="reports-chart"
-            aria-label={`${activeReport.label} chart`}
-            role="img"
+      {showEmpty && (
+        <Card>
+          <EmptyState
+            title="No payments match the current filters for this period."
+            description="Widen the window or clear the account, category and view filters."
+            action={
+              <Button variant="primary" onClick={resetFilters}>
+                Reset filters
+              </Button>
+            }
           />
-          <table className="entity-table reports-table">
-            <thead>
-              <tr>
-                <th>{showPeriodColumn ? "Period" : "Group"}</th>
-                <th>Total</th>
-                <th>Count</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => {
-                const key = showPeriodColumn
-                  ? `${row.periodKey ?? "period"}-${index}`
-                  : `${row.groupKey ?? "null"}|${row.groupLabel}|${index}`;
-                const label = showPeriodColumn ? row.periodKey : row.groupLabel;
-                return (
-                  <tr key={key}>
-                    <td>{label}</td>
-                    <td className="amount-cell">{toCurrency(row.total_cents)}</td>
-                    <td>{row.count}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        </Card>
+      )}
+
+      {hasRows && (
+        <>
+          <div className="reports-stats">
+            <StatCard label="Total spend" value={<Money cents={totals.cents} />} />
+            <StatCard label="Payments" value={totals.count} />
+            <StatCard label={showPeriodColumn ? "Periods" : "Groups"} value={rows.length} />
+          </div>
+          <Card title={activeReport.label}>
+            <div
+              ref={chartContainerRef}
+              className="reports-chart"
+              aria-label={`${activeReport.label} chart`}
+              role="img"
+            />
+          </Card>
+          <Card title="Results">
+            <div ref={tagResultsTable}>
+              <DataTable
+                aria-label={`${activeReport.label} results`}
+                columns={columns}
+                rows={tableRows}
+                getRowId={(row) => row.id}
+                zebra
+              />
+            </div>
+          </Card>
         </>
       )}
     </section>

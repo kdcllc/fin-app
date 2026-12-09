@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { Repositories } from "../src/core";
 import { BillsGridPage } from "../src/pages/BillsGridPage";
+import { formatCents } from "../src/ui-format";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const FIXTURES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "./fixtures/bill-pay-grid");
@@ -56,11 +58,18 @@ function loadFixture(name: string): BillPayGridFixture {
 }
 
 function toCurrency(cents: number): string {
-  const sign = cents < 0 ? "-" : "";
-  const abs = Math.abs(cents);
-  const dollars = Math.floor(abs / 100);
-  const remainder = String(abs % 100).padStart(2, "0");
-  return `${sign}$${dollars}.${remainder}`;
+  return formatCents(cents);
+}
+
+/** Entry lines render as `<span>MM/DD</span> <Money/>`; match them by combined text. */
+function findLines(label: string): HTMLElement[] {
+  return screen.queryAllByText((_, element) => {
+    return (
+      element instanceof HTMLElement &&
+      element.classList.contains("grid-cell-line") &&
+      element.textContent === label
+    );
+  });
 }
 
 async function seedGridFixture(t: TestDb, fixture: BillPayGridFixture): Promise<void> {
@@ -132,16 +141,20 @@ describe("BillsGridPage", () => {
       expect(openCellButton).toBeTruthy();
 
       for (const label of placement.labels) {
-        expect(screen.getByText(label)).toBeTruthy();
+        expect(findLines(label).length).toBeGreaterThan(0);
       }
     }
 
     for (const rowTotal of fixture.expected.row_totals) {
       const row = screen
         .getAllByRole("row")
-        .find((candidate) => within(candidate).queryByRole("rowheader", { name: rowTotal.payee }) !== null);
+        .find(
+          (candidate) =>
+            within(candidate).queryByRole("rowheader", { name: rowTotal.payee }) !== null,
+        );
       expect(row).toBeTruthy();
-      expect(within(row as HTMLElement).getByText(toCurrency(rowTotal.total_cents))).toBeTruthy();
+      const cells = within(row as HTMLElement).getAllByRole("cell");
+      expect(cells[cells.length - 1].textContent).toBe(toCurrency(rowTotal.total_cents));
     }
 
     const totalsRow = screen
@@ -149,10 +162,11 @@ describe("BillsGridPage", () => {
       .find((row) => within(row).queryByRole("rowheader", { name: "Total" }) !== null);
     expect(totalsRow).toBeTruthy();
 
+    const totalCells = within(totalsRow as HTMLElement).getAllByRole("cell");
     for (const monthTotal of fixture.expected.month_totals) {
-      expect(within(totalsRow as HTMLElement).getByText(toCurrency(monthTotal.total_cents))).toBeTruthy();
+      expect(totalCells[monthTotal.month - 1].textContent).toBe(toCurrency(monthTotal.total_cents));
     }
-    expect(within(totalsRow as HTMLElement).getByText(toCurrency(fixture.expected.grand_total_cents))).toBeTruthy();
+    expect(totalCells[12].textContent).toBe(toCurrency(fixture.expected.grand_total_cents));
   });
 
   it("adds, edits, and deletes from a cell context and refreshes totals immediately", async () => {
@@ -195,12 +209,12 @@ describe("BillsGridPage", () => {
     await user.click(screen.getByRole("button", { name: "Add payment" }));
 
     await screen.findByText("Payment saved.");
-    expect(await screen.findAllByText("01/12 $5.00")).toHaveLength(2);
+    await waitFor(() => expect(findLines("01/12 $5.00")).toHaveLength(2));
     expect(screen.getAllByText("$15.00").length >= 1).toBe(true);
 
     const firstPaymentRow = screen
       .getAllByRole("listitem")
-      .find((item) => within(item).queryByText("01/10 $10.00") !== null);
+      .find((item) => item.textContent?.startsWith("01/10 $10.00"));
     expect(firstPaymentRow).toBeTruthy();
     await user.click(within(firstPaymentRow as HTMLElement).getByRole("button", { name: "Edit" }));
 
@@ -210,18 +224,21 @@ describe("BillsGridPage", () => {
     await user.click(within(firstPaymentRow as HTMLElement).getByRole("button", { name: "Save" }));
 
     await screen.findByText("Payment updated.");
-    expect(await screen.findAllByText("01/10 $12.00")).toHaveLength(2);
+    await waitFor(() => expect(findLines("01/10 $12.00")).toHaveLength(2));
     expect(screen.getAllByText("$17.00").length >= 1).toBe(true);
 
     const secondPaymentRow = screen
       .getAllByRole("listitem")
-      .find((item) => within(item).queryByText("01/12 $5.00") !== null);
+      .find((item) => item.textContent?.startsWith("01/12 $5.00"));
     expect(secondPaymentRow).toBeTruthy();
-    await user.click(within(secondPaymentRow as HTMLElement).getByRole("button", { name: "Delete" }));
+    await user.click(
+      within(secondPaymentRow as HTMLElement).getByRole("button", { name: "Delete" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Delete payment" }));
 
     await screen.findByText("Payment deleted.");
     await waitFor(() => {
-      expect(screen.queryAllByText("01/12 $5.00")).toHaveLength(0);
+      expect(findLines("01/12 $5.00")).toHaveLength(0);
     });
     expect(screen.getAllByText("$12.00").length >= 1).toBe(true);
   });
@@ -239,18 +256,134 @@ describe("BillsGridPage", () => {
     await screen.findByRole("button", {
       name: "Open Power Co January 2031",
     });
-    expect(screen.queryByText(anchorPlacement.labels[0])).toBeNull();
+    expect(findLines(anchorPlacement.labels[0])).toHaveLength(0);
 
     const previousYearButton = screen.getByRole("button", { name: "Previous year" });
     for (let index = 0; index < 2031 - fixture.year; index += 1) {
       await user.click(previousYearButton);
     }
 
-    await screen.findByText(anchorPlacement.labels[0]);
+    await waitFor(() => expect(findLines(anchorPlacement.labels[0]).length).toBeGreaterThan(0));
     expect(
       screen.getByRole("button", {
         name: `Open ${anchorPlacement.payee} ${MONTH_NAMES_LONG[anchorPlacement.month - 1]} ${fixture.year}`,
       }),
     ).toBeTruthy();
+  });
+
+  it("shows a loading state, the scrollable grid container and a sticky-header table", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await fixtureDb.repos.payees.insert({ name: "Power Co" });
+
+    const { container } = render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+    expect(screen.getByText("Loading bills grid…")).toBeTruthy();
+
+    const table = await screen.findByRole("table", { name: "Bills grid 2026" });
+    expect(container.querySelector(".bills-grid-scroll")?.contains(table)).toBe(true);
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(14);
+    expect(within(table).getByRole("rowheader", { name: "Power Co" })).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("shows an empty state when there are no payees", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+
+    await screen.findByText("No payees found for this year.");
+    expect(screen.getByText("Add payees to start tracking payments.")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("shows a load error as an alert", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    const failing: Repositories = {
+      ...fixtureDb.repos,
+      payments: {
+        ...fixtureDb.repos.payments,
+        list: async () => {
+          throw new Error("grid load failed");
+        },
+      },
+    };
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={failing} initialYear={2026} />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("grid load failed");
+    expect(screen.queryByRole("table")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("grid load failed");
+  });
+
+  it("changes the year from the input and the next-year button", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await fixtureDb.repos.payees.insert({ name: "Power Co" });
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+
+    await screen.findByRole("button", { name: "Open Power Co January 2026" });
+    await user.click(screen.getByRole("button", { name: "Next year" }));
+    await screen.findByRole("button", { name: "Open Power Co January 2027" });
+    expect((screen.getByLabelText("Grid year") as HTMLInputElement).value).toBe("2027");
+  });
+
+  it("validates the add form and requires a payee default account", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await fixtureDb.repos.payees.insert({ name: "No Default Co" });
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+
+    await user.click(await screen.findByRole("button", { name: "Open No Default Co March 2026" }));
+    expect(screen.getByText("No payments in this cell yet. Add one below.")).toBeTruthy();
+    expect((screen.getByLabelText("Date") as HTMLInputElement).value).toBe("2026-03-01");
+
+    await user.click(screen.getByRole("button", { name: "Add payment" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Enter amount as currency (for example: 45.67).",
+    );
+
+    await user.type(screen.getByLabelText("Amount"), "1,234.50");
+    await user.click(screen.getByRole("button", { name: "Add payment" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Set a default account for this payee before adding from a grid cell.",
+      );
+    });
+    expect(
+      await fixtureDb.repos.payments.list({ from: "2026-01-01", to: "2026-12-31" }),
+    ).toHaveLength(0);
+  });
+
+  it("cancels an inline edit and a delete confirmation without changing data", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await fixtureDb.repos.payees.insert({
+      name: "Power Co",
+      default_account_id: checking.id,
+    });
+    await fixtureDb.repos.payments.insert({
+      payee_id: power.id,
+      account_id: checking.id,
+      date: "2026-01-10",
+      amount_cents: 123456,
+      source: "manual",
+    });
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+
+    await user.click(await screen.findByRole("button", { name: "Open Power Co January 2026" }));
+    const cellButton = screen.getByRole("button", { name: "Open Power Co January 2026" });
+    expect(cellButton.getAttribute("aria-pressed")).toBe("true");
+    expect(findLines("01/10 $1,234.56")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect((screen.getAllByLabelText("Amount")[0] as HTMLInputElement).value).toBe("1234.56");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      await fixtureDb.repos.payments.list({ from: "2026-01-01", to: "2026-12-31" }),
+    ).toHaveLength(1);
   });
 });

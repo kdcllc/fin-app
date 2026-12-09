@@ -153,7 +153,9 @@ const historyCells = () =>
     );
 
 async function openReconcileFromAccounts(user: User, name: string) {
-  await user.click(await screen.findByRole("button", { name: `Reconcile ${name}` }));
+  const label = await screen.findByRole("button", { name });
+  await user.click(label.closest("tr") as HTMLElement);
+  await user.click(screen.getByRole("button", { name: "Reconcile" }));
   await screen.findByRole("heading", { level: 1, name: "Reconcile" });
 }
 
@@ -178,19 +180,22 @@ describe("Register -> Reconcile button (B19)", () => {
   it("opens the Reconcile page for the register's ASSET account", async () => {
     const user = userEvent.setup();
     render(<Host start="register" startId={checking.id} />);
-    await screen.findByRole("heading", { level: 1, name: "Register" });
+    await screen.findByRole("heading", { level: 1, name: "Checking P" });
     await user.click(await screen.findByRole("button", { name: "Reconcile" }));
     await screen.findByRole("heading", { level: 1, name: "Reconcile" });
-    expect((await screen.findByRole("heading", { level: 2, name: "Checking P" })).textContent).toBe(
-      "Checking P",
-    );
+    const header = (await screen.findByRole("heading", { level: 1, name: "Reconcile" })).closest(
+      "header",
+    ) as HTMLElement;
+    expect(within(header).getByText("Checking P")).toBeTruthy();
   });
 
-  it("shows no Reconcile button for an EXPENSE account", async () => {
+  it("disables the Reconcile button for an EXPENSE account", async () => {
     render(<Host start="register" startId={groceries.id} />);
-    await screen.findByRole("heading", { level: 1, name: "Register" });
+    await screen.findByRole("heading", { level: 1, name: "Groceries P" });
     await waitFor(() => expect(document.querySelector("tr[data-transaction-id]")).not.toBeNull());
-    expect(screen.queryByRole("button", { name: "Reconcile" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Reconcile" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 });
 
@@ -244,10 +249,10 @@ describe("mixed n/c transfer across two accounts", () => {
     // (d) Checking register: the other account still holds y, so the transfer stays locked.
     await user.click(screen.getByRole("button", { name: "Go to Accounts" }));
     await user.click(await screen.findByRole("button", { name: "Checking P" }));
-    await screen.findByRole("heading", { level: 1, name: "Register" });
+    await screen.findByRole("heading", { level: 1, name: "Checking P" });
     await waitFor(() => expect(rButton(transfer).textContent).toBe("y"));
     await user.click(rButton(transfer));
-    const lockedGroup = await screen.findByRole("group", { name: /Confirm un-reconcile/ });
+    const lockedGroup = await screen.findByRole("dialog");
     expect(lockedGroup.textContent).toMatch(
       /stays locked until its reconciled splits in other accounts/,
     );
@@ -260,10 +265,10 @@ describe("mixed n/c transfer across two accounts", () => {
     // Savings register, Checking now un-reconciled: editable again.
     await user.click(screen.getByRole("button", { name: "Go to Accounts" }));
     await user.click(await screen.findByRole("button", { name: "Savings P" }));
-    await screen.findByRole("heading", { level: 1, name: "Register" });
+    await screen.findByRole("heading", { level: 1, name: "Savings P" });
     await waitFor(() => expect(rButton(transfer).textContent).toBe("y"));
     await user.click(rButton(transfer));
-    const freeGroup = await screen.findByRole("group", { name: /Confirm un-reconcile/ });
+    const freeGroup = await screen.findByRole("dialog");
     expect(freeGroup.textContent).toMatch(/It becomes editable again\./);
     expect(freeGroup.textContent).not.toMatch(/stays locked/);
   });

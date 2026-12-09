@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
 import type { Database, LedgerAccount, Repositories } from "../src/core";
@@ -241,21 +241,12 @@ describe("app shell acceptance behavior", () => {
     expect(screen.getByText("Your account tree and balances.")).toBeTruthy();
   });
 
-  it("lists Register right after Accounts and shows its page", async () => {
-    const user = userEvent.setup();
+  it("has no Register sidebar entry (D6)", async () => {
     render(<App />);
 
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    const labels = screen.getAllByRole("navigation")[0].querySelectorAll("button");
-    expect(
-      Array.from(labels)
-        .map((b) => b.textContent)
-        .slice(0, 3),
-    ).toEqual(["Dashboard", "Accounts", "Register"]);
-
-    await user.click(screen.getByRole("button", { name: "Register" }));
-    await screen.findByRole("heading", { level: 1, name: "Register" });
-    expect(screen.getByText("Account register with running balance.")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).queryByRole("button", { name: "Register" })).toBeNull();
   });
 
   describe("Accounts to Register navigation", () => {
@@ -297,47 +288,56 @@ describe("app shell acceptance behavior", () => {
       await screen.findByRole("heading", { level: 1, name: "Accounts" });
     }
 
-    it("opens the clicked account's register with that account selected", async () => {
+    it("opens the clicked account's register in a new tab with that account", async () => {
       const user = userEvent.setup();
       await openAccounts(user);
 
       await user.click(await screen.findByRole("button", { name: "Savings Z" }));
-      await screen.findByRole("heading", { level: 1, name: "Register" });
-      const select = (await screen.findByLabelText("Register account")) as HTMLSelectElement;
-      await waitFor(() => expect(select.value).toBe("3"));
+      await screen.findByRole("heading", { level: 1, name: "Savings Z" });
+      const tab = screen.getByRole("tab", { name: "Savings Z" });
+      expect(tab.getAttribute("aria-selected")).toBe("true");
     });
 
-    it("opens the Reconcile page from Accounts and Back returns to that Register", async () => {
+    it("opens the Reconcile tab from the Accounts toolbar and closing it returns to that Register tab", async () => {
       ledgerStub.getInProgressReconciliation = vi.fn(async () => null);
       ledgerStub.listFinishedReconciliations = vi.fn(async () => []);
       try {
         const user = userEvent.setup();
         await openAccounts(user);
 
-        await user.click(await screen.findByRole("button", { name: "Reconcile Savings Z" }));
+        const treegrid = await screen.findByRole("treegrid");
+        await user.click(within(treegrid).getByText("Savings Z"));
+        await user.click(screen.getByRole("button", { name: "Reconcile" }));
         await screen.findByRole("heading", { level: 1, name: "Reconcile" });
-        expect(await screen.findByText("Savings Z")).toBeTruthy();
-        const current = document.querySelectorAll(".nav-item.active");
-        expect(current.length).toBe(0);
+        expect(
+          screen.getByRole("tab", { name: "Reconcile · Savings Z" }).getAttribute("aria-selected"),
+        ).toBe("true");
+        expect(
+          screen.getByRole("navigation", { name: "Main" }).querySelector("[aria-current]"),
+        ).toBe(null);
 
         await user.click(screen.getByRole("button", { name: "Back" }));
-        await screen.findByRole("heading", { level: 1, name: "Register" });
-        const select = (await screen.findByLabelText("Register account")) as HTMLSelectElement;
-        await waitFor(() => expect(select.value).toBe("3"));
+        await screen.findByRole("heading", { level: 1, name: "Savings Z" });
+        expect(screen.queryByRole("tab", { name: "Reconcile · Savings Z" })).toBeNull();
+        expect(screen.getByRole("tab", { name: "Savings Z" }).getAttribute("aria-selected")).toBe(
+          "true",
+        );
       } finally {
         delete ledgerStub.getInProgressReconciliation;
         delete ledgerStub.listFinishedReconciliations;
       }
     });
 
-    it("falls back to the first funding account when a placeholder row is clicked", async () => {
+    it("a placeholder row opens the register tab in picker state (D10 retired the fallback)", async () => {
       const user = userEvent.setup();
       await openAccounts(user);
 
       await user.click(await screen.findByRole("button", { name: "Assets" }));
-      await screen.findByRole("heading", { level: 1, name: "Register" });
       const select = (await screen.findByLabelText("Register account")) as HTMLSelectElement;
-      await waitFor(() => expect(select.value).toBe("2"));
+      expect(select.value).toBe("");
+      expect(screen.getByRole("tab", { name: "Assets" }).getAttribute("aria-selected")).toBe(
+        "true",
+      );
     });
   });
 

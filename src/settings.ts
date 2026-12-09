@@ -5,6 +5,11 @@
  * the store file is created on first save.
  */
 import { LazyStore } from "@tauri-apps/plugin-store";
+import {
+  DEFAULT_UI_PREFERENCES,
+  normalizeUiPreferences,
+  type UiPreferences,
+} from "./ui-preferences";
 
 export interface BackupPreferences {
   enabled: boolean;
@@ -23,6 +28,8 @@ export interface AppSettings {
   /** Year the bills grid opens on; null means the current year. */
   defaultYear: number | null;
   backups: BackupPreferences;
+  /** Theme and density; `loadSettings` always fills it. */
+  ui?: UiPreferences;
 }
 
 export const DEFAULT_BACKUPS: BackupPreferences = {
@@ -50,17 +57,19 @@ export function normalizeBackups(
 }
 
 export async function loadSettings(): Promise<AppSettings> {
-  const [bookPath, bookMode, defaultYear, backups] = await Promise.all([
+  const [bookPath, bookMode, defaultYear, backups, ui] = await Promise.all([
     store.get<string>("bookPath"),
     store.get<string>("bookMode"),
     store.get<number>("defaultYear"),
     store.get<Partial<BackupPreferences>>("backups"),
+    store.get<unknown>("ui"),
   ]);
   return {
     bookPath: bookPath ?? null,
     bookMode: bookMode === "shared" ? "shared" : "local",
     defaultYear: defaultYear ?? null,
     backups: normalizeBackups(backups),
+    ui: ui == null ? { ...DEFAULT_UI_PREFERENCES } : normalizeUiPreferences(ui),
   };
 }
 
@@ -77,6 +86,9 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSe
   }
   if (patch.backups !== undefined) {
     await store.set("backups", patch.backups);
+  }
+  if (patch.ui !== undefined) {
+    await store.set("ui", normalizeUiPreferences(patch.ui));
   }
   await store.save();
   return loadSettings();

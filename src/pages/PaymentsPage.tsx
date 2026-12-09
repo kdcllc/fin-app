@@ -1,5 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  Button,
+  Card,
+  ConfirmDialog,
+  DataTable,
+  EmptyState,
+  Field,
+  InlineAlert,
+  Money,
+  PageHeader,
+  Select,
+  Spinner,
+  TextInput,
+  type DataTableColumn,
+} from "../components";
+import { parseCurrencyToCents } from "../ui-format";
+import {
   DatabaseLockedError,
   ForeignKeyViolationError,
   ValidationError,
@@ -48,27 +64,13 @@ function centsToAmountInput(amountCents: number): string {
   return `${sign}${dollars}.${cents}`;
 }
 
-function parseCurrencyToCents(input: string): number | null {
-  const normalized = input.trim().replace(/[$,\s]/g, "");
-  if (normalized.length === 0) return null;
-
-  const match = normalized.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
-  if (!match) return null;
-
-  const sign = match[1] === "-" ? -1 : 1;
-  const dollars = Number.parseInt(match[2], 10);
-  const centsRaw = match[3] ?? "";
-  const cents = Number.parseInt(centsRaw.padEnd(2, "0") || "0", 10);
-
-  if (!Number.isInteger(dollars) || !Number.isInteger(cents)) return null;
-  return sign * (dollars * 100 + cents);
-}
-
 function toSelectId(value: number | null): string {
   return value === null ? "" : String(value);
 }
 
-function buildEntityNameMap<T extends { id: number; name: string }>(items: T[]): Map<number, string> {
+function buildEntityNameMap<T extends { id: number; name: string }>(
+  items: T[],
+): Map<number, string> {
   const pairs = items.map((item) => [item.id, item.name] as const);
   return new Map<number, string>(pairs);
 }
@@ -98,6 +100,9 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<Payment | null>(null);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
@@ -132,7 +137,9 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
       setAccounts(nextAccounts);
       setCategories(nextCategories);
       setPayments(nextPayments);
+      setLoadFailed(false);
     } catch (e) {
+      setLoadFailed(true);
       setError(toUiErrorMessage(e));
     } finally {
       setLoadState("idle");
@@ -256,7 +263,8 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
 
     const payeeId = Number.parseInt(formState.payeeId, 10);
     const accountId = Number.parseInt(formState.accountId, 10);
-    const categoryId = formState.categoryId === "" ? null : Number.parseInt(formState.categoryId, 10);
+    const categoryId =
+      formState.categoryId === "" ? null : Number.parseInt(formState.categoryId, 10);
     const amountCents = parseCurrencyToCents(formState.amountText);
 
     if (amountCents === null) {
@@ -301,6 +309,7 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
   }
 
   async function handleDelete(payment: Payment) {
+    setPendingDelete(null);
     setError(null);
     setStatus(null);
     try {
@@ -316,182 +325,214 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
     }
   }
 
+  const columns: Array<DataTableColumn<Payment>> = [
+    { id: "date", header: "Date", width: "sm", cell: (payment) => payment.date },
+    {
+      id: "payee",
+      header: "Payee",
+      width: "lg",
+      cell: (payment) => payeeNameById.get(payment.payee_id) ?? "(missing payee)",
+    },
+    {
+      id: "account",
+      header: "Account",
+      width: "md",
+      cell: (payment) => accountNameById.get(payment.account_id) ?? "(missing account)",
+    },
+    {
+      id: "category",
+      header: "Category",
+      width: "md",
+      cell: (payment) =>
+        payment.category_id === null
+          ? "-"
+          : (categoryNameById.get(payment.category_id) ?? "(missing category)"),
+    },
+    {
+      id: "amount",
+      header: "Amount",
+      width: "sm",
+      align: "end",
+      cell: (payment) => <Money cents={payment.amount_cents} />,
+    },
+    { id: "memo", header: "Memo", width: "lg", cell: (payment) => payment.memo ?? "" },
+    {
+      id: "actions",
+      header: "Actions",
+      width: "md",
+      cell: (payment) => (
+        <div className="entity-actions-cell">
+          <Button size="sm" onClick={() => prepareEdit(payment)}>
+            Edit
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => setPendingDelete(payment)}>
+            Delete
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
   return (
     <section className="page payments-page">
-      <header className="payments-header">
-        <div>
-          <h1>Payments</h1>
-          <p className="muted">Record and edit bill payments quickly. Press N to quick-add.</p>
-        </div>
-        <button type="button" className="primary" onClick={() => void handleOpenQuickAdd()}>
-          Quick add (N)
-        </button>
-      </header>
+      <PageHeader
+        title="Payments"
+        subtitle="Record and edit bill payments quickly. Press N to quick-add."
+        actions={
+          <Button variant="primary" onClick={() => void handleOpenQuickAdd()}>
+            Quick add (N)
+          </Button>
+        }
+      />
 
-      {status && <p className="status">{status}</p>}
-      {error && <p className="error">{error}</p>}
-      {loadState === "loading" && <p className="muted">Refreshing payments…</p>}
+      {status && <InlineAlert tone="success">{status}</InlineAlert>}
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {loadFailed && loadState === "idle" && (
+        <div>
+          <Button onClick={() => void reloadAll()}>Retry</Button>
+        </div>
+      )}
+      {loadState === "loading" && <Spinner label="Refreshing payments…" />}
 
       {isFormOpen && (
-        <form className="payment-form" onSubmit={(event) => void handleSubmit(event)}>
-          <label className="field">
-            Payee
-            <select
-              ref={payeeSelectRef}
-              value={formState.payeeId}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                void handlePayeeChange(value);
-              }}
-            >
-              <option value="">Select payee</option>
-              {activePayees.map((payee) => (
-                <option key={payee.id} value={payee.id}>
-                  {payee.name}
-                </option>
-              ))}
-            </select>
-          </label>
+        <Card title={isEditing ? "Edit payment" : "Record payment"}>
+          <form className="payment-form" onSubmit={(event) => void handleSubmit(event)}>
+            <Field label="Payee">
+              <Select
+                ref={payeeSelectRef}
+                value={formState.payeeId}
+                onChange={(event) => {
+                  const { value } = event.currentTarget;
+                  void handlePayeeChange(value);
+                }}
+              >
+                <option value="">Select payee</option>
+                {activePayees.map((payee) => (
+                  <option key={payee.id} value={payee.id}>
+                    {payee.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
 
-          <label className="field">
-            Account
-            <select
-              value={formState.accountId}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setFormState((current) => ({ ...current, accountId: value }));
-              }}
-            >
-              <option value="">Select account</option>
-              {activeAccounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            <Field label="Account">
+              <Select
+                value={formState.accountId}
+                onChange={(event) => {
+                  const { value } = event.currentTarget;
+                  setFormState((current) => ({ ...current, accountId: value }));
+                }}
+              >
+                <option value="">Select account</option>
+                {activeAccounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
 
-          <label className="field">
-            Category
-            <select
-              value={formState.categoryId}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setFormState((current) => ({ ...current, categoryId: value }));
-              }}
-            >
-              <option value="">(none)</option>
-              {activeCategories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            <Field label="Category">
+              <Select
+                value={formState.categoryId}
+                onChange={(event) => {
+                  const { value } = event.currentTarget;
+                  setFormState((current) => ({ ...current, categoryId: value }));
+                }}
+              >
+                <option value="">(none)</option>
+                {activeCategories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
 
-          <label className="field">
-            Date
-            <input
-              type="date"
-              value={formState.date}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setFormState((current) => ({ ...current, date: value }));
-              }}
-            />
-          </label>
+            <Field label="Date">
+              <TextInput
+                type="date"
+                value={formState.date}
+                onChange={(event) => {
+                  const { value } = event.currentTarget;
+                  setFormState((current) => ({ ...current, date: value }));
+                }}
+              />
+            </Field>
 
-          <label className="field">
-            Amount
-            <input
-              value={formState.amountText}
-              inputMode="decimal"
-              placeholder="0.00"
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setFormState((current) => ({ ...current, amountText: value }));
-              }}
-            />
-          </label>
+            <Field label="Amount">
+              <TextInput
+                value={formState.amountText}
+                inputMode="decimal"
+                placeholder="0.00"
+                onChange={(event) => {
+                  const { value } = event.currentTarget;
+                  setFormState((current) => ({ ...current, amountText: value }));
+                }}
+              />
+            </Field>
 
-          <label className="field">
-            Memo (optional)
-            <input
-              value={formState.memo}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setFormState((current) => ({ ...current, memo: value }));
-              }}
-            />
-          </label>
+            <Field label="Memo (optional)">
+              <TextInput
+                value={formState.memo}
+                onChange={(event) => {
+                  const { value } = event.currentTarget;
+                  setFormState((current) => ({ ...current, memo: value }));
+                }}
+              />
+            </Field>
 
-          <div className="payment-form-actions">
-            <button type="submit" className="primary">
-              {isEditing ? "Save payment" : "Save"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIsFormOpen(false);
-                setEditingPaymentId(null);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
+            <div className="payment-form-actions">
+              <Button type="submit" variant="primary">
+                {isEditing ? "Save payment" : "Save"}
+              </Button>
+              <Button
+                onClick={() => {
+                  setIsFormOpen(false);
+                  setEditingPaymentId(null);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Card>
       )}
 
-      <table className="entity-table payments-table">
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>Payee</th>
-            <th>Account</th>
-            <th>Category</th>
-            <th>Amount</th>
-            <th>Memo</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {payments.length === 0 ? (
-            <tr>
-              <td colSpan={7} className="muted">
-                No payments in this year yet.
-              </td>
-            </tr>
-          ) : (
-            payments.map((payment) => {
-              const payeeName = payeeNameById.get(payment.payee_id) ?? "(missing payee)";
-              const accountName = accountNameById.get(payment.account_id) ?? "(missing account)";
-              const categoryName =
-                payment.category_id === null
-                  ? "-"
-                  : (categoryNameById.get(payment.category_id) ?? "(missing category)");
+      <Card title="Payments this year">
+        <DataTable
+          aria-label="Payments"
+          columns={columns}
+          rows={payments}
+          getRowId={(payment) => String(payment.id)}
+          zebra
+          emptyState={
+            loadState === "loading" ? undefined : (
+              <EmptyState
+                title="No payments in this year yet."
+                description="Record a payment to see it listed here."
+                action={
+                  <Button variant="primary" onClick={() => void handleOpenQuickAdd()}>
+                    Add your first payment
+                  </Button>
+                }
+              />
+            )
+          }
+        />
+      </Card>
 
-              return (
-                <tr key={payment.id}>
-                  <td>{payment.date}</td>
-                  <td>{payeeName}</td>
-                  <td>{accountName}</td>
-                  <td>{categoryName}</td>
-                  <td>{centsToAmountInput(payment.amount_cents)}</td>
-                  <td>{payment.memo ?? ""}</td>
-                  <td className="entity-actions-cell">
-                    <button type="button" onClick={() => prepareEdit(payment)}>
-                      Edit
-                    </button>
-                    <button type="button" onClick={() => void handleDelete(payment)}>
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete payment"
+        message="Delete this payment? This cannot be undone."
+        confirmLabel="Delete payment"
+        tone="danger"
+        onConfirm={() => {
+          if (pendingDelete) void handleDelete(pendingDelete);
+        }}
+        onCancel={() => setPendingDelete(null)}
+      />
     </section>
   );
 }

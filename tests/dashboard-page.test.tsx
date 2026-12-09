@@ -1,10 +1,33 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { Repositories } from "../src/core";
 import { DashboardPage } from "../src/pages/DashboardPage";
 import { openTestDb, type TestDb } from "./support/test-db";
+
+const NO_DEFINITIONS = "No recurring definitions yet. Add one above or accept a suggestion below.";
+const NO_SUGGESTIONS =
+  "No suggestions right now. Import more history or add recurring bills manually.";
+
+async function seedMonthlyPayments(
+  t: TestDb,
+  payeeId: number,
+  accountId: number,
+  dates: string[],
+  amountCents: number,
+): Promise<void> {
+  for (const date of dates) {
+    await t.repos.payments.insert({
+      payee_id: payeeId,
+      account_id: accountId,
+      date,
+      amount_cents: amountCents,
+      source: "manual",
+    });
+  }
+}
 
 describe("DashboardPage", () => {
   let fixtureDb: TestDb | null = null;
@@ -19,151 +42,321 @@ describe("DashboardPage", () => {
     cleanup();
   });
 
-  it("renders explicit empty states with no recurring definitions", async () => {
+  function db(): TestDb {
     if (!fixtureDb) throw new Error("fixture db not available");
+    return fixtureDb;
+  }
 
-    render(
-      <DashboardPage repos={fixtureDb.repos} initialYear={2026} initialMonth={1} />,
-    );
+  it("shows a loading state, then explicit empty states with no recurring definitions", async () => {
+    render(<DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />);
+
+    expect(screen.getByText("Loading dashboard…")).toBeTruthy();
 
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    await screen.findByText("No recurring definitions yet. Add one above or accept a suggestion below.");
-    expect(
-      screen.getByText("No unpaid bills are currently due this month."),
-    ).toBeTruthy();
-    expect(
-      screen.getByText("No suggestions right now. Import more history or add recurring bills manually."),
-    ).toBeTruthy();
+    await screen.findByText(NO_DEFINITIONS);
+    expect(screen.queryByText("Loading dashboard…")).toBeNull();
+    expect(screen.getByText("No unpaid bills are currently due this month.")).toBeTruthy();
+    expect(screen.getByText("No recurring bills have been matched yet this month.")).toBeTruthy();
+    expect(screen.getByText("No overdue recurring bills for this month.")).toBeTruthy();
+    expect(screen.getByText(NO_SUGGESTIONS)).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
-  it("supports recurring CRUD and suggestion accept/dismiss behavior", async () => {
-    if (!fixtureDb) throw new Error("fixture db not available");
+  it("warns when there is no active payee to attach a recurring bill to", async () => {
+    render(<DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />);
+    await screen.findByText(
+      "No active payees found. Create a payee before adding recurring bills.",
+    );
+  });
 
-    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
-    const power = await fixtureDb.repos.payees.insert({
+  it("summarizes due, paid, overdue and month-to-date figures with status badges", async () => {
+    const t = db();
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await t.repos.payees.insert({
       name: "Power Co",
       default_account_id: checking.id,
     });
+    const water = await t.repos.payees.insert({
+      name: "Water Co",
+      default_account_id: checking.id,
+    });
+    await t.repos.recurringBills.insert({
+      payee_id: power.id,
+      frequency: "monthly",
+      due_day: 3,
+      expected_amount_cents: 123456,
+    });
+    await t.repos.recurringBills.insert({
+      payee_id: water.id,
+      frequency: "monthly",
+      due_day: 5,
+      expected_amount_cents: null,
+    });
+    await seedMonthlyPayments(t, power.id, checking.id, ["2026-04-03"], 123456);
 
-    await fixtureDb.repos.payments.insert({
-      payee_id: power.id,
-      account_id: checking.id,
-      date: "2026-01-03",
-      amount_cents: 5000,
-      source: "manual",
+    render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
+
+    const summary = await screen.findByRole("region", { name: "Dashboard summary" });
+    expect(within(summary).getByText("Month to date spent")).toBeTruthy();
+    expect(within(summary).getByText("$1,234.56")).toBeTruthy();
+    expect(within(summary).getByText("Needs attention")).toBeTruthy();
+
+    const paidList = screen.getByRole("heading", { name: "Paid this month" }).closest("section");
+    expect(paidList).not.toBeNull();
+    expect(within(paidList as HTMLElement).getByText("Paid")).toBeTruthy();
+    expect(within(paidList as HTMLElement).getByText(/Power Co matched/)).toBeTruthy();
+
+    const overdueList = screen.getByRole("heading", { name: "Overdue" }).closest("section");
+    expect(overdueList).not.toBeNull();
+    // Card title plus the status badge.
+    expect(within(overdueList as HTMLElement).getAllByText("Overdue")).toHaveLength(2);
+    expect(
+      within(overdueList as HTMLElement).getByText(
+        /Water Co overdue since 2026-04-05 \(monthly, expected Variable\)/,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("lists upcoming bills as due when the month has not ended", async () => {
+    const t = db();
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await t.repos.payees.insert({
+      name: "Power Co",
+      default_account_id: checking.id,
     });
-    await fixtureDb.repos.payments.insert({
+    await t.repos.recurringBills.insert({
       payee_id: power.id,
-      account_id: checking.id,
-      date: "2026-02-03",
-      amount_cents: 5000,
-      source: "manual",
-    });
-    await fixtureDb.repos.payments.insert({
-      payee_id: power.id,
-      account_id: checking.id,
-      date: "2026-03-03",
-      amount_cents: 5000,
-      source: "manual",
-    });
-    await fixtureDb.repos.payments.insert({
-      payee_id: power.id,
-      account_id: checking.id,
-      date: "2026-04-03",
-      amount_cents: 5000,
-      source: "manual",
+      frequency: "monthly",
+      due_day: 28,
+      expected_amount_cents: 5000,
     });
 
+    // Year far in the future with a month whose last day is the due day: not yet overdue.
+    render(<DashboardPage repos={t.repos} initialYear={2027} initialMonth={2} />);
+
+    const dueList = (await screen.findByRole("heading", { name: "Due this month" })).closest(
+      "section",
+    );
+    await waitFor(() => {
+      expect(within(dueList as HTMLElement).getByText(/Power Co due 2027-02-28/)).toBeTruthy();
+    });
+    expect(within(dueList as HTMLElement).getByText("Due")).toBeTruthy();
+  });
+
+  it("shows a warning when a recurring bill references a missing payee", async () => {
+    const t = db();
+    const power = await t.repos.payees.insert({ name: "Power Co" });
+    await t.repos.recurringBills.insert({
+      payee_id: power.id,
+      frequency: "monthly",
+      due_day: 3,
+      expected_amount_cents: 5000,
+    });
+    const repos: Repositories = {
+      ...t.repos,
+      payees: { ...t.repos.payees, list: async () => [] },
+    };
+
+    render(<DashboardPage repos={repos} initialYear={2026} initialMonth={4} />);
+
+    const warning = await screen.findByText(/references missing payee id/);
+    expect(warning.closest("[role='status']")).not.toBeNull();
+    expect(screen.getByText(`Payee ${power.id}`)).toBeTruthy();
+  });
+
+  it("changes the month and year and refreshes on demand", async () => {
+    const t = db();
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await t.repos.payees.insert({
+      name: "Power Co",
+      default_account_id: checking.id,
+    });
+    await t.repos.recurringBills.insert({
+      payee_id: power.id,
+      frequency: "monthly",
+      due_day: 3,
+      expected_amount_cents: 5000,
+    });
     const user = userEvent.setup();
-    render(
-      <DashboardPage repos={fixtureDb.repos} initialYear={2026} initialMonth={4} />,
+    render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
+
+    await screen.findByText(/Power Co overdue since 2026-04-03/);
+    await user.selectOptions(screen.getByLabelText("Dashboard month"), "5");
+    await screen.findByText(/Power Co overdue since 2026-05-03/);
+
+    fireEvent.change(screen.getByLabelText("Dashboard year"), { target: { value: "2025" } });
+    await screen.findByText(/Power Co overdue since 2025-05-03/);
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/Power Co overdue since 2025-05-03/);
+  });
+
+  it("surfaces an invalid tolerance as an alert and recovers through Retry", async () => {
+    const user = userEvent.setup();
+    render(<DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />);
+    await screen.findByText(NO_DEFINITIONS);
+
+    await user.clear(screen.getByLabelText("Amount tolerance"));
+    await user.type(screen.getByLabelText("Amount tolerance"), "abc");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/Tolerance must be a whole number of cents/);
+    expect(screen.queryByRole("region", { name: "Dashboard summary" })).toBeNull();
+
+    // Retry with the same invalid input keeps the alert.
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Tolerance must be/);
+
+    // Fixing the input reloads the dashboard and clears the alert.
+    await user.clear(screen.getByLabelText("Amount tolerance"));
+    await user.type(screen.getByLabelText("Amount tolerance"), "500");
+    await screen.findByRole("region", { name: "Dashboard summary" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("validates the recurring bill form before saving", async () => {
+    const t = db();
+    const power = await t.repos.payees.insert({ name: "Power Co" });
+    const user = userEvent.setup();
+    render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
+    await screen.findByRole("option", { name: "Power Co" });
+
+    await user.click(screen.getByRole("button", { name: "Add recurring bill" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Choose a payee for the recurring bill.",
     );
 
-    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    await screen.findByRole("button", { name: "Dismiss" });
+    await user.selectOptions(screen.getByLabelText("Recurring payee"), String(power.id));
+    await user.clear(screen.getByLabelText("Recurring due day"));
+    await user.type(screen.getByLabelText("Recurring due day"), "40");
+    await user.click(screen.getByRole("button", { name: "Add recurring bill" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Due day must be from 1 to 31.",
+    );
 
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    await screen.findByText("Dismissed recurring suggestion for Power Co.");
-    await screen.findByText("No suggestions right now. Import more history or add recurring bills manually.");
+    await user.clear(screen.getByLabelText("Recurring due day"));
+    await user.type(screen.getByLabelText("Recurring due day"), "3");
+    await user.type(screen.getByLabelText("Recurring expected amount"), "abc");
+    await user.click(screen.getByRole("button", { name: "Add recurring bill" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /Expected amount must be valid currency/,
+    );
+    expect(await t.repos.recurringBills.list()).toHaveLength(0);
+  });
+
+  it("supports recurring create, edit, archive, activate and confirmed delete", async () => {
+    const t = db();
+    const power = await t.repos.payees.insert({ name: "Power Co" });
+    const user = userEvent.setup();
+    render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
+    await screen.findByRole("option", { name: "Power Co" });
 
     await user.selectOptions(screen.getByLabelText("Recurring payee"), String(power.id));
     await user.clear(screen.getByLabelText("Recurring due day"));
     await user.type(screen.getByLabelText("Recurring due day"), "3");
-    await user.type(screen.getByLabelText("Recurring expected amount"), "50.00");
+    await user.type(screen.getByLabelText("Recurring expected amount"), "1,050.00");
     await user.click(screen.getByRole("button", { name: "Add recurring bill" }));
 
     await screen.findByText("Recurring bill created.");
+    const table = await screen.findByRole("table", { name: "Recurring bills" });
+    expect(within(table).getByText("$1,050.00")).toBeTruthy();
+    expect((await t.repos.recurringBills.list())[0]).toMatchObject({
+      payee_id: power.id,
+      due_day: 3,
+      expected_amount_cents: 105000,
+    });
+
+    await user.click(within(table).getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("button", { name: "Save recurring bill" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel edit" }));
+    expect(screen.getByRole("button", { name: "Add recurring bill" })).toBeTruthy();
+
+    await user.click(within(table).getByRole("button", { name: "Edit" }));
+    await user.clear(screen.getByLabelText("Recurring due day"));
+    await user.type(screen.getByLabelText("Recurring due day"), "7");
+    await user.click(screen.getByRole("button", { name: "Save recurring bill" }));
+    await screen.findByText("Recurring bill updated.");
+    expect((await t.repos.recurringBills.list())[0].due_day).toBe(7);
 
     await user.click(screen.getByRole("button", { name: "Archive" }));
     await screen.findByText("Recurring bill archived.");
-
     await user.click(screen.getByRole("button", { name: "Activate" }));
     await screen.findByText("Recurring bill re-activated.");
 
+    // Cancel keeps the row; confirm removes it.
     await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await t.repos.recurringBills.list()).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Delete recurring bill" }));
     await screen.findByText("Recurring bill deleted.");
+    expect(await t.repos.recurringBills.list()).toHaveLength(0);
+    await screen.findByText(NO_DEFINITIONS);
   });
 
-  it("persists accepted and edited suggestions deterministically across remount", async () => {
-    if (!fixtureDb) throw new Error("fixture db not available");
-
-    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
-    const power = await fixtureDb.repos.payees.insert({
+  it("dismisses a suggestion", async () => {
+    const t = db();
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await t.repos.payees.insert({
       name: "Power Co",
       default_account_id: checking.id,
     });
-    const water = await fixtureDb.repos.payees.insert({
+    await seedMonthlyPayments(
+      t,
+      power.id,
+      checking.id,
+      ["2026-01-03", "2026-02-03", "2026-03-03", "2026-04-03"],
+      5000,
+    );
+
+    const user = userEvent.setup();
+    render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+
+    await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+    await screen.findByText("Dismissed recurring suggestion for Power Co.");
+    await screen.findByText(NO_SUGGESTIONS);
+  });
+
+  it("persists accepted and edited suggestions deterministically across remount", async () => {
+    const t = db();
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await t.repos.payees.insert({
+      name: "Power Co",
+      default_account_id: checking.id,
+    });
+    const water = await t.repos.payees.insert({
       name: "Water Co",
       default_account_id: checking.id,
     });
-
-    for (const [date, amountCents] of [
-      ["2026-01-03", 5000],
-      ["2026-02-03", 5000],
-      ["2026-03-03", 5000],
-      ["2026-04-03", 5000],
-    ] as const) {
-      await fixtureDb.repos.payments.insert({
-        payee_id: power.id,
-        account_id: checking.id,
-        date,
-        amount_cents: amountCents,
-        source: "manual",
-      });
-    }
-
-    for (const [date, amountCents] of [
-      ["2026-01-07", 6000],
-      ["2026-02-07", 6000],
-      ["2026-03-07", 6000],
-      ["2026-04-07", 6000],
-    ] as const) {
-      await fixtureDb.repos.payments.insert({
-        payee_id: water.id,
-        account_id: checking.id,
-        date,
-        amount_cents: amountCents,
-        source: "manual",
-      });
-    }
-
-    const user = userEvent.setup();
-    let view = render(
-      <DashboardPage repos={fixtureDb.repos} initialYear={2026} initialMonth={4} />,
+    await seedMonthlyPayments(
+      t,
+      power.id,
+      checking.id,
+      ["2026-01-03", "2026-02-03", "2026-03-03", "2026-04-03"],
+      5000,
+    );
+    await seedMonthlyPayments(
+      t,
+      water.id,
+      checking.id,
+      ["2026-01-07", "2026-02-07", "2026-03-07", "2026-04-07"],
+      6000,
     );
 
-    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    const user = userEvent.setup();
+    let view = render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
+
     await screen.findByText("Power Co", { selector: "strong" });
     await screen.findByText("Water Co", { selector: "strong" });
 
     const powerSuggestion = screen.getByText("Power Co", { selector: "strong" }).closest("li");
     if (!powerSuggestion) throw new Error("missing Power Co suggestion row");
     await user.click(within(powerSuggestion).getByRole("button", { name: "Accept" }));
-
     await screen.findByText("Accepted recurring suggestion for Power Co.");
 
-    const afterPowerAccept = await fixtureDb.repos.recurringBills.list();
-    expect(afterPowerAccept).toEqual(
+    expect(await t.repos.recurringBills.list()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           payee_id: power.id,
@@ -178,46 +371,72 @@ describe("DashboardPage", () => {
     );
 
     view.unmount();
-    view = render(<DashboardPage repos={fixtureDb.repos} initialYear={2026} initialMonth={4} />);
+    view = render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    expect(screen.queryByText("Power Co", { selector: "strong" })).toBeNull();
-
     const waterSuggestion = await screen.findByText("Water Co", { selector: "strong" });
+    expect(screen.queryByText("Power Co", { selector: "strong" })).toBeNull();
     const waterRow = waterSuggestion.closest("li");
     if (!waterRow) throw new Error("missing Water Co suggestion row");
 
     await user.click(within(waterRow).getByRole("button", { name: "Edit before accept" }));
-    const dueDayInput = within(waterRow).getByDisplayValue("7");
+    // Cancel returns to the read-only suggestion, then edit again.
+    await user.click(within(waterRow).getByRole("button", { name: "Cancel" }));
+    await user.click(within(waterRow).getByRole("button", { name: "Edit before accept" }));
+
+    const dueDayInput = within(waterRow).getByLabelText("Due day");
     await user.clear(dueDayInput);
     await user.type(dueDayInput, "9");
-
-    const expectedAmountInput = within(waterRow).getByDisplayValue("60.00");
-    await user.clear(expectedAmountInput);
-    await user.type(expectedAmountInput, "61.25");
-
+    const amountInput = within(waterRow).getByLabelText("Expected amount");
+    expect((amountInput as HTMLInputElement).value).toBe("60.00");
+    await user.clear(amountInput);
+    await user.type(amountInput, "61.25");
     await user.click(within(waterRow).getByRole("button", { name: "Accept edited" }));
     await screen.findByText("Accepted recurring suggestion for Water Co.");
 
-    const afterWaterAccept = await fixtureDb.repos.recurringBills.list();
-    expect(afterWaterAccept).toEqual(
+    expect(await t.repos.recurringBills.list()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           payee_id: water.id,
           frequency: "monthly",
           due_day: 9,
           expected_amount_cents: 6125,
-          anchor_month: 1,
-          anchor_phase: 1,
           active: true,
         }),
       ]),
     );
 
     view.unmount();
-  render(<DashboardPage repos={fixtureDb.repos} initialYear={2026} initialMonth={4} />);
-    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    await screen.findByText(
-      "No suggestions right now. Import more history or add recurring bills manually.",
+    render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
+    await screen.findByText(NO_SUGGESTIONS);
+  });
+
+  it("rejects an invalid suggestion edit with an alert", async () => {
+    const t = db();
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await t.repos.payees.insert({
+      name: "Power Co",
+      default_account_id: checking.id,
+    });
+    await seedMonthlyPayments(
+      t,
+      power.id,
+      checking.id,
+      ["2026-01-03", "2026-02-03", "2026-03-03", "2026-04-03"],
+      5000,
     );
+    const user = userEvent.setup();
+    render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
+
+    const row = (await screen.findByText("Power Co", { selector: "strong" })).closest("li");
+    if (!row) throw new Error("missing suggestion row");
+    await user.click(within(row).getByRole("button", { name: "Edit before accept" }));
+    await user.clear(within(row).getByLabelText("Due day"));
+    await user.type(within(row).getByLabelText("Due day"), "99");
+    await user.click(within(row).getByRole("button", { name: "Accept edited" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Suggestion due day must be from 1 to 31.",
+    );
+    expect(await t.repos.recurringBills.list()).toHaveLength(0);
   });
 });

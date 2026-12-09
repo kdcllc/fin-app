@@ -7,11 +7,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const getDataUrlMock = vi.fn(() => "data:image/png;base64,AA==");
+const getDataUrlMock = vi.fn<(options?: unknown) => string>(() => "data:image/png;base64,AA==");
+const setOptionMock = vi.fn<(option?: unknown, notMerge?: boolean) => void>();
 
 vi.mock("echarts", () => ({
   init: vi.fn(() => ({
-    setOption: vi.fn(),
+    setOption: setOptionMock,
     dispose: vi.fn(),
     resize: vi.fn(),
     getDataURL: getDataUrlMock,
@@ -27,11 +28,9 @@ import * as core from "../src/core";
 import { ReportsPage } from "../src/pages/ReportsPage";
 import { REPORT_TYPES, resolveQueryWindow } from "../src/pages/reports-page-utils";
 import { buildReportFilter } from "../src/pages/reports-page-utils";
-import {
-  REPORT_FIXTURE_ALL_TIME,
-  seedReportingFixture,
-} from "./support/report-fixture";
+import { REPORT_FIXTURE_ALL_TIME, seedReportingFixture } from "./support/report-fixture";
 import { openTestDb, type TestDb } from "./support/test-db";
+import { PDF_EXPORT_BACKGROUND, chartThemeTokens } from "../src/pages/report-charts";
 
 const AS_OF = new Date(2026, 7, 16);
 
@@ -45,9 +44,7 @@ describe("resolveQueryWindow", () => {
     ).toEqual({ from: "2025-01-01", to: "2026-12-31" });
 
     const trailing = core.trailing12Window(AS_OF);
-    expect(
-      resolveQueryWindow("year-over-year", "trailing-12", 2026, trailing),
-    ).toEqual(trailing);
+    expect(resolveQueryWindow("year-over-year", "trailing-12", 2026, trailing)).toEqual(trailing);
   });
 });
 
@@ -63,6 +60,7 @@ describe("ReportsPage", () => {
     exportReportXlsxMock.mockClear();
     pickSavePathMock.mockClear();
     getDataUrlMock.mockClear();
+    setOptionMock.mockClear();
   });
 
   afterEach(() => {
@@ -278,7 +276,7 @@ describe("ReportsPage", () => {
     runReportQuerySpy.mockClear();
     await user.selectOptions(categorySelect, "__uncategorized__");
     await screen.findByRole("table");
-      expect(runReportQuerySpy).toHaveBeenCalledWith(
+    expect(runReportQuerySpy).toHaveBeenCalledWith(
       fixtureDb.repos,
       expect.objectContaining({
         filter: expect.objectContaining({ categoryId: null }),
@@ -357,10 +355,117 @@ describe("ReportsPage", () => {
     expect(screen.getByTestId("export-year-sheet-xlsx")).toBeTruthy();
     expect(screen.getByTestId("export-year-sheet-csv")).toBeTruthy();
     expect(
-      screen.getByLabelText(
-        "Year sheet (full year, ignores account/category filters) as Excel",
-      ),
+      screen.getByLabelText("Year sheet (full year, ignores account/category filters) as Excel"),
     ).toBeTruthy();
+  });
+
+  it("page structure: one h1, filter card, stat cards, chart and results table", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    renderWithExportMocks();
+    await screen.findByText("$108.00");
+
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 2, name: "Filters" })).toBeTruthy();
+    expect(screen.getByRole("toolbar", { name: "Export" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Where the money goes chart" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Where the money goes results" })).toBeTruthy();
+    // Calendar 2026 category totals: Groceries 108.00 + Uncategorized 12.00, 3 payments.
+    expect(screen.getByText("Total spend").nextElementSibling?.textContent).toBe("$120.00");
+    expect(screen.getByText("Payments").nextElementSibling?.textContent).toBe("3");
+    expect(screen.getByText("Groups").nextElementSibling?.textContent).toBe("2");
+  });
+
+  it("shows a loading status, then an alert for query errors, then recovers", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    runReportQuerySpy.mockRejectedValueOnce(new Error("query exploded"));
+    render(<ReportsPage repos={fixtureDb.repos} asOfDate={AS_OF} initialYear={2026} />);
+    expect(screen.getByRole("status").textContent).toContain("Loading report");
+    expect((await screen.findByRole("alert")).textContent).toBe("query exploded");
+    expect(screen.queryByText("No payments match the current filters for this period.")).toBeNull();
+  });
+
+  it("offers Reset filters from the empty state and restores the default window", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    const user = userEvent.setup();
+    render(<ReportsPage repos={fixtureDb.repos} asOfDate={AS_OF} initialYear={2026} />);
+    await screen.findByText("$108.00");
+
+    await user.selectOptions(screen.getByLabelText("Window preset"), "custom");
+    fireEvent.change(screen.getByLabelText("Custom from date"), {
+      target: { value: "1999-01-01" },
+    });
+    fireEvent.change(screen.getByLabelText("Custom to date"), {
+      target: { value: "1999-12-31" },
+    });
+    await screen.findByText("No payments match the current filters for this period.");
+
+    await user.click(screen.getByRole("button", { name: "Reset filters" }));
+    await screen.findByText("$108.00");
+    expect(screen.getByLabelText("Window preset")).toHaveProperty("value", "calendar-year");
+    expect(screen.getByLabelText("Calendar year")).toHaveProperty("value", "2026");
+  });
+
+  it("export controls are disabled while there are no rows", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    renderWithExportMocks();
+    await screen.findByText("No payments match the current filters for this period.");
+    expect((screen.getByRole("button", { name: "Export PDF" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("export-report-table-csv") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("Export toolbar is reachable by keyboard (roving arrow keys)", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    const user = userEvent.setup();
+    renderWithExportMocks();
+    await screen.findByText("$108.00");
+
+    screen.getByRole("button", { name: "Export PDF" }).focus();
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(screen.getByTestId("export-report-table-xlsx"));
+  });
+
+  it("PDF export keeps the light background regardless of the theme", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    document.documentElement.setAttribute("data-theme", "dark");
+    try {
+      pickSavePathMock.mockResolvedValueOnce(uniqueExportPath("pdf"));
+      const user = userEvent.setup();
+      renderWithExportMocks();
+      await screen.findByText("$108.00");
+      await user.click(screen.getByRole("button", { name: "Export PDF" }));
+      expect(getDataUrlMock).toHaveBeenCalledWith(
+        expect.objectContaining({ backgroundColor: PDF_EXPORT_BACKGROUND }),
+      );
+    } finally {
+      document.documentElement.removeAttribute("data-theme");
+    }
+  });
+
+  it("chart theme follows the data-theme override and flips when it changes", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    document.documentElement.setAttribute("data-theme", "dark");
+    try {
+      render(<ReportsPage repos={fixtureDb.repos} asOfDate={AS_OF} initialYear={2026} />);
+      await screen.findByText("$108.00");
+      const lastBackground = () =>
+        (setOptionMock.mock.calls.at(-1)?.[0] as { backgroundColor: string }).backgroundColor;
+      await vi.waitFor(() => expect(lastBackground()).toBe(chartThemeTokens("dark").background));
+
+      document.documentElement.setAttribute("data-theme", "light");
+      await vi.waitFor(() => expect(lastBackground()).toBe(chartThemeTokens("light").background));
+      expect(lastBackground()).not.toBe(chartThemeTokens("dark").background);
+    } finally {
+      document.documentElement.removeAttribute("data-theme");
+    }
   });
 
   it("exports PDF with integer cents from the current query result", async () => {
@@ -424,7 +529,9 @@ describe("ReportsPage", () => {
     const queryRows = await result.value;
     if (!queryRows) throw new Error("runReportQuery returned nothing");
     expect(
-      specArg.rows.map((row: { cells: Array<{ amountCents?: number }> }) => row.cells[1]?.amountCents),
+      specArg.rows.map(
+        (row: { cells: Array<{ amountCents?: number }> }) => row.cells[1]?.amountCents,
+      ),
     ).toEqual(queryRows.map((row) => row.total_cents));
   });
 
@@ -592,6 +699,53 @@ describe("ReportsPage", () => {
     expect(exportReportXlsxMock).not.toHaveBeenCalled();
     expect(exportReportCsvMock).not.toHaveBeenCalled();
     expect(fs.existsSync(exportPath)).toBe(false);
+  });
+
+  it.each([
+    ["build_failed", "Could not build export file: bad sheet"],
+    ["invalid_chart_image", "Could not embed chart image: bad png"],
+  ])("shows a user-facing message for a %s export failure", async (kind, expected) => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    pickSavePathMock.mockResolvedValueOnce(uniqueExportPath("xlsx"));
+    exportReportXlsxMock.mockRejectedValueOnce({
+      kind,
+      message: expected.split(": ")[1],
+    });
+
+    const user = userEvent.setup();
+    renderWithExportMocks();
+    await screen.findByText("$108.00");
+    await user.click(screen.getByTestId("export-report-table-xlsx"));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(expected);
+  });
+
+  it("shows the Exporting\u2026 busy label and disables exports while an export runs", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    pickSavePathMock.mockResolvedValueOnce(uniqueExportPath("pdf"));
+    let finish: () => void = () => undefined;
+    exportReportPdfMock.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finish = () => resolve(undefined);
+        }),
+    );
+
+    const user = userEvent.setup();
+    renderWithExportMocks();
+    await screen.findByText("$108.00");
+    await user.click(screen.getByRole("button", { name: "Export PDF" }));
+
+    const pdfButton = await screen.findByRole("button", { name: "Export PDF" });
+    await vi.waitFor(() => expect(pdfButton.textContent).toContain("Exporting\u2026"));
+    expect((pdfButton as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("export-payments-csv") as HTMLButtonElement).disabled).toBe(true);
+
+    finish();
+    await vi.waitFor(() => expect(pdfButton.textContent).toContain("Export PDF"));
+    expect((pdfButton as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("shows a user-facing message when tabular export I/O fails", async () => {
@@ -773,7 +927,7 @@ describe("ReportsPage account view selector", () => {
       "Expenses",
     ]);
     await expectTotals(ALL_TOTALS);
-    expect(screen.queryByRole("status")).toBeNull();
+    await vi.waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
 
   it("Bank & cash limits the report to bank-funded payments; All accounts restores it", async () => {

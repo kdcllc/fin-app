@@ -1,15 +1,30 @@
 /**
- * Accounts page: the double-entry account tree with natural-sign balances as of
- * a date, plus add/edit/archive, opening balances, and register navigation.
- * Data access goes through `repos` and the core public entry only.
+ * Accounts page: a keyboard-navigable tree table of the double-entry account tree with
+ * natural-sign balances as of a date, plus add/edit/archive, opening balances, reconcile
+ * summaries, saved views and register navigation. Data access goes through `repos` and the
+ * core public entry only.
  */
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Archive, BookOpen, CheckCheck, FileText, Pencil, Plus, Scale } from "lucide-react";
 import {
-  DatabaseLockedError,
-  EntityInUseError,
-  ForeignKeyViolationError,
+  ColumnChooser,
+  ConfirmDialog,
+  Dialog,
+  EmptyState,
+  Button,
+  InlineAlert,
+  Field,
+  Money,
+  PageHeader,
+  Spinner,
+  StatusBar,
+  TextInput,
+  Toolbar,
+  ToolbarButton,
+  type StatusBarItem,
+} from "../components";
+import {
   ValidationError,
-  ACCOUNT_VIEW_PRESETS,
   DEFAULT_ACCOUNT_VIEW_SORT,
   EMPTY_ACCOUNT_VIEW_CRITERIA,
   formatLocalIsoDate,
@@ -24,7 +39,6 @@ import {
   type AccountViewCriteria,
   type AccountViewRef,
   type AccountViewSort,
-  type AccountViewSortKey,
   type SavedAccountView,
   type AccountTaxLineMapping,
   type AccountTreeNode,
@@ -34,7 +48,28 @@ import {
   type Repositories,
   type TaxLine,
 } from "../core";
-import { formatReportDollars } from "./report-charts";
+import { formatCents, parseCurrencyToCents } from "../ui-format";
+import { AccountFormDialog } from "./accounts/AccountFormDialog";
+import { AccountTreeGrid, type TaxTag } from "./accounts/AccountTreeGrid";
+import { OpeningBalanceDialog } from "./accounts/OpeningBalanceDialog";
+import { TaxLinesDialog, type TaxLineRow } from "./accounts/TaxLinesDialog";
+import { ViewsBar } from "./accounts/ViewsBar";
+import {
+  cloneCriteria,
+  definitionOf,
+  EMPTY_FORM,
+  type AccountFormState,
+  descendantIds,
+  flattenVisible,
+  isProtected,
+  isRoot,
+  PRESET_ALL_REF,
+  SUBTYPES_BY_TYPE,
+  taxLineShortLabel,
+  toUiErrorMessage,
+  TOTAL_LABELS,
+} from "./accounts/account-utils";
+import { TOGGLEABLE_COLUMNS, useAccountColumns } from "./accounts/use-account-columns";
 
 export interface AccountsPageProps {
   repos: Repositories;
@@ -46,184 +81,7 @@ export interface AccountsPageProps {
 
 type FormMode = { kind: "add" } | { kind: "edit"; accountId: number } | null;
 
-interface AccountFormState {
-  name: string;
-  parentId: string;
-  subtype: string;
-  last4: string;
-  taxLineId: string;
-}
-
-const EMPTY_FORM: AccountFormState = {
-  name: "",
-  parentId: "",
-  subtype: "",
-  last4: "",
-  taxLineId: "",
-};
-
-const SUBTYPES_BY_TYPE: Partial<Record<AccountType, readonly AccountSubtype[]>> = {
-  ASSET: ["bank", "cash", "savings"],
-  LIABILITY: ["credit_card", "loan"],
-};
-
-function toUiErrorMessage(error: unknown): string {
-  if (error instanceof DatabaseLockedError) {
-    return "Database is locked by another program — most likely an external SQLite tool has this book file open. Close it, then try again.";
-  }
-  if (
-    error instanceof ValidationError ||
-    error instanceof ForeignKeyViolationError ||
-    error instanceof EntityInUseError
-  ) {
-    return error.message;
-  }
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** Same rules as `parseCurrencyToCents` in PaymentsPage.tsx (duplicated: that one is module-private). */
-function parseCurrencyToCents(input: string): number | null {
-  const normalized = input.trim().replace(/[$,\s]/g, "");
-  if (normalized.length === 0) return null;
-
-  const match = normalized.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
-  if (!match) return null;
-
-  const sign = match[1] === "-" ? -1 : 1;
-  const dollars = Number.parseInt(match[2], 10);
-  const centsRaw = match[3] ?? "";
-  const cents = Number.parseInt(centsRaw.padEnd(2, "0") || "0", 10);
-
-  if (!Number.isInteger(dollars) || !Number.isInteger(cents)) return null;
-  const total = sign * (dollars * 100 + cents);
-  return Number.isSafeInteger(total) ? total : null;
-}
-
-/** `<form abbreviation> <line>` (e.g. "Sch A 8a"); forms without a line show the form name. */
-function taxLineShortLabel(taxLine: TaxLine): string {
-  if (taxLine.line === null) return taxLine.form;
-  return `${taxLine.form.replace(/^Schedule /, "Sch ")} ${taxLine.line}`;
-}
-
-function taxLineOptionText(taxLine: TaxLine): string {
-  return taxLine.line === null ? taxLine.label : `${taxLine.line} — ${taxLine.label}`;
-}
-
-function isRoot(account: LedgerAccount): boolean {
-  return account.parent_id === null;
-}
-
-function isProtected(account: LedgerAccount): boolean {
-  return isRoot(account) || account.system_role !== null;
-}
-
-function describeSubtype(subtype: AccountSubtype | null): string {
-  return subtype === null ? "" : subtype.replace("_", " ");
-}
-
-const TYPE_FILTERS: ReadonlyArray<{ value: AccountType; label: string }> = [
-  { value: "ASSET", label: "Asset" },
-  { value: "LIABILITY", label: "Liability" },
-  { value: "INCOME", label: "Income" },
-  { value: "EXPENSE", label: "Expense" },
-  { value: "EQUITY", label: "Equity" },
-];
-
-const SUBTYPE_FILTERS: ReadonlyArray<{ value: AccountSubtype | "none"; label: string }> = [
-  { value: "bank", label: "Bank" },
-  { value: "cash", label: "Cash" },
-  { value: "savings", label: "Savings" },
-  { value: "credit_card", label: "Credit card" },
-  { value: "loan", label: "Loan" },
-  { value: "none", label: "No subtype" },
-];
-
-const SORT_OPTIONS: ReadonlyArray<{ value: AccountViewSortKey; label: string }> = [
-  { value: "tree", label: "Tree" },
-  { value: "name", label: "Name" },
-  { value: "balance", label: "Balance" },
-  { value: "type", label: "Type" },
-];
-
-const TOTAL_LABELS: Record<AccountType, string> = {
-  ASSET: "Assets",
-  LIABILITY: "Liabilities",
-  INCOME: "Income",
-  EXPENSE: "Expenses",
-  EQUITY: "Equity",
-};
-
-const PRESET_ALL_REF: AccountViewRef = { kind: "preset", id: "all" };
-
-function refValue(ref: AccountViewRef): string {
-  return `${ref.kind}:${ref.id}`;
-}
-
-function parseRefValue(value: string): AccountViewRef | null {
-  const [kind, id] = value.split(":");
-  if (kind === "preset") {
-    const found = ACCOUNT_VIEW_PRESETS.find((p) => p.id === id);
-    return found ? { kind: "preset", id: found.id } : null;
-  }
-  if (kind === "saved" && Number.isSafeInteger(Number(id)))
-    return { kind: "saved", id: Number(id) };
-  return null;
-}
-
-function cloneCriteria(criteria: AccountViewCriteria): AccountViewCriteria {
-  return {
-    ...criteria,
-    types: [...criteria.types],
-    subtypes: [...criteria.subtypes],
-    accountIds: [...criteria.accountIds],
-  };
-}
-
-function toggled<T>(list: readonly T[], value: T, on: boolean): T[] {
-  const without = list.filter((item) => item !== value);
-  return on ? [...without, value] : without;
-}
-
-/** The stored definition of a view reference, or null when a saved view is missing. */
-function definitionOf(
-  ref: AccountViewRef,
-  saved: SavedAccountView[],
-): { criteria: AccountViewCriteria; sort: AccountViewSort } | null {
-  if (ref.kind === "preset") {
-    const preset = ACCOUNT_VIEW_PRESETS.find((p) => p.id === ref.id);
-    return preset ? { criteria: preset.criteria, sort: DEFAULT_ACCOUNT_VIEW_SORT } : null;
-  }
-  const view = saved.find((v) => v.id === ref.id);
-  return view ? { criteria: view.criteria, sort: view.sort } : null;
-}
-
-function accountPath(account: LedgerAccount, byId: Map<number, LedgerAccount>): string {
-  const names: string[] = [];
-  const seen = new Set<number>();
-  let current: LedgerAccount | undefined = account;
-  while (current !== undefined && !seen.has(current.id)) {
-    seen.add(current.id);
-    names.unshift(current.name);
-    current = current.parent_id === null ? undefined : byId.get(current.parent_id);
-  }
-  return names.join(" : ");
-}
-
-/** The account and every descendant id (used to keep cycles out of the parent picker). */
-function descendantIds(accounts: LedgerAccount[], rootId: number): Set<number> {
-  const ids = new Set<number>([rootId]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const account of accounts) {
-      if (account.parent_id !== null && ids.has(account.parent_id) && !ids.has(account.id)) {
-        ids.add(account.id);
-        grew = true;
-      }
-    }
-  }
-  return ids;
-}
+const NAME_ONLY_COLUMNS = TOGGLEABLE_COLUMNS.map((c) => ({ id: c.id as string, label: c.label }));
 
 export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPageProps) {
   const [asOf, setAsOf] = useState(() => formatLocalIsoDate(new Date()));
@@ -251,14 +109,23 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
   const [taxLoaded, setTaxLoaded] = useState(false);
   const [taxError, setTaxError] = useState<string | null>(null);
   const [taxSaveError, setTaxSaveError] = useState<string | null>(null);
+  const [taxDialogOpen, setTaxDialogOpen] = useState(false);
 
   const [formMode, setFormMode] = useState<FormMode>(null);
   const [form, setForm] = useState<AccountFormState>(EMPTY_FORM);
+  const [formError, setFormError] = useState<string | null>(null);
   const [archiveConfirmId, setArchiveConfirmId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
 
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const [openingError, setOpeningError] = useState<string | null>(null);
   const [openingAccountId, setOpeningAccountId] = useState("");
   const [openingDate, setOpeningDate] = useState(() => formatLocalIsoDate(new Date()));
   const [openingAmount, setOpeningAmount] = useState("");
+
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [visibleColumns, setVisibleColumns] = useAccountColumns();
 
   useEffect(() => {
     let cancelled = false;
@@ -362,23 +229,47 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
       if (group === undefined) groups.set(line.form, [line]);
       else group.push(line);
     }
-    return Array.from(groups, ([form, lines]) => ({ form, lines }));
+    return Array.from(groups, ([formName, lines]) => ({ form: formName, lines }));
   }, [taxLines]);
 
-  /** Name of the nearest ancestor that has its own tax-line mapping. */
-  function taxLineSourceName(account: LedgerAccount): string | null {
-    const seen = new Set<number>([account.id]);
-    let current = account.parent_id === null ? undefined : accountsById.get(account.parent_id);
-    while (current !== undefined && !seen.has(current.id)) {
-      if (ownTaxLineByAccount.has(current.id)) return current.name;
-      seen.add(current.id);
-      current = current.parent_id === null ? undefined : accountsById.get(current.parent_id);
+  // Tag shown beside each account with an own or inherited tax line, plus the dialog rows.
+  const { taxTags, taxRows } = useMemo(() => {
+    const tags = new Map<number, TaxTag>();
+    const dialogRows: TaxLineRow[] = [];
+    for (const account of accounts) {
+      const lineId = effectiveTaxLines.get(account.id) ?? null;
+      const taxLine = lineId === null ? undefined : taxLinesById.get(lineId);
+      if (taxLine === undefined) continue;
+      let source: string | null = null;
+      if (!ownTaxLineByAccount.has(account.id)) {
+        const seen = new Set<number>([account.id]);
+        let current = account.parent_id === null ? undefined : accountsById.get(account.parent_id);
+        while (current !== undefined && !seen.has(current.id)) {
+          if (ownTaxLineByAccount.has(current.id)) {
+            source = current.name;
+            break;
+          }
+          seen.add(current.id);
+          current = current.parent_id === null ? undefined : accountsById.get(current.parent_id);
+        }
+      }
+      tags.set(account.id, {
+        label: taxLineShortLabel(taxLine),
+        title: source === null ? taxLine.label : `Inherited from ${source}`,
+        inherited: source !== null,
+      });
+      dialogRows.push({ account, taxLine, inheritedFrom: source });
     }
-    return null;
-  }
+    return { taxTags: tags, taxRows: dialogRows };
+  }, [accounts, accountsById, effectiveTaxLines, ownTaxLineByAccount, taxLinesById]);
 
   const resolved = useMemo(() => resolveAccountView(tree, criteria, sort), [tree, criteria, sort]);
   const rows = resolved.rows;
+  const treeMode = sort.key === "tree";
+  const { visible, parents } = useMemo(
+    () => flattenVisible(rows, collapsed, treeMode),
+    [rows, collapsed, treeMode],
+  );
   const pickRows = useMemo(
     () =>
       resolveAccountView(
@@ -412,8 +303,22 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     }
   }, [criteria, sort, effectiveRef, savedViews]);
 
+  // The selection only counts while its row is visible (a collapsed ancestor hides it).
+  const selected = visible.find((r) => r.account.id === selectedId)?.account ?? null;
+  const selectedReconcilable =
+    selected !== null && isReconcilable(selected.type) && !selected.placeholder;
+
   function patchCriteria(patch: Partial<AccountViewCriteria>) {
     setCriteria((prev) => ({ ...prev, ...patch }));
+  }
+
+  function toggleCollapsed(id: number) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
   async function persistViewState(ref: AccountViewRef, nextSort: AccountViewSort) {
@@ -461,8 +366,9 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
 
   async function handleSubmitViewForm(event: FormEvent) {
     event.preventDefault();
-    if (viewForm === null) return;
+    if (viewForm === null || busy) return;
     setViewFormError(null);
+    setBusy(true);
     try {
       if (viewForm === "create") {
         const created = await repos.accountViews.create({
@@ -485,7 +391,12 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
       }
     } catch (e) {
       if (e instanceof ValidationError) setViewFormError(e.message);
-      else setError(toUiErrorMessage(e));
+      else {
+        setViewForm(null);
+        setError(toUiErrorMessage(e));
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -557,7 +468,10 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     setError(null);
     setTaxSaveError(null);
     setStatus(null);
-    setForm(EMPTY_FORM);
+    setFormError(null);
+    const parentOk =
+      selected !== null && !selected.archived && (!selected.placeholder || isRoot(selected));
+    setForm({ ...EMPTY_FORM, parentId: parentOk ? String(selected.id) : "" });
     setFormMode({ kind: "add" });
   }
 
@@ -565,6 +479,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     setError(null);
     setTaxSaveError(null);
     setStatus(null);
+    setFormError(null);
     setForm({
       name: account.name,
       parentId: account.parent_id === null ? "" : String(account.parent_id),
@@ -578,74 +493,82 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
   function closeForm() {
     setFormMode(null);
     setForm(EMPTY_FORM);
+    setFormError(null);
   }
 
   async function handleSubmitAccount(event: FormEvent) {
     event.preventDefault();
-    if (formMode === null) return;
-    setError(null);
+    if (formMode === null || busy) return;
+    setFormError(null);
     setTaxSaveError(null);
     setStatus(null);
 
     const name = form.name.trim();
     if (name.length === 0) {
-      setError("Account name is required.");
+      setFormError("Account name is required.");
       return;
     }
     const last4 = form.last4.trim();
     if (last4.length > 0 && !/^\d{4}$/.test(last4)) {
-      setError("Last 4 must be exactly four digits.");
+      setFormError("Last 4 must be exactly four digits.");
       return;
     }
     if (formType === null || form.parentId === "") {
-      setError("Choose a parent account.");
+      setFormError("Choose a parent account.");
       return;
     }
     const subtype = (
       subtypeChoices !== undefined && form.subtype !== "" ? form.subtype : null
     ) as AccountSubtype | null;
 
-    let savedAccountId: number;
-    let previousTaxLineId: number | null = null;
+    setBusy(true);
     try {
-      if (formMode.kind === "add") {
-        const created = await repos.ledger.insertAccount({
-          name,
-          type: formType,
-          subtype,
-          parent_id: Number(form.parentId),
-          last4: last4.length > 0 ? last4 : null,
-        });
-        savedAccountId = created.id;
-        setStatus(`Added account "${name}".`);
-      } else {
-        savedAccountId = formMode.accountId;
-        previousTaxLineId = ownTaxLineByAccount.get(formMode.accountId) ?? null;
-        await repos.ledger.updateAccount(formMode.accountId, {
-          name,
-          parent_id: Number(form.parentId),
-          ...(subtypeChoices !== undefined ? { subtype } : {}),
-          last4: last4.length > 0 ? last4 : null,
-        });
-        setStatus(`Updated account "${name}".`);
-      }
-    } catch (e) {
-      setError(toUiErrorMessage(e));
-      return;
-    }
-
-    // The account change is committed; a tax-line failure must not undo it. When tax lines
-    // failed to load the picker is disabled and empty, so the value never differs from "none".
-    const wanted = form.taxLineId === "" ? null : Number(form.taxLineId);
-    if (wanted !== previousTaxLineId) {
+      let savedAccountId: number;
+      let previousTaxLineId: number | null = null;
       try {
-        await repos.taxLines.setAccountTaxLine(savedAccountId, wanted);
+        if (formMode.kind === "add") {
+          const created = await repos.ledger.insertAccount({
+            name,
+            type: formType,
+            subtype,
+            parent_id: Number(form.parentId),
+            last4: last4.length > 0 ? last4 : null,
+          });
+          savedAccountId = created.id;
+          setSelectedId(created.id);
+          setStatus(`Added account "${name}".`);
+        } else {
+          savedAccountId = formMode.accountId;
+          previousTaxLineId = ownTaxLineByAccount.get(formMode.accountId) ?? null;
+          await repos.ledger.updateAccount(formMode.accountId, {
+            name,
+            parent_id: Number(form.parentId),
+            ...(subtypeChoices !== undefined ? { subtype } : {}),
+            last4: last4.length > 0 ? last4 : null,
+          });
+          setStatus(`Updated account "${name}".`);
+        }
       } catch (e) {
-        setTaxSaveError(`Account saved, but the tax line was not saved: ${toUiErrorMessage(e)}`);
+        setStatus(null);
+        setFormError(toUiErrorMessage(e));
+        return;
       }
+
+      // The account change is committed; a tax-line failure must not undo it. When tax lines
+      // failed to load the picker is disabled and empty, so the value never differs from "none".
+      const wanted = form.taxLineId === "" ? null : Number(form.taxLineId);
+      if (wanted !== previousTaxLineId) {
+        try {
+          await repos.taxLines.setAccountTaxLine(savedAccountId, wanted);
+        } catch (e) {
+          setTaxSaveError(`Account saved, but the tax line was not saved: ${toUiErrorMessage(e)}`);
+        }
+      }
+      closeForm();
+      setRefresh((n) => n + 1);
+    } finally {
+      setBusy(false);
     }
-    closeForm();
-    setRefresh((n) => n + 1);
   }
 
   async function handleConfirmArchive(account: LedgerAccount) {
@@ -662,520 +585,310 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     }
   }
 
+  function openOpeningDialog() {
+    setError(null);
+    setStatus(null);
+    setOpeningError(null);
+    setOpeningAmount("");
+    setOpeningAccountId(
+      selected !== null && openingChoices.some((a) => a.id === selected.id)
+        ? String(selected.id)
+        : "",
+    );
+    setOpeningOpen(true);
+  }
+
   async function handleSetOpeningBalance(event: FormEvent) {
     event.preventDefault();
-    setError(null);
+    if (busy) return;
+    setOpeningError(null);
     setStatus(null);
 
     if (openingAccountId === "") {
-      setError("Choose an account for the opening balance.");
+      setOpeningError("Choose an account for the opening balance.");
       return;
     }
     const cents = parseCurrencyToCents(openingAmount);
     if (cents === null) {
-      setError("Enter the opening balance as a dollar amount such as 1234.56.");
+      setOpeningError("Enter the opening balance as a dollar amount such as 1234.56.");
       return;
     }
+    setBusy(true);
     try {
       await setOpeningBalance(repos.ledger, Number(openingAccountId), openingDate, cents);
       setStatus(
-        cents === 0
-          ? "Opening balance cleared."
-          : `Opening balance set to ${formatReportDollars(cents)}.`,
+        cents === 0 ? "Opening balance cleared." : `Opening balance set to ${formatCents(cents)}.`,
       );
       setOpeningAmount("");
+      setOpeningOpen(false);
       setRefresh((n) => n + 1);
     } catch (e) {
-      setError(toUiErrorMessage(e));
+      setOpeningError(toUiErrorMessage(e));
+    } finally {
+      setBusy(false);
     }
   }
 
+  const archiveTarget =
+    archiveConfirmId === null ? null : (accountsById.get(archiveConfirmId) ?? null);
+  const loadingRows = (loading && tree.length === 0) || !viewsReady;
+  const pageError = error ?? viewsError;
+
+  const totalItems: StatusBarItem[] = [
+    ...resolved.totals.byType.map((t) => ({
+      id: t.type,
+      label: TOTAL_LABELS[t.type],
+      value: <Money cents={t.total_cents} />,
+    })),
+    ...(resolved.totals.net_cents !== null
+      ? [{ id: "net", label: "Net", value: <Money cents={resolved.totals.net_cents} /> }]
+      : []),
+  ];
+
+  const protectedSelected = selected !== null && isProtected(selected);
+  const needsSelection = "Select an account first.";
+
   return (
-    <section className="page">
-      <h1>Accounts</h1>
-      <p className="muted">Your account tree and balances.</p>
+    <section className="page accounts-page">
+      <PageHeader
+        title="Accounts"
+        subtitle="Your account tree and balances."
+        actions={
+          <ColumnChooser
+            columns={NAME_ONLY_COLUMNS}
+            visible={visibleColumns}
+            onChange={setVisibleColumns}
+          />
+        }
+      />
 
-      {(error ?? viewsError) !== null && (
-        <p className="error" role="alert">
-          {error ?? viewsError}
-        </p>
+      {pageError !== null ? <InlineAlert tone="error">{pageError}</InlineAlert> : null}
+      {status !== null ? <InlineAlert tone="success">{status}</InlineAlert> : null}
+      {taxSaveError !== null ? <InlineAlert tone="error">{taxSaveError}</InlineAlert> : null}
+      {taxError !== null ? (
+        <InlineAlert tone="error">Tax lines are unavailable: {taxError}</InlineAlert>
+      ) : null}
+
+      <Toolbar aria-label="Account actions">
+        <ToolbarButton
+          label="Open"
+          icon={<BookOpen size={16} />}
+          disabled={selected === null}
+          title={selected === null ? needsSelection : `Open the register for ${selected.name}`}
+          onClick={() => selected !== null && onOpenRegister(selected.id)}
+        />
+        <ToolbarButton
+          label="Edit"
+          icon={<Pencil size={16} />}
+          disabled={selected === null || protectedSelected}
+          title={
+            selected === null
+              ? needsSelection
+              : protectedSelected
+                ? "Root and system accounts cannot be edited."
+                : `Edit ${selected.name}`
+          }
+          onClick={() => selected !== null && openEditForm(selected)}
+        />
+        <ToolbarButton
+          label="New"
+          icon={<Plus size={16} />}
+          title="Add an account (the selected account is preselected as the parent)"
+          onClick={openAddForm}
+        />
+        <ToolbarButton
+          label="Archive"
+          icon={<Archive size={16} />}
+          disabled={selected === null || protectedSelected || selected.archived}
+          title={
+            selected === null
+              ? needsSelection
+              : protectedSelected
+                ? "Root and system accounts cannot be archived."
+                : selected.archived
+                  ? "This account is already archived."
+                  : `Archive ${selected.name}`
+          }
+          onClick={() => selected !== null && setArchiveConfirmId(selected.id)}
+        />
+        {onReconcile !== undefined ? (
+          <ToolbarButton
+            label="Reconcile"
+            icon={<CheckCheck size={16} />}
+            disabled={!selectedReconcilable}
+            title={
+              selected === null
+                ? needsSelection
+                : selectedReconcilable
+                  ? `Reconcile ${selected.name}`
+                  : "Only asset and liability accounts that are not placeholders can be reconciled."
+            }
+            onClick={() => selected !== null && onReconcile(selected.id)}
+          />
+        ) : null}
+        <ToolbarButton
+          label="Opening balance"
+          icon={<Scale size={16} />}
+          title="Set an opening balance"
+          onClick={openOpeningDialog}
+        />
+        <ToolbarButton
+          label="Tax lines"
+          icon={<FileText size={16} />}
+          title="Show which accounts carry a tax line"
+          onClick={() => setTaxDialogOpen(true)}
+        />
+      </Toolbar>
+
+      <ViewsBar
+        asOf={asOf}
+        onAsOf={setAsOf}
+        viewRef={effectiveRef}
+        savedViews={savedViews}
+        hasSelectedSaved={selectedSaved !== null}
+        modified={modified}
+        onSelectView={selectView}
+        onSaveView={() => void handleSaveView()}
+        onOpenViewForm={openViewForm}
+        onDeleteView={() => {
+          setViewForm(null);
+          setConfirmingDeleteView(true);
+        }}
+        criteria={criteria}
+        onPatch={patchCriteria}
+        onClear={() => setCriteria(cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA))}
+        pickRows={pickRows}
+        sort={sort}
+        onSort={changeSort}
+      />
+
+      {loadingRows ? (
+        <Spinner label="Loading accounts…" />
+      ) : rows.length === 0 || resolved.matchedIds.length === 0 ? (
+        <EmptyState
+          title="No accounts match this view."
+          description="Adjust the filters or clear them to see every account."
+          action={
+            <Button onClick={() => setCriteria(cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA))}>
+              Clear filters
+            </Button>
+          }
+        />
+      ) : (
+        <AccountTreeGrid
+          rows={visible}
+          treeMode={treeMode}
+          parents={parents}
+          collapsed={collapsed}
+          selectedId={selected?.id ?? null}
+          visibleColumns={visibleColumns}
+          summaries={summaries}
+          taxTags={taxTags}
+          onSelect={setSelectedId}
+          onToggle={toggleCollapsed}
+          onOpen={onOpenRegister}
+        />
       )}
-      {status !== null && <p role="status">{status}</p>}
-      {taxSaveError !== null && (
-        <p className="error" role="alert">
-          {taxSaveError}
-        </p>
-      )}
-      {taxError !== null && (
-        <p className="error" role="alert">
-          Tax lines are unavailable: {taxError}
-        </p>
-      )}
 
-      <div className="toolbar">
-        <label>
-          As of <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
-        </label>{" "}
-        <button type="button" onClick={openAddForm}>
-          Add account
-        </button>
-      </div>
+      {viewsReady && totalItems.length > 0 ? (
+        <div role="group" aria-label="View totals">
+          <StatusBar items={totalItems} />
+        </div>
+      ) : null}
 
-      <div className="toolbar view-bar">
-        <select
-          aria-label="Account view"
-          value={refValue(effectiveRef)}
-          onChange={(e) => {
-            const ref = parseRefValue(e.target.value);
-            if (ref !== null) selectView(ref);
-          }}
-        >
-          <optgroup label="Presets">
-            {ACCOUNT_VIEW_PRESETS.map((p) => (
-              <option key={p.id} value={`preset:${p.id}`}>
-                {p.name}
-              </option>
-            ))}
-          </optgroup>
-          {savedViews.length > 0 && (
-            <optgroup label="Saved views">
-              {savedViews.map((v) => (
-                <option key={v.id} value={`saved:${v.id}`}>
-                  {v.name}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
-        {modified && (
-          <span className="muted" aria-label="View modified">
-            Modified
-          </span>
-        )}{" "}
-        <button
-          type="button"
-          disabled={selectedSaved === null || !modified}
-          onClick={() => void handleSaveView()}
-        >
-          Save view
-        </button>{" "}
-        <button type="button" onClick={() => openViewForm("create")}>
-          Save as new view
-        </button>
-        {selectedSaved !== null && (
-          <>
-            {" "}
-            <button type="button" onClick={() => openViewForm("rename")}>
-              Rename view
-            </button>{" "}
-            <button
-              type="button"
-              onClick={() => {
-                setViewForm(null);
-                setConfirmingDeleteView(true);
-              }}
-            >
-              Delete view
-            </button>
-          </>
-        )}
-        {confirmingDeleteView && selectedSaved !== null && (
-          <span role="group" aria-label="Confirm delete view">
-            {" "}
-            Delete view {selectedSaved.name}?{" "}
-            <button type="button" onClick={() => void handleDeleteView()}>
-              Delete
-            </button>{" "}
-            <button type="button" onClick={() => setConfirmingDeleteView(false)}>
-              Keep
-            </button>
-          </span>
-        )}
-      </div>
+      {formMode !== null ? (
+        <AccountFormDialog
+          mode={formMode.kind}
+          form={form}
+          onChange={setForm}
+          accountsById={accountsById}
+          parentOptions={parentOptions}
+          editingAccount={editingAccount}
+          formType={formType}
+          subtypeChoices={subtypeChoices}
+          taxLineGroups={taxLineGroups}
+          taxLoaded={taxLoaded}
+          error={formError}
+          busy={busy}
+          onSubmit={(e) => void handleSubmitAccount(e)}
+          onCancel={closeForm}
+        />
+      ) : null}
 
-      {viewForm !== null && (
+      {openingOpen ? (
+        <OpeningBalanceDialog
+          choices={openingChoices}
+          accountsById={accountsById}
+          accountId={openingAccountId}
+          date={openingDate}
+          amount={openingAmount}
+          error={openingError}
+          busy={busy}
+          onAccountId={setOpeningAccountId}
+          onDate={setOpeningDate}
+          onAmount={setOpeningAmount}
+          onSubmit={(e) => void handleSetOpeningBalance(e)}
+          onCancel={() => setOpeningOpen(false)}
+        />
+      ) : null}
+
+      {taxDialogOpen ? (
+        <TaxLinesDialog
+          rows={taxRows}
+          accountsById={accountsById}
+          unavailable={taxError}
+          onClose={() => setTaxDialogOpen(false)}
+        />
+      ) : null}
+
+      <ConfirmDialog
+        open={archiveTarget !== null}
+        title="Archive account"
+        message={`Archive ${archiveTarget?.name ?? ""}?`}
+        confirmLabel="Confirm archive"
+        cancelLabel="Keep"
+        tone="danger"
+        onConfirm={() => archiveTarget !== null && void handleConfirmArchive(archiveTarget)}
+        onCancel={() => setArchiveConfirmId(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmingDeleteView && selectedSaved !== null}
+        title="Delete view"
+        message={`Delete view ${selectedSaved?.name ?? ""}?`}
+        confirmLabel="Delete"
+        cancelLabel="Keep"
+        tone="danger"
+        onConfirm={() => void handleDeleteView()}
+        onCancel={() => setConfirmingDeleteView(false)}
+      />
+
+      <Dialog
+        open={viewForm !== null}
+        title={viewForm === "rename" ? "Rename view" : "Save view"}
+        onClose={() => setViewForm(null)}
+      >
         <form
-          onSubmit={handleSubmitViewForm}
+          onSubmit={(e) => void handleSubmitViewForm(e)}
           aria-label={viewForm === "create" ? "Save view form" : "Rename view form"}
+          className="accounts-dialog-form"
         >
-          <label>
-            View name{" "}
-            <input
-              type="text"
-              value={viewName}
+          {viewFormError !== null ? <InlineAlert tone="error">{viewFormError}</InlineAlert> : null}
+          <Field label="View name">
+            <TextInput
               maxLength={80}
+              value={viewName}
               onChange={(e) => setViewName(e.target.value)}
             />
-          </label>{" "}
-          <button type="submit">Save</button>{" "}
-          <button type="button" onClick={() => setViewForm(null)}>
-            Cancel
-          </button>
-          {viewFormError !== null && (
-            <p className="error" role="alert">
-              {viewFormError}
-            </p>
-          )}
+          </Field>
+          <div className="accounts-dialog-actions">
+            <Button onClick={() => setViewForm(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={busy}>
+              Save
+            </Button>
+          </div>
         </form>
-      )}
-
-      <div className="filter-bar" role="group" aria-label="Account filters">
-        {TYPE_FILTERS.map(({ value, label }) => (
-          <label key={value}>
-            <input
-              type="checkbox"
-              checked={criteria.types.includes(value)}
-              onChange={(e) =>
-                patchCriteria({ types: toggled(criteria.types, value, e.target.checked) })
-              }
-            />{" "}
-            {label}
-          </label>
-        ))}
-        {SUBTYPE_FILTERS.map(({ value, label }) => (
-          <label key={value}>
-            <input
-              type="checkbox"
-              checked={criteria.subtypes.includes(value)}
-              onChange={(e) =>
-                patchCriteria({ subtypes: toggled(criteria.subtypes, value, e.target.checked) })
-              }
-            />{" "}
-            {label}
-          </label>
-        ))}
-        <input
-          type="search"
-          aria-label="Search accounts"
-          placeholder="Search accounts"
-          maxLength={200}
-          value={criteria.search}
-          onChange={(e) => patchCriteria({ search: e.target.value })}
-        />
-        <select
-          multiple
-          aria-label="Pick accounts"
-          value={criteria.accountIds.map(String)}
-          onChange={(e) =>
-            patchCriteria({
-              accountIds: Array.from(e.target.selectedOptions, (o) => Number(o.value)),
-            })
-          }
-        >
-          {pickRows.map((row) => (
-            <option key={row.account.id} value={row.account.id}>
-              {row.path}
-            </option>
-          ))}
-        </select>
-        <label>
-          <input
-            type="checkbox"
-            checked={criteria.hideZero}
-            onChange={(e) => patchCriteria({ hideZero: e.target.checked })}
-          />{" "}
-          Hide zero balances
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={criteria.includeArchived}
-            onChange={(e) => patchCriteria({ includeArchived: e.target.checked })}
-          />{" "}
-          Show archived
-        </label>
-        <button
-          type="button"
-          onClick={() => setCriteria(cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA))}
-        >
-          Clear filters
-        </button>
-        <select
-          aria-label="Sort accounts"
-          value={sort.key}
-          onChange={(e) => {
-            const key = e.target.value as AccountViewSortKey;
-            changeSort({ key, direction: key === "tree" ? "asc" : sort.direction });
-          }}
-        >
-          {SORT_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          aria-label="Sort direction"
-          disabled={sort.key === "tree"}
-          onClick={() =>
-            changeSort({ ...sort, direction: sort.direction === "asc" ? "desc" : "asc" })
-          }
-        >
-          {sort.direction === "asc" ? "Ascending" : "Descending"}
-        </button>
-      </div>
-
-      {formMode !== null && (
-        <form onSubmit={handleSubmitAccount} aria-label="Account form">
-          <h2>{formMode.kind === "add" ? "Add account" : "Edit account"}</h2>
-          <label>
-            Name{" "}
-            <input
-              type="text"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-            />
-          </label>{" "}
-          <label>
-            Parent{" "}
-            <select
-              value={form.parentId}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  parentId: e.target.value,
-                  // Edit mode keeps the type (and so the subtype); add mode may change type.
-                  subtype: editingAccount !== null ? form.subtype : "",
-                })
-              }
-            >
-              <option value="">Select a parent…</option>
-              {parentOptions.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {accountPath(account, accountsById)}
-                  {account.id === editingAccount?.parent_id ? " (current)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>{" "}
-          <span>Type: {formType ?? "—"}</span>{" "}
-          {subtypeChoices !== undefined && (
-            <label>
-              Subtype{" "}
-              <select
-                value={form.subtype}
-                onChange={(e) => setForm({ ...form, subtype: e.target.value })}
-              >
-                <option value="">None</option>
-                {subtypeChoices.map((subtype) => (
-                  <option key={subtype} value={subtype}>
-                    {describeSubtype(subtype)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}{" "}
-          <label>
-            Last 4 digits{" "}
-            <input
-              type="text"
-              inputMode="numeric"
-              value={form.last4}
-              onChange={(e) => setForm({ ...form, last4: e.target.value })}
-            />
-          </label>{" "}
-          <label>
-            Tax line{" "}
-            <select
-              value={form.taxLineId}
-              disabled={!taxLoaded}
-              onChange={(e) => setForm({ ...form, taxLineId: e.target.value })}
-            >
-              <option value="">None</option>
-              {taxLineGroups.map((group) => (
-                <optgroup key={group.form} label={group.form}>
-                  {group.lines.map((line) => (
-                    <option key={line.id} value={line.id}>
-                      {taxLineOptionText(line)}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>{" "}
-          <button type="submit">
-            {formMode.kind === "add" ? "Create account" : "Save changes"}
-          </button>{" "}
-          <button type="button" onClick={closeForm}>
-            Cancel
-          </button>
-        </form>
-      )}
-
-      <form onSubmit={handleSetOpeningBalance} aria-label="Opening balance form">
-        <h2>Set opening balance</h2>
-        <label>
-          Opening balance account{" "}
-          <select value={openingAccountId} onChange={(e) => setOpeningAccountId(e.target.value)}>
-            <option value="">Select an account…</option>
-            {openingChoices.map((account) => (
-              <option key={account.id} value={account.id}>
-                {accountPath(account, accountsById)}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <label>
-          Opening balance date{" "}
-          <input type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} />
-        </label>{" "}
-        <label>
-          Opening balance amount{" "}
-          <input
-            type="text"
-            inputMode="decimal"
-            value={openingAmount}
-            onChange={(e) => setOpeningAmount(e.target.value)}
-          />
-        </label>{" "}
-        <button type="submit">Set opening balance</button>
-      </form>
-
-      {(loading && tree.length === 0) || !viewsReady ? (
-        <p className="muted">Loading accounts…</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Account</th>
-              <th scope="col">Type</th>
-              <th scope="col">Subtype</th>
-              <th scope="col">Last 4</th>
-              <th scope="col">Balance</th>
-              <th scope="col">Rolled-up balance</th>
-              <th scope="col">Reconciled balance</th>
-              <th scope="col">Last reconciled</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => {
-              const { account, depth } = row;
-              const confirming = archiveConfirmId === account.id;
-              const reconcilable = isReconcilable(account.type) && !account.placeholder;
-              const summary = summaries.get(account.id);
-              return (
-                <tr
-                  key={account.id}
-                  data-account-id={account.id}
-                  className={row.matched ? undefined : "account-row--context"}
-                >
-                  <td
-                    style={{ paddingLeft: `${(sort.key === "tree" ? depth : 0) * 1.25 + 0.5}rem` }}
-                  >
-                    <button
-                      type="button"
-                      className="link-button"
-                      onClick={() => onOpenRegister(account.id)}
-                    >
-                      {sort.key === "tree" ? account.name : row.path}
-                    </button>
-                    {account.archived ? <span className="muted"> (archived)</span> : null}
-                    {(() => {
-                      const taxLineId = effectiveTaxLines.get(account.id) ?? null;
-                      const taxLine = taxLineId === null ? undefined : taxLinesById.get(taxLineId);
-                      if (taxLine === undefined) return null;
-                      const source = ownTaxLineByAccount.has(account.id)
-                        ? null
-                        : taxLineSourceName(account);
-                      return (
-                        <>
-                          {" "}
-                          <small
-                            data-testid={`tax-tag-${account.id}`}
-                            className={source === null ? undefined : "muted"}
-                            title={source === null ? taxLine.label : `Inherited from ${source}`}
-                          >
-                            {taxLineShortLabel(taxLine)}
-                          </small>
-                        </>
-                      );
-                    })()}
-                  </td>
-                  <td>{account.type}</td>
-                  <td>{describeSubtype(account.subtype)}</td>
-                  <td>{account.last4 ?? ""}</td>
-                  <td data-testid={`own-${account.id}`}>
-                    {formatReportDollars(row.own_balance_cents)}
-                  </td>
-                  <td data-testid={`rolled-${account.id}`}>
-                    {formatReportDollars(row.rolled_up_balance_cents)}
-                  </td>
-                  <td data-testid={`reconciled-${account.id}`}>
-                    {reconcilable ? formatReportDollars(summary?.reconciledCents ?? 0) : ""}
-                  </td>
-                  <td data-testid={`last-reconciled-${account.id}`}>
-                    {reconcilable ? (summary?.lastStatementDate ?? "never") : ""}
-                  </td>
-                  <td>
-                    {reconcilable && onReconcile !== undefined && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label={`Reconcile ${account.name}`}
-                          onClick={() => onReconcile(account.id)}
-                        >
-                          Reconcile
-                        </button>{" "}
-                      </>
-                    )}
-                    {isProtected(account) ? null : confirming ? (
-                      <span role="group" aria-label={`Confirm archive ${account.name}`}>
-                        Archive {account.name}?{" "}
-                        <button type="button" onClick={() => void handleConfirmArchive(account)}>
-                          Confirm archive
-                        </button>{" "}
-                        <button type="button" onClick={() => setArchiveConfirmId(null)}>
-                          Keep
-                        </button>
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          aria-label={`Edit ${account.name}`}
-                          onClick={() => openEditForm(account)}
-                        >
-                          Edit
-                        </button>{" "}
-                        {!account.archived && (
-                          <button
-                            type="button"
-                            aria-label={`Archive ${account.name}`}
-                            onClick={() => setArchiveConfirmId(account.id)}
-                          >
-                            Archive
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-
-      {viewsReady && (
-        <div className="view-totals" role="group" aria-label="View totals">
-          {resolved.matchedIds.length === 0 ? (
-            <p className="muted">No accounts match this view.</p>
-          ) : (
-            <ul>
-              {resolved.totals.byType.map((t) => (
-                <li key={t.type}>
-                  {TOTAL_LABELS[t.type]}: {formatReportDollars(t.total_cents)}
-                </li>
-              ))}
-              {resolved.totals.net_cents !== null && (
-                <li>Net: {formatReportDollars(resolved.totals.net_cents)}</li>
-              )}
-            </ul>
-          )}
-        </div>
-      )}
+      </Dialog>
     </section>
   );
 }

@@ -1,5 +1,22 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  Button,
+  Card,
+  ConfirmDialog,
+  DataTable,
+  EmptyState,
+  Field,
+  InlineAlert,
+  Money,
+  PageHeader,
+  Select,
+  Skeleton,
+  StatCard,
+  TextInput,
+  type DataTableColumn,
+} from "../components";
+import { parseCurrencyToCents } from "../ui-format";
+import {
   DatabaseLockedError,
   ForeignKeyViolationError,
   ValidationError,
@@ -64,26 +81,21 @@ function toAmountText(amountCents: number): string {
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
 }
 
-function toCurrency(amountCents: number | null): string {
-  if (amountCents === null) return "Variable";
-  const sign = amountCents < 0 ? "-" : "";
-  const abs = Math.abs(amountCents);
-  return `${sign}$${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+function ExpectedAmount({ cents }: { cents: number | null }) {
+  if (cents === null) return <>Variable</>;
+  return <Money cents={cents} tone="none" />;
 }
 
-function parseCurrencyToCents(input: string): number | null {
-  const normalized = input.trim().replace(/[$,\s]/g, "");
-  if (normalized.length === 0) return null;
+type StatusKind = "due" | "paid" | "overdue";
 
-  const match = normalized.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
-  if (!match) return null;
+const STATUS_LABEL: Record<StatusKind, string> = {
+  due: "Due",
+  paid: "Paid",
+  overdue: "Overdue",
+};
 
-  const sign = match[1] === "-" ? -1 : 1;
-  const dollars = Number.parseInt(match[2], 10);
-  const centsRaw = match[3] ?? "";
-  const cents = Number.parseInt(centsRaw.padEnd(2, "0") || "0", 10);
-  if (!Number.isInteger(dollars) || !Number.isInteger(cents)) return null;
-  return sign * (dollars * 100 + cents);
+function StatusBadge({ kind }: { kind: StatusKind }) {
+  return <span className={`dashboard-badge dashboard-badge--${kind}`}>{STATUS_LABEL[kind]}</span>;
 }
 
 function parsePositiveInt(input: string): number | null {
@@ -111,6 +123,14 @@ function emptyRecurringForm(): RecurringFormState {
   };
 }
 
+const FREQUENCY_OPTIONS = (
+  <>
+    <option value="monthly">Monthly</option>
+    <option value="quarterly">Quarterly</option>
+    <option value="annual">Annual</option>
+  </>
+);
+
 function suggestionKey(suggestion: RecurringBillSuggestion): string {
   return `${suggestion.payee_id}|${suggestion.frequency}|${suggestion.due_day}|${suggestion.expected_amount_cents ?? "null"}|${suggestion.anchor_month}|${suggestion.anchor_phase}`;
 }
@@ -133,10 +153,16 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
   const [editingRecurringId, setEditingRecurringId] = useState<number | null>(null);
   const [recurringForm, setRecurringForm] = useState<RecurringFormState>(emptyRecurringForm);
 
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+
   const [editingSuggestionKey, setEditingSuggestionKey] = useState<string | null>(null);
   const [suggestionDrafts, setSuggestionDrafts] = useState<Record<string, SuggestionDraft>>({});
 
   const activePayees = useMemo(() => payees.filter((payee) => !payee.archived), [payees]);
+  const payeeNameById = useMemo(
+    () => new Map(payees.map((payee) => [payee.id, payee.name] as const)),
+    [payees],
+  );
 
   const refreshData = useCallback(async () => {
     const toleranceCents = parsePositiveInt(toleranceText);
@@ -194,10 +220,7 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
       recurringForm.expectedAmountText.trim().length === 0
         ? null
         : parseCurrencyToCents(recurringForm.expectedAmountText);
-    if (
-      recurringForm.expectedAmountText.trim().length > 0 &&
-      expectedAmountCents === null
-    ) {
+    if (recurringForm.expectedAmountText.trim().length > 0 && expectedAmountCents === null) {
       setError("Expected amount must be valid currency (for example 125.00). ");
       return;
     }
@@ -229,6 +252,7 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
   }
 
   async function handleDeleteRecurring(id: number) {
+    setPendingDeleteId(null);
     try {
       const deleted = await repos.recurringBills.delete(id);
       if (!deleted) {
@@ -273,11 +297,7 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
         : draft
           ? parseCurrencyToCents(draft.expectedAmountText)
           : suggestion.expected_amount_cents;
-    if (
-      draft &&
-      draft.expectedAmountText.trim().length > 0 &&
-      expectedAmountCents === null
-    ) {
+    if (draft && draft.expectedAmountText.trim().length > 0 && expectedAmountCents === null) {
       setError("Suggestion expected amount must be valid currency.");
       return;
     }
@@ -317,158 +337,214 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
     }
   }
 
+  const recurringColumns: Array<DataTableColumn<RecurringBill>> = [
+    {
+      id: "payee",
+      header: "Payee",
+      width: "lg",
+      cell: (bill) => payeeNameById.get(bill.payee_id) ?? `Payee ${bill.payee_id}`,
+    },
+    { id: "frequency", header: "Frequency", width: "sm", cell: (bill) => bill.frequency },
+    { id: "due-day", header: "Due day", width: "xs", align: "end", cell: (bill) => bill.due_day },
+    {
+      id: "expected",
+      header: "Expected amount",
+      width: "md",
+      align: "end",
+      cell: (bill) => <ExpectedAmount cents={bill.expected_amount_cents} />,
+    },
+    {
+      id: "status",
+      header: "Status",
+      width: "sm",
+      cell: (bill) => (bill.active ? "Active" : "Archived"),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      width: "lg",
+      cell: (bill) => (
+        <div className="entity-actions-cell">
+          <Button
+            size="sm"
+            onClick={() => {
+              setEditingRecurringId(bill.id);
+              setRecurringForm(buildRecurringFormFromBill(bill));
+            }}
+          >
+            Edit
+          </Button>
+          <Button size="sm" onClick={() => void handleToggleRecurringActive(bill)}>
+            {bill.active ? "Archive" : "Activate"}
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => setPendingDeleteId(bill.id)}>
+            Delete
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
   return (
     <section className="page dashboard-page">
-      <header className="payments-header">
-        <div>
-          <h1>Dashboard</h1>
-          <p className="muted">Due this month, paid, overdue, and recurring bill suggestions.</p>
-        </div>
-        <div className="dashboard-filters">
-          <label className="field">
-            Year
-            <input
-              aria-label="Dashboard year"
-              inputMode="numeric"
-              value={String(year)}
-              onChange={(event) => {
-                const next = Number.parseInt(event.currentTarget.value, 10);
-                if (!Number.isInteger(next)) return;
-                setYear(next);
-              }}
-            />
-          </label>
-          <label className="field">
-            Month
-            <select
-              aria-label="Dashboard month"
-              value={String(month)}
-              onChange={(event) => {
-                setMonth(Number.parseInt(event.currentTarget.value, 10));
-              }}
-            >
-              {MONTH_NAMES_LONG.map((name, index) => (
-                <option key={name} value={String(index + 1)}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            Amount tolerance (cents)
-            <input
-              aria-label="Amount tolerance"
-              inputMode="numeric"
-              value={toleranceText}
-              onChange={(event) => setToleranceText(event.currentTarget.value)}
-            />
-          </label>
-          <button type="button" onClick={() => void refreshData()}>
-            Refresh
-          </button>
-        </div>
-      </header>
+      <PageHeader
+        title="Dashboard"
+        subtitle="Due this month, paid, overdue, and recurring bill suggestions."
+        actions={
+          <div className="dashboard-filters">
+            <Field label="Year">
+              <TextInput
+                aria-label="Dashboard year"
+                inputMode="numeric"
+                value={String(year)}
+                onChange={(event) => {
+                  const next = Number.parseInt(event.currentTarget.value, 10);
+                  if (!Number.isInteger(next)) return;
+                  setYear(next);
+                }}
+              />
+            </Field>
+            <Field label="Month">
+              <Select
+                aria-label="Dashboard month"
+                value={String(month)}
+                onChange={(event) => {
+                  setMonth(Number.parseInt(event.currentTarget.value, 10));
+                }}
+              >
+                {MONTH_NAMES_LONG.map((name, index) => (
+                  <option key={name} value={String(index + 1)}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Amount tolerance (cents)">
+              <TextInput
+                aria-label="Amount tolerance"
+                inputMode="numeric"
+                value={toleranceText}
+                onChange={(event) => setToleranceText(event.currentTarget.value)}
+              />
+            </Field>
+            <Button onClick={() => void refreshData()}>Refresh</Button>
+          </div>
+        }
+      />
 
-      {status && <p className="status">{status}</p>}
-      {error && <p className="error">{error}</p>}
-      {loadState === "loading" && <p className="muted">Loading dashboard…</p>}
+      {status && <InlineAlert tone="success">{status}</InlineAlert>}
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {loadState === "loading" && (
+        <div role="status" className="dashboard-loading">
+          <Skeleton size="full" />
+          <span>Loading dashboard…</span>
+        </div>
+      )}
 
       {loadState === "idle" && error && (
-        <button type="button" onClick={() => void refreshData()}>
-          Retry
-        </button>
+        <div>
+          <Button onClick={() => void refreshData()}>Retry</Button>
+        </div>
       )}
 
       {loadState === "idle" && !error && dashboard && (
         <>
           <section className="dashboard-kpis" aria-label="Dashboard summary">
-            <article className="dashboard-kpi-card">
-              <h2>Due</h2>
-              <p>{dashboard.due.length}</p>
-            </article>
-            <article className="dashboard-kpi-card">
-              <h2>Paid</h2>
-              <p>{dashboard.paid.length}</p>
-            </article>
-            <article className="dashboard-kpi-card">
-              <h2>Overdue</h2>
-              <p>{dashboard.overdue.length}</p>
-            </article>
-            <article className="dashboard-kpi-card">
-              <h2>Month to date spent</h2>
-              <p>{toCurrency(dashboard.month_to_date_spent_cents)}</p>
-            </article>
+            <StatCard label="Due" value={dashboard.due.length} />
+            <StatCard label="Paid" value={dashboard.paid.length} tone="positive" />
+            <StatCard
+              label="Overdue"
+              value={dashboard.overdue.length}
+              delta={dashboard.overdue.length > 0 ? "Needs attention" : undefined}
+              tone="negative"
+            />
+            <StatCard
+              label="Month to date spent"
+              value={<Money cents={dashboard.month_to_date_spent_cents} tone="none" />}
+            />
           </section>
 
           {dashboard.warnings.length > 0 && (
-            <section className="entity-section" aria-label="Dashboard warnings">
-              <h2>Warnings</h2>
-              <ul>
+            <InlineAlert tone="warning" title="Warnings">
+              <ul className="dashboard-warnings">
                 {dashboard.warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
                 ))}
               </ul>
-            </section>
+            </InlineAlert>
           )}
 
           <section className="dashboard-lists" aria-label="Recurring status lists">
-            <article className="entity-section">
-              <h2>Due this month</h2>
+            <Card title="Due this month">
               {dashboard.due.length === 0 ? (
-                <p className="muted">No unpaid bills are currently due this month.</p>
+                <EmptyState title="No unpaid bills are currently due this month." />
               ) : (
-                <ul>
+                <ul className="dashboard-status-list">
                   {dashboard.due.map((item) => (
                     <li key={item.recurring_bill_id}>
-                      {item.payee_name} due {item.due_date} ({item.frequency}, expected {toCurrency(item.expected_amount_cents)})
+                      <StatusBadge kind="due" />
+                      <span>
+                        {item.payee_name} due {item.due_date} ({item.frequency}, expected{" "}
+                        <ExpectedAmount cents={item.expected_amount_cents} />)
+                      </span>
                     </li>
                   ))}
                 </ul>
               )}
-            </article>
+            </Card>
 
-            <article className="entity-section">
-              <h2>Paid this month</h2>
+            <Card title="Paid this month">
               {dashboard.paid.length === 0 ? (
-                <p className="muted">No recurring bills have been matched yet this month.</p>
+                <EmptyState title="No recurring bills have been matched yet this month." />
               ) : (
-                <ul>
+                <ul className="dashboard-status-list">
                   {dashboard.paid.map((item) => (
                     <li key={item.recurring_bill_id}>
-                      {item.payee_name} matched {toCurrency(item.matched_amount_cents)} for due date {item.due_date}
+                      <StatusBadge kind="paid" />
+                      <span>
+                        {item.payee_name} matched{" "}
+                        <ExpectedAmount cents={item.matched_amount_cents} /> for due date{" "}
+                        {item.due_date}
+                      </span>
                     </li>
                   ))}
                 </ul>
               )}
-            </article>
+            </Card>
 
-            <article className="entity-section">
-              <h2>Overdue</h2>
+            <Card title="Overdue">
               {dashboard.overdue.length === 0 ? (
-                <p className="muted">No overdue recurring bills for this month.</p>
+                <EmptyState title="No overdue recurring bills for this month." />
               ) : (
-                <ul>
+                <ul className="dashboard-status-list">
                   {dashboard.overdue.map((item) => (
                     <li key={item.recurring_bill_id}>
-                      {item.payee_name} overdue since {item.due_date} ({item.frequency}, expected {toCurrency(item.expected_amount_cents)})
+                      <StatusBadge kind="overdue" />
+                      <span>
+                        {item.payee_name} overdue since {item.due_date} ({item.frequency}, expected{" "}
+                        <ExpectedAmount cents={item.expected_amount_cents} />)
+                      </span>
                     </li>
                   ))}
                 </ul>
               )}
-            </article>
+            </Card>
           </section>
         </>
       )}
 
-      <section className="entity-section" aria-label="Manage recurring bills">
-        <h2>Manage recurring bills</h2>
+      <Card title="Manage recurring bills">
         {activePayees.length === 0 && (
-          <p className="muted">No active payees found. Create a payee before adding recurring bills.</p>
+          <p className="muted">
+            No active payees found. Create a payee before adding recurring bills.
+          </p>
         )}
-        <form className="entity-form" onSubmit={(event) => void handleRecurringSubmit(event)}>
-          <label className="field">
-            Payee
-            <select
+        <form
+          className="dashboard-recurring-form"
+          onSubmit={(event) => void handleRecurringSubmit(event)}
+        >
+          <Field label="Payee">
+            <Select
               aria-label="Recurring payee"
               value={recurringForm.payeeIdText}
               onChange={(event) => {
@@ -482,11 +558,10 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                   {payee.name}
                 </option>
               ))}
-            </select>
-          </label>
-          <label className="field">
-            Frequency
-            <select
+            </Select>
+          </Field>
+          <Field label="Frequency">
+            <Select
               aria-label="Recurring frequency"
               value={recurringForm.frequency}
               onChange={(event) => {
@@ -497,14 +572,11 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                 }));
               }}
             >
-              <option value="monthly">Monthly</option>
-              <option value="quarterly">Quarterly</option>
-              <option value="annual">Annual</option>
-            </select>
-          </label>
-          <label className="field">
-            Due day
-            <input
+              {FREQUENCY_OPTIONS}
+            </Select>
+          </Field>
+          <Field label="Due day">
+            <TextInput
               aria-label="Recurring due day"
               inputMode="numeric"
               value={recurringForm.dueDayText}
@@ -513,10 +585,9 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                 setRecurringForm((current) => ({ ...current, dueDayText: value }));
               }}
             />
-          </label>
-          <label className="field">
-            Expected amount (optional)
-            <input
+          </Field>
+          <Field label="Expected amount (optional)">
+            <TextInput
               aria-label="Recurring expected amount"
               placeholder="120.00"
               value={recurringForm.expectedAmountText}
@@ -528,78 +599,39 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                 }));
               }}
             />
-          </label>
-          <div className="entity-form-actions">
-            <button type="submit" className="primary">
+          </Field>
+          <div className="dashboard-form-actions">
+            <Button type="submit" variant="primary">
               {editingRecurringId === null ? "Add recurring bill" : "Save recurring bill"}
-            </button>
+            </Button>
             {editingRecurringId !== null && (
-              <button
-                type="button"
+              <Button
                 onClick={() => {
                   setEditingRecurringId(null);
                   setRecurringForm(emptyRecurringForm());
                 }}
               >
                 Cancel edit
-              </button>
+              </Button>
             )}
           </div>
         </form>
 
-        {recurringBills.length === 0 ? (
-          <p className="muted">No recurring definitions yet. Add one above or accept a suggestion below.</p>
-        ) : (
-          <table className="entity-table">
-            <thead>
-              <tr>
-                <th>Payee</th>
-                <th>Frequency</th>
-                <th>Due day</th>
-                <th>Expected amount</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recurringBills.map((bill) => {
-                const payee = payees.find((item) => item.id === bill.payee_id);
-                return (
-                  <tr key={bill.id}>
-                    <td>{payee ? payee.name : `Payee ${bill.payee_id}`}</td>
-                    <td>{bill.frequency}</td>
-                    <td>{bill.due_day}</td>
-                    <td>{toCurrency(bill.expected_amount_cents)}</td>
-                    <td>{bill.active ? "Active" : "Archived"}</td>
-                    <td className="entity-actions-cell">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingRecurringId(bill.id);
-                          setRecurringForm(buildRecurringFormFromBill(bill));
-                        }}
-                      >
-                        Edit
-                      </button>
-                      <button type="button" onClick={() => void handleToggleRecurringActive(bill)}>
-                        {bill.active ? "Archive" : "Activate"}
-                      </button>
-                      <button type="button" onClick={() => void handleDeleteRecurring(bill.id)}>
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </section>
+        <DataTable
+          aria-label="Recurring bills"
+          columns={recurringColumns}
+          rows={recurringBills}
+          getRowId={(bill) => String(bill.id)}
+          zebra
+          emptyState={
+            <EmptyState title="No recurring definitions yet. Add one above or accept a suggestion below." />
+          }
+        />
+      </Card>
 
-      <section className="entity-section" aria-label="Suggested recurring bills">
-        <h2>Suggested recurring bills</h2>
+      <Card title="Suggested recurring bills">
         {suggestions.length === 0 ? (
-          <p className="muted">No suggestions right now. Import more history or add recurring bills manually.</p>
+          <EmptyState title="No suggestions right now. Import more history or add recurring bills manually." />
         ) : (
           <ul className="dashboard-suggestions-list">
             {suggestions.map((suggestion) => {
@@ -617,13 +649,14 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
               return (
                 <li key={key} className="dashboard-suggestion-item">
                   <div>
-                    <strong>{suggestion.payee_name}</strong> {suggestion.frequency} suggestion based on {suggestion.sample_payment_count} payments (last {suggestion.last_payment_date}).
+                    <strong>{suggestion.payee_name}</strong> {suggestion.frequency} suggestion based
+                    on {suggestion.sample_payment_count} payments (last{" "}
+                    {suggestion.last_payment_date}).
                   </div>
                   {isEditing ? (
                     <div className="entity-inline-controls">
-                      <label className="field">
-                        Frequency
-                        <select
+                      <Field label="Frequency">
+                        <Select
                           value={draft.frequency}
                           onChange={(event) => {
                             const { value } = event.currentTarget;
@@ -633,14 +666,11 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                             }));
                           }}
                         >
-                          <option value="monthly">Monthly</option>
-                          <option value="quarterly">Quarterly</option>
-                          <option value="annual">Annual</option>
-                        </select>
-                      </label>
-                      <label className="field">
-                        Due day
-                        <input
+                          {FREQUENCY_OPTIONS}
+                        </Select>
+                      </Field>
+                      <Field label="Due day">
+                        <TextInput
                           inputMode="numeric"
                           value={draft.dueDayText}
                           onChange={(event) => {
@@ -651,10 +681,9 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                             }));
                           }}
                         />
-                      </label>
-                      <label className="field">
-                        Expected amount
-                        <input
+                      </Field>
+                      <Field label="Expected amount">
+                        <TextInput
                           value={draft.expectedAmountText}
                           onChange={(event) => {
                             const { value } = event.currentTarget;
@@ -664,36 +693,33 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                             }));
                           }}
                         />
-                      </label>
-                      <button
-                        type="button"
-                        className="primary"
+                      </Field>
+                      <Button
+                        variant="primary"
                         onClick={() => void handleAcceptSuggestion(suggestion, draft)}
                       >
                         Accept edited
-                      </button>
-                      <button type="button" onClick={() => setEditingSuggestionKey(null)}>
-                        Cancel
-                      </button>
+                      </Button>
+                      <Button onClick={() => setEditingSuggestionKey(null)}>Cancel</Button>
                     </div>
                   ) : (
                     <div className="entity-actions-cell">
                       <span className="muted">
-                        due day {suggestion.due_day}, expected {toCurrency(suggestion.expected_amount_cents)}
+                        due day {suggestion.due_day}, expected{" "}
+                        <ExpectedAmount cents={suggestion.expected_amount_cents} />
                       </span>
-                      <button
-                        type="button"
-                        className="primary"
+                      <Button
+                        variant="primary"
                         onClick={() => void handleAcceptSuggestion(suggestion)}
                       >
                         Accept
-                      </button>
-                      <button type="button" onClick={() => setEditingSuggestionKey(key)}>
+                      </Button>
+                      <Button onClick={() => setEditingSuggestionKey(key)}>
                         Edit before accept
-                      </button>
-                      <button type="button" onClick={() => void handleDismissSuggestion(suggestion)}>
+                      </Button>
+                      <Button onClick={() => void handleDismissSuggestion(suggestion)}>
                         Dismiss
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </li>
@@ -701,7 +727,19 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
             })}
           </ul>
         )}
-      </section>
+      </Card>
+
+      <ConfirmDialog
+        open={pendingDeleteId !== null}
+        title="Delete recurring bill"
+        message="Delete this recurring bill definition? This cannot be undone."
+        confirmLabel="Delete recurring bill"
+        tone="danger"
+        onConfirm={() => {
+          if (pendingDeleteId !== null) void handleDeleteRecurring(pendingDeleteId);
+        }}
+        onCancel={() => setPendingDeleteId(null)}
+      />
     </section>
   );
 }

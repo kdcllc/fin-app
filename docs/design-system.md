@@ -1,0 +1,114 @@
+# fin-app design system
+
+Single reference for every UI worker. Tokens live in `src/styles/tokens.css`; styles are split under `src/styles/` and indexed by `src/App.css`.
+
+## Direction and rationale
+
+The `ui-ux-pro-max` design-system search for "fintech personal finance dashboard" recommended Minimalism / Swiss style (clean, high contrast, grid-based, subtle 200-250 ms hover, sharp shadows), IBM Plex Sans typography, and flagged "playful design" and "AI purple/pink gradients" as things to avoid. Its gold/purple marketing palette and web-font import are rejected for this product: it is an offline desktop ledger (CSP, no network fonts) and users scan numbers for long sessions. Following the `frontend-design` guidance (commit to one intentional direction, avoid templated defaults) the direction is **quiet ledger**: neutral cool-grey surfaces, one restrained blue accent, semantic status colours that never carry meaning alone, and a system font stack (Inter first when installed, else the OS UI font) with tabular numerals for money.
+
+- Palette: cool neutrals (`#f6f7f9` / `#14171c` backgrounds), accent blue `#2456c7` (light) / `#7aa2f0` (dark), status green/red/amber/blue each with a subtle `-bg` tint.
+- Type scale: `--text-xs` 0.75rem, `-sm` 0.8125, `-base` 0.9375, `-lg` 1.0625, `-xl` 1.25, `-2xl` 1.5; leading 1.25 / 1.5; weights 400/500/600.
+- Spacing: 4 px base, `--space-1` (0.25rem) to `--space-8` (2.5rem).
+
+## Tokens
+
+| Group | Tokens |
+|---|---|
+| Surfaces | `--color-bg`, `--color-surface`, `--color-surface-raised`, `--color-surface-sunken`, `--color-hover`, `--color-overlay` |
+| Text | `--color-text`, `--color-text-muted`, `--color-text-inverse` |
+| Borders | `--color-border`, `--color-border-strong` |
+| Accent | `--color-accent`, `--color-accent-hover`, `--color-accent-text` |
+| Status | `--color-positive`, `--color-negative`, `--color-warning`, `--color-info`, each with `-bg` |
+| Ledger | `--color-row-band`, `--color-row-selected`, `--color-row-editing`, `--color-focus-ring` |
+| Type | `--font-sans`, `--font-mono`, `--text-xs`..`--text-2xl`, `--leading-tight/normal`, `--font-weight-regular/medium/semibold` |
+| Space | `--space-1`..`--space-8` |
+| Shape | `--radius-sm/md/lg/full`, `--shadow-sm/md/lg` |
+| Sizing | `--row-height`, `--control-height`, `--cell-padding-y/x`, `--sidebar-width` |
+| Motion | `--duration-fast` (120ms), `--duration-normal` (200ms); both `0ms` under `prefers-reduced-motion: reduce` |
+
+Legacy aliases `--bg --panel --text --muted --border --accent --accent-text --hover --error` remain and map to the tokens above; new code uses the `--color-*` names. Colour literals are allowed only in `tokens.css`.
+
+## Themes
+
+Default follows the OS (`prefers-color-scheme`). `data-theme="light|dark"` on `<html>` forces a theme. Dark values are defined twice, identically: under `[data-theme="dark"]` and under `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }`. Use `src/ui-preferences.ts` (`applyUiPreferences`, `resolveTheme`, `useResolvedTheme`) - never set the attribute by hand. Charts and canvas code read the resolved theme through `useResolvedTheme()`.
+
+## Density
+
+Comfortable is the default (no attribute). `data-density="compact"` lowers `--row-height` (2.25 to 1.75rem), `--control-height` (2.25 to 1.875rem) and cell padding. Dense tables must size rows and cells from those tokens.
+
+## Contrast (WCAG AA, computed from tokens)
+
+| Theme | Pair | Ratio |
+|---|---|---|
+| light | text `#111827` on bg `#f6f7f9` | 16.55 |
+| light | text on surface `#ffffff` | 17.74 |
+| light | muted `#4b5563` on bg | 7.05 |
+| light | muted on surface | 7.56 |
+| light | muted on surface-sunken `#eceef2` | 6.51 |
+| light | negative `#b3261e` on surface | 6.54 |
+| light | accent-text `#ffffff` on accent `#2456c7` | 6.50 |
+| dark | text `#f1f3f6` on bg `#14171c` | 16.16 |
+| dark | text on surface `#1b1f26` | 14.87 |
+| dark | muted `#a6aebb` on bg | 8.03 |
+| dark | muted on surface | 7.39 |
+| dark | muted on surface-sunken `#101318` | 8.32 |
+| dark | negative `#ff9a92` on surface | 8.10 |
+| dark | accent-text `#0b1020` on accent `#7aa2f0` | 7.44 |
+
+All at or above 4.5:1.
+
+## Component inventory (`src/components/`, exported from `src/components/index.ts`)
+
+Button and IconButton, Toolbar and ToolbarButton, Tabs and TabPanel (a tab item takes an optional decorative `icon`, hidden from assistive tech), Card and StatCard (KPI tile), Field, TextInput, Select and Checkbox, Dialog and ConfirmDialog, DataTable, Money, ColumnChooser, and the feedback set StatusBar, EmptyState, Spinner, Skeleton, InlineAlert and PageHeader.
+
+## Layout rules
+
+Sidebar (`--sidebar-width`) on the left, a tab strip above the content (the pinned page tab plus register and reconcile tabs), then a single scrolling `.content` area with `--space-5` / `--space-6` padding. One `h1` per page. Pages never hard-code widths that break at 1024 px.
+
+## Page classes
+
+- **Dense ledger** (register, reconcile, bills grid, import review, statements): tables fill the width, rows use `--row-height`, banded with `--color-row-band`, selection `--color-row-selected`, editing `--color-row-editing`; few cards, many rows; keyboard first.
+- **Fintech card** (dashboard, reports, accounts overview, settings, ask): `--color-surface-raised` cards with `--radius-lg` and `--shadow-sm`, KPI tiles, generous spacing.
+
+## Money display
+
+Integer cents only; format at the edge. Amounts use `font-variant-numeric: tabular-nums` and are right-aligned. Negatives render in `--color-negative` with a leading minus; colour is never the only signal (keep the sign, a label or an icon). Positive deltas may use `--color-positive` but also carry a sign or label.
+
+## Focus and keyboard
+
+Global `:focus-visible` outline uses `--color-focus-ring` (2 px, 2 px offset); never remove it without a replacement. Every interactive element is reachable by keyboard, has an accessible name, and icon-only buttons have `aria-label`. Hit targets are at least `--control-height` tall. Transitions use the duration tokens only.
+
+Shell shortcuts (`src/shell/use-shortcuts.ts`, one window keydown listener):
+
+- Ctrl/Cmd+K opens the command palette.
+- Ctrl+W closes the active tab and is ignored on the pinned tab. Cmd+W on macOS is never intercepted, so the native Close Window command from `Menu::default` (`src-tauri/src/lib.rs`) keeps working (D11). The palette footer hint reads "Ctrl+W closes tab".
+- Ctrl+Tab and Ctrl+Shift+Tab cycle the tabs.
+- Shortcuts are suppressed while another dialog is open (the palette is the only dialog that does not suppress them).
+
+Register keys (`src/pages/RegisterPage.tsx`): Enter in an entry row saves it, Esc cancels the edit (or resets the blank row), and Ctrl/Cmd+D duplicates the selected row into the blank entry row (ignored while focus is in an input, select or textarea, or a dialog is open).
+
+## Worker checklist (from `web-design-guidelines` and `vercel-react-best-practices`)
+
+- Semantic elements first (button, a, label, table, th scope); form controls have labels; errors tied with `aria-describedby`; status via `role="status"`.
+- No colour-only meaning; contrast >= 4.5:1 for text via tokens; honour `prefers-reduced-motion`.
+- Visible focus; no `outline: none` without replacement; no keyboard traps; modals trap and restore focus.
+- Responsive from 1024 px down; no horizontal page scroll; long text wraps (`overflow-wrap`).
+- Tabular numerals for numbers; `Intl` formatting for dates; truncate with `text-overflow` plus a title.
+- React: derive state during render rather than effects; stable keys; memoize only measured hot paths; clean up listeners and observers in effects; keep per-row components cheap in large lists; lazy-load heavy page code.
+
+## Palette values
+
+| Token | Light | Dark |
+|---|---|---|
+| `--color-bg` | `#f6f7f9` | `#14171c` |
+| `--color-surface` | `#ffffff` | `#1b1f26` |
+| `--color-surface-raised` | `#ffffff` | `#232831` |
+| `--color-surface-sunken` | `#eceef2` | `#101318` |
+| `--color-text` | `#111827` | `#f1f3f6` |
+| `--color-text-muted` | `#4b5563` | `#a6aebb` |
+| `--color-border` | `#d5d9e0` | `#2f353f` |
+| `--color-accent` | `#2456c7` | `#7aa2f0` |
+| `--color-positive` | `#166534` | `#5ddf8a` |
+| `--color-negative` | `#b3261e` | `#ff9a92` |
+| `--color-warning` | `#8a5a00` | `#f5c451` |
+| `--color-info` | `#1d4f91` | `#8db5f5` |
