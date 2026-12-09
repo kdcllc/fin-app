@@ -43,11 +43,14 @@ The orchestration kit (`agent-kit` v2.4.1, compiler at `.claude/skills/agent-kit
 
 | Tier | Roles | Model |
 |------|-------|-------|
-| frontier | orchestrator (main session), `evaluator`, `qa-evaluator`, `diagnostician` | `fable` |
+| frontier | orchestrator (main session) | session model |
+| frontier (subagents) | `evaluator`, `qa-evaluator`, `diagnostician` | `opus` |
 | light | `implementer`, `test-writer`, `evidence-collector` | `sonnet` |
 | fast | `terminal` | `haiku` |
 
 Re-run `/agent-kit` to upgrade the kit or re-pin models when providers rotate names.
+
+**No `fable` for subagents (permanent user rule, 2026-12-08)**: never spawn a subagent on `fable` — pass `model: opus` for frontier-tier subagents (and for fix-cycle 3, which the kit map pins to `fable`) and log `opus` as the requested model. Kit files (`agent-kit-models.map.md`, `.claude/agents/*.md`) still pin `fable` until `/agent-kit` is re-run to re-pin frontier → `opus`; the explicit spawn argument overrides them meanwhile. Resuming an agent that was started on `fable` counts as using `fable` — spawn a fresh `opus` agent instead.
 
 **Kit guard**: kit-owned files are read-only for agents (`_kit/kit-guard.sh` hook);
 `bash .claude/skills/agent-kit/bin/emit.sh --check` reports edited kit files.

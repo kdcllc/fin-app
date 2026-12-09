@@ -3,6 +3,10 @@ mod db;
 mod gnucash_book;
 mod gnucash_reader;
 mod gnucash_xml;
+mod hardware;
+mod llm_ollama;
+mod llm_types;
+mod readonly_sql;
 mod report_csv;
 mod report_pdf;
 mod report_xlsx;
@@ -99,6 +103,7 @@ pub fn run() {
     builder
         .manage(db::OpenBookState::new())
         .manage(shared_book::SharedSession::new())
+        .manage(llm_ollama::LlmState::default())
         .setup(|app| {
             #[cfg(desktop)]
             if cfg!(target_os = "macos") {
@@ -132,7 +137,14 @@ pub fn run() {
             gnucash_reader::gnucash_list_accounts,
             gnucash_reader::gnucash_list_transactions,
             gnucash_book::gnucash_read_book,
-            statement_file::read_statement_file
+            statement_file::read_statement_file,
+            llm_ollama::llm_status,
+            llm_ollama::llm_list_models,
+            llm_ollama::llm_loaded_models,
+            llm_ollama::llm_chat,
+            llm_ollama::llm_cancel,
+            hardware::hardware_profile,
+            readonly_sql::readonly_sql_query
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

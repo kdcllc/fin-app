@@ -9,6 +9,13 @@
 import type { BatchStatement, Database, ExecuteResult } from "./db";
 import { createAccountsRepo, type AccountsRepo } from "./repositories/accounts";
 import { createStatementsRepo, type StatementsRepo } from "./repositories/statements";
+import { createAgentQueriesRepo, type AgentQueriesRepo } from "./repositories/agent-queries";
+import { createChatRepo, type ChatRepo } from "./repositories/chat";
+import {
+  createTaxLinesRepo,
+  resolveEffectiveTaxLines,
+  type TaxLinesRepo,
+} from "./repositories/tax-lines";
 import { createAccountViewsRepo } from "./repositories/account-views";
 import type { AccountViewsRepo } from "./account-view-types";
 import { createCategoriesRepo, type CategoriesRepo } from "./repositories/categories";
@@ -224,6 +231,77 @@ export {
 } from "./account-views";
 export { createAccountViewsRepo } from "./repositories/account-views";
 export { createStatementsRepo } from "./repositories/statements";
+export { createAgentQueriesRepo } from "./repositories/agent-queries";
+export type { AgentQueriesRepo } from "./repositories/agent-queries";
+export { createChatRepo } from "./repositories/chat";
+export type { ChatRepo } from "./repositories/chat";
+export { createTaxLinesRepo, resolveEffectiveTaxLines };
+export type { TaxLinesRepo };
+export type {
+  ChatRole,
+  GpuInfo,
+  GpuVendor,
+  HardwareProfile,
+  HardwareTier,
+  JsonSchema,
+  LlmChatOptions,
+  LlmChatRequest,
+  LlmChatResult,
+  LlmError,
+  LlmErrorKind,
+  LlmMessage,
+  LlmModelInfo,
+  LlmProvider,
+  LlmStreamEvent,
+  LlmToolCall,
+  LlmToolSpec,
+  LoadedModel,
+  LocalOnlyMode,
+  ModelRecommendation,
+  OllamaStatus,
+  ReadonlySqlResult,
+} from "./llm-types";
+export type {
+  AccountNode,
+  AgentTool,
+  AgentToolContext,
+  DatePreset,
+  DateRangeArg,
+  Money,
+  Provenance,
+  ReadonlySqlPort,
+  SplitAggregateRow,
+  SplitDetailRow,
+  SplitFilter,
+  SplitGroupBy,
+  ToolResult,
+} from "./agent-tool-types";
+export type {
+  AccountTaxLineMapping,
+  ChatConversation,
+  ChatMessageRecord,
+  ChatToolCallRecord,
+  NewChatMessage,
+  NewChatToolCall,
+  TaxLine,
+  TaxLineKind,
+} from "./chat-types";
+export {
+  RECOMMENDATIONS_VERSION,
+  classifyHardwareTier,
+  isToolCapableLocalModel,
+  recommendModel,
+} from "./model-policy";
+export { createAgentToolCatalog, formatMoney, resolveDateRange } from "./agent-tools";
+export {
+  AGENT_SYSTEM_PROMPT,
+  MAX_TOOL_ROUNDS,
+  TAX_DISCLAIMER,
+  cancelAgentTurn,
+  runAgentTurn,
+  toolResultMessage,
+} from "./agent-loop";
+export type { AgentAnswer, AgentEvent, AgentLoopDeps, AgentTurnInput } from "./agent-loop";
 export type { StatementCommitInput, StatementsRepo } from "./repositories/statements";
 export {
   DEFAULT_MATCH_WINDOW_DAYS,
@@ -385,6 +463,9 @@ export type {
 /** Every repository, wired to one database connection. */
 export interface Repositories {
   accounts: AccountsRepo;
+  agentQueries: AgentQueriesRepo;
+  chat: ChatRepo;
+  taxLines: TaxLinesRepo;
   accountViews: AccountViewsRepo;
   categories: CategoriesRepo;
   importLog: ImportLogRepo;
@@ -409,6 +490,9 @@ export function createRepositories(db: Database): Repositories {
     const ledger = createLedgerRepo(database);
     const repos: Repositories = {
       accounts: createAccountsRepo(database, ledger),
+      agentQueries: createAgentQueriesRepo(database),
+      chat: createChatRepo(database),
+      taxLines: createTaxLinesRepo(database),
       accountViews: createAccountViewsRepo(database),
       categories: createCategoriesRepo(database, ledger),
       importLog: createImportLogRepo(database),

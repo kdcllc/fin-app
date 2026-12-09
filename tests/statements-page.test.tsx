@@ -51,6 +51,10 @@ function accountSelect(): HTMLSelectElement {
   return screen.getByLabelText("Account") as HTMLSelectElement;
 }
 
+async function findAccountSelect(): Promise<HTMLSelectElement> {
+  return (await screen.findByLabelText("Account")) as HTMLSelectElement;
+}
+
 function lineRows(): HTMLElement[] {
   const table = document.querySelector(".statements-lines") as HTMLElement;
   return within(table).getAllByRole("row").slice(1);
@@ -71,7 +75,7 @@ async function ledgerRows(accountId: number) {
 
 async function importChecking(user: ReturnType<typeof userEvent.setup>) {
   await choose(user, "ofx/checking-v1.ofx");
-  await user.selectOptions(accountSelect(), "Checking Q");
+  await user.selectOptions(await findAccountSelect(), "Checking Q");
   await user.click(screen.getByRole("button", { name: "Review" }));
   await user.click(await screen.findByRole("button", { name: "Import 5 lines" }));
   await screen.findByText("Imported 5, linked 0, skipped 0, not read 2.");
@@ -121,7 +125,7 @@ describe("StatementsPage", () => {
     await screen.findByText("checking-v1.ofx");
     const names = Array.from(accountSelect().options).map((o) => o.text);
     expect(names).toEqual(["Choose an account…", "Checking Q", "Card Q"]);
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     const counterpart = (await screen.findByLabelText(
       "Counterpart for line 1",
@@ -150,7 +154,7 @@ describe("StatementsPage", () => {
     const unread = screen.getByRole("table", { name: "Lines that could not be read" });
     expect(within(unread).getAllByRole("row")).toHaveLength(3);
 
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Import 5 lines" });
 
@@ -182,7 +186,7 @@ describe("StatementsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await choose(user, "ofx/checking-v1.ofx");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Import 5 lines" });
     const unread = screen.getByRole("table", { name: "Lines that could not be read" });
@@ -214,7 +218,7 @@ describe("StatementsPage", () => {
       "MONEYMRKT …BBB (1 lines)",
     ]);
     await user.selectOptions(select, "MONEYMRKT …BBB (1 lines)");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     expect((await screen.findByRole("alert")).textContent).toContain("EUR");
   });
@@ -252,7 +256,7 @@ describe("StatementsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await choose(user, "ofx/checking-v1.ofx");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Import 5 lines" });
     const row = lineRows().find((r) => (r.textContent ?? "").includes("Matches existing"))!;
@@ -283,7 +287,7 @@ describe("StatementsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await choose(user, "ofx/checking-v1.ofx");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Import 5 lines" });
     const row = lineRows().find((r) => (r.textContent ?? "").includes("Matches existing"))!;
@@ -296,7 +300,7 @@ describe("StatementsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await choose(user, "ofx/checking-v1.ofx");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Import 5 lines" });
     await user.selectOptions(within(rowWith("-$80.00")).getByLabelText(/^Action for line/), "Skip");
@@ -357,7 +361,7 @@ describe("StatementsPage", () => {
       within(screen.getByRole("table", { name: "CSV preview" })).getAllByRole("row"),
     ).toHaveLength(5);
     await user.click(screen.getByRole("button", { name: "Apply mapping" }));
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await user.click(await screen.findByRole("button", { name: "Import 4 lines" }));
     await screen.findByText("Imported 4, linked 0, skipped 0, not read 0.");
@@ -396,7 +400,7 @@ describe("StatementsPage", () => {
     renderPage();
     await mapBankSigned(user);
     await user.click(screen.getByRole("button", { name: "Apply mapping" }));
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await user.click(await screen.findByRole("button", { name: "Import 4 lines" }));
     await screen.findByText("Imported 4, linked 0, skipped 0, not read 0.");
@@ -406,7 +410,7 @@ describe("StatementsPage", () => {
     await choose(user, "csv/card-debit-credit.csv");
     const preview = await screen.findByRole("table", { name: "CSV preview" });
     expect(within(preview).getByText("Details")).toBeTruthy();
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await waitFor(() =>
       expect((screen.getByLabelText("Delimiter") as HTMLSelectElement).value).toBe(","),
     );
@@ -441,7 +445,7 @@ describe("StatementsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await choose(user, "ofx/checking-v1.ofx");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await user.click(await screen.findByRole("button", { name: "Import 5 lines" }));
     expect((await screen.findByRole("alert")).textContent).toBe("boom");
@@ -470,7 +474,7 @@ describe("StatementsPage", () => {
     await screen.findByText("checking-v1.ofx");
     await waitFor(() => expect(accountSelect().options.length).toBeGreaterThan(1));
     expect(Array.from(accountSelect().options).map((o) => o.text)).not.toContain("Old Savings");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     const counterpart = (await screen.findByLabelText(
       "Counterpart for line 1",
@@ -483,7 +487,7 @@ describe("StatementsPage", () => {
     renderPage();
     await mapBankSigned(user);
     await user.click(screen.getByRole("button", { name: "Apply mapping" }));
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await user.click(await screen.findByRole("button", { name: "Import 4 lines" }));
     await screen.findByText("Imported 4, linked 0, skipped 0, not read 0.");
@@ -495,7 +499,7 @@ describe("StatementsPage", () => {
     renderPage();
     await mapBankSigned(user);
     await user.click(screen.getByRole("button", { name: "Apply mapping" }));
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await user.click(await screen.findByRole("button", { name: "Import 4 lines" }));
     await screen.findByText("Imported 4, linked 0, skipped 0, not read 0.");
@@ -508,7 +512,7 @@ describe("StatementsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await choose(user, "ofx/checking-v1.ofx");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Import 5 lines" });
     const row = rowWith("-$45.67");
@@ -530,7 +534,7 @@ describe("StatementsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await choose(user, "ofx/checking-v1.ofx");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Import 5 lines" });
     expect(screen.getAllByText("(uncategorized)").length).toBeGreaterThan(0);
@@ -540,7 +544,7 @@ describe("StatementsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await choose(user, "ofx/checking-v1.ofx");
-    await user.selectOptions(accountSelect(), "Checking Q");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Import 5 lines" });
     await user.selectOptions(within(rowWith("-$80.00")).getByLabelText(/^Action for line/), "Skip");

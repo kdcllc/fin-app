@@ -31,6 +31,11 @@ describe("test database schema (v9 ledger)", () => {
         "csv_profiles",
         "statement_imports",
         "statement_import_lines",
+        "chat_conversations", // migration 0015
+        "chat_messages",
+        "chat_tool_calls",
+        "tax_lines",
+        "account_tax_lines",
       ]),
     );
     for (const dropped of ["payments", "categories", "payment_exports", "gnucash_matches"]) {
@@ -738,5 +743,249 @@ describe("account view tables (migration 0014)", () => {
     await expect(t.db.execute(insert, ["reports_page"])).rejects.toThrow();
     await t.db.execute(insert, ["accounts_page"]);
     expect(await t.db.select("SELECT 1 FROM account_view_state")).toHaveLength(1);
+  });
+});
+
+describe("migration 0015 ledger chat", () => {
+  let t: TestDb;
+  beforeEach(() => (t = openTestDb()));
+  afterEach(() => t.close());
+
+  const EXPECTED_TAX_LINES: Array<[string, string, string | null, string]> = [
+    ["SCH_A_MEDICAL", "Schedule A", "1", "deduction"],
+    ["SCH_A_STATE_LOCAL_TAX", "Schedule A", "5a", "deduction"],
+    ["SCH_A_REAL_ESTATE_TAX", "Schedule A", "5b", "deduction"],
+    ["SCH_A_PERSONAL_PROPERTY_TAX", "Schedule A", "5c", "deduction"],
+    ["SCH_A_MORTGAGE_INTEREST", "Schedule A", "8a", "deduction"],
+    ["SCH_A_CHARITY_CASH", "Schedule A", "11", "deduction"],
+    ["SCH_A_CHARITY_NONCASH", "Schedule A", "12", "deduction"],
+    ["SCH_C_GROSS_RECEIPTS", "Schedule C", "1", "business_income"],
+    ["SCH_C_ADVERTISING", "Schedule C", "8", "business_expense"],
+    ["SCH_C_CAR_TRUCK", "Schedule C", "9", "business_expense"],
+    ["SCH_C_COMMISSIONS", "Schedule C", "10", "business_expense"],
+    ["SCH_C_CONTRACT_LABOR", "Schedule C", "11", "business_expense"],
+    ["SCH_C_INSURANCE", "Schedule C", "15", "business_expense"],
+    ["SCH_C_INTEREST_OTHER", "Schedule C", "16b", "business_expense"],
+    ["SCH_C_LEGAL_PROFESSIONAL", "Schedule C", "17", "business_expense"],
+    ["SCH_C_OFFICE", "Schedule C", "18", "business_expense"],
+    ["SCH_C_RENT_OTHER", "Schedule C", "20b", "business_expense"],
+    ["SCH_C_REPAIRS", "Schedule C", "21", "business_expense"],
+    ["SCH_C_SUPPLIES", "Schedule C", "22", "business_expense"],
+    ["SCH_C_TAXES_LICENSES", "Schedule C", "23", "business_expense"],
+    ["SCH_C_TRAVEL", "Schedule C", "24a", "business_expense"],
+    ["SCH_C_MEALS", "Schedule C", "24b", "business_expense"],
+    ["SCH_C_UTILITIES", "Schedule C", "25", "business_expense"],
+    ["SCH_C_OTHER", "Schedule C", "27a", "business_expense"],
+    ["W2_WAGES", "Form W-2", null, "income"],
+    ["F1099_INT", "Form 1099-INT", null, "income"],
+    ["F1099_DIV", "Form 1099-DIV", null, "income"],
+    ["F1099_NEC", "Form 1099-NEC/MISC", null, "income"],
+    ["HSA_CONTRIB", "Form 8889", null, "info"],
+    ["HSA_DIST", "Form 8889", null, "info"],
+  ];
+
+  async function rootId(role: string): Promise<number> {
+    const [row] = await t.db.select<{ id: number }>(
+      "SELECT id FROM accounts WHERE system_role = ?",
+      [role],
+    );
+    return row.id;
+  }
+
+  async function addAccount(name: string, type: string, parent: number): Promise<number> {
+    return (
+      await t.db.execute("INSERT INTO accounts (name, type, parent_id) VALUES (?, ?, ?)", [
+        name,
+        type,
+        parent,
+      ])
+    ).lastInsertId;
+  }
+
+  async function addConversation(): Promise<number> {
+    return (await t.db.execute("INSERT INTO chat_conversations (title) VALUES ('Chat')"))
+      .lastInsertId;
+  }
+
+  async function addMessage(conversationId: number, seq = 1, role = "user"): Promise<number> {
+    return (
+      await t.db.execute(
+        "INSERT INTO chat_messages (conversation_id, seq, role, content) VALUES (?, ?, ?, 'hi')",
+        [conversationId, seq, role],
+      )
+    ).lastInsertId;
+  }
+
+  async function addToolCall(messageId: number, seq = 1, ok = 1): Promise<number> {
+    return (
+      await t.db.execute(
+        "INSERT INTO chat_tool_calls (message_id, seq, tool_name, args_json, result_json, ok) VALUES (?, ?, 'x', '{}', '{}', ?)",
+        [messageId, seq, ok],
+      )
+    ).lastInsertId;
+  }
+
+  it("seeds exactly the 30 tax lines in order with NULL txf_code", async () => {
+    const rows = await t.db.select<{
+      code: string;
+      form: string;
+      line: string | null;
+      kind: string;
+      txf_code: string | null;
+      sort_order: number;
+      archived: number;
+    }>("SELECT * FROM tax_lines ORDER BY sort_order");
+    expect(rows).toHaveLength(30);
+    expect(rows.map((r) => [r.code, r.form, r.line, r.kind])).toEqual(EXPECTED_TAX_LINES);
+    expect(rows.every((r) => r.txf_code === null && r.archived === 0)).toBe(true);
+    const orders = rows.map((r) => r.sort_order);
+    expect([...orders].sort((a, b) => a - b)).toEqual(orders);
+    expect(new Set(orders).size).toBe(30);
+  });
+
+  it("cascades conversation -> messages -> tool calls", async () => {
+    const conv = await addConversation();
+    const msg = await addMessage(conv);
+    await addToolCall(msg);
+    await t.db.execute("DELETE FROM chat_conversations WHERE id = ?", [conv]);
+    expect(await t.db.select("SELECT 1 FROM chat_messages")).toEqual([]);
+    expect(await t.db.select("SELECT 1 FROM chat_tool_calls")).toEqual([]);
+  });
+
+  it("deleting an account removes its account_tax_lines row", async () => {
+    const acct = await addAccount("Mortgage Interest", "EXPENSE", await rootId("root_expense"));
+    const [line] = await t.db.select<{ id: number }>(
+      "SELECT id FROM tax_lines WHERE code = 'SCH_A_MORTGAGE_INTEREST'",
+    );
+    await t.db.execute("INSERT INTO account_tax_lines (account_id, tax_line_id) VALUES (?, ?)", [
+      acct,
+      line.id,
+    ]);
+    expect(await t.db.select("SELECT 1 FROM account_tax_lines")).toHaveLength(1);
+    await t.db.execute("DELETE FROM accounts WHERE id = ?", [acct]);
+    expect(await t.db.select("SELECT 1 FROM account_tax_lines")).toEqual([]);
+  });
+
+  it("enforces role, kind, ok and uniqueness constraints", async () => {
+    const conv = await addConversation();
+    await expect(addMessage(conv, 1, "system")).rejects.toThrow();
+    const msg = await addMessage(conv, 1, "assistant");
+    await expect(addMessage(conv, 1, "user")).rejects.toThrow();
+    await expect(addToolCall(msg, 1, 2)).rejects.toThrow();
+    await addToolCall(msg, 1, 1);
+    await expect(addToolCall(msg, 1, 0)).rejects.toThrow();
+    await expect(
+      t.db.execute(
+        "INSERT INTO tax_lines (code, form, label, kind, sort_order) VALUES ('BAD', 'F', 'L', 'bogus', 99)",
+      ),
+    ).rejects.toThrow();
+    await expect(
+      t.db.execute(
+        "INSERT INTO chat_messages (conversation_id, seq, role, content, figure_check_ok) VALUES (?, 9, 'user', 'x', 2)",
+        [conv],
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("creates the four v_ai_* views and nothing else uses the prefix", async () => {
+    const views = await t.db.select<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE name LIKE 'v\\_ai\\_%' ESCAPE '\\' ORDER BY name",
+    );
+    expect(views.map((v) => v.name)).toEqual([
+      "v_ai_accounts",
+      "v_ai_splits",
+      "v_ai_tax_lines",
+      "v_ai_transactions",
+    ]);
+    expect(await t.db.select("SELECT * FROM v_ai_tax_lines")).toHaveLength(30);
+    await t.db.execute("UPDATE tax_lines SET archived = 1 WHERE code = 'HSA_DIST'");
+    const visible = await t.db.select<{ code: string }>("SELECT code FROM v_ai_tax_lines");
+    expect(visible).toHaveLength(29);
+    expect(visible.map((v) => v.code)).not.toContain("HSA_DIST");
+  });
+
+  it("v_ai_accounts builds the colon-joined path and tax_line_code", async () => {
+    const housing = await addAccount("Housing", "EXPENSE", await rootId("root_expense"));
+    const mortgage = await addAccount("Mortgage Interest", "EXPENSE", housing);
+    const [line] = await t.db.select<{ id: number }>(
+      "SELECT id FROM tax_lines WHERE code = 'SCH_A_MORTGAGE_INTEREST'",
+    );
+    await t.db.execute("INSERT INTO account_tax_lines (account_id, tax_line_id) VALUES (?, ?)", [
+      mortgage,
+      line.id,
+    ]);
+    const rows = await t.db.select<{ path: string; tax_line_code: string | null }>(
+      "SELECT path, tax_line_code FROM v_ai_accounts WHERE id IN (?, ?) ORDER BY id",
+      [housing, mortgage],
+    );
+    expect(rows).toEqual([
+      { path: "Expenses:Housing", tax_line_code: null },
+      { path: "Expenses:Housing:Mortgage Interest", tax_line_code: "SCH_A_MORTGAGE_INTEREST" },
+    ]);
+  });
+
+  it("v_ai_splits returns one row per split with integer amount_cents", async () => {
+    const expense = await addAccount("Rent", "EXPENSE", await rootId("root_expense"));
+    const bank = (
+      await t.db.execute(
+        "INSERT INTO accounts (name, type, subtype, parent_id) VALUES ('Checking', 'ASSET', 'bank', ?)",
+        [await rootId("root_asset")],
+      )
+    ).lastInsertId;
+    const payee = (await t.repos.payees.insert({ name: "Landlord" })).id;
+    const txn = (
+      await t.db.execute(
+        "INSERT INTO transactions (date, payee_id, memo) VALUES ('2026-02-01', ?, 'Feb rent')",
+        [payee],
+      )
+    ).lastInsertId;
+    for (const [account, cents] of [
+      [expense, 120000],
+      [bank, -120000],
+    ]) {
+      await t.db.execute(
+        "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (?, ?, ?)",
+        [txn, account, cents],
+      );
+    }
+    const rows = await t.db.select<{
+      transaction_id: number;
+      payee: string;
+      account_path: string;
+      account_type: string;
+      amount_cents: number;
+      reconcile_state: string;
+    }>("SELECT * FROM v_ai_splits WHERE transaction_id = ? ORDER BY split_id", [txn]);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.amount_cents)).toEqual([120000, -120000]);
+    expect(rows.every((r) => Number.isInteger(r.amount_cents))).toBe(true);
+    expect(rows[0]).toMatchObject({
+      payee: "Landlord",
+      account_path: "Expenses:Rent",
+      account_type: "EXPENSE",
+      reconcile_state: "n",
+    });
+    expect(rows[1].account_path).toBe("Assets:Checking");
+    expect(await t.db.select("SELECT * FROM v_ai_transactions WHERE id = ?", [txn])).toEqual([
+      { id: txn, date: "2026-02-01", payee: "Landlord", memo: "Feb rent" },
+    ]);
+    const bare = (await t.db.execute("INSERT INTO transactions (date) VALUES ('2026-02-02')"))
+      .lastInsertId;
+    await t.db.execute(
+      "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (?, ?, 500), (?, ?, -500)",
+      [bare, expense, bare, bank],
+    );
+    expect(await t.db.select("SELECT * FROM v_ai_transactions WHERE id = ?", [bare])).toEqual([
+      { id: bare, date: "2026-02-02", payee: null, memo: null },
+    ]);
+    expect(
+      await t.db.select(
+        "SELECT payee, amount_cents FROM v_ai_splits WHERE transaction_id = ? ORDER BY split_id",
+        [bare],
+      ),
+    ).toEqual([
+      { payee: null, amount_cents: 500 },
+      { payee: null, amount_cents: -500 },
+    ]);
   });
 });

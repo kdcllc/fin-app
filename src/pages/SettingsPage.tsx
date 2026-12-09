@@ -16,6 +16,7 @@ import {
   type DownloadProgress,
 } from "../updater";
 import type { AppSettings, BackupPreferences } from "../settings";
+import { AiSettingsSection } from "./AiSettingsSection";
 import {
   closeSharedBook,
   moveBookToShared,
@@ -689,6 +690,8 @@ export function SettingsPage({
           {updateActionError}
         </p>
       )}
+
+      <AiSettingsSection />
     </section>
   );
 }

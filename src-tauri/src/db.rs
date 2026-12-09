@@ -79,6 +79,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (13, include_str!("../migrations/0013_statement_import.sql")),
     (14, include_str!("../migrations/0014_account_views.sql")),
+    (15, include_str!("../migrations/0015_ledger_chat.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -238,6 +239,14 @@ impl Default for OpenBookState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Path of the file the open connection uses (the local working copy in
+/// shared mode), or `None` when no book is open.
+// Consumed by `readonly_sql` once task 05 implements it.
+#[allow(dead_code)]
+pub(crate) fn open_book_path(state: &OpenBookState) -> Option<PathBuf> {
+    lock_book(state).as_ref().map(|book| book.path.clone())
 }
 
 /// Result of a single write statement, as the frontend consumes it.
@@ -1126,11 +1135,15 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0014).
+    /// Tables after all shipped migrations (0001–0015).
     const EXPECTED_TABLES: &[&str] = &[
+        "account_tax_lines",
         "account_view_state",
         "account_views",
         "accounts",
+        "chat_conversations",
+        "chat_messages",
+        "chat_tool_calls",
         "csv_profiles",
         "gnucash_import_links",
         "import_log",
@@ -1143,6 +1156,7 @@ mod tests {
         "statement_accounts",
         "statement_import_lines",
         "statement_imports",
+        "tax_lines",
         "transactions",
     ];
 
@@ -1240,7 +1254,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 14, "latest migration should be version 14");
+        assert_eq!(LATEST_VERSION, 15, "latest migration should be version 15");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2024,12 +2038,37 @@ mod tests {
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, &MIGRATIONS[..13]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 13);
-        apply_migrations(&mut conn, &MIGRATIONS[13..]).unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[13..14]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 14);
         let tables = table_names(&conn);
         for name in ["account_view_state", "account_views"] {
             assert!(tables.iter().any(|t| t == name), "missing table {name}");
         }
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn v14_book_upgrades_to_v15_with_chat_and_tax_tables() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..14]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 14);
+        apply_migrations(&mut conn, &MIGRATIONS[14..]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 15);
+        let tables = table_names(&conn);
+        for name in [
+            "account_tax_lines",
+            "chat_conversations",
+            "chat_messages",
+            "chat_tool_calls",
+            "tax_lines",
+        ] {
+            assert!(tables.iter().any(|t| t == name), "missing table {name}");
+        }
+        let seeded: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tax_lines", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(seeded, 30);
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }
 
@@ -2171,6 +2210,20 @@ mod tests {
             "migrated book is dirty"
         );
         assert_eq!(book_kind(&state).unwrap(), Some((fx.opts(None).kind, None)));
+    }
+
+    #[test]
+    fn open_book_path_returns_the_open_connection_file() {
+        let state = OpenBookState::new();
+        assert_eq!(open_book_path(&state), None);
+
+        let local = TempBook::new("book-path-local");
+        let state = open_session(&local.path_str());
+        assert_eq!(open_book_path(&state), Some(local.path.clone()));
+
+        let fx = SharedFixture::new("book-path-shared");
+        let state = fx.open(None);
+        assert_eq!(open_book_path(&state), Some(fx.book.path.clone()));
     }
 
     #[test]

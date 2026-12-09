@@ -1,0 +1,374 @@
+/**
+ * Settings → AI assistant section: Ollama status/endpoint, hardware profile with tier
+ * recommendation, primary-model picker, context size, SQL-tool opt-in and privacy badge.
+ * Probes degrade gracefully; the UI never issues SQL.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { hardwareProfile, llmListModels, llmLoadedModels, llmStatus } from "../llm-bridge";
+import {
+  DEFAULT_AI_SETTINGS,
+  loadAiSettings,
+  saveAiSettings,
+  validateAiSettings,
+  type AiSettings,
+} from "../ai-settings";
+import {
+  isToolCapableLocalModel,
+  recommendModel,
+  type HardwareProfile,
+  type LlmModelInfo,
+  type LoadedModel,
+  type OllamaStatus,
+} from "../core";
+
+const GIB = 2 ** 30;
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isStatus(v: unknown): v is OllamaStatus {
+  return isObject(v) && typeof v.reachable === "boolean";
+}
+
+function isHardware(v: unknown): v is HardwareProfile {
+  return (
+    isObject(v) &&
+    typeof v.cpuModel === "string" &&
+    typeof v.logicalCores === "number" &&
+    typeof v.totalRamBytes === "number" &&
+    Array.isArray(v.gpus)
+  );
+}
+
+function isModelInfo(v: unknown): v is LlmModelInfo {
+  return (
+    isObject(v) &&
+    typeof v.name === "string" &&
+    Array.isArray(v.capabilities) &&
+    typeof v.remote === "boolean" &&
+    typeof v.sizeBytes === "number"
+  );
+}
+
+function errText(e: unknown): string {
+  if (isObject(e) && typeof e.message === "string" && e.message !== "") return e.message;
+  if (e instanceof Error) return e.message;
+  return typeof e === "string" && e !== "" ? e : "unexpected error";
+}
+
+function hostPort(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host || baseUrl;
+  } catch {
+    return baseUrl;
+  }
+}
+
+function gib(bytes: number, digits = 1): string {
+  return `${(bytes / GIB).toFixed(digits)} GiB`;
+}
+
+export function AiSettingsSection() {
+  const [settings, setSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS);
+  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<OllamaStatus | null>(null);
+  const [probedUrl, setProbedUrl] = useState(DEFAULT_AI_SETTINGS.baseUrl);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [hardware, setHardware] = useState<HardwareProfile | null>(null);
+  const [hardwareError, setHardwareError] = useState<string | null>(null);
+  const [models, setModels] = useState<LlmModelInfo[]>([]);
+  const [loadedModels, setLoadedModels] = useState<LoadedModel[]>([]);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [loadedError, setLoadedError] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const probeSeq = useRef(0);
+
+  const probe = useCallback(async (baseUrl: string) => {
+    const seq = ++probeSeq.current;
+    setProbing(true);
+    setProbedUrl(baseUrl);
+    const [st, hw] = await Promise.allSettled([llmStatus(baseUrl), hardwareProfile()]);
+    if (seq !== probeSeq.current) return;
+
+    if (hw.status === "fulfilled" && isHardware(hw.value)) {
+      setHardware(hw.value);
+      setHardwareError(null);
+    } else {
+      setHardware(null);
+      setHardwareError(hw.status === "rejected" ? errText(hw.reason) : "no data returned");
+    }
+
+    let reachable = false;
+    if (st.status === "fulfilled" && isStatus(st.value)) {
+      setStatus(st.value);
+      setStatusError(st.value.error);
+      reachable = st.value.reachable;
+    } else {
+      setStatus(null);
+      setStatusError(st.status === "rejected" ? errText(st.reason) : null);
+    }
+
+    setModels([]);
+    setLoadedModels([]);
+    setModelsError(null);
+    setLoadedError(null);
+    if (reachable) {
+      const [ms, ls] = await Promise.allSettled([llmListModels(baseUrl), llmLoadedModels(baseUrl)]);
+      if (seq !== probeSeq.current) return;
+      if (ms.status === "fulfilled" && Array.isArray(ms.value)) {
+        setModels(ms.value.filter(isModelInfo));
+      } else {
+        setModelsError(ms.status === "rejected" ? errText(ms.reason) : "no model list returned");
+      }
+      if (ls.status === "fulfilled" && Array.isArray(ls.value)) {
+        setLoadedModels(
+          ls.value.filter(
+            (l): l is LoadedModel =>
+              isObject(l) && typeof l.name === "string" && typeof l.sizeBytes === "number",
+          ),
+        );
+      } else {
+        setLoadedError(
+          ls.status === "rejected" ? errText(ls.reason) : "no loaded-model list returned",
+        );
+      }
+    }
+    setProbing(false);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const seqRef = probeSeq;
+    void (async () => {
+      let s = DEFAULT_AI_SETTINGS;
+      try {
+        const r = await loadAiSettings();
+        if (isObject(r) && typeof r.baseUrl === "string") s = { ...DEFAULT_AI_SETTINGS, ...r };
+      } catch {
+        // fall back to defaults
+      }
+      if (cancelled) return;
+      setSettings(s);
+      setLoaded(true);
+      await probe(s.baseUrl);
+    })();
+    return () => {
+      cancelled = true;
+      seqRef.current++;
+    };
+  }, [probe]);
+
+  const validation = useMemo(() => validateAiSettings(settings), [settings]);
+  const toolModels = useMemo(() => models.filter(isToolCapableLocalModel), [models]);
+  const recommendation = useMemo(
+    () => (hardware ? recommendModel(hardware, models, loadedModels) : null),
+    [hardware, models, loadedModels],
+  );
+
+  const selectedModel =
+    settings.primaryModel ?? (recommendation ? recommendation.installedChoice : null);
+  const reachable = status?.reachable === true;
+  const localOnly = status?.localOnly ?? "unknown";
+  const firstCandidate = recommendation?.candidates[0] ?? "qwen3.5:9b";
+
+  async function handleSave() {
+    setSaveMessage(null);
+    setSaveError(null);
+    setSaving(true);
+    try {
+      await saveAiSettings({ ...settings, primaryModel: selectedModel });
+      setSettings((s) => ({ ...s, primaryModel: selectedModel }));
+      setSaveMessage("AI settings saved.");
+    } catch (e) {
+      setSaveError(errText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleRefresh() {
+    void probe(validation.ok ? settings.baseUrl : probedUrl);
+  }
+
+  const gpu = hardware?.primaryGpu ?? null;
+
+  return (
+    <div>
+      <h2>AI assistant</h2>
+
+      {!loaded ? (
+        <p className="muted">Loading AI settings…</p>
+      ) : reachable ? (
+        <p>
+          Ollama {status?.version ?? "(unknown version)"} at <code>{probedUrl}</code>
+        </p>
+      ) : (
+        <div>
+          <p>
+            Ollama not detected at <code>{probedUrl}</code>
+          </p>
+          {statusError !== null && <p className="muted">{statusError}</p>}
+          <p className="muted">
+            Install Ollama from ollama.com/download, start it, then press Refresh.
+          </p>
+        </div>
+      )}
+      <button type="button" disabled={probing || !loaded} onClick={handleRefresh}>
+        {probing ? "Checking…" : "Refresh"}
+      </button>
+
+      <label className="field">
+        Ollama endpoint
+        <input
+          type="text"
+          value={settings.baseUrl}
+          onChange={(e) => {
+            const baseUrl = e.currentTarget.value;
+            setSettings((s) => ({ ...s, baseUrl }));
+          }}
+        />
+      </label>
+      {!validation.ok && (
+        <p className="error" role="alert">
+          {validation.errors.join("; ")}
+        </p>
+      )}
+
+      <h3>Hardware</h3>
+      {hardware === null ? (
+        <p className="muted">
+          Hardware details unavailable{hardwareError !== null ? `: ${hardwareError}` : ""}
+        </p>
+      ) : (
+        <div>
+          <p>CPU: {hardware.cpuModel}</p>
+          <p>Logical cores: {hardware.logicalCores}</p>
+          <p>RAM: {gib(hardware.totalRamBytes)}</p>
+          <p>
+            {gpu === null
+              ? "No dedicated GPU detected"
+              : `GPU: ${gpu.name} — VRAM: ${gpu.vramBytes === null ? "unknown" : gib(gpu.vramBytes)}`}
+          </p>
+          {recommendation !== null && (
+            <div>
+              <p>Hardware tier: {recommendation.tier}</p>
+              <p>
+                Recommended: {recommendation.installedChoice ?? firstCandidate} —{" "}
+                {recommendation.reason}
+              </p>
+              {recommendation.warnings.length > 0 && (
+                <ul>
+                  {recommendation.warnings.map((w) => (
+                    <li key={w} className="muted">
+                      {w}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <h3>Model</h3>
+      {modelsError !== null && <p className="error">{modelsError}</p>}
+      {loadedError !== null && (
+        <p className="muted">Loaded-model details unavailable: {loadedError}</p>
+      )}
+      {toolModels.length === 0 ? (
+        <p className="muted">
+          {`No tool-capable local model installed. Run \`ollama pull ${firstCandidate}\`.`}
+        </p>
+      ) : (
+        <label className="field">
+          Primary model
+          <select
+            value={selectedModel ?? ""}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              setSettings((s) => ({ ...s, primaryModel: v === "" ? null : v }));
+            }}
+          >
+            {selectedModel === null && <option value="">(none)</option>}
+            {toolModels.map((m) => {
+              const detail = [m.parameterSize, m.quantization].filter(Boolean).join(", ");
+              const rec =
+                settings.primaryModel === null && m.name === recommendation?.installedChoice
+                  ? " (recommended)"
+                  : "";
+              return (
+                <option key={m.name} value={m.name}>
+                  {m.name}
+                  {detail !== "" ? ` — ${detail}` : ""}
+                  {rec}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      )}
+
+      <label className="field">
+        Context size
+        <input
+          type="number"
+          inputMode="numeric"
+          min={4096}
+          max={65536}
+          step={1024}
+          value={Number.isNaN(settings.numCtx) ? "" : settings.numCtx}
+          onChange={(e) => {
+            const numCtx = e.currentTarget.valueAsNumber;
+            setSettings((s) => ({ ...s, numCtx }));
+          }}
+        />
+      </label>
+      {recommendation !== null && (
+        <p className="muted">Recommended for this hardware: {recommendation.numCtx}</p>
+      )}
+
+      <label className="field checkbox">
+        <input
+          type="checkbox"
+          checked={settings.sqlToolEnabled}
+          onChange={(e) => {
+            const sqlToolEnabled = e.currentTarget.checked;
+            setSettings((s) => ({ ...s, sqlToolEnabled }));
+          }}
+        />
+        Allow the assistant to run read-only SQL
+      </label>
+      <p className="muted">
+        Off by default. Queries can only read the assistant views; results are shown with the SQL.
+      </p>
+
+      <p>
+        {`Local model · ${selectedModel ?? "none"} · ${hostPort(settings.baseUrl)} · local-only mode: ${localOnly}`}
+      </p>
+      {localOnly !== "on" && (
+        <p className="muted">
+          To block Ollama cloud models, set OLLAMA_NO_CLOUD=1 for the Ollama service and restart it.
+        </p>
+      )}
+
+      <button
+        type="button"
+        className="primary"
+        disabled={!validation.ok || saving || !loaded}
+        onClick={() => void handleSave()}
+      >
+        {saving ? "Saving…" : "Save"}
+      </button>
+      {saveMessage !== null && <p className="muted">{saveMessage}</p>}
+      {saveError !== null && (
+        <p className="error" role="alert">
+          {saveError}
+        </p>
+      )}
+    </div>
+  );
+}

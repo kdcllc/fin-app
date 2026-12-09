@@ -1,0 +1,756 @@
+/**
+ * "Ask" page: conversation list plus a streaming chat with the local primary model through
+ * the core agent loop. Model-authored text is untrusted and rendered through `renderChatText`
+ * (React elements only). All data access goes through the core repositories.
+ */
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  cancelAgentTurn,
+  createAgentToolCatalog,
+  formatLocalIsoDate,
+  formatMoney,
+  isToolCapableLocalModel,
+  naturalBalance,
+  recommendModel,
+  runAgentTurn,
+  toolResultMessage,
+  type AgentEvent,
+  type AgentLoopDeps,
+  type ChatConversation,
+  type ChatMessageRecord,
+  type LlmMessage,
+  type Repositories,
+  type SplitDetailRow,
+  type ToolResult,
+} from "../core";
+import {
+  createOllamaProvider,
+  createReadonlySqlPort,
+  hardwareProfile,
+  llmListModels,
+  llmStatus,
+} from "../llm-bridge";
+import { DEFAULT_AI_SETTINGS, loadAiSettings, type AiSettings } from "../ai-settings";
+import { renderChatText } from "./chat-render";
+
+const SETUP_NOTICE =
+  "The assistant needs a local Ollama model. Open Settings → AI assistant to set it up.";
+const READONLY_NOTICE = "This chat isn't being saved (book is read-only).";
+const MAX_SOURCES = 50;
+const MAX_SQL_ROWS = 50;
+
+interface ToolCallView {
+  name: string;
+  args: unknown;
+  ok: boolean;
+  resultJson: string;
+  transactionIds: number[];
+}
+
+interface MessageView {
+  key: string;
+  role: "user" | "assistant";
+  content: string;
+  /** Persisted record id (assistant messages loaded from or reloaded after persistence). */
+  recordId: number | null;
+  figureCheckOk: boolean | null;
+  unmatched: string[];
+  toolCalls: ToolCallView[];
+}
+
+type Readiness =
+  | { kind: "loading" }
+  | { kind: "needs-setup" }
+  | { kind: "ready"; settings: AiSettings; model: string };
+
+interface PendingTurn {
+  text: string;
+  progress: string[];
+}
+
+function errorText(e: unknown, fallback: string): string {
+  if (e instanceof Error && e.message !== "") return e.message;
+  if (typeof e === "object" && e !== null) {
+    const m = (e as { message?: unknown }).message;
+    if (typeof m === "string" && m !== "") return m;
+  }
+  if (typeof e === "string" && e !== "") return e;
+  return fallback;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** The arguments to show: the resolved query from provenance when present, else the raw args. */
+function resolvedArguments(call: ToolCallView): Record<string, unknown> {
+  const result = parseJson(call.resultJson);
+  if (isRecord(result) && isRecord(result.provenance) && isRecord(result.provenance.query)) {
+    const query = result.provenance.query;
+    if (Object.keys(query).length > 0) return query;
+  }
+  return isRecord(call.args) ? call.args : {};
+}
+
+function formatArgValue(v: unknown): string {
+  return typeof v === "string" ? v : (JSON.stringify(v) ?? "");
+}
+
+function toolCallFromRecord(r: {
+  toolName: string;
+  argsJson: string;
+  resultJson: string;
+  ok: boolean;
+  transactionIds: number[];
+}): ToolCallView {
+  return {
+    name: r.toolName,
+    args: parseJson(r.argsJson),
+    ok: r.ok,
+    resultJson: r.resultJson,
+    transactionIds: r.transactionIds,
+  };
+}
+
+function toolCallFromResult(name: string, args: unknown, result: ToolResult): ToolCallView {
+  return {
+    name,
+    args,
+    ok: result.ok,
+    resultJson: JSON.stringify(result) ?? "null",
+    transactionIds: result.ok ? result.provenance.transactionIds : [],
+  };
+}
+
+/** History as user → (tool messages) → assistant so earlier figures stay verifiable. */
+function buildHistory(messages: MessageView[]): LlmMessage[] {
+  const out: LlmMessage[] = [];
+  for (const m of messages) {
+    if (m.role === "assistant") {
+      for (const c of m.toolCalls) out.push(toolResultMessage(c.name, c.resultJson));
+    }
+    out.push({ role: m.role, content: m.content });
+  }
+  return out;
+}
+
+async function toMessageViews(
+  repos: Repositories,
+  records: ChatMessageRecord[],
+): Promise<MessageView[]> {
+  return Promise.all(
+    records.map(async (r) => {
+      const calls = r.role === "assistant" ? await repos.chat.listToolCalls(r.id) : [];
+      return {
+        key: `rec-${r.id}`,
+        role: r.role,
+        content: r.content,
+        recordId: r.id,
+        figureCheckOk: r.figureCheckOk,
+        unmatched: [],
+        toolCalls: calls.map(toolCallFromRecord),
+      };
+    }),
+  );
+}
+
+/** Choose the model: the saved primary when installed and tool-capable, else the recommendation. */
+async function resolveReadiness(settings: AiSettings): Promise<Readiness> {
+  try {
+    const status = await llmStatus(settings.baseUrl);
+    if (!status.reachable) return { kind: "needs-setup" };
+    const installed = await llmListModels(settings.baseUrl);
+    const capable = installed.filter(isToolCapableLocalModel);
+    if (settings.primaryModel !== null) {
+      return capable.some((m) => m.name === settings.primaryModel)
+        ? { kind: "ready", settings, model: settings.primaryModel }
+        : { kind: "needs-setup" };
+    }
+    const recommended = recommendModel(await hardwareProfile(), installed).installedChoice;
+    return recommended === null
+      ? { kind: "needs-setup" }
+      : { kind: "ready", settings, model: recommended };
+  } catch {
+    return { kind: "needs-setup" };
+  }
+}
+
+function hostOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
+function SqlDetails({ call }: { call: ToolCallView }) {
+  const result = parseJson(call.resultJson);
+  const argSql = isRecord(call.args) && typeof call.args.sql === "string" ? call.args.sql : null;
+  let sql = argSql;
+  let columns: string[] = [];
+  let rows: unknown[][] = [];
+  if (isRecord(result) && result.ok === true && isRecord(result.data)) {
+    const data = result.data;
+    if (typeof data.sql === "string") sql = data.sql;
+    if (Array.isArray(data.columns)) columns = data.columns.map((c) => String(c));
+    if (Array.isArray(data.rows)) rows = data.rows.filter(Array.isArray) as unknown[][];
+  }
+  return (
+    <div className="chat-sql">
+      {sql !== null && <pre className="chat-sql-text">{sql}</pre>}
+      {columns.length > 0 && (
+        <>
+          <table className="chat-sql-table">
+            <thead>
+              <tr>
+                {columns.map((c, i) => (
+                  <th key={i}>{c}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(0, MAX_SQL_ROWS).map((row, ri) => (
+                <tr key={ri}>
+                  {columns.map((_, ci) => (
+                    <td key={ci}>
+                      {row[ci] === null || row[ci] === undefined ? "" : String(row[ci])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {rows.length > MAX_SQL_ROWS && (
+            <p className="muted">and {rows.length - MAX_SQL_ROWS} more rows</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Provenance({ calls }: { calls: ToolCallView[] }) {
+  return (
+    <details className="chat-how">
+      <summary>How I got this</summary>
+      <ul>
+        {calls.map((call, i) => {
+          const args = Object.entries(resolvedArguments(call));
+          const isSql = call.name === "run_readonly_sql";
+          return (
+            <li key={i}>
+              <span className="chat-how-tool">{call.name}</span>{" "}
+              <span className={call.ok ? "chat-how-ok" : "chat-how-error"}>
+                {call.ok ? "ok" : "error"}
+              </span>
+              {!isSql && args.length > 0 && (
+                <ul className="chat-how-args">
+                  {args.map(([k, v]) => (
+                    <li key={k}>
+                      {k}: {formatArgValue(v)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {isSql && <SqlDetails call={call} />}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
+interface SourceTx {
+  id: number;
+  splits: SplitDetailRow[];
+}
+
+function Sources({ repos, ids }: { repos: Repositories; ids: number[] }) {
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState<SourceTx[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const idsKey = ids.join(",");
+
+  useEffect(() => {
+    if (!open || loaded !== null) return;
+    let cancelled = false;
+    const shown = idsKey === "" ? [] : idsKey.split(",").map(Number).slice(0, MAX_SOURCES);
+    Promise.all(
+      shown.map(async (id) => ({ id, splits: await repos.agentQueries.transactionSplits(id) })),
+    )
+      .then((txs) => {
+        if (!cancelled) setLoaded(txs);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, loaded, repos, idsKey]);
+
+  if (ids.length === 0) return null;
+  return (
+    <div className="chat-sources">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        Sources ({ids.length})
+      </button>
+      {open && (
+        <div className="chat-sources-panel" role="region" aria-label="Sources">
+          {failed ? (
+            <p className="error">Could not load the cited transactions.</p>
+          ) : loaded === null ? (
+            <p className="muted">Loading…</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Payee</th>
+                  <th>Account</th>
+                  <th className="chat-amount">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loaded.flatMap((tx) =>
+                  tx.splits.map((s) => (
+                    <tr key={`${tx.id}-${s.splitId}`}>
+                      <td>{s.date}</td>
+                      <td>{s.payeeName ?? ""}</td>
+                      <td>{s.accountPath}</td>
+                      <td className="chat-amount">
+                        {formatMoney(naturalBalance(s.accountType, s.amountCents)).display}
+                      </td>
+                    </tr>
+                  )),
+                )}
+              </tbody>
+            </table>
+          )}
+          {ids.length > MAX_SOURCES && <p className="muted">and {ids.length - MAX_SOURCES} more</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AssistantMessage({ repos, message }: { repos: Repositories; message: MessageView }) {
+  const ids = [...new Set(message.toolCalls.flatMap((c) => c.transactionIds))].sort(
+    (a, b) => a - b,
+  );
+  const figureBad = message.figureCheckOk === false;
+  return (
+    <>
+      <div className="chat-text">{renderChatText(message.content)}</div>
+      {figureBad && (
+        <p className="chat-figure-warning" role="alert">
+          Some amounts in this answer did not come from your records
+          {message.unmatched.length > 0 ? `: ${message.unmatched.join(", ")}` : "."}
+        </p>
+      )}
+      {message.toolCalls.length > 0 && <Provenance calls={message.toolCalls} />}
+      <Sources repos={repos} ids={ids} />
+    </>
+  );
+}
+
+export function ChatPage({ repos }: { repos: Repositories }) {
+  const [readiness, setReadiness] = useState<Readiness>({ kind: "loading" });
+  // The configured endpoint, known as soon as settings load (shown in the badge in every state).
+  const [baseUrl, setBaseUrl] = useState(DEFAULT_AI_SETTINGS.baseUrl);
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [listNotice, setListNotice] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const [messages, setMessages] = useState<MessageView[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<PendingTurn | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const activeRequestRef = useRef<string | null>(null);
+  const depsRef = useRef<AgentLoopDeps | null>(null);
+  const loadTokenRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshConversations = useCallback(async (): Promise<void> => {
+    try {
+      const list = await repos.chat.listConversations();
+      if (!mountedRef.current) return;
+      setConversations(list);
+      setListNotice(null);
+    } catch {
+      if (!mountedRef.current) return;
+      setConversations([]);
+      setListNotice("Could not load your conversations.");
+    }
+  }, [repos]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadAiSettings()
+      .then((settings) => {
+        if (!cancelled) setBaseUrl(settings.baseUrl);
+        return resolveReadiness(settings);
+      })
+      .then((r) => {
+        if (!cancelled) setReadiness(r);
+      });
+    repos.chat
+      .listConversations()
+      .then((list) => {
+        if (cancelled) return;
+        setConversations(list);
+        setListNotice(null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setConversations([]);
+        setListNotice("Could not load your conversations.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos]);
+
+  async function openConversation(id: number): Promise<void> {
+    const token = ++loadTokenRef.current;
+    setActiveId(id);
+    setWarning(null);
+    setError(null);
+    try {
+      const views = await toMessageViews(repos, await repos.chat.getMessages(id));
+      if (token === loadTokenRef.current && mountedRef.current) setMessages(views);
+    } catch {
+      if (token === loadTokenRef.current && mountedRef.current) {
+        setMessages([]);
+        setError("Could not load this conversation.");
+      }
+    }
+  }
+
+  function newChat(): void {
+    loadTokenRef.current += 1;
+    setActiveId(null);
+    setMessages([]);
+    setWarning(null);
+    setError(null);
+  }
+
+  async function confirmDelete(id: number): Promise<void> {
+    setConfirmDeleteId(null);
+    try {
+      await repos.chat.deleteConversation(id);
+    } catch {
+      setError("Could not delete the conversation.");
+    }
+    if (id === activeId) newChat();
+    await refreshConversations();
+  }
+
+  async function send(e?: FormEvent): Promise<void> {
+    e?.preventDefault();
+    const text = input.trim();
+    if (readiness.kind !== "ready" || busy || text === "") return;
+    const { settings, model } = readiness;
+    const history = buildHistory(messages);
+    const userView: MessageView = {
+      key: `local-user-${Date.now()}`,
+      role: "user",
+      content: text,
+      recordId: null,
+      figureCheckOk: null,
+      unmatched: [],
+      toolCalls: [],
+    };
+    setMessages((m) => [...m, userView]);
+    setInput("");
+    setBusy(true);
+    setPending({ text: "", progress: [] });
+    setWarning(null);
+    setError(null);
+    setStopped(false);
+    activeRequestRef.current = null;
+
+    const deps: AgentLoopDeps = {
+      provider: createOllamaProvider(settings.baseUrl),
+      tools: createAgentToolCatalog({ sqlToolEnabled: settings.sqlToolEnabled }),
+      toolContext: {
+        repos,
+        today: formatLocalIsoDate(new Date()),
+        sqlTool: settings.sqlToolEnabled ? createReadonlySqlPort() : null,
+      },
+      chat: repos.chat,
+      newRequestId: () => {
+        const id = crypto.randomUUID();
+        activeRequestRef.current = id;
+        return id;
+      },
+    };
+    depsRef.current = deps;
+
+    const liveCalls: ToolCallView[] = [];
+    const startArgs = new Map<string, unknown>();
+    let errorSeen = false;
+    let finalAnswer: Extract<AgentEvent, { kind: "final" }>["answer"] | null = null;
+    const onEvent = (ev: AgentEvent): void => {
+      if (!mountedRef.current) return;
+      switch (ev.kind) {
+        case "token":
+          setPending((p) => (p ? { ...p, text: p.text + ev.text } : p));
+          break;
+        case "toolStart":
+          startArgs.set(ev.call.id, ev.call.arguments);
+          setPending((p) =>
+            p ? { ...p, progress: [...p.progress, `Looking up: ${ev.call.name}`] } : p,
+          );
+          break;
+        case "toolResult":
+          liveCalls.push(toolCallFromResult(ev.name, startArgs.get(ev.callId) ?? {}, ev.result));
+          break;
+        case "warning":
+          setWarning(READONLY_NOTICE);
+          break;
+        case "error":
+          errorSeen = true;
+          setError(errorText(ev.message, "The assistant could not answer."));
+          break;
+        case "final":
+          finalAnswer = ev.answer;
+          break;
+      }
+    };
+
+    try {
+      await runAgentTurn(
+        {
+          conversationId: activeId,
+          userText: text,
+          model,
+          numCtx: settings.numCtx,
+          persist: true,
+        },
+        deps,
+        onEvent,
+        history,
+      );
+    } catch (err) {
+      errorSeen = true;
+      if (mountedRef.current) setError(errorText(err, "The assistant could not answer."));
+    }
+    if (!mountedRef.current) return;
+
+    const answer = finalAnswer as Extract<AgentEvent, { kind: "final" }>["answer"] | null;
+    const conversationId = answer?.conversationId ?? activeId;
+    if (conversationId !== null && (answer?.persisted ?? false)) {
+      // Persisted: reload so the rows (and their tool calls) are the stored ones.
+      const token = ++loadTokenRef.current;
+      setActiveId(conversationId);
+      try {
+        const views = await toMessageViews(repos, await repos.chat.getMessages(conversationId));
+        if (answer !== null && !answer.cancelled && !errorSeen) {
+          const last = views[views.length - 1];
+          if (last && last.role === "assistant") last.unmatched = answer.figureCheck.unmatched;
+        }
+        if (token === loadTokenRef.current && mountedRef.current) setMessages(views);
+      } catch {
+        setError("Could not reload the conversation.");
+      }
+    } else if (answer !== null && !answer.cancelled && !errorSeen) {
+      // Not persisted (read-only book): keep the turn in memory only.
+      const assistant: MessageView = {
+        key: `local-assistant-${Date.now()}`,
+        role: "assistant",
+        content: answer.text,
+        recordId: null,
+        figureCheckOk: answer.figureCheck.ok,
+        unmatched: answer.figureCheck.unmatched,
+        toolCalls: liveCalls,
+      };
+      setMessages((m) => [...m, assistant]);
+      if (conversationId !== null) setActiveId(conversationId);
+    }
+    if (answer?.cancelled) setStopped(true);
+    setPending(null);
+    setBusy(false);
+    activeRequestRef.current = null;
+    depsRef.current = null;
+    await refreshConversations();
+  }
+
+  function stop(): void {
+    const id = activeRequestRef.current;
+    const deps = depsRef.current;
+    if (id === null || deps === null) return;
+    void cancelAgentTurn(deps, id);
+  }
+
+  const ready = readiness.kind === "ready";
+  const badgeModel = readiness.kind === "ready" ? readiness.model : "no model";
+  const badgeHost = hostOf(baseUrl);
+
+  return (
+    <section className="page chat-page">
+      <header className="chat-header">
+        <h1>Ask</h1>
+        <span className="chat-badge" title="Questions are answered on this computer only">
+          Local · {badgeModel} · {badgeHost}
+        </span>
+      </header>
+      {readiness.kind === "needs-setup" && (
+        <p className="chat-notice" role="status">
+          {SETUP_NOTICE}
+        </p>
+      )}
+      <div className="chat-layout">
+        <aside className="chat-sidebar" aria-label="Conversations">
+          <button type="button" onClick={newChat} disabled={busy}>
+            New chat
+          </button>
+          {listNotice !== null && <p className="chat-notice">{listNotice}</p>}
+          <ul className="chat-conversations">
+            {conversations.map((c) => (
+              <li
+                key={c.id}
+                className={c.id === activeId ? "chat-conversation active" : "chat-conversation"}
+              >
+                {confirmDeleteId === c.id ? (
+                  <span className="chat-confirm" role="group" aria-label={`Delete ${c.title}?`}>
+                    <span>Delete this chat?</span>
+                    <button type="button" onClick={() => void confirmDelete(c.id)}>
+                      Confirm delete
+                    </button>
+                    <button type="button" onClick={() => setConfirmDeleteId(null)}>
+                      Keep
+                    </button>
+                  </span>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="chat-conversation-open"
+                      aria-current={c.id === activeId ? "true" : undefined}
+                      disabled={busy}
+                      onClick={() => void openConversation(c.id)}
+                    >
+                      {c.title}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${c.title}`}
+                      disabled={busy}
+                      onClick={() => setConfirmDeleteId(c.id)}
+                    >
+                      Delete
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </aside>
+        <div className="chat-main">
+          {warning !== null && (
+            <div className="chat-notice" role="status">
+              {warning}{" "}
+              <button type="button" onClick={() => setWarning(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {error !== null && (
+            <p className="error chat-error" role="alert">
+              {error}
+            </p>
+          )}
+          {stopped && (
+            <p className="muted" role="status">
+              Stopped.
+            </p>
+          )}
+          <div className="chat-messages" role="log" aria-label="Conversation" aria-live="polite">
+            {messages.length === 0 && pending === null && (
+              <p className="muted">
+                Ask a question about your books, for example “How much did I spend on groceries last
+                year?”
+              </p>
+            )}
+            {messages.map((m) => (
+              <article key={m.key} className={`chat-message chat-message-${m.role}`}>
+                <h2 className="chat-role">{m.role === "user" ? "You" : "Assistant"}</h2>
+                {m.role === "user" ? (
+                  <p className="chat-user-text">{m.content}</p>
+                ) : (
+                  <AssistantMessage repos={repos} message={m} />
+                )}
+              </article>
+            ))}
+            {pending !== null && (
+              <article className="chat-message chat-message-assistant chat-pending">
+                <h2 className="chat-role">Assistant</h2>
+                {pending.progress.map((line, i) => (
+                  <p key={i} className="chat-progress muted">
+                    {line}
+                  </p>
+                ))}
+                {pending.text !== "" && (
+                  <div className="chat-text">{renderChatText(pending.text)}</div>
+                )}
+                {pending.text === "" && pending.progress.length === 0 && (
+                  <p className="muted">Thinking…</p>
+                )}
+              </article>
+            )}
+          </div>
+          <form className="chat-form" onSubmit={(e) => void send(e)}>
+            <textarea
+              aria-label="Your question"
+              value={input}
+              rows={2}
+              disabled={!ready || busy}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            {busy ? (
+              <button type="button" aria-label="Stop" onClick={stop}>
+                Stop
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="primary"
+                aria-label="Send"
+                disabled={!ready || input.trim() === ""}
+              >
+                Send
+              </button>
+            )}
+          </form>
+        </div>
+      </div>
+    </section>
+  );
+}

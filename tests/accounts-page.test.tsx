@@ -795,3 +795,183 @@ describe("AccountsPage views", () => {
     expect((screen.getByLabelText("Sort accounts") as HTMLSelectElement).value).toBe("tree");
   });
 });
+
+describe("AccountsPage tax lines", () => {
+  let taxIds: Map<string, number>;
+
+  beforeEach(async () => {
+    const lines = await t.repos.taxLines.list();
+    taxIds = new Map(lines.map((l) => [l.code, l.id]));
+  });
+
+  async function openEdit(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(await screen.findByRole("button", { name: `Edit ${name}` }));
+    return screen.getByRole("form", { name: "Account form" });
+  }
+
+  it("lists the 30 seeded tax lines grouped by form with the line — label text", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add account" }));
+    const select = screen.getByLabelText("Tax line") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(select.options[0].textContent).toBe("None");
+    expect(select.querySelectorAll("option[value]:not([value=''])")).toHaveLength(30);
+    const groups = Array.from(select.querySelectorAll("optgroup"), (g) => g.label);
+    expect(groups).toEqual([
+      "Schedule A",
+      "Schedule C",
+      "Form W-2",
+      "Form 1099-INT",
+      "Form 1099-DIV",
+      "Form 1099-NEC/MISC",
+      "Form 8889",
+    ]);
+    const schA = select.querySelector("optgroup[label='Schedule A']") as HTMLElement;
+    expect(within(schA).getAllByRole("option")).toHaveLength(7);
+    expect(
+      within(schA).getByRole("option", { name: "8a — Home mortgage interest (Form 1098)" }),
+    ).toBeTruthy();
+    // A form without a line number shows just the label.
+    expect(within(select).getByRole("option", { name: "Wages and salaries" })).toBeTruthy();
+  });
+
+  it("sets a tax line when adding an account and shows the tag", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add account" }));
+    await user.type(screen.getByLabelText("Name"), "Mortgage Interest");
+    await user.selectOptions(
+      screen.getByLabelText("Parent"),
+      String((await sys("root_expense")).id),
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Tax line"),
+      String(taxIds.get("SCH_A_MORTGAGE_INTEREST")),
+    );
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    const created = (await t.repos.ledger.listAccounts()).find(
+      (a) => a.name === "Mortgage Interest",
+    )!;
+    const tag = await screen.findByTestId(`tax-tag-${created.id}`);
+    expect(tag.textContent).toBe("Sch A 8a");
+    expect(await t.repos.taxLines.getAccountTaxLine(created.id)).toBe(
+      taxIds.get("SCH_A_MORTGAGE_INTEREST"),
+    );
+  });
+
+  it("preselects the own mapping on edit, changes it, then clears it", async () => {
+    await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
+    const user = userEvent.setup();
+    renderPage();
+    expect((await screen.findByTestId(`tax-tag-${groceries.id}`)).textContent).toBe("Sch C 22");
+
+    let form = await openEdit(user, "Groceries");
+    const select = within(form).getByLabelText("Tax line") as HTMLSelectElement;
+    expect(select.value).toBe(String(taxIds.get("SCH_C_SUPPLIES")));
+    await user.selectOptions(select, String(taxIds.get("F1099_INT")));
+    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(screen.getByTestId(`tax-tag-${groceries.id}`).textContent).toBe("Form 1099-INT"),
+    );
+    expect(await t.repos.taxLines.getAccountTaxLine(groceries.id)).toBe(taxIds.get("F1099_INT"));
+
+    form = await openEdit(user, "Groceries");
+    await user.selectOptions(within(form).getByLabelText("Tax line"), "");
+    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByTestId(`tax-tag-${groceries.id}`)).toBeNull());
+    expect(await t.repos.taxLines.getAccountTaxLine(groceries.id)).toBeNull();
+  });
+
+  it("does not call setAccountTaxLine when the tax line is unchanged", async () => {
+    await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
+    const spy = vi.spyOn(t.repos.taxLines, "setAccountTaxLine");
+    const user = userEvent.setup();
+    renderPage();
+    const form = await openEdit(user, "Groceries");
+    await user.clear(within(form).getByLabelText("Name"));
+    await user.type(within(form).getByLabelText("Name"), "Food Stuff");
+    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("button", { name: "Food Stuff" })).toBeTruthy();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("shows an inherited tag with a tooltip on a child account, and an own tag overrides it", async () => {
+    const rootExpense = await sys("root_expense");
+    const parent = await t.repos.ledger.insertAccount({
+      name: "Home Costs",
+      type: "EXPENSE",
+      parent_id: rootExpense.id,
+    });
+    const child = await t.repos.ledger.insertAccount({
+      name: "Interest Child",
+      type: "EXPENSE",
+      parent_id: parent.id,
+    });
+    const own = await t.repos.ledger.insertAccount({
+      name: "Own Child",
+      type: "EXPENSE",
+      parent_id: parent.id,
+    });
+    await t.repos.taxLines.setAccountTaxLine(parent.id, taxIds.get("SCH_A_MORTGAGE_INTEREST")!);
+    await t.repos.taxLines.setAccountTaxLine(own.id, taxIds.get("W2_WAGES")!);
+    renderPage();
+
+    const inherited = await screen.findByTestId(`tax-tag-${child.id}`);
+    expect(inherited.textContent).toBe("Sch A 8a");
+    expect(inherited.getAttribute("title")).toBe("Inherited from Home Costs");
+    expect(inherited.className).toBe("muted");
+    const parentTag = screen.getByTestId(`tax-tag-${parent.id}`);
+    expect(parentTag.getAttribute("title")).not.toContain("Inherited");
+    expect(parentTag.className).toBe("");
+    const ownTag = screen.getByTestId(`tax-tag-${own.id}`);
+    expect(ownTag.textContent).toBe("Form W-2");
+    expect(ownTag.getAttribute("title")).not.toContain("Inherited");
+    expect(screen.queryByTestId(`tax-tag-${groceries.id}`)).toBeNull();
+  });
+
+  it("shows a notice when tax lines fail to load and the rest of the page still works", async () => {
+    await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
+    vi.spyOn(t.repos.taxLines, "list").mockRejectedValue(new Error("tax boom"));
+    const user = userEvent.setup();
+    renderPage();
+    expect((await screen.findByRole("alert")).textContent).toContain("tax boom");
+    expect(await ownCell(checking.id)).toBe("$500.00");
+    expect(screen.queryByTestId(`tax-tag-${groceries.id}`)).toBeNull();
+
+    // Editing still works and does not clear the unseen mapping.
+    const form = await openEdit(user, "Groceries");
+    expect((within(form).getByLabelText("Tax line") as HTMLSelectElement).disabled).toBe(true);
+    await user.clear(within(form).getByLabelText("Name"));
+    await user.type(within(form).getByLabelText("Name"), "Food Stuff");
+    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("button", { name: "Food Stuff" })).toBeTruthy();
+    expect(await t.repos.taxLines.getAccountTaxLine(groceries.id)).toBe(
+      taxIds.get("SCH_C_SUPPLIES"),
+    );
+  });
+
+  it("keeps the account change and shows an error when the tax-line save fails", async () => {
+    vi.spyOn(t.repos.taxLines, "setAccountTaxLine").mockRejectedValue(new Error("tax save boom"));
+    const user = userEvent.setup();
+    renderPage();
+    const form = await openEdit(user, "Groceries");
+    await user.clear(within(form).getByLabelText("Name"));
+    await user.type(within(form).getByLabelText("Name"), "Food Stuff");
+    await user.selectOptions(
+      within(form).getByLabelText("Tax line"),
+      String(taxIds.get("W2_WAGES")),
+    );
+    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByRole("button", { name: "Food Stuff" })).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Account saved, but the tax line was not saved");
+    expect(alert.textContent).toContain("tax save boom");
+    expect((await t.repos.ledger.listAccounts()).find((a) => a.id === groceries.id)?.name).toBe(
+      "Food Stuff",
+    );
+    expect(await t.repos.taxLines.getAccountTaxLine(groceries.id)).toBeNull();
+  });
+});

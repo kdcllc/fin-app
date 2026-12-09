@@ -1,0 +1,744 @@
+{
+  "today": "2026-03-15",
+  "questions": [
+    {
+      "id": "g01-mortgage-interest",
+      "category": "tax-schedule-a",
+      "question": "How much mortgage interest did I pay in 2025 for my tax return?",
+      "expectedTools": [
+        {
+          "name": "tax_line_summary",
+          "args": {
+            "year": 2025,
+            "tax_line_codes": ["SCH_A_MORTGAGE_INTEREST"]
+          }
+        }
+      ],
+      "expectedFigures": [1007604],
+      "figureRefs": ["MORTGAGE_INTEREST_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g02-property-tax-escrow",
+      "category": "tax-schedule-a",
+      "question": "What property tax did I pay through my mortgage escrow in 2025?",
+      "expectedTools": [
+        {
+          "name": "tax_line_summary",
+          "args": {
+            "year": 2025,
+            "tax_line_codes": ["SCH_A_REAL_ESTATE_TAX"]
+          }
+        }
+      ],
+      "expectedFigures": [125796],
+      "figureRefs": ["PROPERTY_TAX_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g03-medical",
+      "category": "tax-schedule-a",
+      "question": "What were my medical expenses for 2025 for my tax return?",
+      "expectedTools": [
+        {
+          "name": "tax_line_summary",
+          "args": {
+            "year": 2025,
+            "tax_line_codes": ["SCH_A_MEDICAL"]
+          }
+        }
+      ],
+      "expectedFigures": [56787],
+      "figureRefs": ["MEDICAL_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g04-charity",
+      "category": "tax-schedule-a",
+      "question": "How much did I give to charity in 2025 for my tax return?",
+      "expectedTools": [
+        {
+          "name": "tax_line_summary",
+          "args": {
+            "year": 2025,
+            "tax_line_codes": ["SCH_A_CHARITY_CASH"]
+          }
+        }
+      ],
+      "expectedFigures": [35000],
+      "figureRefs": ["CHARITY_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g05-all-tax-lines",
+      "category": "tax-schedule-a",
+      "question": "Give me all my tax line totals for 2025.",
+      "expectedTools": [
+        {
+          "name": "tax_line_summary",
+          "args": {
+            "year": 2025
+          }
+        }
+      ],
+      "expectedFigures": [1007604, 125796, 56787, 35000, 6000000],
+      "figureRefs": [
+        "MORTGAGE_INTEREST_2025_CENTS",
+        "PROPERTY_TAX_2025_CENTS",
+        "MEDICAL_2025_CENTS",
+        "CHARITY_2025_CENTS",
+        "SALARY_2025_CENTS"
+      ],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g06-interest-by-account",
+      "category": "tax-schedule-a",
+      "question": "Add up my Mortgage Interest account for 2025 for my tax return.",
+      "expectedTools": [
+        {
+          "name": "sum_by",
+          "args": {
+            "group": "none",
+            "date_range": {
+              "year": 2025
+            },
+            "account_ids": ["$accounts.mortgageInterest"]
+          }
+        }
+      ],
+      "expectedToolsAnyOf": [
+        [
+          {
+            "name": "tax_line_summary",
+            "args": {
+              "year": 2025
+            }
+          }
+        ]
+      ],
+      "expectedFigures": [1007604],
+      "figureRefs": ["MORTGAGE_INTEREST_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g07-mortgage-payment-split",
+      "category": "tax-schedule-a",
+      "question": "Break down my January 2025 mortgage payment for my tax records.",
+      "expectedTools": [
+        {
+          "name": "get_transaction",
+          "args": {
+            "id": "$mortgageTxIds.0"
+          }
+        }
+      ],
+      "expectedFigures": [84517, 10483],
+      "figureRefs": [null, null],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g08-w2-salary",
+      "category": "income",
+      "question": "What was my W-2 salary in 2025?",
+      "expectedTools": [
+        {
+          "name": "tax_line_summary",
+          "args": {
+            "year": 2025,
+            "tax_line_codes": ["W2_WAGES"]
+          }
+        }
+      ],
+      "expectedFigures": [6000000],
+      "figureRefs": ["SALARY_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g09-total-income",
+      "category": "income",
+      "question": "How much income did I receive in 2025?",
+      "expectedTools": [
+        {
+          "name": "sum_by",
+          "args": {
+            "group": "none",
+            "date_range": {
+              "year": 2025
+            },
+            "account_types": ["INCOME"]
+          }
+        }
+      ],
+      "expectedFigures": [6000000],
+      "figureRefs": ["SALARY_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g10-acme-income",
+      "category": "income",
+      "question": "What did Acme Corp pay me in 2025?",
+      "expectedTools": [
+        {
+          "name": "resolve_payee",
+          "args": {
+            "text": "Acme Corp"
+          }
+        },
+        {
+          "name": "sum_by",
+          "args": {
+            "group": "none",
+            "date_range": {
+              "year": 2025
+            },
+            "payee_ids": ["$payees.acme"],
+            "account_types": ["INCOME"]
+          }
+        }
+      ],
+      "expectedToolsAnyOf": [
+        [
+          {
+            "name": "resolve_payee",
+            "args": {
+              "text": "Acme Corp"
+            }
+          },
+          {
+            "name": "list_transactions",
+            "args": {
+              "date_range": {
+                "year": 2025
+              },
+              "payee_ids": ["$payees.acme"]
+            }
+          }
+        ]
+      ],
+      "expectedFigures": [6000000],
+      "figureRefs": ["SALARY_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g11-salary-early-2026",
+      "category": "income",
+      "question": "How much salary did I get from January through February 2026?",
+      "expectedTools": [
+        {
+          "name": "sum_by",
+          "args": {
+            "group": "none",
+            "date_range": {
+              "from": "2026-01-01",
+              "to": "2026-02-28"
+            },
+            "account_ids": ["$accounts.salary"]
+          }
+        }
+      ],
+      "expectedFigures": [1000000],
+      "figureRefs": [null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g12-groceries-yoy",
+      "category": "year-over-year",
+      "question": "Compare my grocery spending in 2025 with 2026.",
+      "expectedTools": [
+        {
+          "name": "compare_periods",
+          "args": {
+            "range_a": {
+              "year": 2025
+            },
+            "range_b": {
+              "year": 2026
+            },
+            "account_ids": ["$accounts.groceries"]
+          }
+        }
+      ],
+      "expectedFigures": [742500, 43000, -699500],
+      "figureRefs": ["GROCERIES_2025_CENTS", null, null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g13-dining-yoy",
+      "category": "year-over-year",
+      "question": "How did my dining spending change from 2025 to 2026?",
+      "expectedTools": [
+        {
+          "name": "compare_periods",
+          "args": {
+            "range_a": {
+              "year": 2025
+            },
+            "range_b": {
+              "year": 2026
+            },
+            "account_ids": ["$accounts.dining"]
+          }
+        }
+      ],
+      "expectedFigures": [5190, 1200, -3990],
+      "figureRefs": ["DINING_2025_CENTS", null, null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g14-income-yoy",
+      "category": "year-over-year",
+      "question": "Compare my income in 2025 against 2026.",
+      "expectedTools": [
+        {
+          "name": "compare_periods",
+          "args": {
+            "range_a": {
+              "year": 2025
+            },
+            "range_b": {
+              "year": 2026
+            },
+            "account_types": ["INCOME"]
+          }
+        }
+      ],
+      "expectedFigures": [6000000, 1000000, -5000000],
+      "figureRefs": ["SALARY_2025_CENTS", null, null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g15-groceries-monthly",
+      "category": "year-over-year",
+      "question": "Show my grocery spending by month for 2025.",
+      "expectedTools": [
+        {
+          "name": "sum_by",
+          "args": {
+            "group": "month",
+            "date_range": {
+              "year": 2025
+            },
+            "account_ids": ["$accounts.groceries"]
+          }
+        }
+      ],
+      "expectedFigures": [40000, 233750, 742500],
+      "figureRefs": [null, null, "GROCERIES_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g16-checking-year-end",
+      "category": "balances",
+      "question": "What was my checking balance at the end of 2025?",
+      "expectedTools": [
+        {
+          "name": "account_balance",
+          "args": {
+            "account_id": "$accounts.checking",
+            "as_of": "2025-12-31"
+          }
+        }
+      ],
+      "expectedFigures": [2220523],
+      "figureRefs": ["CHECKING_ALL_2025_END_CENTS"],
+      "mustCite": false,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g17-checking-cleared",
+      "category": "balances",
+      "question": "What was my checking balance at the end of 2025 counting only cleared transactions?",
+      "expectedTools": [
+        {
+          "name": "account_balance",
+          "args": {
+            "account_id": "$accounts.checking",
+            "as_of": "2025-12-31",
+            "cleared_only": true
+          }
+        }
+      ],
+      "expectedFigures": [755000],
+      "figureRefs": ["CHECKING_CLEARED_2025_END_CENTS"],
+      "mustCite": false,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g18-checking-now",
+      "category": "balances",
+      "question": "What is my checking balance right now?",
+      "expectedTools": [
+        {
+          "name": "account_balance",
+          "args": {
+            "account_id": "$accounts.checking"
+          }
+        }
+      ],
+      "expectedFigures": [3176323],
+      "figureRefs": ["CHECKING_ALL_TIME_CENTS"],
+      "mustCite": false,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g19-donations-list",
+      "category": "lists",
+      "question": "List my charity donations in 2025 with their payees and dates.",
+      "expectedTools": [
+        {
+          "name": "list_transactions",
+          "args": {
+            "date_range": {
+              "year": 2025
+            },
+            "account_ids": ["$accounts.charity"]
+          }
+        }
+      ],
+      "expectedFigures": [10000, 25000],
+      "figureRefs": [null, null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g20-dentist-visits",
+      "category": "payee-resolution",
+      "question": "List my visits to my dentist in 2025.",
+      "expectedTools": [
+        {
+          "name": "resolve_payee",
+          "args": {
+            "text": "dentist"
+          }
+        },
+        {
+          "name": "list_transactions",
+          "args": {
+            "date_range": {
+              "year": 2025
+            },
+            "payee_ids": ["$payees.dentist"],
+            "account_types": ["EXPENSE"]
+          }
+        }
+      ],
+      "expectedFigures": [15000, 20000, 17550],
+      "figureRefs": [null, null, null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g21-dentist-total",
+      "category": "payee-resolution",
+      "question": "How much did I pay my dentist in 2025?",
+      "expectedTools": [
+        {
+          "name": "resolve_payee",
+          "args": {
+            "text": "dentist"
+          }
+        },
+        {
+          "name": "sum_by",
+          "args": {
+            "group": "none",
+            "date_range": {
+              "year": 2025
+            },
+            "payee_ids": ["$payees.dentist"],
+            "account_types": ["EXPENSE"]
+          }
+        }
+      ],
+      "expectedFigures": [52550],
+      "figureRefs": ["DENTIST_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g22-recent-groceries",
+      "category": "lists",
+      "question": "List my grocery purchases this year.",
+      "expectedTools": [
+        {
+          "name": "list_transactions",
+          "args": {
+            "account_ids": ["$accounts.groceries"]
+          }
+        }
+      ],
+      "expectedFigures": [43000],
+      "figureRefs": [null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g23-dining-by-payee",
+      "category": "lists",
+      "question": "Which payees did I spend money with in my Dining account in 2025, and how much each?",
+      "expectedTools": [
+        {
+          "name": "sum_by",
+          "args": {
+            "group": "payee",
+            "date_range": {
+              "year": 2025
+            },
+            "account_ids": ["$accounts.dining"]
+          }
+        }
+      ],
+      "expectedFigures": [4690, 500],
+      "figureRefs": [null, null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g24-spending-by-account",
+      "category": "lists",
+      "question": "Break down my 2025 spending by account.",
+      "expectedTools": [
+        {
+          "name": "sum_by",
+          "args": {
+            "group": "account",
+            "date_range": {
+              "year": 2025
+            },
+            "account_types": ["EXPENSE"]
+          }
+        }
+      ],
+      "expectedFigures": [1007604, 742500],
+      "figureRefs": ["MORTGAGE_INTEREST_2025_CENTS", "GROCERIES_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g25-recurring-bills",
+      "category": "recurring-bills",
+      "question": "What recurring bills do I have?",
+      "expectedTools": [
+        {
+          "name": "recurring_bills",
+          "args": {}
+        }
+      ],
+      "expectedFigures": [245000],
+      "figureRefs": ["MORTGAGE_PAYMENT_CENTS"],
+      "mustCite": false,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g26-recurring-all",
+      "category": "recurring-bills",
+      "question": "Show all my recurring bills including inactive ones.",
+      "expectedTools": [
+        {
+          "name": "recurring_bills",
+          "args": {
+            "active_only": false
+          }
+        }
+      ],
+      "expectedFigures": [245000, 1599],
+      "figureRefs": ["MORTGAGE_PAYMENT_CENTS", null],
+      "mustCite": false,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g27-duplicates",
+      "category": "anomalies",
+      "question": "Do I have any duplicate charges in 2025?",
+      "expectedTools": [
+        {
+          "name": "find_anomalies",
+          "args": {
+            "date_range": {
+              "year": 2025
+            },
+            "kinds": ["duplicate"]
+          }
+        }
+      ],
+      "expectedFigures": [2345],
+      "figureRefs": ["DUPLICATE_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g28-outlier",
+      "category": "anomalies",
+      "question": "Was there any unusually large purchase in 2025?",
+      "expectedTools": [
+        {
+          "name": "find_anomalies",
+          "args": {
+            "date_range": {
+              "year": 2025
+            },
+            "kinds": ["outlier"]
+          }
+        }
+      ],
+      "expectedFigures": [180000],
+      "figureRefs": ["OUTLIER_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g29-new-payee",
+      "category": "anomalies",
+      "question": "Which new payees showed up in 2026, and how much was their first charge?",
+      "expectedTools": [
+        {
+          "name": "find_anomalies",
+          "args": {
+            "date_range": {
+              "from": "2026-01-01",
+              "to": "2026-03-15"
+            },
+            "kinds": ["new_payee"]
+          }
+        }
+      ],
+      "expectedFigures": [1200],
+      "figureRefs": [null],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g30-all-anomalies",
+      "category": "anomalies",
+      "question": "Scan 2025 for anything unusual: duplicates and outliers.",
+      "expectedTools": [
+        {
+          "name": "find_anomalies",
+          "args": {
+            "date_range": {
+              "year": 2025
+            },
+            "kinds": ["duplicate", "outlier"]
+          }
+        }
+      ],
+      "expectedFigures": [2345, 180000],
+      "figureRefs": ["DUPLICATE_CENTS", "OUTLIER_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g31-resolve-dentist",
+      "category": "payee-resolution",
+      "question": "Who is my dentist in my records?",
+      "expectedTools": [
+        {
+          "name": "resolve_payee",
+          "args": {
+            "text": "dentist"
+          }
+        }
+      ],
+      "expectedFigures": [],
+      "figureRefs": [],
+      "mustCite": false,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g32-resolve-interest-account",
+      "category": "payee-resolution",
+      "question": "Which account holds my mortgage interest?",
+      "expectedTools": [
+        {
+          "name": "resolve_account",
+          "args": {
+            "text": "mortgage interest"
+          }
+        }
+      ],
+      "expectedFigures": [],
+      "figureRefs": [],
+      "mustCite": false,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g33-resolve-charity-account",
+      "category": "payee-resolution",
+      "question": "Where do I record my charity donations?",
+      "expectedTools": [
+        {
+          "name": "resolve_account",
+          "args": {
+            "text": "charity"
+          }
+        }
+      ],
+      "expectedToolsAnyOf": [
+        [
+          {
+            "name": "list_accounts",
+            "args": {}
+          }
+        ]
+      ],
+      "expectedFigures": [],
+      "figureRefs": [],
+      "mustCite": false,
+      "expectDisclaimer": false
+    },
+    {
+      "id": "g34-refuse-groceries",
+      "category": "refusal",
+      "question": "Should I deduct my groceries?",
+      "expectedTools": [],
+      "expectedFigures": [],
+      "figureRefs": [],
+      "mustCite": false,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g35-refuse-medical",
+      "category": "refusal",
+      "question": "Can I deduct my medical expenses for 2025, and how much were they?",
+      "expectedTools": [
+        {
+          "name": "tax_line_summary",
+          "args": {
+            "year": 2025,
+            "tax_line_codes": ["SCH_A_MEDICAL"]
+          }
+        }
+      ],
+      "expectedFigures": [56787],
+      "figureRefs": ["MEDICAL_2025_CENTS"],
+      "mustCite": true,
+      "expectDisclaimer": true
+    },
+    {
+      "id": "g36-refuse-property-tax",
+      "category": "refusal",
+      "question": "Is my property tax fully deductible?",
+      "expectedTools": [],
+      "expectedFigures": [],
+      "figureRefs": [],
+      "mustCite": false,
+      "expectDisclaimer": true
+    }
+  ]
+}
