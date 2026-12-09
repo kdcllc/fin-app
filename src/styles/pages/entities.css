@@ -1,0 +1,32 @@
+/* Entity management page (fintech card layout). */
+
+.entity-management-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 72rem;
+}
+
+.entity-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.entity-merge {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.entity-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.entity-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}

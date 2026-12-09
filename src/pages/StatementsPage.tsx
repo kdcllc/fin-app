@@ -29,7 +29,24 @@ import {
   type StatementImportSummary,
   type UnparsedLine,
 } from "../core";
+import {
+  Button,
+  Card,
+  Checkbox,
+  ConfirmDialog,
+  DataTable,
+  EmptyState,
+  Field,
+  InlineAlert,
+  Money,
+  PageHeader,
+  Select,
+  Spinner,
+  TextInput,
+  type DataTableColumn,
+} from "../components";
 import { readStatementFile } from "../statement-file";
+import { WizardSteps } from "./statements/WizardSteps";
 
 export interface StatementsPageProps {
   repos: Repositories;
@@ -89,16 +106,6 @@ function errorMessage(error: unknown): string {
 
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
-}
-
-/** Integer cents to `-$12.50` / `$1,234.56` with no float arithmetic. */
-function formatDollars(cents: number): string {
-  const abs = Math.abs(cents);
-  const dollars = Math.floor(abs / 100)
-    .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  const rest = (abs % 100).toString().padStart(2, "0");
-  return `${cents < 0 ? "-" : ""}$${dollars}.${rest}`;
 }
 
 function emptyForm(delimiter: Delimiter): CsvForm {
@@ -165,28 +172,13 @@ function statementLabel(s: AccountStatement): string {
   return `${key?.acct_type ?? "STATEMENT"} …${tail} (${s.lines.length} lines)`;
 }
 
-function UnparsedTable({ rows }: { rows: UnparsedLine[] }) {
-  return (
-    <table className="statements-unparsed">
-      <caption>Lines that could not be read</caption>
-      <thead>
-        <tr>
-          <th scope="col">Location</th>
-          <th scope="col">Reason</th>
-          <th scope="col">Raw</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((u, i) => (
-          <tr key={i}>
-            <td>{u.location}</td>
-            <td>{u.reason}</td>
-            <td>{u.raw}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+type UnparsedRow = UnparsedLine & { id: string };
+type PlannedLine = StatementImportPlan["lines"][number];
+
+type StatementsPhase = "choose" | "account" | "review" | "result";
+
+function lineNumber(plan: StatementImportPlan, line: PlannedLine): number {
+  return plan.lines.indexOf(line) + 1;
 }
 
 export function StatementsPage({
@@ -215,12 +207,15 @@ export function StatementsPage({
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<StatementImportSummary[]>([]);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [committed, setCommitted] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState<number | null>(null);
   const [reconcileOffer, setReconcileOffer] = useState<{ id: number; name: string } | null>(null);
 
   const reloadHistory = useCallback(async () => {
     try {
       setHistory(await listStatementImports(repos));
+      setHistoryLoaded(true);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -237,6 +232,7 @@ export function StatementsPage({
         if (cancelled) return;
         setAccounts(all);
         setHistory(hist);
+        setHistoryLoaded(true);
       } catch (e) {
         if (!cancelled) setError(errorMessage(e));
       }
@@ -276,6 +272,7 @@ export function StatementsPage({
       setError(null);
       setStatus(null);
       setReconcileOffer(null);
+      setCommitted(false);
       const name = basename(path);
       const data = await (readFile ?? readStatementFile)(path);
       const result = await parseStatementFile(name, data);
@@ -454,6 +451,7 @@ export function StatementsPage({
         setReconcileOffer({ id: plan.account_id, name });
       }
       clearReview();
+      setCommitted(true);
       await reloadHistory();
     } catch (e) {
       setError(errorMessage(e));
@@ -500,125 +498,320 @@ export function StatementsPage({
   const counts = { new: 0, match: 0, already_imported: 0, ignored_before: 0 };
   for (const l of plan?.lines ?? []) counts[l.status] += 1;
 
+  const phase: StatementsPhase =
+    plan !== null ? "review" : committed ? "result" : format !== null ? "account" : "choose";
+
+  const unparsedTableRows: UnparsedRow[] = unparsedRows.map((u, i) => ({ ...u, id: String(i) }));
+
+  const previewColumns: Array<DataTableColumn<string[]>> = Array.from(
+    { length: columnCount },
+    (_, c) => ({
+      id: String(c),
+      header: `Column ${c + 1}`,
+      cell: (row: string[]) => row[c] ?? "",
+    }),
+  );
+  const previewRows = table?.rows.slice(0, 5) ?? [];
+
+  const unparsedColumns: Array<DataTableColumn<UnparsedRow>> = [
+    { id: "location", header: "Location", cell: (u) => u.location, width: "md" },
+    {
+      id: "reason",
+      header: "Reason",
+      width: "lg",
+      cell: (u) => (
+        <>
+          <span className="statements-flag">Not read</span> {u.reason}
+        </>
+      ),
+    },
+    { id: "raw", header: "Raw", cell: (u) => u.raw, width: "lg" },
+  ];
+
+  const lineColumns: Array<DataTableColumn<PlannedLine>> = plan
+    ? [
+        { id: "date", header: "Date", width: "sm", cell: (line) => line.date },
+        { id: "check", header: "Check", width: "xs", cell: (line) => line.check_number ?? "" },
+        {
+          id: "payee",
+          header: "Payee",
+          width: "lg",
+          cell: (line) => {
+            const choice = choices[line.line_key];
+            const readOnly = line.status === "already_imported" || line.status === "ignored_before";
+            if (!readOnly && choice?.action === "import") {
+              return (
+                <TextInput
+                  aria-label={`Payee for line ${lineNumber(plan, line)}`}
+                  value={choice.payee}
+                  onChange={(e) => setChoice(line.line_key, { payee: e.target.value })}
+                />
+              );
+            }
+            return line.payee ?? "";
+          },
+        },
+        { id: "memo", header: "Memo", width: "md", cell: (line) => line.memo ?? "" },
+        {
+          id: "amount",
+          header: "Amount",
+          width: "sm",
+          align: "end",
+          cell: (line) => <Money cents={line.amount_cents} />,
+        },
+        {
+          id: "status",
+          header: "Status",
+          width: "md",
+          cell: (line) => (
+            <>
+              {STATUS_LABELS[line.status]}
+              {line.status === "match" && line.match !== null && (
+                <span className="statements-match">
+                  {` ${line.match.date} ${line.match.payee_name ?? ""}`}
+                </span>
+              )}
+            </>
+          ),
+        },
+        {
+          id: "action",
+          header: "Action",
+          width: "md",
+          cell: (line) => {
+            const choice = choices[line.line_key];
+            const readOnly = line.status === "already_imported" || line.status === "ignored_before";
+            if (readOnly || choice === undefined) return null;
+            return (
+              <Select
+                aria-label={`Action for line ${lineNumber(plan, line)}`}
+                value={choice.action}
+                onChange={(e) =>
+                  setChoice(line.line_key, { action: e.target.value as LineChoice["action"] })
+                }
+              >
+                <option value="import">Import</option>
+                {line.status === "match" && <option value="link">Link to existing</option>}
+                <option value="ignore">Skip</option>
+              </Select>
+            );
+          },
+        },
+        {
+          id: "account",
+          header: "Account",
+          width: "lg",
+          cell: (line) => {
+            const choice = choices[line.line_key];
+            const readOnly = line.status === "already_imported" || line.status === "ignored_before";
+            if (readOnly || choice?.action !== "import") return null;
+            return (
+              <>
+                <Select
+                  aria-label={`Counterpart for line ${lineNumber(plan, line)}`}
+                  value={choice.counterpart}
+                  onChange={(e) => setChoice(line.line_key, { counterpart: e.target.value })}
+                >
+                  {openAccounts
+                    .filter((a) => a.id !== plan.account_id)
+                    .map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </option>
+                    ))}
+                </Select>
+                {choice.counterpart === String(line.suggestion.account_id) && (
+                  <span className="statements-hint">{` ${HINTS[line.suggestion.source]}`}</span>
+                )}
+              </>
+            );
+          },
+        },
+      ]
+    : [];
+
+  const historyColumns: Array<DataTableColumn<StatementImportSummary>> = [
+    { id: "imported", header: "Imported", width: "sm", cell: (h) => h.imported_at.slice(0, 10) },
+    { id: "account", header: "Account", width: "md", cell: (h) => h.account_name },
+    { id: "file", header: "File", width: "lg", cell: (h) => h.source_file },
+    {
+      id: "period",
+      header: "Period",
+      width: "md",
+      cell: (h) =>
+        h.period_start !== null && h.period_end !== null
+          ? `${h.period_start} – ${h.period_end}`
+          : "",
+    },
+    { id: "created", header: "Created", width: "xs", align: "end", cell: (h) => h.created_count },
+    { id: "linked", header: "Linked", width: "xs", align: "end", cell: (h) => h.linked_count },
+    {
+      id: "skipped",
+      header: "Skipped",
+      width: "xs",
+      align: "end",
+      cell: (h) => h.ignored_count + h.skipped_count,
+    },
+    {
+      id: "unparsed",
+      header: "Not read",
+      width: "xs",
+      align: "end",
+      cell: (h) => h.unparsed_count,
+    },
+    {
+      id: "status",
+      header: "Status",
+      width: "md",
+      cell: (h) => (h.undone_at !== null ? `Undone ${h.undone_at.slice(0, 10)}` : ""),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      width: "sm",
+      cell: (h) =>
+        h.undoable ? (
+          <Button size="sm" onClick={() => setConfirmUndo(h.id)}>
+            Undo
+          </Button>
+        ) : null,
+    },
+  ];
+
+  const undoTarget = history.find((h) => h.id === confirmUndo) ?? null;
+
   return (
-    <section className="statements-page">
-      <h1>Statements</h1>
-      {error !== null && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {status !== null && (
-        <p className="statements-success" role="status">
-          {status}
-        </p>
-      )}
+    <section className="page statements-page">
+      <PageHeader
+        title="Statements"
+        subtitle="Choose a bank statement, pick the account, review every line, then import."
+      />
+
+      <WizardSteps
+        current={phase}
+        steps={[
+          { id: "choose", label: "Choose file" },
+          { id: "account", label: "Account" },
+          { id: "review", label: "Review and match" },
+          { id: "result", label: "Result" },
+        ]}
+      />
+
+      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
       {reconcileOffer !== null && onReconcile && (
-        <p>
-          <button type="button" onClick={() => onReconcile(reconcileOffer.id)}>
+        <div>
+          <Button variant="primary" onClick={() => onReconcile(reconcileOffer.id)}>
             {`Reconcile ${reconcileOffer.name}`}
-          </button>
-        </p>
+          </Button>
+        </div>
       )}
 
-      <div className="statements-file">
-        <button type="button" disabled={busy} onClick={() => void handleChoose()}>
-          Choose statement file…
-        </button>
-        {fileName !== null && <span className="statements-file-name"> {fileName}</span>}
-      </div>
-
-      {format === "ofx" && parsed !== null && parsed.statements.length > 1 && (
-        <label>
-          Statement
-          <select
-            value={String(statementIndex)}
-            onChange={(e) => handleStatementChange(Number(e.target.value))}
-          >
-            {parsed.statements.map((s, i) => (
-              <option key={i} value={String(i)}>
-                {statementLabel(s)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
-      {format === "csv" && table !== null && (
-        <div className="statements-csv">
-          <table className="statements-preview" aria-label="CSV preview">
-            <tbody>
-              {table.rows.slice(0, 5).map((row, r) => (
-                <tr key={r}>
-                  {row.map((cell, c) => (
-                    <td key={c}>{cell}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="statements-mapping">
-            <label>
-              Delimiter
-              <select
-                value={form.delimiter}
-                onChange={(e) => handleDelimiterChange(e.target.value as Delimiter)}
+      <Card title="Statement file">
+        <div className="statements-file">
+          <Button variant="primary" disabled={busy} onClick={() => void handleChoose()}>
+            Choose statement file…
+          </Button>
+          {fileName !== null && <span className="statements-file-name"> {fileName}</span>}
+          {busy && <Spinner label="Importing statement" />}
+        </div>
+        {format === "ofx" && parsed !== null && parsed.statements.length > 1 && (
+          <Field label="Statement" className="statements-field">
+            {(props) => (
+              <Select
+                {...props}
+                value={String(statementIndex)}
+                onChange={(e) => handleStatementChange(Number(e.target.value))}
               >
-                <option value=",">Comma</option>
-                <option value=";">Semicolon</option>
-                <option value={"\t"}>Tab</option>
-              </select>
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={form.hasHeader}
-                onChange={(e) => editForm({ hasHeader: e.target.checked })}
-              />
-              First row is a header
-            </label>
-            <label>
-              Date column
-              <select
-                value={form.dateColumn}
-                onChange={(e) => editForm({ dateColumn: e.target.value })}
-              >
-                {columnOptions()}
-              </select>
-            </label>
-            <label>
-              Date format
-              <select
-                value={form.dateFormat}
-                onChange={(e) => editForm({ dateFormat: e.target.value })}
-              >
-                <option value="">Choose…</option>
-                {DATE_FORMATS.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
+                {parsed.statements.map((s, i) => (
+                  <option key={i} value={String(i)}>
+                    {statementLabel(s)}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label>
-              Description column
-              <select
-                value={form.descriptionColumn}
-                onChange={(e) => editForm({ descriptionColumn: e.target.value })}
-              >
-                {columnOptions()}
-              </select>
-            </label>
-            <label>
-              Memo column
-              <select
-                value={form.memoColumn}
-                onChange={(e) => editForm({ memoColumn: e.target.value })}
-              >
-                {columnOptions("(none)")}
-              </select>
-            </label>
-            <label>
+              </Select>
+            )}
+          </Field>
+        )}
+      </Card>
+
+      {format === "csv" && table !== null && (
+        <Card title="Map CSV columns" className="statements-csv">
+          <DataTable
+            aria-label="CSV preview"
+            className="statements-preview"
+            columns={previewColumns}
+            rows={previewRows}
+            getRowId={(row) => String(previewRows.indexOf(row))}
+          />
+          <div className="statements-mapping">
+            <Field label="Delimiter">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={form.delimiter}
+                  onChange={(e) => handleDelimiterChange(e.target.value as Delimiter)}
+                >
+                  <option value=",">Comma</option>
+                  <option value=";">Semicolon</option>
+                  <option value={"\t"}>Tab</option>
+                </Select>
+              )}
+            </Field>
+            <Checkbox
+              label="First row is a header"
+              checked={form.hasHeader}
+              onChange={(e) => editForm({ hasHeader: e.target.checked })}
+            />
+            <Field label="Date column">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={form.dateColumn}
+                  onChange={(e) => editForm({ dateColumn: e.target.value })}
+                >
+                  {columnOptions()}
+                </Select>
+              )}
+            </Field>
+            <Field label="Date format">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={form.dateFormat}
+                  onChange={(e) => editForm({ dateFormat: e.target.value })}
+                >
+                  <option value="">Choose…</option>
+                  {DATE_FORMATS.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field label="Description column">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={form.descriptionColumn}
+                  onChange={(e) => editForm({ descriptionColumn: e.target.value })}
+                >
+                  {columnOptions()}
+                </Select>
+              )}
+            </Field>
+            <Field label="Memo column">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={form.memoColumn}
+                  onChange={(e) => editForm({ memoColumn: e.target.value })}
+                >
+                  {columnOptions("(none)")}
+                </Select>
+              )}
+            </Field>
+            <label className="statements-radio">
               <input
                 type="radio"
                 name="statements-amount-mode"
@@ -627,7 +820,7 @@ export function StatementsPage({
               />
               One signed amount column
             </label>
-            <label>
+            <label className="statements-radio">
               <input
                 type="radio"
                 name="statements-amount-mode"
@@ -637,244 +830,150 @@ export function StatementsPage({
               Separate debit and credit columns
             </label>
             {form.amountMode === "signed" ? (
-              <label>
-                Amount column
-                <select
-                  value={form.signedColumn}
-                  onChange={(e) => editForm({ signedColumn: e.target.value })}
-                >
-                  {columnOptions()}
-                </select>
-              </label>
+              <Field label="Amount column">
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={form.signedColumn}
+                    onChange={(e) => editForm({ signedColumn: e.target.value })}
+                  >
+                    {columnOptions()}
+                  </Select>
+                )}
+              </Field>
             ) : (
               <>
-                <label>
-                  Debit column
-                  <select
-                    value={form.debitColumn}
-                    onChange={(e) => editForm({ debitColumn: e.target.value })}
-                  >
-                    {columnOptions()}
-                  </select>
-                </label>
-                <label>
-                  Credit column
-                  <select
-                    value={form.creditColumn}
-                    onChange={(e) => editForm({ creditColumn: e.target.value })}
-                  >
-                    {columnOptions()}
-                  </select>
-                </label>
+                <Field label="Debit column">
+                  {(props) => (
+                    <Select
+                      {...props}
+                      value={form.debitColumn}
+                      onChange={(e) => editForm({ debitColumn: e.target.value })}
+                    >
+                      {columnOptions()}
+                    </Select>
+                  )}
+                </Field>
+                <Field label="Credit column">
+                  {(props) => (
+                    <Select
+                      {...props}
+                      value={form.creditColumn}
+                      onChange={(e) => editForm({ creditColumn: e.target.value })}
+                    >
+                      {columnOptions()}
+                    </Select>
+                  )}
+                </Field>
               </>
             )}
-            <label>
-              <input
-                type="checkbox"
-                checked={form.invertSign}
-                onChange={(e) => editForm({ invertSign: e.target.checked })}
-              />
-              Invert sign
-            </label>
-            <button type="button" onClick={handleApplyMapping}>
-              Apply mapping
-            </button>
+            <Checkbox
+              label="Invert sign"
+              checked={form.invertSign}
+              onChange={(e) => editForm({ invertSign: e.target.checked })}
+            />
+            <Button onClick={handleApplyMapping}>Apply mapping</Button>
           </div>
-        </div>
+        </Card>
       )}
 
       {format !== null && (
-        <div className="statements-target">
-          <label>
-            Account
-            <select value={accountId} onChange={(e) => void handleAccountChange(e.target.value)}>
-              <option value="">Choose an account…</option>
-              {targetAccounts.map((a) => (
-                <option key={a.id} value={String(a.id)}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>{" "}
-          <button
-            type="button"
-            disabled={statement === null || targetId === null || busy}
-            onClick={() => void handleReview()}
-          >
-            Review
-          </button>
-        </div>
+        <Card title="Target account">
+          <div className="statements-target">
+            <Field label="Account">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={accountId}
+                  onChange={(e) => void handleAccountChange(e.target.value)}
+                >
+                  <option value="">Choose an account…</option>
+                  {targetAccounts.map((a) => (
+                    <option key={a.id} value={String(a.id)}>
+                      {a.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Button
+              variant="primary"
+              disabled={statement === null || targetId === null || busy}
+              onClick={() => void handleReview()}
+            >
+              Review
+            </Button>
+          </div>
+        </Card>
       )}
 
-      {unparsedRows.length > 0 && <UnparsedTable rows={unparsedRows} />}
+      {unparsedTableRows.length > 0 && (
+        <Card title="Lines that could not be read" className="statements-unparsed">
+          <DataTable
+            aria-label="Lines that could not be read"
+            columns={unparsedColumns}
+            rows={unparsedTableRows}
+            getRowId={(u) => u.id}
+          />
+        </Card>
+      )}
 
       {plan !== null && (
-        <div className="statements-review">
+        <Card title="Review lines" className="statements-review">
           <p className="statements-summary">
             {`${counts.new} new, ${counts.match} matching, ${counts.already_imported} already imported, ${counts.ignored_before} skipped before, ${plan.unparsed.length} not read`}
           </p>
-          <table className="statements-lines">
-            <thead>
-              <tr>
-                <th scope="col">Date</th>
-                <th scope="col">Check</th>
-                <th scope="col">Payee</th>
-                <th scope="col">Memo</th>
-                <th scope="col">Amount</th>
-                <th scope="col">Status</th>
-                <th scope="col">Action</th>
-                <th scope="col">Account</th>
-              </tr>
-            </thead>
-            <tbody>
-              {plan.lines.map((line, i) => {
-                const choice = choices[line.line_key];
-                const readOnly =
-                  line.status === "already_imported" || line.status === "ignored_before";
-                const n = i + 1;
-                return (
-                  <tr key={line.line_key}>
-                    <td className="statements-date">{line.date}</td>
-                    <td>{line.check_number ?? ""}</td>
-                    <td>
-                      {!readOnly && choice?.action === "import" ? (
-                        <input
-                          type="text"
-                          aria-label={`Payee for line ${n}`}
-                          value={choice.payee}
-                          onChange={(e) => setChoice(line.line_key, { payee: e.target.value })}
-                        />
-                      ) : (
-                        (line.payee ?? "")
-                      )}
-                    </td>
-                    <td>{line.memo ?? ""}</td>
-                    <td className="statements-amount">{formatDollars(line.amount_cents)}</td>
-                    <td>
-                      {STATUS_LABELS[line.status]}
-                      {line.status === "match" && line.match !== null && (
-                        <span className="statements-match">
-                          {` ${line.match.date} ${line.match.payee_name ?? ""}`}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {!readOnly && choice !== undefined && (
-                        <select
-                          aria-label={`Action for line ${n}`}
-                          value={choice.action}
-                          onChange={(e) =>
-                            setChoice(line.line_key, {
-                              action: e.target.value as LineChoice["action"],
-                            })
-                          }
-                        >
-                          <option value="import">Import</option>
-                          {line.status === "match" && (
-                            <option value="link">Link to existing</option>
-                          )}
-                          <option value="ignore">Skip</option>
-                        </select>
-                      )}
-                    </td>
-                    <td>
-                      {!readOnly && choice?.action === "import" && (
-                        <>
-                          <select
-                            aria-label={`Counterpart for line ${n}`}
-                            value={choice.counterpart}
-                            onChange={(e) =>
-                              setChoice(line.line_key, { counterpart: e.target.value })
-                            }
-                          >
-                            {openAccounts
-                              .filter((a) => a.id !== plan.account_id)
-                              .map((a) => (
-                                <option key={a.id} value={String(a.id)}>
-                                  {a.name}
-                                </option>
-                              ))}
-                          </select>
-                          {choice.counterpart === String(line.suggestion.account_id) && (
-                            <span className="statements-hint">
-                              {` ${HINTS[line.suggestion.source]}`}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <button type="button" disabled={busy} onClick={() => void handleCommit()}>
-            {`Import ${importCount} lines`}
-          </button>
-        </div>
+          <DataTable
+            aria-label="Statement lines"
+            className="statements-lines"
+            columns={lineColumns}
+            rows={plan.lines}
+            getRowId={(line) => line.line_key}
+            zebra
+          />
+          <div className="statements-commit">
+            <Button variant="primary" disabled={busy} onClick={() => void handleCommit()}>
+              {`Import ${importCount} lines`}
+            </Button>
+          </div>
+        </Card>
       )}
 
-      <h2>Import history</h2>
-      <table className="statements-history">
-        <thead>
-          <tr>
-            <th scope="col">Imported</th>
-            <th scope="col">Account</th>
-            <th scope="col">File</th>
-            <th scope="col">Period</th>
-            <th scope="col">Created</th>
-            <th scope="col">Linked</th>
-            <th scope="col">Skipped</th>
-            <th scope="col">Not read</th>
-            <th scope="col">Status</th>
-            <th scope="col">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {history.length === 0 && (
-            <tr>
-              <td colSpan={10}>No statements imported yet.</td>
-            </tr>
-          )}
-          {history.map((h) => (
-            <tr key={h.id}>
-              <td className="statements-date">{h.imported_at.slice(0, 10)}</td>
-              <td>{h.account_name}</td>
-              <td>{h.source_file}</td>
-              <td className="statements-date">
-                {h.period_start !== null && h.period_end !== null
-                  ? `${h.period_start} – ${h.period_end}`
-                  : ""}
-              </td>
-              <td>{h.created_count}</td>
-              <td>{h.linked_count}</td>
-              <td>{h.ignored_count + h.skipped_count}</td>
-              <td>{h.unparsed_count}</td>
-              <td className="statements-date">
-                {h.undone_at !== null ? `Undone ${h.undone_at.slice(0, 10)}` : ""}
-              </td>
-              <td>
-                {h.undoable && confirmUndo !== h.id && (
-                  <button type="button" onClick={() => setConfirmUndo(h.id)}>
-                    Undo
-                  </button>
-                )}
-                {h.undoable && confirmUndo === h.id && (
-                  <span className="statements-confirm" role="group" aria-label="Confirm undo">
-                    {`Undo this import? ${h.created_count} created transaction(s) will be deleted and ${h.linked_count} linked transaction(s) restored.`}{" "}
-                    <button type="button" onClick={() => void handleUndo(h.id)}>
-                      Undo import
-                    </button>{" "}
-                    <button type="button" onClick={() => setConfirmUndo(null)}>
-                      Cancel
-                    </button>
-                  </span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Card title="Import history">
+        {!historyLoaded && error === null ? (
+          <Spinner label="Loading import history" />
+        ) : (
+          <DataTable
+            aria-label="Import history"
+            className="statements-history"
+            columns={historyColumns}
+            rows={history}
+            getRowId={(h) => String(h.id)}
+            emptyState={
+              error === null && historyLoaded ? (
+                <EmptyState
+                  title="No statements imported yet."
+                  description="Choose a statement file above to import your first one."
+                />
+              ) : undefined
+            }
+          />
+        )}
+      </Card>
+
+      <ConfirmDialog
+        open={undoTarget !== null}
+        title="Undo import?"
+        tone="danger"
+        message={
+          undoTarget === null
+            ? ""
+            : `Undo this import? ${undoTarget.created_count} created transaction(s) will be deleted and ${undoTarget.linked_count} linked transaction(s) restored.`
+        }
+        confirmLabel="Undo import"
+        onConfirm={() => void handleUndo(undoTarget?.id ?? 0)}
+        onCancel={() => setConfirmUndo(null)}
+      />
     </section>
   );
 }

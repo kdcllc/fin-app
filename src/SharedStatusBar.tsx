@@ -3,13 +3,24 @@
  * Polls the backend status every 15 s. All backend calls go through the
  * `shared-book.ts` wrappers.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, CircleDot, CloudOff, Lock, TriangleAlert } from "lucide-react";
+import { Button, InlineAlert } from "./components";
 import {
   saveSharedBook,
   sharedBookStatus,
   statusLabel,
   type SharedBookStatus,
 } from "./shared-book";
+
+const STATE_ICONS: Record<NonNullable<SharedBookStatus["state"]>, ReactNode> = {
+  saved: <Check size={14} />,
+  unsaved: <CircleDot size={14} />,
+  read_only: <Lock size={14} />,
+  lock_lost: <Lock size={14} />,
+  conflict: <TriangleAlert size={14} />,
+  share_unreachable: <CloudOff size={14} />,
+};
 
 export const STATUS_POLL_MS = 15_000;
 
@@ -65,39 +76,44 @@ export function SharedStatusBar({ initialStatus }: SharedStatusBarProps) {
   return (
     <div className="shared-status-bar">
       <div className="shared-status-row">
-        <span className="shared-status-label">{statusLabel(status, now)}</span>
-        <button type="button" disabled={saving || locked} onClick={() => void handleSave()}>
+        <span className="shared-status-state" role="status">
+          <span className="shared-status-icon" aria-hidden="true">
+            {status.state !== null && STATE_ICONS[status.state]}
+          </span>
+          <span className="shared-status-label">{statusLabel(status, now)}</span>
+        </span>
+        <Button size="sm" disabled={saving || locked} onClick={() => void handleSave()}>
           Save to share
-        </button>
+        </Button>
       </div>
       {status.state === "read_only" && (
-        <p className="shared-banner" role="status">
+        <InlineAlert tone="warning" className="shared-banner">
           {status.readOnlyReason
             ? `Read-only: ${status.readOnlyReason}. Changes can't be saved.`
             : "Read-only. Changes can't be saved."}
-        </p>
+        </InlineAlert>
       )}
       {status.state === "lock_lost" && (
-        <p className="shared-banner" role="status">
+        <InlineAlert tone="warning" className="shared-banner">
           Another computer took over the shared book. This window is now read-only.
           {status.conflictCopyPath !== null &&
             ` Your unsaved changes were kept in ${status.conflictCopyPath}`}
-        </p>
+        </InlineAlert>
       )}
       {status.state === "conflict" && (
-        <p className="shared-banner" role="status">
+        <InlineAlert tone="warning" className="shared-banner">
           The shared book changed on another computer; your changes were not saved. Restart fin-app
           to choose which version to keep.
-        </p>
+        </InlineAlert>
       )}
       {status.state === "share_unreachable" && (
-        <p className="shared-banner" role="status">
+        <InlineAlert tone="warning" className="shared-banner">
           The shared folder can&apos;t be reached. Changes are kept on this computer and saved when
           it is back.
-        </p>
+        </InlineAlert>
       )}
       {status.lastError !== null && <p className="muted shared-last-error">{status.lastError}</p>}
-      {saveError !== null && <p className="error">{saveError}</p>}
+      {saveError !== null && <InlineAlert tone="error">{saveError}</InlineAlert>}
     </div>
   );
 }

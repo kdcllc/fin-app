@@ -1,0 +1,218 @@
+/* Ask (chat) page: fintech layout, conversation sidebar + transcript + composer. */
+.chat-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 72rem;
+  height: 100%;
+  min-height: 0;
+}
+
+.chat-badge {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-3);
+}
+
+.chat-muted {
+  color: var(--color-text-muted);
+  margin: var(--space-1) 0;
+}
+
+.chat-layout {
+  display: flex;
+  gap: var(--space-4);
+  flex: 1;
+  min-height: 0;
+}
+
+.chat-sidebar {
+  flex: 0 0 15rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.chat-conversations {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.chat-conversation {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.chat-conversation-open {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-height);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  padding: 0 var(--space-3);
+  color: var(--color-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-conversation-open:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+.chat-conversation.active .chat-conversation-open {
+  font-weight: var(--font-weight-semibold);
+  background: var(--color-row-selected);
+  border-color: var(--color-accent);
+}
+
+.chat-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-1);
+}
+
+.chat-message {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  padding: var(--space-3) var(--space-4);
+  max-width: 90%;
+}
+
+.chat-message-user {
+  align-self: flex-end;
+  background: var(--color-surface-sunken);
+}
+
+.chat-message-assistant {
+  align-self: flex-start;
+}
+
+.chat-role {
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+  margin: 0 0 var(--space-1);
+  color: var(--color-text-muted);
+}
+
+.chat-text p,
+.chat-user-text {
+  margin: var(--space-1) 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-figure-warning {
+  margin: var(--space-2) 0;
+}
+
+.chat-how,
+.chat-sources {
+  margin: var(--space-2) 0;
+  font-size: var(--text-sm);
+}
+
+.chat-how-ok {
+  color: var(--color-text-muted);
+}
+
+.chat-how-error {
+  color: var(--color-negative);
+  font-weight: var(--font-weight-semibold);
+}
+
+.chat-sql-text {
+  overflow-x: auto;
+  background: var(--color-surface-sunken);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+}
+
+.chat-table-wrap {
+  overflow-x: auto;
+  margin: var(--space-2) 0;
+}
+
+.chat-table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  width: 100%;
+}
+
+.chat-table th,
+.chat-table td {
+  padding: var(--cell-padding-y) var(--cell-padding-x);
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.chat-table th {
+  position: sticky;
+  top: 0;
+  background: var(--color-surface-sunken);
+  font-weight: var(--font-weight-semibold);
+}
+
+.chat-table tbody tr:nth-child(even) {
+  background: var(--color-row-band);
+}
+
+.chat-table .chat-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-form {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-end;
+}
+
+.chat-input {
+  flex: 1;
+  resize: vertical;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+}
+
+@media (max-width: 1024px) {
+  .chat-layout {
+    flex-direction: column;
+  }
+
+  .chat-sidebar {
+    flex: 0 0 auto;
+    max-height: 9rem;
+  }
+}

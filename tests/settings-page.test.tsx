@@ -170,7 +170,7 @@ describe("SettingsPage backups section", () => {
     await user.click(screen.getByRole("button", { name: "Back up now" }));
 
     await waitFor(() => {
-      expect(screen.getByText("disk full").className).toContain("error");
+      expect(screen.getByText("disk full").closest('[role="alert"]')).not.toBeNull();
     });
     expect(onUpdate).not.toHaveBeenCalled();
   });
@@ -216,10 +216,9 @@ describe("SettingsPage restore flow", () => {
     await screen.findByText(SAMPLE_BACKUP.fileName);
     await user.click(screen.getByRole("button", { name: "Restore" }));
 
-    const confirmRestore = screen.getByRole("button", { name: "Confirm restore" });
-    const confirmSection = confirmRestore.closest("div");
-    expect(confirmSection).not.toBeNull();
-    expect(within(confirmSection!).getByText(SAMPLE_BACKUP.fileName)).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Restore backup" });
+    expect(within(dialog).getByText(SAMPLE_BACKUP.fileName)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Confirm restore" })).toBeTruthy();
   });
 
   it("confirms restore with the selected backup path", async () => {
@@ -250,7 +249,7 @@ describe("SettingsPage restore flow", () => {
     await user.click(screen.getByRole("button", { name: "Confirm restore" }));
 
     await waitFor(() => {
-      expect(screen.getByText("restore failed").className).toContain("error");
+      expect(screen.getByText("restore failed").closest('[role="alert"]')).not.toBeNull();
       expect(onBusyChange).toHaveBeenCalledWith(false);
     });
     expect(reloadMock).not.toHaveBeenCalled();
@@ -414,7 +413,7 @@ describe("SettingsPage updates section", () => {
     await user.click(screen.getByRole("button", { name: "Check for updates" }));
 
     await waitFor(() => {
-      expect(screen.getByText("offline now").className).toContain("error");
+      expect(screen.getByText("offline now").closest('[role="alert"]')).not.toBeNull();
     });
   });
 
@@ -439,7 +438,7 @@ describe("SettingsPage updates section", () => {
     await user.click(screen.getByRole("button", { name: "Download and install" }));
 
     await waitFor(() => {
-      expect(screen.getByText("download failed").className).toContain("error");
+      expect(screen.getByText("download failed").closest('[role="alert"]')).not.toBeNull();
     });
   });
 });
@@ -675,7 +674,7 @@ describe("SettingsPage shared book", () => {
     mockInvoke(sharedStatus({ state: "unsaved" }));
     render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
 
-    expect(screen.getByText("Shared book")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Shared book" })).toBeTruthy();
     expect((await screen.findAllByText("/mnt/share/fin-app.db")).length).toBeGreaterThan(0);
     expect(await screen.findByText("Shared · unsaved changes")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Move book to shared location/ })).toBeNull();
@@ -796,7 +795,7 @@ describe("SettingsPage shared book", () => {
         "The book was copied to the shared folder. Restart fin-app to open it; until then this book is read-only.",
       ),
     ).toBeTruthy();
-    expect(screen.getByText("Shared book")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Shared book" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Restart now" }));
     await waitFor(() => expect(relaunchMock).toHaveBeenCalled());
   });
@@ -862,5 +861,234 @@ describe("SettingsPage shared book", () => {
     status = sharedStatus({ state: "saved" });
     await user.click(screen.getByRole("button", { name: "Back up now" }));
     expect(await screen.findByText("Shared · not saved yet")).toBeTruthy();
+  });
+});
+
+describe("SettingsPage Appearance section", () => {
+  let onUpdate: ReturnType<typeof vi.fn<(patch: Partial<AppSettings>) => Promise<void>>>;
+
+  beforeEach(() => {
+    onUpdate = vi.fn(async () => {});
+    listBackupsMock.mockReset();
+    listBackupsMock.mockResolvedValue([]);
+    getAppVersionMock.mockResolvedValue("0.1.1");
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-density");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    cleanup();
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-density");
+  });
+
+  function radio(group: string, name: string): HTMLInputElement {
+    return within(screen.getByRole("group", { name: group })).getByRole("radio", {
+      name,
+    }) as HTMLInputElement;
+  }
+
+  it("Appearance defaults to System and Comfortable when settings.ui is absent", async () => {
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText("No backups yet.");
+    expect(radio("Theme", "System").checked).toBe(true);
+    expect(radio("Density", "Comfortable").checked).toBe(true);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("Appearance shows the persisted settings.ui values", async () => {
+    render(
+      <SettingsPage
+        settings={makeSettings({ ui: { theme: "dark", density: "compact" } })}
+        onUpdate={onUpdate}
+      />,
+    );
+    await screen.findByText("No backups yet.");
+    expect(radio("Theme", "Dark").checked).toBe(true);
+    expect(radio("Density", "Compact").checked).toBe(true);
+  });
+
+  it("Appearance applies the theme at once and persists a ui patch", async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText("No backups yet.");
+
+    await user.click(radio("Theme", "Dark"));
+
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(onUpdate).toHaveBeenCalledWith({ ui: { theme: "dark", density: "comfortable" } });
+    expect(radio("Theme", "Dark").checked).toBe(true);
+  });
+
+  it("Appearance applies density and keeps the chosen theme in the persisted patch", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsPage
+        settings={makeSettings({ ui: { theme: "light", density: "comfortable" } })}
+        onUpdate={onUpdate}
+      />,
+    );
+    await screen.findByText("No backups yet.");
+
+    await user.click(radio("Density", "Compact"));
+
+    expect(document.documentElement.getAttribute("data-density")).toBe("compact");
+    expect(onUpdate).toHaveBeenCalledWith({ ui: { theme: "light", density: "compact" } });
+  });
+
+  it("Appearance reverts the control and applied preferences and alerts when persisting fails", async () => {
+    onUpdate.mockRejectedValueOnce(new Error("could not save"));
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText("No backups yet.");
+
+    await user.click(radio("Theme", "Dark"));
+
+    await waitFor(() => {
+      expect(screen.getByText("could not save").closest('[role="alert"]')).not.toBeNull();
+    });
+    expect(radio("Theme", "System").checked).toBe(true);
+    expect(radio("Theme", "Dark").checked).toBe(false);
+    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+  });
+
+  it("Appearance radio groups are keyboard operable with arrow keys", async () => {
+    // jsdom has no CSS.escape, which user-event needs to walk a radio group.
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText("No backups yet.");
+
+    radio("Theme", "System").focus();
+    await user.keyboard("{ArrowRight}");
+
+    expect(radio("Theme", "Light").checked).toBe(true);
+    expect(onUpdate).toHaveBeenCalledWith({ ui: { theme: "light", density: "comfortable" } });
+  });
+});
+
+describe("SettingsPage layout", () => {
+  beforeEach(() => {
+    listBackupsMock.mockReset();
+    listBackupsMock.mockResolvedValue([]);
+    getAppVersionMock.mockResolvedValue("0.1.1");
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("has one h1, a section nav and a card per section", async () => {
+    render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} />);
+    await screen.findByText("No backups yet.");
+
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    for (const label of ["Appearance", "Backups", "Updates", "Shared book", "AI assistant"]) {
+      expect(within(nav).getByRole("link", { name: label })).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 2, name: label })).toBeTruthy();
+    }
+  });
+
+  it("Escape closes the restore dialog without restoring", async () => {
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    expect(screen.getByRole("dialog", { name: "Restore backup" })).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog", { name: "Restore backup" })).toBeNull();
+    expect(restoreBackupMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("SettingsPage Appearance density revert", () => {
+  afterEach(() => {
+    cleanup();
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-density");
+  });
+
+  it("Appearance reverts Density and data-density when persisting fails", async () => {
+    listBackupsMock.mockResolvedValue([]);
+    const onUpdate = vi.fn<(patch: Partial<AppSettings>) => Promise<void>>(async () => {
+      throw new Error("density not saved");
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText("No backups yet.");
+
+    const group = screen.getByRole("group", { name: "Density" });
+    await user.click(within(group).getByRole("radio", { name: "Compact" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("density not saved").closest('[role="alert"]')).not.toBeNull();
+    });
+    expect(
+      (within(group).getByRole("radio", { name: "Comfortable" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(document.documentElement.hasAttribute("data-density")).toBe(false);
+  });
+});
+
+describe("SettingsPage general controls", () => {
+  beforeEach(() => {
+    listBackupsMock.mockReset();
+    listBackupsMock.mockResolvedValue([]);
+    getAppVersionMock.mockResolvedValue("0.1.1");
+    revealItemInDirMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("toggling Enable automatic backups persists enabled false", async () => {
+    const onUpdate = vi.fn(async () => {});
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await user.click(screen.getByRole("checkbox", { name: "Enable automatic backups" }));
+    expect(onUpdate).toHaveBeenCalledWith({
+      backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
+    });
+  });
+
+  it("changing Backup interval (days) persists intervalDays", async () => {
+    const onUpdate = vi.fn(async () => {});
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    fireEvent.change(screen.getByLabelText("Backup interval (days)"), { target: { value: "14" } });
+    expect(onUpdate).toHaveBeenCalledWith({
+      backups: { enabled: true, retention: 20, intervalDays: 14, lastBackupAt: null },
+    });
+  });
+
+  it("changing Default year persists the year and clearing it persists null", async () => {
+    const onUpdate = vi.fn(async () => {});
+    const { rerender } = render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    fireEvent.change(screen.getByLabelText("Default year"), { target: { value: "2025" } });
+    expect(onUpdate).toHaveBeenCalledWith({ defaultYear: 2025 });
+
+    rerender(<SettingsPage settings={makeSettings({ defaultYear: 2025 })} onUpdate={onUpdate} />);
+    fireEvent.change(screen.getByLabelText("Default year"), { target: { value: "" } });
+    expect(onUpdate).toHaveBeenLastCalledWith({ defaultYear: null });
+  });
+
+  it("Open book folder reveals the book path and is disabled without one", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <SettingsPage settings={makeSettings()} onUpdate={async () => {}} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Open book folder" }));
+    expect(revealItemInDirMock).toHaveBeenCalledWith("/tmp/fin-app/fin-app.db");
+
+    rerender(
+      <SettingsPage settings={makeSettings({ bookPath: null })} onUpdate={async () => {}} />,
+    );
+    expect(
+      (screen.getByRole("button", { name: "Open book folder" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

@@ -3,7 +3,26 @@
  * transactions, watch the difference reach zero, finish, and browse history.
  * Data access goes through `repos` and the core public entry only.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Button,
+  Card,
+  Checkbox,
+  ConfirmDialog,
+  DataTable,
+  EmptyState,
+  Field,
+  InlineAlert,
+  Money,
+  PageHeader,
+  Skeleton,
+  Spinner,
+  StatusBar,
+  TextInput,
+  Toolbar,
+  ToolbarButton,
+  type DataTableColumn,
+} from "../components";
 import {
   ReconciliationError,
   TransactionNotFoundError,
@@ -26,7 +45,7 @@ import {
   type Reconciliation,
   type Repositories,
 } from "../core";
-import { formatReportDollars } from "./report-charts";
+import { parseCurrencyToCents } from "../ui-format";
 
 export interface ReconcilePageProps {
   repos: Repositories;
@@ -42,20 +61,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Local helper; same rules as the module-private copies in AccountsPage.tsx and PaymentsPage.tsx. */
-function parseCurrencyToCents(input: string): number | null {
-  const normalized = input.trim().replace(/[$,\s]/g, "");
-  if (normalized.length === 0) return null;
-  const match = normalized.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
-  if (!match) return null;
-  const sign = match[1] === "-" ? -1 : 1;
-  const dollars = Number.parseInt(match[2], 10);
-  const cents = Number.parseInt((match[3] ?? "").padEnd(2, "0") || "0", 10);
-  if (!Number.isInteger(dollars) || !Number.isInteger(cents)) return null;
-  const total = sign * (dollars * 100 + cents);
-  return Number.isSafeInteger(total) ? total : null;
-}
-
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -67,6 +72,18 @@ function historyCount(h: Reconciliation): string {
     : plural(h.transaction_count, "transaction", "transactions");
 }
 
+const HISTORY_COLUMNS: Array<DataTableColumn<Reconciliation>> = [
+  { id: "date", header: "Statement date", width: "md", cell: (h) => h.statement_date },
+  {
+    id: "balance",
+    header: "Ending balance",
+    width: "md",
+    align: "end",
+    cell: (h) => <Money cents={h.ending_balance_cents} />,
+  },
+  { id: "count", header: "Transactions", width: "md", cell: (h) => historyCount(h) },
+];
+
 export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps) {
   const ledger = repos.ledger;
   const [account, setAccount] = useState<LedgerAccount | null>(null);
@@ -76,7 +93,8 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
   const [dateText, setDateText] = useState(formatLocalIsoDate(new Date()));
   const [balanceText, setBalanceText] = useState("");
   const [includeLater, setIncludeLater] = useState(false);
-  const [candidates, setCandidates] = useState<ReconcileCandidate[]>([]);
+  /** `null` until the first candidate load of a session completes. */
+  const [candidates, setCandidates] = useState<ReconcileCandidate[] | null>(null);
   const [balances, setBalances] = useState<ReconcileBalances | null>(null);
   const [history, setHistory] = useState<Reconciliation[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -202,20 +220,23 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
     }
   }, [ledger, accountId, dateText, enteredCents]);
 
-  async function handleToggle(candidate: ReconcileCandidate) {
-    setError(null);
-    try {
-      await setCleared(
-        ledger,
-        accountId,
-        candidate.transaction_id,
-        candidate.reconcile_state !== "c",
-      );
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-    setRefresh((n) => n + 1);
-  }
+  const handleToggle = useCallback(
+    async (candidate: ReconcileCandidate) => {
+      setError(null);
+      try {
+        await setCleared(
+          ledger,
+          accountId,
+          candidate.transaction_id,
+          candidate.reconcile_state !== "c",
+        );
+      } catch (e) {
+        setError(errorMessage(e));
+      }
+      setRefresh((n) => n + 1);
+    },
+    [ledger, accountId],
+  );
 
   async function handleFinish(allowEmpty = false) {
     setBusy(true);
@@ -233,7 +254,7 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
       setDateText(formatLocalIsoDate(new Date()));
       setBalanceText("");
       setBalances(null);
-      setCandidates([]);
+      setCandidates(null);
       setHistory(await listHistory(ledger, accountId));
     } catch (e) {
       setError(errorMessage(e));
@@ -254,190 +275,237 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
     balances !== null &&
     balances.differenceCents === 0 &&
     !busy &&
-    !candidates.some((c) => c.reconcile_state === "c" && c.date <= session.statement_date);
+    !(candidates ?? []).some((c) => c.reconcile_state === "c" && c.date <= session.statement_date);
 
-  function natural(raw: number): string {
-    return formatReportDollars(account === null ? raw : naturalBalance(account.type, raw));
+  const accountType = account?.type ?? null;
+  const candidateColumns = useMemo<Array<DataTableColumn<ReconcileCandidate>>>(() => {
+    const natural = (raw: number) =>
+      accountType === null ? raw : naturalBalance(accountType, raw);
+    return [
+      {
+        id: "cleared",
+        header: "Cleared",
+        width: "sm",
+        cell: (c) => {
+          const payee = c.payee_id === null ? "" : (payees.get(c.payee_id)?.name ?? "");
+          return (
+            <Checkbox
+              label={
+                <span className="ui-visually-hidden">{`Clear ${c.date} ${payee || c.memo || "transaction"}`}</span>
+              }
+              checked={c.reconcile_state === "c"}
+              disabled={sessionDate !== null && c.date > sessionDate}
+              onChange={() => void handleToggle(c)}
+            />
+          );
+        },
+      },
+      {
+        id: "date",
+        header: "Date",
+        width: "lg",
+        cell: (c) => (
+          <>
+            {c.date}
+            {sessionDate !== null && c.date > sessionDate ? (
+              <span className="reconcile-later-label"> after statement date</span>
+            ) : null}
+          </>
+        ),
+      },
+      {
+        id: "payee",
+        header: "Payee",
+        width: "md",
+        cell: (c) => (c.payee_id === null ? "" : (payees.get(c.payee_id)?.name ?? "")),
+      },
+      { id: "memo", header: "Memo", width: "fill", cell: (c) => c.memo ?? "" },
+      {
+        id: "amount",
+        header: "Amount",
+        width: "md",
+        align: "end",
+        cell: (c) => <Money cents={natural(c.amount_cents)} />,
+      },
+    ];
+  }, [accountType, payees, sessionDate, handleToggle]);
+
+  if (!loaded) {
+    return (
+      <section className="reconcile-page" aria-busy="true">
+        <PageHeader title="Reconcile" />
+        <Spinner label="Loading reconciliation…" />
+        <Skeleton size="full" />
+      </section>
+    );
   }
 
-  if (!loaded) return <p>Loading…</p>;
+  const difference = balances?.differenceCents ?? null;
 
   return (
     <section className="reconcile-page">
-      <h1>Reconcile</h1>
-      <h2 className="reconcile-account">{account?.name ?? `Account ${accountId}`}</h2>
-      {error !== null && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+      <PageHeader title="Reconcile" subtitle={account?.name ?? `Account ${accountId}`} />
+      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {finishedCount !== null && (
-        <p className="reconcile-success" role="status">
+        <InlineAlert tone="success">
           {`Reconciled ${plural(finishedCount, "transaction", "transactions")}`}
-        </p>
+        </InlineAlert>
       )}
       {emptyRecorded !== null && (
-        <p className="reconcile-success" role="status">
-          {`Recorded an empty statement for ${emptyRecorded}.`}
-        </p>
+        <InlineAlert tone="success">{`Recorded an empty statement for ${emptyRecorded}.`}</InlineAlert>
       )}
-      {prefillNote !== null && <p className="reconcile-prefill-note">{prefillNote}</p>}
-      <div className="reconcile-form">
-        <label>
-          Statement date
-          <input
-            type="date"
-            value={dateText}
-            onChange={(e) => {
-              setDateText(e.target.value);
-              setPrefillNote(null);
-            }}
-          />
-        </label>
-        <label>
-          Ending balance
-          <input
-            type="text"
-            inputMode="decimal"
-            value={balanceText}
-            onChange={(e) => {
-              setBalanceText(e.target.value);
-              setPrefillNote(null);
-            }}
-          />
-        </label>
-        <button type="button" disabled={busy} onClick={() => void handleStart()}>
-          {session === null ? "Start" : "Update"}
-        </button>
-      </div>
+      {prefillNote !== null && <InlineAlert tone="info">{prefillNote}</InlineAlert>}
+
+      <Card title="Statement">
+        <div className="reconcile-form">
+          <Field label="Statement date">
+            <TextInput
+              type="date"
+              name="statement-date"
+              autoComplete="off"
+              value={dateText}
+              onChange={(e) => {
+                setDateText(e.target.value);
+                setPrefillNote(null);
+              }}
+            />
+          </Field>
+          <Field label="Ending balance">
+            <TextInput
+              inputMode="decimal"
+              name="ending-balance"
+              autoComplete="off"
+              spellCheck={false}
+              value={balanceText}
+              onChange={(e) => {
+                setBalanceText(e.target.value);
+                setPrefillNote(null);
+              }}
+            />
+          </Field>
+          <Button variant="primary" disabled={busy} onClick={() => void handleStart()}>
+            {session === null ? "Start" : "Update"}
+          </Button>
+        </div>
+      </Card>
 
       {session !== null && (
-        <>
-          <dl className="reconcile-balances">
-            <dt>Starting balance</dt>
-            <dd data-testid="reconcile-starting">
-              {balances === null ? "" : formatReportDollars(balances.startingCents)}
-            </dd>
-            <dt>Cleared balance</dt>
-            <dd data-testid="reconcile-cleared">
-              {balances === null ? "" : formatReportDollars(balances.clearedCents)}
-            </dd>
-            <dt>Difference</dt>
-            <dd data-testid="reconcile-difference">
-              {balances === null ? "" : formatReportDollars(balances.differenceCents)}
-            </dd>
-          </dl>
-          <label className="reconcile-toggle">
-            <input
-              type="checkbox"
+        <Card
+          title="Transactions to clear"
+          actions={
+            <Checkbox
+              label="Show transactions after the statement date"
               checked={includeLater}
               onChange={(e) => setIncludeLater(e.target.checked)}
             />
-            Show transactions after the statement date
-          </label>
-          <table className="reconcile-candidates">
-            <thead>
-              <tr>
-                <th scope="col">Cleared</th>
-                <th scope="col">Date</th>
-                <th scope="col">Payee</th>
-                <th scope="col">Memo</th>
-                <th scope="col">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {candidates.length === 0 && (
-                <tr>
-                  <td colSpan={5}>No transactions to reconcile.</td>
-                </tr>
-              )}
-              {candidates.map((c) => {
-                const later = c.date > session.statement_date;
-                const payee = c.payee_id === null ? "" : (payees.get(c.payee_id)?.name ?? "");
-                return (
-                  <tr key={c.transaction_id} className={later ? "reconcile-later" : undefined}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`Clear ${c.date} ${payee || c.memo || "transaction"}`}
-                        checked={c.reconcile_state === "c"}
-                        disabled={later}
-                        onChange={() => void handleToggle(c)}
-                      />
-                    </td>
-                    <td>
-                      {c.date}
-                      {later && (
-                        <span className="reconcile-later-label"> after statement date</span>
-                      )}
-                    </td>
-                    <td>{payee}</td>
-                    <td>{c.memo ?? ""}</td>
-                    <td className="reconcile-amount">{natural(c.amount_cents)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </>
+          }
+        >
+          <StatusBar
+            items={[
+              {
+                id: "starting",
+                label: "Starting",
+                value: (
+                  <span data-testid="reconcile-starting">
+                    {balances === null ? "" : <Money cents={balances.startingCents} />}
+                  </span>
+                ),
+              },
+              {
+                id: "cleared",
+                label: "Cleared",
+                value: (
+                  <span data-testid="reconcile-cleared">
+                    {balances === null ? "" : <Money cents={balances.clearedCents} />}
+                  </span>
+                ),
+              },
+              {
+                id: "difference",
+                label: "Difference",
+                value: (
+                  <span
+                    className={
+                      difference === 0
+                        ? "reconcile-difference reconcile-difference--ok"
+                        : "reconcile-difference reconcile-difference--warn"
+                    }
+                  >
+                    <span data-testid="reconcile-difference">
+                      {difference === null ? "" : <Money cents={difference} tone="none" />}
+                    </span>
+                    {difference === null ? null : (
+                      <span className="reconcile-difference__label">
+                        {difference === 0 ? "Balanced" : "Out of balance"}
+                      </span>
+                    )}
+                  </span>
+                ),
+              },
+            ]}
+          />
+          {candidates === null ? (
+            error === null ? (
+              <Skeleton size="full" />
+            ) : null
+          ) : (
+            <DataTable
+              aria-label="Transactions to reconcile"
+              className="reconcile-candidates"
+              zebra
+              columns={candidateColumns}
+              rows={candidates}
+              getRowId={(c) => String(c.transaction_id)}
+              emptyState={
+                error === null ? (
+                  <EmptyState
+                    title="No transactions to reconcile."
+                    description="Show transactions after the statement date to include later rows."
+                  />
+                ) : null
+              }
+            />
+          )}
+        </Card>
       )}
 
-      <div className="reconcile-actions">
-        <button type="button" disabled={!canFinish} onClick={() => void handleFinish()}>
-          Finish
-        </button>{" "}
-        {canRecordEmpty && !confirmEmpty && (
-          <>
-            <button type="button" onClick={() => setConfirmEmpty(true)}>
-              Record empty statement
-            </button>{" "}
-          </>
-        )}
-        {canRecordEmpty && confirmEmpty && session !== null && (
-          <span className="reconcile-confirm" role="group" aria-label="Confirm empty statement">
-            {`Record a reconciliation with no transactions for ${session.statement_date}?`}{" "}
-            <button type="button" onClick={() => void handleFinish(true)}>
-              Record
-            </button>{" "}
-            <button type="button" onClick={() => setConfirmEmpty(false)}>
-              Cancel
-            </button>{" "}
-          </span>
+      <Toolbar aria-label="Reconcile actions">
+        <ToolbarButton label="Finish" disabled={!canFinish} onClick={() => void handleFinish()} />
+        {canRecordEmpty && (
+          <ToolbarButton label="Record empty statement" onClick={() => setConfirmEmpty(true)} />
         )}
         {session !== null && (
-          <button type="button" onClick={() => onClose(accountId)}>
-            Save and close
-          </button>
-        )}{" "}
-        <button type="button" onClick={() => onClose(accountId)}>
-          Back
-        </button>
-      </div>
+          <ToolbarButton label="Save and close" onClick={() => onClose(accountId)} />
+        )}
+        <ToolbarButton label="Back" onClick={() => onClose(accountId)} />
+      </Toolbar>
+      <ConfirmDialog
+        open={canRecordEmpty && confirmEmpty && session !== null}
+        title="Confirm empty statement"
+        message={`Record a reconciliation with no transactions for ${session?.statement_date ?? ""}?`}
+        confirmLabel="Record"
+        onConfirm={() => void handleFinish(true)}
+        onCancel={() => setConfirmEmpty(false)}
+      />
 
-      <h2>History</h2>
-      <table className="reconcile-history">
-        <thead>
-          <tr>
-            <th scope="col">Statement date</th>
-            <th scope="col">Ending balance</th>
-            <th scope="col">Transactions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {history.length === 0 && (
-            <tr>
-              <td colSpan={3}>No finished reconciliations yet.</td>
-            </tr>
-          )}
-          {history.map((h) => (
-            <tr key={h.id}>
-              <td>{h.statement_date}</td>
-              <td>{formatReportDollars(h.ending_balance_cents)}</td>
-              <td>{historyCount(h)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Card title="History">
+        <DataTable
+          aria-label="Reconciliation history"
+          className="reconcile-history"
+          zebra
+          columns={HISTORY_COLUMNS}
+          rows={history}
+          getRowId={(h) => String(h.id)}
+          emptyState={
+            error === null ? (
+              <EmptyState
+                title="No finished reconciliations yet."
+                description="Finish a reconciliation and it is listed here."
+              />
+            ) : null
+          }
+        />
+      </Card>
     </section>
   );
 }

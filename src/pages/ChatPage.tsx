@@ -8,7 +8,6 @@ import {
   cancelAgentTurn,
   createAgentToolCatalog,
   formatLocalIsoDate,
-  formatMoney,
   isToolCapableLocalModel,
   naturalBalance,
   recommendModel,
@@ -31,6 +30,15 @@ import {
   llmStatus,
 } from "../llm-bridge";
 import { DEFAULT_AI_SETTINGS, loadAiSettings, type AiSettings } from "../ai-settings";
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  InlineAlert,
+  Money,
+  PageHeader,
+  Spinner,
+} from "../components";
 import { renderChatText } from "./chat-render";
 
 const SETUP_NOTICE =
@@ -208,28 +216,30 @@ function SqlDetails({ call }: { call: ToolCallView }) {
       {sql !== null && <pre className="chat-sql-text">{sql}</pre>}
       {columns.length > 0 && (
         <>
-          <table className="chat-sql-table">
-            <thead>
-              <tr>
-                {columns.map((c, i) => (
-                  <th key={i}>{c}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.slice(0, MAX_SQL_ROWS).map((row, ri) => (
-                <tr key={ri}>
-                  {columns.map((_, ci) => (
-                    <td key={ci}>
-                      {row[ci] === null || row[ci] === undefined ? "" : String(row[ci])}
-                    </td>
+          <div className="chat-table-wrap">
+            <table className="chat-table">
+              <thead>
+                <tr>
+                  {columns.map((c, i) => (
+                    <th key={i}>{c}</th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.slice(0, MAX_SQL_ROWS).map((row, ri) => (
+                  <tr key={ri}>
+                    {columns.map((_, ci) => (
+                      <td key={ci}>
+                        {row[ci] === null || row[ci] === undefined ? "" : String(row[ci])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {rows.length > MAX_SQL_ROWS && (
-            <p className="muted">and {rows.length - MAX_SQL_ROWS} more rows</p>
+            <p className="chat-muted">and {rows.length - MAX_SQL_ROWS} more rows</p>
           )}
         </>
       )}
@@ -301,42 +311,46 @@ function Sources({ repos, ids }: { repos: Repositories; ids: number[] }) {
   if (ids.length === 0) return null;
   return (
     <div className="chat-sources">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <Button size="sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         Sources ({ids.length})
-      </button>
+      </Button>
       {open && (
         <div className="chat-sources-panel" role="region" aria-label="Sources">
           {failed ? (
-            <p className="error">Could not load the cited transactions.</p>
+            <InlineAlert tone="error">Could not load the cited transactions.</InlineAlert>
           ) : loaded === null ? (
-            <p className="muted">Loading…</p>
+            <Spinner label="Loading…" />
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Payee</th>
-                  <th>Account</th>
-                  <th className="chat-amount">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loaded.flatMap((tx) =>
-                  tx.splits.map((s) => (
-                    <tr key={`${tx.id}-${s.splitId}`}>
-                      <td>{s.date}</td>
-                      <td>{s.payeeName ?? ""}</td>
-                      <td>{s.accountPath}</td>
-                      <td className="chat-amount">
-                        {formatMoney(naturalBalance(s.accountType, s.amountCents)).display}
-                      </td>
-                    </tr>
-                  )),
-                )}
-              </tbody>
-            </table>
+            <div className="chat-table-wrap">
+              <table className="chat-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th>Payee</th>
+                    <th>Account</th>
+                    <th className="chat-amount">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loaded.flatMap((tx) =>
+                    tx.splits.map((s) => (
+                      <tr key={`${tx.id}-${s.splitId}`}>
+                        <td>{s.date}</td>
+                        <td>{s.payeeName ?? ""}</td>
+                        <td>{s.accountPath}</td>
+                        <td className="chat-amount">
+                          <Money cents={naturalBalance(s.accountType, s.amountCents)} />
+                        </td>
+                      </tr>
+                    )),
+                  )}
+                </tbody>
+              </table>
+            </div>
           )}
-          {ids.length > MAX_SOURCES && <p className="muted">and {ids.length - MAX_SOURCES} more</p>}
+          {ids.length > MAX_SOURCES && (
+            <p className="chat-muted">and {ids.length - MAX_SOURCES} more</p>
+          )}
         </div>
       )}
     </div>
@@ -352,10 +366,10 @@ function AssistantMessage({ repos, message }: { repos: Repositories; message: Me
     <>
       <div className="chat-text">{renderChatText(message.content)}</div>
       {figureBad && (
-        <p className="chat-figure-warning" role="alert">
+        <InlineAlert tone="warning" className="chat-figure-warning">
           Some amounts in this answer did not come from your records
           {message.unmatched.length > 0 ? `: ${message.unmatched.join(", ")}` : "."}
-        </p>
+        </InlineAlert>
       )}
       {message.toolCalls.length > 0 && <Provenance calls={message.toolCalls} />}
       <Sources repos={repos} ids={ids} />
@@ -607,91 +621,74 @@ export function ChatPage({ repos }: { repos: Repositories }) {
   const badgeModel = readiness.kind === "ready" ? readiness.model : "no model";
   const badgeHost = hostOf(baseUrl);
 
+  const deleteTarget = conversations.find((c) => c.id === confirmDeleteId) ?? null;
+
   return (
     <section className="page chat-page">
-      <header className="chat-header">
-        <h1>Ask</h1>
-        <span className="chat-badge" title="Questions are answered on this computer only">
-          Local · {badgeModel} · {badgeHost}
-        </span>
-      </header>
-      {readiness.kind === "needs-setup" && (
-        <p className="chat-notice" role="status">
-          {SETUP_NOTICE}
-        </p>
-      )}
+      <PageHeader
+        title="Ask"
+        actions={
+          <span className="chat-badge" title="Questions are answered on this computer only">
+            Local · {badgeModel} · {badgeHost}
+          </span>
+        }
+      />
+      {readiness.kind === "needs-setup" && <InlineAlert tone="info">{SETUP_NOTICE}</InlineAlert>}
       <div className="chat-layout">
         <aside className="chat-sidebar" aria-label="Conversations">
-          <button type="button" onClick={newChat} disabled={busy}>
+          <Button variant="primary" onClick={newChat} disabled={busy}>
             New chat
-          </button>
-          {listNotice !== null && <p className="chat-notice">{listNotice}</p>}
+          </Button>
+          {listNotice !== null && <InlineAlert tone="warning">{listNotice}</InlineAlert>}
           <ul className="chat-conversations">
             {conversations.map((c) => (
               <li
                 key={c.id}
                 className={c.id === activeId ? "chat-conversation active" : "chat-conversation"}
               >
-                {confirmDeleteId === c.id ? (
-                  <span className="chat-confirm" role="group" aria-label={`Delete ${c.title}?`}>
-                    <span>Delete this chat?</span>
-                    <button type="button" onClick={() => void confirmDelete(c.id)}>
-                      Confirm delete
-                    </button>
-                    <button type="button" onClick={() => setConfirmDeleteId(null)}>
-                      Keep
-                    </button>
-                  </span>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="chat-conversation-open"
-                      aria-current={c.id === activeId ? "true" : undefined}
-                      disabled={busy}
-                      onClick={() => void openConversation(c.id)}
-                    >
-                      {c.title}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${c.title}`}
-                      disabled={busy}
-                      onClick={() => setConfirmDeleteId(c.id)}
-                    >
-                      Delete
-                    </button>
-                  </>
-                )}
+                <button
+                  type="button"
+                  className="chat-conversation-open"
+                  aria-current={c.id === activeId ? "true" : undefined}
+                  disabled={busy}
+                  onClick={() => void openConversation(c.id)}
+                >
+                  {c.title}
+                </button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Delete ${c.title}`}
+                  disabled={busy}
+                  onClick={() => setConfirmDeleteId(c.id)}
+                >
+                  Delete
+                </Button>
               </li>
             ))}
           </ul>
         </aside>
         <div className="chat-main">
           {warning !== null && (
-            <div className="chat-notice" role="status">
+            <InlineAlert tone="warning">
               {warning}{" "}
-              <button type="button" onClick={() => setWarning(null)}>
+              <Button size="sm" onClick={() => setWarning(null)}>
                 Dismiss
-              </button>
-            </div>
+              </Button>
+            </InlineAlert>
           )}
-          {error !== null && (
-            <p className="error chat-error" role="alert">
-              {error}
-            </p>
-          )}
+          {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
           {stopped && (
-            <p className="muted" role="status">
+            <p className="chat-muted" role="status">
               Stopped.
             </p>
           )}
           <div className="chat-messages" role="log" aria-label="Conversation" aria-live="polite">
             {messages.length === 0 && pending === null && (
-              <p className="muted">
-                Ask a question about your books, for example “How much did I spend on groceries last
-                year?”
-              </p>
+              <EmptyState
+                title="Ask a question about your books"
+                description="For example “How much did I spend on groceries last year?”"
+              />
             )}
             {messages.map((m) => (
               <article key={m.key} className={`chat-message chat-message-${m.role}`}>
@@ -707,7 +704,7 @@ export function ChatPage({ repos }: { repos: Repositories }) {
               <article className="chat-message chat-message-assistant chat-pending">
                 <h2 className="chat-role">Assistant</h2>
                 {pending.progress.map((line, i) => (
-                  <p key={i} className="chat-progress muted">
+                  <p key={i} className="chat-progress chat-muted">
                     {line}
                   </p>
                 ))}
@@ -715,13 +712,14 @@ export function ChatPage({ repos }: { repos: Repositories }) {
                   <div className="chat-text">{renderChatText(pending.text)}</div>
                 )}
                 {pending.text === "" && pending.progress.length === 0 && (
-                  <p className="muted">Thinking…</p>
+                  <p className="chat-muted">Thinking…</p>
                 )}
               </article>
             )}
           </div>
           <form className="chat-form" onSubmit={(e) => void send(e)}>
             <textarea
+              className="chat-input"
               aria-label="Your question"
               value={input}
               rows={2}
@@ -735,22 +733,34 @@ export function ChatPage({ repos }: { repos: Repositories }) {
               }}
             />
             {busy ? (
-              <button type="button" aria-label="Stop" onClick={stop}>
+              <Button aria-label="Stop" onClick={stop}>
                 Stop
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button
                 type="submit"
-                className="primary"
+                variant="primary"
                 aria-label="Send"
                 disabled={!ready || input.trim() === ""}
               >
                 Send
-              </button>
+              </Button>
             )}
           </form>
         </div>
       </div>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete this chat?"
+        message={deleteTarget !== null ? `“${deleteTarget.title}” will be removed.` : ""}
+        confirmLabel="Confirm delete"
+        cancelLabel="Keep"
+        tone="danger"
+        onConfirm={() => {
+          if (deleteTarget !== null) void confirmDelete(deleteTarget.id);
+        }}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
     </section>
   );
 }

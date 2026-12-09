@@ -1,0 +1,266 @@
+/**
+ * The Register's editable rows: the blank entry row and the inline edit row. Each renders one
+ * grid row (Date, Description, Memo, Transfer, R, two amounts), plus split sub-rows, an
+ * imbalance indicator and an inline error row when the split view or an error is active.
+ */
+import { useId, type FocusEvent, type KeyboardEvent, type Ref } from "react";
+import { Button, InlineAlert, Money, TextInput } from "../../components";
+import { SPLIT_COUNTERPART_LABEL } from "../../core";
+import { Combobox, type ComboboxOption } from "./Combobox";
+import { newKey, type Draft, type EntryError, type SplitDraft } from "./draft";
+import type { AmountColumns } from "./helpers";
+
+export interface EntryRowProps {
+  /** Prefix of every accessible label: "New" for the blank row, "Edit" for inline edit. */
+  prefix: "New" | "Edit";
+  draft: Draft;
+  error: EntryError | null;
+  columns: AmountColumns;
+  payeeOptions: ComboboxOption[];
+  transferOptions: ComboboxOption[];
+  splitOptions: ComboboxOption[];
+  placement: "up" | "down";
+  imbalanceCents: number;
+  imbalanceInvalid: boolean;
+  dateRef?: Ref<HTMLInputElement>;
+  autoFocus?: boolean;
+  onChange: (patch: Partial<Draft>) => void;
+  onSplitChange: (key: number, patch: Partial<SplitDraft>) => void;
+  onRemoveSplit: (key: number) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => void;
+  onFocus?: (event: FocusEvent<HTMLTableRowElement>) => void;
+}
+
+function emptySplit(key: number): SplitDraft {
+  return { key, accountText: "", debit: "", credit: "", memo: "", reconcileState: "n" };
+}
+
+export function EntryRow({
+  prefix,
+  draft,
+  error,
+  columns,
+  payeeOptions,
+  transferOptions,
+  splitOptions,
+  placement,
+  imbalanceCents,
+  imbalanceInvalid,
+  dateRef,
+  autoFocus,
+  onChange,
+  onSplitChange,
+  onRemoveSplit,
+  onKeyDown,
+  onFocus,
+}: EntryRowProps) {
+  const errorId = useId();
+  const first = columns.first.toLowerCase();
+  const second = columns.second.toLowerCase();
+  const invalid = (field: string) => error !== null && error.field === field;
+  const describedBy = (field: string) => (invalid(field) ? errorId : undefined);
+  const splitLines = [...draft.splits, emptySplit(draft.ghostKey)];
+  const editing = draft.transactionId !== null;
+
+  function changeSplit(key: number, patch: Partial<SplitDraft>) {
+    if (key === draft.ghostKey) {
+      onChange({
+        splits: [...draft.splits, { ...emptySplit(key), ...patch }],
+        ghostKey: newKey(),
+      });
+    } else {
+      onSplitChange(key, patch);
+    }
+  }
+
+  return (
+    <>
+      <tr
+        role="row"
+        className="register-row register-entry"
+        data-entry-row={editing ? "edit" : "new"}
+        data-transaction-id={draft.transactionId ?? undefined}
+        onKeyDown={onKeyDown}
+        onFocus={onFocus}
+      >
+        <td role="gridcell">
+          <TextInput
+            ref={dateRef}
+            type="date"
+            aria-label={`${prefix} date`}
+            aria-invalid={invalid("date") ? true : undefined}
+            aria-describedby={describedBy("date")}
+            autoFocus={autoFocus}
+            value={draft.date}
+            onChange={(e) => onChange({ date: e.target.value })}
+          />
+        </td>
+        <td role="gridcell">
+          <Combobox
+            label={`${prefix} description`}
+            value={draft.payeeText}
+            options={payeeOptions}
+            placement={placement}
+            onChange={(text) => onChange({ payeeText: text })}
+          />
+        </td>
+        <td role="gridcell">
+          <TextInput
+            aria-label={`${prefix} memo`}
+            value={draft.memo}
+            onChange={(e) => onChange({ memo: e.target.value })}
+          />
+        </td>
+        <td role="gridcell">
+          {draft.splitView ? (
+            <span className="register-entry__split-label">{SPLIT_COUNTERPART_LABEL}</span>
+          ) : (
+            <Combobox
+              label={`${prefix} transfer`}
+              value={draft.transferText}
+              options={transferOptions}
+              placement={placement}
+              invalid={invalid("transfer")}
+              describedBy={describedBy("transfer")}
+              onChange={(text) => onChange({ transferText: text })}
+            />
+          )}
+        </td>
+        <td role="gridcell" className="register-r">
+          {editing ? <span className="register-entry__state">{draft.currentState}</span> : null}
+        </td>
+        <td role="gridcell" className="register-amount">
+          {draft.splitView ? null : (
+            <TextInput
+              inputMode="decimal"
+              aria-label={`${prefix} ${first}`}
+              aria-invalid={invalid("amount") ? true : undefined}
+              aria-describedby={describedBy("amount")}
+              value={draft.debit}
+              onChange={(e) => onChange({ debit: e.target.value })}
+            />
+          )}
+        </td>
+        <td role="gridcell" className="register-amount">
+          {draft.splitView ? null : (
+            <TextInput
+              inputMode="decimal"
+              aria-label={`${prefix} ${second}`}
+              aria-invalid={invalid("amount") ? true : undefined}
+              aria-describedby={describedBy("amount")}
+              value={draft.credit}
+              onChange={(e) => onChange({ credit: e.target.value })}
+            />
+          )}
+        </td>
+        <td role="gridcell" />
+      </tr>
+      {draft.splitView &&
+        splitLines.map((split, index) => {
+          const isGhost = split.key === draft.ghostKey;
+          const label = `${prefix} split ${index + 1}`;
+          const accountBad = invalid("split-account") && error?.splitKey === split.key;
+          const amountBad = invalid("split-amount") && error?.splitKey === split.key;
+          return (
+            <tr
+              key={split.key}
+              role="row"
+              className="register-row register-entry register-entry--split"
+              onKeyDown={onKeyDown}
+              onFocus={onFocus}
+            >
+              <td role="gridcell" />
+              <td role="gridcell" />
+              <td role="gridcell">
+                <TextInput
+                  aria-label={`${label} memo`}
+                  value={split.memo}
+                  onChange={(e) => changeSplit(split.key, { memo: e.target.value })}
+                />
+              </td>
+              <td role="gridcell">
+                <Combobox
+                  label={`${label} account`}
+                  value={split.accountText}
+                  options={splitOptions}
+                  placement={placement}
+                  invalid={accountBad}
+                  describedBy={accountBad ? errorId : undefined}
+                  onChange={(text) => changeSplit(split.key, { accountText: text })}
+                />
+              </td>
+              <td role="gridcell" className="register-r">
+                {isGhost ? null : (
+                  <span
+                    className="register-entry__state"
+                    aria-label={`${label} reconcile state ${split.reconcileState}`}
+                  >
+                    {split.reconcileState}
+                  </span>
+                )}
+              </td>
+              <td role="gridcell" className="register-amount">
+                <TextInput
+                  inputMode="decimal"
+                  aria-label={`${label} ${first}`}
+                  aria-invalid={amountBad ? true : undefined}
+                  aria-describedby={amountBad ? errorId : undefined}
+                  value={split.debit}
+                  onChange={(e) => changeSplit(split.key, { debit: e.target.value })}
+                />
+              </td>
+              <td role="gridcell" className="register-amount">
+                <TextInput
+                  inputMode="decimal"
+                  aria-label={`${label} ${second}`}
+                  aria-invalid={amountBad ? true : undefined}
+                  aria-describedby={amountBad ? errorId : undefined}
+                  value={split.credit}
+                  onChange={(e) => changeSplit(split.key, { credit: e.target.value })}
+                />
+              </td>
+              <td role="gridcell">
+                {isGhost ? null : (
+                  <Button
+                    size="sm"
+                    aria-label={`Remove ${label}`}
+                    disabled={draft.splits.length <= 2}
+                    onClick={() => onRemoveSplit(split.key)}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      {draft.splitView && (
+        <tr role="row" className="register-entry register-entry--imbalance">
+          <td role="gridcell" colSpan={8}>
+            <div role="status" data-testid={`imbalance-${prefix.toLowerCase()}`}>
+              {imbalanceInvalid ? (
+                "Imbalance cannot be computed: enter every amount as a dollar amount such as 12.34, in one column per split."
+              ) : (
+                <>
+                  Imbalance: <Money cents={imbalanceCents} />
+                  {imbalanceCents === 0
+                    ? " — balanced, ready to save."
+                    : " — the splits must balance before you can save."}
+                </>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+      {error !== null && (
+        <tr role="row" className="register-entry register-entry--error">
+          <td role="gridcell" colSpan={8}>
+            <div id={errorId}>
+              <InlineAlert tone="error">{error.message}</InlineAlert>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

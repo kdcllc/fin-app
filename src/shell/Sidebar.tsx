@@ -1,0 +1,110 @@
+/** Grouped, collapsible main navigation. */
+import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
+import { IconButton } from "../components";
+import type { BookMode } from "../settings";
+import { PAGES, SIDEBAR_GROUPS, pageDef, type PageDef, type PageId } from "./pages";
+
+export interface SidebarProps {
+  activePageId: PageId | null;
+  collapsed: boolean;
+  bookMode: BookMode;
+  onSelectPage: (id: PageId) => void;
+  onToggleCollapsed: () => void;
+  onOpenSearch: () => void;
+}
+
+interface NavItemProps {
+  page: PageDef;
+  active: boolean;
+  collapsed: boolean;
+  onSelect: (id: PageId) => void;
+}
+
+function NavItem({ page, active, collapsed, onSelect }: NavItemProps) {
+  const Icon = page.icon;
+  return (
+    <button
+      type="button"
+      className="nav-item"
+      data-active={active || undefined}
+      aria-current={active ? "page" : undefined}
+      aria-label={page.label}
+      title={collapsed ? page.label : undefined}
+      onClick={() => onSelect(page.id)}
+    >
+      <Icon size={18} aria-hidden={true} />
+      {collapsed ? null : <span className="nav-item__label">{page.label}</span>}
+    </button>
+  );
+}
+
+export function Sidebar({
+  activePageId,
+  collapsed,
+  bookMode,
+  onSelectPage,
+  onToggleCollapsed,
+  onOpenSearch,
+}: SidebarProps) {
+  const settingsPage = pageDef("settings");
+  return (
+    <aside className="sidebar" data-collapsed={collapsed || undefined}>
+      <div className="brand">
+        {collapsed ? null : (
+          <div className="brand__text">
+            <span className="brand__name">fin-app</span>
+            <span className="brand__mode">
+              {bookMode === "shared" ? "Shared book" : "Local book"}
+            </span>
+          </div>
+        )}
+        <IconButton
+          label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed}
+          icon={collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          onClick={onToggleCollapsed}
+        />
+      </div>
+      <button
+        type="button"
+        className="nav-item nav-search"
+        aria-label="Search pages and accounts"
+        aria-keyshortcuts="Control+K Meta+K"
+        title={collapsed ? "Search pages and accounts (Ctrl+K)" : undefined}
+        onClick={onOpenSearch}
+      >
+        <Search size={18} aria-hidden={true} />
+        {collapsed ? null : (
+          <>
+            <span className="nav-item__label">Search</span>
+            <kbd className="nav-search__hint">Ctrl+K</kbd>
+          </>
+        )}
+      </button>
+      <nav aria-label="Main" className="sidebar__nav">
+        {SIDEBAR_GROUPS.map((group) => (
+          <div key={group} className="nav-group" role="group" aria-label={group}>
+            {collapsed ? null : <div className="nav-group__title">{group}</div>}
+            {PAGES.filter((p) => p.group === group).map((p) => (
+              <NavItem
+                key={p.id}
+                page={p}
+                active={p.id === activePageId}
+                collapsed={collapsed}
+                onSelect={onSelectPage}
+              />
+            ))}
+          </div>
+        ))}
+        <div className="nav-group nav-group--bottom">
+          <NavItem
+            page={settingsPage}
+            active={settingsPage.id === activePageId}
+            collapsed={collapsed}
+            onSelect={onSelectPage}
+          />
+        </div>
+      </nav>
+    </aside>
+  );
+}

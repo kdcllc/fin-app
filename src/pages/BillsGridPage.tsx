@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  InlineAlert,
+  Money,
+  PageHeader,
+  Skeleton,
+  TextInput,
+} from "../components";
+import { parseCurrencyToCents } from "../ui-format";
+import {
   DatabaseLockedError,
   ForeignKeyViolationError,
   ValidationError,
@@ -29,7 +42,20 @@ interface SelectedCell {
   month: number;
 }
 
-const MONTH_NAMES_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_NAMES_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 const MONTH_NAMES_LONG = [
   "January",
   "February",
@@ -64,34 +90,16 @@ function toAmountText(amountCents: number): string {
   return `${sign}${dollars}.${cents}`;
 }
 
-function toCurrency(amountCents: number): string {
-  const sign = amountCents < 0 ? "-" : "";
-  const abs = Math.abs(amountCents);
-  const dollars = Math.floor(abs / 100);
-  const cents = (abs % 100).toString().padStart(2, "0");
-  return `${sign}$${dollars}.${cents}`;
+function formatCellDate(payment: BillPayGridCellPayment): string {
+  return `${payment.date.slice(5, 7)}/${payment.date.slice(8, 10)}`;
 }
 
-function parseCurrencyToCents(input: string): number | null {
-  const normalized = input.trim().replace(/[$,\s]/g, "");
-  if (normalized.length === 0) return null;
-
-  const match = normalized.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
-  if (!match) return null;
-
-  const sign = match[1] === "-" ? -1 : 1;
-  const dollars = Number.parseInt(match[2], 10);
-  const centsRaw = match[3] ?? "";
-  const cents = Number.parseInt(centsRaw.padEnd(2, "0") || "0", 10);
-
-  if (!Number.isInteger(dollars) || !Number.isInteger(cents)) return null;
-  return sign * (dollars * 100 + cents);
-}
-
-function formatCellEntry(payment: BillPayGridCellPayment): string {
-  const month = payment.date.slice(5, 7);
-  const day = payment.date.slice(8, 10);
-  return `${month}/${day} ${toCurrency(payment.amount_cents)}`;
+function PaymentLine({ payment }: { payment: BillPayGridCellPayment }) {
+  return (
+    <span className="grid-cell-line">
+      <span>{formatCellDate(payment)}</span> <Money cents={payment.amount_cents} />
+    </span>
+  );
 }
 
 function makeNewPaymentState(year: number, month: number): CellEditorState {
@@ -110,7 +118,11 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
 
   const [grid, setGrid] = useState<BillPayGrid | null>(null);
   const [selectedCell, setSelectedCell] = useState<SelectedCell | null>(null);
-  const [newPaymentState, setNewPaymentState] = useState<CellEditorState>(makeNewPaymentState(year, 1));
+  const [newPaymentState, setNewPaymentState] = useState<CellEditorState>(
+    makeNewPaymentState(year, 1),
+  );
+
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
   const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
   const [editPaymentState, setEditPaymentState] = useState<CellEditorState | null>(null);
@@ -203,7 +215,10 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     setStatus(null);
   }
 
-  async function handleSaveEdit(event: FormEvent<HTMLFormElement>, payment: BillPayGridCellPayment) {
+  async function handleSaveEdit(
+    event: FormEvent<HTMLFormElement>,
+    payment: BillPayGridCellPayment,
+  ) {
     event.preventDefault();
     if (!editPaymentState) return;
 
@@ -236,6 +251,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   }
 
   async function handleDelete(paymentId: number) {
+    setPendingDeleteId(null);
     try {
       const deleted = await deletePayment(repos, paymentId);
       if (!deleted) {
@@ -253,119 +269,133 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     }
   }
 
+  function changeYear(next: number) {
+    setYear(next);
+    setSelectedCell(null);
+  }
+
   return (
     <section className="page bills-grid-page">
-      <header className="payments-header">
-        <div>
-          <h1>Bills Grid</h1>
-          <p className="muted">Payees by month for one year, with row and month totals.</p>
-        </div>
-        <div className="year-switcher" aria-label="Year switcher">
-          <button
-            type="button"
-            onClick={() => {
-              setYear((current) => current - 1);
-              setSelectedCell(null);
-            }}
-          >
-            Previous year
-          </button>
-          <input
-            aria-label="Grid year"
-            inputMode="numeric"
-            value={String(year)}
-            onChange={(event) => {
-              const nextYear = Number.parseInt(event.currentTarget.value, 10);
-              if (!Number.isInteger(nextYear)) return;
-              setYear(nextYear);
-              setSelectedCell(null);
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setYear((current) => current + 1);
-              setSelectedCell(null);
-            }}
-          >
-            Next year
-          </button>
-        </div>
-      </header>
+      <PageHeader
+        title="Bills Grid"
+        subtitle="Payees by month for one year, with row and month totals."
+        actions={
+          <div className="year-switcher" role="group" aria-label="Year switcher">
+            <Button onClick={() => changeYear(year - 1)}>Previous year</Button>
+            <Field label="Year">
+              <TextInput
+                aria-label="Grid year"
+                inputMode="numeric"
+                value={String(year)}
+                onChange={(event) => {
+                  const nextYear = Number.parseInt(event.currentTarget.value, 10);
+                  if (!Number.isInteger(nextYear)) return;
+                  changeYear(nextYear);
+                }}
+              />
+            </Field>
+            <Button onClick={() => changeYear(year + 1)}>Next year</Button>
+          </div>
+        }
+      />
 
-      {status && <p className="status">{status}</p>}
-      {error && <p className="error">{error}</p>}
-      {loadState === "loading" && <p className="muted">Loading bills grid…</p>}
+      {status && <InlineAlert tone="success">{status}</InlineAlert>}
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {loadState === "loading" && (
+        <div role="status" className="bills-loading">
+          <Skeleton size="full" />
+          <span>Loading bills grid…</span>
+        </div>
+      )}
 
       {loadState === "idle" && error && (
-        <button type="button" onClick={() => void refreshGrid()}>
-          Retry
-        </button>
+        <div>
+          <Button onClick={() => void refreshGrid()}>Retry</Button>
+        </div>
       )}
 
       {loadState === "idle" && !error && grid && grid.rows.length === 0 && (
-        <p className="muted">No payees found for this year. Add payees to start tracking payments.</p>
+        <EmptyState
+          title="No payees found for this year."
+          description="Add payees to start tracking payments."
+        />
       )}
 
       {loadState === "idle" && !error && grid && grid.rows.length > 0 && (
-        <table className="entity-table bills-grid-table">
-          <thead>
-            <tr>
-              <th>Payee</th>
-              {MONTH_NAMES_SHORT.map((monthName) => (
-                <th key={monthName}>{monthName}</th>
+        <div className="bills-grid-scroll">
+          <table className="bills-grid-table" aria-label={`Bills grid ${grid.year}`}>
+            <thead>
+              <tr>
+                <th scope="col" className="bills-grid-corner">
+                  Payee
+                </th>
+                {MONTH_NAMES_SHORT.map((monthName) => (
+                  <th key={monthName} scope="col">
+                    {monthName}
+                  </th>
+                ))}
+                <th scope="col" className="bills-grid-amount">
+                  Total
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {grid.rows.map((row) => (
+                <tr key={row.payee_id}>
+                  <th scope="row">{row.payee_name}</th>
+                  {row.cells.map((cell) => {
+                    const isSelected =
+                      selectedCell?.payeeId === row.payee_id && selectedCell.month === cell.month;
+                    return (
+                      <td
+                        key={cell.month}
+                        className={isSelected ? "bills-grid-cell--selected" : undefined}
+                      >
+                        <button
+                          type="button"
+                          className="grid-cell-trigger"
+                          onClick={() => selectCell(row.payee_id, cell.month)}
+                          aria-pressed={isSelected}
+                          aria-label={`Open ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}`}
+                        >
+                          {cell.payments.length === 0 ? (
+                            <span className="bills-grid-none">-</span>
+                          ) : (
+                            cell.payments.map((payment) => (
+                              <PaymentLine key={payment.id} payment={payment} />
+                            ))
+                          )}
+                        </button>
+                      </td>
+                    );
+                  })}
+                  <td className="bills-grid-amount">
+                    <Money cents={row.row_total_cents} />
+                  </td>
+                </tr>
               ))}
-              <th>Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {grid.rows.map((row) => (
-              <tr key={row.payee_id}>
-                <th scope="row">{row.payee_name}</th>
-                {row.cells.map((cell) => (
-                  <td key={cell.month}>
-                    <button
-                      type="button"
-                      className="grid-cell-trigger"
-                      onClick={() => selectCell(row.payee_id, cell.month)}
-                      aria-label={`Open ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}`}
-                    >
-                      {cell.payments.length === 0 ? (
-                        <span className="muted">-</span>
-                      ) : (
-                        cell.payments.map((payment) => (
-                          <span key={payment.id} className="grid-cell-line">
-                            {formatCellEntry(payment)}
-                          </span>
-                        ))
-                      )}
-                    </button>
+            </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row">Total</th>
+                {grid.month_totals.map((month) => (
+                  <td key={month.month} className="bills-grid-amount">
+                    <Money cents={month.total_cents} />
                   </td>
                 ))}
-                <td className="amount-cell">{toCurrency(row.row_total_cents)}</td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <th scope="row">Total</th>
-              {grid.month_totals.map((month) => (
-                <td key={month.month} className="amount-cell">
-                  {toCurrency(month.total_cents)}
+                <td className="bills-grid-amount">
+                  <Money cents={grid.grand_total_cents} />
                 </td>
-              ))}
-              <td className="amount-cell">{toCurrency(grid.grand_total_cents)}</td>
-            </tr>
-          </tfoot>
-        </table>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       )}
 
       {selectedCell && selectedRow && selectedMonthCell && (
-        <section className="grid-cell-panel" aria-label="Grid cell context">
-          <h2>
-            {selectedRow.payee_name} - {MONTH_NAMES_LONG[selectedCell.month - 1]} {year}
-          </h2>
-
+        <Card
+          title={`${selectedRow.payee_name} - ${MONTH_NAMES_LONG[selectedCell.month - 1]} ${year}`}
+        >
           {selectedMonthCell.payments.length === 0 && (
             <p className="muted">No payments in this cell yet. Add one below.</p>
           )}
@@ -373,19 +403,17 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
           {selectedMonthCell.payments.length > 0 && (
             <ul className="grid-cell-payments-list">
               {selectedMonthCell.payments.map((payment) => {
-                const label = formatCellEntry(payment);
                 const isEditing = editingPaymentId === payment.id && editPaymentState !== null;
 
                 return (
                   <li key={payment.id}>
                     {isEditing ? (
                       <form
-                        className="grid-cell-edit-form"
+                        className="grid-cell-form"
                         onSubmit={(event) => void handleSaveEdit(event, payment)}
                       >
-                        <label className="field">
-                          Date
-                          <input
+                        <Field label="Date">
+                          <TextInput
                             type="date"
                             value={editPaymentState.date}
                             onChange={(event) => {
@@ -395,10 +423,9 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                               );
                             }}
                           />
-                        </label>
-                        <label className="field">
-                          Amount
-                          <input
+                        </Field>
+                        <Field label="Amount">
+                          <TextInput
                             value={editPaymentState.amountText}
                             inputMode="decimal"
                             onChange={(event) => {
@@ -408,10 +435,9 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                               );
                             }}
                           />
-                        </label>
-                        <label className="field">
-                          Memo
-                          <input
+                        </Field>
+                        <Field label="Memo">
+                          <TextInput
                             value={editPaymentState.memo}
                             onChange={(event) => {
                               const { value } = event.currentTarget;
@@ -420,32 +446,35 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                               );
                             }}
                           />
-                        </label>
+                        </Field>
                         <div className="entity-actions-cell">
-                          <button type="submit" className="primary">
+                          <Button type="submit" variant="primary">
                             Save
-                          </button>
-                          <button
-                            type="button"
+                          </Button>
+                          <Button
                             onClick={() => {
                               setEditingPaymentId(null);
                               setEditPaymentState(null);
                             }}
                           >
                             Cancel
-                          </button>
+                          </Button>
                         </div>
                       </form>
                     ) : (
                       <div className="grid-cell-payment-row">
-                        <span>{label}</span>
+                        <PaymentLine payment={payment} />
                         <div className="entity-actions-cell">
-                          <button type="button" onClick={() => beginEdit(payment)}>
+                          <Button size="sm" onClick={() => beginEdit(payment)}>
                             Edit
-                          </button>
-                          <button type="button" onClick={() => void handleDelete(payment.id)}>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => setPendingDeleteId(payment.id)}
+                          >
                             Delete
-                          </button>
+                          </Button>
                         </div>
                       </div>
                     )}
@@ -455,11 +484,10 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
             </ul>
           )}
 
-          <form className="grid-cell-add-form" onSubmit={(event) => void handleAddPayment(event)}>
-            <h3>Add payment</h3>
-            <label className="field">
-              Date
-              <input
+          <form className="grid-cell-form" onSubmit={(event) => void handleAddPayment(event)}>
+            <h3 className="grid-cell-form__title">Add payment</h3>
+            <Field label="Date">
+              <TextInput
                 type="date"
                 value={newPaymentState.date}
                 onChange={(event) => {
@@ -467,10 +495,9 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                   setNewPaymentState((current) => ({ ...current, date: value }));
                 }}
               />
-            </label>
-            <label className="field">
-              Amount
-              <input
+            </Field>
+            <Field label="Amount">
+              <TextInput
                 value={newPaymentState.amountText}
                 inputMode="decimal"
                 placeholder="0.00"
@@ -479,25 +506,36 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                   setNewPaymentState((current) => ({ ...current, amountText: value }));
                 }}
               />
-            </label>
-            <label className="field">
-              Memo (optional)
-              <input
+            </Field>
+            <Field label="Memo (optional)">
+              <TextInput
                 value={newPaymentState.memo}
                 onChange={(event) => {
                   const { value } = event.currentTarget;
                   setNewPaymentState((current) => ({ ...current, memo: value }));
                 }}
               />
-            </label>
+            </Field>
             <div className="entity-actions-cell">
-              <button type="submit" className="primary">
+              <Button type="submit" variant="primary">
                 Add payment
-              </button>
+              </Button>
             </div>
           </form>
-        </section>
+        </Card>
       )}
+
+      <ConfirmDialog
+        open={pendingDeleteId !== null}
+        title="Delete payment"
+        message="Delete this payment? This cannot be undone."
+        confirmLabel="Delete payment"
+        tone="danger"
+        onConfirm={() => {
+          if (pendingDeleteId !== null) void handleDelete(pendingDeleteId);
+        }}
+        onCancel={() => setPendingDeleteId(null)}
+      />
     </section>
   );
 }

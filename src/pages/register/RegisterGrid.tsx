@@ -1,0 +1,195 @@
+/** The Register ledger grid: banded, keyboard-navigable rows with an R (reconcile state) cell. */
+import { Fragment, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { naturalBalance, type AccountType, type Payee, type RegisterRow } from "../../core";
+import { Button, Money } from "../../components";
+import { amountColumns } from "./helpers";
+
+export interface RegisterGridProps {
+  rows: RegisterRow[];
+  accountType: AccountType;
+  accountSubtype: string | null;
+  payeesById: Map<number, Payee>;
+  selectedId: number | null;
+  today: string;
+  /** Disables every R button (a toggle is in flight). */
+  toggleBusy: boolean;
+  onSelect: (transactionId: number) => void;
+  onEdit: (row: RegisterRow) => void;
+  onToggleR: (row: RegisterRow) => void;
+  /** Transaction being edited inline; its row is replaced by `editNode`. */
+  editingId: number | null;
+  editNode: ReactNode;
+  /** The blank entry row, always rendered last. */
+  entryNode: ReactNode;
+}
+
+export function RegisterGrid({
+  rows,
+  accountType,
+  accountSubtype,
+  payeesById,
+  selectedId,
+  today,
+  toggleBusy,
+  onSelect,
+  onEdit,
+  onToggleR,
+  editingId,
+  editNode,
+  entryNode,
+}: RegisterGridProps) {
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const columns = amountColumns(accountType, accountSubtype);
+  const firstFutureIndex = rows.findIndex((row) => row.date > today);
+  const selectedIndex = rows.findIndex((row) => row.transaction_id === selectedId);
+  const tabbableIndex = Math.max(0, selectedIndex);
+
+  function onRowKeyDown(event: KeyboardEvent<HTMLTableRowElement>, index: number) {
+    if (event.target !== event.currentTarget) return;
+    let next: number;
+    if (event.key === "ArrowDown") next = Math.min(rows.length - 1, index + 1);
+    else if (event.key === "ArrowUp") next = Math.max(0, index - 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = rows.length - 1;
+    else if (event.key === "Enter") {
+      event.preventDefault();
+      onEdit(rows[index]);
+      return;
+    } else if (event.key === " ") {
+      event.preventDefault();
+      onSelect(rows[index].transaction_id);
+      return;
+    } else return;
+    event.preventDefault();
+    onSelect(rows[next].transaction_id);
+    const el = bodyRef.current?.querySelector<HTMLElement>(
+      `tr[data-transaction-id="${rows[next].transaction_id}"]`,
+    );
+    el?.focus();
+    el?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  return (
+    <div className="register-grid-wrap">
+      <table
+        role="grid"
+        aria-label="Register"
+        aria-rowcount={rows.length + 2}
+        className="register-grid"
+      >
+        <thead>
+          <tr role="row">
+            <th role="columnheader" scope="col">
+              Date
+            </th>
+            <th role="columnheader" scope="col">
+              Description
+            </th>
+            <th role="columnheader" scope="col">
+              Memo
+            </th>
+            <th role="columnheader" scope="col">
+              Transfer
+            </th>
+            <th role="columnheader" scope="col" className="register-r">
+              R
+            </th>
+            <th role="columnheader" scope="col" className="register-amount">
+              {columns.first}
+            </th>
+            <th role="columnheader" scope="col" className="register-amount">
+              {columns.second}
+            </th>
+            <th role="columnheader" scope="col" className="register-amount">
+              Balance
+            </th>
+          </tr>
+        </thead>
+        <tbody ref={bodyRef}>
+          {rows.map((row, index) => {
+            const natural = naturalBalance(accountType, row.amount_cents);
+            const balance = naturalBalance(accountType, row.running_balance_cents);
+            const increase = natural > 0 ? natural : 0;
+            const decrease = natural < 0 ? -natural : 0;
+            const first = columns.firstIsIncrease ? increase : decrease;
+            const second = columns.firstIsIncrease ? decrease : increase;
+            const firstTestId = columns.firstIsIncrease ? "increase" : "decrease";
+            const secondTestId = columns.firstIsIncrease ? "decrease" : "increase";
+            const selected = row.transaction_id === selectedId;
+            const payee = row.payee_id === null ? undefined : payeesById.get(row.payee_id);
+            const className = [
+              "register-row",
+              selected ? "register-row--selected" : "",
+              row.date > today ? "register-row--future" : "",
+              index === firstFutureIndex ? "register-row--future-start" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            if (row.transaction_id === editingId) {
+              return <Fragment key={row.transaction_id}>{editNode}</Fragment>;
+            }
+            return (
+              <tr
+                key={row.transaction_id}
+                role="row"
+                data-transaction-id={row.transaction_id}
+                aria-rowindex={index + 2}
+                aria-selected={selected}
+                tabIndex={index === tabbableIndex ? 0 : -1}
+                className={className}
+                onClick={(event) => {
+                  if ((event.target as HTMLElement).closest("button, a, input, select, textarea"))
+                    return;
+                  // A click on an already-selected row starts editing it; otherwise it selects.
+                  if (selected) onEdit(row);
+                  else onSelect(row.transaction_id);
+                }}
+                onDoubleClick={() => onEdit(row)}
+                onKeyDown={(event) => onRowKeyDown(event, index)}
+              >
+                <td role="gridcell">{row.date}</td>
+                <td role="gridcell">{payee?.name ?? ""}</td>
+                <td role="gridcell">{row.memo ?? ""}</td>
+                <td role="gridcell">{row.counterpart}</td>
+                <td role="gridcell" className="register-r">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="register-r-button"
+                    aria-label={`Reconcile state ${row.reconcile_state} for transaction on ${row.date}`}
+                    disabled={toggleBusy}
+                    onClick={() => onToggleR(row)}
+                  >
+                    {row.reconcile_state}
+                  </Button>
+                </td>
+                <td
+                  role="gridcell"
+                  className="register-amount"
+                  data-testid={`${firstTestId}-${row.transaction_id}`}
+                >
+                  {first > 0 ? <Money cents={first} tone="none" /> : ""}
+                </td>
+                <td
+                  role="gridcell"
+                  className="register-amount"
+                  data-testid={`${secondTestId}-${row.transaction_id}`}
+                >
+                  {second > 0 ? <Money cents={second} tone="none" /> : ""}
+                </td>
+                <td
+                  role="gridcell"
+                  className="register-amount"
+                  data-testid={`balance-${row.transaction_id}`}
+                >
+                  <Money cents={balance} />
+                </td>
+              </tr>
+            );
+          })}
+          {entryNode}
+        </tbody>
+      </table>
+    </div>
+  );
+}

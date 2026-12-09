@@ -121,10 +121,31 @@ function Host() {
 
 type User = ReturnType<typeof userEvent.setup>;
 
+async function selectAccountRow(user: User, name: string) {
+  const label = await screen.findByRole("button", { name });
+  await user.click(label.closest("tr") as HTMLElement);
+}
+
 async function openReconcileFor(user: User, name: string) {
-  await user.click(await screen.findByRole("button", { name: `Reconcile ${name}` }));
+  await selectAccountRow(user, name);
+  await user.click(screen.getByRole("button", { name: "Reconcile" }));
   await screen.findByRole("heading", { level: 1, name: "Reconcile" });
 }
+
+/** The Reconciled cell of an Accounts row; its title carries the last-reconciled date. */
+const reconciledCell = (accountId: number) =>
+  document.querySelector(`tr[data-account-id="${accountId}"] td[title]`) as HTMLElement;
+
+/** Selects the row and opens it for inline edit; a reconciled row asks for confirmation first. */
+async function editRegisterRow(user: User, tx: Transaction, reconciled = false) {
+  const row = document.querySelector(`tr[data-transaction-id="${tx.id}"]`) as HTMLElement;
+  await user.click(within(row).getByText(tx.date));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  if (reconciled) await user.click(await screen.findByRole("button", { name: "Edit anyway" }));
+}
+
+const toolbarButton = (name: string) =>
+  within(screen.getByRole("toolbar", { name: "Register actions" })).getByRole("button", { name });
 
 async function startSession(user: User, date: string, balance: string, label = "Start") {
   fireEvent.change(await screen.findByLabelText("Statement date"), { target: { value: date } });
@@ -132,6 +153,11 @@ async function startSession(user: User, date: string, balance: string, label = "
   await user.clear(input);
   await user.type(input, balance);
   await user.click(screen.getByRole("button", { name: label }));
+}
+
+async function waitForReconciled(accountId: number) {
+  await waitFor(() => expect(reconciledCell(accountId)).not.toBeNull());
+  return reconciledCell(accountId);
 }
 
 const difference = () => screen.getByTestId("reconcile-difference").textContent;
@@ -172,40 +198,42 @@ describe("reconciliation flow", () => {
 
     // Register shows y on those rows; editing one is refused.
     await user.click(screen.getByRole("button", { name: "Back" }));
-    await screen.findByRole("heading", { level: 1, name: "Register" });
+    await screen.findByRole("heading", { level: 1, name: "Checking F" });
     await waitFor(() => expect(rButton(food).textContent).toBe("y"));
     expect(rButton(opening).textContent).toBe("y");
     expect(rButton(later).textContent).toBe("n");
-    await user.click(screen.getByRole("button", { name: `Edit transaction ${food.id}` }));
-    const memo = screen.getByLabelText("Transaction memo");
+    await editRegisterRow(user, food, true);
+    const memo = screen.getByLabelText("Edit memo");
     await user.clear(memo);
     await user.type(memo, "Food edited");
-    await user.click(screen.getByRole("button", { name: "Save transaction" }));
-    expect((await screen.findByTestId("editor-error")).textContent).toMatch(/reconciled/i);
+    await user.click(toolbarButton("Enter"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/reconciled/i);
     expect((await t.repos.ledger.getTransaction(food.id))!.memo).toBe("Food");
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(toolbarButton("Cancel"));
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    expect(screen.queryByLabelText("Edit memo")).toBeNull();
 
     // Accounts: reconciled balance and date.
     await user.click(screen.getByRole("button", { name: "Go to Accounts" }));
-    expect((await screen.findByTestId(`reconciled-${checking.id}`)).textContent).toBe("$470.00");
+    expect((await waitForReconciled(checking.id)).textContent).toBe("$470.00");
     await waitFor(() =>
-      expect(screen.getByTestId(`last-reconciled-${checking.id}`).textContent).toBe("2020-02-15"),
+      expect(reconciledCell(checking.id).title).toBe("Last reconciled 2020-02-15"),
     );
 
     // Un-reconcile the food row: confirm, becomes c, editable.
     await user.click(screen.getByRole("button", { name: "Checking F" }));
-    await screen.findByRole("heading", { level: 1, name: "Register" });
+    await screen.findByRole("heading", { level: 1, name: "Checking F" });
     await waitFor(() => expect(rButton(food).textContent).toBe("y"));
     await user.click(rButton(food));
     await user.click(await screen.findByRole("button", { name: "Confirm un-reconcile" }));
     await waitFor(() => expect(rButton(food).textContent).toBe("c"));
     expect(rButton(opening).textContent).toBe("y");
     expect(await splitState(food, checking.id)).toBe("c");
-    await user.click(screen.getByRole("button", { name: `Edit transaction ${food.id}` }));
-    const memo2 = screen.getByLabelText("Transaction memo");
+    await editRegisterRow(user, food);
+    const memo2 = screen.getByLabelText("Edit memo");
     await user.clear(memo2);
     await user.type(memo2, "Food edited");
-    await user.click(screen.getByRole("button", { name: "Save transaction" }));
+    await user.click(toolbarButton("Enter"));
     await waitFor(async () =>
       expect((await t.repos.ledger.getTransaction(food.id))!.memo).toBe("Food edited"),
     );
@@ -213,10 +241,8 @@ describe("reconciliation flow", () => {
 
     // Accounts reflects only the still-reconciled row.
     await user.click(screen.getByRole("button", { name: "Go to Accounts" }));
-    await waitFor(() =>
-      expect(screen.getByTestId(`reconciled-${checking.id}`).textContent).toBe("$500.00"),
-    );
-    expect(screen.getByTestId(`last-reconciled-${checking.id}`).textContent).toBe("2020-02-15");
+    await waitFor(() => expect(reconciledCell(checking.id).textContent).toBe("$500.00"));
+    expect(reconciledCell(checking.id).title).toBe("Last reconciled 2020-02-15");
   });
 
   it("Flow B: credit card statement owed is positive and Finish succeeds", async () => {
@@ -225,7 +251,9 @@ describe("reconciliation flow", () => {
     await openReconcileFor(user, "Card F");
     await startSession(user, "2020-02-28", "40.00");
     await screen.findByLabelText(/Clear 2020-02-05/);
-    expect(screen.getByText("$40.00", { selector: "td" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("table", { name: "Transactions to reconcile" })).getByText("$40.00"),
+    ).toBeTruthy();
     await waitFor(() => expect(difference()).toBe("$40.00"));
     expect(finishButton().disabled).toBe(true);
     await user.click(screen.getByLabelText(/Clear 2020-02-05/));
@@ -238,7 +266,7 @@ describe("reconciliation flow", () => {
     expect(history).toHaveLength(1);
     expect(history[0].ending_balance_cents).toBe(4000);
     await user.click(screen.getByRole("button", { name: "Go to Accounts" }));
-    expect((await screen.findByTestId(`reconciled-${card.id}`)).textContent).toBe("$40.00");
+    expect((await waitForReconciled(card.id)).textContent).toBe("$40.00");
   });
 
   it("Flow C: Save and close then reopen keeps values and ticks; later rows hidden until toggled", async () => {
@@ -251,7 +279,7 @@ describe("reconciliation flow", () => {
     expect(screen.queryByLabelText(/Clear 2020-06-01/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Save and close" }));
-    await screen.findByRole("heading", { level: 1, name: "Register" });
+    await screen.findByRole("heading", { level: 1, name: "Checking F" });
     expect(await splitState(opening, checking.id)).toBe("c");
     await user.click(screen.getByRole("button", { name: "Go to Accounts" }));
     await openReconcileFor(user, "Checking F");

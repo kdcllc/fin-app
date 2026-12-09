@@ -9,11 +9,7 @@ import {
 export type WindowPreset = "calendar-year" | "trailing-12" | "all-time" | "custom";
 
 export type ReportTypeId =
-  | "category-breakdown"
-  | "payee-ranking"
-  | "spend-trend"
-  | "year-over-year"
-  | "account-usage";
+  "category-breakdown" | "payee-ranking" | "spend-trend" | "year-over-year" | "account-usage";
 
 export interface ReportTypeDefinition {
   id: ReportTypeId;

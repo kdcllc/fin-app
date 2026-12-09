@@ -104,6 +104,8 @@ export {
   setOpeningBalance,
   updateTransaction,
 } from "./ledger";
+export { getRegisterSummary } from "./register-summary";
+export type { RegisterSummary } from "./register-summary";
 export {
   ReconciliationError,
   TransactionNotFoundError,

@@ -113,7 +113,7 @@ describe("GnuCashPage", () => {
     await renderPage();
 
     expect(screen.getByRole("tab", { name: "Link book", selected: true })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
 
     await clickTab(user, "Account mapping");
     await screen.findByRole("heading", { name: "Fin-app accounts" });
@@ -190,7 +190,7 @@ describe("GnuCashPage", () => {
     await clickTab(user, "Account mapping");
     await screen.findByRole("heading", { name: "Account suggestions" });
 
-    const applyButtons = screen.getAllByRole("button", { name: "Apply" });
+    const applyButtons = screen.getAllByRole("button", { name: /^Apply mapping for/ });
     await user.click(applyButtons[0]);
 
     await waitFor(async () => {
@@ -396,7 +396,7 @@ describe("GnuCashPage", () => {
       "SELECT COUNT(*) AS count FROM transactions",
     );
 
-    await user.click(screen.getByRole("button", { name: "Create payee" }));
+    await user.click(screen.getByRole("button", { name: /^Create payee/ }));
     await waitFor(() => {
       expect(commitButton().disabled).toBe(false);
     });
@@ -468,7 +468,7 @@ describe("GnuCashPage", () => {
     const beforePayees = await t.db.select<{ count: number }>(
       "SELECT COUNT(*) AS count FROM payees",
     );
-    await user.click(screen.getByRole("button", { name: "Create payee" }));
+    await user.click(screen.getByRole("button", { name: /^Create payee/ }));
     await waitFor(() => {
       expect(screen.queryByText(/Confirm or select a payee for 1 new row/i)).toBeNull();
     });
@@ -522,7 +522,7 @@ describe("GnuCashPage", () => {
     const checking = await screen.findByRole("checkbox", { name: "Assets:Checking" });
     const sub = screen.getByRole("checkbox", { name: "Assets:Checking:Checking Sub" });
     const visa = screen.getByRole("checkbox", { name: "Liabilities:Visa" });
-    const checkingNode = checking.closest("div") as HTMLElement;
+    const checkingNode = checking.closest("li") as HTMLElement;
     expect(checkingNode.contains(sub)).toBe(true);
     expect(checkingNode.contains(visa)).toBe(false);
 
@@ -1044,17 +1044,17 @@ describe("GnuCashPage Full import tab", () => {
     const undone = `${CONFIRM_TEXT} This can't be undone here.`;
 
     await userEventInstance.click(
-      within(rowOf("Brokerage")).getByRole("button", { name: "Clear" }),
+      within(rowOf("Brokerage")).getByRole("button", { name: /^Clear link for/ }),
     );
-    expect(within(rowOf("Brokerage")).getByText(undone)).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText(undone)).toBeTruthy();
     await userEventInstance.click(
-      within(rowOf("Brokerage")).getByRole("button", { name: "Cancel" }),
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
     );
 
     await userEventInstance.click(
-      within(rowOf("Checking X")).getByRole("button", { name: "Clear" }),
+      within(rowOf("Checking X")).getByRole("button", { name: /^Clear link for/ }),
     );
-    expect(within(rowOf("Checking X")).getByText(CONFIRM_TEXT)).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText(CONFIRM_TEXT)).toBeTruthy();
     expect(screen.queryByText(undone)).toBeNull();
   });
 
@@ -1067,21 +1067,21 @@ describe("GnuCashPage Full import tab", () => {
     await openMapping(MAPPING_BOOK);
 
     await userEventInstance.click(
-      within(rowOf("Checking X")).getByRole("button", { name: "Clear" }),
+      within(rowOf("Checking X")).getByRole("button", { name: /^Clear link for/ }),
     );
-    expect(within(rowOf("Checking X")).getByText(CONFIRM_TEXT)).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText(CONFIRM_TEXT)).toBeTruthy();
     expect(await guidOf(acc.id)).toBe("gc-checking");
     await userEventInstance.click(
-      within(rowOf("Checking X")).getByRole("button", { name: "Cancel" }),
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
     );
     expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
     expect(await guidOf(acc.id)).toBe("gc-checking");
 
     await userEventInstance.click(
-      within(rowOf("Checking X")).getByRole("button", { name: "Clear" }),
+      within(rowOf("Checking X")).getByRole("button", { name: /^Clear link for/ }),
     );
     await userEventInstance.click(
-      within(rowOf("Checking X")).getByRole("button", { name: "Continue" }),
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Continue" }),
     );
     await waitFor(async () => expect(await guidOf(acc.id)).toBeNull());
     expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
@@ -1149,7 +1149,7 @@ describe("GnuCashPage Full import tab", () => {
     await openMapping(MAPPING_BOOK);
 
     await userEventInstance.click(
-      within(rowOf("Old Checking")).getByRole("button", { name: "Clear" }),
+      within(rowOf("Old Checking")).getByRole("button", { name: /^Clear link for/ }),
     );
     expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
     expect(await guidOf(acc.id)).toBe("gc-checking");
@@ -1174,8 +1174,8 @@ describe("GnuCashPage Full import tab", () => {
       gcAcct("gc-assets", "ASSET", "Assets", { parent_guid: "gc-root", placeholder: true }),
       gcAcct("gc-liab", "LIABILITY", "Liabilities", { parent_guid: "gc-root", placeholder: true }),
     ]);
-    const tree = screen.getByRole("heading", { name: "GnuCash account tree" }).closest("section")!;
-    const topLevel = Array.from(tree.children).filter((el) => el.tagName === "DIV");
+    const tree = screen.getByRole("group", { name: "GnuCash accounts" });
+    const topLevel = Array.from(tree.querySelectorAll(":scope > ul > li"));
     expect(topLevel.map((el) => el.textContent)).toEqual(["Assets", "Liabilities"]);
   });
 
@@ -1188,7 +1188,7 @@ describe("GnuCashPage Full import tab", () => {
     expect(screen.getByText("Book: /tmp/fixture-book.gnucash")).toBeTruthy();
   });
 
-  it("scrolls the confirm panel and the result line into view", async () => {
+  it("asks in a modal dialog with the unchanged wording and scrolls the result line into view", async () => {
     const scrolled: Element[] = [];
     const scrollSpy = vi.fn(function (this: Element) {
       scrolled.push(this);
@@ -1197,19 +1197,54 @@ describe("GnuCashPage Full import tab", () => {
     try {
       await openFullImport(await richScenario());
       await loadBook();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await userEventInstance.click(screen.getByRole("button", { name: "Back up and import" }));
+      const dialog = screen.getByRole("dialog", { name: "Back up and import" });
+      expect(
+        within(dialog).getByText(
+          "This backs up your fin-app book, then imports the reviewed items. Continue?",
+        ),
+      ).toBeTruthy();
       scrollSpy.mockClear();
       scrolled.length = 0;
-      await userEventInstance.click(screen.getByRole("button", { name: "Back up and import" }));
-      expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
-      expect(scrolled[scrolled.length - 1].textContent).toContain(
-        "This backs up your fin-app book",
-      );
-      await userEventInstance.click(screen.getByRole("button", { name: "Confirm" }));
+      await userEventInstance.click(within(dialog).getByRole("button", { name: "Confirm" }));
       await screen.findByText(/^Imported /);
+      expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
       expect(scrolled[scrolled.length - 1].textContent).toMatch(/^Imported /);
+      expect(screen.queryByRole("dialog")).toBeNull();
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
+  });
+
+  it("shows the Go to Link book action when nothing is linked and it returns to the Link tab", async () => {
+    loadGnucashBookStateMock.mockResolvedValue({
+      bookPath: null,
+      importAccountGuids: [],
+      lastImportAt: null,
+    });
+    await openFullImport();
+    await userEventInstance.click(screen.getByRole("button", { name: "Go to Link book" }));
+    expect(screen.getByRole("tab", { name: "Link book", selected: true })).toBeTruthy();
+    expect(screen.getByText("No GnuCash book linked")).toBeTruthy();
+  });
+
+  it("shows the loading spinner while the book is read and the result as a status", async () => {
+    let release: (book: GnucashBook) => void = () => {};
+    gnucashReadBookMock.mockReturnValue(
+      new Promise<GnucashBook>((resolveBook) => {
+        release = resolveBook;
+      }),
+    );
+    await openFullImport();
+    await userEventInstance.click(screen.getByRole("button", { name: "Load book" }));
+    expect(await screen.findByRole("button", { name: "Loading book…" })).toBeTruthy();
+    expect(screen.getByText("Reading book…")).toBeTruthy();
+    release(await richScenario());
+    await screen.findByRole("heading", { name: "Preview" });
+    await startImport();
+    const result = await screen.findByText(/^Imported /);
+    expect(result.closest('[role="status"]')).toBeTruthy();
   });
 
   it("counts payees from the current overlap decisions and updates when one is switched", async () => {
@@ -1326,5 +1361,407 @@ describe("GnuCashPage Full import tab", () => {
     expect(
       screen.getByText(`Expenses:Wallet — parent: top level [re-parented under ${assetRoot.name}]`),
     ).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Link states, import review decisions, mapping errors (PS1 inventory rows)
+// ---------------------------------------------------------------------------
+
+describe("GnuCashPage link, mapping and import review", () => {
+  let t: TestDb;
+  let fixture: ReaderFixture;
+  const user = () => userEvent.setup();
+
+  beforeEach(() => {
+    fixture = loadFixture();
+    t = openTestDb();
+    for (const m of [
+      loadGnucashBookStateMock,
+      updateGnucashBookStateMock,
+      gnucashProbeBookMock,
+      gnucashListAccountsMock,
+      gnucashListTransactionsMock,
+    ]) {
+      m.mockReset();
+    }
+    loadGnucashBookStateMock.mockResolvedValue(linkedBookState());
+    updateGnucashBookStateMock.mockImplementation(async (patch) => ({
+      ...linkedBookState(),
+      ...patch,
+    }));
+    gnucashProbeBookMock.mockResolvedValue(fixture.probe);
+    gnucashListAccountsMock.mockResolvedValue(fixture.accounts);
+    gnucashListTransactionsMock.mockResolvedValue(fixture.transactionList);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    t.close();
+  });
+
+  async function renderPage(props: Partial<React.ComponentProps<typeof GnuCashPage>> = {}) {
+    render(<GnuCashPage db={t.db} repos={t.repos} {...props} />);
+    await screen.findByRole("heading", { name: "GnuCash" });
+  }
+
+  const split = (guid: string, account: string, cents: number) => ({
+    split_guid: guid,
+    account_guid: account,
+    memo: "",
+    value_cents: cents,
+  });
+
+  /** One new, one updated, one merge candidate and one unmappable transaction. */
+  async function reviewScenario() {
+    const checkingId = (
+      await t.repos.accounts.insert({
+        name: "Checking",
+        kind: "checking",
+        gnucash_guid: CHECKING_GUID,
+      })
+    ).id;
+    const electricId = (
+      await t.repos.categories.insert({ name: "Electric", gnucash_guid: ELECTRIC_GUID })
+    ).id;
+    const payeeId = (await t.repos.payees.insert({ name: "Existing Payee" })).id;
+    await t.repos.payments.insert({
+      payee_id: payeeId,
+      account_id: checkingId,
+      category_id: electricId,
+      date: "2026-03-10",
+      amount_cents: 4858,
+      source: "gnucash",
+      external_ref: "review-updated",
+      memo: "Existing",
+    });
+    await t.repos.payments.insert({
+      payee_id: payeeId,
+      account_id: checkingId,
+      category_id: electricId,
+      date: "2026-03-12",
+      amount_cents: 2500,
+      source: "manual",
+    });
+    const txn = (guid: string, date: string, description: string, fund: string, cents: number) => ({
+      txn_guid: guid,
+      post_date: date,
+      description,
+      splits: [split(`${guid}-f`, fund, -cents), split(`${guid}-e`, ELECTRIC_GUID, cents)],
+    });
+    gnucashListTransactionsMock.mockResolvedValue({
+      transactions: [
+        txn("review-new", "2026-03-15", "Existing Payee", CHECKING_GUID, 123456),
+        txn("review-updated", "2026-03-10", "Existing", CHECKING_GUID, 5000),
+        txn("review-merge", "2026-03-12", "Existing Payee", CHECKING_GUID, 2500),
+        txn("review-unmapped", "2026-03-20", "No mapping", "missing-funding-guid", 100),
+      ],
+      errors: [],
+    } satisfies GnucashTransactionList);
+  }
+
+  async function planReview(u: ReturnType<typeof userEvent.setup>) {
+    await reviewScenario();
+    await renderPage();
+    await clickTab(u, "Import");
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    await screen.findByRole("heading", { name: /^New \(1\)$/ });
+  }
+
+  it("shows the linked book facts: path, schema version, account count and last import", async () => {
+    loadGnucashBookStateMock.mockResolvedValue({
+      ...linkedBookState(),
+      lastImportAt: "2026-01-02T03:04:05.000Z",
+    });
+    await renderPage();
+    const facts = await screen.findByRole("heading", { name: "Linked book" });
+    const card = facts.closest("section") as HTMLElement;
+    expect(await within(card).findByText("/tmp/fixture-book.gnucash")).toBeTruthy();
+    expect(await within(card).findByText(String(fixture.probe.schemaVersion))).toBeTruthy();
+    expect(await within(card).findByText(String(fixture.accounts.length))).toBeTruthy();
+    expect(await within(card).findByText("2026-01-02T03:04:05.000Z")).toBeTruthy();
+  });
+
+  it("offers an empty state and a blocking reason when no book is linked", async () => {
+    loadGnucashBookStateMock.mockResolvedValue({
+      bookPath: null,
+      importAccountGuids: [],
+      lastImportAt: null,
+    });
+    const u = user();
+    await renderPage();
+    await screen.findByText("No GnuCash book linked");
+    await clickTab(u, "Account mapping");
+    expect(
+      screen.getByText("Link a GnuCash sqlite3 book before using mapping or import."),
+    ).toBeTruthy();
+    await clickTab(u, "Import");
+    expect(screen.getByRole("button", { name: "Re-link book" })).toBeTruthy();
+  });
+
+  it.each([
+    [
+      { status: "unknown-schema", detail: "v99" },
+      /Unsupported GnuCash schema \(v99\)\. Re-save the book in GnuCash with GnuCash-Resave/,
+    ],
+    [
+      { status: "unreadable", detail: "bad header" },
+      /Could not read the selected file: bad header/,
+    ],
+    [{ status: "unreadable", detail: "" }, /^Could not read the selected file\.$/],
+    [{ status: "missing" }, /^The selected GnuCash book file could not be found\.$/],
+  ])(
+    "reports a chosen book that cannot be linked (%j) as an alert without linking",
+    async (probe, message) => {
+      const u = user();
+      gnucashProbeBookMock.mockResolvedValue(probe);
+      loadGnucashBookStateMock.mockResolvedValue({
+        bookPath: null,
+        importAccountGuids: [],
+        lastImportAt: null,
+      });
+      await renderPage({ pickBookPath: async () => "/tmp/other.gnucash" });
+      await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toMatch(message);
+      expect(updateGnucashBookStateMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("links a sqlite3 book and announces success as a status", async () => {
+    const u = user();
+    loadGnucashBookStateMock.mockResolvedValue({
+      bookPath: null,
+      importAccountGuids: [],
+      lastImportAt: null,
+    });
+    await renderPage({ pickBookPath: async () => "/tmp/fixture-book.gnucash" });
+    await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+    const notice = await screen.findByText("GnuCash book linked successfully.");
+    expect(notice.closest('[role="status"]')).toBeTruthy();
+    expect(updateGnucashBookStateMock).toHaveBeenCalledWith({
+      bookPath: "/tmp/fixture-book.gnucash",
+    });
+  });
+
+  it("shows a picker failure as an alert", async () => {
+    const u = user();
+    await renderPage({
+      pickBookPath: async () => {
+        throw new Error("picker exploded");
+      },
+    });
+    await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("picker exploded");
+  });
+
+  it("shows the probe failure of an unsupported linked book on the Link and Import tabs", async () => {
+    const u = user();
+    gnucashProbeBookMock.mockResolvedValue({ status: "unknown-schema", detail: "v99" });
+    await renderPage();
+    const message = (await screen.findByRole("alert")).textContent ?? "";
+    expect(message).toMatch(/unsupported schema \(v99\)\. Re-save the book in GnuCash/);
+    await clickTab(u, "Import");
+    expect(screen.getByText(message)).toBeTruthy();
+  });
+
+  it("the blocked panel's Re-link book opens the picker and returns to the Link tab", async () => {
+    const u = user();
+    const pickBookPath = vi.fn(async () => null);
+    gnucashProbeBookMock.mockResolvedValue({ status: "missing" });
+    await renderPage({ pickBookPath });
+    await clickTab(u, "Account mapping");
+    await u.click(screen.getByRole("button", { name: "Re-link book" }));
+    expect(pickBookPath).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("tab", { name: "Link book", selected: true })).toBeTruthy();
+  });
+
+  it("shows a mapping load failure as an alert and no tables", async () => {
+    const u = user();
+    vi.spyOn(t.repos.accounts, "list").mockRejectedValue(new Error("accounts unavailable"));
+    await renderPage();
+    await clickTab(u, "Account mapping");
+    expect((await screen.findByRole("alert")).textContent).toBe("accounts unavailable");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("labels each mapping select and shows a mapping conflict as an alert", async () => {
+    const u = user();
+    await t.repos.accounts.insert({
+      name: "Linked One",
+      kind: "checking",
+      gnucash_guid: CHECKING_GUID,
+    });
+    const other = await t.repos.accounts.insert({ name: "Other", kind: "checking" });
+    await renderPage();
+    await clickTab(u, "Account mapping");
+    await screen.findByRole("heading", { name: "Fin-app accounts" });
+    expect(
+      screen.getByRole("combobox", { name: "Mapped GnuCash account for Linked One" }),
+    ).toBeTruthy();
+    await u.selectOptions(
+      screen.getByRole("combobox", { name: "Mapped GnuCash account for Other" }),
+      CHECKING_GUID,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent?.length).toBeGreaterThan(0);
+    expect((await t.repos.accounts.get(other.id))?.gnucash_guid ?? null).toBeNull();
+  });
+
+  it("maps a category through its suggestion", async () => {
+    const u = user();
+    const category = await t.repos.categories.insert({ name: "Electric" });
+    await renderPage();
+    await clickTab(u, "Account mapping");
+    await screen.findByRole("heading", { name: "Category suggestions" });
+    await u.click(screen.getByRole("button", { name: "Apply mapping for Electric" }));
+    await waitFor(async () => {
+      expect((await t.repos.categories.get(category.id))?.gnucash_guid).toBe(ELECTRIC_GUID);
+    });
+  });
+
+  it("persists the import account selection and plans with the chosen date window", async () => {
+    const u = user();
+    loadGnucashBookStateMock.mockResolvedValue(linkedBookState([]));
+    await renderPage();
+    await clickTab(u, "Import");
+    await u.click(await screen.findByRole("checkbox", { name: "Assets:Checking …9002" }));
+    expect(updateGnucashBookStateMock).toHaveBeenCalledWith({
+      importAccountGuids: [CHECKING_GUID],
+    });
+    const from = screen.getByLabelText("Import from date");
+    await u.clear(from);
+    await u.type(from, "2026-02-01");
+    const to = screen.getByLabelText("Import to date");
+    await u.clear(to);
+    await u.type(to, "2026-02-28");
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    await waitFor(() =>
+      expect(gnucashListTransactionsMock).toHaveBeenCalledWith(
+        "/tmp/fixture-book.gnucash",
+        [CHECKING_GUID],
+        "2026-02-01",
+        "2026-02-28",
+      ),
+    );
+  });
+
+  it("shows a planning failure as an alert and stays on the setup step", async () => {
+    const u = user();
+    gnucashListTransactionsMock.mockRejectedValue(new Error("cannot list transactions"));
+    await renderPage();
+    await clickTab(u, "Import");
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("cannot list transactions");
+    expect(screen.getByRole("button", { name: "Plan import" })).toBeTruthy();
+  });
+
+  it("shows an empty state when the plan has nothing to review", async () => {
+    const u = user();
+    gnucashListTransactionsMock.mockResolvedValue({ transactions: [], errors: [] });
+    await renderPage();
+    await clickTab(u, "Import");
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    await screen.findByText("Nothing to review");
+    await u.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Plan import" })).toBeTruthy();
+  });
+
+  it("formats review amounts as money and lists update diffs", async () => {
+    const u = user();
+    await planReview(u);
+    const newRow = screen.getByText("2026-03-15").closest("tr") as HTMLElement;
+    expect(within(newRow).getByText("$1,234.56")).toBeTruthy();
+    expect(screen.getByText(/^amount_cents: \$48\.58 → \$50\.00$/)).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Unmappable transactions" })).toBeTruthy();
+  });
+
+  it("commits an approved update and reports the payment(s) updated count", async () => {
+    const u = user();
+    await planReview(u);
+    const approve = screen.getByRole("button", { name: "Approve update review-updated" });
+    expect(approve.getAttribute("aria-pressed")).toBe("false");
+    await u.click(approve);
+    expect(approve.getAttribute("aria-pressed")).toBe("true");
+    await u.click(screen.getByRole("button", { name: "Commit import" }));
+    const status = await screen.findByText(/^Import complete:/);
+    expect(status.textContent).toContain("1 payment(s) updated");
+    expect(status.closest('[role="status"]')).toBeTruthy();
+    const [row] = await t.db.select<{ amount_cents: number }>(
+      `SELECT s.amount_cents AS amount_cents FROM transactions t
+         JOIN splits s ON s.transaction_id = t.id
+        WHERE t.external_ref = 'review-updated' ORDER BY s.amount_cents DESC`,
+    );
+    expect(row.amount_cents).toBe(5000);
+  });
+
+  it("Reject undoes an approval and nothing is updated on commit", async () => {
+    const u = user();
+    await planReview(u);
+    const approve = screen.getByRole("button", { name: "Approve update review-updated" });
+    await u.click(approve);
+    await u.click(screen.getByRole("button", { name: "Reject update review-updated" }));
+    expect(approve.getAttribute("aria-pressed")).toBe("false");
+    await u.click(screen.getByRole("button", { name: "Commit import" }));
+    const status = await screen.findByText(/^Import complete:/);
+    expect(status.textContent).not.toContain("payment(s) updated");
+  });
+
+  it("approves and rejects a merge candidate", async () => {
+    const u = user();
+    await planReview(u);
+    const approve = screen.getByRole("button", { name: "Approve merge review-merge" });
+    await u.click(approve);
+    expect(approve.getAttribute("aria-pressed")).toBe("true");
+    await u.click(screen.getByRole("button", { name: "Reject merge review-merge" }));
+    expect(approve.getAttribute("aria-pressed")).toBe("false");
+    await u.click(approve);
+    await u.click(screen.getByRole("button", { name: "Commit import" }));
+    const status = await screen.findByText(/^Import complete:/);
+    expect(status.textContent).toContain("1 merged");
+  });
+
+  it("Back returns from the review to the setup step", async () => {
+    const u = user();
+    await planReview(u);
+    await u.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Plan import" })).toBeTruthy();
+  });
+
+  it("selects an existing payee for a suggested new payee instead of creating one", async () => {
+    const u = user();
+    const existing = await t.repos.payees.insert({ name: "Pick Me" });
+    await t.repos.accounts.insert({
+      name: "Checking",
+      kind: "checking",
+      gnucash_guid: CHECKING_GUID,
+    });
+    await t.repos.categories.insert({ name: "Groceries", gnucash_guid: GROCERIES_GUID });
+    gnucashListTransactionsMock.mockResolvedValue({
+      transactions: [
+        {
+          txn_guid: "payee-pick",
+          post_date: "2026-04-01",
+          description: "Totally New Vendor",
+          splits: [split("p1", CHECKING_GUID, -500), split("p2", GROCERIES_GUID, 500)],
+        },
+      ],
+      errors: [],
+    });
+    await renderPage();
+    await clickTab(u, "Import");
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    await screen.findByText("Suggested: Totally New Vendor");
+    const before = await t.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM payees");
+    await u.selectOptions(
+      screen.getByRole("combobox", { name: "Existing payee for payee-pick" }),
+      String(existing.id),
+    );
+    await waitFor(() => expect(screen.queryByText(/Confirm or select a payee/)).toBeNull());
+    expect(await t.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM payees")).toEqual(before);
+    expect(
+      (screen.getByRole("button", { name: "Commit import" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 });

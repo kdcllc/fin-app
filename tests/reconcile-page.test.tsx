@@ -188,7 +188,9 @@ describe("ReconcilePage", () => {
     renderPage(card.id);
     await start(user, "2020-02-28", "40.00");
     const box = await screen.findByLabelText(/Clear 2020-02-05/);
-    expect(screen.getByText("$40.00", { selector: "td" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("table", { name: "Transactions to reconcile" })).getByText("$40.00"),
+    ).toBeTruthy();
     await waitFor(() => expect(difference()).toBe("$40.00"));
     await user.click(box);
     await waitFor(() => expect(difference()).toBe("$0.00"));

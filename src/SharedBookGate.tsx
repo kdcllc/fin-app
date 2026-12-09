@@ -14,6 +14,7 @@ import {
   type SharedOpenResult,
   type SharedProbe,
 } from "./shared-book";
+import { Button, Card, InlineAlert } from "./components";
 
 export type SharedBookGateProps = {
   sharedPath: string;
@@ -114,43 +115,43 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sharedPath]);
 
-  const errorBlock =
-    error !== null ? (
-      <p className="error" role="alert">
-        {error}
-      </p>
-    ) : null;
+  const errorBlock = error !== null ? <InlineAlert tone="error">{error}</InlineAlert> : null;
 
   const wrap = (children: React.ReactNode) => (
     <div className="first-run">
-      <div className="first-run-card">
+      <Card className="first-run-card">
         {children}
         {errorBlock}
-      </div>
+      </Card>
     </div>
   );
 
   if (screen.kind === "checking") {
     return (
       <div className="first-run">
-        <div className="first-run-card">
+        <Card className="first-run-card">
+          <h1>Opening the shared book</h1>
           {error === null ? (
-            <p className="muted">Checking the shared folder…</p>
+            <p className="muted" role="status">
+              Checking the shared folder…
+            </p>
           ) : (
             <>
-              <p className="muted">Checking the shared folder…</p>
+              <p className="muted" role="status">
+                Checking the shared folder…
+              </p>
               {errorBlock}
               <div className="first-run-actions">
-                <button type="button" disabled={busy} onClick={() => void probe()}>
+                <Button disabled={busy} onClick={() => void probe()}>
                   Retry
-                </button>
-                <button type="button" disabled={busy} onClick={onChooseAnotherBook}>
+                </Button>
+                <Button disabled={busy} onClick={onChooseAnotherBook}>
                   Choose another book
-                </button>
+                </Button>
               </div>
             </>
           )}
-        </div>
+        </Card>
       </div>
     );
   }
@@ -166,19 +167,19 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
   const lock: LockInfo | null = p.lock;
 
   const localCopyButton = p.hasLocalCopy ? (
-    <button type="button" disabled={busy} onClick={() => void open("local_copy_read_only")}>
+    <Button disabled={busy} onClick={() => void open("local_copy_read_only")}>
       Open the last local copy (read-only)
-    </button>
+    </Button>
   ) : null;
   const retryButton = (
-    <button type="button" disabled={busy} onClick={() => void probe()}>
+    <Button disabled={busy} onClick={() => void probe()}>
       Retry
-    </button>
+    </Button>
   );
   const anotherButton = (
-    <button type="button" disabled={busy} onClick={onChooseAnotherBook}>
+    <Button disabled={busy} onClick={onChooseAnotherBook}>
       Choose another book
-    </button>
+    </Button>
   );
 
   if (screen.kind === "unreachable") {
@@ -201,19 +202,15 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
     if (confirm?.kind === "create") {
       return wrap(
         <>
+          <h1>Create a shared book</h1>
           <p>Create a new, empty shared book in this folder?</p>
           <div className="first-run-actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={busy}
-              onClick={() => void open("write")}
-            >
+            <Button variant="primary" disabled={busy} onClick={() => void open("write")}>
               Create
-            </button>
-            <button type="button" disabled={busy} onClick={() => setConfirm(null)}>
+            </Button>
+            <Button disabled={busy} onClick={() => setConfirm(null)}>
               Cancel
-            </button>
+            </Button>
           </div>
         </>,
       );
@@ -221,6 +218,7 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
     return wrap(
       p.hasLocalCopy ? (
         <>
+          <h1>The shared book is missing</h1>
           <p>
             The shared book is missing from <code>{sharedPath}</code>, but this computer has a copy
             of it. Check that the shared folder is connected.
@@ -233,18 +231,18 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
         </>
       ) : (
         <>
+          <h1>No shared book found</h1>
           <p>
             No book was found at <code>{sharedPath}</code>.
           </p>
           <div className="first-run-actions">
-            <button
-              type="button"
-              className="primary"
+            <Button
+              variant="primary"
               disabled={busy}
               onClick={() => setConfirm({ kind: "create" })}
             >
               Create a new shared book here
-            </button>
+            </Button>
             {retryButton}
             {anotherButton}
           </div>
@@ -255,22 +253,18 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
 
   const takeOverWarning = (recovery?: RecoveryChoice) => (
     <>
+      <h1>Take over the shared book?</h1>
       <p>
         Taking over can lose unsaved work on{" "}
         <strong>{lock?.computer ?? "the other computer"}</strong>. Continue?
       </p>
       <div className="first-run-actions">
-        <button
-          type="button"
-          className="primary"
-          disabled={busy}
-          onClick={() => void open("take_over", recovery)}
-        >
+        <Button variant="primary" disabled={busy} onClick={() => void open("take_over", recovery)}>
           Take over
-        </button>
-        <button type="button" disabled={busy} onClick={() => setConfirm(null)}>
+        </Button>
+        <Button disabled={busy} onClick={() => setConfirm(null)}>
           Cancel
-        </button>
+        </Button>
       </div>
     </>
   );
@@ -282,19 +276,19 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
     if (confirm?.kind === "discard") {
       return wrap(
         <>
+          <h1>Discard unsaved changes?</h1>
           <p>Discard the unsaved changes on this computer? This can&apos;t be undone.</p>
           <div className="first-run-actions">
-            <button
-              type="button"
-              className="primary"
+            <Button
+              variant="danger"
               disabled={busy}
               onClick={() => chooseRecovery("discard_local")}
             >
               Discard
-            </button>
-            <button type="button" disabled={busy} onClick={() => setConfirm(null)}>
+            </Button>
+            <Button disabled={busy} onClick={() => setConfirm(null)}>
               Cancel
-            </button>
+            </Button>
           </div>
         </>,
       );
@@ -311,23 +305,21 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
               {new Date(local.localModifiedUnix * 1000).toLocaleString()}).
             </p>
             <div className="first-run-actions">
-              <button
-                type="button"
-                className="primary"
+              <Button
+                variant="primary"
                 disabled={busy}
                 onClick={() => chooseRecovery("write_back_local")}
               >
                 Save my changes to the share
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 disabled={busy}
                 onClick={() => {
                   setConfirm({ kind: "discard" });
                 }}
               >
                 Discard my changes
-              </button>
+              </Button>
             </div>
           </>
         ) : (
@@ -336,22 +328,21 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
               The shared book was changed on another computer after this computer&apos;s last save.
             </p>
             <div className="first-run-actions">
-              <button
-                type="button"
-                className="primary"
+              <Button
+                variant="primary"
                 disabled={busy}
                 onClick={() => chooseRecovery("keep_local")}
               >
                 Keep my version
-              </button>
-              <button type="button" disabled={busy} onClick={() => chooseRecovery("keep_shared")}>
+              </Button>
+              <Button disabled={busy} onClick={() => chooseRecovery("keep_shared")}>
                 Keep the shared version
-              </button>
+              </Button>
             </div>
             <p className="muted">{RECOVERY_NOTE}</p>
           </>
         )}
-        {anotherButton}
+        <div className="first-run-actions">{anotherButton}</div>
       </>,
     );
   }
@@ -366,16 +357,12 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
       <h1>The shared book is in use</h1>
       {lock !== null && <p>The shared book is open on {describeLockHolder(lock, now)}.</p>}
       <div className="first-run-actions">
-        <button type="button" disabled={busy} onClick={() => void open("read_only")}>
+        <Button disabled={busy} onClick={() => void open("read_only")}>
           Open read-only
-        </button>
-        <button
-          type="button"
-          disabled={busy || !canTakeOver}
-          onClick={() => setConfirm({ kind: "take_over" })}
-        >
+        </Button>
+        <Button disabled={busy || !canTakeOver} onClick={() => setConfirm({ kind: "take_over" })}>
           Take over
-        </button>
+        </Button>
         {retryButton}
         {anotherButton}
       </div>

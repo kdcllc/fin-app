@@ -73,13 +73,15 @@ function renderReports() {
 }
 
 function visibleAccountIds(): string[] {
-  return Array.from(document.querySelectorAll("tbody tr[data-account-id]"))
-    .filter((row) => !row.classList.contains("account-row--context"))
+  return within(screen.getByRole("treegrid"))
+    .getAllByRole("row")
+    .filter((row) => row.hasAttribute("data-account-id"))
+    .filter((row) => !row.classList.contains("accounts-row--context"))
     .map((row) => row.getAttribute("data-account-id") ?? "");
 }
 
 async function waitForRows(): Promise<void> {
-  await screen.findByTestId(`own-${ids["Checking"]}`);
+  await screen.findByRole("button", { name: "Checking" });
 }
 
 async function createMyBanks(user: ReturnType<typeof userEvent.setup>): Promise<void> {
@@ -148,8 +150,8 @@ describe("account views end to end on a shared migrated book", () => {
     const again = screen.getByLabelText("Account view") as HTMLSelectElement;
     await waitFor(() => expect(again.selectedOptions[0]?.textContent).toBe("My banks"));
     await user.click(screen.getByRole("button", { name: "Delete view" }));
-    const confirm = screen.getByRole("group", { name: "Confirm delete view" });
-    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+    expect(screen.getByText("Delete view My banks?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(again.selectedOptions[0]?.textContent).toBe("All accounts"));
     expect(await t.repos.accountViews.list()).toEqual([]);
     cleanup();

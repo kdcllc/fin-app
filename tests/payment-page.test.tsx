@@ -311,13 +311,14 @@ describe("PaymentsPage", () => {
     await user.click(screen.getByRole("button", { name: "Save payment" }));
 
     await screen.findByText("Payment updated.");
-    expect(screen.getByText("41.05")).toBeTruthy();
+    expect(screen.getByText("$41.05")).toBeTruthy();
 
     const rowsAfterEdit = screen.getAllByRole("row");
     const editedRow =
       rowsAfterEdit.find((row) => within(row).queryByText("new payment") !== null) ?? null;
     expect(editedRow).toBeTruthy();
     await user.click(within(editedRow as HTMLElement).getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Delete payment" }));
 
     await screen.findByText("Payment deleted.");
     await waitFor(() => {
@@ -521,11 +522,117 @@ describe("PaymentsPage", () => {
     const editedRow = (await screen.findByText("after edit")).closest("tr");
     expect(editedRow).not.toBeNull();
     await user.click(within(editedRow as HTMLElement).getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Delete payment" }));
 
     await screen.findByText("Payment deleted.");
     expect(await fixtureDb.repos.payments.get(seeded.id)).toBeNull();
     await waitFor(() => {
       expect(screen.queryByText("after edit")).toBeNull();
     });
+  });
+
+  it("shows a refreshing indicator, then an empty state whose action opens the form", async () => {
+    fixtureDb = openTestDb();
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={fixtureDb.repos} />);
+
+    expect(screen.getByRole("status").textContent).toContain("Refreshing payments…");
+    await screen.findByText("No payments in this year yet.");
+    expect(screen.queryByText("Refreshing payments…")).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Add your first payment" }));
+    await screen.findByRole("heading", { level: 2, name: "Record payment" });
+  });
+
+  it("shows a load failure as an alert with a retry action", async () => {
+    const good = createMockRepos();
+    let failing = true;
+    const repos: Repositories = {
+      ...good,
+      payments: {
+        ...good.payments,
+        list: async (filter) => {
+          if (failing) throw new Error("payments unavailable");
+          return good.payments.list(filter);
+        },
+      },
+    };
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("payments unavailable");
+    failing = false;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText("$40.05");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("renders payee, account and category names with formatted amounts", async () => {
+    const repos = createMockRepos();
+    render(<PaymentsPage repos={repos} />);
+
+    const table = await screen.findByRole("table", { name: "Payments" });
+    const row = (await within(table).findByText("monthly")).closest("tr") as HTMLElement;
+    expect(within(row).getByText("Power Co")).toBeTruthy();
+    expect(within(row).getByText("Checking")).toBeTruthy();
+    expect(within(row).getByText("Utilities")).toBeTruthy();
+    expect(within(row).getByText("$40.05")).toBeTruthy();
+    expect(within(row).getByText("2026-02-10")).toBeTruthy();
+  });
+
+  it("closes the form on Cancel and Escape, and cancels a delete confirmation", async () => {
+    const repos = createMockRepos();
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+
+    await screen.findByText("$40.05");
+    await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
+    await screen.findByLabelText("Amount");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Amount")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
+    await screen.findByLabelText("Amount");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Amount")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("$40.05")).toBeTruthy();
+    expect(await repos.payments.get(1)).not.toBeNull();
+  });
+
+  it("reports a payment that no longer exists when deleting", async () => {
+    const repos = createMockRepos();
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+
+    await screen.findByText("$40.05");
+    await repos.payments.delete(1);
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Delete payment" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Payment no longer exists. Refresh and try again.",
+    );
+  });
+
+  it("parses thousands separators through the shared currency parser", async () => {
+    fixtureDb = openTestDb();
+    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    await fixtureDb.repos.payees.insert({ name: "Landlord", default_account_id: checking.id });
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={fixtureDb.repos} />);
+
+    await screen.findByText("No payments in this year yet.");
+    await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
+    await user.type(await screen.findByLabelText("Amount"), "$1,234.56");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await screen.findByText("Payment saved.");
+    await screen.findByText("$1,234.56");
+    const saved = await fixtureDb.repos.payments.list({ from: "2000-01-01", to: "2100-12-31" });
+    expect(saved[0].amount_cents).toBe(123456);
   });
 });

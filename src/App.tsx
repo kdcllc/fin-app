@@ -3,14 +3,13 @@
  * pages. Routing is a minimal hand-rolled page state — no router dependency.
  * Data access goes through the core public entry only (via `openBook`).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Database, Repositories } from "./core";
+import type { Database, LedgerAccount, Repositories } from "./core";
 import { openBook } from "./book";
 import { runScheduledBackupIfDue } from "./backup";
 import { checkForUpdate } from "./updater";
 import { FirstRun } from "./FirstRun";
-import { PlaceholderPage } from "./pages/PlaceholderPage";
 import { ImportPage } from "./pages/ImportPage";
 import { StatementsPage } from "./pages/StatementsPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -33,41 +32,23 @@ import {
   type SharedBookStatus,
   type SharedOpenResult,
 } from "./shared-book";
+import { Button, ConfirmDialog, InlineAlert, Spinner, tabId, tabPanelId } from "./components";
+import { DEFAULT_UI_PREFERENCES, applyUiPreferences } from "./ui-preferences";
+import { Sidebar } from "./shell/Sidebar";
+import { TabStrip } from "./shell/TabStrip";
+import { CommandPalette } from "./shell/CommandPalette";
+import { useShortcuts } from "./shell/use-shortcuts";
+import type { PageId } from "./shell/pages";
+import type { TabAction } from "./shell/tab-model";
+import {
+  PINNED_TAB_ID,
+  TAB_ID_PREFIX,
+  accountLabel,
+  initialTabState,
+  reconcileTabId,
+  tabReducer,
+} from "./shell/tab-model";
 import "./App.css";
-
-type PageId =
-  | "dashboard"
-  | "reconcile"
-  | "accounts"
-  | "register"
-  | "bills"
-  | "payments"
-  | "reports"
-  | "ask"
-  | "import"
-  | "statements"
-  | "entities"
-  | "gnucash"
-  | "settings";
-
-const PAGES: { id: PageId; label: string; blurb: string }[] = [
-  { id: "dashboard", label: "Dashboard", blurb: "Month-at-a-glance overview of your bills." },
-  { id: "accounts", label: "Accounts", blurb: "Your account tree and balances." },
-  { id: "register", label: "Register", blurb: "Account register with running balance." },
-  { id: "bills", label: "Bills Grid", blurb: "The yearly bills-by-month grid." },
-  { id: "payments", label: "Payments", blurb: "Record and browse bill payments." },
-  { id: "reports", label: "Reports", blurb: "Spending summaries and printable reports." },
-  { id: "ask", label: "Ask", blurb: "Ask questions about your books with a local AI model." },
-  { id: "import", label: "Import", blurb: "Import your bill-pay spreadsheet." },
-  {
-    id: "statements",
-    label: "Statements",
-    blurb: "Import bank and card statements (OFX, QFX, CSV).",
-  },
-  { id: "entities", label: "Manage Entities", blurb: "Manage payees, accounts, and categories." },
-  { id: "gnucash", label: "GnuCash", blurb: "Import from your GnuCash book." },
-  { id: "settings", label: "Settings", blurb: "" },
-];
 
 type Phase =
   | { kind: "loading" }
@@ -130,18 +111,12 @@ function triggerUpdateCheckOnce(onAvailable: (version: string) => void): void {
       }
     })
     .catch((error: unknown) => {
-      console.warn(
-        "Update check failed:",
-        error instanceof Error ? error.message : String(error),
-      );
+      console.warn("Update check failed:", error instanceof Error ? error.message : String(error));
     });
 }
 
 function App() {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
-  const [page, setPage] = useState<PageId>("dashboard");
-  const [registerAccountId, setRegisterAccountId] = useState<number | undefined>(undefined);
-  const [reconcileAccountId, setReconcileAccountId] = useState<number | undefined>(undefined);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [updateNotice, setUpdateNotice] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState(false);
@@ -159,7 +134,10 @@ function App() {
     (async () => {
       const settings = await loadSettings();
       settingsRef.current = settings;
-      if (!cancelled) setBookMode(settings.bookMode);
+      if (!cancelled) {
+        applyUiPreferences(settings.ui ?? DEFAULT_UI_PREFERENCES);
+        setBookMode(settings.bookMode);
+      }
       if (settings.bookPath === null) {
         if (!cancelled) setPhase({ kind: "first-run" });
         return;
@@ -297,8 +275,13 @@ function App() {
   }, [bookMode, attemptClose]);
 
   async function handleSettingsUpdate(patch: Partial<AppSettings>) {
+    const previousUi = settingsRef.current?.ui ?? DEFAULT_UI_PREFERENCES;
     const settings = await updateSettings(patch);
     settingsRef.current = settings;
+    const nextUi = settings.ui ?? DEFAULT_UI_PREFERENCES;
+    if (nextUi.theme !== previousUi.theme || nextUi.density !== previousUi.density) {
+      applyUiPreferences(nextUi);
+    }
     setBookMode(settings.bookMode);
     setPhase((current) => (current.kind === "ready" ? { ...current, settings } : current));
   }
@@ -323,15 +306,11 @@ function App() {
                 stays locked until then or for 10 minutes.
               </p>
               <div className="first-run-actions">
-                <button type="button" className="primary" onClick={handleRetryClose}>
+                <Button variant="primary" onClick={handleRetryClose}>
                   Retry
-                </button>
-                <button type="button" onClick={() => void getCurrentWindow().destroy()}>
-                  Quit anyway
-                </button>
-                <button type="button" onClick={() => setCloseState(null)}>
-                  Cancel
-                </button>
+                </Button>
+                <Button onClick={() => void getCurrentWindow().destroy()}>Quit anyway</Button>
+                <Button onClick={() => setCloseState(null)}>Cancel</Button>
               </div>
             </>
           )}
@@ -340,7 +319,12 @@ function App() {
     );
 
   if (phase.kind === "loading") {
-    return <div className="centered muted">Opening your book…</div>;
+    return (
+      <div className="centered muted shell-loading">
+        <Spinner label="Opening your book…" />
+        <span aria-hidden="true">Opening your book…</span>
+      </div>
+    );
   }
   if (phase.kind === "first-run") {
     return <FirstRun onChoose={handleFirstRunChoice} onChooseShared={handleChooseShared} />;
@@ -360,124 +344,316 @@ function App() {
   if (phase.kind === "error") {
     return (
       <div className="centered">
-        <p className="error">Could not open the book: {phase.message}</p>
+        <InlineAlert tone="error">Could not open the book: {phase.message}</InlineAlert>
       </div>
     );
   }
 
-  function handleOpenRegister(accountId: number) {
-    setRegisterAccountId(accountId);
-    setPage("register");
-  }
-
-  function handleReconcile(accountId: number) {
-    setReconcileAccountId(accountId);
-    setPage("reconcile");
-  }
-
-  const active = PAGES.find((p) => p.id === page) ?? PAGES[0];
   return (
     <>
-      <div className="app">
-        <aside className="sidebar">
-          <div className="brand">fin-app</div>
-          <nav>
-            {PAGES.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={p.id === page ? "nav-item active" : "nav-item"}
-                aria-current={p.id === page ? "page" : undefined}
-                onClick={() => setPage(p.id)}
-              >
-                {p.label}
-              </button>
-            ))}
-          </nav>
-        </aside>
-        <main className="content">
-          {phase.sharedStatus?.mode === "shared" && (
-            <SharedStatusBar initialStatus={phase.sharedStatus} />
-          )}
-          {backupNotice !== null && (
-            <div role="status">
-              <p className="error">Automatic backup failed: {backupNotice}</p>
-              <button type="button" onClick={() => setBackupNotice(null)}>
-                Dismiss
-              </button>
-            </div>
-          )}
-          {updateNotice !== null && (
-            <div role="status">
-              <p>
-                Update <strong>{updateNotice}</strong> is available. Open Settings → Updates to
-                download and install.
-              </p>
-              <button type="button" onClick={() => setPage("settings")}>
-                Go to Settings
-              </button>{" "}
-              <button type="button" onClick={() => setUpdateNotice(null)}>
-                Dismiss
-              </button>
-            </div>
-          )}
-          {page === "reconcile" && reconcileAccountId !== undefined ? (
-            <ReconcilePage
-              repos={phase.repos}
-              accountId={reconcileAccountId}
-              onClose={handleOpenRegister}
-            />
-          ) : active.id === "settings" ? (
-            <SettingsPage
-              settings={phase.settings}
-              onUpdate={handleSettingsUpdate}
-              appBusy={appBusy}
-              onBusyChange={handleBusyChange}
-            />
-          ) : active.id === "dashboard" ? (
-            <DashboardPage
-              repos={phase.repos}
-              initialYear={phase.settings.defaultYear ?? undefined}
-            />
-          ) : active.id === "accounts" ? (
-            <AccountsPage
-              repos={phase.repos}
-              onOpenRegister={handleOpenRegister}
-              onReconcile={handleReconcile}
-            />
-          ) : active.id === "register" ? (
-            <RegisterPage
-              repos={phase.repos}
-              initialAccountId={registerAccountId}
-              onReconcile={handleReconcile}
-            />
-          ) : active.id === "entities" ? (
-            <EntityManagementPage repos={phase.repos} />
-          ) : active.id === "payments" ? (
-            <PaymentsPage repos={phase.repos} />
-          ) : active.id === "bills" ? (
-            <BillsGridPage repos={phase.repos} />
-          ) : active.id === "import" ? (
-            <ImportPage repos={phase.repos} onBusyChange={handleBusyChange} />
-          ) : active.id === "statements" ? (
-            <StatementsPage
-              repos={phase.repos}
-              onBusyChange={handleBusyChange}
-              onReconcile={handleReconcile}
-            />
-          ) : active.id === "reports" ? (
-            <ReportsPage repos={phase.repos} />
-          ) : active.id === "ask" ? (
-            <ChatPage repos={phase.repos} />
-          ) : active.id === "gnucash" ? (
-            <GnuCashPage db={phase.db} repos={phase.repos} />
-          ) : (
-            <PlaceholderPage title={active.label} blurb={active.blurb} />
-          )}
-        </main>
-      </div>
+      <ReadyShell
+        repos={phase.repos}
+        db={phase.db}
+        settings={phase.settings}
+        sharedStatus={phase.sharedStatus}
+        bookMode={bookMode}
+        appBusy={appBusy}
+        onBusyChange={handleBusyChange}
+        onSettingsUpdate={handleSettingsUpdate}
+        backupNotice={backupNotice}
+        onDismissBackupNotice={() => setBackupNotice(null)}
+        updateNotice={updateNotice}
+        onDismissUpdateNotice={() => setUpdateNotice(null)}
+      />
       {overlay}
     </>
+  );
+}
+
+interface PinnedPageProps {
+  pageId: PageId;
+  repos: Repositories;
+  db: Database;
+  settings: AppSettings;
+  appBusy: boolean;
+  onBusyChange: (busy: boolean) => void;
+  onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
+  onOpenRegister: (accountId: number) => void;
+  onReconcile: (accountId: number) => void;
+}
+
+function PinnedPage({
+  pageId,
+  repos,
+  db,
+  settings,
+  appBusy,
+  onBusyChange,
+  onSettingsUpdate,
+  onOpenRegister,
+  onReconcile,
+}: PinnedPageProps) {
+  switch (pageId) {
+    case "settings":
+      return (
+        <SettingsPage
+          settings={settings}
+          onUpdate={onSettingsUpdate}
+          appBusy={appBusy}
+          onBusyChange={onBusyChange}
+        />
+      );
+    case "dashboard":
+      return <DashboardPage repos={repos} initialYear={settings.defaultYear ?? undefined} />;
+    case "accounts":
+      return (
+        <AccountsPage repos={repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />
+      );
+    case "entities":
+      return <EntityManagementPage repos={repos} />;
+    case "payments":
+      return <PaymentsPage repos={repos} />;
+    case "bills":
+      return <BillsGridPage repos={repos} />;
+    case "import":
+      return <ImportPage repos={repos} onBusyChange={onBusyChange} />;
+    case "statements":
+      return <StatementsPage repos={repos} onBusyChange={onBusyChange} onReconcile={onReconcile} />;
+    case "reports":
+      return <ReportsPage repos={repos} />;
+    case "ask":
+      return <ChatPage repos={repos} />;
+    case "gnucash":
+      return <GnuCashPage db={db} repos={repos} />;
+  }
+}
+
+interface ReadyShellProps {
+  repos: Repositories;
+  db: Database;
+  settings: AppSettings;
+  sharedStatus: SharedBookStatus | null;
+  bookMode: BookMode;
+  appBusy: boolean;
+  onBusyChange: (busy: boolean) => void;
+  onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
+  backupNotice: string | null;
+  onDismissBackupNotice: () => void;
+  updateNotice: string | null;
+  onDismissUpdateNotice: () => void;
+}
+
+/** The ready-phase shell: sidebar, banners, tab strip and the tab panels. Tab state is session-only. */
+function ReadyShell({
+  repos,
+  db,
+  settings,
+  sharedStatus,
+  bookMode,
+  appBusy,
+  onBusyChange,
+  onSettingsUpdate,
+  backupNotice,
+  onDismissBackupNotice,
+  updateNotice,
+  onDismissUpdateNotice,
+}: ReadyShellProps) {
+  const [tabState, dispatch] = useReducer(tabReducer, undefined, () => initialTabState());
+  const [collapsed, setCollapsed] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [accounts, setAccounts] = useState<Map<number, LedgerAccount>>(new Map());
+
+  const missingAccount = tabState.tabs.some(
+    (t) => t.accountId !== undefined && !accounts.has(t.accountId),
+  );
+  useEffect(() => {
+    if (!missingAccount) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await repos.ledger.listAccounts();
+        if (!cancelled) setAccounts(new Map(list.map((a) => [a.id, a])));
+      } catch {
+        // Tab labels fall back to "Account <id>".
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [missingAccount, repos, tabState.tabs]);
+
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+
+  // Register tabs with unsaved entry, by tab id; every close path goes through requestClose.
+  const activeId = tabState.activeId;
+  const dirtyTabsRef = useRef(new Set<string>());
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const [pendingClose, setPendingClose] = useState<string | null>(null);
+
+  const requestClose = useCallback((id: string) => {
+    if (dirtyTabsRef.current.has(id)) {
+      returnFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setPendingClose(id);
+      return;
+    }
+    dispatch({ type: "close", id });
+  }, []);
+  const guardedDispatch = useCallback(
+    (action: TabAction) => {
+      if (action.type === "closeActive") requestClose(activeId);
+      else dispatch(action);
+    },
+    [requestClose, activeId],
+  );
+  const handleDirtyChange = useCallback((id: string, dirty: boolean) => {
+    if (dirty) dirtyTabsRef.current.add(id);
+    else dirtyTabsRef.current.delete(id);
+  }, []);
+  const confirmDiscard = useCallback(() => {
+    if (pendingClose !== null) {
+      dirtyTabsRef.current.delete(pendingClose);
+      dispatch({ type: "close", id: pendingClose });
+    }
+    setPendingClose(null);
+  }, [pendingClose]);
+  const cancelDiscard = useCallback(() => {
+    setPendingClose(null);
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (target?.isConnected) target.focus();
+  }, []);
+  const pendingTab = tabState.tabs.find((t) => t.id === pendingClose);
+
+  useShortcuts({
+    activeTabId: tabState.activeId,
+    dispatch: guardedDispatch,
+    onOpenPalette: openPalette,
+  });
+
+  const handleOpenRegister = useCallback((accountId: number) => {
+    dispatch({ type: "openRegister", accountId });
+  }, []);
+  const handleReconcile = useCallback((accountId: number) => {
+    dispatch({ type: "openReconcile", accountId });
+  }, []);
+  const handleReconcileClose = useCallback((accountId: number) => {
+    dispatch({ type: "close", id: reconcileTabId(accountId) });
+    dispatch({ type: "openRegister", accountId });
+  }, []);
+
+  const pinned = tabState.tabs[0];
+  const activePageId = tabState.activeId === PINNED_TAB_ID ? (pinned.pageId ?? "dashboard") : null;
+
+  return (
+    <div className="app">
+      <Sidebar
+        activePageId={activePageId}
+        collapsed={collapsed}
+        bookMode={bookMode}
+        onSelectPage={(pageId) => dispatch({ type: "selectPage", pageId })}
+        onToggleCollapsed={() => setCollapsed((c) => !c)}
+        onOpenSearch={openPalette}
+      />
+      <main className="shell-main">
+        {(sharedStatus?.mode === "shared" || backupNotice !== null || updateNotice !== null) && (
+          <div className="shell-banners">
+            {sharedStatus?.mode === "shared" && <SharedStatusBar initialStatus={sharedStatus} />}
+            {backupNotice !== null && (
+              <InlineAlert tone="error">
+                <p>Automatic backup failed: {backupNotice}</p>
+                <div className="shell-banner__actions">
+                  <Button size="sm" onClick={onDismissBackupNotice}>
+                    Dismiss
+                  </Button>
+                </div>
+              </InlineAlert>
+            )}
+            {updateNotice !== null && (
+              <InlineAlert tone="info">
+                <p>
+                  Update <strong>{updateNotice}</strong> is available. Open Settings → Updates to
+                  download and install.
+                </p>
+                <div className="shell-banner__actions">
+                  <Button
+                    size="sm"
+                    onClick={() => dispatch({ type: "selectPage", pageId: "settings" })}
+                  >
+                    Go to Settings
+                  </Button>
+                  <Button size="sm" onClick={onDismissUpdateNotice}>
+                    Dismiss
+                  </Button>
+                </div>
+              </InlineAlert>
+            )}
+          </div>
+        )}
+        <TabStrip
+          state={tabState}
+          accounts={accounts}
+          onSelect={(id) => dispatch({ type: "select", id })}
+          onClose={requestClose}
+        />
+        {tabState.tabs.map((tab) => (
+          <div
+            key={tab.id}
+            role="tabpanel"
+            id={tabPanelId(TAB_ID_PREFIX, tab.id)}
+            aria-labelledby={tabId(TAB_ID_PREFIX, tab.id)}
+            hidden={tab.id !== tabState.activeId}
+            className="content shell-panel"
+          >
+            {tab.kind === "page" ? (
+              <PinnedPage
+                key={tab.pageId}
+                pageId={tab.pageId ?? "dashboard"}
+                repos={repos}
+                db={db}
+                settings={settings}
+                appBusy={appBusy}
+                onBusyChange={onBusyChange}
+                onSettingsUpdate={onSettingsUpdate}
+                onOpenRegister={handleOpenRegister}
+                onReconcile={handleReconcile}
+              />
+            ) : tab.kind === "register" ? (
+              <RegisterPage
+                repos={repos}
+                initialAccountId={tab.accountId}
+                onReconcile={handleReconcile}
+                onOpenRegister={handleOpenRegister}
+                onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+              />
+            ) : (
+              <ReconcilePage
+                repos={repos}
+                accountId={tab.accountId ?? 0}
+                onClose={handleReconcileClose}
+              />
+            )}
+          </div>
+        ))}
+      </main>
+      <ConfirmDialog
+        open={pendingTab !== undefined}
+        title="Discard unsaved changes?"
+        message={`The ${pendingTab === undefined ? "" : accountLabel(accounts, pendingTab.accountId ?? 0)} register has unsaved changes. Close it and discard them?`}
+        confirmLabel="Discard"
+        tone="danger"
+        onConfirm={confirmDiscard}
+        onCancel={cancelDiscard}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        repos={repos}
+        onClose={closePalette}
+        onSelectPage={(pageId) => dispatch({ type: "selectPage", pageId })}
+        onOpenRegister={handleOpenRegister}
+      />
+    </div>
   );
 }
 

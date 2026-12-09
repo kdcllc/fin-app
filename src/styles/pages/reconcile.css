@@ -1,0 +1,48 @@
+/* Reconcile page: dense-ledger layout. */
+.reconcile-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.reconcile-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-4);
+}
+
+.reconcile-page .ui-status-bar {
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.reconcile-candidates {
+  max-height: 50vh;
+}
+
+.reconcile-difference {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.reconcile-difference--ok {
+  color: var(--color-positive);
+}
+
+.reconcile-difference--warn {
+  color: var(--color-warning);
+}
+
+.reconcile-difference__label {
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+}
+
+.reconcile-later-label {
+  color: var(--color-text-muted);
+  font-style: italic;
+}

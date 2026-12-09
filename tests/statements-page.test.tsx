@@ -10,6 +10,13 @@ import { postTransaction, type LedgerAccount } from "../src/core";
 import { StatementsPage } from "../src/pages/StatementsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
+const parseSpy = vi.hoisted(() => vi.fn());
+vi.mock("../src/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/core")>();
+  parseSpy.mockImplementation(actual.parseStatementFile);
+  return { ...actual, parseStatementFile: parseSpy };
+});
+
 const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures/statements");
 
 let t: TestDb;
@@ -82,6 +89,9 @@ async function importChecking(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(async () => {
+  parseSpy.mockReset();
+  const actualCore = await vi.importActual<typeof import("../src/core")>("../src/core");
+  parseSpy.mockImplementation(actualCore.parseStatementFile);
   t = openTestDb();
   onBusyChange = vi.fn();
   onReconcile = vi.fn();
@@ -320,7 +330,7 @@ describe("StatementsPage", () => {
     expect((await ledgerRows(checking.id)).length).toBe(4);
   });
 
-  it("undoes an import after an inline confirmation", async () => {
+  it("undoes an import after confirming in the Undo import dialog (Cancel keeps it)", async () => {
     const user = userEvent.setup();
     renderPage();
     await importChecking(user);
@@ -359,7 +369,7 @@ describe("StatementsPage", () => {
     await mapBankSigned(user);
     expect(
       within(screen.getByRole("table", { name: "CSV preview" })).getAllByRole("row"),
-    ).toHaveLength(5);
+    ).toHaveLength(6); // header row + 5 preview rows
     await user.click(screen.getByRole("button", { name: "Apply mapping" }));
     await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(screen.getByRole("button", { name: "Review" }));
@@ -437,7 +447,8 @@ describe("StatementsPage", () => {
     renderPage();
     await choose(user, "csv/bad-rows.csv");
     const preview = await screen.findByRole("table", { name: "CSV preview" });
-    expect(within(preview).getAllByRole("row")).toHaveLength(5);
+    // Column header row plus at most 5 data rows.
+    expect(within(preview).getAllByRole("row")).toHaveLength(6);
   });
 
   it("shows a commit failure in the alert and still clears busy", async () => {
@@ -576,5 +587,154 @@ describe("StatementsPage", () => {
       )
       .sort();
     expect(rows).toEqual(["0,0,5,2", "4,0,1,2"]);
+  });
+
+  function currentStep(): string {
+    const item = document.querySelector('.statements-steps [aria-current="step"]');
+    return item?.textContent ?? "";
+  }
+
+  it("shows a step indicator that follows choose file, account, review and result", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const labels = screen.getAllByRole("listitem").map((li) => li.textContent);
+    expect(labels.slice(0, 4)).toEqual([
+      expect.stringContaining("Choose file"),
+      expect.stringContaining("Account"),
+      expect.stringContaining("Review and match"),
+      expect.stringContaining("Result"),
+    ]);
+    expect(currentStep()).toContain("Choose file");
+    await choose(user, "ofx/checking-v1.ofx");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    expect(currentStep()).toContain("Account");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await screen.findByRole("button", { name: "Import 5 lines" });
+    expect(currentStep()).toContain("Review and match");
+    await user.click(screen.getByRole("button", { name: "Import 5 lines" }));
+    await screen.findByText("Imported 5, linked 0, skipped 0, not read 2.");
+    expect(currentStep()).toContain("Result");
+  });
+
+  it("flags unreadable lines with a visible text label", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "ofx/checking-v1.ofx");
+    const unread = await screen.findByRole("table", { name: "Lines that could not be read" });
+    expect(within(unread).getAllByText("Not read")).toHaveLength(2);
+  });
+
+  it("shows the load error and no empty-history message when the accounts fail to load", async () => {
+    vi.spyOn(t.repos.ledger, "listAccounts").mockRejectedValue(new Error("load failed"));
+    renderPage();
+    expect((await screen.findByRole("alert")).textContent).toBe("load failed");
+    expect(screen.queryByText("No statements imported yet.")).toBeNull();
+  });
+
+  it("opens the Undo import dialog and keeps the import when Cancel is pressed", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await importChecking(user);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(screen.getByRole("heading", { name: "Undo import?" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("heading", { name: "Undo import?" })).toBeNull();
+    expect((await ledgerRows(checking.id)).length).toBe(5);
+  });
+
+  it("reports an OFX file without statements", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const real = await vi.importActual<typeof import("../src/core")>("../src/core");
+    parseSpy.mockImplementationOnce(async (name, data) => {
+      const result = await real.parseStatementFile(name, data);
+      if (result.kind !== "ofx") return result;
+      return { ...result, parsed: { ...result.parsed, statements: [] } };
+    });
+    await choose(user, "ofx/checking-v1.ofx");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This file contains no statements.",
+    );
+  });
+
+  it("maps separate debit and credit columns and commits the signed amounts", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "csv/card-debit-credit.csv");
+    await screen.findByLabelText("Date column");
+    await user.selectOptions(screen.getByLabelText("Date column"), "Date");
+    await user.selectOptions(screen.getByLabelText("Date format"), "DD/MM/YYYY");
+    await user.selectOptions(screen.getByLabelText("Description column"), "Details");
+    expect(screen.queryByLabelText("Debit column")).toBeNull();
+    await user.click(screen.getByLabelText("Separate debit and credit columns"));
+    expect(screen.queryByLabelText("Amount column")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Debit column"), "Debit");
+    await user.selectOptions(screen.getByLabelText("Credit column"), "Credit");
+    await user.click(screen.getByRole("button", { name: "Apply mapping" }));
+    await user.selectOptions(await findAccountSelect(), "Card Q");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await screen.findByRole("button", { name: "Import 3 lines" });
+    expect(rowWith("2024-02-15").textContent).toContain("-$40.25");
+    expect(rowWith("2024-02-16").textContent).toContain("$12.50");
+    expect(rowWith("2024-02-16").textContent).not.toContain("-$12.50");
+    expect(rowWith("2024-03-20").textContent).toContain("-$1,234.50");
+    await user.click(screen.getByRole("button", { name: "Import 3 lines" }));
+    await screen.findByText("Imported 3, linked 0, skipped 0, not read 0.");
+    expect((await ledgerRows(card.id)).map((r) => r.amount_cents)).toEqual([-4025, 1250, -123450]);
+  });
+
+  it("flips the sign of every amount when Invert sign is checked", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await mapBankSigned(user);
+    await user.click(screen.getByLabelText("Invert sign"));
+    await user.click(screen.getByRole("button", { name: "Apply mapping" }));
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Import 4 lines" }));
+    await screen.findByText("Imported 4, linked 0, skipped 0, not read 0.");
+    expect((await ledgerRows(checking.id)).map((r) => r.amount_cents)).toEqual([
+      4510, 450, 450, -123456,
+    ]);
+  });
+
+  it("labels columns by header text, or Column N when the first row is not a header", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "csv/bank-signed.csv");
+    const dateColumn = (await screen.findByLabelText("Date column")) as HTMLSelectElement;
+    const labels = () => Array.from(dateColumn.options).map((o) => o.text);
+    expect(labels()).toEqual(["Choose…", "Date", "Description", "Memo", "Amount"]);
+    await user.click(screen.getByLabelText("First row is a header"));
+    expect(labels()).toEqual(["Choose…", "Column 1", "Column 2", "Column 3", "Column 4"]);
+    await user.click(screen.getByLabelText("First row is a header"));
+    expect(labels()).toContain("Date");
+  });
+
+  it("disables Choose, Review and Import and shows a spinner while a commit is in flight", async () => {
+    const original = t.repos.statements.commitImport.bind(t.repos.statements);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = vi.spyOn(t.repos.statements, "commitImport").mockImplementation(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "ofx/checking-v1.ofx");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Import 5 lines" }));
+    expect(await screen.findByText("Importing statement")).toBeTruthy();
+    for (const name of ["Choose statement file…", "Review", "Import 5 lines"]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    release();
+    await screen.findByText("Imported 5, linked 0, skipped 0, not read 2.");
+    expect(screen.queryByText("Importing statement")).toBeNull();
+    expect(onBusyChange.mock.calls).toEqual([[true], [false]]);
+    spy.mockRestore();
   });
 });

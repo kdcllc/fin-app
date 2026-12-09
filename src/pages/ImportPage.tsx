@@ -13,6 +13,22 @@ import {
   type ImportReviewRow,
   type Repositories,
 } from "../core";
+import {
+  Button,
+  Card,
+  DataTable,
+  EmptyState,
+  InlineAlert,
+  PageHeader,
+  Money,
+  Select,
+  Spinner,
+  StatusBar,
+  TextInput,
+  type DataTableColumn,
+} from "../components";
+import { formatCents, parseCurrencyToCents } from "../ui-format";
+import { WizardSteps } from "./import/WizardSteps";
 import { readXlsxWorkbookRaw, type RawWorkbookPayload } from "../xlsx-reader";
 
 interface ImportPageProps {
@@ -37,34 +53,9 @@ interface UnparsedReviewCell {
 
 type WizardStep = "pick" | "review" | "done";
 
-function formatAmount(cents: number): string {
-  const sign = cents < 0 ? "-" : "";
-  const absolute = Math.abs(cents);
-  const dollars = Math.floor(absolute / 100);
-  const centsPart = String(absolute % 100).padStart(2, "0");
-  return `${sign}${dollars}.${centsPart}`;
-}
-
-function parseAmountToCents(raw: string): number | null {
-  const cleaned = raw.trim();
-  if (!/^[-+]?\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
-
-  const sign = cleaned.startsWith("-") ? -1 : 1;
-  const unsigned = cleaned.replace(/^[+-]/, "");
-  const [wholePart, fractionalPart = ""] = unsigned.split(".");
-
-  const whole = Number.parseInt(wholePart, 10);
-  if (!Number.isSafeInteger(whole)) return null;
-
-  const paddedFraction = fractionalPart.length === 1 ? `${fractionalPart}0` : fractionalPart;
-  const fraction = paddedFraction.length > 0 ? Number.parseInt(paddedFraction, 10) : 0;
-  if (!Number.isSafeInteger(fraction)) return null;
-
-  const amount = sign * (whole * 100 + fraction);
-  return Number.isSafeInteger(amount) ? amount : null;
-}
-
-function rowCoordLabel(row: Pick<ImportReviewRow, "source_sheet" | "source_row" | "source_col" | "occurrence_index">): string {
+function rowCoordLabel(
+  row: Pick<ImportReviewRow, "source_sheet" | "source_row" | "source_col" | "occurrence_index">,
+): string {
   return `${row.source_sheet}!R${row.source_row}C${row.source_col}#${row.occurrence_index}`;
 }
 
@@ -148,9 +139,8 @@ export function ImportPage({
 
   const unresolvedPotentialDuplicates = useMemo(
     () =>
-      rows.filter(
-        (row) => row.dedup.kind === "potential_duplicate" && row.dedup.decision === null,
-      ).length,
+      rows.filter((row) => row.dedup.kind === "potential_duplicate" && row.dedup.decision === null)
+        .length,
     [rows],
   );
 
@@ -219,7 +209,8 @@ export function ImportPage({
               raw_text: cell.value,
               edited_text: cell.value,
               state: "pending",
-              error: "Missing payee label for non-empty payment cell. Skip or fix in source workbook.",
+              error:
+                "Missing payee label for non-empty payment cell. Skip or fix in source workbook.",
             });
             continue;
           }
@@ -256,7 +247,9 @@ export function ImportPage({
               payee_name: normalized.payee,
               account_name:
                 normalized.account_hint.payment_method ??
-                (normalized.account_hint.last4 ? `Account ${normalized.account_hint.last4}` : "Checking"),
+                (normalized.account_hint.last4
+                  ? `Account ${normalized.account_hint.last4}`
+                  : "Checking"),
               account_kind: "checking",
               category_name: normalized.category_suggestion,
               date: record.date,
@@ -334,7 +327,8 @@ export function ImportPage({
           cell.id === id
             ? {
                 ...cell,
-                error: "Missing payee label for non-empty payment cell. Skip or fix in source workbook.",
+                error:
+                  "Missing payee label for non-empty payment cell. Skip or fix in source workbook.",
               }
             : cell,
         ),
@@ -424,244 +418,305 @@ export function ImportPage({
     }
   }
 
-  const payeeProposals = useMemo(() => buildPayeeProposals(rows.map((row) => row.payee_name)), [rows]);
+  const payeeProposals = useMemo(
+    () => buildPayeeProposals(rows.map((row) => row.payee_name)),
+    [rows],
+  );
+  const totalCents = useMemo(() => rows.reduce((sum, row) => sum + row.amount_cents, 0), [rows]);
+  const busy = loading || committing;
+
+  function editUnparsed(id: string, value: string) {
+    setUnparsedCells((current) =>
+      current.map((entry) =>
+        entry.id === id ? { ...entry, edited_text: value, error: null } : entry,
+      ),
+    );
+  }
+
+  const unparsedColumns: Array<DataTableColumn<UnparsedReviewCell>> = [
+    { id: "source", header: "Source", cell: (cell) => unparsedCoordLabel(cell), width: "md" },
+    { id: "payee", header: "Payee label", cell: (cell) => cell.payee_label, width: "md" },
+    { id: "raw", header: "Raw text", cell: (cell) => cell.raw_text, width: "md" },
+    {
+      id: "fix",
+      header: "Fix",
+      width: "lg",
+      cell: (cell) => (
+        <>
+          <TextInput
+            aria-label={`Fix for ${unparsedCoordLabel(cell)}`}
+            value={cell.edited_text}
+            disabled={cell.state !== "pending"}
+            onChange={(e) => editUnparsed(cell.id, e.currentTarget.value)}
+          />
+          {cell.error && <div className="import-cell-error">{cell.error}</div>}
+        </>
+      ),
+    },
+    {
+      id: "status",
+      header: "Status",
+      width: "sm",
+      cell: (cell) => (
+        <>
+          <span className="import-flag">Unparsed</span> {cell.state}
+        </>
+      ),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      width: "md",
+      cell: (cell) => (
+        <div className="import-row-actions">
+          <Button
+            size="sm"
+            disabled={cell.state !== "pending"}
+            onClick={() => void reparseUnparsed(cell.id)}
+          >
+            Reparse
+          </Button>
+          <Button
+            size="sm"
+            disabled={cell.state !== "pending"}
+            onClick={() => markSkipUnparsed(cell.id)}
+          >
+            Skip cell
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  const rowColumns: Array<DataTableColumn<ImportReviewRow>> = [
+    { id: "source", header: "Source", cell: (row) => rowCoordLabel(row), width: "md" },
+    {
+      id: "payee",
+      header: "Payee",
+      width: "lg",
+      cell: (row) => (
+        <TextInput
+          aria-label={`Payee for ${rowCoordLabel(row)}`}
+          value={row.payee_name}
+          onChange={(e) => patchRow(row.id, { payee_name: e.currentTarget.value })}
+        />
+      ),
+    },
+    {
+      id: "account",
+      header: "Account",
+      width: "md",
+      cell: (row) => (
+        <TextInput
+          aria-label={`Account for ${rowCoordLabel(row)}`}
+          value={row.account_name}
+          onChange={(e) => patchRow(row.id, { account_name: e.currentTarget.value })}
+        />
+      ),
+    },
+    {
+      id: "category",
+      header: "Category",
+      width: "md",
+      cell: (row) => (
+        <TextInput
+          aria-label={`Category for ${rowCoordLabel(row)}`}
+          value={row.category_name ?? ""}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            patchRow(row.id, { category_name: value.trim().length > 0 ? value : null });
+          }}
+        />
+      ),
+    },
+    {
+      id: "date",
+      header: "Date",
+      width: "md",
+      cell: (row) => (
+        <TextInput
+          type="date"
+          aria-label={`Date for ${rowCoordLabel(row)}`}
+          value={row.date}
+          onChange={(e) => patchRow(row.id, { date: e.currentTarget.value })}
+        />
+      ),
+    },
+    {
+      id: "amount",
+      header: "Amount",
+      width: "sm",
+      align: "end",
+      cell: (row) => (
+        <TextInput
+          className="import-amount-input"
+          aria-label={`Amount for ${rowCoordLabel(row)}`}
+          value={formatCents(row.amount_cents, { currency: false })}
+          onChange={(e) => {
+            const parsed = parseCurrencyToCents(e.currentTarget.value.trim().replace(/^\+/, ""));
+            if (parsed !== null) {
+              patchRow(row.id, { amount_cents: parsed });
+            }
+          }}
+        />
+      ),
+    },
+    {
+      id: "dedup",
+      header: "Duplicate review",
+      width: "lg",
+      cell: (row) => {
+        if (row.dedup.kind === "new") return <span>new</span>;
+        if (row.dedup.kind === "exact_duplicate") return <span>exact duplicate (auto-skip)</span>;
+        const matchCount = row.dedup.match_count;
+        return (
+          <div className="import-dedup">
+            <span className="import-flag">Possible duplicate</span>
+            <span>{matchCount} similar row(s)</span>
+            <Select
+              aria-label={`Duplicate decision for ${rowCoordLabel(row)}`}
+              value={row.dedup.decision ?? ""}
+              onChange={(e) => {
+                const decision = e.currentTarget.value;
+                patchRow(row.id, {
+                  dedup: {
+                    kind: "potential_duplicate",
+                    match_count: matchCount,
+                    decision: decision === "keep" || decision === "skip" ? decision : null,
+                  },
+                });
+              }}
+            >
+              <option value="">choose…</option>
+              <option value="keep">keep row</option>
+              <option value="skip">skip row</option>
+            </Select>
+          </div>
+        );
+      },
+    },
+  ];
 
   return (
     <section className="page import-page">
-      <h1>Import</h1>
-      <p className="muted">Pick a workbook, review parsed rows, resolve issues, then commit atomically.</p>
+      <PageHeader
+        title="Import"
+        subtitle="Pick a workbook, review parsed rows, resolve issues, then commit atomically."
+      />
 
-      <div className="import-wizard">
-        <ol>
-          <li className={step === "pick" ? "active" : ""}>Pick file</li>
-          <li className={step === "review" ? "active" : ""}>Review</li>
-          <li className={step === "done" ? "active" : ""}>Commit</li>
-        </ol>
-      </div>
+      <WizardSteps
+        current={step}
+        steps={[
+          { id: "pick", label: "Choose file" },
+          { id: "review", label: "Review" },
+          { id: "done", label: "Result" },
+        ]}
+      />
 
-      <div className="import-actions">
-        <button type="button" className="primary" disabled={loading || committing} onClick={() => void chooseWorkbook()}>
-          {loading ? "Loading workbook…" : "Choose workbook"}
-        </button>
-        {step === "review" && (
-          <button type="button" disabled={loading || committing} onClick={() => void refreshDedup()}>
-            Refresh duplicate check
-          </button>
-        )}
-        <button
-          type="button"
-          className="primary"
-          disabled={commitDisabled}
-          onClick={() => void commitImport()}
-        >
-          {committing ? "Committing…" : "Commit import"}
-        </button>
-      </div>
-
-      {committing && commitProgress !== null && (
-        <div className="import-commit-progress" role="status">
-          {COMMIT_STAGE_STEP[commitProgress.stage] === null ? (
-            <progress aria-label="Commit progress" />
-          ) : (
-            <progress
-              aria-label="Commit progress"
-              value={COMMIT_STAGE_STEP[commitProgress.stage] ?? 0}
-              max={COMMIT_STAGE_STEP_MAX}
-            />
+      <Card title="Workbook">
+        <div className="import-actions">
+          <Button variant="primary" disabled={busy} onClick={() => void chooseWorkbook()}>
+            {loading ? "Loading workbook…" : "Choose workbook"}
+          </Button>
+          {step === "review" && (
+            <Button disabled={busy} onClick={() => void refreshDedup()}>
+              Refresh duplicate check
+            </Button>
           )}
-          <span>{commitStageLabel(commitProgress)}</span>
+          <Button variant="primary" disabled={commitDisabled} onClick={() => void commitImport()}>
+            {committing ? "Committing…" : "Commit import"}
+          </Button>
+          {busy && <Spinner label={loading ? "Loading workbook" : "Committing import"} />}
         </div>
-      )}
 
-      {filePath && (
-        <p>
-          Workbook: <code>{filePath}</code>
-        </p>
-      )}
+        {committing && commitProgress !== null && (
+          <div className="import-commit-progress" role="status">
+            {COMMIT_STAGE_STEP[commitProgress.stage] === null ? (
+              <progress aria-label="Commit progress" />
+            ) : (
+              <progress
+                aria-label="Commit progress"
+                value={COMMIT_STAGE_STEP[commitProgress.stage] ?? 0}
+                max={COMMIT_STAGE_STEP_MAX}
+              />
+            )}
+            <span>{commitStageLabel(commitProgress)}</span>
+          </div>
+        )}
+
+        {filePath && (
+          <p className="import-file">
+            Workbook: <code>{filePath}</code>
+          </p>
+        )}
+      </Card>
 
       {previousImportByHash !== null && (
-        <p className="error">
-          Warning: this exact workbook file hash was imported before (import #{previousImportByHash.id} at {previousImportByHash.imported_at} from {previousImportByHash.source_file}).
-        </p>
+        <InlineAlert tone="warning">
+          Warning: this exact workbook file hash was imported before (import #
+          {previousImportByHash.id} at {previousImportByHash.imported_at} from{" "}
+          {previousImportByHash.source_file}).
+        </InlineAlert>
       )}
 
       {workbookWarnings.map((warning) => (
-        <p key={warning} className="error">
+        <InlineAlert key={warning} tone="warning">
           Workbook warning: {warning}
-        </p>
+        </InlineAlert>
       ))}
 
       {unresolvedUnparsedCount > 0 && (
-        <p className="error">{unresolvedUnparsedCount} unparsed cell(s) must be fixed or skipped before commit.</p>
+        <InlineAlert tone="warning">
+          {unresolvedUnparsedCount} unparsed cell(s) must be fixed or skipped before commit.
+        </InlineAlert>
       )}
       {unresolvedPotentialDuplicates > 0 && (
-        <p className="error">{unresolvedPotentialDuplicates} potential duplicate row(s) require keep/skip decisions.</p>
+        <InlineAlert tone="warning">
+          {unresolvedPotentialDuplicates} potential duplicate row(s) require keep/skip decisions.
+        </InlineAlert>
       )}
-      {rowValidationErrors > 0 && <p className="error">{rowValidationErrors} row(s) have invalid required fields.</p>}
+      {rowValidationErrors > 0 && (
+        <InlineAlert tone="warning">
+          {rowValidationErrors} row(s) have invalid required fields.
+        </InlineAlert>
+      )}
 
       {unparsedCells.length > 0 && (
-        <section className="import-panel">
-          <h2>Unparsed cells</h2>
-          <table className="import-table">
-            <thead>
-              <tr>
-                <th>Source</th>
-                <th>Payee label</th>
-                <th>Raw text</th>
-                <th>Fix</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {unparsedCells.map((cell) => (
-                <tr key={cell.id}>
-                  <td>{unparsedCoordLabel(cell)}</td>
-                  <td>{cell.payee_label}</td>
-                  <td>{cell.raw_text}</td>
-                  <td>
-                    <input
-                      value={cell.edited_text}
-                      disabled={cell.state !== "pending"}
-                      onChange={(e) => {
-                        const value = e.currentTarget.value;
-                        setUnparsedCells((current) =>
-                          current.map((entry) =>
-                            entry.id === cell.id ? { ...entry, edited_text: value, error: null } : entry,
-                          ),
-                        );
-                      }}
-                    />
-                    {cell.error && <div className="error">{cell.error}</div>}
-                  </td>
-                  <td>{cell.state}</td>
-                  <td>
-                    <button
-                      type="button"
-                      disabled={cell.state !== "pending"}
-                      onClick={() => void reparseUnparsed(cell.id)}
-                    >
-                      Reparse
-                    </button>
-                    <button
-                      type="button"
-                      disabled={cell.state !== "pending"}
-                      onClick={() => markSkipUnparsed(cell.id)}
-                    >
-                      Skip cell
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+        <Card title="Unparsed cells" className="import-unparsed">
+          <DataTable
+            aria-label="Unparsed cells"
+            columns={unparsedColumns}
+            rows={unparsedCells}
+            getRowId={(cell) => cell.id}
+          />
+        </Card>
       )}
 
-      <section className="import-panel">
-        <h2>Editable payment rows</h2>
-        <table className="import-table">
-          <thead>
-            <tr>
-              <th>Source</th>
-              <th>Payee</th>
-              <th>Account</th>
-              <th>Category</th>
-              <th>Date</th>
-              <th>Amount</th>
-              <th>Duplicate review</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <td>{rowCoordLabel(row)}</td>
-                <td>
-                  <input
-                    value={row.payee_name}
-                    onChange={(e) => patchRow(row.id, { payee_name: e.currentTarget.value })}
-                  />
-                </td>
-                <td>
-                  <input
-                    value={row.account_name}
-                    onChange={(e) => patchRow(row.id, { account_name: e.currentTarget.value })}
-                  />
-                </td>
-                <td>
-                  <input
-                    value={row.category_name ?? ""}
-                    onChange={(e) => {
-                      const value = e.currentTarget.value;
-                      patchRow(row.id, { category_name: value.trim().length > 0 ? value : null });
-                    }}
-                  />
-                </td>
-                <td>
-                  <input
-                    type="date"
-                    value={row.date}
-                    onChange={(e) => patchRow(row.id, { date: e.currentTarget.value })}
-                  />
-                </td>
-                <td>
-                  <input
-                    value={formatAmount(row.amount_cents)}
-                    onChange={(e) => {
-                      const parsed = parseAmountToCents(e.currentTarget.value);
-                      if (parsed !== null) {
-                        patchRow(row.id, { amount_cents: parsed });
-                      }
-                    }}
-                  />
-                </td>
-                <td>
-                  {row.dedup.kind === "new" && <span>new</span>}
-                  {row.dedup.kind === "exact_duplicate" && <span>exact duplicate (auto-skip)</span>}
-                  {row.dedup.kind === "potential_duplicate" &&
-                    (() => {
-                      const match_count = row.dedup.match_count;
-                      return (
-                        <label>
-                          {match_count} similar row(s)
-                          <select
-                            value={row.dedup.decision ?? ""}
-                            onChange={(e) => {
-                              const decision = e.currentTarget.value;
-                              patchRow(row.id, {
-                                dedup: {
-                                  kind: "potential_duplicate",
-                                  match_count,
-                                  decision:
-                                    decision === "keep" || decision === "skip" ? decision : null,
-                                },
-                              });
-                            }}
-                          >
-                            <option value="">choose…</option>
-                            <option value="keep">keep row</option>
-                            <option value="skip">skip row</option>
-                          </select>
-                        </label>
-                      );
-                    })()}
-                </td>
-              </tr>
-            ))}
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={7} className="muted">
-                  No parsed rows yet. Pick a workbook to begin.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </section>
+      <Card title="Editable payment rows">
+        {rows.length > 0 && (
+          <StatusBar
+            items={[
+              { id: "rows", label: "Rows", value: rows.length },
+              { id: "total", label: "Total", value: <Money cents={totalCents} /> },
+            ]}
+          />
+        )}
+        <DataTable
+          aria-label="Payment rows"
+          columns={rowColumns}
+          rows={rows}
+          getRowId={(row) => row.id}
+          zebra
+          emptyState={
+            !loading && error === null ? (
+              <EmptyState title="No parsed rows yet. Pick a workbook to begin." />
+            ) : undefined
+          }
+        />
+      </Card>
 
       {payeeProposals.length > 0 && (
-        <section className="import-panel">
-          <h2>Payee normalization preview</h2>
+        <Card title="Payee normalization preview">
           <ul className="import-payee-proposals">
             {payeeProposals.map((proposal) => (
               <li key={proposal.payee}>
@@ -669,11 +724,11 @@ export function ImportPage({
               </li>
             ))}
           </ul>
-        </section>
+        </Card>
       )}
 
-      {statusMessage !== null && <p>{statusMessage}</p>}
-      {error !== null && <p className="error">{error}</p>}
+      {statusMessage !== null && <InlineAlert tone="success">{statusMessage}</InlineAlert>}
+      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
     </section>
   );
 }

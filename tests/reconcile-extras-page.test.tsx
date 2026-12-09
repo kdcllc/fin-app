@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { postTransaction, startOrResume, type LedgerAccount, type Repositories } from "../src/core";
 import { ReconcilePage } from "../src/pages/ReconcilePage";
@@ -246,5 +246,275 @@ describe("Record empty statement", () => {
     expect(await screen.findByText("0 transactions")).toBeTruthy();
     expect(await t.repos.ledger.getInProgressReconciliation(checking.id)).toBeNull();
     expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
+  });
+});
+
+describe("page states and validation", () => {
+  it("shows a loading status before the page loads", async () => {
+    const pending: Array<(value: LedgerAccount | null) => void> = [];
+    const slowLedger = {
+      ...t.repos.ledger,
+      getAccount: (id: number) =>
+        pending.length === 0
+          ? new Promise<LedgerAccount | null>((resolve) => pending.push(resolve))
+          : t.repos.ledger.getAccount(id),
+    };
+    renderPage({ ...t.repos, ledger: slowLedger } as Repositories);
+    expect((await screen.findByRole("status")).textContent).toBe("Loading reconciliation…");
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    expect(pending.length).toBeGreaterThan(0);
+    for (const resolve of pending) resolve(checking);
+    await screen.findByRole("button", { name: "Start" });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows the account name under the page heading", async () => {
+    renderPage();
+    const heading = await screen.findByRole("heading", { level: 1, name: "Reconcile" });
+    expect(
+      await within(heading.closest("header") as HTMLElement).findByText("Checking E"),
+    ).toBeTruthy();
+  });
+
+  it("refuses Start without a parsable ending balance and shows the message", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Start" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Enter the statement ending balance, for example 1234.56.",
+    );
+    expect(await t.repos.ledger.getInProgressReconciliation(checking.id)).toBeNull();
+  });
+
+  it("refuses Start without a statement date and shows the message", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    fireEvent.change(await screen.findByLabelText("Statement date"), { target: { value: "" } });
+    await user.type(screen.getByLabelText("Ending balance"), "10.00");
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter the statement date.");
+    expect(await t.repos.ledger.getInProgressReconciliation(checking.id)).toBeNull();
+  });
+
+  it("shows empty candidates and empty history states with a session open", async () => {
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 0);
+    renderPage();
+    expect(await screen.findByText("No transactions to reconcile.")).toBeTruthy();
+    expect(screen.getByText("No finished reconciliations yet.")).toBeTruthy();
+  });
+
+  it("labels a zero difference as balanced and a non-zero one as out of balance", async () => {
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    renderPage();
+    expect(await screen.findByText("Out of balance")).toBeTruthy();
+    expect(screen.queryByText("Balanced")).toBeNull();
+    const user = userEvent.setup();
+    const input = screen.getByLabelText("Ending balance");
+    await user.clear(input);
+    await user.type(input, "0.00");
+    expect(await screen.findByText("Balanced")).toBeTruthy();
+    expect(screen.queryByText("Out of balance")).toBeNull();
+  });
+
+  it("disables Finish while the form is dirty even at a zero difference", async () => {
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 0);
+    renderPage();
+    await screen.findByText("Balanced");
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Statement date"), { target: { value: "2021-02-02" } });
+    expect((screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("surfaces an initial load failure in the alert without empty states", async () => {
+    const failing = {
+      ...t.repos,
+      ledger: { ...t.repos.ledger, getAccount: () => Promise.reject(new Error("load boom")) },
+    } as Repositories;
+    renderPage(failing);
+    expect((await screen.findByRole("alert")).textContent).toBe("load boom");
+    expect(screen.queryByText("No finished reconciliations yet.")).toBeNull();
+    expect(screen.queryByText("No transactions to reconcile.")).toBeNull();
+  });
+
+  it("explains a non-reconcilable account instead of listing candidates", async () => {
+    render(<ReconcilePage repos={t.repos} accountId={groceries.id} onClose={vi.fn()} />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/cannot be reconciled/);
+    expect(screen.queryByRole("table", { name: "Transactions to reconcile" })).toBeNull();
+  });
+});
+
+describe("page parts and fallbacks", () => {
+  const candidatesTable = () => screen.getByRole("table", { name: "Transactions to reconcile" });
+
+  it("offers Save and close only while a session exists", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "Start" });
+    expect(screen.queryByRole("button", { name: "Save and close" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+    cleanup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 0);
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Save and close" })).toBeTruthy();
+  });
+
+  it("disables Start while a slow Start is in flight", async () => {
+    const user = userEvent.setup();
+    const gates: Array<() => void> = [];
+    const slowLedger = {
+      ...t.repos.ledger,
+      insertInProgressReconciliation: (
+        ...args: Parameters<typeof t.repos.ledger.insertInProgressReconciliation>
+      ) =>
+        new Promise<void>((resolve) => gates.push(resolve)).then(() =>
+          t.repos.ledger.insertInProgressReconciliation(...args),
+        ),
+    };
+    renderPage({ ...t.repos, ledger: slowLedger } as Repositories);
+    fireEvent.change(await screen.findByLabelText("Statement date"), {
+      target: { value: "2021-01-31" },
+    });
+    await user.type(screen.getByLabelText("Ending balance"), "0.00");
+    const start = screen.getByRole("button", { name: "Start" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(false);
+    await user.click(start);
+    await waitFor(() => expect(start.disabled).toBe(true));
+    for (const release of gates) release();
+    await screen.findByRole("button", { name: "Update" });
+    expect((screen.getByRole("button", { name: "Update" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  function gatedLedger(gates: Array<() => void>) {
+    return {
+      ...t.repos.ledger,
+      inTransaction: (...args: Parameters<typeof t.repos.ledger.inTransaction>) =>
+        new Promise<void>((resolve) => gates.push(resolve)).then(() =>
+          t.repos.ledger.inTransaction(...args),
+        ),
+    } as typeof t.repos.ledger;
+  }
+
+  it("disables Finish while a slow Finish is in flight", async () => {
+    const user = userEvent.setup();
+    const gates: Array<() => void> = [];
+    const txn = await postTransaction(t.repos.ledger, {
+      date: "2021-01-10",
+      splits: [
+        { account_id: checking.id, amount_cents: 700 },
+        { account_id: groceries.id, amount_cents: -700 },
+      ],
+    });
+    await t.repos.ledger.setSplitStates(checking.id, txn.id, ["n", "c"], "c");
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 700);
+    renderPage({ ...t.repos, ledger: gatedLedger(gates) } as Repositories);
+    const finish = (await screen.findByRole("button", { name: "Finish" })) as HTMLButtonElement;
+    await waitFor(() => expect(finish.disabled).toBe(false));
+    await user.click(finish);
+    await waitFor(() => expect(finish.disabled).toBe(true));
+    for (const release of gates) release();
+    expect(await screen.findByText("Reconciled 1 transaction")).toBeTruthy();
+  });
+
+  it("hides Record empty statement while a slow Finish is in flight", async () => {
+    const user = userEvent.setup();
+    const gates: Array<() => void> = [];
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 0);
+    renderPage({ ...t.repos, ledger: gatedLedger(gates) } as Repositories);
+    await screen.findByRole("button", { name: "Record empty statement" });
+    const finish = screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement;
+    await user.click(finish);
+    await waitFor(() => expect(finish.disabled).toBe(true));
+    expect(screen.queryByRole("button", { name: "Record empty statement" })).toBeNull();
+    for (const release of gates) release();
+    await waitFor(() => expect(finish.disabled).toBe(false));
+  });
+
+  async function postWithPayeeAndMemo() {
+    const store = await t.repos.payees.insert({ name: "Memo Mart" });
+    await postTransaction(t.repos.ledger, {
+      date: "2021-01-10",
+      payee_id: store.id,
+      memo: "Weekly shop memo",
+      splits: [
+        { account_id: checking.id, amount_cents: -700 },
+        { account_id: groceries.id, amount_cents: 700 },
+      ],
+    });
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 0);
+  }
+
+  it("shows the memo text in the candidates table", async () => {
+    await postWithPayeeAndMemo();
+    renderPage();
+    await screen.findByLabelText(/Clear 2021-01-10/);
+    expect(within(candidatesTable()).getByText("Weekly shop memo")).toBeTruthy();
+  });
+
+  it("shows the payee name in the candidates table", async () => {
+    await postWithPayeeAndMemo();
+    renderPage();
+    await screen.findByLabelText(/Clear 2021-01-10/);
+    expect(within(candidatesTable()).getByText("Memo Mart")).toBeTruthy();
+  });
+
+  it("falls back to Account <id> in the header when the account is missing", async () => {
+    const missingLedger = { ...t.repos.ledger, getAccount: () => Promise.resolve(null) };
+    renderPage({ ...t.repos, ledger: missingLedger } as Repositories);
+    const heading = await screen.findByRole("heading", { level: 1, name: "Reconcile" });
+    expect(
+      await within(heading.closest("header") as HTMLElement).findByText(`Account ${checking.id}`),
+    ).toBeTruthy();
+  });
+
+  it("unticking a cleared transaction restores the difference", async () => {
+    const user = userEvent.setup();
+    await postWithPayeeAndMemo();
+    renderPage();
+    const box = (await screen.findByLabelText(/Clear 2021-01-10/)) as HTMLInputElement;
+    const diff = () => screen.getByTestId("reconcile-difference").textContent;
+    await waitFor(() => expect(diff()).toBe("$0.00"));
+    await user.click(box);
+    await waitFor(() => expect(diff()).toBe("$7.00"));
+    await user.click(box);
+    await waitFor(() => expect(diff()).toBe("$0.00"));
+    expect(box.checked).toBe(false);
+  });
+
+  it("keeps the saved ending balance in the preview while the entry is unparsable", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    renderPage();
+    expect(await screen.findByText("Out of balance")).toBeTruthy();
+    const input = screen.getByLabelText("Ending balance");
+    await user.clear(input);
+    await user.type(input, "x");
+    await waitFor(() =>
+      expect(screen.getByTestId("reconcile-difference").textContent).toBe("$1.00"),
+    );
+    expect(screen.queryByText("Balanced")).toBeNull();
+    expect((screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+  it("treats an edited ending balance as dirty: Finish disabled and Record hidden", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 0);
+    renderPage();
+    await screen.findByText("Balanced");
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Record empty statement" })).not.toBeNull(),
+    );
+    await user.type(screen.getByLabelText("Ending balance"), "x");
+    expect(screen.queryByRole("button", { name: "Record empty statement" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 });

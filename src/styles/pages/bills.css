@@ -1,0 +1,160 @@
+/* Bills grid page (dense ledger). */
+
+.bills-grid-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.year-switcher {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.year-switcher .ui-input {
+  width: 6rem;
+  text-align: center;
+}
+
+.bills-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.bills-grid-scroll {
+  max-width: 100%;
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.bills-grid-table {
+  width: 100%;
+  min-width: 64rem;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.bills-grid-table th,
+.bills-grid-table td {
+  min-height: var(--row-height);
+  padding: var(--cell-padding-y) var(--cell-padding-x);
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+  background: var(--color-surface);
+}
+
+.bills-grid-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-surface-sunken);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bills-grid-table tbody th[scope="row"],
+.bills-grid-table tfoot th[scope="row"],
+.bills-grid-corner {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 9rem;
+  border-right: 1px solid var(--color-border-strong);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bills-grid-table thead .bills-grid-corner {
+  z-index: 3;
+}
+
+.bills-grid-table tbody tr:nth-child(even) th,
+.bills-grid-table tbody tr:nth-child(even) td {
+  background: var(--color-row-band);
+}
+
+.bills-grid-table tfoot th,
+.bills-grid-table tfoot td {
+  position: sticky;
+  bottom: 0;
+  background: var(--color-surface-sunken);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bills-grid-table tfoot th[scope="row"] {
+  z-index: 3;
+}
+
+.bills-grid-table .bills-grid-amount {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bills-grid-table tbody td.bills-grid-cell--selected {
+  background: var(--color-row-selected);
+}
+
+.grid-cell-trigger {
+  display: block;
+  width: 100%;
+  min-height: var(--row-height);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.grid-cell-trigger:hover {
+  background: var(--color-hover);
+}
+
+.grid-cell-line {
+  display: block;
+  white-space: nowrap;
+}
+
+.bills-grid-none {
+  color: var(--color-text-muted);
+}
+
+.grid-cell-payments-list {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.grid-cell-payment-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.grid-cell-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.grid-cell-form__title {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--text-base);
+}

@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { appConfigDir, join } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { BOOK_FILE_NAME } from "./book";
+import { Button, Card, InlineAlert } from "./components";
 
 interface FirstRunProps {
   /** Called with the absolute book file path once the user has chosen. */
@@ -68,7 +69,7 @@ export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
 
   return (
     <div className="first-run">
-      <div className="first-run-card">
+      <Card className="first-run-card">
         <h1>Welcome to fin-app</h1>
         <p>
           Your book is a single SQLite file (<code>{BOOK_FILE_NAME}</code>) that holds all your
@@ -79,20 +80,19 @@ export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
           If a book file already exists in the folder you pick, it is opened as-is.
         </p>
         <div className="first-run-actions">
-          <button type="button" className="primary" onClick={pickFolder} disabled={busy}>
+          <Button variant="primary" onClick={pickFolder} disabled={busy}>
             Choose a folder…
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={() => defaultDir && choose(defaultDir)}
             disabled={busy || defaultDir === null}
           >
             Keep the current location
-          </button>
+          </Button>
           {onChooseShared !== undefined && (
-            <button type="button" onClick={pickSharedFolder} disabled={busy}>
+            <Button onClick={pickSharedFolder} disabled={busy}>
               Open a shared book…
-            </button>
+            </Button>
           )}
         </div>
         {onChooseShared !== undefined && (
@@ -106,8 +106,8 @@ export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
             Current location: <code>{defaultDir}</code>
           </p>
         )}
-        {error !== null && <p className="error">{error}</p>}
-      </div>
+        {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      </Card>
     </div>
   );
 }

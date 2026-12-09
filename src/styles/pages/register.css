@@ -1,0 +1,177 @@
+/* Register page: dense-ledger grid, view bar, toolbar, footer, entry row and split view. */
+.register-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.register-picker {
+  max-width: 28rem;
+}
+
+.register-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.register-grid-wrap {
+  overflow: auto;
+  max-height: 60vh;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.register-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-base);
+}
+
+.register-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--cell-padding-y) var(--cell-padding-x);
+  border-bottom: 1px solid var(--color-border-strong);
+  background: var(--color-surface-sunken);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.register-grid td {
+  height: var(--row-height);
+  padding: var(--cell-padding-y) var(--cell-padding-x);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.register-grid .register-amount {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.register-grid .register-r {
+  text-align: center;
+  width: 3rem;
+}
+
+.register-r-button {
+  min-width: 1.75rem;
+  font-family: var(--font-mono);
+}
+
+.register-row:nth-child(even) {
+  background: var(--color-row-band);
+}
+
+.register-row:hover {
+  background: var(--color-hover);
+}
+
+.register-row--selected,
+.register-row--selected:nth-child(even),
+.register-row--selected:hover {
+  background: var(--color-row-selected);
+}
+
+.register-row:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.register-row--future {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.register-row--future-start td {
+  border-top: 2px solid var(--color-border-strong);
+}
+
+.register-footer {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+}
+
+.register-entry td {
+  vertical-align: top;
+}
+
+.register-entry:not(.register-entry--error):not(.register-entry--imbalance) {
+  background: var(--color-surface-raised);
+}
+
+.register-entry .ui-input {
+  width: 100%;
+  min-width: 5rem;
+}
+
+.register-entry .register-amount .ui-input {
+  min-width: 6rem;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.register-entry__split-label,
+.register-entry__state {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+}
+
+.register-entry--imbalance td {
+  font-size: var(--text-sm);
+}
+
+.register-entry--error td {
+  padding: var(--space-1) var(--cell-padding-x);
+}
+
+.register-combobox {
+  position: relative;
+}
+
+.register-combobox__list {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 3;
+  max-height: 14rem;
+  margin: 0;
+  padding: var(--space-1) 0;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-md);
+  list-style: none;
+}
+
+.register-combobox__list--down {
+  top: 100%;
+}
+
+.register-combobox__list--up {
+  bottom: 100%;
+}
+
+.register-combobox__option {
+  padding: var(--space-1) var(--space-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.register-combobox__option:hover,
+.register-combobox__option[aria-selected="true"] {
+  background: var(--color-row-selected);
+}

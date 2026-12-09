@@ -147,11 +147,10 @@ const onUnhandled = (reason: unknown): void => {
   unhandled.push(reason);
 };
 
-/** Sidebar order of App's `PAGES` and each page's `<h1>`. */
+/** Sidebar order of the page registry (no Register entry, D6) and each page's `<h1>`. */
 const PAGE_HEADINGS: [nav: string, heading: string][] = [
   ["Dashboard", "Dashboard"],
   ["Accounts", "Accounts"],
-  ["Register", "Register"],
   ["Bills Grid", "Bills Grid"],
   ["Payments", "Payments"],
   ["Reports", "Reports"],
@@ -244,7 +243,7 @@ describe("app without Ollama", () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    for (const label of ["Accounts", "Register", "Bills Grid", "Import", "Statements"]) {
+    for (const label of ["Accounts", "Bills Grid", "Import", "Statements"]) {
       await user.click(screen.getByRole("button", { name: label }));
       await screen.findByRole("heading", { level: 1, name: label });
     }
