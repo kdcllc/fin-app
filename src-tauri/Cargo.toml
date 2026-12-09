@@ -45,6 +45,7 @@ pdfium-render = { version = "0.8.37", features = ["sync"] }
 ocrs = "0.14"
 rten = "0.28"
 image = { version = "0.25", default-features = false, features = ["png"] }
+tauri-plugin-window-state = "~2.4.1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Graphics_Dxgi", "Win32_Foundation"] }

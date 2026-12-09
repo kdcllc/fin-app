@@ -82,6 +82,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0016_pdf_statements_proposals.sql"),
     ),
     (17, include_str!("../migrations/0017_txf_codes.sql")),
+    (18, include_str!("../migrations/0018_import_archive.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1139,7 +1140,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0017).
+    /// Tables after all shipped migrations (0001–0018).
     const EXPECTED_TABLES: &[&str] = &[
         "account_tax_lines",
         "account_view_state",
@@ -1261,7 +1262,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 17, "latest migration should be version 17");
+        assert_eq!(LATEST_VERSION, 18, "latest migration should be version 18");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2099,6 +2100,53 @@ mod tests {
     }
 
     #[test]
+    fn v17_book_upgrades_to_v18_with_rows_intact_and_archive_columns_null() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..17]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 17);
+        let account_id: i64 = conn
+            .query_row("SELECT id FROM accounts ORDER BY id LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        conn.execute(
+            "INSERT INTO statement_imports (id, account_id, format, source_file, content_hash,
+               period_start, period_end, ledger_balance_cents, ledger_balance_date, created_count)
+             VALUES (7, ?1, 'ofx', 'a.ofx', 'abc', '2026-01-01', '2026-01-31', 12345, '2026-01-31', 2)",
+            [account_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO import_log (id, source_file, content_hash, row_count)
+             VALUES (3, 'b.csv', 'def', 4)",
+            [],
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn, &MIGRATIONS[17..]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 18);
+
+        let si: (String, i64, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT content_hash, created_count, archived_path, archived_sha256
+                 FROM statement_imports WHERE id = 7",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(si, ("abc".to_string(), 2, None, None));
+        let il: (String, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT content_hash, archived_path, archived_sha256 FROM import_log WHERE id = 3",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(il, ("def".to_string(), None, None));
+    }
+
+    #[test]
     fn v15_book_upgrades_to_v16_preserving_statement_rows_and_accepting_pdf() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
@@ -2124,7 +2172,7 @@ mod tests {
         .unwrap();
 
         apply_migrations(&mut conn, &MIGRATIONS[15..]).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 17);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
 
         let row: (i64, String, String, i64, i64, Option<i64>, Option<String>) = conn
             .query_row(

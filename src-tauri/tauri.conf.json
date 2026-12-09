@@ -20,7 +20,10 @@
       {
         "title": "fin-app",
         "width": 800,
-        "height": 600
+        "height": 600,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true
       }
     ],
     "security": {

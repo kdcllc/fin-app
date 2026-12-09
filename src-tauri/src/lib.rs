@@ -4,6 +4,7 @@ mod gnucash_book;
 mod gnucash_reader;
 mod gnucash_xml;
 mod hardware;
+mod import_archive;
 mod llm_ollama;
 mod llm_types;
 mod ocr;
@@ -22,6 +23,7 @@ mod shared_sync;
 mod shared_types;
 mod statement_file;
 mod txf_file;
+mod window_layout;
 mod xlsx_reader;
 
 use std::fs::OpenOptions;
@@ -76,6 +78,79 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     Ok(menu)
 }
 
+/// First launch (no saved window-state file): ~80% of the current monitor, centered.
+/// Otherwise the restored rect is clamped onto a connected monitor. Best effort.
+#[cfg(desktop)]
+fn apply_window_layout(app: &tauri::AppHandle) {
+    use tauri::{Manager, PhysicalPosition, PhysicalSize};
+    use window_layout::Rect;
+
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let to_rect = |m: &tauri::Monitor| {
+        let a = m.work_area();
+        Rect {
+            x: a.position.x as i64,
+            y: a.position.y as i64,
+            w: a.size.width as i64,
+            h: a.size.height as i64,
+        }
+    };
+    let has_saved_state = app
+        .path()
+        .app_config_dir()
+        .map(|dir| {
+            dir.join(tauri_plugin_window_state::DEFAULT_FILENAME)
+                .is_file()
+        })
+        .unwrap_or(false);
+
+    if !has_saved_state {
+        let monitor = window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| window.primary_monitor().ok().flatten());
+        if let Some(monitor) = monitor {
+            let (w, h) = window_layout::first_launch_size(to_rect(&monitor));
+            let _ = window.set_size(PhysicalSize::new(w as u32, h as u32));
+            let _ = window.center();
+        }
+        return;
+    }
+
+    if window.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+        return;
+    };
+    let mut monitors: Vec<Rect> = Vec::new();
+    if let Ok(Some(primary)) = window.primary_monitor() {
+        monitors.push(to_rect(&primary));
+    }
+    if let Ok(all) = window.available_monitors() {
+        for m in &all {
+            let r = to_rect(m);
+            if !monitors.contains(&r) {
+                monitors.push(r);
+            }
+        }
+    }
+    let current = Rect {
+        x: pos.x as i64,
+        y: pos.y as i64,
+        w: size.width as i64,
+        h: size.height as i64,
+    };
+    let clamped = window_layout::clamp_to_monitors(current, &monitors);
+    if clamped != current {
+        let _ = window.set_size(PhysicalSize::new(clamped.w as u32, clamped.h as u32));
+        let _ = window.set_position(PhysicalPosition::new(clamped.x as i32, clamped.y as i32));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
@@ -87,7 +162,8 @@ pub fn run() {
     {
         builder = builder
             .plugin(tauri_plugin_updater::Builder::new().build())
-            .plugin(tauri_plugin_process::init());
+            .plugin(tauri_plugin_process::init())
+            .plugin(tauri_plugin_window_state::Builder::new().build());
     }
 
     #[cfg(desktop)]
@@ -120,6 +196,8 @@ pub fn run() {
                     pdf::set_resource_dir(dir.join("pdfium"));
                 }
             }
+            #[cfg(desktop)]
+            apply_window_layout(app.handle());
             let handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("shared-book-heartbeat".into())
@@ -155,6 +233,7 @@ pub fn run() {
             ocr::ocr_models_download,
             ocr::ocr_pdf_page,
             txf_file::write_txf_file,
+            import_archive::archive_import_file,
             llm_ollama::llm_status,
             llm_ollama::llm_list_models,
             llm_ollama::llm_loaded_models,
@@ -167,6 +246,13 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                #[cfg(desktop)]
+                {
+                    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+                    if let Err(e) = app.save_window_state(StateFlags::all()) {
+                        eprintln!("window state: save on exit failed: {e}");
+                    }
+                }
                 shared_book::on_app_exit(app);
             }
         });
