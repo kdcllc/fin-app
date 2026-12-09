@@ -1,6 +1,6 @@
 use printpdf::{
-    BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt,
-    RawImage, TextItem, XObjectTransform,
+    BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt, RawImage,
+    TextItem, XObjectTransform,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -75,9 +75,8 @@ fn build_pdf_bytes(spec: &ReportPdfSpec) -> Result<Vec<u8>, ExportReportPdfError
     if let Some(png_bytes) = spec.chart_png_bytes.as_ref() {
         if !png_bytes.is_empty() {
             let mut warnings = Vec::new();
-            let image = RawImage::decode_from_bytes(png_bytes, &mut warnings).map_err(|message| {
-                ExportReportPdfError::InvalidChartImage { message }
-            })?;
+            let image = RawImage::decode_from_bytes(png_bytes, &mut warnings)
+                .map_err(|message| ExportReportPdfError::InvalidChartImage { message })?;
             let image_id = doc.add_image(&image);
 
             let max_width_mm = 170.0_f32;
@@ -136,13 +135,7 @@ fn build_pdf_bytes(spec: &ReportPdfSpec) -> Result<Vec<u8>, ExportReportPdfError
             y,
             Pt(10.0),
         );
-        push_text_line(
-            &mut ops,
-            &row.count.to_string(),
-            COL_COUNT_X,
-            y,
-            Pt(10.0),
-        );
+        push_text_line(&mut ops, &row.count.to_string(), COL_COUNT_X, y, Pt(10.0));
         y -= LINE_HEIGHT;
     }
 
@@ -200,7 +193,11 @@ mod tests {
         ReportPdfSpec {
             title: "Where the money goes".to_string(),
             period_label: "Calendar year 2026".to_string(),
-            column_headers: vec!["Group".to_string(), "Total".to_string(), "Count".to_string()],
+            column_headers: vec![
+                "Group".to_string(),
+                "Total".to_string(),
+                "Count".to_string(),
+            ],
             table_rows: vec![
                 ReportPdfTableRow {
                     label: "Utilities".to_string(),
@@ -281,8 +278,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(blocked.parent().expect("parent"), fs::Permissions::from_mode(0o444))
-                .expect("chmod should succeed");
+            fs::set_permissions(
+                blocked.parent().expect("parent"),
+                fs::Permissions::from_mode(0o444),
+            )
+            .expect("chmod should succeed");
 
             let result = write_pdf_file(&blocked, b"%PDF-1.4\n%%EOF");
             assert!(matches!(

@@ -19,6 +19,8 @@ const reposStub: Repositories = {
   accounts: {} as Repositories["accounts"],
   agentQueries: {} as Repositories["agentQueries"],
   chat: { listConversations: vi.fn(async () => []) } as unknown as Repositories["chat"],
+  changeSets: {} as Repositories["changeSets"],
+  pdfLayouts: {} as Repositories["pdfLayouts"],
   taxLines: {
     list: vi.fn(async () => []),
     listMappings: vi.fn(async () => []),

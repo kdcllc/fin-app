@@ -16,6 +16,7 @@ import {
   type CsvMapping,
   type CsvTable,
   type ParsedStatementFile,
+  type PdfImportMeta,
   type PlanMatch,
   type PlanSuggestion,
   type StatementFormat,
@@ -73,10 +74,12 @@ export async function parseStatementFile(
   | { kind: "ofx"; parsed: ParsedStatementFile; content_hash: string }
   | { kind: "csv"; table: CsvTable; content_hash: string }
 > {
-  const content_hash = await sha256Hex(bytes);
-  const text = decodeStatementBytes(bytes);
   const dot = fileName.lastIndexOf(".");
   const ext = dot >= 0 ? fileName.slice(dot + 1).toLowerCase() : "";
+  if (ext === "pdf")
+    throw new StatementParseError("PDF statements are imported through the PDF path.");
+  const content_hash = await sha256Hex(bytes);
+  const text = decodeStatementBytes(bytes);
   if (ext === "ofx" || ext === "qfx") {
     if (!isOfx(text)) {
       throw new StatementParseError(`${fileName} does not contain OFX data.`);
@@ -105,6 +108,8 @@ export async function planStatementImport(
     statement: AccountStatement;
     /** Absent = null. */
     csv_profile?: { header_signature: string; mapping: CsvMapping } | null;
+    /** PDF only: extraction method, opening balance and gate result. */
+    pdf?: PdfImportMeta;
   },
   options?: {
     /** Absent = DEFAULT_MATCH_WINDOW_DAYS. */
@@ -290,6 +295,7 @@ export async function planStatementImport(
     ledger_balance: statement.ledger_balance,
     lines,
     unparsed,
+    ...(input.pdf !== undefined ? { pdf: input.pdf } : {}),
   };
 }
 
@@ -300,6 +306,11 @@ export async function commitStatementImport(
   decisions: StatementImportDecisions,
   options?: { fail_after_statement_count?: number },
 ): Promise<StatementImportResult> {
+  if (plan.format === "pdf" && !plan.pdf?.checks.ok) {
+    throw new StatementImportError(
+      "This PDF statement did not pass its balance checks and cannot be imported.",
+    );
+  }
   await requireEligibleTarget(repos, plan.account_id);
 
   type Created = {
@@ -385,6 +396,16 @@ export async function commitStatementImport(
     ledger_balance: plan.ledger_balance,
     statement_key: plan.statement_key,
     csv_profile: plan.csv_profile,
+    ...(plan.format === "pdf" && plan.pdf
+      ? {
+          opening_balance: {
+            amount_cents: plan.pdf.opening_balance_cents,
+            date: plan.pdf.opening_balance_date,
+          },
+          extraction_method: plan.pdf.method,
+          checks_json: JSON.stringify(plan.pdf.checks),
+        }
+      : {}),
     payees_to_create: [...toCreate.values()],
     created: created.map((c) => {
       const key = c.payeeName?.toLowerCase() ?? null;

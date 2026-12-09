@@ -1,0 +1,374 @@
+{
+  "page_count": 1,
+  "pages": [
+    {
+      "index": 0,
+      "width": 612.0,
+      "height": 792.0,
+      "runs": [
+        {
+          "text": "Example Credit Union",
+          "x": 50.0,
+          "y": 38.77002,
+          "width": 136.15,
+          "height": 16.365967,
+          "font_size": 14.0
+        },
+        {
+          "text": "Statement Period: Dec 15, 2024 - Jan 14, 2025",
+          "x": 50.0,
+          "y": 60.549988,
+          "width": 209.00995,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Beginning Balance",
+          "x": 50.0,
+          "y": 78.54999,
+          "width": 83.380005,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "$5,000.00",
+          "x": 205.52,
+          "y": 78.54999,
+          "width": 44.479996,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Date",
+          "x": 50.0,
+          "y": 112.54999,
+          "width": 21.119995,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Description",
+          "x": 110.0,
+          "y": 112.54999,
+          "width": 50.009995,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Amount",
+          "x": 500.0,
+          "y": 112.54999,
+          "width": 34.45996,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Dec 16",
+          "x": 50.0,
+          "y": 132.54999,
+          "width": 31.679993,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "COFFEE HOUSE",
+          "x": 110.0,
+          "y": 132.54999,
+          "width": 78.899994,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "-4.75",
+          "x": 527.21,
+          "y": 132.54999,
+          "width": 22.789978,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Dec 18",
+          "x": 50.0,
+          "y": 148.54999,
+          "width": 31.679993,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "PAYROLL DEPOSIT EXAMPLE CO",
+          "x": 110.0,
+          "y": 148.54999,
+          "width": 160.60999,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "3,000.00",
+          "x": 511.08002,
+          "y": 148.54999,
+          "width": 38.919983,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Dec 20",
+          "x": 50.0,
+          "y": 164.54999,
+          "width": 31.679993,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "GROCERY MART",
+          "x": 110.0,
+          "y": 164.54999,
+          "width": 81.67,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "-87.42",
+          "x": 521.65,
+          "y": 164.54999,
+          "width": 28.349976,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Dec 24",
+          "x": 50.0,
+          "y": 180.54999,
+          "width": 31.679993,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "HOLIDAY GIFT SHOP",
+          "x": 110.0,
+          "y": 180.54999,
+          "width": 100.58,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "(159.99)",
+          "x": 512.76,
+          "y": 180.54999,
+          "width": 37.23999,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Dec 31",
+          "x": 50.0,
+          "y": 196.54999,
+          "width": 31.679993,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "INTEREST",
+          "x": 110.0,
+          "y": 196.54999,
+          "width": 49.449997,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "4.21",
+          "x": 530.54,
+          "y": 196.54999,
+          "width": 19.460022,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Jan 2",
+          "x": 50.0,
+          "y": 212.54999,
+          "width": 24.46,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "RENT PAYMENT",
+          "x": 110.0,
+          "y": 212.54999,
+          "width": 78.34,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "(1,200.00)",
+          "x": 504.41998,
+          "y": 212.54999,
+          "width": 45.580017,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Jan 3",
+          "x": 50.0,
+          "y": 228.54999,
+          "width": 24.46,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "STREAMING SERVICE",
+          "x": 110.0,
+          "y": 228.54999,
+          "width": 106.12999,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "-15.99",
+          "x": 521.65,
+          "y": 228.54999,
+          "width": 28.349976,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Jan 6",
+          "x": 50.0,
+          "y": 244.54999,
+          "width": 24.46,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "PAYROLL DEPOSIT EXAMPLE CO",
+          "x": 110.0,
+          "y": 244.54999,
+          "width": 160.60999,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "3,000.00",
+          "x": 511.08002,
+          "y": 244.54999,
+          "width": 38.919983,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Jan 8",
+          "x": 50.0,
+          "y": 260.55,
+          "width": 24.46,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "CAR INSURANCE",
+          "x": 110.0,
+          "y": 260.55,
+          "width": 82.78,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "-92.50",
+          "x": 521.65,
+          "y": 260.55,
+          "width": 28.349976,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Jan 10",
+          "x": 50.0,
+          "y": 276.55,
+          "width": 30.019997,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "RESTAURANT BISTRO",
+          "x": 110.0,
+          "y": 276.55,
+          "width": 107.79001,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "(64.80)",
+          "x": 518.32,
+          "y": 276.55,
+          "width": 31.679993,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Jan 12",
+          "x": 50.0,
+          "y": 292.55,
+          "width": 30.019997,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "ATM CASH",
+          "x": 110.0,
+          "y": 292.55,
+          "width": 51.67,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "-40.00",
+          "x": 521.65,
+          "y": 292.55,
+          "width": 28.349976,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Jan 14",
+          "x": 50.0,
+          "y": 308.55,
+          "width": 30.019997,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "REFUND ONLINE STORE",
+          "x": 110.0,
+          "y": 308.55,
+          "width": 118.899994,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "23.50",
+          "x": 524.98,
+          "y": 308.55,
+          "width": 25.02002,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "Ending Balance",
+          "x": 50.0,
+          "y": 338.55,
+          "width": 70.03999,
+          "height": 11.690002,
+          "font_size": 10.0
+        },
+        {
+          "text": "$9,362.26",
+          "x": 205.52,
+          "y": 338.55,
+          "width": 44.479996,
+          "height": 11.690002,
+          "font_size": 10.0
+        }
+      ]
+    }
+  ],
+  "has_text_layer": true,
+  "sha256": "021043832520a5d257198462f653304239d723581bb49ae8cb3ed2e39a4d412a"
+}

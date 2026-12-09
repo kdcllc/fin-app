@@ -20,6 +20,9 @@ import type {
 } from "./agent-tool-types";
 import type { JsonSchema } from "./llm-types";
 import { naturalBalance } from "./ledger";
+import { describeChangeItem, stageChangeSet } from "./change-sets";
+import { ProposalValidationError, type NewChangeItem, type SplitGuard } from "./change-set-types";
+import type { Transaction } from "./entities";
 
 // ---------------------------------------------------------------------------
 // Errors, constants, small pure helpers
@@ -1383,8 +1386,503 @@ const runReadonlySql = defineTool(
   },
 );
 
-/** The agent's tool catalog; `run_readonly_sql` is included only when opted in. */
-export function createAgentToolCatalog(options: { sqlToolEnabled: boolean }): AgentTool[] {
+// ---------------------------------------------------------------------------
+// Proposal tools: stage change sets only, never write the book
+// ---------------------------------------------------------------------------
+
+const MAX_PROPOSAL_ITEMS = 200;
+
+const invalid = (message: string): AgentToolError =>
+  new AgentToolError("invalid_proposal", message);
+
+/** Reject any object key the schema does not declare (keys are never echoed back). */
+function rejectUnknownKeys(schema: Schema, value: unknown, label: string): void {
+  if (value === undefined || value === null) return;
+  if (schema.type === "object" && isRecord(value)) {
+    const known = schema.properties ?? {};
+    for (const key of Object.keys(value)) {
+      if (!(key in known)) {
+        throw invalid(
+          `${label} has an unsupported property; amounts and unknown fields are not allowed.`,
+        );
+      }
+    }
+    for (const [name, child] of Object.entries(known)) {
+      rejectUnknownKeys(child, value[name], `${label}.${name}`);
+    }
+  } else if (schema.type === "array" && Array.isArray(value) && schema.items !== undefined) {
+    value.forEach((item, index) => rejectUnknownKeys(schema.items!, item, `${label}[${index}]`));
+  }
+}
+
+function defineProposeTool(
+  name: string,
+  description: string,
+  parameters: Schema,
+  handler: (args: Args, ctx: AgentToolContext) => Promise<ToolResult>,
+): AgentTool {
+  return {
+    spec: { name, description, parameters: parameters as unknown as JsonSchema },
+    async run(args, ctx) {
+      try {
+        const input = args === undefined || args === null ? {} : args;
+        rejectUnknownKeys(parameters, input, "arguments");
+        return await handler(validateArgs(parameters, input), ctx);
+      } catch (error) {
+        if (error instanceof AgentToolError) {
+          return fail(error.code === "bad_args" ? "invalid_proposal" : error.code, error.message);
+        }
+        if (error instanceof ProposalValidationError) {
+          return fail("invalid_proposal", sanitizeUntrustedText(error.message));
+        }
+        return fail("query_failed", "Staging the proposal failed.");
+      }
+    },
+  };
+}
+
+/** Per-call book reads for building items; transactions are cached. */
+function proposalReader(ctx: AgentToolContext) {
+  const cache = new Map<number, Transaction>();
+  return {
+    async tx(index: number, id: number): Promise<Transaction> {
+      const hit = cache.get(id);
+      if (hit !== undefined) return hit;
+      const transaction = await ctx.repos.ledger.getTransaction(id);
+      if (transaction === null) throw invalid(`Item ${index}: transaction ${id} does not exist.`);
+      cache.set(id, transaction);
+      return transaction;
+    },
+    cache,
+  };
+}
+
+/** Reject a repeated target within one proposal (clear message, before staging). */
+function claimTarget(seen: Set<string>, key: string, index: number, what: string): void {
+  if (seen.has(key)) throw invalid(`Item ${index}: duplicate target (${what}) in this proposal.`);
+  seen.add(key);
+}
+
+const orderedSplitsOf = (transaction: Transaction) =>
+  [...transaction.splits].sort((a, b) => a.id - b.id);
+
+/** Resolve a model-facing split id with one book lookup; unknown → `invalid_proposal`. */
+async function locateSplit(
+  ctx: AgentToolContext,
+  index: number,
+  splitId: number,
+): Promise<{ transaction_id: number; split_index: number }> {
+  const location = await ctx.repos.ledger.getSplitLocation(splitId);
+  if (location === null) throw invalid(`Item ${index}: split ${splitId} does not exist.`);
+  return location;
+}
+
+/** The split at a resolved index; a stale/mismatched index is rejected, never guessed. */
+function splitAt(transaction: Transaction, at: number, index: number, splitId: number) {
+  const split = orderedSplitsOf(transaction)[at];
+  if (split === undefined || split.id !== splitId) {
+    throw invalid(`Item ${index}: split ${splitId} does not exist.`);
+  }
+  return split;
+}
+
+const guardFor = (transaction: Transaction, index: number): SplitGuard => {
+  const splits = orderedSplitsOf(transaction);
+  return { split_count: splits.length, amount_cents: splits[index].amount_cents };
+};
+
+function requireItems(items: unknown[], label = "items"): void {
+  if (items.length === 0) throw invalid(`"${label}" must contain at least one entry.`);
+  if (items.length > MAX_PROPOSAL_ITEMS) {
+    throw invalid(`"${label}" may contain at most ${MAX_PROPOSAL_ITEMS} entries.`);
+  }
+}
+
+function cleanTitle(raw: string): string {
+  const title = sanitizeUntrustedText(raw);
+  if (title === "") throw invalid('"title" must not be empty.');
+  return title;
+}
+
+async function stageProposal(
+  ctx: AgentToolContext,
+  toolName: string,
+  rawTitle: string,
+  items: NewChangeItem[],
+  cache: Map<number, Transaction>,
+): Promise<ToolResult> {
+  requireItems(items, "items");
+  const title = cleanTitle(rawTitle);
+  // Every lookup the result needs happens before staging, so a failure cannot leave a
+  // staged set behind a query_failed result (a retry would duplicate it).
+  const [tree, payees, taxLines] = await Promise.all([
+    ctx.repos.agentQueries.accountTree(),
+    ctx.repos.payees.list({ includeArchived: true }),
+    ctx.repos.taxLines.list({ includeArchived: true }),
+  ]);
+  const set = await stageChangeSet(ctx.repos, {
+    title,
+    origin: "agent",
+    conversation_id: ctx.conversationId ?? null,
+    items,
+  });
+  const names = {
+    accounts: new Map(tree.map((n) => [n.id, sanitizeUntrustedText(n.path)])),
+    payees: new Map(payees.map((p) => [p.id, sanitizeUntrustedText(p.name)])),
+    taxLines: new Map(taxLines.map((l) => [l.id, sanitizeUntrustedText(l.label)])),
+  };
+  const described = set.items.map((item) => {
+    const d = describeChangeItem(item, names);
+    return {
+      label: d.label,
+      before: sanitizeUntrustedText(d.before),
+      after: sanitizeUntrustedText(d.after),
+    };
+  });
+  const txIds = new Set<number>();
+  const splitIds = new Set<number>();
+  for (const item of set.items) {
+    if (item.transaction_id === null) continue;
+    txIds.add(item.transaction_id);
+    const transaction = cache.get(item.transaction_id);
+    if (item.split_index !== null && transaction !== undefined) {
+      const split = orderedSplitsOf(transaction)[item.split_index];
+      if (split !== undefined) splitIds.add(split.id);
+    }
+  }
+  return success(
+    { change_set_id: set.id, status: "staged", item_count: set.items.length, items: described },
+    makeProvenance(txIds, splitIds, { tool: toolName }),
+  );
+}
+
+const TITLE_SCHEMA = text("Short title shown to the user on the Proposals page.", {
+  minLength: 1,
+  maxLength: 200,
+});
+const ITEMS_MAX = MAX_PROPOSAL_ITEMS;
+
+const proposeRecategorizeSplits = defineProposeTool(
+  "propose_recategorize_splits",
+  "Stages a reviewable proposal to move splits to another account. Nothing changes until the user accepts it. Amounts are never changed.",
+  obj(
+    {
+      title: TITLE_SCHEMA,
+      items: {
+        ...list(
+          "Splits to move (split ids from other tools).",
+          obj(
+            {
+              split_id: int("Split id."),
+              to_account_id: int("Target account id (from list_accounts)."),
+            },
+            ["split_id", "to_account_id"],
+          ),
+        ),
+        maxItems: ITEMS_MAX,
+      },
+    },
+    ["title", "items"],
+  ),
+  async (args, ctx) => {
+    const items = args.items as { split_id: number; to_account_id: number }[];
+    requireItems(items);
+    const reader = proposalReader(ctx);
+    const out: NewChangeItem[] = [];
+    const seen = new Set<string>();
+    for (const [index, item] of items.entries()) {
+      claimTarget(seen, String(item.split_id), index, `split ${item.split_id}`);
+      const location = await locateSplit(ctx, index, item.split_id);
+      const transaction = await reader.tx(index, location.transaction_id);
+      const at = location.split_index;
+      const current = splitAt(transaction, at, index, item.split_id).account_id;
+      const guard = guardFor(transaction, at);
+      out.push({
+        kind: "recategorize_split",
+        transaction_id: transaction.id,
+        split_index: at,
+        account_id: current,
+        before: { account_id: current, guard },
+        after: { account_id: item.to_account_id, guard },
+      });
+    }
+    return stageProposal(
+      ctx,
+      "propose_recategorize_splits",
+      args.title as string,
+      out,
+      reader.cache,
+    );
+  },
+);
+
+const proposeEditMemos = defineProposeTool(
+  "propose_edit_memos",
+  "Stages a reviewable proposal to edit memos. Without split_id the transaction memo is edited; an empty memo clears it. Nothing changes until the user accepts it.",
+  obj(
+    {
+      title: TITLE_SCHEMA,
+      items: {
+        ...list(
+          "Memo edits.",
+          obj(
+            {
+              transaction_id: int("Transaction id."),
+              split_id: int("Split id within that transaction; omit to edit the transaction memo."),
+              memo: text("New memo text (max 200 characters); empty string clears it.", {
+                maxLength: 200,
+              }),
+            },
+            ["transaction_id", "memo"],
+          ),
+        ),
+        maxItems: ITEMS_MAX,
+      },
+    },
+    ["title", "items"],
+  ),
+  async (args, ctx) => {
+    const items = args.items as { transaction_id: number; split_id?: number; memo: string }[];
+    requireItems(items);
+    const reader = proposalReader(ctx);
+    const out: NewChangeItem[] = [];
+    const seen = new Set<string>();
+    for (const [index, item] of items.entries()) {
+      claimTarget(
+        seen,
+        item.split_id === undefined ? `t${item.transaction_id}` : `s${item.split_id}`,
+        index,
+        item.split_id === undefined
+          ? `memo of transaction ${item.transaction_id}`
+          : `split ${item.split_id}`,
+      );
+      const transaction = await reader.tx(index, item.transaction_id);
+      const cleaned = sanitizeUntrustedText(item.memo);
+      const memo = cleaned === "" ? null : cleaned;
+      if (item.split_id === undefined) {
+        out.push({
+          kind: "edit_transaction_memo",
+          transaction_id: transaction.id,
+          split_index: null,
+          account_id: null,
+          before: { memo: transaction.memo },
+          after: { memo },
+        });
+        continue;
+      }
+      const location = await locateSplit(ctx, index, item.split_id);
+      if (location.transaction_id !== transaction.id) {
+        throw invalid(
+          `Item ${index}: split ${item.split_id} is not part of transaction ${transaction.id}.`,
+        );
+      }
+      const at = location.split_index;
+      const split = splitAt(transaction, at, index, item.split_id);
+      const guard = guardFor(transaction, at);
+      out.push({
+        kind: "edit_split_memo",
+        transaction_id: transaction.id,
+        split_index: at,
+        account_id: split.account_id,
+        before: { memo: split.memo, guard },
+        after: { memo, guard },
+      });
+    }
+    return stageProposal(ctx, "propose_edit_memos", args.title as string, out, reader.cache);
+  },
+);
+
+const proposeSetPayees = defineProposeTool(
+  "propose_set_payees",
+  "Stages a reviewable proposal to set transaction payees, by existing payee_id or by payee_name (a name that does not exist yet is created only if the user accepts). Give exactly one of the two per item.",
+  obj(
+    {
+      title: TITLE_SCHEMA,
+      items: {
+        ...list(
+          "Payee assignments.",
+          obj(
+            {
+              transaction_id: int("Transaction id."),
+              payee_id: int("Existing payee id (from resolve_payee)."),
+              payee_name: text("Payee name; matches an existing payee exactly, else a new one.", {
+                maxLength: 200,
+              }),
+            },
+            ["transaction_id"],
+          ),
+        ),
+        maxItems: ITEMS_MAX,
+      },
+    },
+    ["title", "items"],
+  ),
+  async (args, ctx) => {
+    const items = args.items as {
+      transaction_id: number;
+      payee_id?: number;
+      payee_name?: string;
+    }[];
+    requireItems(items);
+    const reader = proposalReader(ctx);
+    const known = await ctx.repos.payees.list({ includeArchived: true });
+    // Active payees win a name collision; archived ones are reused rather than duplicated.
+    const byName = new Map<string, (typeof known)[number]>();
+    for (const p of known) {
+      const key = p.name.trim().toLowerCase();
+      const hit = byName.get(key);
+      if (hit === undefined || (hit.archived && !p.archived)) byName.set(key, p);
+    }
+    const nameOf = new Map(known.filter((p) => !p.archived).map((p) => [p.id, p.name]));
+    const out: NewChangeItem[] = [];
+    const seen = new Set<string>();
+    for (const [index, item] of items.entries()) {
+      claimTarget(seen, String(item.transaction_id), index, `transaction ${item.transaction_id}`);
+      if ((item.payee_id === undefined) === (item.payee_name === undefined)) {
+        throw invalid(`Item ${index}: give exactly one of payee_id or payee_name.`);
+      }
+      const transaction = await reader.tx(index, item.transaction_id);
+      let after: { payee_id: number | null; payee_name: string | null };
+      if (item.payee_id !== undefined) {
+        if (!nameOf.has(item.payee_id)) {
+          throw invalid(`Item ${index}: payee ${item.payee_id} does not exist.`);
+        }
+        after = { payee_id: item.payee_id, payee_name: null };
+      } else {
+        const name = sanitizeUntrustedText(item.payee_name as string);
+        if (name === "") throw invalid(`Item ${index}: payee_name must not be empty.`);
+        const match = byName.get(name.toLowerCase());
+        after =
+          match === undefined
+            ? { payee_id: null, payee_name: name }
+            : { payee_id: match.id, payee_name: null };
+      }
+      out.push({
+        kind: "set_payee",
+        transaction_id: transaction.id,
+        split_index: null,
+        account_id: null,
+        before: {
+          payee_id: transaction.payee_id,
+          payee_name:
+            transaction.payee_id === null
+              ? null
+              : ((await ctx.repos.payees.get(transaction.payee_id))?.name ?? null),
+        },
+        after,
+      });
+    }
+    return stageProposal(ctx, "propose_set_payees", args.title as string, out, reader.cache);
+  },
+);
+
+const proposeTaxLines = defineProposeTool(
+  "propose_tax_lines",
+  "Stages a reviewable proposal to map accounts to tax lines (tax_line_id from list_tax_lines; omit it to clear the mapping). Nothing changes until the user accepts it.",
+  obj(
+    {
+      title: TITLE_SCHEMA,
+      items: {
+        ...list(
+          "Tax line mappings.",
+          obj(
+            {
+              account_id: int("Account id."),
+              tax_line_id: int("Tax line id, or omit/null to clear."),
+            },
+            ["account_id"],
+          ),
+        ),
+        maxItems: ITEMS_MAX,
+      },
+    },
+    ["title", "items"],
+  ),
+  async (args, ctx) => {
+    const items = args.items as { account_id: number; tax_line_id?: number }[];
+    requireItems(items);
+    const reader = proposalReader(ctx);
+    const out: NewChangeItem[] = [];
+    const seen = new Set<string>();
+    for (const [index, item] of items.entries()) {
+      claimTarget(seen, String(item.account_id), index, `account ${item.account_id}`);
+      const account = await ctx.repos.ledger.getAccount(item.account_id);
+      if (account === null)
+        throw invalid(`Item ${index}: account ${item.account_id} does not exist.`);
+      out.push({
+        kind: "assign_tax_line",
+        transaction_id: null,
+        split_index: null,
+        account_id: item.account_id,
+        before: { tax_line_id: await ctx.repos.taxLines.getAccountTaxLine(item.account_id) },
+        after: { tax_line_id: item.tax_line_id ?? null },
+      });
+    }
+    return stageProposal(ctx, "propose_tax_lines", args.title as string, out, reader.cache);
+  },
+);
+
+const proposeReconcileMarks = defineProposeTool(
+  "propose_reconcile_marks",
+  "Stages a reviewable proposal to mark an account's splits in the listed transactions as cleared. Nothing changes until the user accepts it.",
+  obj(
+    {
+      title: TITLE_SCHEMA,
+      account_id: int("Account whose splits are marked cleared."),
+      transaction_ids: {
+        ...list("Transactions to mark.", int("Transaction id.")),
+        maxItems: ITEMS_MAX,
+      },
+    },
+    ["title", "account_id", "transaction_ids"],
+  ),
+  async (args, ctx) => {
+    const accountId = args.account_id as number;
+    const txIds = args.transaction_ids as number[];
+    requireItems(txIds, "transaction_ids");
+    if ((await ctx.repos.ledger.getAccount(accountId)) === null) {
+      throw invalid(`account ${accountId} does not exist.`);
+    }
+    const reader = proposalReader(ctx);
+    const out: NewChangeItem[] = [];
+    const seen = new Set<string>();
+    for (const [index, txId] of txIds.entries()) {
+      claimTarget(seen, String(txId), index, `transaction ${txId}`);
+      const transaction = await reader.tx(index, txId);
+      const splits = orderedSplitsOf(transaction);
+      let found = false;
+      splits.forEach((split, at) => {
+        if (split.account_id !== accountId || split.reconcile_state !== "n") return;
+        found = true;
+        const guard = guardFor(transaction, at);
+        out.push({
+          kind: "reconcile_mark",
+          transaction_id: transaction.id,
+          split_index: at,
+          account_id: accountId,
+          before: { reconcile_state: "n", guard },
+          after: { reconcile_state: "c", guard },
+        });
+      });
+      if (!found) {
+        throw invalid(
+          `Item ${index}: transaction ${txId} has no unreconciled split in account ${accountId}.`,
+        );
+      }
+    }
+    return stageProposal(ctx, "propose_reconcile_marks", args.title as string, out, reader.cache);
+  },
+);
+
+/**
+ * The agent's tool catalog; `run_readonly_sql` is included only when opted in, and the
+ * `propose_*` tools (which stage change sets, never writing the book) only when
+ * `proposalsEnabled`.
+ */
+export function createAgentToolCatalog(options: {
+  sqlToolEnabled: boolean;
+  proposalsEnabled?: boolean;
+}): AgentTool[] {
   const tools = [
     listAccounts,
     resolvePayee,
@@ -1399,5 +1897,15 @@ export function createAgentToolCatalog(options: { sqlToolEnabled: boolean }): Ag
     recurringBills,
     findAnomalies,
   ];
-  return options.sqlToolEnabled ? [...tools, runReadonlySql] : tools;
+  const base = options.sqlToolEnabled ? [...tools, runReadonlySql] : tools;
+  return options.proposalsEnabled === true
+    ? [
+        ...base,
+        proposeRecategorizeSplits,
+        proposeEditMemos,
+        proposeSetPayees,
+        proposeTaxLines,
+        proposeReconcileMarks,
+      ]
+    : base;
 }

@@ -1,0 +1,70 @@
+{
+  "closing_cents": 936226,
+  "gate_ok": true,
+  "lines": [
+    {
+      "amount_cents": -475,
+      "date": "2024-12-16",
+      "payee": "COFFEE HOUSE"
+    },
+    {
+      "amount_cents": 300000,
+      "date": "2024-12-18",
+      "payee": "PAYROLL DEPOSIT EXAMPLE CO"
+    },
+    {
+      "amount_cents": -8742,
+      "date": "2024-12-20",
+      "payee": "GROCERY MART"
+    },
+    {
+      "amount_cents": -15999,
+      "date": "2024-12-24",
+      "payee": "HOLIDAY GIFT SHOP"
+    },
+    {
+      "amount_cents": 421,
+      "date": "2024-12-31",
+      "payee": "INTEREST"
+    },
+    {
+      "amount_cents": -120000,
+      "date": "2025-01-02",
+      "payee": "RENT PAYMENT"
+    },
+    {
+      "amount_cents": -1599,
+      "date": "2025-01-03",
+      "payee": "STREAMING SERVICE"
+    },
+    {
+      "amount_cents": 300000,
+      "date": "2025-01-06",
+      "payee": "PAYROLL DEPOSIT EXAMPLE CO"
+    },
+    {
+      "amount_cents": -9250,
+      "date": "2025-01-08",
+      "payee": "CAR INSURANCE"
+    },
+    {
+      "amount_cents": -6480,
+      "date": "2025-01-10",
+      "payee": "RESTAURANT BISTRO"
+    },
+    {
+      "amount_cents": -4000,
+      "date": "2025-01-12",
+      "payee": "ATM CASH"
+    },
+    {
+      "amount_cents": 2350,
+      "date": "2025-01-14",
+      "payee": "REFUND ONLINE STORE"
+    }
+  ],
+  "opening_cents": 500000,
+  "period_end": "2025-01-14",
+  "period_start": "2024-12-15",
+  "sign": 1
+}

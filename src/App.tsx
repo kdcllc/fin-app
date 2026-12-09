@@ -19,6 +19,7 @@ import { BillsGridPage } from "./pages/BillsGridPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ChatPage } from "./pages/ChatPage";
+import { ProposalsPage } from "./pages/ProposalsPage";
 import { GnuCashPage } from "./pages/GnuCashPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
@@ -380,6 +381,8 @@ interface PinnedPageProps {
   onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
   onOpenRegister: (accountId: number) => void;
   onReconcile: (accountId: number) => void;
+  onOpenProposals: (changeSetId: number) => void;
+  focusChangeSetId: number | null;
 }
 
 function PinnedPage({
@@ -392,6 +395,8 @@ function PinnedPage({
   onSettingsUpdate,
   onOpenRegister,
   onReconcile,
+  onOpenProposals,
+  focusChangeSetId,
 }: PinnedPageProps) {
   switch (pageId) {
     case "settings":
@@ -422,7 +427,9 @@ function PinnedPage({
     case "reports":
       return <ReportsPage repos={repos} />;
     case "ask":
-      return <ChatPage repos={repos} />;
+      return <ChatPage repos={repos} onOpenProposals={onOpenProposals} />;
+    case "proposals":
+      return <ProposalsPage repos={repos} focusChangeSetId={focusChangeSetId} />;
     case "gnucash":
       return <GnuCashPage db={db} repos={repos} />;
   }
@@ -538,6 +545,11 @@ function ReadyShell({
   const handleReconcile = useCallback((accountId: number) => {
     dispatch({ type: "openReconcile", accountId });
   }, []);
+  const [focusChangeSetId, setFocusChangeSetId] = useState<number | null>(null);
+  const handleOpenProposals = useCallback((changeSetId: number) => {
+    setFocusChangeSetId(changeSetId);
+    dispatch({ type: "selectPage", pageId: "proposals" });
+  }, []);
   const handleReconcileClose = useCallback((accountId: number) => {
     dispatch({ type: "close", id: reconcileTabId(accountId) });
     dispatch({ type: "openRegister", accountId });
@@ -618,6 +630,8 @@ function ReadyShell({
                 onSettingsUpdate={onSettingsUpdate}
                 onOpenRegister={handleOpenRegister}
                 onReconcile={handleReconcile}
+                onOpenProposals={handleOpenProposals}
+                focusChangeSetId={focusChangeSetId}
               />
             ) : tab.kind === "register" ? (
               <RegisterPage

@@ -11,6 +11,8 @@ import { createAccountsRepo, type AccountsRepo } from "./repositories/accounts";
 import { createStatementsRepo, type StatementsRepo } from "./repositories/statements";
 import { createAgentQueriesRepo, type AgentQueriesRepo } from "./repositories/agent-queries";
 import { createChatRepo, type ChatRepo } from "./repositories/chat";
+import { createChangeSetsRepo, type ChangeSetsRepo } from "./repositories/change-sets";
+import { createPdfLayoutsRepo, type PdfLayoutsRepo } from "./repositories/pdf-layouts";
 import {
   createTaxLinesRepo,
   resolveEffectiveTaxLines,
@@ -237,6 +239,22 @@ export { createAgentQueriesRepo } from "./repositories/agent-queries";
 export type { AgentQueriesRepo } from "./repositories/agent-queries";
 export { createChatRepo } from "./repositories/chat";
 export type { ChatRepo } from "./repositories/chat";
+export { createChangeSetsRepo } from "./repositories/change-sets";
+export type { ChangeSetInsertInput, ChangeSetsRepo } from "./repositories/change-sets";
+export { createPdfLayoutsRepo } from "./repositories/pdf-layouts";
+export type {
+  PdfLayoutInput,
+  PdfLayoutRecord,
+  PdfLayoutSource,
+  PdfLayoutsRepo,
+} from "./repositories/pdf-layouts";
+export * from "./pdf-types";
+export * from "./pdf-statement";
+export * from "./pdf-ai";
+export * from "./change-set-types";
+export * from "./change-sets";
+export * from "./txf-types";
+export * from "./txf";
 export { createTaxLinesRepo, resolveEffectiveTaxLines };
 export type { TaxLinesRepo };
 export type {
@@ -467,6 +485,8 @@ export interface Repositories {
   accounts: AccountsRepo;
   agentQueries: AgentQueriesRepo;
   chat: ChatRepo;
+  changeSets: ChangeSetsRepo;
+  pdfLayouts: PdfLayoutsRepo;
   taxLines: TaxLinesRepo;
   accountViews: AccountViewsRepo;
   categories: CategoriesRepo;
@@ -478,8 +498,8 @@ export interface Repositories {
   statements: StatementsRepo;
   /**
    * Run a prebuilt statement list as ONE atomic SQLite transaction in a
-   * single round trip — the import-commit path. Must not be called inside
-   * `withTransaction` (SQLite cannot nest transactions).
+   * single round trip — the import-commit path. Inside `withTransaction` the
+   * statements run inline, atomic with the outer transaction.
    */
   batch(statements: BatchStatement[]): Promise<ExecuteResult[]>;
   /** Execute repository operations atomically in one transaction. */
@@ -494,6 +514,8 @@ export function createRepositories(db: Database): Repositories {
       accounts: createAccountsRepo(database, ledger),
       agentQueries: createAgentQueriesRepo(database),
       chat: createChatRepo(database),
+      changeSets: createChangeSetsRepo(database),
+      pdfLayouts: createPdfLayoutsRepo(database),
       taxLines: createTaxLinesRepo(database),
       accountViews: createAccountViewsRepo(database),
       categories: createCategoriesRepo(database, ledger),

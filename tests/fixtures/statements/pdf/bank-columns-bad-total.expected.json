@@ -1,0 +1,80 @@
+{
+  "closing_cents": 575736,
+  "gate_ok": false,
+  "lines": [
+    {
+      "amount_cents": -6423,
+      "date": "2025-03-03",
+      "payee": "POS PURCHASE GROCERY MART"
+    },
+    {
+      "amount_cents": 250000,
+      "date": "2025-03-04",
+      "payee": "ACH DEPOSIT PAYROLL EXAMPLE CO"
+    },
+    {
+      "amount_cents": -45000,
+      "date": "2025-03-05",
+      "payee": "CHECK 1041"
+    },
+    {
+      "amount_cents": -100000,
+      "date": "2025-03-07",
+      "payee": "ONLINE TRANSFER TO CHECKING"
+    },
+    {
+      "amount_cents": -6000,
+      "date": "2025-03-10",
+      "payee": "ATM WITHDRAWAL MAIN ST"
+    },
+    {
+      "amount_cents": 312,
+      "date": "2025-03-12",
+      "payee": "INTEREST PAID"
+    },
+    {
+      "amount_cents": 150000,
+      "date": "2025-03-14",
+      "payee": "WIRE TRANSFER FROM EXAMPLE HOLDINGS LLC REF 8841"
+    },
+    {
+      "amount_cents": -4218,
+      "date": "2025-03-17",
+      "payee": "POS PURCHASE FUEL STOP"
+    },
+    {
+      "amount_cents": -1200,
+      "date": "2025-03-19",
+      "payee": "MONTHLY SERVICE FEE"
+    },
+    {
+      "amount_cents": 8999,
+      "date": "2025-03-21",
+      "payee": "ACH DEPOSIT REFUND"
+    },
+    {
+      "amount_cents": -11876,
+      "date": "2025-03-24",
+      "payee": "UTILITY BILL ELECTRIC"
+    },
+    {
+      "amount_cents": -2315,
+      "date": "2025-03-26",
+      "payee": "POS PURCHASE PHARMACY"
+    },
+    {
+      "amount_cents": -30000,
+      "date": "2025-03-28",
+      "payee": "CHECK 1042"
+    },
+    {
+      "amount_cents": 250000,
+      "date": "2025-03-31",
+      "payee": "ACH DEPOSIT PAYROLL EXAMPLE CO"
+    }
+  ],
+  "opening_cents": 123456,
+  "period_end": "2025-03-31",
+  "period_start": "2025-03-01",
+  "sign": 1
+}

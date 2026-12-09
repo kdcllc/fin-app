@@ -1,0 +1,699 @@
+//! PDF text extraction and page rendering through PDFium (commands implemented in task 03).
+//!
+//! Text-run geometry is f32 PDF points; it is layout data only, never money.
+
+use pdfium_render::prelude::*;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct PdfTextRun {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub font_size: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct PdfTextPage {
+    pub index: u32,
+    pub width: f32,
+    pub height: f32,
+    pub runs: Vec<PdfTextRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct PdfTextDocument {
+    pub page_count: u32,
+    pub pages: Vec<PdfTextPage>,
+    pub has_text_layer: bool,
+    /// Lowercase hex SHA-256 of the file bytes.
+    pub sha256: String,
+}
+
+static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+/// Maximum PDF size and page count (mirror of `PDF_MAX_BYTES` / `PDF_MAX_PAGES` in `pdf-types.ts`).
+pub(crate) const PDF_MAX_BYTES: u64 = 25 * 1024 * 1024;
+pub(crate) const PDF_MAX_PAGES: u32 = 60;
+const PASSWORD_MSG: &str = "This PDF is password-protected; remove the password and try again.";
+const NOT_PDF_MSG: &str = "not a PDF";
+
+/// PDFium is not thread-safe: every PDFium call in this module holds this lock.
+static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
+static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
+
+/// Record the Tauri resource `pdfium/` directory (called once at app setup).
+pub(crate) fn set_resource_dir(dir: PathBuf) {
+    let _ = RESOURCE_DIR.set(dir);
+}
+
+/// Candidate directories in lookup order (goal D14): Tauri resource dir, `src-tauri/pdfium/`,
+/// then `PDFIUM_DYNAMIC_LIB_PATH`.
+fn candidate_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(d) = RESOURCE_DIR.get() {
+        dirs.push(d.clone());
+    }
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("pdfium"));
+    if let Some(env) = std::env::var_os("PDFIUM_DYNAMIC_LIB_PATH") {
+        if !env.is_empty() {
+            dirs.push(PathBuf::from(env));
+        }
+    }
+    dirs
+}
+
+/// Try each directory in order; the error names every path tried.
+fn bind_from(dirs: &[PathBuf]) -> Result<Pdfium, String> {
+    let mut tried = Vec::new();
+    for dir in dirs {
+        let lib = Pdfium::pdfium_platform_library_name_at_path(dir);
+        match Pdfium::bind_to_library(&lib) {
+            Ok(bindings) => return Ok(Pdfium::new(bindings)),
+            Err(e) => tried.push(format!("{} ({e})", lib.display())),
+        }
+    }
+    Err(format!(
+        "PDFium library not found; tried: {}",
+        tried.join("; ")
+    ))
+}
+
+/// Lazy, process-wide PDFium binding.
+pub(crate) fn pdfium() -> Result<&'static Pdfium, String> {
+    PDFIUM
+        .get_or_init(|| bind_from(&candidate_dirs()))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn lock_pdfium() -> std::sync::MutexGuard<'static, ()> {
+    PDFIUM_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Read a PDF (read-only), enforcing existence, size cap and the `%PDF-` header.
+fn read_pdf_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    if !path.exists() {
+        return Err(format!("PDF file not found: {}", path.display()));
+    }
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read PDF: {e}"))?;
+    if meta.is_dir() {
+        return Err(format!(
+            "cannot read PDF: {} is a directory",
+            path.display()
+        ));
+    }
+    if meta.len() > PDF_MAX_BYTES {
+        return Err(format!(
+            "PDF is too large: {} bytes (limit {PDF_MAX_BYTES})",
+            meta.len()
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read PDF: {e}"))?;
+    // PDF readers accept the header anywhere in the first 1024 bytes.
+    let head = &bytes[..bytes.len().min(1024)];
+    if !head.windows(5).any(|w| w == b"%PDF-") {
+        return Err(NOT_PDF_MSG.into());
+    }
+    Ok(bytes)
+}
+
+fn map_load_error(e: PdfiumError) -> String {
+    match e {
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
+            PASSWORD_MSG.into()
+        }
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => {
+            NOT_PDF_MSG.into()
+        }
+        other => format!("cannot open PDF: {other}"),
+    }
+}
+
+fn check_page_count(count: u32) -> Result<(), String> {
+    if count > PDF_MAX_PAGES {
+        return Err(format!(
+            "PDF has {count} pages; the limit is {PDF_MAX_PAGES}"
+        ));
+    }
+    Ok(())
+}
+
+/// One visible (non-whitespace) character with PDF-space bounds (origin bottom-left).
+struct Glyph {
+    c: char,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    baseline: f32,
+    size: f32,
+    /// A whitespace character preceded this glyph in the content stream.
+    space_before: bool,
+}
+
+fn collect_glyphs(page: &PdfPage) -> Result<Vec<Glyph>, String> {
+    let text = page
+        .text()
+        .map_err(|e| format!("cannot read PDF text: {e}"))?;
+    let mut glyphs = Vec::new();
+    let mut pending_space = false;
+    for ch in text.chars().iter() {
+        let Some(c) = ch.unicode_char() else { continue };
+        if c.is_control() || ch.is_generated().unwrap_or(false) {
+            continue;
+        }
+        if c.is_whitespace() {
+            pending_space = true;
+            continue;
+        }
+        let size = ch.scaled_font_size().value;
+        let baseline = ch.origin_y().map(|v| v.value).ok();
+        let b = ch.loose_bounds().or_else(|_| ch.tight_bounds());
+        let (left, right, top, bottom) = match b {
+            Ok(r) => (
+                r.left().value,
+                r.right().value,
+                r.top().value,
+                r.bottom().value,
+            ),
+            Err(_) => {
+                // Never drop a visible character: fall back to origin + font size.
+                let ox = ch.origin_x().map(|v| v.value).unwrap_or(0.0);
+                let oy = baseline.unwrap_or(0.0);
+                (ox, ox + size * 0.5, oy + size, oy)
+            }
+        };
+        glyphs.push(Glyph {
+            c,
+            left,
+            right,
+            top,
+            bottom,
+            baseline: baseline.unwrap_or(bottom),
+            size,
+            space_before: pending_space,
+        });
+        pending_space = false;
+    }
+    Ok(glyphs)
+}
+
+/// Group glyphs into lines (same baseline) and split each line into runs at gaps
+/// > 1.5 x average glyph width. Output is top-to-bottom, then left-to-right; y is top-left origin.
+fn build_runs(mut glyphs: Vec<Glyph>, page_height: f32) -> Vec<PdfTextRun> {
+    glyphs.sort_by(|a, b| b.baseline.total_cmp(&a.baseline));
+    let mut lines: Vec<Vec<Glyph>> = Vec::new();
+    for g in glyphs {
+        match lines.last_mut() {
+            Some(line)
+                if (line[0].baseline - g.baseline).abs() <= 0.3 * g.size.max(line[0].size) =>
+            {
+                line.push(g)
+            }
+            _ => lines.push(vec![g]),
+        }
+    }
+    let mut runs = Vec::new();
+    for mut line in lines {
+        line.sort_by(|a, b| a.left.total_cmp(&b.left));
+        let avg = line.iter().map(|g| g.right - g.left).sum::<f32>() / line.len() as f32;
+        let mut cur: Vec<Glyph> = Vec::new();
+        let mut text = String::new();
+        let flush = |cur: &mut Vec<Glyph>, text: &mut String, runs: &mut Vec<PdfTextRun>| {
+            if cur.is_empty() {
+                return;
+            }
+            let left = cur.iter().map(|g| g.left).fold(f32::MAX, f32::min);
+            let right = cur.iter().map(|g| g.right).fold(f32::MIN, f32::max);
+            let top = cur.iter().map(|g| g.top).fold(f32::MIN, f32::max);
+            let bottom = cur.iter().map(|g| g.bottom).fold(f32::MAX, f32::min);
+            let size = cur.iter().map(|g| g.size).fold(0.0, f32::max);
+            runs.push(PdfTextRun {
+                text: std::mem::take(text),
+                x: left,
+                y: page_height - top,
+                width: right - left,
+                height: top - bottom,
+                font_size: size,
+            });
+            cur.clear();
+        };
+        for g in line {
+            if let Some(prev) = cur.last() {
+                let gap = g.left - prev.right;
+                if gap > 1.5 * avg {
+                    flush(&mut cur, &mut text, &mut runs);
+                } else if g.space_before || gap > 0.2 * avg {
+                    text.push(' ');
+                }
+            }
+            text.push(g.c);
+            cur.push(g);
+        }
+        flush(&mut cur, &mut text, &mut runs);
+    }
+    runs.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    runs
+}
+
+fn extract_text_blocking(path: &Path) -> Result<PdfTextDocument, String> {
+    let bytes = read_pdf_bytes(path)?;
+    let sha256 = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let pdfium = pdfium()?;
+    let _guard = lock_pdfium();
+    let doc = pdfium
+        .load_pdf_from_byte_slice(&bytes, None)
+        .map_err(map_load_error)?;
+    let page_count = doc.pages().len() as u32;
+    check_page_count(page_count)?;
+    let mut pages = Vec::with_capacity(page_count as usize);
+    let mut has_text_layer = false;
+    for (i, page) in doc.pages().iter().enumerate() {
+        let (width, height) = (page.width().value, page.height().value);
+        let glyphs = collect_glyphs(&page)?;
+        has_text_layer |= !glyphs.is_empty();
+        pages.push(PdfTextPage {
+            index: i as u32,
+            width,
+            height,
+            runs: build_runs(glyphs, height),
+        });
+    }
+    Ok(PdfTextDocument {
+        page_count,
+        pages,
+        has_text_layer,
+        sha256,
+    })
+}
+
+/// Render one page to RGB at `dpi` (clamped to 72..=300) on a white background.
+pub(crate) fn render_page_rgb(
+    path: &Path,
+    page_index: u32,
+    dpi: u32,
+) -> Result<image::RgbImage, String> {
+    let dpi = dpi.clamp(72, 300);
+    let bytes = read_pdf_bytes(path)?;
+    let pdfium = pdfium()?;
+    let _guard = lock_pdfium();
+    let doc = pdfium
+        .load_pdf_from_byte_slice(&bytes, None)
+        .map_err(map_load_error)?;
+    let count = doc.pages().len() as u32;
+    check_page_count(count)?;
+    if page_index >= count {
+        return Err(format!(
+            "page {page_index} is out of range (document has {count} pages)"
+        ));
+    }
+    let page = doc
+        .pages()
+        .get(page_index as u16)
+        .map_err(|e| format!("cannot load page: {e}"))?;
+    let scale = dpi as f32 / 72.0;
+    let w = ((page.width().value * scale).round() as i32).max(1);
+    let h = ((page.height().value * scale).round() as i32).max(1);
+    let config = PdfRenderConfig::new()
+        .set_fixed_size(w, h)
+        .set_clear_color(PdfColor::WHITE);
+    let bitmap = page
+        .render_with_config(&config)
+        .map_err(|e| format!("cannot render page: {e}"))?;
+    let rgba = bitmap.as_rgba_bytes();
+    let (bw, bh) = (bitmap.width() as u32, bitmap.height() as u32);
+    let mut rgb = Vec::with_capacity((bw * bh * 3) as usize);
+    for px in rgba.chunks_exact(4) {
+        rgb.extend_from_slice(&px[..3]);
+    }
+    image::RgbImage::from_raw(bw, bh, rgb).ok_or_else(|| "rendered bitmap size mismatch".into())
+}
+
+fn render_png_blocking(path: &Path, page_index: u32, dpi: u32) -> Result<Vec<u8>, String> {
+    let img = render_page_rgb(path, page_index, dpi)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|e| format!("cannot encode PNG: {e}"))?;
+    Ok(out.into_inner())
+}
+
+#[tauri::command]
+pub async fn pdf_extract_text(path: String) -> Result<PdfTextDocument, String> {
+    tauri::async_runtime::spawn_blocking(move || extract_text_blocking(Path::new(&path)))
+        .await
+        .map_err(|e| format!("PDF task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn pdf_render_page(
+    path: String,
+    page_index: u32,
+    dpi: u32,
+) -> Result<tauri::ipc::Response, String> {
+    let png = tauri::async_runtime::spawn_blocking(move || {
+        render_png_blocking(Path::new(&path), page_index, dpi)
+    })
+    .await
+    .map_err(|e| format!("PDF task failed: {e}"))??;
+    Ok(tauri::ipc::Response::new(png))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn ci() -> bool {
+        std::env::var_os("CI").is_some()
+    }
+
+    /// `Some(())` when PDFium is available; skips (None) locally, panics under `CI`.
+    fn pdfium_or_skip(name: &str) -> Option<()> {
+        match pdfium() {
+            Ok(_) => Some(()),
+            Err(e) => {
+                assert!(!ci(), "{name}: PDFium unavailable under CI: {e}");
+                eprintln!("SKIP {name}: PDFium library absent ({e})");
+                None
+            }
+        }
+    }
+
+    fn temp_dir() -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let d = std::env::temp_dir().join(format!("fin-app-pdf-{nanos}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).expect("mkdir");
+        d
+    }
+
+    /// Text placements: (x, baseline y from bottom, text, font size).
+    fn make_text_pdf(dir: &Path, name: &str, items: &[(f32, f32, &str, f32)]) -> PathBuf {
+        let _g = lock_pdfium();
+        let p = pdfium().unwrap();
+        let mut doc = p.create_new_pdf().unwrap();
+        let font = doc.fonts_mut().helvetica();
+        let mut page = doc
+            .pages_mut()
+            .create_page_at_end(PdfPagePaperSize::from_points(
+                PdfPoints::new(612.0),
+                PdfPoints::new(792.0),
+            ))
+            .unwrap();
+        for (x, y, t, s) in items {
+            page.objects_mut()
+                .create_text_object(
+                    PdfPoints::new(*x),
+                    PdfPoints::new(*y),
+                    t,
+                    font,
+                    PdfPoints::new(*s),
+                )
+                .unwrap();
+        }
+        let path = dir.join(name);
+        doc.save_to_file(&path).unwrap();
+        path
+    }
+
+    fn make_image_pdf(dir: &Path) -> PathBuf {
+        let _g = lock_pdfium();
+        let p = pdfium().unwrap();
+        let mut doc = p.create_new_pdf().unwrap();
+        let mut page = doc
+            .pages_mut()
+            .create_page_at_end(PdfPagePaperSize::from_points(
+                PdfPoints::new(200.0),
+                PdfPoints::new(100.0),
+            ))
+            .unwrap();
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            10,
+            10,
+            image::Rgb([200, 0, 0]),
+        ));
+        page.objects_mut()
+            .create_image_object(
+                PdfPoints::new(10.0),
+                PdfPoints::new(10.0),
+                &img,
+                Some(PdfPoints::new(50.0)),
+                Some(PdfPoints::new(50.0)),
+            )
+            .unwrap();
+        let path = dir.join("image-only.pdf");
+        doc.save_to_file(&path).unwrap();
+        path
+    }
+
+    fn make_blank_pdf(dir: &Path, name: &str, pages: usize) -> PathBuf {
+        let _g = lock_pdfium();
+        let p = pdfium().unwrap();
+        let mut doc = p.create_new_pdf().unwrap();
+        for _ in 0..pages {
+            doc.pages_mut()
+                .create_page_at_end(PdfPagePaperSize::from_points(
+                    PdfPoints::new(100.0),
+                    PdfPoints::new(100.0),
+                ))
+                .unwrap();
+        }
+        let path = dir.join(name);
+        doc.save_to_file(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn missing_library_error_lists_tried_paths() {
+        let a = std::env::temp_dir().join("fin-app-no-pdfium-a");
+        let b = std::env::temp_dir().join("fin-app-no-pdfium-b");
+        let err = bind_from(&[a.clone(), b.clone()]).err().unwrap();
+        assert!(err.contains("PDFium library not found"), "{err}");
+        for d in [&a, &b] {
+            let lib = Pdfium::pdfium_platform_library_name_at_path(d);
+            assert!(err.contains(&format!("{} (", lib.display())), "{err}");
+        }
+    }
+
+    #[test]
+    fn pdfium_binds_fetched_library() {
+        let dirs = candidate_dirs();
+        assert!(dirs
+            .iter()
+            .any(|d| d.ends_with("pdfium") && d.starts_with(env!("CARGO_MANIFEST_DIR"))));
+        match pdfium() {
+            Ok(_) => {}
+            Err(e) if ci() => panic!("pdfium should bind under CI: {e}"),
+            Err(e) => eprintln!("SKIP pdfium_binds_fetched_library: {e}"),
+        }
+    }
+
+    #[test]
+    fn document_serializes_snake_case() {
+        let d = PdfTextDocument {
+            page_count: 1,
+            pages: vec![],
+            has_text_layer: false,
+            sha256: "ab".into(),
+        };
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["page_count"], 1);
+        assert_eq!(v["has_text_layer"], false);
+    }
+
+    #[test]
+    fn refuses_missing_directory_and_oversize() {
+        let dir = temp_dir();
+        let e = extract_text_blocking(&dir.join("nope.pdf")).unwrap_err();
+        assert!(e.contains("not found"), "{e}");
+        let e = extract_text_blocking(&dir).unwrap_err();
+        assert!(e.contains("is a directory"), "{e}");
+        let big = dir.join("big.pdf");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(PDF_MAX_BYTES + 1).unwrap();
+        let e = extract_text_blocking(&big).unwrap_err();
+        assert!(e.contains("too large"), "{e}");
+    }
+
+    #[test]
+    fn refuses_non_pdf_bytes() {
+        let dir = temp_dir();
+        let p = dir.join("x.pdf");
+        std::fs::write(&p, b"hello, definitely not a pdf").unwrap();
+        assert_eq!(extract_text_blocking(&p).unwrap_err(), "not a PDF");
+        assert_eq!(render_page_rgb(&p, 0, 72).unwrap_err(), "not a PDF");
+    }
+
+    #[test]
+    fn password_and_format_errors_map_to_messages() {
+        assert_eq!(
+            map_load_error(PdfiumError::PdfiumLibraryInternalError(
+                PdfiumInternalError::PasswordError
+            )),
+            "This PDF is password-protected; remove the password and try again."
+        );
+        assert_eq!(
+            map_load_error(PdfiumError::PdfiumLibraryInternalError(
+                PdfiumInternalError::FormatError
+            )),
+            "not a PDF"
+        );
+    }
+
+    #[test]
+    fn page_limit_message() {
+        assert!(check_page_count(PDF_MAX_PAGES).is_ok());
+        let e = check_page_count(PDF_MAX_PAGES + 1).unwrap_err();
+        assert!(e.contains("61 pages") && e.contains("limit is 60"), "{e}");
+    }
+
+    #[test]
+    fn build_runs_orders_by_y_then_x_with_mixed_font_sizes() {
+        let g = |c: char, left: f32, baseline: f32, size: f32| Glyph {
+            c,
+            left,
+            right: left + 5.0,
+            top: baseline + size * 0.8,
+            bottom: baseline,
+            baseline,
+            size,
+            space_before: false,
+        };
+        // Small run sits left on a slightly higher baseline; big run is to the right
+        // with a taller glyph box, so its top-left y is smaller despite the lower baseline.
+        let glyphs = vec![g('a', 0.0, 102.0, 10.0), g('B', 100.0, 100.0, 20.0)];
+        let runs = build_runs(glyphs, 800.0);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].text, "B");
+        assert_eq!(runs[1].text, "a");
+        assert!(runs[0].y < runs[1].y);
+    }
+
+    #[test]
+    fn extracts_runs_in_order_with_geometry() {
+        if pdfium_or_skip("extracts_runs_in_order_with_geometry").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        // Placed out of reading order on purpose; "Total" and "12.34" are far apart (separate runs).
+        let path = make_text_pdf(
+            &dir,
+            "t.pdf",
+            &[
+                (72.0, 600.0, "Total", 12.0),
+                (400.0, 600.0, "12.34", 12.0),
+                (72.0, 700.0, "Hello World", 12.0),
+            ],
+        );
+        let doc = extract_text_blocking(&path).unwrap();
+        assert_eq!(doc.page_count, 1);
+        assert!(doc.has_text_layer);
+        assert_eq!(doc.sha256.len(), 64);
+        let bytes = std::fs::read(&path).unwrap();
+        let expect = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        assert_eq!(doc.sha256, expect);
+        let page = &doc.pages[0];
+        assert_eq!((page.width, page.height), (612.0, 792.0));
+        let texts: Vec<&str> = page.runs.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["Hello World", "Total", "12.34"]);
+        // Every character covered exactly once.
+        let covered: String = page
+            .runs
+            .iter()
+            .flat_map(|r| r.text.chars())
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert_eq!(covered, "HelloWorldTotal12.34");
+        // Geometry: x within 1 pt; baseline (bottom of loose box is below it by <= font size).
+        let xs = [72.0, 72.0, 400.0];
+        let baselines = [700.0, 600.0, 600.0];
+        for ((r, x), b) in page.runs.iter().zip(xs).zip(baselines) {
+            assert!((r.x - x).abs() <= 1.0, "x {} vs {x}", r.x);
+            let top_pdf = 792.0 - r.y;
+            let bottom_pdf = top_pdf - r.height;
+            assert!(
+                bottom_pdf <= b + 1.0 && b - bottom_pdf <= 12.0,
+                "{r:?} baseline {b}"
+            );
+            assert!(top_pdf >= b && top_pdf - b <= 14.0, "{r:?}");
+            assert!(r.width > 0.0 && (r.font_size - 12.0).abs() < 0.5);
+        }
+        // y ascending (top-left origin).
+        assert!(page.runs[0].y < page.runs[1].y);
+    }
+
+    #[test]
+    fn image_only_pdf_has_no_text_layer() {
+        if pdfium_or_skip("image_only_pdf_has_no_text_layer").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        let doc = extract_text_blocking(&make_image_pdf(&dir)).unwrap();
+        assert!(!doc.has_text_layer);
+        assert!(doc.pages[0].runs.is_empty());
+        assert_eq!((doc.pages[0].width, doc.pages[0].height), (200.0, 100.0));
+    }
+
+    #[test]
+    fn refuses_documents_over_page_limit() {
+        if pdfium_or_skip("refuses_documents_over_page_limit").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        let p = make_blank_pdf(&dir, "many.pdf", 61);
+        let e = extract_text_blocking(&p).unwrap_err();
+        assert!(e.contains("61 pages") && e.contains("limit is 60"), "{e}");
+        let ok = make_blank_pdf(&dir, "sixty.pdf", 60);
+        assert_eq!(extract_text_blocking(&ok).unwrap().page_count, 60);
+    }
+
+    #[test]
+    fn render_size_follows_dpi_and_clamps() {
+        if pdfium_or_skip("render_size_follows_dpi_and_clamps").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        let p = make_image_pdf(&dir); // 200 x 100 pt
+        let img = render_page_rgb(&p, 0, 144).unwrap();
+        assert_eq!((img.width(), img.height()), (400, 200));
+        assert_eq!(img.get_pixel(1, 1).0, [255, 255, 255]); // white background
+                                                            // Image at (10..60, 10..60) pt from bottom: red pixel inside it.
+        let red = img.get_pixel(60, 200 - 60);
+        assert!(red.0[0] > 150 && red.0[1] < 80, "{red:?}");
+        let low = render_page_rgb(&p, 0, 10).unwrap();
+        assert_eq!((low.width(), low.height()), (200, 100));
+        let high = render_page_rgb(&p, 0, 9999).unwrap();
+        assert_eq!((high.width(), high.height()), (833, 417));
+        let e = render_page_rgb(&p, 1, 72).unwrap_err();
+        assert!(e.contains("out of range"), "{e}");
+    }
+
+    #[test]
+    fn render_png_bytes_decode_to_page_size() {
+        if pdfium_or_skip("render_png_bytes_decode_to_page_size").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        let p = make_image_pdf(&dir);
+        let png = render_png_blocking(&p, 0, 72).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let img = image::load_from_memory(&png).unwrap();
+        assert_eq!((img.width(), img.height()), (200, 100));
+    }
+}

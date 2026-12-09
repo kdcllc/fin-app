@@ -3,16 +3,22 @@
  * target account, review every line, commit, and browse import history with undo.
  * Data access goes through `repos` and the core public entry only; money is integer cents.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   applyCsvMapping,
   commitStatementImport,
   decodeStatementBytes,
+  extractPdfStatement,
+  extractPdfWithVision,
+  learnPdfLayout,
   listStatementImports,
   parseCsvTable,
+  parsePdfWithLearnedLayout,
   parseStatementFile,
   planStatementImport,
+  savePdfLayout,
+  suggestAccountForPdf,
   suggestAccountForStatement,
   suggestCsvProfile,
   undoStatementImport,
@@ -22,7 +28,12 @@ import {
   type CsvTable,
   type LedgerAccount,
   type LineDecision,
+  type LlmProvider,
   type ParsedStatementFile,
+  type PdfExtractionMethod,
+  type PdfParseOutcome,
+  type PdfPort,
+  type PdfTextDocument,
   type PlanLineStatus,
   type Repositories,
   type StatementImportPlan,
@@ -46,7 +57,11 @@ import {
   type DataTableColumn,
 } from "../components";
 import { readStatementFile } from "../statement-file";
+import { tauriPdfPort } from "../pdf-file";
+import { loadAiSettings } from "../ai-settings";
+import { createOllamaProvider, llmListModels } from "../llm-bridge";
 import { WizardSteps } from "./statements/WizardSteps";
+import { PdfStatementPanel } from "./statements/PdfStatementPanel";
 
 export interface StatementsPageProps {
   repos: Repositories;
@@ -55,7 +70,28 @@ export interface StatementsPageProps {
   onReconcile?: (accountId: number) => void;
   pickStatementPath?: () => Promise<string | null>;
   readFile?: (path: string) => Promise<Uint8Array>;
+  /** PDF access (defaults to the Tauri `pdf_*` / `ocr_*` commands). */
+  pdfPort?: PdfPort;
+  /**
+   * The configured model for the AI retries. `undefined` builds it from the AI settings;
+   * `null` means no model is configured. `capabilities` is the model's capability list when
+   * known (null/absent: unknown, no vision pre-check).
+   */
+  llm?: LlmConfig | null;
 }
+
+export interface LlmConfig {
+  provider: LlmProvider;
+  model: string;
+  capabilities?: string[] | null;
+}
+
+const PDF_METHOD_LABELS: Record<PdfExtractionMethod, string> = {
+  text: "Text",
+  ocr: "OCR",
+  layout_ai: "AI layout",
+  vision: "Vision",
+};
 
 type Delimiter = "," | ";" | "\t";
 
@@ -187,12 +223,26 @@ export function StatementsPage({
   onReconcile,
   pickStatementPath,
   readFile,
+  pdfPort = tauriPdfPort,
+  llm: llmProp,
 }: StatementsPageProps) {
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [contentHash, setContentHash] = useState("");
-  const [format, setFormat] = useState<"ofx" | "csv" | null>(null);
+  const [format, setFormat] = useState<"ofx" | "csv" | "pdf" | null>(null);
+  const [pdfPath, setPdfPath] = useState<string | null>(null);
+  const [pdfDoc, setPdfDoc] = useState<PdfTextDocument | null>(null);
+  const [outcome, setOutcome] = useState<PdfParseOutcome | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [ocrInstalled, setOcrInstalled] = useState(false);
+  const [saveLayout, setSaveLayout] = useState(false);
+  const [activeRequest, setActiveRequest] = useState<string | null>(null);
+  const [defaultLlm, setDefaultLlm] = useState<LlmConfig | null>(null);
+  const pdfSeq = useRef(0);
+  const requestCounter = useRef(0);
+  const llm = llmProp !== undefined ? llmProp : defaultLlm;
   const [parsed, setParsed] = useState<ParsedStatementFile | null>(null);
   const [statementIndex, setStatementIndex] = useState(0);
   const [table, setTable] = useState<CsvTable | null>(null);
@@ -242,6 +292,39 @@ export function StatementsPage({
     };
   }, [repos]);
 
+  useEffect(() => {
+    if (llmProp !== undefined) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const settings = await loadAiSettings();
+        if (
+          cancelled ||
+          typeof settings.primaryModel !== "string" ||
+          settings.primaryModel === ""
+        ) {
+          return;
+        }
+        const model = settings.primaryModel;
+        let capabilities: string[] | null = null;
+        try {
+          const models = await llmListModels(settings.baseUrl);
+          const found = Array.isArray(models) ? models.find((m) => m.name === model) : undefined;
+          capabilities = found !== undefined ? found.capabilities : null;
+        } catch {
+          capabilities = null;
+        }
+        if (cancelled) return;
+        setDefaultLlm({ provider: createOllamaProvider(settings.baseUrl), model, capabilities });
+      } catch {
+        // no model configured: the AI retries stay hidden
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [llmProp]);
+
   const openAccounts = accounts.filter((a) => !a.placeholder && !a.archived);
   const targetAccounts = openAccounts.filter((a) => a.type === "ASSET" || a.type === "LIABILITY");
   const targetId = accountId === "" ? null : Number(accountId);
@@ -251,11 +334,136 @@ export function StatementsPage({
       ? (parsed?.statements[statementIndex] ?? null)
       : format === "csv"
         ? (applied?.file.statements[0] ?? null)
-        : null;
+        : format === "pdf"
+          ? outcome?.status === "ok"
+            ? outcome.statement
+            : null
+          : null;
 
   function clearReview() {
     setPlan(null);
     setChoices({});
+  }
+
+  function resetPdf() {
+    pdfSeq.current += 1;
+    setPdfPath(null);
+    setPdfDoc(null);
+    setOutcome(null);
+    setPdfBusy(false);
+    setPdfError(null);
+    setActiveRequest(null);
+    setSaveLayout(false);
+  }
+
+  function adoptOutcome(next: PdfParseOutcome, suggestAccount: boolean) {
+    setOutcome(next);
+    setSaveLayout(next.method === "layout_ai");
+    clearReview();
+    if (suggestAccount && next.status === "ok") {
+      void suggestAccountForPdf(repos, next.fingerprint)
+        .then((id) => {
+          if (id !== null) setAccountId(String(id));
+        })
+        .catch((e: unknown) => setError(errorMessage(e)));
+    }
+  }
+
+  async function handleChoosePdf(path: string, name: string) {
+    resetPdf();
+    const seq = pdfSeq.current;
+    // One text extraction serves the document view and the retry calls.
+    const docPromise = pdfPort.extractText(path);
+    const doc = await docPromise;
+    const first = await extractPdfStatement(
+      repos,
+      { ...pdfPort, extractText: () => docPromise },
+      path,
+    );
+    if (seq !== pdfSeq.current) return;
+    let installed: boolean;
+    try {
+      installed = (await pdfPort.ocrStatus()).installed === true;
+    } catch {
+      installed = false;
+    }
+    if (seq !== pdfSeq.current) return;
+    clearReview();
+    setApplied(null);
+    setParsed(null);
+    setTable(null);
+    setBytes(null);
+    setFormat("pdf");
+    setFileName(name);
+    setContentHash(first.content_hash);
+    setStatementIndex(0);
+    setPdfPath(path);
+    setPdfDoc(doc);
+    setOcrInstalled(installed);
+    setAccountId("");
+    adoptOutcome(first, true);
+  }
+
+  async function runPdfAction(work: () => Promise<PdfParseOutcome>) {
+    const seq = pdfSeq.current;
+    setPdfBusy(true);
+    setPdfError(null);
+    try {
+      const next = await work();
+      if (seq !== pdfSeq.current) return;
+      adoptOutcome(next, true);
+    } catch (e) {
+      if (seq === pdfSeq.current) setPdfError(errorMessage(e));
+    } finally {
+      if (seq === pdfSeq.current) {
+        setPdfBusy(false);
+        setActiveRequest(null);
+      }
+    }
+  }
+
+  function newRequestId(): string {
+    requestCounter.current += 1;
+    return `statements-pdf-${requestCounter.current}`;
+  }
+
+  function handleTryOcr() {
+    if (pdfPath === null) return;
+    const path = pdfPath;
+    void runPdfAction(() => extractPdfStatement(repos, pdfPort, path, { method: "ocr" }));
+  }
+
+  function handleLearnLayout() {
+    if (pdfDoc === null || llm === null) return;
+    const doc = pdfDoc;
+    const requestId = newRequestId();
+    setActiveRequest(requestId);
+    void runPdfAction(async () => {
+      const layout = await learnPdfLayout(llm.provider, llm.model, doc, {
+        requestId,
+        capabilities: llm.capabilities ?? null,
+      });
+      return parsePdfWithLearnedLayout(doc, layout);
+    });
+  }
+
+  function handleTryVision() {
+    if (pdfDoc === null || pdfPath === null || llm === null) return;
+    const doc = pdfDoc;
+    const path = pdfPath;
+    const requestId = newRequestId();
+    setActiveRequest(requestId);
+    void runPdfAction(() =>
+      extractPdfWithVision(llm.provider, llm.model, pdfPort, doc, path, {
+        requestId,
+        capabilities: llm.capabilities ?? null,
+      }),
+    );
+  }
+
+  function handleCancelPdf() {
+    if (llm === null || activeRequest === null) return;
+    void Promise.resolve(llm.provider.cancel(activeRequest)).catch(() => undefined);
   }
 
   async function handleChoose() {
@@ -266,7 +474,7 @@ export function StatementsPage({
             multiple: false,
             directory: false,
             title: "Choose a bank statement",
-            filters: [{ name: "Bank statement", extensions: ["ofx", "qfx", "csv"] }],
+            filters: [{ name: "Bank statement", extensions: ["ofx", "qfx", "csv", "pdf"] }],
           }));
       if (path === null || path === undefined) return;
       setError(null);
@@ -274,9 +482,14 @@ export function StatementsPage({
       setReconcileOffer(null);
       setCommitted(false);
       const name = basename(path);
+      if (name.toLowerCase().endsWith(".pdf")) {
+        await handleChoosePdf(path, name);
+        return;
+      }
       const data = await (readFile ?? readStatementFile)(path);
       const result = await parseStatementFile(name, data);
       clearReview();
+      resetPdf();
       setApplied(null);
       setFileName(name);
       setBytes(data);
@@ -382,12 +595,28 @@ export function StatementsPage({
     setStatus(null);
     setReconcileOffer(null);
     try {
+      let pdf: StatementImportPlan["pdf"];
+      if (format === "pdf") {
+        if (outcome?.status !== "ok") return;
+        const opening = outcome.statement.opening_balance;
+        if (opening === null || opening === undefined) {
+          setError("This PDF statement has no opening balance, so it cannot be imported.");
+          return;
+        }
+        pdf = {
+          method: outcome.method,
+          opening_balance_cents: opening.amount_cents,
+          opening_balance_date: opening.date,
+          checks: outcome.gate,
+        };
+      }
       const next = await planStatementImport(repos, {
         account_id: targetId,
         format: format ?? "ofx",
         source_file: fileName,
         content_hash: contentHash,
         statement,
+        ...(pdf !== undefined ? { pdf } : {}),
         csv_profile:
           format === "csv" && applied !== null && table !== null
             ? {
@@ -450,6 +679,24 @@ export function StatementsPage({
         const name = accounts.find((a) => a.id === plan.account_id)?.name ?? "account";
         setReconcileOffer({ id: plan.account_id, name });
       }
+      if (
+        format === "pdf" &&
+        saveLayout &&
+        outcome?.status === "ok" &&
+        outcome.method !== "vision"
+      ) {
+        try {
+          await savePdfLayout(repos, {
+            fingerprint: outcome.fingerprint,
+            account_id: plan.account_id,
+            name: fileName ?? "PDF statement",
+            layout: outcome.layout,
+            source: outcome.method === "layout_ai" ? "layout_ai" : "heuristic",
+          });
+        } catch (e) {
+          setError(`Imported, but the layout could not be saved: ${errorMessage(e)}`);
+        }
+      }
       clearReview();
       setCommitted(true);
       await reloadHistory();
@@ -491,9 +738,13 @@ export function StatementsPage({
   );
 
   const unparsedRows: UnparsedLine[] =
-    plan !== null
-      ? [...(parsed?.file_unparsed ?? []), ...plan.unparsed]
-      : [...(parsed?.file_unparsed ?? []), ...(statement?.unparsed ?? [])];
+    format === "pdf"
+      ? plan !== null
+        ? plan.unparsed
+        : (outcome?.unparsed ?? [])
+      : plan !== null
+        ? [...(parsed?.file_unparsed ?? []), ...plan.unparsed]
+        : [...(parsed?.file_unparsed ?? []), ...(statement?.unparsed ?? [])];
 
   const counts = { new: 0, match: 0, already_imported: 0, ignored_before: 0 };
   for (const l of plan?.lines ?? []) counts[l.status] += 1;
@@ -664,6 +915,15 @@ export function StatementsPage({
       header: "Status",
       width: "md",
       cell: (h) => (h.undone_at !== null ? `Undone ${h.undone_at.slice(0, 10)}` : ""),
+    },
+    {
+      id: "format",
+      header: "Format",
+      width: "sm",
+      cell: (h) =>
+        h.format === "pdf"
+          ? `PDF (${h.extraction_method !== null ? PDF_METHOD_LABELS[h.extraction_method] : "unknown"})`
+          : h.format.toUpperCase(),
     },
     {
       id: "actions",
@@ -875,6 +1135,31 @@ export function StatementsPage({
             <Button onClick={handleApplyMapping}>Apply mapping</Button>
           </div>
         </Card>
+      )}
+
+      {format === "pdf" && outcome !== null && (
+        <PdfStatementPanel
+          outcome={outcome}
+          methodLabel={PDF_METHOD_LABELS[outcome.method]}
+          hasTextLayer={pdfDoc?.has_text_layer === true}
+          ocrInstalled={ocrInstalled}
+          llmAvailable={llm !== null}
+          busy={pdfBusy}
+          error={pdfError}
+          onTryOcr={handleTryOcr}
+          onLearnLayout={handleLearnLayout}
+          onTryVision={handleTryVision}
+          onCancel={
+            activeRequest !== null && llm !== null && typeof llm.provider.cancel === "function"
+              ? handleCancelPdf
+              : undefined
+          }
+          saveLayout={
+            outcome.status === "ok" && outcome.method !== "vision"
+              ? { checked: saveLayout, onChange: setSaveLayout }
+              : undefined
+          }
+        />
       )}
 
       {format !== null && (

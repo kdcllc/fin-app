@@ -40,6 +40,8 @@ import {
   Spinner,
 } from "../components";
 import { renderChatText } from "./chat-render";
+import { ProposalCard } from "./proposals/ProposalCard";
+import { parseProposalResult, parseToolError } from "./proposals/parse-result";
 
 const SETUP_NOTICE =
   "The assistant needs a local Ollama model. Open Settings → AI assistant to set it up.";
@@ -357,7 +359,55 @@ function Sources({ repos, ids }: { repos: Repositories; ids: number[] }) {
   );
 }
 
-function AssistantMessage({ repos, message }: { repos: Repositories; message: MessageView }) {
+function proposalTitle(call: ToolCallView): string {
+  return isRecord(call.args) && typeof call.args.title === "string" && call.args.title.trim() !== ""
+    ? call.args.title
+    : "Proposed changes";
+}
+
+function ProposalCards({
+  calls,
+  onOpenProposals,
+}: {
+  calls: ToolCallView[];
+  onOpenProposals?: (changeSetId: number) => void;
+}) {
+  return (
+    <>
+      {calls
+        .filter((c) => c.name.startsWith("propose_"))
+        .map((call, i) => {
+          const parsed = call.ok ? parseProposalResult(call.resultJson) : null;
+          if (parsed !== null) {
+            return (
+              <ProposalCard
+                key={i}
+                title={proposalTitle(call)}
+                {...parsed}
+                onReview={onOpenProposals}
+              />
+            );
+          }
+          const message = parseToolError(call.resultJson);
+          return message === null ? null : (
+            <InlineAlert key={i} tone="error">
+              {message}
+            </InlineAlert>
+          );
+        })}
+    </>
+  );
+}
+
+function AssistantMessage({
+  repos,
+  message,
+  onOpenProposals,
+}: {
+  repos: Repositories;
+  message: MessageView;
+  onOpenProposals?: (changeSetId: number) => void;
+}) {
   const ids = [...new Set(message.toolCalls.flatMap((c) => c.transactionIds))].sort(
     (a, b) => a - b,
   );
@@ -371,13 +421,20 @@ function AssistantMessage({ repos, message }: { repos: Repositories; message: Me
           {message.unmatched.length > 0 ? `: ${message.unmatched.join(", ")}` : "."}
         </InlineAlert>
       )}
+      <ProposalCards calls={message.toolCalls} onOpenProposals={onOpenProposals} />
       {message.toolCalls.length > 0 && <Provenance calls={message.toolCalls} />}
       <Sources repos={repos} ids={ids} />
     </>
   );
 }
 
-export function ChatPage({ repos }: { repos: Repositories }) {
+export function ChatPage({
+  repos,
+  onOpenProposals,
+}: {
+  repos: Repositories;
+  onOpenProposals?: (changeSetId: number) => void;
+}) {
   const [readiness, setReadiness] = useState<Readiness>({ kind: "loading" });
   // The configured endpoint, known as soon as settings load (shown in the badge in every state).
   const [baseUrl, setBaseUrl] = useState(DEFAULT_AI_SETTINGS.baseUrl);
@@ -506,11 +563,15 @@ export function ChatPage({ repos }: { repos: Repositories }) {
 
     const deps: AgentLoopDeps = {
       provider: createOllamaProvider(settings.baseUrl),
-      tools: createAgentToolCatalog({ sqlToolEnabled: settings.sqlToolEnabled }),
+      tools: createAgentToolCatalog({
+        sqlToolEnabled: settings.sqlToolEnabled,
+        proposalsEnabled: true,
+      }),
       toolContext: {
         repos,
         today: formatLocalIsoDate(new Date()),
         sqlTool: settings.sqlToolEnabled ? createReadonlySqlPort() : null,
+        conversationId: activeId,
       },
       chat: repos.chat,
       newRequestId: () => {
@@ -696,7 +757,7 @@ export function ChatPage({ repos }: { repos: Repositories }) {
                 {m.role === "user" ? (
                   <p className="chat-user-text">{m.content}</p>
                 ) : (
-                  <AssistantMessage repos={repos} message={m} />
+                  <AssistantMessage repos={repos} message={m} onOpenProposals={onOpenProposals} />
                 )}
               </article>
             ))}

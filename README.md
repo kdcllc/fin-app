@@ -58,7 +58,7 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   "Reconciled 1 transaction" or "Reconciled N transactions"; the history counts transactions (older rows show splits).
   Balances and amounts are shown as `$` currency. Save and close keeps the session for
   later. There are no adjustment entries.
-- **Statements page** — import bank and card statements (OFX 1.x/2.x, QFX, CSV) into an
+- **Statements page** — import bank and card statements (OFX 1.x/2.x, QFX, CSV, PDF) into an
   asset or liability account. The account is suggested and remembered (OFX bank/account
   id; for CSV, a per-account column profile). Review every line before committing: lines
   already imported or skipped before are flagged, and a line with the same amount within
@@ -68,8 +68,16 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   (`c`). Import history lists past imports with undo, which is refused once any of its
   transactions is reconciled (`y`). Reconcile is prefilled from an OFX statement balance,
   and the Reconcile page has a "Record empty statement" button. Only USD statements are
-  imported, files over 10 MiB are refused, and investment (INVSTMTRS) statements are not
+  imported, OFX/QFX/CSV files over 10 MiB are refused, PDFs over 25 MiB or 60 pages are
+  refused, and investment (INVSTMTRS) statements are not
   imported.
+  PDF statements are read into the same review. Math gate checks (balance
+  equation, running balance, statement period, and coverage) must pass before a PDF
+  can reach Review; a PDF that fails them stays on the import screen with the failed
+  checks shown. From there you can use "Try OCR" (needs the OCR models from Settings),
+  "Learn layout with AI" (PDFs with a text layer), or "Try vision model" (the last two
+  need a local Ollama model). A "Save this layout for future statements" checkbox
+  remembers the column layout.
 - **GnuCash integration** — on the GnuCash page: link a GnuCash book; map fin-app accounts
   and expense accounts to GnuCash accounts; import transactions (read-only) with a review
   step. Account mapping and Import need a sqlite3 book. A **Full import** tab does a
@@ -84,20 +92,31 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Ask page** — a local chat over the open book. It uses only a local Ollama model over
   loopback; cloud models are refused. Answers cite the transactions they come from, and
   amounts are checked against the tool results (a figure check, plus one repair turn when
   a figure is not found). Tax answers carry a "not tax advice" disclaimer. Chat history is
-  saved in the book. Without Ollama the page asks you to set it up in Settings.
+  saved in the book. Without Ollama the page asks you to set it up in Settings. The assistant can also propose
+  changes (categories, payees, memos, reconcile marks, and tax lines); proposals are
+  staged and shown as cards in the chat, and nothing changes the book until you commit
+  them on the Proposals page.
+- **Proposals page** — a Staged view and a History view of change sets. Accept or reject
+  each item, or use Accept all and Reject all; Commit and Undo ask for confirmation. If
+  the book changed since a proposal was made, the commit is refused as stale, and
+  reconciled (`y`) transactions are locked.
 - **AI assistant settings** — in Settings: pick the Ollama model, with a hardware profile
   and tier recommendation, and context size. An opt-in read-only SQL tool is off by
   default; when on, queries can only read the assistant views and results are shown with
-  the SQL.
+  the SQL. A "Statement OCR" subsection shows the OCR model status, downloads the models
+  with progress, and shows the licence notice.
 - **Tax lines** — assign a tax line to an account on the Accounts page; the assistant's
-  tax questions use these assignments (its `tax_line_summary` tool).
+  tax questions use these assignments (its `tax_line_summary` tool). The tax lines dialog
+  can export a TXF file: choose Summary or Detail and a year, preview the records and any
+  skipped lines, then write the file. The TXF codes come from a migration; the HSA lines
+  have no code.
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and
   prompts to restart; release publishing is documented in
   [docs/RELEASING.md](docs/RELEASING.md).
@@ -162,6 +181,14 @@ See the [Tauri Linux prerequisites](https://tauri.app/start/prerequisites/) for 
 | `AGENT_LIVE=1 npx vitest run tests/live/agent-golden.live.test.ts` | Opt-in live evaluation of the Ask assistant against a local Ollama model (`AGENT_LIVE_MODEL` picks the model); not run by `npm test` or CI |
 | `cargo clippy`                                                     | Rust lints (run in `src-tauri/`; needs Linux packages above)                                                                               |
 
+### PDF import and OCR setup
+
+PDF statement import needs the PDFium library: run `node scripts/fetch-pdfium.mjs` to
+put it in `src-tauri/pdfium/`, which `npm run tauri dev` and builds use. Optionally run
+`node scripts/fetch-ocr-models.mjs` to fetch the OCR models for the OCR tests (point
+`OCRS_MODEL_DIR` at the directory); the app can instead download the models from
+Settings.
+
 ### Linux Snap note (VS Code / Code Insiders)
 
 When VS Code is installed via Snap, inherited GTK module paths can load Snap runtime
@@ -182,6 +209,8 @@ lookup error above and restart using the command in this section.
 
 - `src/` — React + TypeScript frontend
 - `src-tauri/` — Rust backend (Tauri commands, config in `src-tauri/tauri.conf.json`)
+- `scripts/` — the PDFium and OCR model fetch scripts
+- `THIRD_PARTY_NOTICES.md` — third-party licence notices
 - `docs/RESEARCH.md` — research report the project plan is based on
 - `docs/design-system.md` — design tokens, themes, shared components, and the page standard
 - `docs/RELEASING.md` — release runbook (minisign-signed updater artifacts; OS installers unsigned)

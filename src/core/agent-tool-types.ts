@@ -43,6 +43,8 @@ export interface AgentToolContext {
   repos: Repositories;
   today: string;
   sqlTool: ReadonlySqlPort | null;
+  /** Conversation the turn belongs to (absent = null); proposal tools stamp it on staged sets. */
+  conversationId?: number | null;
 }
 
 export interface AgentTool {

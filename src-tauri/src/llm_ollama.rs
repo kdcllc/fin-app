@@ -369,6 +369,7 @@ impl Assembly {
             content: self.content,
             tool_calls: (!self.tool_calls.is_empty()).then_some(self.tool_calls),
             tool_name: None,
+            images: None,
         }
     }
 }
@@ -386,6 +387,9 @@ fn message_json(m: &LlmMessage) -> Value {
     }
     if let Some(name) = &m.tool_name {
         o.insert("tool_name".into(), json!(name));
+    }
+    if let Some(images) = &m.images {
+        o.insert("images".into(), json!(images));
     }
     Value::Object(o)
 }
@@ -612,6 +616,20 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
+    #[test]
+    fn message_json_emits_images_only_when_present() {
+        let mut m = LlmMessage {
+            role: "user".into(),
+            content: "look".into(),
+            tool_calls: None,
+            tool_name: None,
+            images: None,
+        };
+        assert!(message_json(&m).get("images").is_none());
+        m.images = Some(vec!["QUJD".into()]);
+        assert_eq!(message_json(&m)["images"], json!(["QUJD"]));
+    }
+
     // ----- hand-rolled loopback mock server -----
 
     #[derive(Clone, Debug)]
@@ -770,6 +788,7 @@ mod tests {
                 content: "hi".into(),
                 tool_calls: None,
                 tool_name: None,
+                images: None,
             }],
             tools: None,
             format: None,
@@ -1213,12 +1232,14 @@ mod tests {
                     arguments: args,
                 }]),
                 tool_name: None,
+                images: None,
             },
             LlmMessage {
                 role: "tool".into(),
                 content: "42".into(),
                 tool_calls: None,
                 tool_name: Some("lookup".into()),
+                images: None,
             },
         ];
         req.tools = Some(vec![LlmToolSpec {

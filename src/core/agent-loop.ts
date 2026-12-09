@@ -26,6 +26,13 @@ export const AGENT_SYSTEM_PROMPT = [
   "If the data you need is missing or a tool returns an error, say so plainly instead of guessing.",
 ].join("\n");
 
+/** Appended to the system prompt only when `propose_*` tools are offered. */
+export const PROPOSAL_PROMPT = [
+  "The propose_* tools only stage changes; the user must review them on the Proposals page.",
+  "Never claim a change was made, only that it was proposed for review.",
+  "Never propose amount changes.",
+].join("\n");
+
 export const TAX_DISCLAIMER =
   "This summarizes your records. It is not tax advice; tax rules and limits change. Confirm with a tax professional or IRS instructions.";
 
@@ -282,9 +289,12 @@ export async function runAgentTurn(
   for (const m of history) if (m.role === "tool") addToolMessageDisplays(m.content, allowed);
 
   const specs = deps.tools.map((t) => t.spec);
+  const proposalsOn = deps.tools.some((t) => t.spec.name.startsWith("propose_"));
   const system: LlmMessage = {
     role: "system",
-    content: `${AGENT_SYSTEM_PROMPT}\nToday's date is ${deps.toolContext.today}.`,
+    content: `${AGENT_SYSTEM_PROMPT}\nToday's date is ${deps.toolContext.today}.${
+      proposalsOn ? `\n${PROPOSAL_PROMPT}` : ""
+    }`,
   };
   const kept = trimHistory(history, system, input.userText, specs, input.numCtx);
   const messages: LlmMessage[] = [system, ...kept, { role: "user", content: input.userText }];
@@ -308,6 +318,12 @@ export async function runAgentTurn(
       warnPersist();
     }
   }
+
+  // Tools see the conversation id once it is known (a new conversation is created above).
+  const toolContext: AgentToolContext =
+    conversationId === null && deps.toolContext.conversationId === undefined
+      ? deps.toolContext
+      : { ...deps.toolContext, conversationId };
 
   const records: ToolRecord[] = [];
   /** Figure check of `text` against the turn's tool displays; also reports matched figures. */
@@ -507,7 +523,7 @@ export async function runAgentTurn(
         };
       } else {
         try {
-          toolResult = await tool.run(call.arguments, deps.toolContext);
+          toolResult = await tool.run(call.arguments, toolContext);
         } catch (e) {
           toolResult = {
             ok: false,

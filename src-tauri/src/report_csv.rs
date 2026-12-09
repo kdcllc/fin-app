@@ -70,8 +70,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(blocked.parent().expect("parent"), fs::Permissions::from_mode(0o444))
-                .expect("chmod should succeed");
+            fs::set_permissions(
+                blocked.parent().expect("parent"),
+                fs::Permissions::from_mode(0o444),
+            )
+            .expect("chmod should succeed");
 
             let result = write_csv_file(&blocked, b"\xef\xbb\xbftest\r\n");
             assert!(matches!(

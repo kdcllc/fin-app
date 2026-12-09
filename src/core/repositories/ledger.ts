@@ -161,6 +161,14 @@ export interface LedgerRepo {
   payeeExists(id: number): Promise<boolean>;
   /** Transaction with its splits (ordered by split id), or `null` when unknown. */
   getTransaction(id: number): Promise<Transaction | null>;
+  /**
+   * Locate a split by id with one read-only query: its transaction id and its 0-based
+   * position in `getTransaction(transaction_id).splits` (ordered by split id). `null` for an
+   * unknown, non-integer or non-positive id.
+   */
+  getSplitLocation(
+    splitId: number,
+  ): Promise<{ transaction_id: number; split_index: number } | null>;
   /** Insert a transaction and its splits in one batch; returns the stored row. */
   insertTransaction(transaction: NewTransaction): Promise<Transaction>;
   /** Replace a transaction's fields and splits in one batch; `null` when `id` is unknown. */
@@ -223,6 +231,12 @@ export interface LedgerRepo {
     fromStates: ReconcileState[],
     toState: ReconcileState,
   ): Promise<number>;
+  /**
+   * Set one split's state `from` -> `to` (`n`/`c` only): a single guarded UPDATE that never
+   * touches `y` and never changes split ids. Returns the rows changed (0 when the split is
+   * missing or not in `from`).
+   */
+  setSplitReconcileState(splitId: number, from: "n" | "c", to: "n" | "c"): Promise<number>;
   /**
    * Run `work` inside ONE `Database.transaction`, passing a repo wired to the transaction
    * handle. A throw rolls everything back. Nesting (calling this on a transaction-wired
@@ -701,6 +715,17 @@ export function createLedgerRepo(db: Database): LedgerRepo {
 
     getTransaction,
 
+    async getSplitLocation(splitId) {
+      if (!Number.isInteger(splitId) || splitId <= 0) return null;
+      const rows = await db.select<{ transaction_id: number; split_index: number }>(
+        "SELECT s.transaction_id AS transaction_id, (SELECT COUNT(*) FROM splits p WHERE p.transaction_id = s.transaction_id AND p.id < s.id) AS split_index FROM splits s WHERE s.id = ?",
+        [splitId],
+      );
+      return rows.length === 0
+        ? null
+        : { transaction_id: rows[0].transaction_id, split_index: rows[0].split_index };
+    },
+
     async insertTransaction(transaction) {
       const results = await db.batch(insertStatements(transaction));
       const stored = await getTransaction(results[0].lastInsertId);
@@ -933,6 +958,14 @@ export function createLedgerRepo(db: Database): LedgerRepo {
           params: [toState, accountId, transactionId, ...fromStates],
         },
       ]);
+      return result.rowsAffected;
+    },
+
+    async setSplitReconcileState(splitId, from, to) {
+      const result = await db.execute(
+        "UPDATE splits SET reconcile_state = ? WHERE id = ? AND reconcile_state = ?",
+        [to, splitId, from],
+      );
       return result.rowsAffected;
     },
 

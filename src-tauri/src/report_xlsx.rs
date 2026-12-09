@@ -437,20 +437,8 @@ mod tests {
         assert_eq!(matrix.len(), 3);
 
         let expected_rows = [
-            (
-                46_032.0,
-                "Power Co",
-                "Checking",
-                "Utilities",
-                5_000_i64,
-            ),
-            (
-                46_054.0,
-                "Power Co",
-                "Checking",
-                "Uncategorized",
-                1_200_i64,
-            ),
+            (46_032.0, "Power Co", "Checking", "Utilities", 5_000_i64),
+            (46_054.0, "Power Co", "Checking", "Uncategorized", 1_200_i64),
         ];
 
         for (row_index, (date_serial, payee, account, category, amount_cents)) in
@@ -474,8 +462,7 @@ mod tests {
         let row_and_grand_total = payee_months.iter().sum::<i64>();
 
         let output = unique_test_path("year-sheet.xlsx");
-        export_report_xlsx(output.display().to_string(), spec)
-            .expect("export should succeed");
+        export_report_xlsx(output.display().to_string(), spec).expect("export should succeed");
 
         let matrix = read_sheet_matrix(&output);
         assert_eq!(matrix.len(), 3);
@@ -521,7 +508,10 @@ mod tests {
         }
         let XlsxCell::Cents {
             amount_cents: grand_total,
-        } = month_total_spec.cells.last().expect("month total grand total")
+        } = month_total_spec
+            .cells
+            .last()
+            .expect("month total grand total")
         else {
             panic!("expected grand total cents");
         };
@@ -582,7 +572,8 @@ mod tests {
 
     #[test]
     fn build_xlsx_bytes_produces_non_empty_buffer() {
-        let bytes = build_xlsx_bytes(&report_table_fixture_spec()).expect("xlsx bytes should build");
+        let bytes =
+            build_xlsx_bytes(&report_table_fixture_spec()).expect("xlsx bytes should build");
         assert!(bytes.starts_with(b"PK"));
     }
 
@@ -601,8 +592,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(blocked.parent().expect("parent"), fs::Permissions::from_mode(0o444))
-                .expect("chmod should succeed");
+            fs::set_permissions(
+                blocked.parent().expect("parent"),
+                fs::Permissions::from_mode(0o444),
+            )
+            .expect("chmod should succeed");
 
             let result = super::write_xlsx_file(&blocked, &bytes);
             assert!(matches!(

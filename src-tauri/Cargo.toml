@@ -1,6 +1,6 @@
 [package]
 name = "fin-app"
-version = "0.7.0"
+version = "0.8.0"
 description = "Local-first personal-finance desktop app"
 authors = ["King David Consulting LLC"]
 license = "MIT"
@@ -34,13 +34,17 @@ tauri-plugin-updater = "2.10.1"
 tauri-plugin-process = "2.3.1"
 flate2 = "1.1"
 quick-xml = "0.37"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 futures-util = "0.3"
 tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "net", "io-util"] }
 tokio-util = "0.7"
 url = "2"
 sysinfo = "0.33"
 nvml-wrapper = "0.10"
+pdfium-render = { version = "0.8.37", features = ["sync"] }
+ocrs = "0.14"
+rten = "0.28"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Graphics_Dxgi", "Win32_Foundation"] }

@@ -107,3 +107,71 @@
 .statements-hint {
   color: var(--color-text-muted);
 }
+
+/* PDF statement panel */
+.statements-pdf__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.statements-pdf__notice {
+  margin: var(--space-3) 0 0;
+}
+
+.statements-pdf__checks {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.statements-check--ok {
+  color: var(--color-text);
+}
+
+.statements-check--fail {
+  color: var(--color-danger, var(--color-warning));
+  font-weight: var(--font-weight-semibold);
+}
+
+.statements-pdf__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.statements-pdf__facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0 0;
+}
+
+.statements-pdf__facts dt {
+  color: var(--color-text-muted);
+}
+
+.statements-pdf__facts dd {
+  margin: 0;
+}
+
+.statements-pdf__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.statements-pdf__hint {
+  color: var(--color-accent);
+  font-size: var(--text-sm);
+  text-decoration: underline;
+}

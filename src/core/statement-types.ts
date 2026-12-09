@@ -2,7 +2,9 @@
  * Shared types for bank statement import (OFX / CSV). Money is integer cents.
  * Pure types and error classes only; no SQL and no I/O.
  */
-export type StatementFormat = "ofx" | "csv";
+import type { PdfExtractionMethod, PdfGateResult } from "./pdf-types";
+
+export type StatementFormat = "ofx" | "csv" | "pdf";
 export interface StatementLine {
   line_key: string;
   date: string /* YYYY-MM-DD */;
@@ -29,6 +31,8 @@ export interface AccountStatement {
   period_start: string | null;
   period_end: string | null;
   ledger_balance: { amount_cents: number; date: string } | null;
+  /** Absent = unknown (OFX/CSV parsers never set it). */
+  opening_balance?: { amount_cents: number; date: string } | null;
   lines: StatementLine[];
   unparsed: UnparsedLine[];
 }
@@ -86,6 +90,14 @@ export interface StatementImportPlan {
   ledger_balance: { amount_cents: number; date: string } | null;
   lines: StatementPlanLine[];
   unparsed: UnparsedLine[];
+  /** Absent for OFX/CSV. */
+  pdf?: PdfImportMeta;
+}
+export interface PdfImportMeta {
+  method: PdfExtractionMethod;
+  opening_balance_cents: number;
+  opening_balance_date: string;
+  checks: PdfGateResult;
 }
 export type LineDecision =
   | { action: "import"; counterpart_account_id: number; payee_name: string | null }
@@ -121,6 +133,10 @@ export interface StatementImportSummary {
   imported_at: string;
   undone_at: string | null;
   undoable: boolean;
+  opening_balance_cents: number | null;
+  opening_balance_date: string | null;
+  extraction_method: PdfExtractionMethod | null;
+  checks_json: string | null;
 }
 /** Thrown when a whole statement file is refused (unreadable, unsupported, or malformed). */
 export class StatementParseError extends Error {

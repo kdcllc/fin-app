@@ -164,7 +164,27 @@ jobs:
           echo "apt failed after 3 attempts"
           exit 1
 
+      - name: Cache PDFium
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/pdfium
+          key: pdfium-linux-x64-${{ hashFiles('scripts/fetch-pdfium.mjs') }}
+
+      - name: Fetch PDFium
+        run: node scripts/fetch-pdfium.mjs
+
+      - name: Cache OCR models
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ocr-models
+          key: ocr-models-${{ hashFiles('scripts/fetch-ocr-models.mjs') }}
+
+      - name: Fetch OCR models
+        run: node scripts/fetch-ocr-models.mjs --out "$RUNNER_TEMP/ocr-models"
+
       - name: Test (Rust)
+        env:
+          OCRS_MODEL_DIR: ${{ runner.temp }}/ocr-models
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Clippy gate
@@ -301,6 +321,15 @@ jobs:
             }
           }
           EOF
+
+      - name: Cache PDFium
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/pdfium
+          key: pdfium-${{ matrix.platform }}-${{ hashFiles('scripts/fetch-pdfium.mjs') }}
+
+      - name: Fetch PDFium
+        run: node scripts/fetch-pdfium.mjs --target ${{ startsWith(matrix.platform, 'windows') && 'win-x64' || startsWith(matrix.platform, 'macos') && 'mac-arm64' || 'linux-x64' }}
 
       - name: Build Tauri app
         id: tauri

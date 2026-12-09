@@ -14,6 +14,8 @@ export interface LlmMessage {
   content: string;
   toolCalls?: LlmToolCall[];
   toolName?: string;
+  /** Base64 PNG images (no `data:` prefix); absent = no images. */
+  images?: string[];
 }
 
 export interface LlmToolSpec {

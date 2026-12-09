@@ -1,0 +1,143 @@
+/* Proposals page and chat proposal card. */
+.proposals-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 72rem;
+}
+
+.proposal-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.proposal-set {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.proposal-set--focused {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-focus-ring);
+}
+
+.proposal-set__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.proposal-set__header h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.proposal-set__meta,
+.proposal-muted {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.proposal-badge {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  padding: 0 var(--space-2);
+  background: var(--color-surface-sunken);
+}
+
+.proposal-actions,
+.proposal-decision {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.proposal-status {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-positive-bg);
+  color: var(--color-positive);
+}
+
+.proposal-table-wrap {
+  overflow-x: auto;
+}
+
+.proposal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-base);
+}
+
+.proposal-table th,
+.proposal-table td {
+  text-align: left;
+  padding: var(--cell-padding-y) var(--cell-padding-x);
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+
+.proposal-table th {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.proposal-row--stale {
+  background: var(--color-negative-bg);
+}
+
+.proposal-stale {
+  color: var(--color-negative);
+  font-size: var(--text-sm);
+}
+
+.proposal-stale-list {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+}
+
+.proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
+  margin: var(--space-2) 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border-strong);
+  border-left: 4px solid var(--color-accent);
+  border-radius: var(--radius-md);
+}
+
+.proposal-card__title {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.proposal-card__status,
+.proposal-card__more {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.proposal-card__items {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.proposal-card__label {
+  font-weight: var(--font-weight-medium);
+}

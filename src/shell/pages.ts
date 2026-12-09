@@ -8,6 +8,7 @@ import {
   Grid3x3,
   Landmark,
   LayoutDashboard,
+  ListChecks,
   MessageSquare,
   Settings,
   Upload,
@@ -21,6 +22,7 @@ export type PageId =
   | "payments"
   | "reports"
   | "ask"
+  | "proposals"
   | "import"
   | "statements"
   | "entities"
@@ -43,6 +45,7 @@ export const PAGES: PageDef[] = [
   { id: "payments", label: "Payments", icon: Banknote, group: "Books" },
   { id: "reports", label: "Reports", icon: BarChart3, group: "Insights" },
   { id: "ask", label: "Ask", icon: MessageSquare, group: "Insights" },
+  { id: "proposals", label: "Proposals", icon: ListChecks, group: "Insights" },
   { id: "import", label: "Import", icon: Upload, group: "Data" },
   { id: "statements", label: "Statements", icon: FileText, group: "Data" },
   { id: "entities", label: "Manage Entities", icon: Users, group: "Data" },

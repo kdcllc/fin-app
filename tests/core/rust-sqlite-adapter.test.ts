@@ -113,7 +113,10 @@ describe("rust-sqlite adapter seam", () => {
 
       const error = await db
         .execute("INSERT INTO payees (name, default_account_id) VALUES ('x', 999)")
-        .then(() => null, (e: unknown) => e);
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
       expect(error).toBeInstanceOf(ForeignKeyViolationError);
       expect((error as Error).message).toBe("FOREIGN KEY constraint failed");
     });
@@ -124,7 +127,10 @@ describe("rust-sqlite adapter seam", () => {
 
       const error = await db
         .batch([{ sql: "INSERT INTO payees (name) VALUES (?)", params: ["x"] }])
-        .then(() => null, (e: unknown) => e);
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
       expect(error).toBeInstanceOf(ForeignKeyViolationError);
       expect((error as Error).message).toBe(
         "batch statement 2 failed: FOREIGN KEY constraint failed",
@@ -135,9 +141,10 @@ describe("rust-sqlite adapter seam", () => {
       const db = await openAdapter();
       invokeMock.mockRejectedValue("no such table: import_log");
 
-      const error = await db
-        .select("SELECT * FROM import_log")
-        .then(() => null, (e: unknown) => e);
+      const error = await db.select("SELECT * FROM import_log").then(
+        () => null,
+        (e: unknown) => e,
+      );
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(ForeignKeyViolationError);
       expect((error as Error).message).toBe("no such table: import_log");
@@ -220,12 +227,64 @@ describe("rust-sqlite adapter seam", () => {
         .transaction(async () => {
           throw new Error("original failure");
         })
-        .then(() => null, (e: unknown) => e);
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
 
       expect((error as Error).message).toContain("original failure");
       expect((error as Error).message).toContain("ROLLBACK failed");
       expect((error as Error).message).toContain("cannot rollback - no transaction is active");
     });
+  });
+
+  it("runs tx.batch inline via db_execute inside a SAVEPOINT, never db_batch", async () => {
+    const db = await openAdapter();
+    const results = await db.transaction((tx) =>
+      tx.batch([
+        { sql: "INSERT INTO payees (name) VALUES (?)", params: ["A"] },
+        { sql: "INSERT INTO payees (name) VALUES (?)", params: ["B"] },
+      ]),
+    );
+    expect(results).toEqual([EXEC_RESULT, EXEC_RESULT]);
+    expect(invokeMock.mock.calls.map(([cmd]) => cmd)).not.toContain("db_batch");
+    const sql = sentSql();
+    expect(sql[0]).toBe("BEGIN IMMEDIATE");
+    expect(sql[1]).toMatch(/^SAVEPOINT /);
+    expect(sql.slice(2, 4)).toEqual([
+      "INSERT INTO payees (name) VALUES (?)",
+      "INSERT INTO payees (name) VALUES (?)",
+    ]);
+    expect(sql[4]).toMatch(/^RELEASE /);
+    expect(sql[5]).toBe("COMMIT");
+  });
+
+  it("rolls back to the savepoint and names the index when a tx.batch statement fails", async () => {
+    const db = await openAdapter();
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if ((args as { sql?: string } | undefined)?.sql === "BAD") {
+        throw "FOREIGN KEY constraint failed";
+      }
+      return respondOk(cmd, args);
+    });
+    const error = await db
+      .transaction((tx) =>
+        tx.batch([
+          { sql: "INSERT 1", params: [] },
+          { sql: "BAD", params: [] },
+        ]),
+      )
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(error).toBeInstanceOf(ForeignKeyViolationError);
+    expect((error as Error).message).toBe(
+      "batch statement 1 failed: FOREIGN KEY constraint failed",
+    );
+    const sql = sentSql();
+    expect(sql.some((s) => s.startsWith("ROLLBACK TO "))).toBe(true);
+    expect(sql[sql.length - 1]).toBe("ROLLBACK");
   });
 
   describe("client-side serialization (the lock-stall / split-transaction failure mode)", () => {
