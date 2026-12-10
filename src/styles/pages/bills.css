@@ -13,9 +13,16 @@
   gap: var(--space-2);
 }
 
+/* Controls are border-box: 6rem includes padding and border and still fits a 4-digit year. */
 .year-switcher .ui-input {
   width: 6rem;
   text-align: center;
+}
+
+.year-switcher .ui-checkbox {
+  align-self: center;
+  margin-inline-start: var(--space-3);
+  white-space: nowrap;
 }
 
 .bills-loading {

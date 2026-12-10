@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { AccountTreeNode, AccountViewCriteria, LedgerAccount } from "../../src/core";
+import type {
+  AccountTreeNode,
+  AccountViewCriteria,
+  AccountViewSort,
+  LedgerAccount,
+} from "../../src/core";
 import {
   ACCOUNT_VIEW_PRESETS,
   DEFAULT_ACCOUNT_VIEW_SORT,
@@ -159,7 +164,16 @@ describe("validateAccountViewCriteria", () => {
 
 describe("validateAccountViewSort", () => {
   it("accepts every key and direction, returning a copy", () => {
-    for (const key of ["tree", "name", "balance", "type"]) {
+    for (const key of [
+      "tree",
+      "name",
+      "type",
+      "subtype",
+      "last4",
+      "own",
+      "balance",
+      "reconciled",
+    ]) {
       for (const direction of ["asc", "desc"]) {
         const input = { key, direction };
         const out = validateAccountViewSort(input);
@@ -172,6 +186,7 @@ describe("validateAccountViewSort", () => {
   it.each([
     ["non-object", "name"],
     ["bad key", { key: "date", direction: "asc" }],
+    ["old-style unknown key", { key: "total", direction: "asc" }],
     ["bad direction", { key: "name", direction: "up" }],
     ["missing direction", { key: "name" }],
   ])("rejects %s", (_label, value) => {
@@ -388,52 +403,212 @@ describe("resolveAccountView", () => {
     );
     expect(r.rows.map((x) => x.account.id)).toEqual([a.assets.id, a.oldBank.id]);
   });
-  it("flat sorts: name, balance desc, type", () => {
-    const { tree, a } = fixture();
-    const c = crit({ accountIds: [a.checking.id, a.deep.id, a.card.id, a.food.id] });
-    const name = resolveAccountView(tree, c, { key: "name", direction: "asc" });
-    expect(name.rows.every((x) => x.depth === 0 && x.matched)).toBe(true);
-    expect(name.rows.map((x) => x.path)).toEqual([
-      "Assets:Bank:Checking",
-      "Assets:Bank:Savings:Deep",
-      "Expenses:Food",
-      "Liabilities:Visa",
+  // Sorting keeps the tree hierarchy: siblings are ordered within their parent.
+  // (Replaces the former "flat sort" tests, which asserted the old flatten-on-sort behaviour.)
+  type ResolveOpts = Parameters<typeof resolveAccountView>[3];
+  const names = (r: { rows: Array<{ account: LedgerAccount }> }) =>
+    r.rows.map((x) => x.account.name);
+  const sorted = (
+    key: AccountViewSort["key"],
+    direction: "asc" | "desc",
+    c = crit(),
+    opts?: ResolveOpts,
+  ) => resolveAccountView(fixture().tree, c, { key, direction }, opts);
+
+  it("name sort keeps hierarchy and orders siblings asc/desc", () => {
+    const { tree } = fixture();
+    const asc = resolveAccountView(tree, crit(), { key: "name", direction: "asc" });
+    expect(names(asc)).toEqual([
+      "Assets",
+      "Bank",
+      "Checking",
+      "Savings",
+      "Deep",
+      "Expenses",
+      "Food",
+      "Uncategorized",
+      "Income",
+      "Liabilities",
+      "Visa",
     ]);
-    expect(name.matchedIds).toEqual(name.rows.map((x) => x.account.id));
-    const nameDesc = resolveAccountView(tree, c, { key: "name", direction: "desc" });
-    expect(nameDesc.rows.map((x) => x.path)).toEqual([...name.rows.map((x) => x.path)].reverse());
-    const bal = resolveAccountView(tree, c, { key: "balance", direction: "desc" });
-    expect(bal.rows.map((x) => x.rolled_up_balance_cents)).toEqual([10000, 2500, 1000, 300]);
-    const type = resolveAccountView(tree, c, { key: "type", direction: "asc" });
-    expect(type.rows.map((x) => x.account.type)).toEqual([
-      "ASSET",
-      "ASSET",
-      "LIABILITY",
-      "EXPENSE",
-    ]);
-    const typeDesc = resolveAccountView(tree, c, { key: "type", direction: "desc" });
-    expect(typeDesc.rows.map((x) => x.path)).toEqual([
-      "Expenses:Food",
-      "Liabilities:Visa",
-      "Assets:Bank:Checking",
-      "Assets:Bank:Savings:Deep",
+    expect(asc.rows.map((x) => x.depth)).toEqual([0, 1, 2, 2, 3, 0, 1, 1, 0, 0, 1]);
+    const desc = resolveAccountView(tree, crit(), { key: "name", direction: "desc" });
+    expect(names(desc)).toEqual([
+      "Liabilities",
+      "Visa",
+      "Income",
+      "Expenses",
+      "Uncategorized",
+      "Food",
+      "Assets",
+      "Bank",
+      "Savings",
+      "Deep",
+      "Checking",
     ]);
   });
-  it("flat name sorts by full path, not leaf name", () => {
-    const { tree, a } = fixture();
-    const r = resolveAccountView(tree, crit({ accountIds: [a.savings.id, a.food.id] }), {
-      key: "name",
-      direction: "asc",
+  it("name sort is case-insensitive and ties fall back to id", () => {
+    nextId = 1;
+    const mk = (name: string) => acct(name, "ASSET", null);
+    const [b, upper, lower] = [mk("beta"), mk("Alpha"), mk("alpha")];
+    const leaf = (account: LedgerAccount): AccountTreeNode => ({
+      account,
+      own_balance_cents: 0,
+      rolled_up_balance_cents: 0,
+      children: [],
     });
-    expect(r.rows.map((x) => x.account.name)).toEqual(["Savings", "Deep", "Food"]);
+    const tree = [leaf(b), leaf(lower), leaf(upper)];
+    const asc = resolveAccountView(tree, crit(), { key: "name", direction: "asc" });
+    expect(asc.rows.map((x) => x.account.id)).toEqual([upper.id, lower.id, b.id]);
+    // Equal balances: ties resolved by name then id, in both directions.
+    const bal = resolveAccountView(tree, crit(), { key: "balance", direction: "desc" });
+    expect(bal.rows.map((x) => x.account.id)).toEqual([upper.id, lower.id, b.id]);
   });
-  it("flat balance sorts by rolled-up balance, not own", () => {
+  it("balance sort uses rolled-up natural balance within each parent", () => {
+    const desc = sorted("balance", "desc");
+    expect(names(desc)).toEqual([
+      "Assets",
+      "Bank",
+      "Checking",
+      "Savings",
+      "Deep",
+      "Liabilities",
+      "Visa",
+      "Expenses",
+      "Food",
+      "Uncategorized",
+      "Income",
+    ]);
+    const asc = sorted("balance", "asc");
+    expect(names(asc)).toEqual([
+      "Income",
+      "Expenses",
+      "Uncategorized",
+      "Food",
+      "Liabilities",
+      "Visa",
+      "Assets",
+      "Bank",
+      "Savings",
+      "Deep",
+      "Checking",
+    ]);
+    expect(desc.rows.find((x) => x.account.name === "Savings")?.rolled_up_balance_cents).toBe(6000);
+  });
+  it("own sort uses own balance, not rolled-up", () => {
+    // Bank children: Checking own 10000, Savings own 5000 (rolled 6000).
+    const asc = sorted("own", "asc", crit({ types: ["ASSET"] }));
+    expect(names(asc)).toEqual(["Assets", "Bank", "Savings", "Deep", "Checking"]);
+    const desc = sorted("own", "desc", crit({ types: ["ASSET"] }));
+    expect(names(desc)).toEqual(["Assets", "Bank", "Checking", "Savings", "Deep"]);
+    expect(
+      sorted("own", "desc")
+        .rows.filter((x) => x.depth === 0)
+        .map((x) => x.account.name),
+    ).toEqual(["Assets", "Expenses", "Income", "Liabilities"]);
+  });
+  it("type sort orders roots by type order, ties by name", () => {
+    expect(
+      names(sorted("type", "asc")).filter((n) =>
+        ["Assets", "Liabilities", "Income", "Expenses"].includes(n),
+      ),
+    ).toEqual(["Assets", "Liabilities", "Income", "Expenses"]);
+    const desc = sorted("type", "desc");
+    expect(desc.rows.filter((x) => x.depth === 0).map((x) => x.account.name)).toEqual([
+      "Expenses",
+      "Income",
+      "Liabilities",
+      "Assets",
+    ]);
+    expect(names(desc).slice(0, 3)).toEqual(["Expenses", "Food", "Uncategorized"]);
+  });
+  it("subtype sort puts null last in both directions", () => {
+    const c = crit({ includeArchived: true, types: ["ASSET"] });
+    // Assets children: Bank (null subtype), OldBank (bank, archived).
+    expect(names(sorted("subtype", "asc", c)).slice(0, 2)).toEqual(["Assets", "OldBank"]);
+    expect(names(sorted("subtype", "desc", c)).slice(0, 2)).toEqual(["Assets", "OldBank"]);
+    // Bank children: bank < savings.
+    expect(names(sorted("subtype", "asc", c))).toEqual([
+      "Assets",
+      "OldBank",
+      "Bank",
+      "Checking",
+      "Savings",
+      "Deep",
+    ]);
+    expect(names(sorted("subtype", "desc", c))).toEqual([
+      "Assets",
+      "OldBank",
+      "Bank",
+      "Savings",
+      "Deep",
+      "Checking",
+    ]);
+  });
+  it("last4 sort orders by value and puts null last in both directions", () => {
+    const f = fixture();
+    f.a.checking.last4 = "5555";
+    f.a.savings.last4 = "1111";
+    const c = crit({ types: ["ASSET"] });
+    const run = (direction: "asc" | "desc") =>
+      names(resolveAccountView(f.tree, c, { key: "last4", direction }));
+    expect(run("asc")).toEqual(["Assets", "Bank", "Savings", "Deep", "Checking"]);
+    expect(run("desc")).toEqual(["Assets", "Bank", "Checking", "Savings", "Deep"]);
+    f.a.savings.last4 = null;
+    expect(run("asc")).toEqual(["Assets", "Bank", "Checking", "Savings", "Deep"]);
+    expect(run("desc")).toEqual(["Assets", "Bank", "Checking", "Savings", "Deep"]);
+  });
+  it("reconciled sort uses the supplied map; missing entries last in both directions", () => {
+    const f = fixture();
+    const c = crit({ types: ["ASSET"] });
+    const run = (direction: "asc" | "desc", m?: Map<number, number>) =>
+      names(
+        resolveAccountView(f.tree, c, { key: "reconciled", direction }, { reconciledCents: m }),
+      );
+    const both = new Map([
+      [f.a.checking.id, 100],
+      [f.a.savings.id, 500],
+    ]);
+    expect(run("asc", both)).toEqual(["Assets", "Bank", "Checking", "Savings", "Deep"]);
+    expect(run("desc", both)).toEqual(["Assets", "Bank", "Savings", "Deep", "Checking"]);
+    const onlySavings = new Map([[f.a.savings.id, 500]]);
+    expect(run("asc", onlySavings)).toEqual(["Assets", "Bank", "Savings", "Deep", "Checking"]);
+    expect(run("desc", onlySavings)).toEqual(["Assets", "Bank", "Savings", "Deep", "Checking"]);
+    // No map at all: every value missing, so name order.
+    expect(run("asc")).toEqual(["Assets", "Bank", "Checking", "Savings", "Deep"]);
+  });
+  it("every key and direction keeps children contiguous under their parent", () => {
+    const keys = ["name", "type", "subtype", "last4", "own", "balance", "reconciled"] as const;
+    for (const key of keys) {
+      for (const direction of ["asc", "desc"] as const) {
+        const f = fixture();
+        const r = resolveAccountView(f.tree, crit({ includeArchived: true }), { key, direction });
+        expect(r.rows).toHaveLength(12);
+        const stack: number[] = [];
+        r.rows.forEach((row, i) => {
+          if (i === 0) expect(row.depth).toBe(0);
+          else expect(row.depth).toBeLessThanOrEqual(r.rows[i - 1].depth + 1);
+          stack.length = row.depth;
+          const parent = stack[row.depth - 1];
+          expect(row.account.parent_id ?? undefined).toBe(row.depth === 0 ? undefined : parent);
+          stack[row.depth] = row.account.id;
+        });
+      }
+    }
+  });
+  it("sorting keeps context ancestors and leaves matchedIds and totals unchanged", () => {
     const { tree, a } = fixture();
-    const r = resolveAccountView(tree, crit({ types: ["ASSET"], subtypes: ["none"] }), {
-      key: "balance",
-      direction: "desc",
-    });
-    expect(r.rows.map((x) => x.account.id)).toEqual([a.assets.id, a.bank.id, a.deep.id]);
+    const c = presetById("bank-cash").criteria;
+    const base = resolveAccountView(tree, c, SORT_TREE);
+    const r = resolveAccountView(tree, c, { key: "name", direction: "desc" });
+    expect(r.rows.map((x) => [x.account.id, x.matched, x.depth])).toEqual([
+      [a.assets.id, false, 0],
+      [a.bank.id, false, 1],
+      [a.savings.id, true, 2],
+      [a.checking.id, true, 2],
+    ]);
+    expect([...r.matchedIds].sort()).toEqual([...base.matchedIds].sort());
+    expect(r.totals).toEqual(base.totals);
   });
   it("orders all five types in type sort and totals", () => {
     const { tree, a } = fixture();
@@ -450,22 +625,22 @@ describe("resolveAccountView", () => {
     const c = crit({
       accountIds: [a.checking.id, a.card.id, a.food.id, salary.id, equity.id],
     });
-    const flat = resolveAccountView(tree, c, { key: "type", direction: "asc" });
-    expect(flat.rows.map((x) => x.account.type)).toEqual([
+    const r = resolveAccountView(tree, c, { key: "type", direction: "asc" });
+    expect(r.rows.filter((x) => x.matched).map((x) => x.account.type)).toEqual([
       "ASSET",
       "LIABILITY",
       "INCOME",
       "EXPENSE",
       "EQUITY",
     ]);
-    expect(flat.totals.byType).toEqual([
+    expect(r.totals.byType).toEqual([
       { type: "ASSET", total_cents: 10000, count: 1 },
       { type: "LIABILITY", total_cents: 2500, count: 1 },
       { type: "INCOME", total_cents: 4000, count: 1 },
       { type: "EXPENSE", total_cents: 300, count: 1 },
       { type: "EQUITY", total_cents: 900, count: 1 },
     ]);
-    expect(flat.totals.net_cents).toBeNull();
+    expect(r.totals.net_cents).toBeNull();
   });
   it("tree mode ignores direction", () => {
     const { tree } = fixture();

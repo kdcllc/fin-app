@@ -24,7 +24,7 @@
 
   /* Borders */
   --color-border: #d5d9e0;
-  --color-border-strong: #8a93a3;
+  --color-border-strong: #767f8f;
 
   /* Accent */
   --color-accent: #2456c7;
@@ -90,6 +90,11 @@
   --cell-padding-x: 0.6rem;
   --sidebar-width: 200px;
 
+  /* Stacking (sticky headers < dropdown menus < page overlays at 1000 < popovers) */
+  --z-sticky: 1;
+  --z-dropdown: 10;
+  --z-popover: 1100;
+
   /* Motion */
   --duration-fast: 120ms;
   --duration-normal: 200ms;
@@ -133,7 +138,7 @@
   --color-text-inverse: #0b1020;
 
   --color-border: #2f353f;
-  --color-border-strong: #5b6573;
+  --color-border-strong: #7a8696;
 
   --color-accent: #7aa2f0;
   --color-accent-hover: #96b5f4;
@@ -174,7 +179,7 @@
     --color-text-inverse: #0b1020;
 
     --color-border: #2f353f;
-    --color-border-strong: #5b6573;
+    --color-border-strong: #7a8696;
 
     --color-accent: #7aa2f0;
     --color-accent-hover: #96b5f4;

@@ -476,7 +476,17 @@ describe("migration 0009 fidelity", () => {
     expect(
       await t.db.select("SELECT * FROM recurring_bill_suggestion_dismissals ORDER BY signature"),
     ).toEqual(legacyDismissals);
-    expect(await t.db.select("SELECT * FROM import_log ORDER BY id")).toEqual(legacyImportLog);
+    const importLog = await t.db.select<Record<string, unknown>>(
+      "SELECT * FROM import_log ORDER BY id",
+    );
+    // Legacy columns are untouched; migration 0018's archive columns are NULL.
+    expect(
+      importLog.map(({ archived_path, archived_sha256, ...legacy }) => {
+        expect(archived_path).toBeNull();
+        expect(archived_sha256).toBeNull();
+        return legacy;
+      }),
+    ).toEqual(legacyImportLog);
   });
 
   it("has exact table counts and drops the retired tables", async () => {

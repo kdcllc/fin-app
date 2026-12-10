@@ -11,6 +11,22 @@ use sha2::{Digest, Sha256};
 
 use crate::db::BackendError;
 
+/// Copy the bytes of `from` into `to` (created or truncated) and nothing else.
+///
+/// Unlike `fs::copy`, this never sets the destination's permissions or other
+/// metadata. On a network share whose files appear owned by another user
+/// (a CIFS mount with a fixed `uid=`), that permission change fails with
+/// "Operation not permitted" even though writing the file is allowed.
+pub(crate) fn copy_contents(from: &Path, to: &Path) -> std::io::Result<u64> {
+    let mut reader = fs::File::open(from)?;
+    let mut writer = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(to)?;
+    std::io::copy(&mut reader, &mut writer)
+}
+
 /// Default retention when callers omit an explicit limit.
 pub const DEFAULT_RETENTION: u32 = 20;
 
@@ -93,9 +109,9 @@ fn create_backup_at(
             Ok(())
         })
         .map_err(|e| BackendError::BackupFailed(format!("wal checkpoint failed: {e}")))?;
-        fs::copy(book_path, &backup_path).map_err(|e| {
+        copy_contents(book_path, &backup_path).map_err(|e| {
             let _ = fs::remove_file(&backup_path);
-            BackendError::Io(e.to_string())
+            BackendError::Io(format!("backup copy to {}: {e}", backup_path.display()))
         })?;
     }
 
@@ -250,9 +266,12 @@ fn copy_verify_rotate(
     fs::create_dir_all(backups_dir).map_err(|e| BackendError::Io(e.to_string()))?;
     let timestamp = format_utc_filename_timestamp(SystemTime::now());
     let backup_path = unique_backup_path(backups_dir, book_stem, &timestamp);
-    if let Err(e) = fs::copy(source, &backup_path) {
+    if let Err(e) = copy_contents(source, &backup_path) {
         let _ = fs::remove_file(&backup_path);
-        return Err(BackendError::Io(e.to_string()));
+        return Err(BackendError::Io(format!(
+            "backup copy to {}: {e}",
+            backup_path.display()
+        )));
     }
     if let Err(err) = verify_plain_copy(source, &backup_path) {
         let _ = fs::remove_file(&backup_path);
@@ -654,6 +673,35 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    /// Regression: `fs::copy` sets the destination's permissions, which fails
+    /// with EPERM on a CIFS share whose files appear owned by another user.
+    /// `copy_contents` must copy bytes only and leave permissions alone.
+    #[cfg(unix)]
+    #[test]
+    fn copy_contents_copies_bytes_without_touching_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempBook::new("copy-contents");
+        fs::create_dir_all(&tmp.root).unwrap();
+        let src = tmp.root.join("src.bin");
+        let dst = tmp.root.join("dst.bin");
+        fs::write(&src, b"new bytes").unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(&dst, b"old, longer contents to be truncated").unwrap();
+        fs::set_permissions(&dst, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let n = copy_contents(&src, &dst).unwrap();
+
+        assert_eq!(n, 9);
+        assert_eq!(fs::read(&dst).unwrap(), b"new bytes");
+        let mode = fs::metadata(&dst).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "copy_contents must not change permissions");
+
+        let fresh = tmp.root.join("fresh.bin");
+        copy_contents(&src, &fresh).unwrap();
+        assert_eq!(fs::read(&fresh).unwrap(), b"new bytes");
+        assert!(copy_contents(&tmp.root.join("missing"), &fresh).is_err());
     }
 
     fn open_session(path: &str) -> OpenBookState {

@@ -30,3 +30,94 @@
   flex-direction: column;
   gap: var(--space-4);
 }
+
+/* Search box above each entity table. */
+.entity-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+  margin-block-end: var(--space-3);
+}
+
+.entity-search__field {
+  flex: 1 1 14rem;
+  max-width: 24rem;
+}
+
+.entity-search__count {
+  margin: 0;
+  padding-block-end: var(--space-2);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* List column plus transactions pane: stacked by default, side by side on wide windows. */
+.entity-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.entity-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.entity-pane__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.entity-pane__titles {
+  min-width: 0;
+}
+
+.entity-pane__kind {
+  margin: 0;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.entity-pane__title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.entity-pane__skeleton {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.entity-pane__footer {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+@media (min-width: 1200px) {
+  .entity-management-page--pane {
+    max-width: none;
+  }
+
+  .entity-split--open {
+    grid-template-columns: minmax(0, 1fr) minmax(28rem, 42rem);
+  }
+}
+
+/* Long memos and names wrap instead of widening the pane. */
+.entity-pane .ui-table td {
+  overflow-wrap: anywhere;
+}

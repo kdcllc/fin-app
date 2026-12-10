@@ -365,6 +365,7 @@ describe("PaymentsPage", () => {
     await user.keyboard("{Tab}");
     await user.keyboard("{Control>}a{/Control}{Backspace}");
     await user.keyboard("2026-04-18");
+    await user.keyboard("{Tab}"); // calendar button
     await user.keyboard("{Tab}");
     await user.keyboard("45.67");
     await user.keyboard("{Tab}");
@@ -444,7 +445,8 @@ describe("PaymentsPage", () => {
     });
 
     fieldActions += 1;
-    await user.keyboard("{Tab}{Tab}{Tab}{Tab}");
+    // payee -> account, category, date, calendar button, amount
+    await user.keyboard("{Tab}{Tab}{Tab}{Tab}{Tab}");
     expect(document.activeElement).toBe(amountInput);
 
     amountEntryActions += 1;

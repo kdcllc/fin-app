@@ -5,8 +5,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   applyCsvMapping,
+  archiveAccountLabel,
+  archiveYear,
   commitStatementImport,
   decodeStatementBytes,
   extractPdfStatement,
@@ -63,6 +66,7 @@ import { loadAiSettings } from "../ai-settings";
 import { createOllamaProvider, llmListModels } from "../llm-bridge";
 import { WizardSteps } from "./statements/WizardSteps";
 import { PdfStatementPanel } from "./statements/PdfStatementPanel";
+import { archiveFeedback, archiveSource } from "./import/archive-source";
 
 export interface StatementsPageProps {
   repos: Repositories;
@@ -235,6 +239,12 @@ export function StatementsPage({
 }: StatementsPageProps) {
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [sourcePath, setSourcePath] = useState<string | null>(null);
+  const [archiveNote, setArchiveNote] = useState<{
+    tone: "success" | "warning";
+    text: string;
+  } | null>(null);
+  const [revealError, setRevealError] = useState<string | null>(null);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [contentHash, setContentHash] = useState("");
   const [format, setFormat] = useState<"ofx" | "csv" | "pdf" | null>(null);
@@ -442,6 +452,7 @@ export function StatementsPage({
     setBytes(null);
     setFormat("pdf");
     setFileName(name);
+    setSourcePath(path);
     setContentHash(first.content_hash);
     setStatementIndex(0);
     setPdfPath(path);
@@ -586,6 +597,7 @@ export function StatementsPage({
       if (path === null || path === undefined) return;
       setError(null);
       setStatus(null);
+      setArchiveNote(null);
       setReconcileOffer(null);
       setCommitted(false);
       const name = basename(path);
@@ -599,6 +611,7 @@ export function StatementsPage({
       resetPdf();
       setApplied(null);
       setFileName(name);
+      setSourcePath(path);
       setBytes(data);
       setContentHash(result.content_hash);
       setStatementIndex(0);
@@ -701,6 +714,7 @@ export function StatementsPage({
     setError(null);
     setStatus(null);
     setReconcileOffer(null);
+    setArchiveNote(null);
     try {
       let pdf: StatementImportPlan["pdf"];
       if (format === "pdf") {
@@ -804,6 +818,16 @@ export function StatementsPage({
           setError(`Imported, but the layout could not be saved: ${errorMessage(e)}`);
         }
       }
+      if (sourcePath !== null) {
+        const accountName = accounts.find((a) => a.id === plan.account_id)?.name ?? null;
+        const outcome = await archiveSource({
+          sourcePath,
+          accountLabel: archiveAccountLabel(accountName),
+          year: archiveYear(plan.period_end, null, new Date()),
+          record: (archive) => repos.statements.setArchive(result.import_id, archive),
+        });
+        setArchiveNote(archiveFeedback(outcome));
+      }
       clearReview();
       setCommitted(true);
       await reloadHistory();
@@ -819,12 +843,22 @@ export function StatementsPage({
     setConfirmUndo(null);
     setError(null);
     setStatus(null);
+    setArchiveNote(null);
     try {
       await undoStatementImport(repos, id);
       setStatus("Import undone.");
       await reloadHistory();
     } catch (e) {
       setError(errorMessage(e));
+    }
+  }
+
+  async function handleReveal(path: string) {
+    setRevealError(null);
+    try {
+      await revealItemInDir(path);
+    } catch (e) {
+      setRevealError(`Could not show the archived file: ${errorMessage(e)}`);
     }
   }
 
@@ -1033,6 +1067,23 @@ export function StatementsPage({
           : h.format.toUpperCase(),
     },
     {
+      id: "archived",
+      header: "Archived file",
+      width: "md",
+      cell: (h) =>
+        h.archived_path !== null ? (
+          <Button
+            size="sm"
+            aria-label={`Show archived file ${basename(h.archived_path)}`}
+            onClick={() => void handleReveal(h.archived_path as string)}
+          >
+            Show archived file
+          </Button>
+        ) : (
+          <span title="Not archived">—</span>
+        ),
+    },
+    {
       id: "actions",
       header: "Actions",
       width: "sm",
@@ -1066,6 +1117,10 @@ export function StatementsPage({
 
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
+      {archiveNote !== null && (
+        <InlineAlert tone={archiveNote.tone}>{archiveNote.text}</InlineAlert>
+      )}
+      {revealError !== null && <InlineAlert tone="error">{revealError}</InlineAlert>}
       {reconcileOffer !== null && onReconcile && (
         <div>
           <Button variant="primary" onClick={() => onReconcile(reconcileOffer.id)}>
@@ -1178,24 +1233,26 @@ export function StatementsPage({
                 </Select>
               )}
             </Field>
-            <label className="statements-radio">
-              <input
-                type="radio"
-                name="statements-amount-mode"
-                checked={form.amountMode === "signed"}
-                onChange={() => editForm({ amountMode: "signed" })}
-              />
-              One signed amount column
-            </label>
-            <label className="statements-radio">
-              <input
-                type="radio"
-                name="statements-amount-mode"
-                checked={form.amountMode === "debit_credit"}
-                onChange={() => editForm({ amountMode: "debit_credit" })}
-              />
-              Separate debit and credit columns
-            </label>
+            <div role="radiogroup" aria-label="Amount layout" className="statements-radio-group">
+              <label className="statements-radio">
+                <input
+                  type="radio"
+                  name="statements-amount-mode"
+                  checked={form.amountMode === "signed"}
+                  onChange={() => editForm({ amountMode: "signed" })}
+                />
+                One signed amount column
+              </label>
+              <label className="statements-radio">
+                <input
+                  type="radio"
+                  name="statements-amount-mode"
+                  checked={form.amountMode === "debit_credit"}
+                  onChange={() => editForm({ amountMode: "debit_credit" })}
+                />
+                Separate debit and credit columns
+              </label>
+            </div>
             {form.amountMode === "signed" ? (
               <Field label="Amount column">
                 {(props) => (

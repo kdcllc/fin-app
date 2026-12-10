@@ -44,10 +44,11 @@ import {
   Toolbar,
   ToolbarButton,
   DataTable,
+  DateInput,
   type DataTableColumn,
 } from "../components";
 import { useResolvedTheme } from "../ui-preferences";
-import { PDF_EXPORT_BACKGROUND, buildChartOption } from "./report-charts";
+import { PDF_EXPORT_BACKGROUND, buildChartOption, formatReportDollars } from "./report-charts";
 import {
   buildReportFilter,
   buildReportPeriodLabel,
@@ -204,6 +205,15 @@ export function ReportsPage({
     [reportTypeId],
   );
 
+  const fromError =
+    windowPreset === "custom" && customFrom === "" ? "Enter a start date." : undefined;
+  const toError = windowPreset === "custom" && customTo === "" ? "Enter an end date." : undefined;
+  const orderError =
+    windowPreset === "custom" && customFrom !== "" && customTo !== "" && customFrom > customTo
+      ? "Start date must be on or before end date."
+      : undefined;
+  const rangeInvalid = !!(fromError || toError || orderError);
+
   const resolveBaseWindow = useCallback(async (): Promise<{ from: string; to: string } | null> => {
     switch (windowPreset) {
       case "calendar-year":
@@ -218,6 +228,13 @@ export function ReportsPage({
   }, [windowPreset, calendarYear, asOf, repos, customFrom, customTo]);
 
   const refreshReport = useCallback(async () => {
+    if (rangeInvalid) {
+      setRows([]);
+      setEmptyBook(false);
+      setError(null);
+      setLoadState("idle");
+      return;
+    }
     setLoadState("loading");
     try {
       const baseWindow = await resolveBaseWindow();
@@ -245,6 +262,7 @@ export function ReportsPage({
       setLoadState("idle");
     }
   }, [
+    rangeInvalid,
     resolveBaseWindow,
     reportTypeId,
     windowPreset,
@@ -330,11 +348,14 @@ export function ReportsPage({
       const chart = chartInstanceRef.current ?? echarts.init(container);
       chartInstanceRef.current = chart;
       chart.setOption(
-        buildChartOption(
-          rows,
-          { dimension: activeReport.dimension, grain: activeReport.grain },
-          theme,
-        ),
+        {
+          ...buildChartOption(
+            rows,
+            { dimension: activeReport.dimension, grain: activeReport.grain },
+            theme,
+          ),
+          animation: !(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false),
+        },
         true,
       );
     } catch {
@@ -584,8 +605,9 @@ export function ReportsPage({
 
   const exportBusy = exportState === "exporting";
   const reportTableExportDisabled =
-    loadState !== "idle" || !!error || emptyBook || rows.length === 0 || exportBusy;
-  const tabularExportDisabled = loadState !== "idle" || !!error || emptyBook || exportBusy;
+    loadState !== "idle" || !!error || emptyBook || rows.length === 0 || exportBusy || rangeInvalid;
+  const tabularExportDisabled =
+    loadState !== "idle" || !!error || emptyBook || exportBusy || rangeInvalid;
 
   const tableRows = useMemo<ReportTableRow[]>(
     () =>
@@ -639,7 +661,8 @@ export function ReportsPage({
   }, []);
 
   const hasRows = loadState === "idle" && !error && !emptyBook && rows.length > 0;
-  const showEmpty = loadState === "idle" && !error && (emptyBook || rows.length === 0);
+  const showEmpty =
+    loadState === "idle" && !error && !rangeInvalid && (emptyBook || rows.length === 0);
 
   return (
     <section className="page reports-page">
@@ -733,6 +756,7 @@ export function ReportsPage({
             <Field label="Calendar year">
               <TextInput
                 inputMode="numeric"
+                autoComplete="off"
                 value={String(calendarYear)}
                 onChange={(event) => {
                   const next = Number.parseInt(event.currentTarget.value, 10);
@@ -744,19 +768,11 @@ export function ReportsPage({
 
           {windowPreset === "custom" && (
             <>
-              <Field label="Custom from date">
-                <TextInput
-                  type="date"
-                  value={customFrom}
-                  onChange={(event) => setCustomFrom(event.currentTarget.value)}
-                />
+              <Field label="Custom from date" error={fromError ?? orderError}>
+                {(props) => <DateInput {...props} value={customFrom} onChange={setCustomFrom} />}
               </Field>
-              <Field label="Custom to date">
-                <TextInput
-                  type="date"
-                  value={customTo}
-                  onChange={(event) => setCustomTo(event.currentTarget.value)}
-                />
+              <Field label="Custom to date" error={toError}>
+                {(props) => <DateInput {...props} value={customTo} onChange={setCustomTo} />}
               </Field>
             </>
           )}
@@ -880,7 +896,7 @@ export function ReportsPage({
             <div
               ref={chartContainerRef}
               className="reports-chart"
-              aria-label={`${activeReport.label} chart`}
+              aria-label={`${activeReport.label} chart: ${rows.length} ${showPeriodColumn ? "periods" : "groups"}, total ${formatReportDollars(totals.cents)}. Full data is in the Results table below.`}
               role="img"
             />
           </Card>

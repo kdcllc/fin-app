@@ -43,7 +43,7 @@ export function EmptyState({ title, description, icon, action }: EmptyStateProps
   );
 }
 
-export function Spinner({ label = "Loading" }: { label?: string }) {
+export function Spinner({ label = "Loading…" }: { label?: string }) {
   return (
     <span role="status" className="ui-spinner">
       <span className="ui-spinner__dot" aria-hidden="true" />

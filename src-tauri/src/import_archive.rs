@@ -1,0 +1,370 @@
+//! Archive imported source files under `<book dir>/statements/<account>/<year>/`.
+//!
+//! The source file is only ever read. Copies are atomic (temp file + rename) and
+//! deduplicated by sha256 within the destination folder.
+
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use tauri::State;
+
+use crate::db::{self, OpenBookState};
+use crate::shared_types::BookKind;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveResult {
+    pub archived_path: String,
+    pub sha256: String,
+    pub deduplicated: bool,
+}
+
+/// Archive root's parent: the shared file's folder when shared, else the open
+/// book's folder. `None` when no book is open.
+pub(crate) fn resolve_book_dir(
+    shared_path: Option<&Path>,
+    book_path: Option<&Path>,
+) -> Option<PathBuf> {
+    shared_path
+        .or(book_path)
+        .and_then(|p| p.parent())
+        .map(Path::to_path_buf)
+}
+
+/// Keep `[A-Za-z0-9 ._-]`, replace the rest with `_`, trim spaces/dots; empty -> `Unassigned`.
+pub(crate) fn sanitize_component(label: &str) -> String {
+    let replaced: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = replaced.trim_matches(|c| c == ' ' || c == '.');
+    if trimmed.is_empty() {
+        "Unassigned".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// `name` for attempt 1, else `stem (n).ext`.
+pub(crate) fn collision_name(file_name: &str, attempt: u32) -> String {
+    if attempt <= 1 {
+        return file_name.to_string();
+    }
+    match file_name.rfind('.') {
+        Some(i) if i > 0 => format!("{} ({attempt}){}", &file_name[..i], &file_name[i..]),
+        _ => format!("{file_name} ({attempt})"),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+fn copy_atomic(source: &Path, dest_dir: &Path, final_name: &str) -> Result<PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = dest_dir.join(format!(".archive-{}-{nanos}.tmp", std::process::id()));
+    let result = (|| -> Result<PathBuf, String> {
+        let mut input = File::open(source)
+            .map_err(|e| format!("cannot read source file {}: {e}", source.display()))?;
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| format!("cannot create archive file in {}: {e}", dest_dir.display()))?;
+        std::io::copy(&mut input, &mut out)
+            .map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
+        out.flush()
+            .map_err(|e| format!("cannot write archive file: {e}"))?;
+        out.sync_all()
+            .map_err(|e| format!("cannot write archive file: {e}"))?;
+        drop(out);
+        let dest = dest_dir.join(final_name);
+        fs::rename(&tmp, &dest)
+            .map_err(|e| format!("cannot finalize archive file {}: {e}", dest.display()))?;
+        Ok(dest)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Core of the command, independent of Tauri state.
+pub(crate) fn archive_file(
+    book_dir: &Path,
+    source: &Path,
+    account_label: &str,
+    year: i32,
+) -> Result<ArchiveResult, String> {
+    if !(1900..=9999).contains(&year) {
+        return Err(format!("year out of range (1900..=9999): {year}"));
+    }
+    let meta = fs::metadata(source)
+        .map_err(|e| format!("cannot read source file {}: {e}", source.display()))?;
+    if !meta.is_file() {
+        return Err(format!("source is not a file: {}", source.display()));
+    }
+    let base = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("source file has no usable name: {}", source.display()))?
+        .to_string();
+    let sha = sha256_file(source)
+        .map_err(|e| format!("cannot read source file {}: {e}", source.display()))?;
+
+    let dest_dir = book_dir
+        .join("statements")
+        .join(sanitize_component(account_label))
+        .join(year.to_string());
+    fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("cannot create archive folder {}: {e}", dest_dir.display()))?;
+
+    if let Ok(entries) = fs::read_dir(&dest_dir) {
+        let mut found: Vec<PathBuf> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_regular = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
+            if !is_regular || entry.metadata().map(|m| m.len()).ok() != Some(meta.len()) {
+                continue;
+            }
+            if sha256_file(&path).ok().as_deref() == Some(sha.as_str()) {
+                found.push(path);
+            }
+        }
+        found.sort();
+        if let Some(path) = found.into_iter().next() {
+            return Ok(ArchiveResult {
+                archived_path: path.to_string_lossy().into_owned(),
+                sha256: sha,
+                deduplicated: true,
+            });
+        }
+    }
+
+    let mut attempt = 1;
+    let name = loop {
+        let candidate = collision_name(&base, attempt);
+        if !dest_dir.join(&candidate).exists() {
+            break candidate;
+        }
+        attempt += 1;
+    };
+    let dest = copy_atomic(source, &dest_dir, &name)?;
+    Ok(ArchiveResult {
+        archived_path: dest.to_string_lossy().into_owned(),
+        sha256: sha,
+        deduplicated: false,
+    })
+}
+
+#[tauri::command]
+pub fn archive_import_file(
+    state: State<'_, OpenBookState>,
+    source_path: String,
+    account_label: String,
+    year: i32,
+) -> Result<ArchiveResult, String> {
+    let shared = match db::book_kind(&state).map_err(|e| e.to_string())? {
+        Some((BookKind::Shared { shared_path }, _)) => Some(shared_path),
+        _ => None,
+    };
+    let book = db::open_book_path(&state);
+    let dir = resolve_book_dir(shared.as_deref(), book.as_deref())
+        .ok_or_else(|| "No book is open".to_string())?;
+    archive_file(&dir, Path::new(&source_path), &account_label, year)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d = std::env::temp_dir().join(format!(
+            "fin-app-archive-{tag}-{nanos}-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let p = dir.join(name);
+        fs::write(&p, body).unwrap();
+        p
+    }
+
+    #[test]
+    fn sanitize_replaces_and_trims() {
+        assert_eq!(
+            sanitize_component("Chase/Checking: 1234"),
+            "Chase_Checking_ 1234"
+        );
+        assert_eq!(sanitize_component("  .. x ..  "), "x");
+        assert_eq!(sanitize_component(".."), "Unassigned");
+        assert_eq!(sanitize_component("."), "Unassigned");
+        assert_eq!(sanitize_component(""), "Unassigned");
+        assert_eq!(sanitize_component("   "), "Unassigned");
+        assert_eq!(sanitize_component("../../etc"), "_.._etc");
+        assert!(!sanitize_component("a\\b/c").contains(['/', '\\']));
+    }
+
+    #[test]
+    fn collision_names() {
+        assert_eq!(collision_name("a.pdf", 1), "a.pdf");
+        assert_eq!(collision_name("a.pdf", 2), "a (2).pdf");
+        assert_eq!(collision_name("a.b.csv", 3), "a.b (3).csv");
+        assert_eq!(collision_name("noext", 2), "noext (2)");
+        assert_eq!(collision_name(".hidden", 2), ".hidden (2)");
+    }
+
+    #[test]
+    fn resolve_book_dir_prefers_shared() {
+        let s = Path::new("/share/fin.db");
+        let b = Path::new("/local/work/fin.db");
+        assert_eq!(
+            resolve_book_dir(Some(s), Some(b)),
+            Some(PathBuf::from("/share"))
+        );
+        assert_eq!(
+            resolve_book_dir(None, Some(b)),
+            Some(PathBuf::from("/local/work"))
+        );
+        assert_eq!(resolve_book_dir(None, None), None);
+    }
+
+    #[test]
+    fn copies_into_account_year_folder_and_leaves_source() {
+        let root = temp_dir("copy");
+        let src = write(&root, "stmt.csv", "a,b\n1,2\n");
+        let book_dir = root.join("book");
+        let r = archive_file(&book_dir, &src, "Chase/Checking", 2026).unwrap();
+        let expected = book_dir
+            .join("statements")
+            .join("Chase_Checking")
+            .join("2026")
+            .join("stmt.csv");
+        assert_eq!(PathBuf::from(&r.archived_path), expected);
+        assert!(!r.deduplicated);
+        assert_eq!(fs::read_to_string(&expected).unwrap(), "a,b\n1,2\n");
+        assert_eq!(fs::read_to_string(&src).unwrap(), "a,b\n1,2\n");
+        assert_eq!(r.sha256.len(), 64);
+        let leftovers: Vec<_> = fs::read_dir(expected.parent().unwrap()).unwrap().collect();
+        assert_eq!(leftovers.len(), 1, "no temp files remain");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dedupes_identical_content_even_under_other_name() {
+        let root = temp_dir("dedupe");
+        let book_dir = root.join("book");
+        let a = write(&root, "a.csv", "same");
+        let first = archive_file(&book_dir, &a, "Acct", 2025).unwrap();
+        let other_dir = root.join("other");
+        fs::create_dir_all(&other_dir).unwrap();
+        let b = write(&other_dir, "renamed.csv", "same");
+        let second = archive_file(&book_dir, &b, "Acct", 2025).unwrap();
+        assert!(second.deduplicated);
+        assert_eq!(second.archived_path, first.archived_path);
+        assert_eq!(second.sha256, first.sha256);
+        let count = fs::read_dir(PathBuf::from(&first.archived_path).parent().unwrap())
+            .unwrap()
+            .count();
+        assert_eq!(count, 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn same_name_different_content_gets_suffix() {
+        let root = temp_dir("suffix");
+        let book_dir = root.join("book");
+        let d1 = root.join("d1");
+        let d2 = root.join("d2");
+        let d3 = root.join("d3");
+        for d in [&d1, &d2, &d3] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let r1 = archive_file(&book_dir, &write(&d1, "s.pdf", "one"), "A", 2024).unwrap();
+        let r2 = archive_file(&book_dir, &write(&d2, "s.pdf", "two"), "A", 2024).unwrap();
+        let r3 = archive_file(&book_dir, &write(&d3, "s.pdf", "three"), "A", 2024).unwrap();
+        assert!(r1.archived_path.ends_with("s.pdf"));
+        assert!(r2.archived_path.ends_with("s (2).pdf"));
+        assert!(r3.archived_path.ends_with("s (3).pdf"));
+        assert!(!r2.deduplicated && !r3.deduplicated);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn missing_source_errors_naming_path_and_leaves_no_file() {
+        let root = temp_dir("missing");
+        let book_dir = root.join("book");
+        let missing = root.join("nope.csv");
+        let err = archive_file(&book_dir, &missing, "A", 2024).unwrap_err();
+        assert!(err.contains("nope.csv"), "{err}");
+        assert!(!book_dir.join("statements").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn failed_copy_removes_temp_file() {
+        let root = temp_dir("atomic");
+        let dest_dir = root.join("dest");
+        fs::create_dir_all(&dest_dir).unwrap();
+        let missing = root.join("gone.csv");
+        assert!(copy_atomic(&missing, &dest_dir, "gone.csv").is_err());
+        assert_eq!(fs::read_dir(&dest_dir).unwrap().count(), 0);
+        // Rename failure (destination is a non-empty directory) also cleans up.
+        let src = write(&root, "s.csv", "x");
+        fs::create_dir_all(dest_dir.join("s.csv").join("inner")).unwrap();
+        assert!(copy_atomic(&src, &dest_dir, "s.csv").is_err());
+        let names: Vec<_> = fs::read_dir(&dest_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            names.len(),
+            1,
+            "only the pre-existing dir remains: {names:?}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn year_out_of_range_is_rejected() {
+        let root = temp_dir("year");
+        let src = write(&root, "a.csv", "x");
+        assert!(archive_file(&root.join("b"), &src, "A", 1899).is_err());
+        assert!(archive_file(&root.join("b"), &src, "A", 10000).is_err());
+        assert!(archive_file(&root.join("b"), &src, "A", 1900).is_ok());
+        let _ = fs::remove_dir_all(root);
+    }
+}

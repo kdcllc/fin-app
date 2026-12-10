@@ -281,3 +281,64 @@
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
+
+/* Skip link: first focusable element; visible only while focused */
+
+.skip-link {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 1100;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background-color: var(--color-accent);
+  color: var(--color-accent-text);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.shell-main:focus {
+  outline: none;
+}
+
+/* Focus rings inside clipping containers (scrolling nav, palette list) are drawn inset. */
+
+.nav-item:focus-visible,
+.palette__option:focus-visible,
+.palette__input:focus-visible {
+  outline-offset: -2px;
+}
+
+.nav-item[data-active]:focus-visible {
+  outline-color: var(--color-accent-text);
+}
+
+/* Narrow windows (from 900px): tighter sidebar and content padding so nothing clips */
+
+@media (max-width: 960px) {
+  .sidebar:not([data-collapsed]) {
+    width: 11.5rem;
+  }
+
+  .nav-search__hint {
+    display: none;
+  }
+
+  .shell-banners,
+  .shell-tabs {
+    padding-inline: var(--space-3);
+  }
+
+  .content {
+    padding: var(--space-4);
+  }
+
+  .first-run {
+    padding: var(--space-4);
+  }
+}

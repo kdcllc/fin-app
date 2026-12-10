@@ -10,6 +10,7 @@
     "store:default",
     "updater:default",
     "process:default",
+    "window-state:default",
     "core:window:allow-destroy"
   ]
 }

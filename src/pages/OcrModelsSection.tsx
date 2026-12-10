@@ -104,11 +104,13 @@ export function OcrModelsSection({
         CC-BY-SA data; see THIRD_PARTY_NOTICES.md.
       </p>
       {statusError !== null && (
-        <p className="ai-note">OCR model status unavailable: {statusError}</p>
+        <p className="ai-note" role="alert">
+          OCR model status unavailable: {statusError}
+        </p>
       )}
       {status !== null && (
         <div className="ai-settings">
-          <p>{status.installed ? "Installed" : "Not installed"}</p>
+          <p role="status">{status.installed ? "Installed" : "Not installed"}</p>
           <ul className="ocr-models__list">
             {status.models.map((m) => (
               <li key={m.name}>
@@ -122,7 +124,7 @@ export function OcrModelsSection({
         </div>
       )}
       {progressEntries.length > 0 && (
-        <ul className="ocr-models__progress">
+        <ul className="ocr-models__progress" aria-label="Download progress">
           {progressEntries.map(([name, p]) => (
             <li key={name}>
               <label>
@@ -137,6 +139,9 @@ export function OcrModelsSection({
           ))}
         </ul>
       )}
+      <p className="ui-visually-hidden" role="status">
+        {downloading ? "Downloading OCR models…" : ""}
+      </p>
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {status?.installed !== true && (
         <div className="ai-actions">

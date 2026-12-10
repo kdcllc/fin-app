@@ -11,6 +11,7 @@ import {
   ConfirmDialog,
   DataTable,
   EmptyState,
+  DateInput,
   Field,
   InlineAlert,
   Money,
@@ -359,13 +360,11 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
       <Card title="Statement">
         <div className="reconcile-form">
           <Field label="Statement date">
-            <TextInput
-              type="date"
+            <DateInput
               name="statement-date"
-              autoComplete="off"
               value={dateText}
-              onChange={(e) => {
-                setDateText(e.target.value);
+              onChange={(iso) => {
+                setDateText(iso);
                 setPrefillNote(null);
               }}
             />

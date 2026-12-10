@@ -12,9 +12,19 @@ export interface DialogProps {
   children: ReactNode;
   footer?: ReactNode;
   className?: string;
+  /** Id of the element that describes the dialog (e.g. a confirmation message). */
+  describedBy?: string;
 }
 
-export function Dialog({ open, title, onClose, children, footer, className }: DialogProps) {
+export function Dialog({
+  open,
+  title,
+  onClose,
+  children,
+  footer,
+  className,
+  describedBy,
+}: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -50,6 +60,7 @@ export function Dialog({ open, title, onClose, children, footer, className }: Di
       ref={ref}
       className={cx("ui-dialog", className)}
       aria-labelledby={titleId}
+      aria-describedby={describedBy}
       tabIndex={-1}
       onCancel={onCancel}
       onKeyDown={(event) => {
@@ -88,11 +99,13 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const messageId = useId();
   return (
     <Dialog
       open={open}
       title={title}
       onClose={onCancel}
+      describedBy={messageId}
       footer={
         <>
           <Button variant="secondary" onClick={onCancel}>
@@ -104,7 +117,9 @@ export function ConfirmDialog({
         </>
       }
     >
-      <p className="ui-dialog__message">{message}</p>
+      <p id={messageId} className="ui-dialog__message">
+        {message}
+      </p>
     </Dialog>
   );
 }

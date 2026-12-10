@@ -137,6 +137,8 @@ export interface StatementImportSummary {
   opening_balance_date: string | null;
   extraction_method: PdfExtractionMethod | null;
   checks_json: string | null;
+  archived_path: string | null;
+  archived_sha256: string | null;
 }
 /** Thrown when a whole statement file is refused (unreadable, unsupported, or malformed). */
 export class StatementParseError extends Error {

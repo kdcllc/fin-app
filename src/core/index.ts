@@ -20,6 +20,10 @@ import {
 } from "./repositories/tax-lines";
 import { createAccountViewsRepo } from "./repositories/account-views";
 import type { AccountViewsRepo } from "./account-view-types";
+import {
+  createEntityTransactionsRepo,
+  type EntityTransactionsRepo,
+} from "./repositories/entity-transactions";
 import { createCategoriesRepo, type CategoriesRepo } from "./repositories/categories";
 import {
   annotateImportRowsWithDedup,
@@ -234,6 +238,15 @@ export {
   validateAccountViewSort,
 } from "./account-views";
 export { createAccountViewsRepo } from "./repositories/account-views";
+export { listEntityTransactions } from "./entity-transactions";
+export type {
+  EntityKind,
+  EntityRef,
+  EntityTransactionOptions,
+  EntityTransactionRow,
+  EntityTransactions,
+} from "./entity-transactions";
+export type { EntityTransactionsRepo } from "./repositories/entity-transactions";
 export { createStatementsRepo } from "./repositories/statements";
 export { createAgentQueriesRepo } from "./repositories/agent-queries";
 export type { AgentQueriesRepo } from "./repositories/agent-queries";
@@ -349,6 +362,13 @@ export type {
   StatementPlanLine,
   UnparsedLine,
 } from "./statement-types";
+export {
+  ImportRecordNotFoundError,
+  archiveAccountLabel,
+  archiveYear,
+  validateImportArchive,
+} from "./import-archive";
+export type { ImportArchive } from "./import-archive";
 export { applyCsvMapping, csvHeaderSignature, parseCsvTable } from "./statement-csv";
 export { isOfx, parseOfx } from "./statement-ofx";
 export { decodeStatementBytes, sha256Hex } from "./statement-text";
@@ -490,6 +510,7 @@ export interface Repositories {
   taxLines: TaxLinesRepo;
   accountViews: AccountViewsRepo;
   categories: CategoriesRepo;
+  entityTransactions: EntityTransactionsRepo;
   importLog: ImportLogRepo;
   ledger: LedgerRepo;
   payees: PayeesRepo;
@@ -519,6 +540,7 @@ export function createRepositories(db: Database): Repositories {
       taxLines: createTaxLinesRepo(database),
       accountViews: createAccountViewsRepo(database),
       categories: createCategoriesRepo(database, ledger),
+      entityTransactions: createEntityTransactionsRepo(database),
       importLog: createImportLogRepo(database),
       ledger,
       payees: createPayeesRepo(database, ledger),

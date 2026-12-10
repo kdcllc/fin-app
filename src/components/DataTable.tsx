@@ -1,5 +1,7 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { cx } from "./cx";
+import { sortRows, type SortDirection } from "./sort-rows";
 
 export type ColumnWidth = "xs" | "sm" | "md" | "lg" | "fill";
 
@@ -9,6 +11,13 @@ export interface DataTableColumn<Row> {
   cell: (row: Row) => ReactNode;
   align?: "start" | "end" | "center";
   width?: ColumnWidth;
+  /** Makes the column sortable (opt-in). `null` values always sort last. */
+  sortValue?: (row: Row) => string | number | null;
+}
+
+export interface DataTableSort {
+  columnId: string;
+  direction: SortDirection;
 }
 
 export interface DataTableProps<Row> {
@@ -22,19 +31,46 @@ export interface DataTableProps<Row> {
   onSelect?: (id: string, row: Row) => void;
   emptyState?: ReactNode;
   className?: string;
+  /**
+   * Controlled sort (`null` = unsorted). Omit for uncontrolled sorting, which is active
+   * whenever a column has `sortValue`. Header clicks cycle asc, desc, off.
+   */
+  sort?: DataTableSort | null;
+  onSortChange?: (sort: DataTableSort | null) => void;
 }
 
 export function DataTable<Row>({
   columns,
-  rows,
+  rows: allRows,
   getRowId,
   zebra = false,
   selectedId,
   onSelect,
   emptyState,
   className,
+  sort,
+  onSortChange,
   "aria-label": ariaLabel,
 }: DataTableProps<Row>) {
+  const [internalSort, setInternalSort] = useState<DataTableSort | null>(null);
+  const activeSort = sort !== undefined ? sort : internalSort;
+  const sortColumn = activeSort ? columns.find((c) => c.id === activeSort.columnId) : undefined;
+  const sortValue = sortColumn?.sortValue;
+  const sortedRows = useMemo(
+    () => (sortValue && activeSort ? sortRows(allRows, sortValue, activeSort.direction) : allRows),
+    [allRows, sortValue, activeSort],
+  );
+  const rows = sortedRows;
+
+  function cycleSort(columnId: string) {
+    let next: DataTableSort | null;
+    if (activeSort?.columnId !== columnId) next = { columnId, direction: "asc" };
+    else if (activeSort.direction === "asc") next = { columnId, direction: "desc" };
+    else next = null;
+    if (sort === undefined) setInternalSort(next);
+    onSortChange?.(next);
+  }
+
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
   const selected = selectedId !== undefined ? selectedId : internalSelected;
 
@@ -79,18 +115,50 @@ export function DataTable<Row>({
         </colgroup>
         <thead>
           <tr>
-            {columns.map((col) => (
-              <th
-                key={col.id}
-                scope="col"
-                className={cx(
-                  `ui-col--${col.width ?? "fill"}`,
-                  `ui-align--${col.align ?? "start"}`,
-                )}
-              >
-                {col.header}
-              </th>
-            ))}
+            {columns.map((col) => {
+              const sortable = col.sortValue !== undefined;
+              const direction = activeSort?.columnId === col.id ? activeSort.direction : null;
+              return (
+                <th
+                  key={col.id}
+                  scope="col"
+                  aria-sort={
+                    sortable
+                      ? direction === "asc"
+                        ? "ascending"
+                        : direction === "desc"
+                          ? "descending"
+                          : "none"
+                      : undefined
+                  }
+                  className={cx(
+                    `ui-col--${col.width ?? "fill"}`,
+                    `ui-align--${col.align ?? "start"}`,
+                  )}
+                >
+                  {sortable ? (
+                    <button
+                      type="button"
+                      className={cx("ui-table__sort", direction && "ui-table__sort--active")}
+                      onClick={() => cycleSort(col.id)}
+                    >
+                      <span>{col.header}</span>
+                      <span className="ui-table__sort-icon" aria-hidden="true">
+                        {direction === "asc" ? (
+                          <ArrowUp size={14} />
+                        ) : direction === "desc" ? (
+                          <ArrowDown size={14} />
+                        ) : (
+                          <ChevronsUpDown size={14} />
+                        )}
+                      </span>
+                    </button>
+                  ) : (
+                    col.header
+                  )}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>

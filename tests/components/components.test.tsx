@@ -395,6 +395,7 @@ describe("Field", () => {
     const describedBy = input.getAttribute("aria-describedby") ?? "";
     expect(describedBy.split(" ")).toHaveLength(2);
     expect(document.getElementById(describedBy.split(" ")[1])?.textContent).toBe("Required");
+    expect(screen.getByRole("alert").textContent).toBe("Required");
   });
 
   it("clones props onto an element child and omits wiring when clean", () => {
@@ -406,6 +407,7 @@ describe("Field", () => {
     const input = screen.getByLabelText("Name");
     expect(input.getAttribute("aria-invalid")).toBeNull();
     expect(input.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
@@ -419,5 +421,23 @@ describe("InlineAlert", () => {
     );
     expect(screen.getByRole("alert").textContent).toContain("bad");
     expect(screen.getByRole("status").textContent).toContain("fyi");
+  });
+});
+
+describe("ConfirmDialog description", () => {
+  it("points aria-describedby at the confirmation message", () => {
+    render(
+      <ConfirmDialog
+        open
+        title="Delete"
+        message="This cannot be undone."
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const dialog = document.querySelector("dialog")!;
+    const message = screen.getByText("This cannot be undone.");
+    expect(dialog.getAttribute("aria-describedby")).toBe(message.id);
+    expect(message.id).not.toBe("");
   });
 });

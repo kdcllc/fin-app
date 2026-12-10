@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   annotateImportRowsWithDedup,
+  archiveYear,
   buildPayeeProposals,
   commitReviewedImport,
   DatabaseLockedError,
@@ -17,6 +18,7 @@ import {
   Button,
   Card,
   DataTable,
+  DateInput,
   EmptyState,
   InlineAlert,
   PageHeader,
@@ -29,6 +31,7 @@ import {
 } from "../components";
 import { formatCents, parseCurrencyToCents } from "../ui-format";
 import { WizardSteps } from "./import/WizardSteps";
+import { archiveFeedback, archiveSource } from "./import/archive-source";
 import { readXlsxWorkbookRaw, type RawWorkbookPayload } from "../xlsx-reader";
 
 interface ImportPageProps {
@@ -131,6 +134,10 @@ export function ImportPage({
   const [previousImportByHash, setPreviousImportByHash] = useState<ImportLogEntry | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [archiveNote, setArchiveNote] = useState<{
+    tone: "success" | "warning";
+    text: string;
+  } | null>(null);
 
   const unresolvedUnparsedCount = useMemo(
     () => unparsedCells.filter((cell) => cell.state === "pending").length,
@@ -166,6 +173,7 @@ export function ImportPage({
   async function chooseWorkbook() {
     setError(null);
     setStatusMessage(null);
+    setArchiveNote(null);
     setWorkbookWarnings([]);
     setPreviousImportByHash(null);
     setLoading(true);
@@ -394,6 +402,7 @@ export function ImportPage({
 
     setError(null);
     setStatusMessage(null);
+    setArchiveNote(null);
     setCommitting(true);
     setCommitProgress(null);
     try {
@@ -409,6 +418,15 @@ export function ImportPage({
         `Imported ${result.inserted_count} rows (${result.skipped_exact_duplicates} exact duplicates skipped, ${result.skipped_potential_duplicates} potential duplicates skipped).`,
       );
       setStep("done");
+
+      const accountNames = Array.from(new Set(rows.map((row) => row.account_name.trim())));
+      const outcome = await archiveSource({
+        sourcePath: filePath,
+        accountLabel: accountNames.length === 1 ? accountNames[0] : "Spreadsheet imports",
+        year: archiveYear(null, null, new Date()),
+        record: (archive) => repos.importLog.setArchive(result.import_log_id, archive),
+      });
+      setArchiveNote(archiveFeedback(outcome));
     } catch (e) {
       setError(toUiErrorMessage(e));
     } finally {
@@ -534,11 +552,10 @@ export function ImportPage({
       header: "Date",
       width: "md",
       cell: (row) => (
-        <TextInput
-          type="date"
+        <DateInput
           aria-label={`Date for ${rowCoordLabel(row)}`}
           value={row.date}
-          onChange={(e) => patchRow(row.id, { date: e.currentTarget.value })}
+          onChange={(iso) => patchRow(row.id, { date: iso })}
         />
       ),
     },
@@ -550,6 +567,7 @@ export function ImportPage({
       cell: (row) => (
         <TextInput
           className="import-amount-input"
+          inputMode="decimal"
           aria-label={`Amount for ${rowCoordLabel(row)}`}
           value={formatCents(row.amount_cents, { currency: false })}
           onChange={(e) => {
@@ -612,6 +630,12 @@ export function ImportPage({
           { id: "done", label: "Result" },
         ]}
       />
+
+      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {statusMessage !== null && <InlineAlert tone="success">{statusMessage}</InlineAlert>}
+      {archiveNote !== null && (
+        <InlineAlert tone={archiveNote.tone}>{archiveNote.text}</InlineAlert>
+      )}
 
       <Card title="Workbook">
         <div className="import-actions">
@@ -726,9 +750,6 @@ export function ImportPage({
           </ul>
         </Card>
       )}
-
-      {statusMessage !== null && <InlineAlert tone="success">{statusMessage}</InlineAlert>}
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
     </section>
   );
 }

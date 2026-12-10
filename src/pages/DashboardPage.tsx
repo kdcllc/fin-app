@@ -141,6 +141,7 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
   const [month, setMonth] = useState(initialMonth ?? now.getMonth() + 1);
   const [toleranceText, setToleranceText] = useState("500");
 
+  const [dismissTarget, setDismissTarget] = useState<RecurringBillSuggestion | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "idle">("loading");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -396,6 +397,7 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
               <TextInput
                 aria-label="Dashboard year"
                 inputMode="numeric"
+                autoComplete="off"
                 value={String(year)}
                 onChange={(event) => {
                   const next = Number.parseInt(event.currentTarget.value, 10);
@@ -423,11 +425,19 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
               <TextInput
                 aria-label="Amount tolerance"
                 inputMode="numeric"
+                autoComplete="off"
                 value={toleranceText}
                 onChange={(event) => setToleranceText(event.currentTarget.value)}
               />
             </Field>
-            <Button onClick={() => void refreshData()}>Refresh</Button>
+            <Button
+              aria-disabled={loadState === "loading" || undefined}
+              onClick={() => {
+                if (loadState !== "loading") void refreshData();
+              }}
+            >
+              Refresh
+            </Button>
           </div>
         }
       />
@@ -579,6 +589,7 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
             <TextInput
               aria-label="Recurring due day"
               inputMode="numeric"
+              autoComplete="off"
               value={recurringForm.dueDayText}
               onChange={(event) => {
                 const { value } = event.currentTarget;
@@ -645,10 +656,11 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                     : toAmountText(suggestion.expected_amount_cents),
               };
               const isEditing = editingSuggestionKey === key;
+              const summaryId = `suggestion-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 
               return (
                 <li key={key} className="dashboard-suggestion-item">
-                  <div>
+                  <div id={summaryId}>
                     <strong>{suggestion.payee_name}</strong> {suggestion.frequency} suggestion based
                     on {suggestion.sample_payment_count} payments (last{" "}
                     {suggestion.last_payment_date}).
@@ -672,6 +684,7 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                       <Field label="Due day">
                         <TextInput
                           inputMode="numeric"
+                          autoComplete="off"
                           value={draft.dueDayText}
                           onChange={(event) => {
                             const { value } = event.currentTarget;
@@ -710,14 +723,21 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
                       </span>
                       <Button
                         variant="primary"
+                        aria-describedby={summaryId}
                         onClick={() => void handleAcceptSuggestion(suggestion)}
                       >
                         Accept
                       </Button>
-                      <Button onClick={() => setEditingSuggestionKey(key)}>
+                      <Button
+                        aria-describedby={summaryId}
+                        onClick={() => setEditingSuggestionKey(key)}
+                      >
                         Edit before accept
                       </Button>
-                      <Button onClick={() => void handleDismissSuggestion(suggestion)}>
+                      <Button
+                        aria-describedby={summaryId}
+                        onClick={() => setDismissTarget(suggestion)}
+                      >
                         Dismiss
                       </Button>
                     </div>
@@ -729,6 +749,24 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
         )}
       </Card>
 
+      <ConfirmDialog
+        open={dismissTarget !== null}
+        title="Dismiss suggestion?"
+        message={
+          dismissTarget === null
+            ? ""
+            : `Stop suggesting a recurring bill for ${dismissTarget.payee_name}? Dismissing cannot be undone from this page.`
+        }
+        confirmLabel="Confirm dismiss"
+        cancelLabel="Keep"
+        tone="danger"
+        onConfirm={() => {
+          const target = dismissTarget;
+          setDismissTarget(null);
+          if (target !== null) void handleDismissSuggestion(target);
+        }}
+        onCancel={() => setDismissTarget(null)}
+      />
       <ConfirmDialog
         open={pendingDeleteId !== null}
         title="Delete recurring bill"

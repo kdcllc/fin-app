@@ -118,17 +118,17 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
   const errorBlock = error !== null ? <InlineAlert tone="error">{error}</InlineAlert> : null;
 
   const wrap = (children: React.ReactNode) => (
-    <div className="first-run">
+    <main className="first-run">
       <Card className="first-run-card">
         {children}
         {errorBlock}
       </Card>
-    </div>
+    </main>
   );
 
   if (screen.kind === "checking") {
     return (
-      <div className="first-run">
+      <main className="first-run">
         <Card className="first-run-card">
           <h1>Opening the shared book</h1>
           {error === null ? (
@@ -152,7 +152,7 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
             </>
           )}
         </Card>
-      </div>
+      </main>
     );
   }
 

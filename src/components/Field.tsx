@@ -61,7 +61,7 @@ export function Field({ label, hint, error, required, className, children }: Fie
         </div>
       ) : null}
       {error ? (
-        <div id={errorId} className="ui-field__error">
+        <div id={errorId} className="ui-field__error" role="alert">
           {error}
         </div>
       ) : null}

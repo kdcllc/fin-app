@@ -1068,6 +1068,17 @@ describe("migration 0016 pdf statements and change sets", () => {
     });
   });
 
+  it("adds the four nullable archive columns (migration 0018)", async () => {
+    for (const table of ["statement_imports", "import_log"]) {
+      const cols = await t.db.select<{ name: string; type: string; notnull: number }>(
+        `SELECT name, type, "notnull" FROM pragma_table_info('${table}')`,
+      );
+      for (const name of ["archived_path", "archived_sha256"]) {
+        expect(cols.find((c) => c.name === name)).toEqual({ name, type: "TEXT", notnull: 0 });
+      }
+    }
+  });
+
   it("requires opening balance cents and date together and validates extraction_method", async () => {
     const a = await account();
     await insertImport(a, "opening_balance_cents, opening_balance_date|?, ?", [

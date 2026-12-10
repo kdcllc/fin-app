@@ -4,7 +4,9 @@
  */
 import type { AccountSubtype, AccountType, LedgerAccount } from "./entities";
 
-export type AccountViewSortKey = "tree" | "name" | "balance" | "type";
+/** `balance` = rolled-up total column; `own` = own balance; `reconciled` needs resolveAccountView opts.reconciledCents. */
+export type AccountViewSortKey =
+  "tree" | "name" | "type" | "subtype" | "last4" | "own" | "balance" | "reconciled";
 export interface AccountViewSort {
   key: AccountViewSortKey;
   direction: "asc" | "desc";

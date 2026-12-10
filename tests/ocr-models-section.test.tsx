@@ -93,6 +93,9 @@ describe("OcrModelsSection", () => {
     await user.click(screen.getByRole("button", { name: "Downloading…" }));
     expect(download).toHaveBeenCalledTimes(1);
 
+    expect(
+      screen.getAllByRole("status").some((el) => el.textContent === "Downloading OCR models…"),
+    ).toBe(true);
     emit({ name: "text-detection.rten", received: 1 * 2 ** 20, total: 2 * 2 ** 20 });
     emit({ name: "text-recognition.rten", received: 0, total: 10 * 2 ** 20 });
     const bar = (await screen.findByLabelText(

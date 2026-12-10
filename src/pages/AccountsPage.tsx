@@ -263,9 +263,17 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     return { taxTags: tags, taxRows: dialogRows };
   }, [accounts, accountsById, effectiveTaxLines, ownTaxLineByAccount, taxLinesById]);
 
-  const resolved = useMemo(() => resolveAccountView(tree, criteria, sort), [tree, criteria, sort]);
+  const reconciledCents = useMemo(
+    () => new Map(Array.from(summaries, ([id, summary]) => [id, summary.reconciledCents])),
+    [summaries],
+  );
+  const resolved = useMemo(
+    () => resolveAccountView(tree, criteria, sort, { reconciledCents }),
+    [tree, criteria, sort, reconciledCents],
+  );
   const rows = resolved.rows;
-  const treeMode = sort.key === "tree";
+  // Every sort keeps the hierarchy (siblings are reordered), so the tree always applies.
+  const treeMode = true;
   const { visible, parents } = useMemo(
     () => flattenVisible(rows, collapsed, treeMode),
     [rows, collapsed, treeMode],
@@ -742,7 +750,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
 
       <ViewsBar
         asOf={asOf}
-        onAsOf={setAsOf}
+        onAsOf={(value) => setAsOf(value === "" ? formatLocalIsoDate(new Date()) : value)}
         viewRef={effectiveRef}
         savedViews={savedViews}
         hasSelectedSaved={selectedSaved !== null}
@@ -784,6 +792,8 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
           visibleColumns={visibleColumns}
           summaries={summaries}
           taxTags={taxTags}
+          sort={sort}
+          onSortChange={changeSort}
           onSelect={setSelectedId}
           onToggle={toggleCollapsed}
           onOpen={onOpenRegister}

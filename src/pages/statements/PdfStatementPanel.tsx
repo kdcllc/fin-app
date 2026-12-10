@@ -112,7 +112,7 @@ export function PdfStatementPanel({
           {outcome.gate.checks.map((c) => (
             <li key={c.id} className={c.ok ? "statements-check--ok" : "statements-check--fail"}>
               <span aria-hidden="true">{c.ok ? "✓" : "✗"}</span>
-              <span className="statements-pdf__sr">{c.ok ? "Passed" : "Failed"}</span>{" "}
+              <span className="ui-visually-hidden">{c.ok ? "Passed" : "Failed"}</span>{" "}
               {CHECK_LABELS[c.id]}: {c.detail}
             </li>
           ))}

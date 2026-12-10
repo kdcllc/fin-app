@@ -1,7 +1,10 @@
 import type { KeyboardEvent } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
   CreditCard,
   Landmark,
   Receipt,
@@ -13,6 +16,8 @@ import {
   isReconcilable,
   type AccountType,
   type AccountViewRow,
+  type AccountViewSort,
+  type AccountViewSortKey,
   type ReconcileSummary,
 } from "../../core";
 import { describeSubtype, isRoot, TYPE_LABELS } from "./account-utils";
@@ -25,14 +30,59 @@ const TYPE_ICONS: Record<AccountType, typeof Landmark> = {
   EQUITY: Scale,
 };
 
-const COLUMN_HEADERS: Record<string, { label: string; end: boolean }> = {
-  type: { label: "Type", end: false },
-  subtype: { label: "Subtype", end: false },
-  last4: { label: "Last 4", end: false },
-  own: { label: "Own balance", end: true },
-  total: { label: "Total", end: true },
-  reconciled: { label: "Reconciled", end: true },
-};
+const COLUMN_HEADERS: Record<string, { label: string; end: boolean; sortKey: AccountViewSortKey }> =
+  {
+    type: { label: "Type", end: false, sortKey: "type" },
+    subtype: { label: "Subtype", end: false, sortKey: "subtype" },
+    last4: { label: "Last 4", end: false, sortKey: "last4" },
+    own: { label: "Own balance", end: true, sortKey: "own" },
+    total: { label: "Total", end: true, sortKey: "balance" },
+    reconciled: { label: "Reconciled", end: true, sortKey: "reconciled" },
+  };
+
+/** Header click cycle: ascending, then descending, then off (back to the natural tree order). */
+function nextHeaderSort(current: AccountViewSort, key: AccountViewSortKey): AccountViewSort {
+  if (current.key !== key) return { key, direction: "asc" };
+  if (current.direction === "asc") return { key, direction: "desc" };
+  return { key: "tree", direction: "asc" };
+}
+
+function SortHeader({
+  label,
+  sortKey,
+  sort,
+  onSort,
+}: {
+  label: string;
+  sortKey: AccountViewSortKey;
+  sort: AccountViewSort;
+  onSort: (next: AccountViewSort) => void;
+}) {
+  const direction = sort.key === sortKey ? sort.direction : null;
+  return (
+    <button
+      type="button"
+      className={`ui-table__sort${direction ? " ui-table__sort--active" : ""}`}
+      onClick={() => onSort(nextHeaderSort(sort, sortKey))}
+    >
+      <span>{label}</span>
+      <span className="ui-table__sort-icon" aria-hidden="true">
+        {direction === "asc" ? (
+          <ArrowUp size={14} />
+        ) : direction === "desc" ? (
+          <ArrowDown size={14} />
+        ) : (
+          <ChevronsUpDown size={14} />
+        )}
+      </span>
+    </button>
+  );
+}
+
+function ariaSortFor(sort: AccountViewSort, key: AccountViewSortKey) {
+  if (sort.key !== key) return "none" as const;
+  return sort.direction === "asc" ? ("ascending" as const) : ("descending" as const);
+}
 
 const COLUMN_ORDER = ["type", "subtype", "last4", "own", "total", "reconciled"];
 
@@ -53,6 +103,8 @@ export interface AccountTreeGridProps {
   visibleColumns: readonly string[];
   summaries: ReadonlyMap<number, ReconcileSummary>;
   taxTags: ReadonlyMap<number, TaxTag>;
+  sort: AccountViewSort;
+  onSortChange: (next: AccountViewSort) => void;
   onSelect: (id: number) => void;
   onToggle: (id: number) => void;
   onOpen: (id: number) => void;
@@ -208,6 +260,8 @@ export function AccountTreeGrid({
   visibleColumns,
   summaries,
   taxTags,
+  sort,
+  onSortChange,
   onSelect,
   onToggle,
   onOpen,
@@ -284,17 +338,28 @@ export function AccountTreeGrid({
       >
         <thead>
           <tr role="row">
-            <th role="columnheader" scope="col" className="accounts-name-head">
-              Account
+            <th
+              role="columnheader"
+              scope="col"
+              className="accounts-name-head"
+              aria-sort={ariaSortFor(sort, "name")}
+            >
+              <SortHeader label="Account" sortKey="name" sort={sort} onSort={onSortChange} />
             </th>
             {columns.map((id) => (
               <th
                 role="columnheader"
                 scope="col"
                 key={id}
+                aria-sort={ariaSortFor(sort, COLUMN_HEADERS[id].sortKey)}
                 className={COLUMN_HEADERS[id].end ? "accounts-amount" : undefined}
               >
-                {COLUMN_HEADERS[id].label}
+                <SortHeader
+                  label={COLUMN_HEADERS[id].label}
+                  sortKey={COLUMN_HEADERS[id].sortKey}
+                  sort={sort}
+                  onSort={onSortChange}
+                />
               </th>
             ))}
           </tr>

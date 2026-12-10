@@ -71,6 +71,13 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: 2rem;
+}
+
+.statements-radio-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
 }
 
 .statements-target {
@@ -134,17 +141,8 @@
 }
 
 .statements-check--fail {
-  color: var(--color-danger, var(--color-warning));
+  color: var(--color-negative);
   font-weight: var(--font-weight-semibold);
-}
-
-.statements-pdf__sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
 }
 
 .statements-pdf__facts {

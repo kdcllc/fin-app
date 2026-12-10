@@ -105,6 +105,134 @@ describe("design-system guards (source scan)", () => {
   });
 });
 
+/** WCAG relative luminance contrast ratio of two #rrggbb colours. */
+export function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function tokenBlock(css: string, opener: string): Record<string, string> {
+  const start = css.indexOf(opener);
+  if (start < 0) throw new Error(`tokens.css has no ${opener} block`);
+  const body = css.slice(start, css.indexOf("}", start));
+  return Object.fromEntries(
+    [...body.matchAll(/--([a-z-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)].map((m) => [m[1], m[2]]),
+  );
+}
+
+describe("design token contrast (WCAG AA, both themes)", () => {
+  const css = readFileSync(join(SRC, "styles/tokens.css"), "utf8");
+  const light = tokenBlock(css, ":root {");
+  const dark = { ...light, ...tokenBlock(css, '[data-theme="dark"] {') };
+  const darkMedia = {
+    ...light,
+    ...tokenBlock(css, ':root:not([data-theme="light"]) {'),
+  };
+  const surfaces = [
+    "color-bg",
+    "color-surface",
+    "color-surface-raised",
+    "color-surface-sunken",
+    "color-hover",
+    "color-row-band",
+    "color-row-selected",
+  ];
+  const texts = [
+    "color-text",
+    "color-text-muted",
+    "color-accent",
+    "color-positive",
+    "color-negative",
+    "color-warning",
+    "color-info",
+  ];
+  const themes = [
+    ["light", light],
+    ["dark", dark],
+  ] as const;
+
+  it("keeps the prefers-color-scheme dark block identical to the data-theme dark block", () => {
+    expect(darkMedia).toEqual(dark);
+  });
+
+  it.each(themes)("meets 4.5:1 for text tokens on every surface in the %s theme", (_n, t) => {
+    const low = texts.flatMap((fg) =>
+      surfaces.flatMap((bg) =>
+        contrast(t[fg], t[bg]) >= 4.5
+          ? []
+          : [`${fg} on ${bg}: ${contrast(t[fg], t[bg]).toFixed(2)}`],
+      ),
+    );
+    expect(low).toEqual([]);
+  });
+
+  it.each(themes)(
+    "meets 4.5:1 for status and accent text on their fills in the %s theme",
+    (_n, t) => {
+      const pairs = [
+        ["color-positive", "color-positive-bg"],
+        ["color-negative", "color-negative-bg"],
+        ["color-warning", "color-warning-bg"],
+        ["color-info", "color-info-bg"],
+        ["color-accent-text", "color-accent"],
+        ["color-accent-text", "color-accent-hover"],
+      ];
+      expect(pairs.filter(([fg, bg]) => contrast(t[fg], t[bg]) < 4.5)).toEqual([]);
+    },
+  );
+
+  it.each(themes)("meets 3:1 for control borders and focus rings in the %s theme", (_n, t) => {
+    const ui = ["color-border-strong", "color-focus-ring"];
+    const bgs = [
+      "color-bg",
+      "color-surface",
+      "color-surface-raised",
+      "color-surface-sunken",
+      "color-hover",
+      "color-row-band",
+    ];
+    const low = ui.flatMap((fg) =>
+      bgs.flatMap((bg) => (contrast(t[fg], t[bg]) >= 3 ? [] : [`${fg} on ${bg}`])),
+    );
+    expect(low).toEqual([]);
+  });
+
+  it("computes known WCAG ratios", () => {
+    expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
+    expect(contrast("#777777", "#ffffff")).toBeCloseTo(4.48, 1);
+  });
+});
+
+describe("form-control sizing rule", () => {
+  const components = readFileSync(join(SRC, "styles/components.css"), "utf8");
+  const base = readFileSync(join(SRC, "styles/base.css"), "utf8");
+  const FORM_RULE = /\.ui-input,\s*\.ui-select,\s*textarea\s*\{[^}]*box-sizing:\s*border-box/;
+  const UNIVERSAL = /^\s*\*\s*[,{:]/m;
+
+  it("sets border-box on .ui-input, .ui-select and textarea in one rule", () => {
+    expect(FORM_RULE.test(components)).toBe(true);
+  });
+
+  it("has no universal selector rule in base.css or components.css", () => {
+    expect(UNIVERSAL.test(base)).toBe(false);
+    expect(UNIVERSAL.test(components)).toBe(false);
+  });
+
+  it("matchers detect a missing rule and a universal rule", () => {
+    expect(FORM_RULE.test(".ui-input,\n.ui-select {\n  box-sizing: border-box;\n}")).toBe(false);
+    expect(FORM_RULE.test(".ui-input, .ui-select, textarea { color: red; }")).toBe(false);
+    expect(UNIVERSAL.test("*,\n*::before {\n  box-sizing: border-box;\n}")).toBe(true);
+    expect(UNIVERSAL.test(".a * { color: red }")).toBe(false);
+  });
+});
+
 describe("design-system guard matchers", () => {
   it.each([
     ["hex6", "color: #1a2b3c;"],

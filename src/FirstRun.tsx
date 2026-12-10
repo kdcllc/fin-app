@@ -68,7 +68,7 @@ export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
   }
 
   return (
-    <div className="first-run">
+    <main className="first-run">
       <Card className="first-run-card">
         <h1>Welcome to fin-app</h1>
         <p>
@@ -106,8 +106,13 @@ export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
             Current location: <code>{defaultDir}</code>
           </p>
         )}
+        {busy && error === null && (
+          <p className="first-run-status" role="status">
+            Opening your book…
+          </p>
+        )}
         {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       </Card>
-    </div>
+    </main>
   );
 }

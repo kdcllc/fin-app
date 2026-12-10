@@ -148,7 +148,7 @@ describe("TXF export follows committed tax-line proposals", () => {
     const out = await exportYear(2025);
     expect(out.records).toBe(0);
     expect(out.total_cents_by_code).toEqual({});
-    expect(out.text).toBe(`V042\r\nAfin-app 0.8.0\r\nD01/15/2026\r\n^\r\n`);
+    expect(out.text).toBe(`V042\r\nAfin-app 0.9.0\r\nD01/15/2026\r\n^\r\n`);
   });
 
   it("totals equal independently computed split sums, expenses negative and income positive", async () => {
@@ -173,7 +173,7 @@ describe("TXF export follows committed tax-line proposals", () => {
     expect(out.records).toBe(3);
     expect(out.skipped).toEqual([]);
     const lines = out.text.split("\r\n");
-    expect(lines.slice(0, 4)).toEqual(["V042", "Afin-app 0.8.0", "D01/15/2026", "^"]);
+    expect(lines.slice(0, 4)).toEqual(["V042", "Afin-app 0.9.0", "D01/15/2026", "^"]);
     expect(lines.filter((l) => l.startsWith("TS"))).toHaveLength(3);
     // Summary records for each code, with the exact signed amounts.
     const record = (code: string) => {

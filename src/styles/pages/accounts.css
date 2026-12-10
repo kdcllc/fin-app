@@ -86,6 +86,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Sortable headers reuse the shared sort button; end-aligned numeric columns right-align it. */
+.accounts-grid th .ui-table__sort {
+  min-height: var(--row-height);
+  margin-block: calc(-1 * var(--cell-padding-y));
+}
+
+.accounts-grid th.accounts-amount .ui-table__sort {
+  justify-content: flex-end;
+}
+
+.accounts-grid th .ui-table__sort:focus-visible {
+  outline-offset: -2px;
+}
+
 .accounts-row:nth-child(even) {
   background: var(--color-row-band);
 }

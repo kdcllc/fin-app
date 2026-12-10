@@ -57,6 +57,7 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [errors, setErrors] = useState<Map<number, SetError>>(new Map());
+  const [rejectTarget, setRejectTarget] = useState<ChangeSet | null>(null);
   const [undoTarget, setUndoTarget] = useState<ChangeSet | null>(null);
 
   useEffect(() => {
@@ -93,6 +94,7 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
     const el = rootRef.current?.querySelector(`[data-change-set-id="${focusChangeSetId}"]`);
     if (el instanceof HTMLElement && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ block: "center" });
+      el.focus({ preventScroll: true });
     }
   }, [ready, focusChangeSetId]);
 
@@ -189,11 +191,9 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
     <section className="page proposals-page" ref={rootRef}>
       <PageHeader title="Proposals" />
       {loadError !== null && <InlineAlert tone="error">{loadError}</InlineAlert>}
-      {status !== null && (
-        <p className="proposal-status" role="status">
-          {status}
-        </p>
-      )}
+      <p className="proposal-status" role="status">
+        {status}
+      </p>
       {!ready ? (
         loadError === null && <Spinner label="Loading proposals…" />
       ) : (
@@ -219,6 +219,7 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
                       : "proposal-set"
                   }
                   data-change-set-id={set.id}
+                  tabIndex={-1}
                   aria-label={`Staged: ${set.title}`}
                 >
                   <header className="proposal-set__header">
@@ -252,7 +253,7 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
                     >
                       Commit accepted
                     </Button>
-                    <Button variant="danger" disabled={busy} onClick={() => reject(set)}>
+                    <Button variant="danger" disabled={busy} onClick={() => setRejectTarget(set)}>
                       Reject set
                     </Button>
                   </div>
@@ -276,6 +277,7 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
                       : "proposal-set"
                   }
                   data-change-set-id={set.id}
+                  tabIndex={-1}
                   aria-label={`History: ${set.title}`}
                 >
                   <header className="proposal-set__header">
@@ -320,6 +322,24 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
           </section>
         </>
       )}
+      <ConfirmDialog
+        open={rejectTarget !== null}
+        title="Reject this set?"
+        message={
+          rejectTarget === null
+            ? ""
+            : `“${rejectTarget.title}” will move to History as rejected and nothing will be applied.`
+        }
+        confirmLabel="Confirm reject"
+        cancelLabel="Keep"
+        tone="danger"
+        onConfirm={() => {
+          const target = rejectTarget;
+          setRejectTarget(null);
+          if (target !== null) reject(target);
+        }}
+        onCancel={() => setRejectTarget(null)}
+      />
       <ConfirmDialog
         open={undoTarget !== null}
         title={

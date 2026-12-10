@@ -443,6 +443,48 @@ describe("payments repository", () => {
     expect(row?.cells[2].payments).toHaveLength(1);
   });
 
+  it("hideEmpty omits payees without in-year payments and keeps totals identical", async () => {
+    const empty = await t.repos.payees.insert({ name: "Empty Payee" });
+    const zeroNet = await t.repos.payees.insert({ name: "Zero Net" });
+    const archived = await t.repos.payees.insert({ name: "Archived Paid" });
+    const outside = await t.repos.payees.insert({ name: "Other Year" });
+    const add = (payee_id: number, date: string, amount_cents: number) =>
+      t.repos.payments.insert({
+        payee_id,
+        account_id: accountId,
+        category_id: categoryId,
+        date,
+        amount_cents,
+        source: "manual",
+      });
+    await add(payeeId, "2026-01-10", 1200);
+    await add(zeroNet.id, "2026-02-01", 500);
+    await add(zeroNet.id, "2026-02-02", -500);
+    await add(archived.id, "2026-03-01", 999);
+    await add(outside.id, "2025-06-01", 400);
+    await t.repos.payees.archive(archived.id);
+
+    const full = await getBillPayGridForYear(t.repos, 2026);
+    const explicitOff = await getBillPayGridForYear(t.repos, 2026, { hideEmpty: false });
+    expect(explicitOff).toEqual(full);
+    expect(await getBillPayGridForYear(t.repos, 2026, {})).toEqual(full);
+    expect(full.rows.map((r) => r.payee_name)).toContain("Empty Payee");
+    expect(full.rows.map((r) => r.payee_name)).toContain("Other Year");
+
+    const hidden = await getBillPayGridForYear(t.repos, 2026, { hideEmpty: true });
+    expect(hidden.rows.map((r) => r.payee_name)).toEqual(["Archived Paid", "Power Co", "Zero Net"]);
+    const zero = hidden.rows.find((r) => r.payee_id === zeroNet.id);
+    expect(zero?.row_total_cents).toBe(0);
+    expect(zero?.cells[1].payments).toHaveLength(2);
+    expect(hidden.rows.find((r) => r.payee_id === archived.id)?.payee_archived).toBe(true);
+    expect(hidden.month_totals).toEqual(full.month_totals);
+    expect(hidden.grand_total_cents).toBe(full.grand_total_cents);
+    expect(hidden.grand_total_cents).toBe(1200 + 999);
+    expect(hidden.rows).toEqual(
+      full.rows.filter((r) => r.payee_id !== empty.id && r.payee_id !== outside.id),
+    );
+  });
+
   it("stores a payment as a balanced two-split transaction and maps null category to uncategorized", async () => {
     const payment = await pay("2026-02-15", 4005, { category_id: null });
     expect(payment.category_id).toBeNull();

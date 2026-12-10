@@ -40,7 +40,7 @@ const THEME_TOKENS: Record<ChartTheme, ChartThemeTokens> = {
     background: "#ffffff", // --color-surface-raised
     text: "#111827", // --color-text
     muted: "#4b5563", // --color-text-muted
-    axis: "#8a93a3", // --color-border-strong
+    axis: "#767f8f", // --color-border-strong
     splitLine: "#d5d9e0", // --color-border
     // --color-accent, --color-positive, --color-warning, --color-info, --color-negative
     series: ["#2456c7", "#166534", "#8a5a00", "#1d4f91", "#b3261e"],
@@ -49,7 +49,7 @@ const THEME_TOKENS: Record<ChartTheme, ChartThemeTokens> = {
     background: "#232831", // --color-surface-raised
     text: "#f1f3f6", // --color-text
     muted: "#a6aebb", // --color-text-muted
-    axis: "#5b6573", // --color-border-strong
+    axis: "#7a8696", // --color-border-strong
     splitLine: "#2f353f", // --color-border
     // --color-accent, --color-positive, --color-warning, --color-info, --color-negative
     series: ["#7aa2f0", "#5ddf8a", "#f5c451", "#8db5f5", "#ff9a92"],

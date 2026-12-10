@@ -1,5 +1,13 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { Button, Checkbox, Field, IconButton, Select, TextInput } from "../../components";
+import {
+  Button,
+  Checkbox,
+  DateInput,
+  Field,
+  IconButton,
+  Select,
+  TextInput,
+} from "../../components";
 import {
   ACCOUNT_VIEW_PRESETS,
   type AccountViewCriteria,
@@ -43,11 +51,7 @@ export function ViewsBar(props: ViewsBarProps) {
     <div className="accounts-views">
       <div className="accounts-views__row">
         <Field label="As of" className="accounts-asof">
-          <TextInput
-            type="date"
-            value={props.asOf}
-            onChange={(e) => props.onAsOf(e.target.value)}
-          />
+          <DateInput value={props.asOf} onChange={props.onAsOf} />
         </Field>
         <Select
           aria-label="Account view"

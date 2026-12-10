@@ -258,6 +258,14 @@ afterEach(() => {
   t.close();
 });
 
+vi.mock("../src/import-archive", () => ({
+  archiveImportFile: vi.fn(async () => ({
+    archivedPath: "/archive/statements/file",
+    sha256: "a".repeat(64),
+    deduplicated: false,
+  })),
+}));
+
 describe("StatementsPage PDF path", () => {
   it("imports a gated PDF end to end and shows PDF / Text in the history", async () => {
     const user = userEvent.setup();

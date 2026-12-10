@@ -153,10 +153,15 @@ describe("ProposalsPage", () => {
     expect(await memoOf(tx2)).toBe("TWO");
   });
 
-  it("Reject set leaves the book alone and lists the set in History", async () => {
+  it("Reject set asks for confirmation; Keep cancels, confirming lists the set in History", async () => {
     await stageMemos();
     const { user, root } = await renderPage();
     await user.click(root.getByRole("button", { name: "Reject set" }));
+    expect(await screen.findByText("Reject this set?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect((await t.repos.changeSets.list())[0].status).toBe("staged");
+    await user.click(root.getByRole("button", { name: "Reject set" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm reject" }));
     await root.findByRole("article", { name: "History: Tidy memos" });
     expect(await memoOf(tx1)).toBe("one");
     expect((await t.repos.changeSets.list())[0].status).toBe("rejected");
@@ -225,6 +230,7 @@ describe("ProposalsPage", () => {
     } as Repositories;
     const { user, root } = await renderPage(repos);
     await user.click(root.getByRole("button", { name: "Reject set" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm reject" }));
     expect((await root.findByRole("alert")).textContent).toContain("exploded");
   });
 
@@ -247,6 +253,7 @@ describe("ProposalsPage", () => {
     } as Repositories;
     const { user, root } = await renderPage(repos);
     await user.click(root.getByRole("button", { name: "Reject set" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm reject" }));
     await waitFor(() => {
       expect((root.getByRole("button", { name: "Reject set" }) as HTMLButtonElement).disabled).toBe(
         true,

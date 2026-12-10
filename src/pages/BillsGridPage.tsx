@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import {
   Button,
   Card,
+  Checkbox,
   ConfirmDialog,
+  DateInput,
   EmptyState,
   Field,
   InlineAlert,
@@ -40,6 +42,16 @@ interface CellEditorState {
 interface SelectedCell {
   payeeId: number;
   month: number;
+}
+
+const SHOW_ALL_STORAGE_KEY = "finapp.bills.showAll";
+
+function readShowAll(): boolean {
+  try {
+    return window.localStorage.getItem(SHOW_ALL_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
 }
 
 const MONTH_NAMES_SHORT = [
@@ -112,6 +124,7 @@ function makeNewPaymentState(year: number, month: number): CellEditorState {
 
 export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   const [year, setYear] = useState<number>(initialYear ?? new Date().getFullYear());
+  const [showAll, setShowAll] = useState<boolean>(readShowAll);
   const [loadState, setLoadState] = useState<"loading" | "idle">("loading");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -130,7 +143,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   const refreshGrid = useCallback(async () => {
     setLoadState("loading");
     try {
-      const nextGrid = await getBillPayGridForYear(repos, year);
+      const nextGrid = await getBillPayGridForYear(repos, year, { hideEmpty: !showAll });
       setGrid(nextGrid);
       setError(null);
     } catch (e) {
@@ -139,7 +152,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     } finally {
       setLoadState("idle");
     }
-  }, [repos, year]);
+  }, [repos, year, showAll]);
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
@@ -269,6 +282,16 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     }
   }
 
+  function changeShowAll(next: boolean) {
+    setShowAll(next);
+    setSelectedCell(null);
+    try {
+      window.localStorage.setItem(SHOW_ALL_STORAGE_KEY, String(next));
+    } catch {
+      // Best-effort: remembering the toggle is a convenience.
+    }
+  }
+
   function changeYear(next: number) {
     setYear(next);
     setSelectedCell(null);
@@ -295,6 +318,11 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
               />
             </Field>
             <Button onClick={() => changeYear(year + 1)}>Next year</Button>
+            <Checkbox
+              label="Show all payees"
+              checked={showAll}
+              onChange={(event) => changeShowAll(event.currentTarget.checked)}
+            />
           </div>
         }
       />
@@ -316,8 +344,12 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
 
       {loadState === "idle" && !error && grid && grid.rows.length === 0 && (
         <EmptyState
-          title="No payees found for this year."
-          description="Add payees to start tracking payments."
+          title={showAll ? "No payees found." : `No payments in ${year}.`}
+          description={
+            showAll
+              ? "Add payees to start tracking payments."
+              : 'Payees without payments this year are hidden. Turn on "Show all payees" to see every payee and add a payment.'
+          }
         />
       )}
 
@@ -413,15 +445,13 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                         onSubmit={(event) => void handleSaveEdit(event, payment)}
                       >
                         <Field label="Date">
-                          <TextInput
-                            type="date"
+                          <DateInput
                             value={editPaymentState.date}
-                            onChange={(event) => {
-                              const { value } = event.currentTarget;
+                            onChange={(value) =>
                               setEditPaymentState((current) =>
                                 current ? { ...current, date: value } : current,
-                              );
-                            }}
+                              )
+                            }
                           />
                         </Field>
                         <Field label="Amount">
@@ -487,13 +517,9 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
           <form className="grid-cell-form" onSubmit={(event) => void handleAddPayment(event)}>
             <h3 className="grid-cell-form__title">Add payment</h3>
             <Field label="Date">
-              <TextInput
-                type="date"
+              <DateInput
                 value={newPaymentState.date}
-                onChange={(event) => {
-                  const { value } = event.currentTarget;
-                  setNewPaymentState((current) => ({ ...current, date: value }));
-                }}
+                onChange={(value) => setNewPaymentState((current) => ({ ...current, date: value }))}
               />
             </Field>
             <Field label="Amount">

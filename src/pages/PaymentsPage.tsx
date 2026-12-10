@@ -5,6 +5,7 @@ import {
   ConfirmDialog,
   DataTable,
   EmptyState,
+  DateInput,
   Field,
   InlineAlert,
   Money,
@@ -450,13 +451,9 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
             </Field>
 
             <Field label="Date">
-              <TextInput
-                type="date"
+              <DateInput
                 value={formState.date}
-                onChange={(event) => {
-                  const { value } = event.currentTarget;
-                  setFormState((current) => ({ ...current, date: value }));
-                }}
+                onChange={(value) => setFormState((current) => ({ ...current, date: value }))}
               />
             </Field>
 

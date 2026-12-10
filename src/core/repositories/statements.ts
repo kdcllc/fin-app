@@ -5,6 +5,11 @@
  */
 import type { BatchStatement, Database, SqlValue } from "../db";
 import { mapSqliteError } from "../errors";
+import {
+  ImportRecordNotFoundError,
+  validateImportArchive,
+  type ImportArchive,
+} from "../import-archive";
 import type { PdfExtractionMethod } from "../pdf-types";
 import {
   StatementImportError,
@@ -60,6 +65,8 @@ export interface StatementsRepo {
   commitImport(input: StatementCommitInput): Promise<StatementImportResult>;
   /** Newest first. */
   listImports(accountId?: number): Promise<StatementImportSummary[]>;
+  /** Record where the source file was archived. @throws ValidationError / ImportRecordNotFoundError */
+  setArchive(importId: number, archive: ImportArchive): Promise<void>;
   /** ONE db.batch. */
   undoImport(importId: number): Promise<{ deleted_transactions: number; restored_links: number }>;
   /** Newest `ledger_balance_date` among not-undone imports. */
@@ -455,6 +462,7 @@ export function createStatementsRepo(db: Database): StatementsRepo {
                 i.opening_balance_cents AS opening_balance_cents,
                 i.opening_balance_date AS opening_balance_date,
                 i.extraction_method AS extraction_method, i.checks_json AS checks_json,
+                i.archived_path AS archived_path, i.archived_sha256 AS archived_sha256,
                 (i.undone_at IS NULL AND NOT EXISTS (
                   SELECT 1 FROM statement_import_lines l
                   JOIN splits s ON s.transaction_id = l.transaction_id
@@ -467,6 +475,17 @@ export function createStatementsRepo(db: Database): StatementsRepo {
         accountId === undefined ? [] : [accountId],
       );
       return rows.map((row) => ({ ...row, undoable: row.undoable === 1 }));
+    },
+
+    async setArchive(importId, archive) {
+      validateImportArchive(archive);
+      const result = await db.execute(
+        "UPDATE statement_imports SET archived_path = ?, archived_sha256 = ? WHERE id = ?",
+        [archive.archived_path, archive.archived_sha256, importId],
+      );
+      if (result.rowsAffected !== 1) {
+        throw new ImportRecordNotFoundError(`statement import ${importId} not found`);
+      }
     },
 
     async undoImport(importId) {

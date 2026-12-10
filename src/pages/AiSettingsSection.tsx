@@ -212,7 +212,7 @@ export function AiSettingsSection() {
     <Card title="AI assistant">
       <div className="ai-settings">
         {!loaded ? (
-          <p className="ai-note">
+          <p className="ai-note" role="status">
             <Skeleton size="md" /> Loading AI settings…
           </p>
         ) : reachable ? (
@@ -224,7 +224,11 @@ export function AiSettingsSection() {
             <p>
               Ollama not detected at <code>{probedUrl}</code>
             </p>
-            {statusError !== null && <p className="ai-note">{statusError}</p>}
+            {statusError !== null && (
+              <p className="ai-note" role="alert">
+                {statusError}
+              </p>
+            )}
             <p className="ai-note">
               Install Ollama from ollama.com/download, start it, then press Refresh.
             </p>
@@ -238,9 +242,7 @@ export function AiSettingsSection() {
 
         <Field
           label="Ollama endpoint"
-          error={
-            !validation.ok ? <span role="alert">{validation.errors.join("; ")}</span> : undefined
-          }
+          error={!validation.ok ? validation.errors.join("; ") : undefined}
         >
           <TextInput
             type="text"
@@ -291,7 +293,9 @@ export function AiSettingsSection() {
         <h3 className="ai-subheading">Model</h3>
         {modelsError !== null && <InlineAlert tone="error">{modelsError}</InlineAlert>}
         {loadedError !== null && (
-          <p className="ai-note">Loaded-model details unavailable: {loadedError}</p>
+          <p className="ai-note" role="alert">
+            Loaded-model details unavailable: {loadedError}
+          </p>
         )}
         {toolModels.length === 0 ? (
           <p className="ai-note">

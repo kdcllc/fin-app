@@ -24,6 +24,8 @@ describe("import log repository", () => {
       content_hash: "abc123",
       imported_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
       row_count: 42,
+      archived_path: null,
+      archived_sha256: null,
     });
     expect(await t.repos.importLog.list()).toEqual([first, second]);
   });

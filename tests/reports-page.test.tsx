@@ -302,7 +302,7 @@ describe("ReportsPage", () => {
     await screen.findByText("Start date must be on or before end date.");
   });
 
-  it("shows validation error for malformed custom dates", async () => {
+  it("flags malformed custom dates on the field and keeps the last valid value", async () => {
     if (!fixtureDb) throw new Error("fixture db not available");
 
     const user = userEvent.setup();
@@ -310,14 +310,57 @@ describe("ReportsPage", () => {
     await screen.findByText("No payments match the current filters for this period.");
 
     await user.selectOptions(screen.getByLabelText("Window preset"), "custom");
+    const from = screen.getByLabelText("Custom from date") as HTMLInputElement;
+    expect(from.type).toBe("text");
+    fireEvent.change(from, { target: { value: "2026-13-01" } });
+    expect(from.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.blur(from);
+    expect(from.value).toBe("2026-01-01");
+  });
+
+  it("shows inline from>to validation and disables run and export", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    renderWithExportMocks();
+    await screen.findByText("$108.00");
+    const user = userEvent.setup();
+
+    await user.selectOptions(screen.getByLabelText("Window preset"), "custom");
     fireEvent.change(screen.getByLabelText("Custom from date"), {
-      target: { value: "2026-13-01" },
+      target: { value: "2026-12-31" },
+    });
+    fireEvent.change(screen.getByLabelText("Custom to date"), {
+      target: { value: "2026-01-01" },
+    });
+
+    const message = await screen.findByText("Start date must be on or before end date.");
+    expect(message.className).toContain("ui-field__error");
+    const from = screen.getByLabelText("Custom from date");
+    expect(from.getAttribute("aria-invalid")).toBe("true");
+    expect(from.getAttribute("aria-describedby")).toBe(message.id);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(runReportQuerySpy).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        filter: expect.objectContaining({ from: "2026-12-31", to: "2026-01-01" }),
+      }),
+    );
+    expect(screen.queryByText("No payments match the current filters for this period.")).toBeNull();
+    expect((screen.getByRole("button", { name: "Export PDF" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("export-report-table-csv") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.change(screen.getByLabelText("Custom from date"), {
+      target: { value: "2026-01-01" },
     });
     fireEvent.change(screen.getByLabelText("Custom to date"), {
       target: { value: "2026-12-31" },
     });
-
-    await screen.findByText("Invalid date range.");
+    await screen.findByText("$108.00");
+    expect(screen.queryByText("Start date must be on or before end date.")).toBeNull();
   });
 
   function uniqueExportPath(extension: string): string {
@@ -368,7 +411,9 @@ describe("ReportsPage", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 2, name: "Filters" })).toBeTruthy();
     expect(screen.getByRole("toolbar", { name: "Export" })).toBeTruthy();
-    expect(screen.getByRole("img", { name: "Where the money goes chart" })).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: /^Where the money goes chart: \d+ groups, total \$/ }),
+    ).toBeTruthy();
     expect(screen.getByRole("table", { name: "Where the money goes results" })).toBeTruthy();
     // Calendar 2026 category totals: Groceries 108.00 + Uncategorized 12.00, 3 payments.
     expect(screen.getByText("Total spend").nextElementSibling?.textContent).toBe("$120.00");
@@ -466,6 +511,44 @@ describe("ReportsPage", () => {
     } finally {
       document.documentElement.removeAttribute("data-theme");
     }
+  });
+
+  it("disables chart animation when the user prefers reduced motion", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    const originalMatchMedia = window.matchMedia;
+    const matchMediaStub = vi.fn((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    }));
+    window.matchMedia = matchMediaStub as unknown as typeof window.matchMedia;
+    try {
+      render(<ReportsPage repos={fixtureDb.repos} asOfDate={AS_OF} initialYear={2026} />);
+      await screen.findByText("$108.00");
+      const lastOption = () =>
+        setOptionMock.mock.calls.at(-1)?.[0] as { animation?: boolean } | undefined;
+      await vi.waitFor(() => expect(lastOption()).toBeDefined());
+      expect(lastOption()?.animation).toBe(false);
+      expect(matchMediaStub).toHaveBeenCalledWith("(prefers-reduced-motion: reduce)");
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it("keeps chart animation on when reduced motion is not requested", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook();
+    render(<ReportsPage repos={fixtureDb.repos} asOfDate={AS_OF} initialYear={2026} />);
+    await screen.findByText("$108.00");
+    await vi.waitFor(() => expect(setOptionMock).toHaveBeenCalled());
+    const option = setOptionMock.mock.calls.at(-1)?.[0] as { animation?: boolean };
+    expect(option.animation).toBe(true);
   });
 
   it("exports PDF with integer cents from the current query result", async () => {

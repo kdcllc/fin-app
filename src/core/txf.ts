@@ -11,7 +11,7 @@ import type { TxfExportOptions, TxfExportResult } from "./txf-types";
 
 const CRLF = "\r\n";
 /** Application-name field of the `A` header line (Cargo.toml / tauri.conf.json app version). */
-const APP_HEADER = "fin-app 0.8.0";
+const APP_HEADER = "fin-app 0.9.0";
 
 /** Cents -> `-1234.56` / `1234.56` / `0.00`. */
 export function formatTxfAmount(cents: number): string {
