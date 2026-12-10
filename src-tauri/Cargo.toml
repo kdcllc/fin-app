@@ -25,11 +25,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2.9"
 tauri-plugin-store = "2.5"
-calamine = "0.28"
+calamine = "0.40"
 sha2 = "0.10"
 rusqlite = { version = "0.40.1", features = ["bundled", "hooks"] }
 printpdf = { version = "0.12.5", features = ["png"] }
-rust_xlsxwriter = "0.98.1"
+rust_xlsxwriter = "0.105"
 tauri-plugin-updater = "2.14"
 tauri-plugin-process = "2.4"
 flate2 = "1.1"
