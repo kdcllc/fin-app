@@ -19,7 +19,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -45,9 +45,7 @@ pdfium-render = { version = "0.8.37", features = ["sync"] }
 ocrs = "0.14"
 rten = "0.28"
 image = { version = "0.25", default-features = false, features = ["png"] }
-# Pinned: window-state 2.5+ requires tauri >= 2.13 (lockfile has 2.11.x). Lift the pin
-# when tauri is upgraded to 2.13 or later.
-tauri-plugin-window-state = "~2.4.1"
+tauri-plugin-window-state = "2.5"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Graphics_Dxgi", "Win32_Foundation"] }

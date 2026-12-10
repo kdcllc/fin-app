@@ -113,9 +113,10 @@ fn apply_window_layout(app: &tauri::AppHandle) {
             .flatten()
             .or_else(|| window.primary_monitor().ok().flatten());
         if let Some(monitor) = monitor {
-            let (w, h) = window_layout::first_launch_size(to_rect(&monitor));
-            let _ = window.set_size(PhysicalSize::new(w as u32, h as u32));
-            let _ = window.center();
+            // Position from the size we set, not `center()` (which would read the stale size).
+            let r = window_layout::first_launch_rect(to_rect(&monitor));
+            let _ = window.set_size(PhysicalSize::new(r.w as u32, r.h as u32));
+            let _ = window.set_position(PhysicalPosition::new(r.x as i32, r.y as i32));
         }
         return;
     }

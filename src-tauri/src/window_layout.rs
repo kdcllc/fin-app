@@ -21,6 +21,19 @@ pub(crate) fn first_launch_size(work_area: Rect) -> (i64, i64) {
     (w, h)
 }
 
+/// First-launch rect: `first_launch_size`, centered in the work area. Computed here rather than
+/// via `Window::center()`, which reads the window's current size and so centers the *old* size
+/// when called right after an (asynchronous, on X11) `set_size`.
+pub(crate) fn first_launch_rect(work_area: Rect) -> Rect {
+    let (w, h) = first_launch_size(work_area);
+    Rect {
+        x: work_area.x + (work_area.w - w) / 2,
+        y: work_area.y + (work_area.h - h) / 2,
+        w,
+        h,
+    }
+}
+
 fn overlap(a_start: i64, a_len: i64, b_start: i64, b_len: i64) -> i64 {
     let start = a_start.max(b_start);
     let end = (a_start + a_len).min(b_start + b_len);
@@ -68,6 +81,43 @@ mod tests {
         w: 3840,
         h: 2160,
     };
+
+    #[test]
+    fn first_launch_rect_is_centered_in_the_work_area() {
+        let wa = Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        assert_eq!(
+            first_launch_rect(wa),
+            Rect {
+                x: 192,
+                y: 108,
+                w: 1536,
+                h: 864
+            }
+        );
+        // offset work area (second monitor / top panel)
+        let wa = Rect {
+            x: 1920,
+            y: 32,
+            w: 2560,
+            h: 1408,
+        };
+        let r = first_launch_rect(wa);
+        assert_eq!((r.w, r.h), (2048, 1126));
+        assert_eq!((r.x, r.y), (1920 + 256, 32 + 141));
+        // tiny work area: the rect fills it exactly
+        let wa = Rect {
+            x: 10,
+            y: 20,
+            w: 800,
+            h: 500,
+        };
+        assert_eq!(first_launch_rect(wa), wa);
+    }
 
     #[test]
     fn first_launch_is_80_percent_on_4k() {

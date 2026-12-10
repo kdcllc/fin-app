@@ -9,3 +9,12 @@ docs/
 goals/
 .claude/
 skills-lock.json
+
+# Kit-owned / emitted by /agent-kit (edit through the kit, never by hand)
+CLAUDE.md
+orchestration-kit.manifest.json
+# Vendored skills (pinned by skills-lock.json) and memory records (data, managed by _kit/memory.sh)
+.agents/
+_memory/
+# Test fixtures are inputs to parsers and must stay byte-for-byte as committed
+tests/fixtures/
