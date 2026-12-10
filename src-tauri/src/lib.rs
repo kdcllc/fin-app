@@ -25,6 +25,7 @@ mod statement_file;
 mod txf_file;
 mod window_layout;
 mod xlsx_reader;
+#[cfg(test)] mod xlsx_upgrade_regression_tests;
 
 use std::fs::OpenOptions;
 use std::path::Path;
