@@ -33,7 +33,7 @@ rust_xlsxwriter = "0.105"
 tauri-plugin-updater = "2.14"
 tauri-plugin-process = "2.4"
 flate2 = "1.1"
-quick-xml = "0.37"
+quick-xml = "0.42"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 futures-util = "0.3"
 tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "net", "io-util"] }
