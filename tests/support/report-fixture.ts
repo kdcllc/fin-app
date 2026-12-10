@@ -60,9 +60,7 @@ export async function seedReportingFixture(
   let archivedAccountId: number | undefined;
   let archivedCategoryId: number | undefined;
   if (options.withArchivedEntities) {
-    archivedAccountId = (
-      await repos.accounts.insert({ name: "Old Savings", kind: "cash" })
-    ).id;
+    archivedAccountId = (await repos.accounts.insert({ name: "Old Savings", kind: "cash" })).id;
     await repos.accounts.archive(archivedAccountId);
     archivedCategoryId = (await repos.categories.insert({ name: "Legacy" })).id;
     await repos.categories.archive(archivedCategoryId);
@@ -76,9 +74,7 @@ export async function seedReportingFixture(
     }
 
     const categoryId =
-      payment.category === null
-        ? null
-        : categoryIds.get(payment.category) ?? null;
+      payment.category === null ? null : (categoryIds.get(payment.category) ?? null);
 
     await repos.payments.insert({
       payee_id: payeeId,

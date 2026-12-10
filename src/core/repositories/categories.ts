@@ -119,7 +119,8 @@ export function createCategoriesRepo(
     async update(id, patch) {
       assertValidCategoryPatch(id, patch);
       if ((await get(id)) === null) return null;
-      const parentId = patch.parent_id === undefined ? undefined : await resolveParent(patch.parent_id);
+      const parentId =
+        patch.parent_id === undefined ? undefined : await resolveParent(patch.parent_id);
       await ledger.updateAccount(id, {
         name: patch.name,
         parent_id: parentId,
@@ -137,7 +138,9 @@ export function createCategoriesRepo(
       const existing = await get(id);
       if (!existing) return false;
 
-      const splitRefs = await count("SELECT COUNT(*) AS count FROM splits WHERE account_id = ?", [id]);
+      const splitRefs = await count("SELECT COUNT(*) AS count FROM splits WHERE account_id = ?", [
+        id,
+      ]);
       if (splitRefs > 0) {
         throw new EntityInUseError(
           "Cannot delete this category because payment history references it. Archive the category instead.",
@@ -154,7 +157,9 @@ export function createCategoriesRepo(
         );
       }
 
-      const childRefs = await count("SELECT COUNT(*) AS count FROM accounts WHERE parent_id = ?", [id]);
+      const childRefs = await count("SELECT COUNT(*) AS count FROM accounts WHERE parent_id = ?", [
+        id,
+      ]);
       if (childRefs > 0) {
         throw new EntityInUseError(
           "Cannot delete this category because child categories still reference it.",

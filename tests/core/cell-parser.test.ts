@@ -24,12 +24,20 @@ type WorkbookFixture = {
 };
 
 function loadParserFixture(fileName: string): ParserFixture {
-  const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), "../fixtures/excel", fileName);
+  const fixturePath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../fixtures/excel",
+    fileName,
+  );
   return JSON.parse(readFileSync(fixturePath, "utf8")) as ParserFixture;
 }
 
 function loadWorkbookFixture(fileName: string): WorkbookFixture {
-  const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), "../fixtures/excel", fileName);
+  const fixturePath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../fixtures/excel",
+    fileName,
+  );
   return JSON.parse(readFileSync(fixturePath, "utf8")) as WorkbookFixture;
 }
 

@@ -21,7 +21,20 @@ export type ExportReportXlsxError =
   | { kind: "write_failed"; path: string; message: string }
   | { kind: "build_failed"; message: string };
 
-const MONTH_HEADERS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_HEADERS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 export function buildReportTableXlsxSpec(
   rows: ReportRow[],

@@ -138,7 +138,11 @@ describe("gnucash pipeline", () => {
     });
     expect(commitResult.inserted).toBe(3);
 
-    const paymentsAfterCommit = await t.db.select<{ external_ref: string | null; amount_cents: number; source: string }>(
+    const paymentsAfterCommit = await t.db.select<{
+      external_ref: string | null;
+      amount_cents: number;
+      source: string;
+    }>(
       `SELECT t.external_ref AS external_ref, s.amount_cents AS amount_cents, t.source AS source
        FROM transactions t
        JOIN splits s ON s.transaction_id = t.id
@@ -147,7 +151,9 @@ describe("gnucash pipeline", () => {
     );
     expect(paymentsAfterCommit).toHaveLength(3);
     expect(paymentsAfterCommit.every((row) => row.source === "gnucash")).toBe(true);
-    expect(paymentsAfterCommit.find((row) => row.external_ref === PENNY_GUID)?.amount_cents).toBe(1);
+    expect(paymentsAfterCommit.find((row) => row.external_ref === PENNY_GUID)?.amount_cents).toBe(
+      1,
+    );
     expect(
       paymentsAfterCommit.find((row) => row.external_ref === ELECTRIC_JAN_GUID)?.amount_cents,
     ).toBe(4858);
@@ -175,9 +181,10 @@ describe("gnucash pipeline", () => {
 
     const allPayments = await t.repos.payments.list({ from: "2026-01-01", to: "2026-03-31" });
     const pennyPayment = allPayments.find((payment) => payment.external_ref === PENNY_GUID);
-    const electricPayment = allPayments.find((payment) => payment.external_ref === ELECTRIC_JAN_GUID);
+    const electricPayment = allPayments.find(
+      (payment) => payment.external_ref === ELECTRIC_JAN_GUID,
+    );
     expect(pennyPayment).toBeDefined();
     expect(electricPayment).toBeDefined();
-
   });
 });

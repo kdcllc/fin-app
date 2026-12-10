@@ -7,7 +7,20 @@ import type { Repositories } from "./index";
 
 const UTF8_BOM = "\uFEFF";
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-const MONTH_HEADERS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_HEADERS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 export type ReportDimension = "category" | "payee" | "account" | "total";
 export type ReportGrain = "all" | "month" | "year";
@@ -230,9 +243,10 @@ export function yoyWindowForCalendarYear(year: number): { from: string; to: stri
 export async function allTimeWindow(
   repos: Repositories,
 ): Promise<{ from: string; to: string } | null> {
-  const [row] = await getReportDatabase(repos).select<{ min_date: string | null; max_date: string | null }>(
-    `SELECT MIN(date) AS min_date, MAX(date) AS max_date FROM ${PAYMENT_SHAPED}`,
-  );
+  const [row] = await getReportDatabase(repos).select<{
+    min_date: string | null;
+    max_date: string | null;
+  }>(`SELECT MIN(date) AS min_date, MAX(date) AS max_date FROM ${PAYMENT_SHAPED}`);
   if (!row?.min_date || !row.max_date) return null;
   return { from: row.min_date, to: row.max_date };
 }
@@ -265,9 +279,7 @@ export function formatReportCsv(rows: ReportRow[]): string {
     if (usePeriod) {
       lines.push(csvLine([row.periodKey, formatCentsDecimal(row.total_cents), String(row.count)]));
     } else {
-      lines.push(
-        csvLine([row.groupLabel, formatCentsDecimal(row.total_cents), String(row.count)]),
-      );
+      lines.push(csvLine([row.groupLabel, formatCentsDecimal(row.total_cents), String(row.count)]));
     }
   }
 

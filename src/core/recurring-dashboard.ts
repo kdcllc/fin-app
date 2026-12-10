@@ -228,7 +228,10 @@ export async function getRecurringDashboardMonth(
   ]);
 
   const payeeById = new Map(payees.map((payee) => [payee.id, payee] as const));
-  const paymentsByPayee = new Map<number, Array<{ id: number; amount_cents: number; date: string }>>();
+  const paymentsByPayee = new Map<
+    number,
+    Array<{ id: number; amount_cents: number; date: string }>
+  >();
   let monthToDateSpentCents = 0;
 
   for (const payment of payments) {
@@ -291,7 +294,10 @@ export async function getRecurringDashboardMonth(
     due.push(item);
   }
 
-  const byDueDateThenName = (left: RecurringDashboardItem, right: RecurringDashboardItem): number => {
+  const byDueDateThenName = (
+    left: RecurringDashboardItem,
+    right: RecurringDashboardItem,
+  ): number => {
     const dateOrder = left.due_date.localeCompare(right.due_date);
     if (dateOrder !== 0) return dateOrder;
     const nameOrder = left.payee_name.localeCompare(right.payee_name);
@@ -346,9 +352,7 @@ export async function getRecurringBillSuggestions(
 
   const payeeById = new Map(payees.map((payee) => [payee.id, payee] as const));
   const payeesWithRecurring = new Set(recurringBills.map((bill) => bill.payee_id));
-  const dismissedSignatures = new Set(
-    dismissed.map((entry) => entry.signature),
-  );
+  const dismissedSignatures = new Set(dismissed.map((entry) => entry.signature));
 
   const paymentsByPayee = new Map<number, Array<{ date: string; amount_cents: number }>>();
   for (const payment of payments) {
@@ -369,9 +373,13 @@ export async function getRecurringBillSuggestions(
     const frequency = classifyFrequency(monthIndices);
     if (!frequency) continue;
 
-    const dueDay = median(payeePayments.map((payment) => Number.parseInt(payment.date.slice(8, 10), 10)));
+    const dueDay = median(
+      payeePayments.map((payment) => Number.parseInt(payment.date.slice(8, 10), 10)),
+    );
     const expectedAmountCents = median(payeePayments.map((payment) => payment.amount_cents));
-    const sortedByDate = [...payeePayments].sort((left, right) => left.date.localeCompare(right.date));
+    const sortedByDate = [...payeePayments].sort((left, right) =>
+      left.date.localeCompare(right.date),
+    );
     const lastPaymentDate = sortedByDate[sortedByDate.length - 1].date;
 
     const candidate: RecurringBillSuggestion = {
@@ -418,7 +426,10 @@ export async function getRecurringBillSuggestions(
 
 export async function dismissRecurringBillSuggestion(
   repos: Repositories,
-  suggestion: Pick<RecurringBillSuggestion, "payee_id" | "frequency" | "due_day" | "expected_amount_cents" | "anchor_month" | "anchor_phase">,
+  suggestion: Pick<
+    RecurringBillSuggestion,
+    "payee_id" | "frequency" | "due_day" | "expected_amount_cents" | "anchor_month" | "anchor_phase"
+  >,
 ): Promise<void> {
   await repos.recurringBills.dismissSuggestion({
     payee_id: suggestion.payee_id,

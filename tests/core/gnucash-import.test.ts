@@ -20,7 +20,9 @@ function addDays(isoDate: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function makeTxn(partial: Partial<GnucashTransaction> & Pick<GnucashTransaction, "txn_guid">): GnucashTransaction {
+function makeTxn(
+  partial: Partial<GnucashTransaction> & Pick<GnucashTransaction, "txn_guid">,
+): GnucashTransaction {
   const postDate = partial.post_date ?? "2026-03-15";
   const amount = partial.splits?.find((s) => s.value_cents > 0)?.value_cents ?? 4858;
   return {
@@ -82,12 +84,21 @@ describe("planGnucashImport", () => {
   it("classifies every transaction into exactly one bucket with no silent drops", async () => {
     const txns = [
       makeTxn({ txn_guid: "txn-new" }),
-      makeTxn({ txn_guid: "txn-unmapped", splits: [{ split_guid: "s1", account_guid: "unknown-fund", memo: "", value_cents: -100 }, { split_guid: "s2", account_guid: EXPENSE_GUID, memo: "", value_cents: 100 }] }),
-      makeTxn({ txn_guid: "txn-multi-expense", splits: [
-        { split_guid: "s1", account_guid: FUNDING_GUID, memo: "", value_cents: -500 },
-        { split_guid: "s2", account_guid: EXPENSE_GUID, memo: "", value_cents: 300 },
-        { split_guid: "s3", account_guid: EXPENSE_GUID_2, memo: "", value_cents: 200 },
-      ] }),
+      makeTxn({
+        txn_guid: "txn-unmapped",
+        splits: [
+          { split_guid: "s1", account_guid: "unknown-fund", memo: "", value_cents: -100 },
+          { split_guid: "s2", account_guid: EXPENSE_GUID, memo: "", value_cents: 100 },
+        ],
+      }),
+      makeTxn({
+        txn_guid: "txn-multi-expense",
+        splits: [
+          { split_guid: "s1", account_guid: FUNDING_GUID, memo: "", value_cents: -500 },
+          { split_guid: "s2", account_guid: EXPENSE_GUID, memo: "", value_cents: 300 },
+          { split_guid: "s3", account_guid: EXPENSE_GUID_2, memo: "", value_cents: 200 },
+        ],
+      }),
     ];
 
     await t.repos.categories.insert({ name: "Other", gnucash_guid: EXPENSE_GUID_2 });
@@ -116,8 +127,16 @@ describe("planGnucashImport", () => {
 
   describe("new bucket", () => {
     it("proposes payment fields from mapped funding and expense splits", async () => {
-      const txn = makeTxn({ txn_guid: "txn-new-fields", description: "Power Co", post_date: "2026-04-01" });
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const txn = makeTxn({
+        txn_guid: "txn-new-fields",
+        description: "Power Co",
+        post_date: "2026-04-01",
+      });
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
 
       expect(plan.new).toHaveLength(1);
       expect(plan.new[0]).toMatchObject({
@@ -139,7 +158,11 @@ describe("planGnucashImport", () => {
           { split_guid: "e", account_guid: EXPENSE_GUID, memo: "", value_cents: 1067391 },
         ],
       });
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.new[0].amount_cents).toBe(1067391);
     });
   });
@@ -158,7 +181,11 @@ describe("planGnucashImport", () => {
         external_ref: txn.txn_guid,
       });
 
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.new).toHaveLength(0);
       expect(plan.updated).toHaveLength(0);
       expect(plan.unchanged).toHaveLength(1);
@@ -168,7 +195,11 @@ describe("planGnucashImport", () => {
 
   describe("updated bucket", () => {
     it("flags field-level diffs when gnucash payment differs", async () => {
-      const txn = makeTxn({ txn_guid: "txn-changed", post_date: "2026-05-01", description: "New memo" });
+      const txn = makeTxn({
+        txn_guid: "txn-changed",
+        post_date: "2026-05-01",
+        description: "New memo",
+      });
       const payment = await t.repos.payments.insert({
         payee_id: payeeId,
         account_id: accountId,
@@ -180,7 +211,11 @@ describe("planGnucashImport", () => {
         external_ref: txn.txn_guid,
       });
 
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.updated).toHaveLength(1);
       expect(plan.updated[0]).toMatchObject({ txnGuid: txn.txn_guid, paymentId: payment.id });
       expect(plan.updated[0].diffs).toEqual(
@@ -244,7 +279,11 @@ describe("planGnucashImport", () => {
         source: "manual",
       });
 
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.mergeCandidates).toEqual([{ txnGuid: txn.txn_guid, paymentId: inWindow.id }]);
     });
 
@@ -269,7 +308,11 @@ describe("planGnucashImport", () => {
         source: "manual",
       });
 
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.unchanged).toHaveLength(1);
       expect(plan.mergeCandidates).toHaveLength(0);
     });
@@ -310,7 +353,11 @@ describe("planGnucashImport", () => {
           { split_guid: "s2", account_guid: EXPENSE_GUID, memo: "", value_cents: 100 },
         ],
       });
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.unmappable[0].reason).toMatch(/unmapped funding/i);
     });
 
@@ -322,7 +369,11 @@ describe("planGnucashImport", () => {
           { split_guid: "s2", account_guid: "missing-expense", memo: "", value_cents: 100 },
         ],
       });
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.unmappable[0].reason).toMatch(/unmapped.*category|expense/i);
     });
 
@@ -336,7 +387,11 @@ describe("planGnucashImport", () => {
           { split_guid: "s3", account_guid: EXPENSE_GUID_2, memo: "", value_cents: 200 },
         ],
       });
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.unmappable[0].reason).toContain(EXPENSE_GUID);
       expect(plan.unmappable[0].reason).toContain(EXPENSE_GUID_2);
       expect(plan.unmappable[0].reason).toContain("300");
@@ -403,7 +458,11 @@ describe("planGnucashImport", () => {
       const vendor = await t.repos.payees.insert({ name: normalized });
 
       const txn = makeTxn({ txn_guid: "txn-payee-match", description });
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.new[0].payeeId).toBe(vendor.id);
       expect(plan.new[0].payeeCreateSuggestion).toBeUndefined();
     });
@@ -411,7 +470,11 @@ describe("planGnucashImport", () => {
     it("suggests payee creation without inserting during plan", async () => {
       const before = await tableCount("payees");
       const txn = makeTxn({ txn_guid: "txn-new-payee", description: "pay @ New Vendor w/ 9999" });
-      const plan = await planGnucashImport(t.repos, { transactions: [txn], errors: [] }, defaultOptions());
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
       expect(plan.new[0].payeeCreateSuggestion).toBe("New Vendor");
       expect(plan.new[0].payeeId).toBeUndefined();
       expect(await tableCount("payees")).toBe(before);
@@ -546,7 +609,11 @@ describe("commitGnucashImport", () => {
   });
 
   it("applies approved field updates", async () => {
-    const txn = makeTxn({ txn_guid: "txn-commit-update", post_date: "2026-03-15", description: "Updated memo" });
+    const txn = makeTxn({
+      txn_guid: "txn-commit-update",
+      post_date: "2026-03-15",
+      description: "Updated memo",
+    });
     txn.splits = [
       { split_guid: "f", account_guid: FUNDING_GUID, memo: "", value_cents: -9999 },
       { split_guid: "e", account_guid: EXPENSE_GUID, memo: "", value_cents: 9999 },
@@ -596,8 +663,14 @@ describe("commitGnucashImport", () => {
     const [imported] = await t.repos.payments.list({ from: "2026-01-01", to: "2026-12-31" });
 
     // Edit into three splits: no longer payment-shaped, still source gnucash.
-    await t.db.execute("UPDATE splits SET amount_cents = 3000 WHERE transaction_id = ? AND amount_cents = 4858", [imported.id]);
-    await t.db.execute("INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (?, ?, 1858)", [imported.id, categoryId]);
+    await t.db.execute(
+      "UPDATE splits SET amount_cents = 3000 WHERE transaction_id = ? AND amount_cents = 4858",
+      [imported.id],
+    );
+    await t.db.execute(
+      "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (?, ?, 1858)",
+      [imported.id, categoryId],
+    );
     expect((await t.repos.payments.list({ from: "2026-01-01", to: "2026-12-31" })).length).toBe(0);
 
     const plan = await planGnucashImport(t.repos, list, defaultOptions());

@@ -153,13 +153,7 @@ export function createRecurringBillsRepo(db: Database): RecurringBillsRepo {
            expected_amount_cents,
            dismissed_at
          ) VALUES (?, ?, ?, ?, ?, datetime('now'))`,
-        [
-          signature,
-          input.payee_id,
-          input.frequency,
-          input.due_day,
-          input.expected_amount_cents,
-        ],
+        [signature, input.payee_id, input.frequency, input.due_day, input.expected_amount_cents],
       );
     },
 

@@ -95,7 +95,9 @@ function parseAmountCents(amountText: string): number | null {
   return amountCents;
 }
 
-function parseOneCell(cell: PaymentCellInput):
+function parseOneCell(
+  cell: PaymentCellInput,
+):
   | { kind: "empty" }
   | { kind: "parsed"; records: ParsedPaymentCellRecord[] }
   | { kind: "unparsed" } {
