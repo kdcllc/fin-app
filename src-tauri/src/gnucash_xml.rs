@@ -425,10 +425,8 @@ impl Parser {
     }
 }
 
-fn element_name(raw: &[u8]) -> Result<String, String> {
-    std::str::from_utf8(raw)
-        .map(str::to_string)
-        .map_err(|e| xml_err(format!("invalid element name: {e}")))
+fn element_name(raw: &str) -> Result<String, String> {
+    Ok(raw.to_string())
 }
 
 fn parse_book<R: BufRead>(source: R, format: &str) -> Result<GnucashBook, String> {
@@ -456,17 +454,31 @@ fn parse_book<R: BufRead>(source: R, format: &str) -> Result<GnucashBook, String
                 let name = element_name(e.name().as_ref())?;
                 parser.end(&name);
             }
+            // quick-xml >= 0.38 reports entity references as separate `GeneralRef`
+            // events, so `Text` carries only literal character data.
             Event::Text(t) => {
-                let decoded = t
-                    .unescape()
-                    .map_err(|e| xml_err(format!("unsupported entity or text: {e}")))?;
-                parser.text.push_str(&decoded);
+                parser.text.push_str(&t.into_inner());
+            }
+            Event::GeneralRef(r) => {
+                if r.is_char_ref() {
+                    let ch = r
+                        .resolve_char_ref()
+                        .map_err(|e| xml_err(format!("unsupported entity or text: {e}")))?
+                        .ok_or_else(|| xml_err("unsupported entity or text: bad char ref"))?;
+                    parser.text.push(ch);
+                } else {
+                    let name = r.into_inner();
+                    let resolved =
+                        quick_xml::escape::resolve_xml_entity(&name).ok_or_else(|| {
+                            xml_err(format!(
+                                "unsupported entity or text: unknown entity &{name};"
+                            ))
+                        })?;
+                    parser.text.push_str(resolved);
+                }
             }
             Event::CData(c) => {
-                let raw = c.into_inner();
-                let s = std::str::from_utf8(&raw)
-                    .map_err(|e| xml_err(format!("invalid UTF-8 in CDATA: {e}")))?;
-                parser.text.push_str(s);
+                parser.text.push_str(&c.into_inner());
             }
             Event::DocType(_) => {
                 return Err(xml_err("DOCTYPE declarations are not supported"));
@@ -927,6 +939,24 @@ mod tests {
         assert_eq!(book.accounts[1].name, "A & B AB");
         assert_eq!(book.accounts[1].full_path, "A & B AB");
         assert_eq!(book.accounts[0].commodity_fraction, 0);
+    }
+
+    #[test]
+    fn unknown_entities_and_invalid_char_refs_are_refused() {
+        for (name, body) in [
+            ("unknown-entity.xml", "A &nbsp; B"),
+            ("zero-char-ref.xml", "A &#0; B"),
+            ("bad-char-ref.xml", "A &#xZZ; B"),
+        ] {
+            let doc = format!(
+                "<gnc-v2><gnc:book><gnc:account><act:name>{body}</act:name>\
+                 <act:id>r</act:id><act:type>ROOT</act:type></gnc:account></gnc:book></gnc-v2>"
+            );
+            let path = write_temp(&doc, name);
+            let err = read_book_xml(&path).unwrap_err();
+            let _ = fs::remove_file(&path);
+            assert!(err.starts_with("GnuCash XML:"), "{name}: {err}");
+        }
     }
 
     #[test]

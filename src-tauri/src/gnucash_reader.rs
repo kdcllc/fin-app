@@ -1056,7 +1056,10 @@ mod tests {
 
     fn file_sha256(path: &Path) -> String {
         let bytes = fs::read(path).expect("read book bytes");
-        format!("{:x}", Sha256::digest(bytes))
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     fn probe_json(probe: &GnucashBookProbe) -> Value {

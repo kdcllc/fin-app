@@ -129,7 +129,7 @@ pub fn read_xlsx_workbook_raw(path: String) -> Result<RawWorkbookPayload, ReadWo
 fn compute_file_sha256(path: &Path) -> Result<String, std::io::Error> {
     let bytes = std::fs::read(path)?;
     let digest = Sha256::digest(bytes);
-    Ok(format!("{digest:x}"))
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn has_xlsx_extension(path: &Path) -> bool {
