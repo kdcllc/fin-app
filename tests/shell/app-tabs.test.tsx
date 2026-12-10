@@ -283,6 +283,24 @@ describe("Sidebar book mode", () => {
     );
     expect(screen.getByText("Shared book")).toBeTruthy();
   });
+
+  it("shows the app icon beside the brand text, and hides it when collapsed", () => {
+    const props = {
+      activePageId: "dashboard" as const,
+      bookMode: "shared" as const,
+      onSelectPage: () => {},
+      onToggleCollapsed: () => {},
+      onOpenSearch: () => {},
+    };
+    const { container, rerender } = render(<Sidebar {...props} collapsed={false} />);
+    const logo = container.querySelector(".brand img");
+    expect(logo?.getAttribute("src")).toBe("/app-icon.svg");
+    expect(logo?.getAttribute("alt")).toBe("");
+    expect(logo?.closest(".brand__identity")?.textContent).toContain("Shared book");
+
+    rerender(<Sidebar {...props} collapsed={true} />);
+    expect(container.querySelector(".brand img")).toBeNull();
+  });
 });
 
 describe("tab strip", () => {

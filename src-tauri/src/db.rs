@@ -1032,7 +1032,7 @@ pub(crate) fn select_impl(
 ) -> Result<Vec<JsonMap<String, JsonValue>>, BackendError> {
     let sql_params = json_params(params)?;
     let mut stmt = conn.prepare(sql)?;
-    let column_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let column_names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
 
     let mut rows = stmt.query(params_from_iter(sql_params))?;
     let mut out = Vec::new();

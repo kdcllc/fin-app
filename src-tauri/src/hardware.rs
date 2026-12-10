@@ -27,26 +27,32 @@ pub struct SystemFacts {
 
 impl SystemFacts {
     pub fn detect() -> Self {
-        let mut sys = sysinfo::System::new();
-        sys.refresh_memory();
-        sys.refresh_cpu_all();
+        // sysinfo >= 0.34 returns `Result` from constructors and static queries;
+        // a failed probe degrades to empty/zero facts instead of aborting.
+        let mut sys = sysinfo::System::new().ok();
+        if let Some(sys) = sys.as_mut() {
+            sys.refresh_memory();
+            sys.refresh_cpu_all();
+        }
         let os = match (sysinfo::System::name(), sysinfo::System::os_version()) {
-            (Some(n), Some(v)) => format!("{n} {v}"),
-            (Some(n), None) => n,
+            (Ok(n), Ok(v)) => format!("{n} {v}"),
+            (Ok(n), Err(_)) => n,
             _ => std::env::consts::OS.to_string(),
         };
         let cpu_model = sys
-            .cpus()
-            .first()
+            .as_ref()
+            .and_then(|s| s.cpus().first())
             .map(|c| c.brand().trim().to_string())
             .unwrap_or_default();
         SystemFacts {
             os,
             arch: std::env::consts::ARCH.to_string(),
             cpu_model,
-            physical_cores: sys.physical_core_count().map(|n| n as u32),
-            logical_cores: sys.cpus().len() as u32,
-            total_ram_bytes: sys.total_memory(),
+            physical_cores: sysinfo::System::physical_core_count()
+                .ok()
+                .map(|n| n as u32),
+            logical_cores: sys.as_ref().map_or(0, |s| s.cpus().len() as u32),
+            total_ram_bytes: sys.as_ref().map_or(0, |s| s.total_memory()),
             cpu_features: detect_cpu_features(),
         }
     }

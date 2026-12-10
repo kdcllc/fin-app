@@ -166,11 +166,7 @@ fn build_snapshot_with(
         let write_tx = snapshot.transaction().map_err(db_err)?;
         for (table, select) in SNAPSHOT_VIEWS {
             let mut stmt = read_tx.prepare(select).map_err(db_err)?;
-            let columns: Vec<String> = stmt
-                .column_names()
-                .into_iter()
-                .map(str::to_string)
-                .collect();
+            let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
             let defs: Vec<String> = columns
                 .iter()
                 .map(|c| format!("{} {}", quote_ident(c), declared_type(table, c)))
@@ -215,7 +211,7 @@ pub(crate) fn run_readonly(
     max_rows: u32,
 ) -> Result<ReadonlySqlResult, LlmError> {
     let cap = clamp_rows(max_rows);
-    let conn = build_snapshot(path)?;
+    let mut conn = build_snapshot(path)?;
 
     let denied: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let denied_in_hook = Arc::clone(&denied);
@@ -262,11 +258,7 @@ pub(crate) fn run_readonly(
         return Err(rejected("not allowed: statement is not read-only"));
     }
 
-    let columns: Vec<String> = stmt
-        .column_names()
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+    let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
     let column_count = columns.len();
 
     let map_err = |err: rusqlite::Error| {
@@ -380,7 +372,10 @@ mod tests {
     }
 
     fn sha(path: &Path) -> String {
-        format!("{:x}", Sha256::digest(std::fs::read(path).unwrap()))
+        Sha256::digest(std::fs::read(path).unwrap())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     fn wal_path(book: &Path) -> PathBuf {
@@ -493,7 +488,6 @@ mod tests {
                 .prepare(&format!("SELECT * FROM {view}"))
                 .unwrap()
                 .column_names()
-                .into_iter()
                 .map(str::to_string)
                 .collect();
             let via = run(&fx, &format!("SELECT * FROM {view} LIMIT 1"), 10).unwrap();
