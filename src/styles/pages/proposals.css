@@ -78,8 +78,10 @@
   overflow-x: auto;
 }
 
-.proposal-set[tabindex="-1"]:focus {
-  outline: none; /* programmatic focus target; the focused card already shows an accent border */
+/* Programmatic focus target: hide the ring after pointer use (the card already shows an
+   accent border) but keep it for keyboard users. */
+.proposal-set[tabindex="-1"]:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .proposal-set__header h3,

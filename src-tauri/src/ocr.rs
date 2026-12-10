@@ -832,6 +832,7 @@ mod tests {
         let dir = scratch("render");
         let path = dir.join("a4.pdf");
         {
+            let _guard = pdf::lock_pdfium();
             let pdfium = pdf::pdfium().unwrap();
             let mut doc = pdfium.create_new_pdf().unwrap();
             doc.pages_mut()
@@ -849,6 +850,7 @@ mod tests {
     /// Build a one-page PDF with known lines and render it at `dpi` with pdfium.
     fn render_fixture(lines: &[(&str, f32, f32, f32)], dpi: u32) -> image::RgbImage {
         use pdfium_render::prelude::*;
+        let _guard = pdf::lock_pdfium();
         let pdfium = pdf::pdfium().expect("pdfium library (node scripts/fetch-pdfium.mjs)");
         let mut doc = pdfium.create_new_pdf().unwrap();
         let font = doc.fonts_mut().helvetica();

@@ -48,7 +48,9 @@ export function Sidebar({
 }: SidebarProps) {
   const settingsPage = pageDef("settings");
   return (
-    <aside className="sidebar" data-collapsed={collapsed || undefined}>
+    // The whole sidebar is the primary navigation landmark (not a complementary <aside>), so
+    // the Search entry point sits inside it alongside the page links.
+    <nav aria-label="Main" className="sidebar" data-collapsed={collapsed || undefined}>
       <div className="brand">
         {collapsed ? null : (
           <div className="brand__text">
@@ -81,7 +83,7 @@ export function Sidebar({
           </>
         )}
       </button>
-      <nav aria-label="Main" className="sidebar__nav">
+      <div className="sidebar__nav">
         {SIDEBAR_GROUPS.map((group) => (
           <div key={group} className="nav-group" role="group" aria-label={group}>
             {collapsed ? null : <div className="nav-group__title">{group}</div>}
@@ -104,7 +106,7 @@ export function Sidebar({
             onSelect={onSelectPage}
           />
         </div>
-      </nav>
-    </aside>
+      </div>
+    </nav>
   );
 }

@@ -3,7 +3,15 @@
  * pages. Routing is a minimal hand-rolled page state — no router dependency.
  * Data access goes through the core public entry only (via `openBook`).
  */
-import { useCallback, useEffect, useReducer, useRef, useState, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Database, LedgerAccount, Repositories } from "./core";
 import { openBook } from "./book";
@@ -295,15 +303,56 @@ function App() {
   }
 
   // Move focus into the close alertdialog when it opens or changes state: the card while saving,
-  // the Retry button once it failed.
+  // the Retry button once it failed. Remember where focus was so Cancel can hand it back.
   const closeKind = closeState?.kind ?? null;
+  const closeReturnFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (closeKind === null) return;
+    if (closeKind === null) {
+      const back = closeReturnFocusRef.current;
+      closeReturnFocusRef.current = null;
+      if (back === null) return;
+      const target = back.isConnected ? back : document.getElementById("main-content");
+      target?.focus();
+      return;
+    }
     const card = closeCardRef.current;
     if (card === null) return;
+    const active = document.activeElement;
+    if (
+      closeReturnFocusRef.current === null &&
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !card.contains(active)
+    ) {
+      closeReturnFocusRef.current = active;
+    } else if (closeReturnFocusRef.current === null) {
+      closeReturnFocusRef.current = document.getElementById("main-content");
+    }
     if (closeKind === "failed") card.querySelector("button")?.focus();
     else card.focus();
   }, [closeKind]);
+
+  /** Keep Tab / Shift+Tab inside the modal close dialog. */
+  function trapCloseFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Tab") return;
+    const card = closeCardRef.current;
+    if (card === null) return;
+    const focusable = Array.from(card.querySelectorAll<HTMLElement>("button:not(:disabled)"));
+    event.preventDefault();
+    if (focusable.length === 0) {
+      card.focus();
+      return;
+    }
+    const index = focusable.indexOf(document.activeElement as HTMLElement);
+    const next = event.shiftKey
+      ? index <= 0
+        ? focusable.length - 1
+        : index - 1
+      : index === -1 || index === focusable.length - 1
+        ? 0
+        : index + 1;
+    focusable[next].focus();
+  }
 
   const overlay =
     closeState === null ? null : (
@@ -312,6 +361,7 @@ function App() {
         role="alertdialog"
         aria-modal="true"
         aria-label="Closing the shared book"
+        onKeyDown={trapCloseFocus}
       >
         <div className="close-overlay-card" ref={closeCardRef} tabIndex={-1}>
           {closeState.kind === "saving" ? (

@@ -64,6 +64,12 @@ export function useGnuCashImport({ db, repos, bookPath, bookState, setBookState 
     if (bookPath === null) return;
     setImportError(null);
     setImportStatus(null);
+    // The date inputs are independent (no cross-bounds, so the window can be moved freely);
+    // the order is checked only when planning. ISO dates compare correctly as strings.
+    if (importFrom !== "" && importTo !== "" && importFrom > importTo) {
+      setImportError("The From date must be on or before the To date.");
+      return;
+    }
     setImportLoading(true);
     try {
       const [list, allPayees] = await Promise.all([

@@ -1647,6 +1647,39 @@ describe("GnuCashPage link, mapping and import review", () => {
     );
   });
 
+  it("lets either date move past the other and checks the order only when planning", async () => {
+    const u = user();
+    loadGnucashBookStateMock.mockResolvedValue(linkedBookState([]));
+    await renderPage();
+    await clickTab(u, "Import");
+    await u.click(await screen.findByRole("checkbox", { name: "Assets:Checking …9002" }));
+    const from = screen.getByLabelText("Import from date") as HTMLInputElement;
+    const to = screen.getByLabelText("Import to date") as HTMLInputElement;
+    await u.clear(to);
+    await u.type(to, "2026-01-31");
+    await u.clear(from);
+    await u.type(from, "2026-03-01");
+    await u.tab();
+    expect(from.value).toBe("2026-03-01"); // not reverted by a bound
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The From date must be on or before the To date.",
+    );
+    expect(gnucashListTransactionsMock).not.toHaveBeenCalled();
+
+    await u.clear(to);
+    await u.type(to, "2026-03-31");
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    await waitFor(() =>
+      expect(gnucashListTransactionsMock).toHaveBeenCalledWith(
+        "/tmp/fixture-book.gnucash",
+        [CHECKING_GUID],
+        "2026-03-01",
+        "2026-03-31",
+      ),
+    );
+  });
+
   it("shows a planning failure as an alert and stays on the setup step", async () => {
     const u = user();
     gnucashListTransactionsMock.mockRejectedValue(new Error("cannot list transactions"));

@@ -94,7 +94,6 @@ export interface TaxTag {
 
 export interface AccountTreeGridProps {
   rows: AccountViewRow[];
-  treeMode: boolean;
   /** Ids of rows that have children in the current view. */
   parents: ReadonlySet<number>;
   collapsed: ReadonlySet<number>;
@@ -112,7 +111,6 @@ export interface AccountTreeGridProps {
 
 interface RowProps {
   row: AccountViewRow;
-  treeMode: boolean;
   isParent: boolean;
   expanded: boolean;
   selected: boolean;
@@ -126,7 +124,7 @@ interface RowProps {
 }
 
 function AccountRowView(props: RowProps) {
-  const { row, treeMode, isParent, expanded, selected, tabbable, columns, summary, tax } = props;
+  const { row, isParent, expanded, selected, tabbable, columns, summary, tax } = props;
   const { account } = row;
   const Icon = TYPE_ICONS[account.type];
   const reconcilable = isReconcilable(account.type) && !account.placeholder;
@@ -143,7 +141,7 @@ function AccountRowView(props: RowProps) {
     <tr
       role="row"
       data-account-id={account.id}
-      aria-level={treeMode ? row.depth + 1 : 1}
+      aria-level={row.depth + 1}
       aria-expanded={isParent ? expanded : undefined}
       aria-selected={selected}
       tabIndex={tabbable ? 0 : -1}
@@ -180,7 +178,7 @@ function AccountRowView(props: RowProps) {
               props.onOpen(account.id);
             }}
           >
-            {treeMode ? account.name : row.path}
+            {account.name}
           </button>
           {account.archived ? <span className="accounts-badge">Archived</span> : null}
           {tax !== undefined ? (
@@ -253,7 +251,6 @@ function AccountRowView(props: RowProps) {
 
 export function AccountTreeGrid({
   rows,
-  treeMode,
   parents,
   collapsed,
   selectedId,
@@ -306,12 +303,11 @@ export function AccountTreeGrid({
         onOpen(id);
         break;
       case "ArrowRight":
-        if (!treeMode || !parents.has(id)) return;
+        if (!parents.has(id)) return;
         if (collapsed.has(id)) onToggle(id);
         else move(index + 1);
         break;
       case "ArrowLeft": {
-        if (!treeMode) return;
         if (parents.has(id) && !collapsed.has(id)) {
           onToggle(id);
           break;
@@ -369,8 +365,7 @@ export function AccountTreeGrid({
             <AccountRowView
               key={row.account.id}
               row={row}
-              treeMode={treeMode}
-              isParent={treeMode && parents.has(row.account.id)}
+              isParent={parents.has(row.account.id)}
               expanded={!collapsed.has(row.account.id)}
               selected={row.account.id === selectedId}
               tabbable={row.account.id === tabbableId}

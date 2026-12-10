@@ -371,6 +371,23 @@ describe("StatementsPage", () => {
     await user.selectOptions(screen.getByLabelText("Amount column"), "Amount");
   }
 
+  it("groups the amount-layout radios under a named radiogroup (audit 09#5)", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "csv/bank-signed.csv");
+    await screen.findByLabelText("Date column");
+    const group = screen.getByRole("radiogroup", { name: "Amount layout" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios.map((r) => r.getAttribute("name"))).toEqual([
+      "statements-amount-mode",
+      "statements-amount-mode",
+    ]);
+    expect(within(group).getByRole("radio", { name: "One signed amount column" })).toBeTruthy();
+    expect(
+      within(group).getByRole("radio", { name: "Separate debit and credit columns" }),
+    ).toBeTruthy();
+  });
+
   it("maps CSV columns, reviews and commits", async () => {
     const user = userEvent.setup();
     renderPage();

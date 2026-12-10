@@ -642,6 +642,23 @@ describe("resolveAccountView", () => {
     ]);
     expect(r.totals.net_cents).toBeNull();
   });
+  it("tree mode keeps the input (natural) sibling order, unlike name order", () => {
+    const { tree } = fixture();
+    // Reverse the roots and every child list so natural order is not alphabetical.
+    const reverseAll = (nodes: typeof tree): typeof tree =>
+      [...nodes].reverse().map((n) => ({ ...n, children: reverseAll(n.children) }));
+    const shuffled = reverseAll(tree);
+    const flatNames = (nodes: typeof tree): string[] =>
+      nodes.flatMap((n) => [n.account.name, ...flatNames(n.children)]);
+    const natural = resolveAccountView(shuffled, crit({ includeArchived: true }), SORT_TREE);
+    const byName = resolveAccountView(shuffled, crit({ includeArchived: true }), {
+      key: "name",
+      direction: "asc",
+    });
+    const naturalNames = natural.rows.map((r) => r.account.name);
+    expect(naturalNames).toEqual(flatNames(shuffled));
+    expect(naturalNames).not.toEqual(byName.rows.map((r) => r.account.name));
+  });
   it("tree mode ignores direction", () => {
     const { tree } = fixture();
     const asc = resolveAccountView(tree, crit(), { key: "tree", direction: "asc" });

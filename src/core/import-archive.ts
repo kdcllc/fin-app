@@ -11,16 +11,9 @@ export interface ImportArchive {
   archived_sha256: string;
 }
 
-/** Thrown by `setArchive` when the import row does not exist. */
-export class ImportRecordNotFoundError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ImportRecordNotFoundError";
-  }
-}
-
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})/;
+/** A date, optionally followed by a time part (`T…` or ` …`); nothing else may trail it. */
+const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/;
 
 /** @throws ValidationError on an empty path or a sha256 that is not 64 lowercase hex. */
 export function validateImportArchive(archive: ImportArchive): void {
@@ -49,7 +42,10 @@ function yearOf(value: string | null): number | null {
   return year;
 }
 
-/** Year of `periodEnd` when a valid ISO date, else of `importedAt`, else `now`'s year. */
+/**
+ * Year of `periodEnd` when a valid ISO date, else of `importedAt`, else `now`'s
+ * year in local time (the user's calendar year, not UTC's).
+ */
 export function archiveYear(
   periodEnd: string | null,
   importedAt: string | null,

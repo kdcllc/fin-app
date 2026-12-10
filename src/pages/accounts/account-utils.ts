@@ -171,15 +171,13 @@ export function descendantIds(accounts: LedgerAccount[], rootId: number): Set<nu
 }
 
 /**
- * Rows that are currently shown in a tree view (descendants of collapsed rows hidden) and the
- * ids that have children. Flat sorts show every row and have no parents.
+ * Rows that are currently shown in the tree (descendants of collapsed rows hidden) and the
+ * ids that have children. Every sort keeps the hierarchy, so there is no flat mode.
  */
 export function flattenVisible<R extends { account: { id: number }; depth: number }>(
   rows: readonly R[],
   collapsed: ReadonlySet<number>,
-  treeMode: boolean,
 ): { visible: R[]; parents: Set<number> } {
-  if (!treeMode) return { visible: [...rows], parents: new Set() };
   const parents = new Set<number>();
   const visible: R[] = [];
   let hideBelow: number | null = null;

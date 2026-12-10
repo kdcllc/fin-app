@@ -227,6 +227,35 @@ describe("page fix classes", () => {
     expect(unnamedButtons(entities.container)).toEqual([]);
   });
 
+  it("08#1 (class, seeded): every Entities tab's row action buttons have names", async () => {
+    const checking = await t.repos.accounts.insert({ name: "Everyday", kind: "checking" });
+    const groceries = await t.repos.categories.insert({ name: "Groceries" });
+    await t.repos.payees.insert({
+      name: "Corner Shop",
+      default_account_id: checking.id,
+      default_category_id: groceries.id,
+    });
+    const user = userEvent.setup();
+    const view = render(<EntityManagementPage repos={t.repos} />);
+    await screen.findByRole("cell", { name: "Corner Shop" });
+    for (const [tab, rowName] of [
+      ["Payees", "Corner Shop"],
+      ["Accounts", "Everyday"],
+      ["Categories", "Groceries"],
+    ] as const) {
+      await user.click(screen.getByRole("tab", { name: tab }));
+      const table = await screen.findByRole("table", { name: tab });
+      const row = within(table)
+        .getAllByRole("row")
+        .find((r) => within(r).queryByText(rowName) !== null);
+      expect(row, `${tab} row for ${rowName}`).toBeDefined();
+      // Rows really render actions, and none of them is unnamed.
+      expect(within(row!).getAllByRole("button").length).toBeGreaterThan(0);
+      expect(unnamedButtons(table)).toEqual([]);
+      expect(unlabelledControls(view.container)).toEqual([]);
+    }
+  });
+
   it("10#15 / 10#19: Proposals status live region is mounted empty first; Reject set needs confirmation", async () => {
     const ledger = t.repos.ledger;
     const asset = (await ledger.getSystemAccount("root_asset"))!;

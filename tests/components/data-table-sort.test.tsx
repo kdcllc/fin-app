@@ -180,7 +180,7 @@ describe("DataTable sorting (controlled)", () => {
 });
 
 describe("sortRows", () => {
-  it("sorts numbers before strings when types are mixed and is stable", () => {
+  it("sorts numbers before strings in both directions when types are mixed and is stable", () => {
     const rows = [
       { k: "b" as string | number, i: 0 },
       { k: 2 as string | number, i: 1 },
@@ -188,6 +188,7 @@ describe("sortRows", () => {
       { k: 1 as string | number, i: 3 },
     ];
     expect(sortRows(rows, (r) => r.k, "asc").map((r) => r.i)).toEqual([3, 1, 0, 2]);
-    expect(sortRows(rows, (r) => r.k, "desc").map((r) => r.i)).toEqual([0, 2, 1, 3]);
+    // Direction reverses order within each type only; numbers stay first.
+    expect(sortRows(rows, (r) => r.k, "desc").map((r) => r.i)).toEqual([1, 3, 0, 2]);
   });
 });

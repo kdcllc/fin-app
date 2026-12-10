@@ -26,6 +26,7 @@ import {
 import {
   ValidationError,
   DEFAULT_ACCOUNT_VIEW_SORT,
+  accountViewRefKey,
   EMPTY_ACCOUNT_VIEW_CRITERIA,
   formatLocalIsoDate,
   getAccountTree,
@@ -89,6 +90,8 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA),
   );
   const [sort, setSort] = useState<AccountViewSort>(DEFAULT_ACCOUNT_VIEW_SORT);
+  // Last sort chosen in each view (keyed by accountViewRefKey), restored when switching back.
+  const [viewSorts, setViewSorts] = useState<Readonly<Record<string, AccountViewSort>>>({});
   const [viewRef, setViewRef] = useState<AccountViewRef>(PRESET_ALL_REF);
   const [savedViews, setSavedViews] = useState<SavedAccountView[]>([]);
   const [viewsReady, setViewsReady] = useState(false);
@@ -191,6 +194,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         if (cancelled) return;
         const def = definitionOf(state.ref, list);
         setSavedViews(list);
+        setViewSorts(state.viewSorts ?? {});
         if (def !== null) {
           setViewRef(state.ref);
           setCriteria(cloneCriteria(def.criteria));
@@ -273,11 +277,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
   );
   const rows = resolved.rows;
   // Every sort keeps the hierarchy (siblings are reordered), so the tree always applies.
-  const treeMode = true;
-  const { visible, parents } = useMemo(
-    () => flattenVisible(rows, collapsed, treeMode),
-    [rows, collapsed, treeMode],
-  );
+  const { visible, parents } = useMemo(() => flattenVisible(rows, collapsed), [rows, collapsed]);
   const pickRows = useMemo(
     () =>
       resolveAccountView(
@@ -329,9 +329,13 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     });
   }
 
-  async function persistViewState(ref: AccountViewRef, nextSort: AccountViewSort) {
+  async function persistViewState(
+    ref: AccountViewRef,
+    nextSort: AccountViewSort,
+    nextViewSorts: Readonly<Record<string, AccountViewSort>> = viewSorts,
+  ) {
     try {
-      await repos.accountViews.setState({ ref, sort: nextSort });
+      await repos.accountViews.setState({ ref, sort: nextSort, viewSorts: nextViewSorts });
     } catch {
       // Best-effort: remembering the last view/sort is a convenience (fails in read-only books).
     }
@@ -340,17 +344,20 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
   function selectView(ref: AccountViewRef, list: SavedAccountView[] = savedViews) {
     const def = definitionOf(ref, list) ?? definitionOf(PRESET_ALL_REF, list);
     if (def === null) return;
+    const nextSort = viewSorts[accountViewRefKey(ref)] ?? def.sort;
     setViewRef(ref);
     setCriteria(cloneCriteria(def.criteria));
-    setSort(def.sort);
+    setSort(nextSort);
     setViewForm(null);
     setConfirmingDeleteView(false);
-    void persistViewState(ref, def.sort);
+    void persistViewState(ref, nextSort);
   }
 
   function changeSort(next: AccountViewSort) {
+    const nextViewSorts = { ...viewSorts, [accountViewRefKey(effectiveRef)]: next };
     setSort(next);
-    void persistViewState(effectiveRef, next);
+    setViewSorts(nextViewSorts);
+    void persistViewState(effectiveRef, next, nextViewSorts);
   }
 
   async function reloadViews(): Promise<SavedAccountView[] | null> {
@@ -785,7 +792,6 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
       ) : (
         <AccountTreeGrid
           rows={visible}
-          treeMode={treeMode}
           parents={parents}
           collapsed={collapsed}
           selectedId={selected?.id ?? null}

@@ -344,6 +344,10 @@ describe("ChatPage", () => {
     await ask(ctx, "groceries 2025?");
     const stop = await screen.findByRole("button", { name: "Stop" });
     await waitFor(() => expect(seen).not.toBeNull());
+    // audit 10#7: the log is keyboard-scrollable and reports busy while a turn streams
+    const log = screen.getByRole("log", { name: "Conversation" });
+    expect(log.tabIndex).toBe(0);
+    expect(log.getAttribute("aria-busy")).toBe("true");
     await ctx.user.click(stop);
     await waitFor(() => expect(provider.cancels).toEqual([seen]));
     release({

@@ -32,7 +32,8 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   includes its descendants), hide zero balances, or show archived. Click any column
   header to sort ascending, then descending, then off; the tree hierarchy is kept
   (children sort within their parent); saving a view saves its sort. View totals show per-type subtotals (Net only for asset/liability-only
-  views). The page reopens on the last view and sort. The Reports page has the same
+  views). Each view remembers the last sort you chose in it, and the page reopens on the
+  last view and its sort. The Reports page has the same
   "Account view" selector (defaults to All accounts each visit): bank, card, and loan
   accounts in the view limit funding accounts and expense accounts limit categories, on
   top of the existing filters; year-sheet exports stay unscoped.
@@ -69,8 +70,9 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   Lines that cannot be read are listed, never dropped. Imported lines are marked cleared
   (`c`). After a successful import the source file is copied (never moved) to
   `statements/<account>/<year>/` next to the book (next to the shared book when shared);
-  identical content is not copied twice, and a failed copy shows a warning while the
-  import stays; spreadsheet imports are archived the same way (under "Spreadsheet imports" when rows span several accounts). Import history has "Show archived file", and lists past imports with undo, which is refused once any of its
+  identical content is not copied twice, an existing archived file is never overwritten,
+  the copy runs in the background after a statement import commits, and a failed copy
+  shows a warning while the import stays; spreadsheet imports are archived the same way (under "Spreadsheet imports" when rows span several accounts). Import history has "Show archived file", and lists past imports with undo, which is refused once any of its
   transactions is reconciled (`y`). Reconcile is prefilled from an OFX statement balance,
   and the Reconcile page has a "Record empty statement" button. Only USD statements are
   imported, OFX/QFX/CSV files over 10 MiB are refused, PDFs over 25 MiB or 60 pages are

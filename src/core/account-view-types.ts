@@ -105,6 +105,16 @@ export interface AccountViewInput {
 export interface AccountViewState {
   ref: AccountViewRef;
   sort: AccountViewSort;
+  /**
+   * Last sort chosen in each view, keyed by `accountViewRefKey(ref)`. Omitted when none
+   * is stored; switching to a view without an entry uses the view definition's sort.
+   */
+  viewSorts?: Readonly<Record<string, AccountViewSort>>;
+}
+
+/** Stable key for a view ref: `preset:<id>` or `saved:<id>`. */
+export function accountViewRefKey(ref: AccountViewRef): string {
+  return `${ref.kind}:${ref.id}`;
 }
 export const DEFAULT_ACCOUNT_VIEW_STATE: AccountViewState = Object.freeze({
   ref: Object.freeze({ kind: "preset", id: "all" }) as AccountViewRef,

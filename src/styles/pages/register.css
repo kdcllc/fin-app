@@ -66,10 +66,12 @@
   width: 7.5rem;
 }
 
-/* Entry rows must not clip: the combobox list is absolutely positioned inside its cell. */
+/* Entry rows must not clip: the combobox list is absolutely positioned inside its cell.
+   Display rows stay one line: long memos/payees end in an ellipsis instead of wrapping. */
 .register-row:not(.register-entry) td {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .register-grid th {

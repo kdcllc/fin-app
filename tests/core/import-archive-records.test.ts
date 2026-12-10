@@ -131,6 +131,18 @@ describe("import archive records", () => {
       expect(archiveYear(null, null, now)).toBe(2030);
       expect(archiveYear("bad", "worse", now)).toBe(2030);
     });
+    it("uses now's local calendar year at the year boundary, not UTC's", () => {
+      expect(archiveYear(null, null, new Date(2030, 11, 31, 23, 59, 59))).toBe(2030);
+      expect(archiveYear(null, null, new Date(2031, 0, 1, 0, 0, 1))).toBe(2031);
+    });
+    it("anchors the date at the start and accepts only a time part after it", () => {
+      expect(archiveYear("x2026-03-31", null, now)).toBe(2030);
+      expect(archiveYear(" 2026-03-31 ", null, now)).toBe(2026);
+      expect(archiveYear("2026-03-31T12:00:00Z", null, now)).toBe(2026);
+      expect(archiveYear("2026-03-31garbage", null, now)).toBe(2030);
+      expect(archiveYear("2026-03-311", null, now)).toBe(2030);
+      expect(archiveYear(null, "2025-07-04junk", now)).toBe(2030);
+    });
   });
 
   describe("archiveAccountLabel", () => {

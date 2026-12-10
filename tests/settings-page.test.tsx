@@ -237,6 +237,22 @@ describe("SettingsPage restore flow", () => {
     });
   });
 
+  it("announces a running restore through the status region", async () => {
+    restoreBackupMock.mockReturnValueOnce(new Promise(() => {}));
+    const user = userEvent.setup();
+    render(
+      <SettingsPage settings={makeSettings()} onUpdate={onUpdate} onBusyChange={onBusyChange} />,
+    );
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+    await user.click(screen.getByRole("button", { name: /^Restore / }));
+    await user.click(screen.getByRole("button", { name: "Confirm restore" }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("status").some((el) => el.textContent === "Restoring backup…"),
+      ).toBe(true),
+    );
+  });
+
   it("shows restore error, clears busy, and does not reload on failure", async () => {
     restoreBackupMock.mockRejectedValueOnce(new Error("restore failed"));
     const user = userEvent.setup();
@@ -666,8 +682,10 @@ describe("SettingsPage shared book", () => {
     expect(
       await screen.findByText(/The book was copied to the shared folder\. Restart fin-app/),
     ).toBeTruthy();
+    relaunchMock.mockReturnValueOnce(new Promise(() => {}));
     await user.click(screen.getByRole("button", { name: "Restart now" }));
     await waitFor(() => expect(relaunchMock).toHaveBeenCalled());
+    expect(screen.getAllByRole("status").some((el) => el.textContent === "Restarting…")).toBe(true);
   });
 
   it("cancel does nothing", async () => {
@@ -875,6 +893,9 @@ describe("SettingsPage shared book", () => {
     await user.click(screen.getByRole("button", { name: "Move" }));
     await waitFor(() => expect(disabled("Moving…")).toBe(true));
     expect(disabled("Cancel")).toBe(true);
+    expect(screen.getAllByRole("status").some((el) => el.textContent === "Moving book…")).toBe(
+      true,
+    );
   });
 
   it("refreshes the shared status after a backup", async () => {

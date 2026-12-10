@@ -75,7 +75,6 @@ function ImportSetup({
                 {...props}
                 aria-label="Import from date"
                 value={imp.importFrom}
-                max={imp.importTo || undefined}
                 onChange={imp.setImportFrom}
               />
             )}
@@ -86,7 +85,6 @@ function ImportSetup({
                 {...props}
                 aria-label="Import to date"
                 value={imp.importTo}
-                min={imp.importFrom || undefined}
                 onChange={imp.setImportTo}
               />
             )}

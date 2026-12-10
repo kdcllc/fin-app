@@ -191,6 +191,45 @@ describe("DashboardPage", () => {
     await screen.findByText(/Power Co overdue since 2025-05-03/);
   });
 
+  it("marks Refresh aria-disabled while loading and ignores clicks until it settles", async () => {
+    const t = db();
+    const user = userEvent.setup();
+    let hold = false;
+    let release: (() => void) | null = null;
+    let listCalls = 0;
+    const realList = t.repos.recurringBills.list.bind(t.repos.recurringBills);
+    const repos = {
+      ...t.repos,
+      recurringBills: {
+        ...t.repos.recurringBills,
+        list: async (...args: Parameters<typeof realList>) => {
+          listCalls += 1;
+          if (hold) {
+            hold = false;
+            await new Promise<void>((resolve) => (release = resolve));
+          }
+          return realList(...args);
+        },
+      },
+    } as Repositories;
+    render(<DashboardPage repos={repos} initialYear={2026} initialMonth={1} />);
+    await screen.findByText(NO_DEFINITIONS);
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    await waitFor(() => expect(refresh.getAttribute("aria-disabled")).toBeNull());
+    // The initial load is exactly one refresh; a refresh may read the bill list more than once.
+    const perRefresh = listCalls;
+    expect(perRefresh).toBeGreaterThan(0);
+
+    hold = true;
+    await user.click(refresh);
+    await waitFor(() => expect(refresh.getAttribute("aria-disabled")).toBe("true"));
+    await user.click(refresh); // ignored while loading
+
+    release!();
+    await waitFor(() => expect(refresh.getAttribute("aria-disabled")).toBeNull());
+    expect(listCalls).toBe(2 * perRefresh); // initial load + one refresh, not two
+  });
+
   it("surfaces an invalid tolerance as an alert and recovers through Retry", async () => {
     const user = userEvent.setup();
     render(<DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />);

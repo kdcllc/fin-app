@@ -1,14 +1,14 @@
 export type SortDirection = "asc" | "desc";
 
-function compareValues(a: string | number, b: string | number): number {
+function compareSameType(a: string | number, b: string | number): number {
   if (typeof a === "number" && typeof b === "number") return a - b;
-  if (typeof a === "string" && typeof b === "string") {
-    return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-  }
-  return typeof a === "number" ? -1 : 1; // mixed: numbers before text
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 }
 
-/** Stable sort; nulls last in both directions. */
+/**
+ * Stable sort; nulls last and, for mixed value types, numbers before text in both
+ * directions. The direction only reverses order within a type.
+ */
 export function sortRows<Row>(
   rows: Row[],
   sortValue: (row: Row) => string | number | null,
@@ -22,7 +22,8 @@ export function sortRows<Row>(
         if (x.value === y.value) return x.index - y.index;
         return x.value === null ? 1 : -1;
       }
-      return sign * compareValues(x.value, y.value) || x.index - y.index;
+      if (typeof x.value !== typeof y.value) return typeof x.value === "number" ? -1 : 1;
+      return sign * compareSameType(x.value, y.value) || x.index - y.index;
     })
     .map((entry) => entry.row);
 }
