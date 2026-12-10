@@ -53,11 +53,15 @@ export function Sidebar({
     <nav aria-label="Main" className="sidebar" data-collapsed={collapsed || undefined}>
       <div className="brand">
         {collapsed ? null : (
-          <div className="brand__text">
-            <span className="brand__name">fin-app</span>
-            <span className="brand__mode">
-              {bookMode === "shared" ? "Shared book" : "Local book"}
-            </span>
+          <div className="brand__identity">
+            {/* Decorative: the app name sits right next to it. Same SVG as the app icon. */}
+            <img className="brand__logo" src="/app-icon.svg" alt="" width={28} height={28} />
+            <div className="brand__text">
+              <span className="brand__name">fin-app</span>
+              <span className="brand__mode">
+                {bookMode === "shared" ? "Shared book" : "Local book"}
+              </span>
+            </div>
           </div>
         )}
         <IconButton
