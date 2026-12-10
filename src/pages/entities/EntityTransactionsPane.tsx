@@ -107,7 +107,11 @@ export function EntityTransactionsPane({
   }, [repos, kind, id, requestKey]);
 
   const rows = state.status === "ready" ? state.data.rows : [];
-  const getRowId = useMemo(() => (row: EntityTransactionRow) => String(row.split_id), []);
+  const getRowId = useMemo(
+    () => (row: EntityTransactionRow) =>
+      row.split_id === null ? `t${row.transaction_id}` : String(row.split_id),
+    [],
+  );
 
   return (
     <aside className="entity-pane" aria-label={`${name} transactions`}>

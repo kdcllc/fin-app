@@ -1,13 +1,7 @@
 export type AccountHintKind = "last4" | "payment_method" | "unknown";
 
 export type CategorySuggestion =
-  | "utilities"
-  | "telecom"
-  | "credit-card payment"
-  | "insurance"
-  | "giving"
-  | "taxes"
-  | "services";
+  "utilities" | "telecom" | "credit-card payment" | "insurance" | "giving" | "taxes" | "services";
 
 export interface AccountHint {
   kind: AccountHintKind;
@@ -206,7 +200,9 @@ export function buildPayeeProposals(labels: string[]): PayeeProposal[] {
     const normalized = normalizePayeeLabel(rawLabel);
     const collapsed = collapseWhitespace(rawLabel);
     const inheritsHeader =
-      activeGroupHeader !== null && !normalized.is_group_header && isAccountHintOnlyLabel(collapsed);
+      activeGroupHeader !== null &&
+      !normalized.is_group_header &&
+      isAccountHintOnlyLabel(collapsed);
     const payee: string = inheritsHeader ? activeGroupHeader! : normalized.payee;
 
     if (normalized.is_group_header) {

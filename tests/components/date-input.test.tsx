@@ -67,6 +67,27 @@ describe("DateInput text entry", () => {
     expect(screen.getByTestId("value").textContent).toBe("2026-03-04");
   });
 
+  it("does not announce aria-invalid while a date is still being typed", () => {
+    render(<Harness />);
+    for (const partial of [
+      "2",
+      "2026",
+      "2026-0",
+      "2026-03-",
+      "2026-03-0",
+      "3/",
+      "3/4/",
+      "3/4/20",
+    ]) {
+      fireEvent.change(field(), { target: { value: partial } });
+      expect(field().getAttribute("aria-invalid"), partial).toBeNull();
+    }
+    fireEvent.change(field(), { target: { value: "3/4/2x" } });
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(field(), { target: { value: "2026-13-01" } });
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+  });
+
   it("keeps partial or impossible text locally without calling onChange", () => {
     const onValue = vi.fn();
     render(<Harness onValue={onValue} />);
@@ -363,6 +384,30 @@ describe("DateInput calendar popover", () => {
     expect(onClose).not.toHaveBeenCalled();
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the calendar button out of the tab order and advertises Alt+ArrowDown", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial="2026-03-04" extra />);
+    expect(openButton().tabIndex).toBe(-1);
+    expect(field().getAttribute("aria-keyshortcuts")).toBe("Alt+ArrowDown");
+    field().focus();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Other" }));
+  });
+
+  it("keeps the calendar button name in sync when the Field label changes", async () => {
+    function Labelled({ label }: { label: string }) {
+      return (
+        <Field label={label}>
+          <DateInput value="" onChange={() => {}} />
+        </Field>
+      );
+    }
+    const { rerender } = render(<Labelled label="Due date" />);
+    expect(await screen.findByRole("button", { name: "Open calendar, Due date" })).toBeTruthy();
+    rerender(<Labelled label="Paid date" />);
+    expect(await screen.findByRole("button", { name: "Open calendar, Paid date" })).toBeTruthy();
   });
 
   it("closes on Tab from the field and the calendar button", async () => {

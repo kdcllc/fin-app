@@ -241,9 +241,12 @@ export function StatementsPage({
   const [fileName, setFileName] = useState<string | null>(null);
   const [sourcePath, setSourcePath] = useState<string | null>(null);
   const [archiveNote, setArchiveNote] = useState<{
-    tone: "success" | "warning";
+    tone: "info" | "success" | "warning";
     text: string;
   } | null>(null);
+  // Bumped whenever the archive note is replaced, so a late background archive result
+  // never overwrites the note of a newer action.
+  const archiveNoteSeq = useRef(0);
   const [revealError, setRevealError] = useState<string | null>(null);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [contentHash, setContentHash] = useState("");
@@ -261,6 +264,12 @@ export function StatementsPage({
   const [pdfProgress, setPdfProgress] = useState<PdfProgress | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const pdfSeq = useRef(0);
+
+  function showArchiveNote(note: typeof archiveNote): number {
+    archiveNoteSeq.current += 1;
+    setArchiveNote(note);
+    return archiveNoteSeq.current;
+  }
   const mounted = useRef(true);
   const currentRun = useRef<{
     controller: AbortController;
@@ -597,7 +606,7 @@ export function StatementsPage({
       if (path === null || path === undefined) return;
       setError(null);
       setStatus(null);
-      setArchiveNote(null);
+      showArchiveNote(null);
       setReconcileOffer(null);
       setCommitted(false);
       const name = basename(path);
@@ -714,7 +723,7 @@ export function StatementsPage({
     setError(null);
     setStatus(null);
     setReconcileOffer(null);
-    setArchiveNote(null);
+    showArchiveNote(null);
     try {
       let pdf: StatementImportPlan["pdf"];
       if (format === "pdf") {
@@ -819,14 +828,20 @@ export function StatementsPage({
         }
       }
       if (sourcePath !== null) {
+        // The import is already committed: copy the source file in the background so a large
+        // file never holds the post-commit UI; the note and history update when it finishes.
         const accountName = accounts.find((a) => a.id === plan.account_id)?.name ?? null;
-        const outcome = await archiveSource({
+        const seq = showArchiveNote({ tone: "info", text: "Archiving the source file…" });
+        void archiveSource({
           sourcePath,
           accountLabel: archiveAccountLabel(accountName),
           year: archiveYear(plan.period_end, null, new Date()),
           record: (archive) => repos.statements.setArchive(result.import_id, archive),
+        }).then(async (outcome) => {
+          if (!mounted.current) return;
+          if (archiveNoteSeq.current === seq) setArchiveNote(archiveFeedback(outcome));
+          if (outcome.kind === "archived") await reloadHistory();
         });
-        setArchiveNote(archiveFeedback(outcome));
       }
       clearReview();
       setCommitted(true);
@@ -843,7 +858,7 @@ export function StatementsPage({
     setConfirmUndo(null);
     setError(null);
     setStatus(null);
-    setArchiveNote(null);
+    showArchiveNote(null);
     try {
       await undoStatementImport(repos, id);
       setStatus("Import undone.");

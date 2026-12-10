@@ -1050,6 +1050,28 @@ describe("AccountsPage views", () => {
     expect(promptSpy).not.toHaveBeenCalled();
   });
 
+  it("remembers the sort per view and restores it when switching back", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    const sortSelect = () => screen.getByLabelText("Sort accounts") as HTMLSelectElement;
+    await selectView(user, "preset:bank-cash");
+    await user.selectOptions(sortSelect(), "balance");
+    await selectView(user, "preset:all");
+    expect(sortSelect().value).toBe("tree"); // no remembered sort: the view definition's
+    await user.selectOptions(sortSelect(), "name");
+    await selectView(user, "preset:bank-cash");
+    expect(sortSelect().value).toBe("balance");
+    await selectView(user, "preset:all");
+    expect(sortSelect().value).toBe("name");
+    await waitFor(async () =>
+      expect((await t.repos.accountViews.getState()).viewSorts).toEqual({
+        "preset:bank-cash": { key: "balance", direction: "asc" },
+        "preset:all": { key: "name", direction: "asc" },
+      }),
+    );
+  });
+
   it("restores the last view and sort after unmount and re-render", async () => {
     const user = userEvent.setup();
     const first = renderPage();

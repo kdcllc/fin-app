@@ -207,7 +207,9 @@ describe("app without Ollama", () => {
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
 
     const nav = screen.getAllByRole("navigation")[0];
-    const labels = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent);
+    const labels = Array.from(nav.querySelectorAll(".sidebar__nav button")).map(
+      (b) => b.textContent,
+    );
     expect(labels).toEqual(PAGE_HEADINGS.map(([label]) => label));
 
     for (const [label, heading] of PAGE_HEADINGS) {

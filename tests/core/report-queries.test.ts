@@ -82,7 +82,11 @@ describe("report query validation and empty states", () => {
   afterEach(() => t.close());
 
   it("throws ValidationError for from > to and malformed dates", async () => {
-    const spec = { dimension: "total" as const, grain: "month" as const, filter: { from: "2026-02-01", to: "2026-01-31" } };
+    const spec = {
+      dimension: "total" as const,
+      grain: "month" as const,
+      filter: { from: "2026-02-01", to: "2026-01-31" },
+    };
     await expect(runReportQuery(t.repos, spec)).rejects.toThrow(ValidationError);
     await expect(
       runReportQuery(t.repos, {
@@ -144,7 +148,11 @@ describe("report query engine fixture book", () => {
       { dimension: "payee" as const, grain: "all" as const },
       { dimension: "account" as const, grain: "all" as const },
       { dimension: "total" as const, grain: "month" as const },
-      { dimension: "total" as const, grain: "year" as const, filter: yoyWindowForCalendarYear(2026) },
+      {
+        dimension: "total" as const,
+        grain: "year" as const,
+        filter: yoyWindowForCalendarYear(2026),
+      },
     ];
 
     for (const query of queries) {
@@ -411,9 +419,7 @@ describe("report query engine fixture book", () => {
 
     const allCategories = await listPaymentsForReport(t.repos, FIXTURE_WINDOW);
     expect(allCategories).toHaveLength(4);
-    expect(allCategories.reduce((sum, row) => sum + row.amount_cents, 0)).toBe(
-      FIXTURE_TOTAL_CENTS,
-    );
+    expect(allCategories.reduce((sum, row) => sum + row.amount_cents, 0)).toBe(FIXTURE_TOTAL_CENTS);
   });
 
   it("three-split expense, transfer and income change no report output", async () => {
@@ -427,7 +433,11 @@ describe("report query engine fixture book", () => {
     const snapshot = async () => ({
       rows: await Promise.all(
         dims.map((d) =>
-          runReportQuery(t.repos, { dimension: d.dimension, grain: d.grain, filter: FIXTURE_WINDOW }),
+          runReportQuery(t.repos, {
+            dimension: d.dimension,
+            grain: d.grain,
+            filter: FIXTURE_WINDOW,
+          }),
         ),
       ),
       list: await listPaymentsForReport(t.repos, FIXTURE_WINDOW),
@@ -620,9 +630,9 @@ describe("report filter account/category sets", () => {
   it("rejects invalid sets", async () => {
     const invalid = [{ accountIds: [0] }, { accountIds: [1.5] }, { categoryIds: ["x" as never] }];
     for (const bad of invalid) {
-      await expect(
-        listPaymentsForReport(t.repos, { ...FIXTURE_WINDOW, ...bad }),
-      ).rejects.toThrow(ValidationError);
+      await expect(listPaymentsForReport(t.repos, { ...FIXTURE_WINDOW, ...bad })).rejects.toThrow(
+        ValidationError,
+      );
       await expect(
         runReportQuery(t.repos, {
           dimension: "category",
@@ -738,7 +748,9 @@ describe("report query performance guard", () => {
       }
     }
 
-    const [{ n }] = await t.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM transactions t WHERE t.payee_id IS NOT NULL AND (SELECT COUNT(*) FROM splits s WHERE s.transaction_id = t.id) = 2");
+    const [{ n }] = await t.db.select<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM transactions t WHERE t.payee_id IS NOT NULL AND (SELECT COUNT(*) FROM splits s WHERE s.transaction_id = t.id) = 2",
+    );
     expect(n).toBe(3_000);
 
     const filter = { from: "2021-01-01", to: "2025-12-31" };

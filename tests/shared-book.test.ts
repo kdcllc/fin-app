@@ -160,9 +160,9 @@ describe("statusLabel", () => {
 
   it("other states", () => {
     expect(statusLabel(status({ state: "unsaved" }), 0)).toBe("Shared · unsaved changes");
-    expect(statusLabel(status({ state: "read_only", readOnlyReason: "locked by OFFICE-PC" }), 0)).toBe(
-      "Read-only — locked by OFFICE-PC",
-    );
+    expect(
+      statusLabel(status({ state: "read_only", readOnlyReason: "locked by OFFICE-PC" }), 0),
+    ).toBe("Read-only — locked by OFFICE-PC");
     expect(statusLabel(status({ state: "lock_lost" }), 0)).toBe("Lock lost — read-only");
     expect(statusLabel(status({ state: "share_unreachable" }), 0)).toBe(
       "Share unreachable — working locally",

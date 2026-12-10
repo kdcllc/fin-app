@@ -238,7 +238,11 @@ describe("app shell acceptance behavior", () => {
 
     const main = screen.getByRole("main");
     expect(main.id).toBe("main-content");
-    expect(screen.getByRole("navigation", { name: "Main" })).toBeTruthy();
+    const mainNav = screen.getByRole("navigation", { name: "Main" });
+    // The sidebar is the navigation landmark itself, with Search inside it; no <aside>.
+    expect(mainNav.classList.contains("sidebar")).toBe(true);
+    expect(within(mainNav).getByRole("button", { name: "Search pages and accounts" })).toBeTruthy();
+    expect(screen.queryByRole("complementary")).toBeNull();
 
     await user.keyboard("{Enter}");
     expect(document.activeElement).toBe(main);
@@ -249,7 +253,9 @@ describe("app shell acceptance behavior", () => {
     render(<App />);
 
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    const labels = screen.getAllByRole("navigation")[0].querySelectorAll("button");
+    const labels = screen
+      .getByRole("navigation", { name: "Main" })
+      .querySelectorAll(".sidebar__nav button");
     expect(
       Array.from(labels)
         .map((b) => b.textContent)
@@ -908,6 +914,36 @@ describe("app shell acceptance behavior", () => {
         expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
         expect(destroyMock).not.toHaveBeenCalled();
         expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeTruthy();
+      });
+
+      it("traps Tab inside the dialog and returns focus after Cancel", async () => {
+        const user = userEvent.setup();
+        applySharedSettings();
+        installBackend(makeStatus());
+        render(<App />);
+        await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+        const opener = screen.getByRole("button", { name: "Search pages and accounts" });
+        opener.focus();
+        closeResult = async () => {
+          throw new Error("share offline");
+        };
+        await requestClose();
+        const retry = await screen.findByRole("button", { name: "Retry" });
+        const quit = screen.getByRole("button", { name: "Quit anyway" });
+        const cancel = screen.getByRole("button", { name: "Cancel" });
+        expect(document.activeElement).toBe(retry);
+        await user.tab();
+        expect(document.activeElement).toBe(quit);
+        await user.tab();
+        expect(document.activeElement).toBe(cancel);
+        await user.tab();
+        expect(document.activeElement).toBe(retry); // wraps instead of leaving the dialog
+        await user.tab({ shift: true });
+        expect(document.activeElement).toBe(cancel);
+
+        await user.click(cancel);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expect(document.activeElement).toBe(opener);
       });
     });
   });

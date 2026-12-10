@@ -1,9 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { relaunch as processRelaunch } from "@tauri-apps/plugin-process";
-import {
-  check as updaterCheck,
-  type DownloadEvent,
-} from "@tauri-apps/plugin-updater";
+import { check as updaterCheck, type DownloadEvent } from "@tauri-apps/plugin-updater";
 
 export type CheckForUpdateResult =
   | { status: "available"; version: string; notes: string; date: string }
@@ -18,12 +15,9 @@ export type DownloadProgress = {
 };
 
 export type DownloadAndInstallResult =
-  | { status: "installed" }
-  | { status: "error"; kind: UpdateErrorKind; message: string };
+  { status: "installed" } | { status: "error"; kind: UpdateErrorKind; message: string };
 
-export type RelaunchResult =
-  | { status: "ok" }
-  | { status: "error"; message: string };
+export type RelaunchResult = { status: "ok" } | { status: "error"; message: string };
 
 export interface UpdaterDeps {
   check: typeof updaterCheck;

@@ -412,11 +412,17 @@ export function SettingsPage({
       <p className="ui-visually-hidden" role="status">
         {backupBusy
           ? "Backing up…"
-          : updateCheckBusy
-            ? "Checking for updates…"
-            : updateDownloadBusy
-              ? "Downloading update…"
-              : ""}
+          : restoreBusy
+            ? "Restoring backup…"
+            : moveBusy
+              ? "Moving book…"
+              : relaunchBusy
+                ? "Restarting…"
+                : updateCheckBusy
+                  ? "Checking for updates…"
+                  : updateDownloadBusy
+                    ? "Downloading update…"
+                    : ""}
       </p>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">

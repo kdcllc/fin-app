@@ -168,9 +168,7 @@ describe("import pipeline end-to-end (raw workbook payload)", () => {
 
     expect(result.inserted_count).toBe(2);
     expect(
-      result.inserted_count +
-        result.skipped_exact_duplicates +
-        result.skipped_potential_duplicates,
+      result.inserted_count + result.skipped_exact_duplicates + result.skipped_potential_duplicates,
     ).toBe(annotated.length);
 
     expect(await tableCount("transactions")).toBe(2);

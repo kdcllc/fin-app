@@ -84,6 +84,31 @@ function mapWriteError(error: unknown, name: string): Error {
   return mapSqliteError(error);
 }
 
+/**
+ * `sort_json` holds either a plain sort (written before per-view sorts) or
+ * `{ sort, byView }`. Invalid per-view entries are dropped, not fatal.
+ */
+function parseStoredState(ref: AccountViewRef, value: unknown): AccountViewState {
+  if (value === null || typeof value !== "object" || !("sort" in value)) {
+    return { ref, sort: validateAccountViewSort(value) };
+  }
+  const { sort, byView } = value as { sort: unknown; byView?: unknown };
+  const state: AccountViewState = { ref, sort: validateAccountViewSort(sort) };
+  if (byView !== null && typeof byView === "object") {
+    const viewSorts: Record<string, AccountViewSort> = {};
+    for (const [key, entry] of Object.entries(byView)) {
+      if (parseRef(key) === null) continue;
+      try {
+        viewSorts[key] = validateAccountViewSort(entry);
+      } catch {
+        // drop the bad entry; the view falls back to its definition's sort
+      }
+    }
+    if (Object.keys(viewSorts).length > 0) state.viewSorts = viewSorts;
+  }
+  return state;
+}
+
 function parseRef(text: string): AccountViewRef | null {
   const match = /^(preset|saved):(.+)$/.exec(text);
   if (!match) return null;
@@ -185,7 +210,7 @@ export function createAccountViewsRepo(db: Database): AccountViewsRepo {
       try {
         const ref = parseRef(rows[0].view_ref);
         if (ref === null) return DEFAULT_ACCOUNT_VIEW_STATE;
-        state = { ref, sort: validateAccountViewSort(parseJson(rows[0].sort_json)) };
+        state = parseStoredState(ref, parseJson(rows[0].sort_json));
       } catch {
         return DEFAULT_ACCOUNT_VIEW_STATE;
       }
@@ -201,11 +226,17 @@ export function createAccountViewsRepo(db: Database): AccountViewsRepo {
     async setState(state) {
       const ref = validateRef(state?.ref);
       const sort = validateAccountViewSort(state?.sort);
+      const byView: Record<string, AccountViewSort> = {};
+      for (const [key, value] of Object.entries(state?.viewSorts ?? {})) {
+        if (parseRef(key) === null) throw new ValidationError(`Invalid view key: ${key}`);
+        byView[key] = validateAccountViewSort(value);
+      }
+      const stored = Object.keys(byView).length > 0 ? { sort, byView } : sort;
       try {
         await db.execute(
           `INSERT INTO account_view_state (scope, view_ref, sort_json) VALUES (?, ?, ?)
            ON CONFLICT(scope) DO UPDATE SET view_ref = excluded.view_ref, sort_json = excluded.sort_json, updated_at = datetime('now')`,
-          [STATE_SCOPE, `${ref.kind}:${ref.id}`, JSON.stringify(sort)],
+          [STATE_SCOPE, `${ref.kind}:${ref.id}`, JSON.stringify(stored)],
         );
       } catch (error) {
         throw mapSqliteError(error);

@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EntityInUseError, ForeignKeyViolationError, PayeeMergeError, ValidationError } from "../../src/core";
+import {
+  EntityInUseError,
+  ForeignKeyViolationError,
+  PayeeMergeError,
+  ValidationError,
+} from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 describe("payees repository", () => {

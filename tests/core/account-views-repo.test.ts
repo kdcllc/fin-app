@@ -118,6 +118,41 @@ describe("account views repo", () => {
     expect((await repo.getState()).ref).toEqual({ kind: "saved", id: v.id });
   });
 
+  it("round-trips per-view sorts and still reads the legacy plain-sort format", async () => {
+    const sort = { key: "balance", direction: "desc" } as const;
+    const viewSorts = {
+      "preset:all": { key: "name", direction: "asc" },
+      "preset:loans": sort,
+    } as const;
+    await repo.setState({ ref: { kind: "preset", id: "loans" }, sort, viewSorts });
+    expect(await repo.getState()).toEqual({
+      ref: { kind: "preset", id: "loans" },
+      sort,
+      viewSorts,
+    });
+
+    await t.db.execute(
+      "UPDATE account_view_state SET sort_json = ? WHERE scope = 'accounts_page'",
+      [JSON.stringify(sort)],
+    );
+    expect(await repo.getState()).toEqual({ ref: { kind: "preset", id: "loans" }, sort });
+
+    await t.db.execute(
+      "UPDATE account_view_state SET sort_json = ? WHERE scope = 'accounts_page'",
+      [
+        JSON.stringify({
+          sort,
+          byView: { "preset:all": { key: "bogus" }, nonsense: sort, "preset:income": sort },
+        }),
+      ],
+    );
+    expect((await repo.getState()).viewSorts).toEqual({ "preset:income": sort });
+
+    await expect(
+      repo.setState({ ref: { kind: "preset", id: "all" }, sort, viewSorts: { nonsense: sort } }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
   it("setState to saved then delete falls back to the default and leaves the row", async () => {
     const v = await repo.create(input("Bank"));
     await repo.setState({

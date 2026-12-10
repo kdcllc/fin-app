@@ -218,7 +218,53 @@ describe("listEntityTransactions", () => {
     const mid = t.calls.length;
     await listEntityTransactions(t.repos, { kind: "category", id: fx.accounts.medical });
     const other = t.calls.length - mid;
-    expect(small).toBeLessThanOrEqual(2);
-    expect(other).toBeLessThanOrEqual(2);
+    // one account-type check + aggregate + page
+    expect(small).toBeLessThanOrEqual(3);
+    expect(other).toBeLessThanOrEqual(3);
+  });
+
+  it("rejects a category ref that names a funding account and vice versa", async () => {
+    await expect(
+      listEntityTransactions(t.repos, { kind: "category", id: fx.accounts.checking }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      listEntityTransactions(t.repos, { kind: "account", id: fx.accounts.medical }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("returns an empty result for an id that matches no account", async () => {
+    const res = await listEntityTransactions(t.repos, { kind: "category", id: 987_654 });
+    expect(res).toEqual({ rows: [], total_cents: 0, count: 0, truncated: false });
+  });
+
+  it.each([["2025-1-01"], ["2025-02-30"], ["2025-02-10T00:00"], ["garbage"], [""]])(
+    "rejects malformed from/to date %j",
+    async (bad) => {
+      const ref = { kind: "category" as const, id: fx.accounts.medical };
+      await expect(listEntityTransactions(t.repos, ref, { from: bad })).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+      await expect(listEntityTransactions(t.repos, ref, { to: bad })).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+    },
+  );
+
+  it("payee: a transaction with no splits is still listed with a zero amount", async () => {
+    await t.db.execute(
+      "INSERT INTO transactions (date, payee_id, memo, source) VALUES (?, ?, ?, 'manual')",
+      ["2028-03-04", fx.payees.dentist, "orphan"],
+    );
+    const res = await listEntityTransactions(t.repos, { kind: "payee", id: fx.payees.dentist });
+    expect(res.count).toBe(4);
+    expect(res.total_cents).toBe(-DENTIST_2025_CENTS);
+    const orphan = res.rows[0];
+    expect(orphan.date).toBe("2028-03-04");
+    expect(orphan.split_id).toBeNull();
+    expect(orphan.account_id).toBeNull();
+    expect(orphan.account_name).toBe("");
+    expect(orphan.category_name).toBe("");
+    expect(orphan.memo).toBe("orphan");
+    expect(orphan.amount_cents).toBe(0);
   });
 });

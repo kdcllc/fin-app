@@ -99,12 +99,42 @@ describe("statement import archiving", () => {
     const call = archiveMock.mock.calls[0][0];
     expect(call.sourcePath).toBe(join(FIXTURES, "ofx/checking-v1.ofx"));
     expect(call.accountLabel).toBe("Checking Q");
-    expect(call.year).toBeGreaterThan(2000);
+    expect(call.year).toBe(2024); // the fixture's statement period (DTEND 2024-01-31)
 
     const imports = await t.repos.statements.listImports();
     expect(imports).toHaveLength(1);
     expect(imports[0].archived_path).toBe(ARCHIVED);
     expect(imports[0].archived_sha256).toBe(SHA);
+  });
+
+  it("shows the committed import before a slow archive copy finishes", async () => {
+    let finishArchive!: () => void;
+    archiveMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishArchive = () =>
+            resolve({ archivedPath: ARCHIVED, sha256: SHA, deduplicated: false });
+        }),
+    );
+    const user = userEvent.setup();
+    renderStatements();
+    await importOfx(user);
+
+    await screen.findByText(/^Imported 5, linked 0/);
+    expect(screen.getByText("Archiving the source file…")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Choose statement file…" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    const history = within(await screen.findByRole("table", { name: "Import history" }));
+    expect(history.getByTitle("Not archived")).toBeTruthy();
+
+    finishArchive();
+    await screen.findByText(`Archived to ${ARCHIVED}`);
+    expect(screen.queryByText("Archiving the source file…")).toBeNull();
+    expect(
+      await history.findByRole("button", { name: "Show archived file checking-v1.ofx" }),
+    ).toBeTruthy();
   });
 
   it("archives a PDF import using the PDF path and the statement period year", async () => {

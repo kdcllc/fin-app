@@ -53,7 +53,9 @@ export function createPayeesRepo(
   }
 
   async function getFrom(database: Database, id: number): Promise<Payee | null> {
-    const rows = await database.select<PayeeRow>(`SELECT ${COLUMNS} FROM payees WHERE id = ?`, [id]);
+    const rows = await database.select<PayeeRow>(`SELECT ${COLUMNS} FROM payees WHERE id = ?`, [
+      id,
+    ]);
     return rows.length > 0 ? toPayee(rows[0]) : null;
   }
 
@@ -158,7 +160,10 @@ export function createPayeesRepo(
       const existing = await get(id);
       if (!existing) return false;
 
-      const paymentRefs = await count("SELECT COUNT(*) AS count FROM transactions WHERE payee_id = ?", [id]);
+      const paymentRefs = await count(
+        "SELECT COUNT(*) AS count FROM transactions WHERE payee_id = ?",
+        [id],
+      );
       if (paymentRefs > 0) {
         throw new EntityInUseError(
           "Cannot delete this payee because payment history references it. Archive the payee instead.",

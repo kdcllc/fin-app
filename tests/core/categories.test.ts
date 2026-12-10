@@ -36,9 +36,9 @@ describe("categories repository", () => {
     await expect(t.repos.categories.update(category.id, { name: "" })).rejects.toThrow(
       ValidationError,
     );
-    await expect(t.repos.categories.update(category.id, { parent_id: category.id })).rejects.toThrow(
-      ValidationError,
-    );
+    await expect(
+      t.repos.categories.update(category.id, { parent_id: category.id }),
+    ).rejects.toThrow(ValidationError);
   });
 
   it("archive hides from default list but keeps the row reachable", async () => {
@@ -102,9 +102,9 @@ describe("categories repository", () => {
 
   it("rejects a parent that exists but is not an expense category, and cycles", async () => {
     const funding = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
-    await expect(
-      t.repos.categories.insert({ name: "Bad", parent_id: funding.id }),
-    ).rejects.toThrow(ValidationError);
+    await expect(t.repos.categories.insert({ name: "Bad", parent_id: funding.id })).rejects.toThrow(
+      ValidationError,
+    );
     const uncategorized = (await t.repos.ledger.getSystemAccount("uncategorized"))!;
     await expect(
       t.repos.categories.insert({ name: "Bad2", parent_id: uncategorized.id }),

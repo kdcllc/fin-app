@@ -378,6 +378,7 @@ fn card() -> Spec {
 // ---------------------------------------------------------------------------------------------
 
 fn write_text_pdf(path: &Path, pages: &[Vec<Item>]) {
+    let _guard = pdf::lock_pdfium();
     let p = pdf::pdfium().expect("PDFium is required to generate fixtures");
     let mut doc = p.create_new_pdf().unwrap();
     let font = doc.fonts_mut().helvetica();
@@ -412,6 +413,7 @@ fn write_scan_pdf(src: &Path, dst: &Path, page_count: u32) {
             image::DynamicImage::ImageLuma8(image::imageops::grayscale(&rgb))
         })
         .collect();
+    let _guard = pdf::lock_pdfium(); // after render_page_rgb, which locks internally
     let p = pdf::pdfium().expect("PDFium is required to generate fixtures");
     let mut doc = p.create_new_pdf().unwrap();
     for img in &images {

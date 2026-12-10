@@ -1,7 +1,12 @@
 import type { BatchStatement } from "./db";
 import type { Database } from "./db";
 import type { Account, Category, Payee, Payment } from "./entities";
-import type { GnucashSplit, GnucashTransaction, GnucashTransactionError, GnucashTransactionList } from "./gnucash-types";
+import type {
+  GnucashSplit,
+  GnucashTransaction,
+  GnucashTransactionError,
+  GnucashTransactionList,
+} from "./gnucash-types";
 import type { Repositories } from "./index";
 import { normalizePayeeLabel } from "./payee-normalization";
 import type { TransactionRefRow } from "./repositories/ledger";
@@ -183,13 +188,17 @@ function classifyUnmappable(
   accountGuids: Set<string>,
 ): string | null {
   const fundingSplits = txn.splits.filter((split) => accountGuids.has(split.account_guid));
-  const mappedFunding = fundingSplits.find((split) => entities.accountsByGnucashGuid.has(split.account_guid));
+  const mappedFunding = fundingSplits.find((split) =>
+    entities.accountsByGnucashGuid.has(split.account_guid),
+  );
 
   if (!mappedFunding) {
     return `unmapped funding account for transaction ${txn.txn_guid}`;
   }
 
-  const expenseSplits = txn.splits.filter((split) => entities.categoriesByGnucashGuid.has(split.account_guid));
+  const expenseSplits = txn.splits.filter((split) =>
+    entities.categoriesByGnucashGuid.has(split.account_guid),
+  );
 
   if (expenseSplits.length === 0) {
     return `unmapped category/expense account for transaction ${txn.txn_guid}`;
@@ -214,9 +223,13 @@ function buildMappableTxn(
   if (reason) return null;
 
   const fundingSplit = txn.splits.find(
-    (split) => accountGuids.has(split.account_guid) && entities.accountsByGnucashGuid.has(split.account_guid),
+    (split) =>
+      accountGuids.has(split.account_guid) &&
+      entities.accountsByGnucashGuid.has(split.account_guid),
   )!;
-  const expenseSplit = txn.splits.find((split) => entities.categoriesByGnucashGuid.has(split.account_guid))!;
+  const expenseSplit = txn.splits.find((split) =>
+    entities.categoriesByGnucashGuid.has(split.account_guid),
+  )!;
 
   return {
     txn,
@@ -250,7 +263,11 @@ function buildDiffs(existing: Payment, mapped: MappableTxn): GnucashImportFieldD
     diffs.push({ field: "date", existing: existing.date, incoming: mapped.txn.post_date });
   }
   if (existing.amount_cents !== mapped.amount_cents) {
-    diffs.push({ field: "amount_cents", existing: existing.amount_cents, incoming: mapped.amount_cents });
+    diffs.push({
+      field: "amount_cents",
+      existing: existing.amount_cents,
+      incoming: mapped.amount_cents,
+    });
   }
   const incomingMemo = mapped.txn.description;
   if ((existing.memo ?? null) !== incomingMemo) {
@@ -566,7 +583,11 @@ export async function commitGnucashImport(
     if (mapped) mappedByGuid.set(txn.txn_guid, mapped);
   }
 
-  const { statements, inserted, merged, skipped } = buildCommitStatements(plan, approved, mappedByGuid);
+  const { statements, inserted, merged, skipped } = buildCommitStatements(
+    plan,
+    approved,
+    mappedByGuid,
+  );
 
   if (statements.length > 0) {
     await repos.batch(statements);

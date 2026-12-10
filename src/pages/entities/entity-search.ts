@@ -1,4 +1,4 @@
-/** Case- and accent-insensitive substring search helpers for the Managed Entities tabs. */
+/** Case- and accent-insensitive substring search helpers for the Manage Entities tabs. */
 
 export function normalizeSearchText(text: string): string {
   return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();

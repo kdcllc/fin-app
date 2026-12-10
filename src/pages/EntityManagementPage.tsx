@@ -181,9 +181,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   );
   const filteredAccounts = useMemo(
     () =>
-      accounts.filter((account) =>
-        matchesSearch(queries.account, [account.name, account.last4, account.kind]),
-      ),
+      accounts.filter((account) => matchesSearch(queries.account, [account.name, account.last4])),
     [accounts, queries.account],
   );
   const filteredCategories = useMemo(

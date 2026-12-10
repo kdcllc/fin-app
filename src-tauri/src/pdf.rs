@@ -94,7 +94,10 @@ pub(crate) fn pdfium() -> Result<&'static Pdfium, String> {
         .map_err(Clone::clone)
 }
 
-fn lock_pdfium() -> std::sync::MutexGuard<'static, ()> {
+/// Hold for every direct PDFium call, including test helpers in other modules
+/// (unlocked parallel use crashed the test binary with a double free). Not reentrant:
+/// never call a locking `pdf::` function while holding the guard.
+pub(crate) fn lock_pdfium() -> std::sync::MutexGuard<'static, ()> {
     PDFIUM_LOCK.lock().unwrap_or_else(|p| p.into_inner())
 }
 

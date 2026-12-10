@@ -7,10 +7,7 @@ import {
   type ReportXlsxSpec,
 } from "../src/report-xlsx";
 import { openTestDb, type TestDb } from "./support/test-db";
-import {
-  REPORT_FIXTURE_WINDOW,
-  seedReportingFixture,
-} from "./support/report-fixture";
+import { REPORT_FIXTURE_WINDOW, seedReportingFixture } from "./support/report-fixture";
 
 const FIXTURE_WINDOW = REPORT_FIXTURE_WINDOW;
 
@@ -23,7 +20,10 @@ function textFromSpecRow(row: ReportXlsxRow): string | undefined {
   return textCell?.kind === "text" ? textCell.value : undefined;
 }
 
-function assertYearSheetSpecMatchesGrid(spec: ReportXlsxSpec, grid: Awaited<ReturnType<typeof getBillPayGridForYear>>) {
+function assertYearSheetSpecMatchesGrid(
+  spec: ReportXlsxSpec,
+  grid: Awaited<ReturnType<typeof getBillPayGridForYear>>,
+) {
   expect(spec.sheetName).toBe(String(grid.year));
   expect(spec.headers).toEqual([
     "Payee",

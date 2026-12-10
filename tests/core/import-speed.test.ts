@@ -108,9 +108,7 @@ describe("import speed guard (generated 1,008-payment fixture)", () => {
 
     expect(result.inserted_count).toBe(PAYMENT_COUNT);
     expect(
-      result.inserted_count +
-        result.skipped_exact_duplicates +
-        result.skipped_potential_duplicates,
+      result.inserted_count + result.skipped_exact_duplicates + result.skipped_potential_duplicates,
     ).toBe(annotated.length);
 
     // Every row landed, with exact integer-cent totals.

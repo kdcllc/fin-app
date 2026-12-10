@@ -1,10 +1,7 @@
 import type { Database } from "../db";
+import { ImportRecordNotFoundError } from "../errors";
 import type { ImportLogEntry, NewImportLogEntry } from "../entities";
-import {
-  ImportRecordNotFoundError,
-  validateImportArchive,
-  type ImportArchive,
-} from "../import-archive";
+import { validateImportArchive, type ImportArchive } from "../import-archive";
 
 const COLUMNS =
   "id, source_file, content_hash, imported_at, row_count, archived_path, archived_sha256";

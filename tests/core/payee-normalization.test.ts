@@ -12,7 +12,11 @@ type PayeeNormalizationFixture = {
 };
 
 function loadFixture(fileName: string): PayeeNormalizationFixture {
-  const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), "../fixtures/excel", fileName);
+  const fixturePath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../fixtures/excel",
+    fileName,
+  );
   return JSON.parse(readFileSync(fixturePath, "utf8")) as PayeeNormalizationFixture;
 }
 

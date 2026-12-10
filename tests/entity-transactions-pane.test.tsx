@@ -85,6 +85,10 @@ describe("Managed Entities search", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search accounts" }), "7788");
     expect(tableRows("Accounts")).toHaveLength(1);
     expect(within(tableRows("Accounts")[0]).getByText("Travel Card")).toBeTruthy();
+    // Account search covers name and last4 only, not the account kind.
+    await user.clear(screen.getByRole("searchbox", { name: "Search accounts" }));
+    await user.type(screen.getByRole("searchbox", { name: "Search accounts" }), "credit");
+    expect(screen.getByText(`0 of ${accounts.length}`)).toBeTruthy();
     await user.clear(screen.getByRole("searchbox", { name: "Search accounts" }));
     await user.type(screen.getByRole("searchbox", { name: "Search accounts" }), "check");
     await user.click(screen.getByRole("tab", { name: "Categories" }));

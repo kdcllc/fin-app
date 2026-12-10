@@ -25,8 +25,7 @@ interface AccountRow {
 const COLUMNS = "id, name, type, subtype, parent_id, last4, gnucash_guid, archived";
 
 /** Funding accounts: non-placeholder, non-system ASSET and LIABILITY accounts. */
-const FUNDING_FILTER =
-  "placeholder = 0 AND system_role IS NULL AND type IN ('ASSET', 'LIABILITY')";
+const FUNDING_FILTER = "placeholder = 0 AND system_role IS NULL AND type IN ('ASSET', 'LIABILITY')";
 
 const KIND_MAP: Record<AccountKind, { type: AccountType; subtype: AccountSubtype }> = {
   checking: { type: "ASSET", subtype: "bank" },
@@ -160,9 +159,10 @@ export function createAccountsRepo(
       if (patch.kind !== undefined) {
         const target = KIND_MAP[patch.kind];
         if (target.type !== existing.type) {
-          const children = await count("SELECT COUNT(*) AS count FROM accounts WHERE parent_id = ?", [
-            id,
-          ]);
+          const children = await count(
+            "SELECT COUNT(*) AS count FROM accounts WHERE parent_id = ?",
+            [id],
+          );
           if (children > 0) {
             throw new ValidationError(
               "Cannot change the kind of an account that has child accounts.",
@@ -199,7 +199,9 @@ export function createAccountsRepo(
       const existing = await get(id);
       if (!existing) return false;
 
-      const splitRefs = await count("SELECT COUNT(*) AS count FROM splits WHERE account_id = ?", [id]);
+      const splitRefs = await count("SELECT COUNT(*) AS count FROM splits WHERE account_id = ?", [
+        id,
+      ]);
       if (splitRefs > 0) {
         throw new EntityInUseError(
           "Cannot delete this account because payment history references it. Archive the account instead.",

@@ -102,7 +102,29 @@ describe("register layout", () => {
   });
 
   it("keeps the R column wide enough for its toggle button", () => {
-    expect(rem(rule(".register-col--r").width)).toBeGreaterThanOrEqual(3.5);
+    // jsdom has no layout, so compute the button's rendered width from the CSS that sizes it:
+    // max(min-width, sm padding x2 + one monospace glyph (0.6em at --text-sm) + 1px border x2),
+    // plus the widest cell padding on both sides.
+    const tokens = readFileSync(resolve(__dirname, "../src/styles/tokens.css"), "utf8");
+    const components = readFileSync(resolve(__dirname, "../src/styles/components.css"), "utf8");
+    const tokenRems = (name: string) =>
+      [...tokens.matchAll(new RegExp(`${name}:\\s*([\\d.]+)rem`, "g"))].map((m) => Number(m[1]));
+    const space3 = tokenRems("--space-3")[0];
+    const textSm = tokenRems("--text-sm")[0];
+    const cellPadX = Math.max(...tokenRems("--cell-padding-x"));
+    expect(components).toMatch(/\.ui-button--sm\s*\{[^}]*padding:\s*0 var\(--space-3\)/);
+    expect(rule(".register-r-button")["font-family"]).toBe("var(--font-mono)");
+    const minWidth = rem(rule(".register-r-button")["min-width"]);
+    const border = 2 / 16;
+    const buttonWidth = Math.max(minWidth, 2 * space3 + 0.6 * textSm + border);
+    const required = buttonWidth + 2 * cellPadX;
+    expect(rem(rule(".register-col--r").width)).toBeGreaterThanOrEqual(required);
+  });
+
+  it("keeps display rows on one line so long memos are cut with an ellipsis", () => {
+    const display = rule(".register-row:not(.register-entry) td");
+    expect(display["white-space"]).toBe("nowrap");
+    expect(display["text-overflow"]).toBe("ellipsis");
   });
 
   it("does not clip combobox lists in entry rows", () => {

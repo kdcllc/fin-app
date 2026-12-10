@@ -306,10 +306,10 @@
   outline: none;
 }
 
-/* Focus rings inside clipping containers (scrolling nav, palette list) are drawn inset. */
+/* Focus rings inside clipping containers (scrolling nav, palette input) are drawn inset.
+   Palette options never take focus (aria-activedescendant); they use [data-active]. */
 
 .nav-item:focus-visible,
-.palette__option:focus-visible,
 .palette__input:focus-visible {
   outline-offset: -2px;
 }

@@ -55,6 +55,19 @@ const GAP = 4;
 const EDGE = 8;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * True once `text` can no longer become a valid date by typing more, so a partial
+ * entry such as "2026-0" or "3/4/" is not announced as invalid mid-typing.
+ */
+function isCompleteEntry(text: string): boolean {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(text) ||
+    /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(text) ||
+    /[^\d/-]/.test(text) ||
+    text.length > 10
+  );
+}
+
 const monthKey = (y: number, m: number) =>
   `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}`;
 
@@ -108,16 +121,25 @@ export const DateInput = forwardRef<HTMLInputElement, DateInputProps>(function D
   const [focusedIso, setFocusedIso] = useState(value);
   const [fieldLabel, setFieldLabel] = useState("");
 
-  // A wrapping <Field> labels the input through `htmlFor`; mirror its text into the calendar button name.
+  // A wrapping <Field> labels the input through `htmlFor`; mirror its text into the
+  // calendar button name, and keep it in sync when the label text changes later.
   useEffect(() => {
     const label = Array.from(document.getElementsByTagName("label")).find(
       (el) => el.htmlFor === inputId,
     );
-    setFieldLabel(label?.textContent?.replace(/\s*\*$/, "").trim() ?? "");
+    const read = () => setFieldLabel(label?.textContent?.replace(/\s*\*$/, "").trim() ?? "");
+    read();
+    if (!label || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(read);
+    observer.observe(label, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
   }, [inputId]);
 
-  const parsedText = text.trim() === "" ? null : normalizeDateText(text);
-  const textInvalid = text.trim() !== "" && (parsedText === null || !inRange(parsedText, min, max));
+  const trimmedText = text.trim();
+  const parsedText = trimmedText === "" ? null : normalizeDateText(text);
+  const textInvalid =
+    trimmedText !== "" &&
+    (parsedText === null ? isCompleteEntry(trimmedText) : !inRange(parsedText, min, max));
 
   function commit() {
     const trimmed = text.trim();
@@ -348,6 +370,7 @@ export const DateInput = forwardRef<HTMLInputElement, DateInputProps>(function D
         }
         aria-describedby={ariaDescribedBy}
         aria-required={required || undefined}
+        aria-keyshortcuts="Alt+ArrowDown"
         onChange={(event) => onTextChange(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -368,6 +391,9 @@ export const DateInput = forwardRef<HTMLInputElement, DateInputProps>(function D
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
+        // Not a tab stop: keyboard users open the calendar with Alt+ArrowDown from the
+        // field (announced via aria-keyshortcuts), so Tab moves straight to the next field.
+        tabIndex={-1}
         disabled={disabled}
         onClick={() => (open ? closeCalendar() : openCalendar())}
       />

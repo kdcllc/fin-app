@@ -89,6 +89,7 @@ export {
   DatabaseLockedError,
   EntityInUseError,
   ForeignKeyViolationError,
+  ImportRecordNotFoundError,
   PayeeMergeError,
   ValidationError,
   isSqliteLockErrorMessage,
@@ -211,6 +212,7 @@ export {
   DEFAULT_ACCOUNT_VIEW_SORT,
   DEFAULT_ACCOUNT_VIEW_STATE,
   EMPTY_ACCOUNT_VIEW_CRITERIA,
+  accountViewRefKey,
 } from "./account-view-types";
 export type {
   AccountViewCriteria,
@@ -362,12 +364,7 @@ export type {
   StatementPlanLine,
   UnparsedLine,
 } from "./statement-types";
-export {
-  ImportRecordNotFoundError,
-  archiveAccountLabel,
-  archiveYear,
-  validateImportArchive,
-} from "./import-archive";
+export { archiveAccountLabel, archiveYear, validateImportArchive } from "./import-archive";
 export type { ImportArchive } from "./import-archive";
 export { applyCsvMapping, csvHeaderSignature, parseCsvTable } from "./statement-csv";
 export { isOfx, parseOfx } from "./statement-ofx";

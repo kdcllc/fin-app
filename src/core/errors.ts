@@ -46,6 +46,14 @@ export class PayeeMergeError extends Error {
   }
 }
 
+/** Thrown by `setArchive` when the import row does not exist. */
+export class ImportRecordNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ImportRecordNotFoundError";
+  }
+}
+
 const SQLITE_LOCK_PATTERNS = [
   "database is locked",
   "database table is locked",
