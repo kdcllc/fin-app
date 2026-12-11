@@ -2,7 +2,8 @@
  * Receivables: open and overdue totals, aging buckets, overdue invoices and per-customer
  * balances for the active business. Read-only; all data comes from `src/core`.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   Button,
   Card,
@@ -16,17 +17,27 @@ import {
 } from "../../components";
 import {
   agingReport,
+  buildReminderEmail,
+  buildStatementSpec,
+  createLateFeeInvoice,
   customerBalances,
-  diffDaysIso,
+  daysPastDue,
   formatLocalIsoDate,
+  isOpenInvoice,
+  lastReminderByInvoice,
   listInvoices,
   receivablesSummary,
+  recordReminder,
+  suggestLateFees,
   type AgingBucket,
   type AgingReport,
   type CustomerBalance,
+  type InvoiceReminder,
   type InvoiceWithBalance,
+  type LateFeeSuggestion,
   type ReceivablesSummary,
 } from "../../core";
+import { archiveStatementPdf } from "../../invoice-files";
 import type { BusinessPageProps } from "../../shell/pages";
 import { BusinessPicker } from "./BusinessPicker";
 
@@ -60,12 +71,24 @@ interface ReceivablesData {
   aging: AgingReport;
   overdue: OverdueRow[];
   balances: CustomerBalance[];
+  reminders: Map<number, InvoiceReminder>;
+  suggestions: LateFeeSuggestion[];
+}
+
+interface PageNotice {
+  text: string;
+  path?: string;
 }
 
 export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
   const [businessId, setBusinessId] = useState<number | null>(null);
   const [data, setData] = useState<ReceivablesData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<PageNotice | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [tick, setTick] = useState(0);
+  /** A success notice waits here until the reload that follows the action commits. */
+  const pendingNotice = useRef<PageNotice | null>(null);
 
   useEffect(() => {
     if (businessId === null) return;
@@ -81,27 +104,95 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
         ]);
         if (cancelled) return;
         const overdue = invoices
-          .filter((i) => i.kind === "invoice" && i.status === "sent" && i.balance_cents > 0)
-          .map((invoice) => {
-            const due = invoice.due_date ?? invoice.issue_date;
-            return { invoice, daysOverdue: due === null ? 0 : diffDaysIso(due, today) };
-          })
+          .filter(isOpenInvoice)
+          .map((invoice) => ({ invoice, daysOverdue: daysPastDue(invoice, today) }))
           .filter((row) => row.daysOverdue > 0)
           .sort((a, b) => b.daysOverdue - a.daysOverdue || a.invoice.id - b.invoice.id);
-        setData({ summary, aging, overdue, balances });
+        const [reminders, suggestions] = await Promise.all([
+          lastReminderByInvoice(
+            repos,
+            overdue.map((r) => r.invoice.id),
+          ),
+          suggestLateFees(repos, businessId, today),
+        ]);
+        if (cancelled) return;
+        setData({ summary, aging, overdue, balances, reminders, suggestions });
         setError(null);
+        setNotice(pendingNotice.current);
+        pendingNotice.current = null;
       } catch (e) {
-        if (!cancelled) setError(errorMessage(e));
+        if (cancelled) return;
+        pendingNotice.current = null;
+        setNotice(null);
+        setError(errorMessage(e));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [repos, businessId]);
+  }, [repos, businessId, tick]);
+
+  /** Runs an action; success reloads and the notice follows the reload, failure shows the error. */
+  async function run(action: () => Promise<PageNotice>) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    pendingNotice.current = null;
+    try {
+      pendingNotice.current = await action();
+      setTick((n) => n + 1);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function remind(invoice: InvoiceWithBalance) {
+    void run(async () => {
+      const today = formatLocalIsoDate(new Date());
+      const draft = await buildReminderEmail(repos, invoice.id, today);
+      await openUrl(draft.mailto);
+      await recordReminder(repos, invoice.id, today);
+      return { text: `Reminder email opened for ${invoice.number ?? `draft #${invoice.id}`}.` };
+    });
+  }
+
+  function createFee(suggestion: LateFeeSuggestion) {
+    void run(async () => {
+      const today = formatLocalIsoDate(new Date());
+      const fee = await createLateFeeInvoice(repos, suggestion.invoice_id, today);
+      return { text: `Created late-fee invoice ${fee.number ?? `draft #${fee.id}`}.` };
+    });
+  }
+
+  function statement(customerId: number, customerName: string) {
+    void run(async () => {
+      const today = formatLocalIsoDate(new Date());
+      const spec = await buildStatementSpec(repos, customerId, { asOf: today });
+      const file = await archiveStatementPdf({
+        spec,
+        customerLabel: customerName,
+        year: Number(today.slice(0, 4)),
+      });
+      if (file.deduplicated)
+        return { text: "Statement already archived.", path: file.archivedPath };
+      return { text: `Statement archived: ${file.archivedPath}`, path: file.archivedPath };
+    });
+  }
+
+  async function reveal(path: string) {
+    try {
+      await revealItemInDir(path);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
 
   const agingRows = useMemo<AgingRow[]>(() => {
     if (data === null) return [];
     const total = BUCKETS.reduce((sum, b) => sum + data.aging.totals[b], 0);
+    if (total === 0 && data.aging.customers.length === 0) return [];
     return [
       ...data.aging.customers.map((c) => ({
         key: `c${c.customer_id}`,
@@ -158,6 +249,26 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
       align: "end",
       cell: (r) => <Money cents={r.invoice.balance_cents} tone="none" />,
     },
+    {
+      id: "reminded",
+      header: "Last reminded",
+      cell: (r) => data?.reminders.get(r.invoice.id)?.reminded_at ?? "Never",
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (r) =>
+        isOpenInvoice(r.invoice) ? (
+          <Button
+            size="sm"
+            disabled={busy}
+            aria-label={`Remind ${r.invoice.number ?? `draft #${r.invoice.id}`}`}
+            onClick={() => remind(r.invoice)}
+          >
+            Remind
+          </Button>
+        ) : null,
+    },
   ];
 
   const balanceColumns: Array<DataTableColumn<CustomerBalance>> = [
@@ -193,6 +304,56 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
       cell: (b) => <Money cents={b.overdue_cents} tone="none" />,
     },
     { id: "oldest", header: "Oldest open", cell: (b) => b.oldest_open_issue_date ?? "" },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (b) => (
+        <Button
+          size="sm"
+          disabled={busy}
+          aria-label={`Statement for ${b.customer_name}`}
+          onClick={() => statement(b.customer_id, b.customer_name)}
+        >
+          Statement
+        </Button>
+      ),
+    },
+  ];
+
+  const suggestionColumns: Array<DataTableColumn<LateFeeSuggestion>> = [
+    {
+      id: "number",
+      header: "Invoice",
+      cell: (r) => r.invoice_number ?? `draft #${r.invoice_id}`,
+    },
+    { id: "customer", header: "Customer", cell: (r) => r.customer_name },
+    { id: "days", header: "Days overdue", align: "end", cell: (r) => r.days_overdue },
+    {
+      id: "balance",
+      header: "Balance",
+      align: "end",
+      cell: (r) => <Money cents={r.balance_cents} tone="none" />,
+    },
+    {
+      id: "fee",
+      header: "Late fee",
+      align: "end",
+      cell: (r) => <Money cents={r.fee_cents} tone="none" />,
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (r) => (
+        <Button
+          size="sm"
+          disabled={busy}
+          aria-label={`Create fee invoice for ${r.invoice_number ?? `draft #${r.invoice_id}`}`}
+          onClick={() => createFee(r)}
+        >
+          Create fee invoice
+        </Button>
+      ),
+    },
   ];
 
   const s = data?.summary;
@@ -200,6 +361,18 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
     <section className="page">
       <PageHeader title="Receivables" />
       <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
+      {notice !== null && (
+        <InlineAlert tone="success">
+          <span className="collections-notice">
+            {notice.text}
+            {notice.path !== undefined && (
+              <Button size="sm" onClick={() => void reveal(notice.path as string)}>
+                Reveal in folder
+              </Button>
+            )}
+          </span>
+        </InlineAlert>
+      )}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {data !== null && s !== undefined && (
         <>
@@ -234,7 +407,7 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
               rows={agingRows}
               getRowId={(r) => r.key}
               zebra
-              emptyState={<EmptyState title="Nothing outstanding" />}
+              emptyState={<EmptyState title="No open invoices" />}
             />
           </Card>
 
@@ -248,6 +421,18 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
               emptyState={<EmptyState title="No overdue invoices" />}
             />
           </Card>
+
+          {data.suggestions.length > 0 && (
+            <Card title="Suggested late fees">
+              <DataTable
+                aria-label="Suggested late fees"
+                columns={suggestionColumns}
+                rows={data.suggestions}
+                getRowId={(r) => String(r.invoice_id)}
+                zebra
+              />
+            </Card>
+          )}
 
           <Card title="Customer balances">
             <DataTable

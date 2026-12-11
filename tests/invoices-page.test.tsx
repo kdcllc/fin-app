@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  archiveCustomer,
   computeTotals,
   createBusiness,
   createCustomer,
@@ -27,7 +28,10 @@ const bridge = vi.hoisted(() => ({
   attachInvoiceFile: vi.fn(),
 }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
-const opener = vi.hoisted(() => ({ revealItemInDir: vi.fn(async () => {}) }));
+const opener = vi.hoisted(() => ({
+  revealItemInDir: vi.fn(async () => {}),
+  openUrl: vi.fn(async () => {}),
+}));
 
 vi.mock("../src/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
@@ -787,5 +791,27 @@ describe("InvoicesPage review fixes", () => {
     expect((await getInvoiceDetail(repos, inv.id))!.payments).toHaveLength(1);
     // a manual payment has no deposit link, so there is no unlink action for it
     expect(screen.queryByRole("button", { name: /Unlink payment/ })).toBeNull();
+  });
+});
+
+describe("InvoicesPage archived customer", () => {
+  it("editor keeps the draft's archived customer selectable with an (archived) suffix", async () => {
+    const user = userEvent.setup();
+    const draft = await createDraft(repos, {
+      business_id: biz.id,
+      customer_id: alpha.id,
+      lines: [item("First", 1000)],
+    });
+    const other = await createCustomer(repos, { business_id: biz.id, name: "Gone Inc" });
+    await archiveCustomer(repos, alpha.id, true);
+    await archiveCustomer(repos, other.id, true);
+    renderPage(draft.id);
+    await screen.findByRole("region", { name: "Invoice detail" });
+    await user.click(screen.getByRole("button", { name: "Edit draft" }));
+    await screen.findByRole("form", { name: "Invoice editor" });
+    const select = screen.getByLabelText(/^Customer/) as HTMLSelectElement;
+    expect(select.value).toBe(String(alpha.id));
+    expect(within(select).getByRole("option", { name: "Alpha Co (archived)" })).toBeTruthy();
+    expect(within(select).queryByRole("option", { name: /Gone Inc/ })).toBeNull();
   });
 });

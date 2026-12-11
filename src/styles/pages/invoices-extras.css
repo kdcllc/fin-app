@@ -1,0 +1,26 @@
+/* Invoices extras styles — owned by task 10. */
+.invoice-badge {
+  display: inline-block;
+  margin-inline-start: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--color-text-muted);
+}
+
+.invoice-extras__section {
+  margin-block: var(--space-3);
+}
+
+.invoice-extras__hint {
+  margin-block: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.invoice-extras__list {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}

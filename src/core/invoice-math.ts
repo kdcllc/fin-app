@@ -12,8 +12,12 @@ const WEEKDAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 86_400_000;
 
-/** Integer division of `n` by positive `d`, rounding half away from zero. */
+/** Integer division of `n` by non-zero `d`, rounding half away from zero. */
 function divRoundHalfAway(n: bigint, d: bigint): bigint {
+  if (d < 0n) {
+    n = -n;
+    d = -d;
+  }
   const negative = n < 0n;
   const abs = negative ? -n : n;
   const q = (2n * abs + d) / (2n * d);
@@ -42,11 +46,15 @@ export function computeTotals(
   let discount = 0n;
   if (opts.discount_kind === "percent") {
     discount = divRoundHalfAway(subtotal * BigInt(opts.discount_value), 10000n);
+    // percent discount and tax mirror on a negative subtotal (credit note); the sign clamp keeps
+    // a discount from flipping the subtotal. An amount discount below stays clamped to 0 there.
+    if (subtotal > 0n && discount < 0n) discount = 0n;
+    if (subtotal < 0n && discount > 0n) discount = 0n;
   } else if (opts.discount_kind === "amount") {
     const value = BigInt(opts.discount_value);
     discount = value < subtotal ? value : subtotal;
+    if (discount < 0n) discount = 0n;
   }
-  if (discount < 0n) discount = 0n;
 
   // tax = round(taxable * (subtotal - discount) / subtotal * bp / 10000), one final rounding.
   const taxNumerator = taxableSubtotal * (subtotal - discount) * BigInt(opts.tax_rate_bp);

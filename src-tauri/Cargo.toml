@@ -1,6 +1,6 @@
 [package]
 name = "fin-app"
-version = "0.11.0"
+version = "0.12.0"
 description = "Local-first personal-finance desktop app"
 authors = ["King David Consulting LLC"]
 license = "MIT"

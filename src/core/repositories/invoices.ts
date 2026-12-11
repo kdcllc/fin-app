@@ -42,6 +42,8 @@ const INVOICE_COLUMNS = [
   "sent_at",
   "voided_at",
   "void_reason",
+  "recurring_schedule_id",
+  "late_fee_for_invoice_id",
 ] as const;
 
 /** A payment with its linked ledger deposit (all null when the payment is unlinked). */

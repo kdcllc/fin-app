@@ -227,7 +227,17 @@ export function ReportsPage({
     }
   }, [windowPreset, calendarYear, asOf, repos, customFrom, customTo]);
 
+  const reportRequestRef = useRef(0);
+  useEffect(
+    () => () => {
+      reportRequestRef.current += 1;
+    },
+    [],
+  );
+
   const refreshReport = useCallback(async () => {
+    const request = ++reportRequestRef.current;
+    const isStale = () => request !== reportRequestRef.current;
     if (rangeInvalid) {
       setRows([]);
       setEmptyBook(false);
@@ -238,6 +248,7 @@ export function ReportsPage({
     setLoadState("loading");
     try {
       const baseWindow = await resolveBaseWindow();
+      if (isStale()) return;
       if (!baseWindow) {
         setRows([]);
         setEmptyBook(true);
@@ -253,13 +264,15 @@ export function ReportsPage({
         grain: activeReport.grain,
         filter,
       });
+      if (isStale()) return;
       setRows(result);
       setError(null);
     } catch (e) {
+      if (isStale()) return;
       setRows([]);
       setError(toUiErrorMessage(e));
     } finally {
-      setLoadState("idle");
+      if (!isStale()) setLoadState("idle");
     }
   }, [
     rangeInvalid,

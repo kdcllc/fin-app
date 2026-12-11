@@ -6,6 +6,8 @@ import {
   BookOpen,
   Banknote,
   Briefcase,
+  Clock,
+  FileSignature,
   FileSpreadsheet,
   HandCoins,
   Receipt,
@@ -15,6 +17,7 @@ import {
   LayoutDashboard,
   ListChecks,
   MessageSquare,
+  PieChart,
   Settings,
   Upload,
   Users,
@@ -33,9 +36,12 @@ export type PageId =
   | "entities"
   | "gnucash"
   | "invoices"
+  | "estimates"
   | "customers"
+  | "time-log"
   | "deposit-matching"
   | "receivables"
+  | "business-reports"
   | "settings";
 
 export type PageGroup = "Overview" | "Books" | "Business" | "Insights" | "Data" | "Settings";
@@ -53,9 +59,12 @@ export const PAGES: PageDef[] = [
   { id: "bills", label: "Bills Grid", icon: Grid3x3, group: "Books" },
   { id: "payments", label: "Payments", icon: Banknote, group: "Books" },
   { id: "invoices", label: "Invoices", icon: Receipt, group: "Business" },
+  { id: "estimates", label: "Estimates", icon: FileSignature, group: "Business" },
   { id: "customers", label: "Customers", icon: Briefcase, group: "Business" },
+  { id: "time-log", label: "Time Log", icon: Clock, group: "Business" },
   { id: "deposit-matching", label: "Deposits & Matching", icon: HandCoins, group: "Business" },
   { id: "receivables", label: "Receivables", icon: FileSpreadsheet, group: "Business" },
+  { id: "business-reports", label: "Business Reports", icon: PieChart, group: "Business" },
   { id: "reports", label: "Reports", icon: BarChart3, group: "Insights" },
   { id: "ask", label: "Ask", icon: MessageSquare, group: "Insights" },
   { id: "proposals", label: "Proposals", icon: ListChecks, group: "Insights" },
@@ -79,7 +88,7 @@ export function pageDef(id: PageId): PageDef {
   return PAGES.find((p) => p.id === id) ?? PAGES[0];
 }
 
-/** Props shared by the Business pages (Invoices, Customers, Deposits & Matching, Receivables). */
+/** Props shared by the Business pages (Invoices, Estimates, Customers, Time Log, Deposits & Matching, Receivables, Business Reports). */
 export interface BusinessPageProps {
   repos: Repositories;
   onOpenPage: (id: PageId, opts?: { invoiceId?: number }) => void;

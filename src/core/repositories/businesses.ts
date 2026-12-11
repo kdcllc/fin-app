@@ -34,6 +34,17 @@ const BUSINESS_COLUMNS = [
   "credit_number_pattern",
   "default_tax_rate_bp",
   "currency",
+  "estimate_number_pattern",
+  "estimate_valid_days",
+  "invoice_email_subject",
+  "invoice_email_body",
+  "reminder_email_subject",
+  "reminder_email_body",
+  "estimate_email_subject",
+  "estimate_email_body",
+  "late_fee_kind",
+  "late_fee_value",
+  "late_fee_after_days",
 ] as const;
 
 const CUSTOMER_COLUMNS = [
@@ -49,6 +60,10 @@ const CUSTOMER_COLUMNS = [
   "line_prefix",
   "payer_match",
   "notes",
+  "late_fee_override",
+  "late_fee_kind",
+  "late_fee_value",
+  "late_fee_after_days",
 ] as const;
 
 type BusinessRow = Omit<Business, "seq_reset_yearly" | "is_default" | "archived"> & {
@@ -56,7 +71,10 @@ type BusinessRow = Omit<Business, "seq_reset_yearly" | "is_default" | "archived"
   is_default: number;
   archived: number;
 };
-type CustomerRow = Omit<Customer, "archived"> & { archived: number };
+type CustomerRow = Omit<Customer, "archived" | "late_fee_override"> & {
+  archived: number;
+  late_fee_override: number;
+};
 type CustomFieldRow = Omit<CustomField, "print_on_invoice"> & { print_on_invoice: number };
 
 function toBusiness(row: BusinessRow): Business {
@@ -69,7 +87,7 @@ function toBusiness(row: BusinessRow): Business {
 }
 
 function toCustomer(row: CustomerRow): Customer {
-  return { ...row, archived: row.archived === 1 };
+  return { ...row, archived: row.archived === 1, late_fee_override: row.late_fee_override === 1 };
 }
 
 function toCustomField(row: CustomFieldRow): CustomField {

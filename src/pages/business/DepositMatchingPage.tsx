@@ -3,11 +3,12 @@
  * by hand, ignore deposits that are not invoice payments, and attach deposits to payments that
  * were recorded without one. All persistence goes through `src/core`; money is integer cents.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Checkbox,
   DataTable,
+  DateInput,
   Dialog,
   EmptyState,
   Field,
@@ -121,12 +122,16 @@ function LinkDialog({ deposit, openInvoices, onClose, onLinked, repos }: LinkDia
     setError(null);
     setSaving(true);
     try {
-      await confirmMatch(repos, {
-        transaction_id: deposit.transaction_id,
-        allocations: checks.allocations,
-        rule: "combination",
-        confidence: "medium",
-      });
+      await confirmMatch(
+        repos,
+        {
+          transaction_id: deposit.transaction_id,
+          allocations: checks.allocations,
+          rule: "combination",
+          confidence: "medium",
+        },
+        { source: "manual" },
+      );
       onLinked();
     } catch (e) {
       setError(errorMessage(e));
@@ -217,6 +222,8 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
   const [businessId, setBusinessId] = useState<number | null>(null);
   const [data, setData] = useState<LedgerData | null>(null);
   const [showIgnored, setShowIgnored] = useState(false);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [dismissed, setDismissed] = useState<Set<number>>(new Set());
   const [dialog, setDialog] = useState<Dialogs | null>(null);
   const [ignoreReason, setIgnoreReason] = useState("");
@@ -226,6 +233,8 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
   const [pageError, setPageError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  // Success messages wait for the reload so the message and the data are always consistent.
+  const pendingNotice = useRef<string | null>(null);
   const reload = useCallback(() => setReloadTick((n) => n + 1), []);
 
   useEffect(() => {
@@ -249,8 +258,15 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
           unlinked,
         });
         setPageError(null);
+        if (pendingNotice.current !== null) {
+          setNotice(pendingNotice.current);
+          pendingNotice.current = null;
+        }
       } catch (e) {
-        if (!cancelled) setPageError(errorMessage(e));
+        if (!cancelled) {
+          pendingNotice.current = null;
+          setPageError(errorMessage(e));
+        }
       }
     })();
     return () => {
@@ -270,13 +286,32 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
       ),
     [data],
   );
+  const rangeError =
+    dateFrom !== "" && dateTo !== "" && dateFrom > dateTo
+      ? "From date must be on or before the To date."
+      : undefined;
+  const inDateRange = useCallback(
+    (date: string) =>
+      rangeError === undefined &&
+      (dateFrom === "" || date >= dateFrom) &&
+      (dateTo === "" || date <= dateTo),
+    [rangeError, dateFrom, dateTo],
+  );
   const visibleSuggestions = useMemo(
-    () => (data?.suggestions ?? []).filter((s) => !dismissed.has(s.transaction_id)),
-    [data, dismissed],
+    () =>
+      (data?.suggestions ?? []).filter((s) => {
+        if (dismissed.has(s.transaction_id)) return false;
+        const date = depositById.get(s.transaction_id)?.date;
+        return date === undefined || inDateRange(date) || rangeError !== undefined;
+      }),
+    [data, dismissed, depositById, inDateRange, rangeError],
   );
   const visibleDeposits = useMemo(
-    () => (data?.deposits ?? []).filter((d) => showIgnored || !d.ignored),
-    [data, showIgnored],
+    () =>
+      (data?.deposits ?? []).filter(
+        (d) => (showIgnored || !d.ignored) && (rangeError !== undefined || inDateRange(d.date)),
+      ),
+    [data, showIgnored, inDateRange, rangeError],
   );
 
   function closeDialog() {
@@ -289,9 +324,11 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
   async function run(action: () => Promise<void>, message: string): Promise<boolean> {
     setBusy(true);
     setPageError(null);
+    setNotice(null);
+    pendingNotice.current = null;
     try {
       await action();
-      setNotice(message);
+      pendingNotice.current = message;
       reload();
       return true;
     } catch (e) {
@@ -307,13 +344,14 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
     setBusy(true);
     setPageError(null);
     setNotice(null);
+    pendingNotice.current = null;
     let done = 0;
     try {
       for (const s of high) {
         await confirmMatch(repos, s);
         done += 1;
       }
-      setNotice(`Confirmed ${done} high-confidence match${done === 1 ? "" : "es"}.`);
+      pendingNotice.current = `Confirmed ${done} high-confidence match${done === 1 ? "" : "es"}.`;
     } catch (e) {
       setPageError(`Confirmed ${done} of ${high.length}; then: ${errorMessage(e)}`);
     } finally {
@@ -328,7 +366,8 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
     try {
       await ignoreDeposit(repos, deposit.transaction_id, ignoreReason);
       closeDialog();
-      setNotice("Deposit marked as not an invoice payment.");
+      setNotice(null);
+      pendingNotice.current = "Deposit marked as not an invoice payment.";
       reload();
     } catch (e) {
       setDialogError(errorMessage(e));
@@ -343,7 +382,8 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
     try {
       await linkExistingPayment(repos, payment.payment_id, Number(paymentDeposit));
       closeDialog();
-      setNotice("Payment linked to the deposit.");
+      setNotice(null);
+      pendingNotice.current = "Payment linked to the deposit.";
       reload();
     } catch (e) {
       setDialogError(errorMessage(e));
@@ -531,6 +571,23 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
 
           <h2>Unmatched deposits</h2>
           <div className="toolbar-row">
+            <Field label="From date" error={rangeError}>
+              {(props) => (
+                <DateInput
+                  id={props.id}
+                  aria-label="From date"
+                  aria-invalid={props["aria-invalid"]}
+                  aria-describedby={props["aria-describedby"]}
+                  value={dateFrom}
+                  onChange={setDateFrom}
+                />
+              )}
+            </Field>
+            <Field label="To date">
+              {(props) => (
+                <DateInput id={props.id} aria-label="To date" value={dateTo} onChange={setDateTo} />
+              )}
+            </Field>
             <Checkbox
               label="Show ignored"
               checked={showIgnored}
@@ -566,7 +623,8 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
           onClose={closeDialog}
           onLinked={() => {
             closeDialog();
-            setNotice("Deposit linked to invoices.");
+            setNotice(null);
+            pendingNotice.current = "Deposit linked to invoices.";
             reload();
           }}
         />

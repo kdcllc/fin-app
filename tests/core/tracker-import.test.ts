@@ -388,6 +388,77 @@ describe("planTrackerImport", () => {
     expect(plan.unparsed_cells).toHaveLength(5);
   });
 
+  it("does not treat a data row as a summary because a description mentions total", async () => {
+    const s = sheet("S", [
+      ["Invoice Date", "Amount", "Invoice #", "Paid Date", "Deposit", "Description"],
+      [d("2026-01-05"), 100, "N1", null, null, "Total site rebuild"],
+      ["TOTAL", 100],
+    ]);
+    const plan = await planTrackerImport(repos, wb(s), opts());
+    expect(plan.rows).toHaveLength(1);
+    expect(plan.rows[0]).toMatchObject({ number: "N1", status: "new" });
+    expect(plan.unparsed_cells.filter((c) => c.reason === "summary_row")).toHaveLength(2);
+    expect(plan.unparsed_cells.some((c) => c.text === "Total site rebuild")).toBe(true);
+    expect(plan.unparsed_cells.find((c) => c.text === "Total site rebuild")?.reason).toBe(
+      "extra_column",
+    );
+  });
+
+  it("classifies a summary row whose label is not the first non-empty cell", async () => {
+    const s = sheet("S", [
+      [d("2026-01-05"), 100, "N1"],
+      [null, 100, null, null, null, "Total"],
+      [null, 100, "Unpaid"],
+    ]);
+    const plan = await planTrackerImport(repos, wb(s), opts());
+    expect(plan.rows).toHaveLength(1);
+    expect(plan.rows[0].number).toBe("N1");
+    expect(plan.unparsed_cells.filter((c) => c.reason === "summary_row")).toHaveLength(4);
+  });
+
+  it("detects the header row even when a column title is a numeric year", () => {
+    const s = sheet("S", [
+      ["Invoice Date", "Amount", "Invoice #", 2024],
+      [d("2024-01-05"), 100, "N1"],
+    ]);
+    expect(detectColumnMap(s).header_row).toBe(0);
+  });
+
+  it("parses float-text amounts cents-exactly and rejects sub-cent precision", async () => {
+    const s = sheet("S", [
+      [d("2026-01-05"), "12.5", "F1"],
+      [d("2026-01-06"), "12.345", "F2"],
+    ]);
+    const plan = await planTrackerImport(repos, wb(s), opts());
+    expect(plan.rows[0]).toMatchObject({ amount_cents: 1250, status: "new" });
+    expect(plan.rows[1].status).toBe("unparsed");
+    expect(plan.unparsed_cells.find((c) => c.text === "12.345")?.reason).toBe("bad_amount");
+  });
+
+  it("still groups the deposit of a year-excluded row with its same-day paid rows", async () => {
+    const s = sheet("S", [
+      HEADER,
+      [d("2025-12-20"), 100, "X1", d("2026-01-10"), null],
+      [d("2026-01-02"), 200, "X2", d("2026-01-10"), 300],
+    ]);
+    const plan = await planTrackerImport(repos, wb(s), opts({ year: 2026 }));
+    expect(plan.rows.map((r) => r.status)).toEqual(["excluded_year", "new"]);
+    expect(plan.groups).toHaveLength(1);
+    expect(plan.groups[0]).toMatchObject({
+      invoices_sum_cents: 30000,
+      deposit_cents: 30000,
+      mismatch: false,
+    });
+    expect(plan.groups[0].row_refs).toHaveLength(2);
+    expect(plan.rows.every((r) => r.group_id === plan.groups[0].id)).toBe(true);
+  });
+
+  it("creates no group for year-excluded rows alone", async () => {
+    const s = sheet("S", [HEADER, [d("2025-12-20"), 100, "X1", d("2026-01-10"), 100]]);
+    const plan = await planTrackerImport(repos, wb(s), opts({ year: 2026 }));
+    expect(plan.groups).toEqual([]);
+  });
+
   it("applies the year filter (default current year, null = all) before status new", async () => {
     const s = sheet("S", [
       [d("2025-12-30"), 100, "O1"],
@@ -535,6 +606,23 @@ describe("planTrackerImport", () => {
     ]);
     const plan = await planTrackerImport(repos, wb(s), opts());
     expect(plan.groups.map((g) => g.proposed_transaction_id)).toEqual([only, null]);
+  });
+
+  it("still proposes a deposit partly consumed by year-excluded rows for the new rows", async () => {
+    await setDepositAccounts(repos, biz.id, [checking]);
+    const txn = await ledgerDeposit("2026-01-10", 100000);
+    // an earlier link (another invoice) already consumed 600 of the 1000 deposit
+    const prior = sheet("P", [[d("2025-11-01"), 600, "Z1", d("2026-01-10"), 600]]);
+    const first = await planTrackerImport(repos, wb(prior), opts());
+    await commitTrackerImport(repos, first, { acceptGroups: { [first.groups[0].id]: txn } });
+    const s = sheet("S", [
+      HEADER,
+      [d("2025-12-20"), 600, "Y1", d("2026-01-10"), null],
+      [d("2026-01-02"), 400, "Y2", d("2026-01-10"), null],
+    ]);
+    const plan = await planTrackerImport(repos, wb(s), opts({ year: 2026 }));
+    expect(plan.rows.map((r) => r.status)).toEqual(["excluded_year", "new"]);
+    expect(plan.groups[0].proposed_transaction_id).toBe(txn);
   });
 
   it("does not propose a deposit smaller than the invoices it would be allocated to", async () => {

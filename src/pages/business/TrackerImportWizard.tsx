@@ -13,6 +13,7 @@ import {
   detectTrackerSheets,
   listCustomers,
   listDepositCandidates,
+  parseTrackerDateCell,
   planTrackerImport,
   type Customer,
   type DepositCandidate,
@@ -32,6 +33,8 @@ export interface TrackerImportWizardProps {
   onClose(): void;
   businessId: number;
   repos: Repositories;
+  /** Sample-value builder; injectable so tests can count how often it runs. */
+  sampler?: SheetSampler;
 }
 
 type StepId = "file" | "columns" | "review" | "results";
@@ -96,23 +99,43 @@ function cellRef(sheet: string, row: number, col: number): string {
   return `${sheet}!${colLetter(col)}${row + 1}`;
 }
 
-function sampleValues(sheet: TrackerSheet, col: number, afterRow: number | null): string[] {
-  const out: string[] = [];
+/** Up to SAMPLE_ROWS non-empty cell texts per column, below the header row. */
+function sampleValues(sheet: TrackerSheet, afterRow: number | null): Map<number, string[]> {
+  const out = new Map<number, string[]>();
   const cells = sheet.cells
-    .filter((c) => c.col === col && c.text.trim() !== "" && (afterRow === null || c.row > afterRow))
+    .filter((c) => c.text.trim() !== "" && (afterRow === null || c.row > afterRow))
     .sort((a, b) => a.row - b.row);
   for (const cell of cells) {
-    if (out.length >= SAMPLE_ROWS) break;
-    out.push(cell.text.trim());
+    const list = out.get(cell.col) ?? [];
+    if (list.length < SAMPLE_ROWS) {
+      list.push(cell.text.trim());
+      out.set(cell.col, list);
+    }
   }
   return out;
 }
 
-function workbookYears(workbook: TrackerWorkbook): number[] {
+type SheetSampler = typeof sampleValues;
+
+function workbookYears(
+  workbook: TrackerWorkbook,
+  mappings: Record<string, SheetMapping>,
+): number[] {
   const years = new Set<number>([new Date().getFullYear()]);
   for (const sheet of workbook.sheets) {
+    const entry = mappings[sheet.name];
+    const dateCols = new Set<number>();
+    if (entry?.map.invoice_date != null) dateCols.add(entry.map.invoice_date);
+    if (entry?.map.paid_date != null) dateCols.add(entry.map.paid_date);
     for (const cell of sheet.cells) {
-      if (cell.isoDate) years.add(Number(cell.isoDate.slice(0, 4)));
+      if (cell.isoDate) {
+        years.add(Number(cell.isoDate.slice(0, 4)));
+        continue;
+      }
+      if (!dateCols.has(cell.col)) continue;
+      if (entry?.headerRow != null && cell.row <= entry.headerRow) continue;
+      const iso = parseTrackerDateCell(cell);
+      if (iso) years.add(Number(iso.slice(0, 4)));
     }
   }
   return [...years].sort((a, b) => b - a);
@@ -142,7 +165,13 @@ export function TrackerImportWizard(props: TrackerImportWizardProps) {
   return props.open ? <WizardBody {...props} /> : null;
 }
 
-function WizardBody({ open, onClose, businessId, repos }: TrackerImportWizardProps) {
+function WizardBody({
+  open,
+  onClose,
+  businessId,
+  repos,
+  sampler = sampleValues,
+}: TrackerImportWizardProps) {
   const [step, setStep] = useState<StepId>("file");
   const [path, setPath] = useState<string | null>(null);
   const [workbook, setWorkbook] = useState<TrackerWorkbook | null>(null);
@@ -151,6 +180,7 @@ function WizardBody({ open, onClose, businessId, repos }: TrackerImportWizardPro
   const [customerId, setCustomerId] = useState<string>("");
   const [selected, setSelected] = useState<string[]>([]);
   const [mappings, setMappings] = useState<Record<string, SheetMapping>>({});
+  const [samples, setSamples] = useState<Record<string, Map<number, string[]>>>({});
   const [year, setYear] = useState<string>(String(new Date().getFullYear()));
   const [plan, setPlan] = useState<TrackerImportPlanWithOwner | null>(null);
   const [candidates, setCandidates] = useState<Map<number, DepositCandidate>>(new Map());
@@ -174,7 +204,10 @@ function WizardBody({ open, onClose, businessId, repos }: TrackerImportWizardPro
     };
   }, [repos, businessId]);
 
-  const years = useMemo(() => (workbook ? workbookYears(workbook) : []), [workbook]);
+  const years = useMemo(
+    () => (workbook ? workbookYears(workbook, mappings) : []),
+    [workbook, mappings],
+  );
 
   async function chooseFile() {
     setError(null);
@@ -191,10 +224,13 @@ function WizardBody({ open, onClose, businessId, repos }: TrackerImportWizardPro
       const wb = await readTrackerWorkbook(file);
       const ranked = detectTrackerSheets(wb);
       const maps: Record<string, SheetMapping> = {};
+      const sampled: Record<string, Map<number, string[]>> = {};
       for (const sheet of wb.sheets) {
         const detected = detectColumnMap(sheet);
         maps[sheet.name] = { map: detected.map, headerRow: detected.header_row };
+        sampled[sheet.name] = sampler(sheet, detected.header_row);
       }
+      setSamples(sampled);
       setPath(file);
       setWorkbook(wb);
       setScores(ranked);
@@ -348,7 +384,7 @@ function WizardBody({ open, onClose, businessId, repos }: TrackerImportWizardPro
 
   return (
     <Dialog open={open} title="Import invoices from tracker" onClose={close} footer={footer}>
-      <WizardSteps steps={STEPS} current={step} />
+      <WizardSteps steps={STEPS} current={step} ariaLabel="Tracker import progress" />
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {busy && step !== "review" && <Spinner label="Working…" />}
 
@@ -395,7 +431,7 @@ function WizardBody({ open, onClose, businessId, repos }: TrackerImportWizardPro
                       </td>
                       <td>{s.name}</td>
                       <td>{s.score}</td>
-                      <td>{s.candidate_rows} candidate rows</td>
+                      <td>{s.candidate_rows}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -432,11 +468,11 @@ function WizardBody({ open, onClose, businessId, repos }: TrackerImportWizardPro
                       >
                         {optional && <option value="">None</option>}
                         {columns.map((col) => {
-                          const samples = sampleValues(sheet, col, entry.headerRow);
+                          const sampleList = samples[sheet.name]?.get(col) ?? [];
                           return (
                             <option key={col} value={col}>
                               {colLetter(col)}
-                              {samples.length > 0 ? ` — ${samples.join(", ")}` : " — (empty)"}
+                              {sampleList.length > 0 ? ` — ${sampleList.join(", ")}` : " — (empty)"}
                             </option>
                           );
                         })}

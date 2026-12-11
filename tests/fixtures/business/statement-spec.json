@@ -1,0 +1,86 @@
+{
+  "currency": "USD",
+  "asOf": "2026-04-15",
+  "business": {
+    "name": "Example Studio",
+    "addressLines": [
+      "1 Sample Way",
+      "Springfield, ST 00000"
+    ],
+    "email": "billing@example.test",
+    "phone": "555-0100",
+    "website": "https://example.test",
+    "taxId": "00-0000000",
+    "slogan": "Well made things",
+    "logoPngBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+  },
+  "customer": {
+    "name": "Sample Customer",
+    "company": "Sample Co",
+    "addressLines": [
+      "2 Client Road",
+      "Shelbyville, ST 00001"
+    ],
+    "emails": [
+      "ap@sample.test",
+      "owner@sample.test"
+    ],
+    "phone": "555-0101",
+    "externalId": "CUST-7"
+  },
+  "openInvoices": [
+    {
+      "number": "20260001",
+      "issueDate": "2026-03-01",
+      "dueDate": "2026-03-31",
+      "totalCents": 73319,
+      "paidCents": 10000,
+      "creditedCents": 0,
+      "balanceCents": 63319,
+      "daysOverdue": 15
+    },
+    {
+      "number": "20260002",
+      "issueDate": "2026-04-01",
+      "dueDate": "2026-05-01",
+      "totalCents": 25000,
+      "paidCents": 0,
+      "creditedCents": 5000,
+      "balanceCents": 20000,
+      "daysOverdue": 0
+    }
+  ],
+  "aging": [
+    {
+      "label": "Current",
+      "amountCents": 20000
+    },
+    {
+      "label": "1-30",
+      "amountCents": 63319
+    },
+    {
+      "label": "31-60",
+      "amountCents": 0
+    },
+    {
+      "label": "61-90",
+      "amountCents": 0
+    },
+    {
+      "label": "90+",
+      "amountCents": 0
+    }
+  ],
+  "recentPayments": [
+    {
+      "paidDate": "2026-03-20",
+      "invoiceNumber": "20260001",
+      "amountCents": 10000
+    }
+  ],
+  "paymentsSince": "2026-01-15",
+  "totalDueCents": 83319,
+  "paymentInstructions": "Wire to account 000",
+  "remitTo": "PO Box 1, Springfield"
+}

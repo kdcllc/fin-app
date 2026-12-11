@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ValidationError,
   formatInvoiceNumber,
   nextNumberPreview,
   parseNumberSeq,
@@ -61,6 +62,17 @@ describe("formatInvoiceNumber", () => {
 
   it("does not truncate a sequence longer than the padding", () => {
     expect(formatInvoiceNumber("{SEQ:2}", { date: "2026-01-01", seq: 123 })).toBe("123");
+  });
+});
+
+describe("formatInvoiceNumber errors", () => {
+  it("throws ValidationError with the unchanged message for an invalid pattern", () => {
+    const ctx = { date: "2026-01-01", seq: 1 };
+    expect(() => formatInvoiceNumber("{BAD}", ctx)).toThrow(ValidationError);
+    expect(() => formatInvoiceNumber("{BAD}", ctx)).toThrow(
+      validateNumberPattern("{BAD}") as string,
+    );
+    expect(() => formatInvoiceNumber("no seq", ctx)).toThrow(ValidationError);
   });
 });
 

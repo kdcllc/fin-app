@@ -73,6 +73,11 @@ import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositorie
 import { createBusinessesRepo } from "./repositories/businesses";
 import { createInvoicesRepo } from "./repositories/invoices";
 import { createInvoicePaymentsRepo } from "./repositories/invoice-payments";
+import { createEstimatesRepo } from "./repositories/estimates";
+import { createRecurringSchedulesRepo } from "./repositories/recurring";
+import { createTimeLogRepo } from "./repositories/time-log";
+import { createCollectionsRepo } from "./repositories/collections";
+import { createBusinessReportsRepo } from "./repositories/business-reports";
 import { linkReportDatabase } from "./report-db-link";
 import {
   allTimeWindow,
@@ -295,6 +300,14 @@ export * from "./invoices";
 export * from "./invoice-matching";
 export * from "./receivables";
 export * from "./tracker-import";
+export * from "./estimates";
+export * from "./recurring";
+export * from "./time-log";
+export * from "./email";
+export * from "./collections";
+export * from "./business-reports";
+export * from "./statements";
+export * from "./invoice-xlsx-import";
 export { createTaxLinesRepo, resolveEffectiveTaxLines };
 export type { TaxLinesRepo };
 export type {
@@ -528,6 +541,11 @@ export interface Repositories {
   businesses: ReturnType<typeof createBusinessesRepo>;
   invoices: ReturnType<typeof createInvoicesRepo>;
   invoicePayments: ReturnType<typeof createInvoicePaymentsRepo>;
+  estimates: ReturnType<typeof createEstimatesRepo>;
+  recurringSchedules: ReturnType<typeof createRecurringSchedulesRepo>;
+  timeLog: ReturnType<typeof createTimeLogRepo>;
+  collections: ReturnType<typeof createCollectionsRepo>;
+  businessReports: ReturnType<typeof createBusinessReportsRepo>;
   agentQueries: AgentQueriesRepo;
   chat: ChatRepo;
   changeSets: ChangeSetsRepo;
@@ -562,6 +580,11 @@ export function createRepositories(db: Database): Repositories {
       businesses: createBusinessesRepo(database),
       invoices: createInvoicesRepo(database),
       invoicePayments: createInvoicePaymentsRepo(database),
+      estimates: createEstimatesRepo(database),
+      recurringSchedules: createRecurringSchedulesRepo(database),
+      timeLog: createTimeLogRepo(database),
+      collections: createCollectionsRepo(database),
+      businessReports: createBusinessReportsRepo(database),
       agentQueries: createAgentQueriesRepo(database),
       chat: createChatRepo(database),
       changeSets: createChangeSetsRepo(database),

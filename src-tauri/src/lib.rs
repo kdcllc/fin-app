@@ -24,6 +24,7 @@ mod shared_lock;
 mod shared_sync;
 mod shared_types;
 mod statement_file;
+mod statement_render;
 mod tracker_reader;
 mod txf_file;
 mod window_layout;
@@ -239,17 +240,19 @@ pub fn run() {
             ocr::ocr_pdf_page,
             txf_file::write_txf_file,
             import_archive::archive_import_file,
-            invoice_archive::archive_invoice_documents,
-            invoice_archive::attach_invoice_file,
-            invoice_archive::read_logo_png,
-            tracker_reader::read_tracker_workbook,
             llm_ollama::llm_status,
             llm_ollama::llm_list_models,
             llm_ollama::llm_loaded_models,
             llm_ollama::llm_chat,
             llm_ollama::llm_cancel,
             hardware::hardware_profile,
-            readonly_sql::readonly_sql_query
+            readonly_sql::readonly_sql_query,
+            invoice_archive::archive_invoice_documents,
+            invoice_archive::attach_invoice_file,
+            invoice_archive::read_logo_png,
+            tracker_reader::read_tracker_workbook,
+            invoice_archive::archive_estimate_documents,
+            invoice_archive::archive_statement_pdf
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -10,6 +10,7 @@ import {
   createDraft,
   customerBalances,
   deleteInvoicePayment,
+  deriveDisplayStatus,
   getInvoiceDetail,
   ignoreDeposit,
   issueInvoice,
@@ -221,6 +222,30 @@ describe("confirmMatch and linking", () => {
       }),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(await payments(a.id)).toEqual([]);
+  });
+
+  it("rolls back the first payment when a later insert fails (db rowcount stays 0)", async () => {
+    const a = await issued(5000, "2026-02-13");
+    const b = await issued(1000, "2026-02-14");
+    const dep = await deposit("2026-03-25", 6000);
+    await t.db.execute(
+      `CREATE TRIGGER fail_second_payment BEFORE INSERT ON invoice_payments
+       WHEN NEW.invoice_id = ${b.id} BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+    );
+    await expect(
+      confirmMatch(repos, {
+        transaction_id: dep,
+        allocations: [
+          { invoice_id: a.id, amount_cents: 5000 },
+          { invoice_id: b.id, amount_cents: 1000 },
+        ],
+        rule: "combination",
+        confidence: "medium",
+      }),
+    ).rejects.toThrow();
+    const [row] = await t.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM invoice_payments");
+    expect(row.n).toBe(0);
+    expect((await getInvoiceDetail(repos, a.id))?.balance_cents).toBe(5000);
   });
 
   it("rejects allocations exceeding the deposit remaining", async () => {
@@ -478,6 +503,21 @@ describe("receivables reports", () => {
       total_cents: 2504,
     });
     expect(report.customers[0].buckets["90+"]).toBe(500);
+  });
+
+  it("treats due today as current and due yesterday as 1-30 (overdue status boundary)", async () => {
+    const today = await dueOn("2026-06-30", 100);
+    const yesterday = await dueOn("2026-06-29", 200);
+    const report = await agingReport(repos, biz.id, TODAY);
+    expect(report.totals.current).toBe(100);
+    expect(report.totals["1-30"]).toBe(200);
+    const status = (due: string | null) =>
+      deriveDisplayStatus(
+        { status: "sent", due_date: due, total_cents: 100, paid_cents: 0, credited_cents: 0 },
+        TODAY,
+      );
+    expect(status((await getInvoiceDetail(repos, today.id))?.due_date ?? null)).toBe("sent");
+    expect(status((await getInvoiceDetail(repos, yesterday.id))?.due_date ?? null)).toBe("overdue");
   });
 
   it("uses balances and excludes paid, void, draft and credited-off invoices", async () => {

@@ -18,6 +18,8 @@ pub enum InvoiceTitle {
     Invoice,
     #[serde(rename = "Credit Note")]
     CreditNote,
+    #[serde(rename = "Estimate")]
+    Estimate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,7 +145,7 @@ fn currency_prefix(currency: &str) -> String {
 }
 
 /// `$1,234.56`, `-$5.00`, `EUR 1,234.56` — integer arithmetic only.
-fn format_money(cents: i64, currency: &str) -> String {
+pub(crate) fn format_money(cents: i64, currency: &str) -> String {
     let abs = cents.unsigned_abs();
     let sign = if cents < 0 { "-" } else { "" };
     format!(
@@ -213,7 +215,33 @@ fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
     out
 }
 
-fn non_empty(v: &Option<String>) -> Option<&str> {
+/// Wrap every line of a block to `width` characters; a word longer than `width` is
+/// hard-split so no piece exceeds it. Each wrapped continuation is its own line.
+pub(crate) fn wrap_block(lines: &[String], width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for line in lines {
+        let prepared: Vec<String> = line
+            .split('\n')
+            .map(|para| {
+                para.split_whitespace()
+                    .flat_map(|w| {
+                        let chars: Vec<char> = w.chars().collect();
+                        chars
+                            .chunks(width)
+                            .map(|c| c.iter().collect::<String>())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        out.extend(wrap_text(&prepared.join("\n"), width));
+    }
+    out
+}
+
+pub(crate) fn non_empty(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
@@ -239,26 +267,30 @@ fn decode_logo(spec: &InvoiceRenderSpec) -> Result<Option<Vec<u8>>, RenderError>
 
 // ---------------------------------------------------------------- PDF
 
-const PAGE_W: f32 = 215.9;
-const PAGE_H: f32 = 279.4;
-const LEFT: f32 = 20.0;
-const RIGHT: f32 = PAGE_W - 20.0;
-const TOP: f32 = PAGE_H - 18.0;
-const BOTTOM: f32 = 22.0;
+pub(crate) const PAGE_W: f32 = 215.9;
+pub(crate) const PAGE_H: f32 = 279.4;
+pub(crate) const LEFT: f32 = 20.0;
+pub(crate) const RIGHT: f32 = PAGE_W - 20.0;
+pub(crate) const TOP: f32 = PAGE_H - 18.0;
+pub(crate) const BOTTOM: f32 = 22.0;
 const COL_DATE: f32 = LEFT;
 const COL_DESC: f32 = LEFT + 26.0;
 const COL_QTY: f32 = 140.0;
-const LINE_H: f32 = 5.0;
+pub(crate) const LINE_H: f32 = 5.0;
 const MM_TO_PT: f32 = 72.0 / 25.4;
+/// Characters per line in the business block (left of the title block).
+pub(crate) const BIZ_WRAP: usize = 42;
+/// Characters per line in the bill-to block.
+pub(crate) const BILL_WRAP: usize = 70;
 
-struct PdfCanvas {
-    pages: Vec<Vec<Op>>,
-    ops: Vec<Op>,
-    y: f32,
+pub(crate) struct PdfCanvas {
+    pub(crate) pages: Vec<Vec<Op>>,
+    pub(crate) ops: Vec<Op>,
+    pub(crate) y: f32,
 }
 
 impl PdfCanvas {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         PdfCanvas {
             pages: Vec::new(),
             ops: Vec::new(),
@@ -266,13 +298,13 @@ impl PdfCanvas {
         }
     }
 
-    fn new_page(&mut self) {
+    pub(crate) fn new_page(&mut self) {
         let done = std::mem::take(&mut self.ops);
         self.pages.push(done);
         self.y = TOP;
     }
 
-    fn text_at(&mut self, text: &str, x: f32, y: f32, size: f32, bold: bool) {
+    pub(crate) fn text_at(&mut self, text: &str, x: f32, y: f32, size: f32, bold: bool) {
         let font = if bold {
             BuiltinFont::HelveticaBold
         } else {
@@ -293,17 +325,17 @@ impl PdfCanvas {
     }
 
     /// Right-aligned text; Helvetica width is approximated (layout geometry only).
-    fn text_right(&mut self, text: &str, right_x: f32, y: f32, size: f32, bold: bool) {
+    pub(crate) fn text_right(&mut self, text: &str, right_x: f32, y: f32, size: f32, bold: bool) {
         let width_mm = text.chars().count() as f32 * size * 0.52 * 25.4 / 72.0;
         self.text_at(text, right_x - width_mm, y, size, bold);
     }
 
-    fn line(&mut self, text: &str, x: f32, size: f32, bold: bool) {
+    pub(crate) fn line(&mut self, text: &str, x: f32, size: f32, bold: bool) {
         self.text_at(text, x, self.y, size, bold);
         self.y -= LINE_H;
     }
 
-    fn ensure(&mut self, needed: f32) -> bool {
+    pub(crate) fn ensure(&mut self, needed: f32) -> bool {
         if self.y - needed < BOTTOM {
             self.new_page();
             true
@@ -321,7 +353,11 @@ fn table_header(c: &mut PdfCanvas) {
     c.y -= LINE_H + 1.0;
 }
 
-fn draw_logo(c: &mut PdfCanvas, doc: &mut PdfDocument, png: &[u8]) -> Result<f32, RenderError> {
+pub(crate) fn draw_logo(
+    c: &mut PdfCanvas,
+    doc: &mut PdfDocument,
+    png: &[u8],
+) -> Result<f32, RenderError> {
     let mut warnings = Vec::new();
     let image =
         RawImage::decode_from_bytes(png, &mut warnings).map_err(|_| RenderError::InvalidLogo)?;
@@ -355,6 +391,7 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
     let title = match spec.title {
         InvoiceTitle::Invoice => "Invoice",
         InvoiceTitle::CreditNote => "Credit Note",
+        InvoiceTitle::Estimate => "Estimate",
     };
     let mut doc = PdfDocument::new(&format!("{title} {}", spec.number.as_deref().unwrap_or("")));
     let mut c = PdfCanvas::new();
@@ -388,8 +425,10 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
         biz_lines.push((t.to_string(), false));
     }
     for (text, bold) in &biz_lines {
-        c.text_at(text, LEFT, biz_y, 10.0, *bold);
-        biz_y -= LINE_H;
+        for piece in wrap_block(std::slice::from_ref(text), BIZ_WRAP) {
+            c.text_at(&piece, LEFT, biz_y, 10.0, *bold);
+            biz_y -= LINE_H;
+        }
     }
 
     // Top-right: title / date / number / customer id.
@@ -404,7 +443,12 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
         right_rows.push(format!("{title} #: {n}"));
     }
     if let Some(d) = non_empty(&spec.due_date) {
-        right_rows.push(format!("Due date: {d}"));
+        let label = if spec.title == InvoiceTitle::Estimate {
+            "Valid until"
+        } else {
+            "Due date"
+        };
+        right_rows.push(format!("{label}: {d}"));
     }
     if let Some(id) = non_empty(&spec.customer.external_id) {
         right_rows.push(format!("Customer ID: {id}"));
@@ -429,7 +473,8 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
     if let Some(p) = non_empty(&spec.customer.phone) {
         bill.push(p.to_string());
     }
-    for l in &bill {
+    for l in &wrap_block(&bill, BILL_WRAP) {
+        c.ensure(LINE_H);
         c.line(l, LEFT, 10.0, false);
     }
     c.y -= 3.0;
@@ -488,7 +533,7 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
         ));
     }
     totals.push(("Total".into(), format_money(spec.total_cents, cur), true));
-    if spec.paid_cents > 0 {
+    if spec.paid_cents > 0 && spec.title != InvoiceTitle::Estimate {
         totals.push(("Paid".into(), format_money(-spec.paid_cents, cur), false));
         totals.push((
             "Balance due".into(),
@@ -605,6 +650,7 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
     let title = match spec.title {
         InvoiceTitle::Invoice => "Invoice",
         InvoiceTitle::CreditNote => "Credit Note",
+        InvoiceTitle::Estimate => "Estimate",
     };
     let money = money_format(cur);
     let money_bold = money.clone().set_bold();
@@ -628,7 +674,7 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
         .ok_or_else(|| RenderError::Xlsx("cannot build creation date".into()))?;
     wb.set_properties(&DocProperties::new().set_creation_datetime(&created));
     let ws = wb.add_worksheet();
-    ws.set_name("Invoice").map_err(xerr)?;
+    ws.set_name(title).map_err(xerr)?;
     ws.set_column_width(0, 2).map_err(xerr)?;
     ws.set_column_width(1, 14).map_err(xerr)?;
     ws.set_column_width(2, 50).map_err(xerr)?;
@@ -654,7 +700,12 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
         right_rows.push(("Number", n.to_string()));
     }
     if let Some(d) = non_empty(&spec.due_date) {
-        right_rows.push(("Due date", d.to_string()));
+        let label = if spec.title == InvoiceTitle::Estimate {
+            "Valid until"
+        } else {
+            "Due date"
+        };
+        right_rows.push((label, d.to_string()));
     }
     if let Some(id) = non_empty(&spec.customer.external_id) {
         right_rows.push(("Customer ID", id.to_string()));
@@ -766,13 +817,16 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
         }
         r += 1;
     }
+    // The 0-based index after the final line row equals that row's 1-based number. Capture it
+    // before the spacer row advances `r`, so the SUM range stops at the last line row.
+    let last_line_row_1based = first + spec.lines.len() as u32;
     r += 1;
 
     // Totals.
     let (sum_from, sum_to) = if spec.lines.is_empty() {
         (header_row + 1, header_row + 1)
     } else {
-        (first + 1, r) // r is one past the last line (0-based) == last line (1-based)
+        (first + 1, last_line_row_1based)
     };
     let sub_row = r;
     ws.write_string_with_format(r, 3, "Subtotal", &right)
@@ -837,7 +891,7 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
     .map_err(xerr)?;
     write_formula(ws, r, 4, total_formula, spec.total_cents, &money_bold)?;
     r += 1;
-    if spec.paid_cents > 0 {
+    if spec.paid_cents > 0 && spec.title != InvoiceTitle::Estimate {
         ws.write_string_with_format(r, 3, "Paid", &right)
             .map_err(xerr)?;
         ws.write_number_with_format(r, 4, cents_cell_value(spec.paid_cents), &money)
@@ -1059,5 +1113,202 @@ mod tests {
         let first = render_invoice_xlsx(&spec).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1100));
         assert_eq!(first, render_invoice_xlsx(&spec).unwrap());
+    }
+
+    fn estimate_spec() -> InvoiceRenderSpec {
+        let doc: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        serde_json::from_value(doc["estimateSpec"].clone()).unwrap()
+    }
+
+    #[test]
+    fn estimate_spec_fixture_round_trips() {
+        let doc: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let part = doc["estimateSpec"].clone();
+        let spec: InvoiceRenderSpec = serde_json::from_value(part.clone()).unwrap();
+        assert_eq!(spec.title, InvoiceTitle::Estimate);
+        assert_eq!(serde_json::to_value(&spec).unwrap(), part);
+    }
+
+    #[test]
+    fn estimate_pdf_shows_valid_until_not_due_date() {
+        let bytes = render_invoice_pdf(&estimate_spec()).unwrap();
+        assert!(bytes.starts_with(b"%PDF"));
+        assert!(contains(&bytes, "Estimate"));
+        assert!(contains(&bytes, "Valid until: 2026-03-31"));
+        assert!(!contains(&bytes, "Due date:"));
+    }
+
+    #[test]
+    fn invoice_pdf_still_shows_due_date() {
+        let bytes = render_invoice_pdf(&fixture_spec()).unwrap();
+        assert!(contains(&bytes, "Due date: 2026-03-31"));
+        assert!(!contains(&bytes, "Valid until"));
+    }
+
+    #[test]
+    fn estimate_xlsx_uses_valid_until_label() {
+        let bytes = render_invoice_xlsx(&estimate_spec()).unwrap();
+        let mut wb = open_sheet(&bytes);
+        let name = wb.sheet_names()[0].clone();
+        let range = wb.worksheet_range(&name).unwrap();
+        let has_text = |t: &str| {
+            range
+                .used_cells()
+                .any(|(_, _, d)| matches!(d, Data::String(s) if s.contains(t)))
+        };
+        assert!(has_text("Valid until"));
+        assert!(!has_text("Due date"));
+    }
+
+    #[test]
+    fn estimate_pdf_title_number_and_no_paid_rows() {
+        let mut spec = estimate_spec();
+        spec.paid_cents = 5000;
+        spec.balance_cents = spec.total_cents - 5000;
+        let bytes = render_invoice_pdf(&spec).unwrap();
+        assert!(contains(&bytes, "Estimate #: "));
+        assert!(contains(&bytes, spec.number.as_deref().unwrap()));
+        assert!(contains(&bytes, "Valid until: 2026-03-31"));
+        assert!(!contains(&bytes, "Due date"));
+        assert!(!contains(&bytes, "Balance due"));
+        assert!(!contains(&bytes, "Paid"));
+    }
+
+    #[test]
+    fn credit_note_pdf_keeps_due_date_label() {
+        let mut spec = fixture_spec();
+        spec.title = InvoiceTitle::CreditNote;
+        let bytes = render_invoice_pdf(&spec).unwrap();
+        assert!(contains(&bytes, "Due date: 2026-03-31"));
+        assert!(!contains(&bytes, "Valid until"));
+    }
+
+    #[test]
+    fn estimate_xlsx_sheet_and_no_paid_rows() {
+        let mut spec = estimate_spec();
+        spec.paid_cents = 5000;
+        let bytes = render_invoice_xlsx(&spec).unwrap();
+        let mut wb = open_sheet(&bytes);
+        assert_eq!(wb.sheet_names(), vec!["Estimate".to_string()]);
+        let range = wb.worksheet_range("Estimate").unwrap();
+        let has_text = |t: &str| {
+            range
+                .used_cells()
+                .any(|(_, _, d)| matches!(d, Data::String(s) if s == t))
+        };
+        assert!(has_text("Valid until"));
+        assert!(!has_text("Paid"));
+        assert!(!has_text("Balance due"));
+        let formulas = wb.worksheet_formula("Estimate").unwrap();
+        assert!(formulas
+            .used_cells()
+            .any(|(_, _, f)| f.starts_with("SUM(E")));
+        assert!(!has_text("Due date"));
+    }
+
+    #[test]
+    fn estimate_xlsx_is_byte_deterministic() {
+        let spec = estimate_spec();
+        let first = render_invoice_xlsx(&spec).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(first, render_invoice_xlsx(&spec).unwrap());
+    }
+
+    #[test]
+    fn credit_note_xlsx_keeps_due_date_label() {
+        let mut spec = fixture_spec();
+        spec.title = InvoiceTitle::CreditNote;
+        let bytes = render_invoice_xlsx(&spec).unwrap();
+        let mut wb = open_sheet(&bytes);
+        let range = wb.worksheet_range("Credit Note").unwrap();
+        assert!(range
+            .used_cells()
+            .any(|(_, _, d)| matches!(d, Data::String(s) if s == "Due date")));
+    }
+
+    #[test]
+    fn wrap_block_wraps_and_preserves_words() {
+        let words: Vec<String> = (0..40).map(|i| format!("w{i}x")).collect();
+        let long = words.join(" ");
+        assert!(long.len() >= 150);
+        let out = wrap_block(std::slice::from_ref(&long), 42);
+        assert!(out.len() > 1);
+        assert!(out.iter().all(|p| p.chars().count() <= 42), "{out:?}");
+        assert_eq!(out.join(" "), long);
+    }
+
+    #[test]
+    fn wrap_block_hard_splits_long_words() {
+        let word = "x".repeat(100);
+        let out = wrap_block(std::slice::from_ref(&word), 42);
+        assert!(out.iter().all(|p| p.chars().count() <= 42));
+        assert_eq!(out.concat(), word);
+        let multi = "é".repeat(90);
+        let out = wrap_block(std::slice::from_ref(&multi), 42);
+        assert_eq!(out.concat(), multi);
+        assert_eq!(wrap_block(&[String::new()], 42), vec![String::new()]);
+        assert!(wrap_block(&[], 42).is_empty());
+    }
+
+    #[test]
+    fn long_addresses_render_and_stay_one_page() {
+        let mut spec = fixture_spec();
+        let long: String = (0..50)
+            .map(|i| format!("wd{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(long.len() >= 200);
+        spec.business.address_lines = vec![long.clone()];
+        spec.customer.address_lines = vec![long.clone()];
+        spec.customer.emails = (0..3).map(|i| format!("someone{i}@example.test")).collect();
+        let bytes = render_invoice_pdf(&spec).unwrap();
+        assert!(bytes.starts_with(b"%PDF"));
+        assert_eq!(page_count(&bytes), 1);
+        // The unwrapped line is never drawn as one string; its wrapped head is.
+        assert!(!contains(&bytes, &long));
+        assert!(contains(
+            &bytes,
+            &wrap_block(std::slice::from_ref(&long), 42)[0]
+        ));
+    }
+
+    fn sum_formula(spec: &InvoiceRenderSpec) -> (String, u32) {
+        let bytes = render_invoice_xlsx(spec).unwrap();
+        let mut wb = open_sheet(&bytes);
+        let name = wb.sheet_names()[0].clone();
+        let range = wb.worksheet_range(&name).unwrap();
+        let header = range
+            .used_cells()
+            .find(|(_, _, d)| matches!(d, Data::String(s) if s == "Line Total"))
+            .map(|(r, _, _)| r as u32 + range.start().unwrap().0)
+            .unwrap();
+        let formulas = wb.worksheet_formula(&name).unwrap();
+        let f = formulas
+            .used_cells()
+            .map(|(_, _, f)| f.clone())
+            .find(|f| f.starts_with("SUM(E"))
+            .unwrap();
+        (f, header)
+    }
+
+    #[test]
+    fn sum_range_is_exact_for_n_lines() {
+        for n in [2usize, 60] {
+            let mut spec = fixture_spec();
+            let line = spec.lines[0].clone();
+            spec.lines = (0..n).map(|_| line.clone()).collect();
+            let (f, header) = sum_formula(&spec);
+            // header is 0-based; first line 1-based = header + 2.
+            let first_1 = header + 2;
+            assert_eq!(f, format!("SUM(E{first_1}:E{})", first_1 + n as u32 - 1));
+        }
+    }
+
+    #[test]
+    fn sum_range_for_empty_lines_is_single_row() {
+        let mut spec = fixture_spec();
+        spec.lines.clear();
+        let (f, header) = sum_formula(&spec);
+        assert_eq!(f, format!("SUM(E{0}:E{0})", header + 1));
     }
 }

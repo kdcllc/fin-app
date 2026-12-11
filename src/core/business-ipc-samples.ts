@@ -7,6 +7,7 @@ import type {
   ExistingInvoiceDocument,
   InvoiceArchiveError,
   InvoiceRenderSpec,
+  StatementRenderSpec,
   TrackerReadError,
   TrackerWorkbook,
 } from "./business-types";
@@ -53,7 +54,7 @@ export const SAMPLE_RENDER_SPEC: InvoiceRenderSpec = {
     },
     {
       kind: "item",
-      date: null,
+      date: "2026-02-15",
       description: "Setup fee",
       quantityMilli: 1000,
       unitPriceCents: 5000,
@@ -76,6 +77,55 @@ export const SAMPLE_RENDER_SPEC: InvoiceRenderSpec = {
   thankYouMessage: "Thank you for your business!",
 };
 
+export const SAMPLE_ESTIMATE_RENDER_SPEC: InvoiceRenderSpec = {
+  ...SAMPLE_RENDER_SPEC,
+  title: "Estimate",
+  number: "Q-20260001",
+  paidCents: 0,
+  balanceCents: 73319,
+};
+
+export const SAMPLE_STATEMENT_SPEC: StatementRenderSpec = {
+  currency: "USD",
+  asOf: "2026-04-15",
+  business: SAMPLE_RENDER_SPEC.business,
+  customer: SAMPLE_RENDER_SPEC.customer,
+  openInvoices: [
+    {
+      number: "20260001",
+      issueDate: "2026-03-01",
+      dueDate: "2026-03-31",
+      totalCents: 73319,
+      paidCents: 10000,
+      creditedCents: 0,
+      balanceCents: 63319,
+      daysOverdue: 15,
+    },
+    {
+      number: "20260002",
+      issueDate: "2026-04-01",
+      dueDate: "2026-05-01",
+      totalCents: 25000,
+      paidCents: 0,
+      creditedCents: 5000,
+      balanceCents: 20000,
+      daysOverdue: 0,
+    },
+  ],
+  aging: [
+    { label: "Current", amountCents: 20000 },
+    { label: "1-30", amountCents: 63319 },
+    { label: "31-60", amountCents: 0 },
+    { label: "61-90", amountCents: 0 },
+    { label: "90+", amountCents: 0 },
+  ],
+  recentPayments: [{ paidDate: "2026-03-20", invoiceNumber: "20260001", amountCents: 10000 }],
+  paymentsSince: "2026-01-15",
+  totalDueCents: 83319,
+  paymentInstructions: "Wire to account 000",
+  remitTo: "PO Box 1, Springfield",
+};
+
 export const SAMPLE_ARCHIVED_FILE: ArchivedInvoiceFile = {
   kind: "pdf",
   archivedPath: "/books/invoices/Sample Customer/2026/20260001.pdf",
@@ -94,6 +144,7 @@ export const SAMPLE_EXISTING_DOCUMENT: ExistingInvoiceDocument = {
 /** The `render-spec.json` fixture body. */
 export const SAMPLE_RENDER_FIXTURE = {
   spec: SAMPLE_RENDER_SPEC,
+  estimateSpec: SAMPLE_ESTIMATE_RENDER_SPEC,
   archived: SAMPLE_ARCHIVED_FILE,
   existing: SAMPLE_EXISTING_DOCUMENT,
 };

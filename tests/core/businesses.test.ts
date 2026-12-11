@@ -219,6 +219,28 @@ describe("raiseNextSeq", () => {
     await raiseNextSeq(repos, b.id, 3, 2027);
     expect((await getBusiness(repos, b.id))!.next_seq).toBe(9);
   });
+
+  it("never moves seq_year backwards when yearly reset is off, for both series", async () => {
+    const b = await createBusiness(repos, { name: "A", seq_reset_yearly: false });
+    await raiseNextSeq(repos, b.id, 5, 2026);
+    await raiseNextSeq(repos, b.id, 8, 2025);
+    let cur = (await getBusiness(repos, b.id))!;
+    expect([cur.next_seq, cur.seq_year]).toEqual([8, 2026]);
+    await raiseNextSeq(repos, b.id, 9, 2027);
+    cur = (await getBusiness(repos, b.id))!;
+    expect([cur.next_seq, cur.seq_year]).toEqual([9, 2027]);
+    await raiseNextSeq(repos, b.id, 4, 2026, "credit_note");
+    await raiseNextSeq(repos, b.id, 6, 2024, "credit_note");
+    cur = (await getBusiness(repos, b.id))!;
+    expect([cur.credit_next_seq, cur.credit_seq_year]).toEqual([6, 2026]);
+  });
+
+  it("sets the seq year when raising from a null year with yearly reset off", async () => {
+    const b = await createBusiness(repos, { name: "A", seq_reset_yearly: false });
+    await raiseNextSeq(repos, b.id, 3, 2025);
+    const cur = (await getBusiness(repos, b.id))!;
+    expect([cur.next_seq, cur.seq_year]).toEqual([3, 2025]);
+  });
 });
 
 describe("customers", () => {
@@ -346,6 +368,22 @@ describe("custom fields", () => {
       saveCustomFields(repos, owner, [{ label: "  ", value: "2" }]),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(await listCustomFields(repos, owner)).toHaveLength(1);
+  });
+
+  it("reports a missing owner as a readable ValidationError, not a raw FK failure", async () => {
+    const fields = [{ label: "A", value: "1" }];
+    const invoice = saveCustomFields(repos, { invoice_id: 42 }, fields);
+    await expect(invoice).rejects.toBeInstanceOf(ValidationError);
+    await expect(invoice).rejects.toThrow("invoice 42 not found");
+    await expect(saveCustomFields(repos, { customer_id: 7 }, fields)).rejects.toThrow(
+      "customer 7 not found",
+    );
+    await expect(saveCustomFields(repos, { business_id: 9 }, fields)).rejects.toThrow(
+      "business 9 not found",
+    );
+    await expect(saveCustomFields(repos, { invoice_id: 42 }, fields)).rejects.not.toThrow(
+      /FOREIGN KEY/i,
+    );
   });
 });
 

@@ -355,6 +355,82 @@ mod tests {
     }
 
     #[test]
+    fn file_sha256_matches_known_vector() {
+        let dir = temp_dir("sha");
+        let file = dir.join("abc.xlsx");
+        std::fs::write(&file, b"abc").unwrap();
+        assert_eq!(
+            compute_file_sha256(&file).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(
+            compute_file_sha256(&file).unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn false_and_error_cells_keep_their_documented_text() {
+        let f = convert_cell(1, 2, &Data::Bool(false));
+        assert_eq!((f.kind, f.text.as_str()), (TrackerCellKind::Bool, "FALSE"));
+        assert_eq!((f.row, f.col, f.iso_date), (1, 2, None));
+        let e = convert_cell(0, 0, &Data::Error(calamine::CellErrorType::Div0));
+        assert_eq!(
+            (e.kind, e.text.as_str()),
+            (TrackerCellKind::Error, "#DIV/0!")
+        );
+        let na = convert_cell(0, 0, &Data::Error(calamine::CellErrorType::NA));
+        assert_eq!(
+            (na.kind, na.text.as_str()),
+            (TrackerCellKind::Error, "#N/A")
+        );
+        assert_eq!(e.iso_date, None);
+    }
+
+    #[test]
+    fn iso_datetime_cell_converts_to_the_iso_date() {
+        let cell = convert_cell(0, 0, &Data::DateTimeIso("2026-03-25T10:30:00".to_string()));
+        assert_eq!(cell.kind, TrackerCellKind::Date);
+        assert_eq!(cell.iso_date.as_deref(), Some("2026-03-25"));
+        assert_eq!(cell.text, "2026-03-25T10:30:00");
+        let bad = convert_cell(0, 0, &Data::DateTimeIso("garbage".to_string()));
+        assert_eq!((bad.kind, bad.iso_date), (TrackerCellKind::Date, None));
+    }
+
+    #[test]
+    fn corrupt_worksheet_data_is_a_read_failed_error() {
+        let dir = temp_dir("corrupt");
+        let file = dir.join("t.xlsx");
+        build_workbook(&file);
+        let mut bytes = std::fs::read(&file).unwrap();
+        let name = b"xl/worksheets/sheet1.xml";
+        let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
+        let extra = u16::from_le_bytes([bytes[at - 4], bytes[at - 3]]) as usize;
+        let data = at + name.len() + extra;
+        for byte in &mut bytes[data..data + 8] {
+            *byte ^= 0xFF;
+        }
+        let bad = dir.join("corrupt.xlsx");
+        std::fs::write(&bad, &bytes).unwrap();
+        let path = bad.to_string_lossy().into_owned();
+        match read_tracker_workbook(path.clone()) {
+            Err(TrackerReadError::ReadFailed {
+                path: p,
+                sheet_name,
+                message,
+            }) => {
+                assert_eq!(p, path);
+                assert_eq!(sheet_name, "Invoices 2025-2026");
+                assert!(!message.is_empty());
+            }
+            other => panic!("expected read_failed, got {other:?}"),
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn merge_keeps_formula_only_cell_with_empty_cache() {
         let mut values: Range<Data> = Range::new((0, 0), (1, 1));
         values.set_value((0, 0), Data::Float(2.0));
