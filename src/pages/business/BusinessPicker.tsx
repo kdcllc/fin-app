@@ -1,0 +1,62 @@
+/**
+ * Picks the active business for the Business pages. Lists active businesses, selects the default
+ * one when nothing is chosen, and renders nothing when only one business exists. The choice lives
+ * in the parent's component state only (nothing is persisted).
+ *
+ * `repos` is required in addition to the frozen `{ value, onChange }` pair: the picker reads the
+ * business list through `src/core`.
+ */
+import { useEffect, useState } from "react";
+import { Field, Select } from "../../components";
+import { listBusinesses, type Business, type Repositories } from "../../core";
+
+export interface BusinessPickerProps {
+  repos: Repositories;
+  value: number | null;
+  onChange: (id: number) => void;
+}
+
+export function BusinessPicker({ repos, value, onChange }: BusinessPickerProps) {
+  const [businesses, setBusinesses] = useState<Business[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listBusinesses(repos)
+      .then((list) => {
+        if (!cancelled) setBusinesses(list);
+      })
+      .catch(() => {
+        if (!cancelled) setBusinesses([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos]);
+
+  const valid = businesses !== null && businesses.some((b) => b.id === value);
+  const fallbackId =
+    businesses === null || businesses.length === 0
+      ? null
+      : (businesses.find((b) => b.is_default) ?? businesses[0]).id;
+
+  useEffect(() => {
+    if (!valid && fallbackId !== null) onChange(fallbackId);
+  }, [valid, fallbackId, onChange]);
+
+  if (businesses === null || businesses.length <= 1) return null;
+
+  return (
+    <Field label="Business" className="business-picker">
+      <Select
+        value={valid && value !== null ? String(value) : ""}
+        onChange={(event) => onChange(Number(event.target.value))}
+      >
+        {businesses.map((b) => (
+          <option key={b.id} value={String(b.id)}>
+            {b.name}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+}

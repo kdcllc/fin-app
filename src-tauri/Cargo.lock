@@ -1333,6 +1333,7 @@ dependencies = [
 name = "fin-app"
 version = "0.10.0"
 dependencies = [
+ "base64 0.22.1",
  "calamine",
  "flate2",
  "futures-util",

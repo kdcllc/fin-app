@@ -70,6 +70,9 @@ import { createImportLogRepo, type ImportLogRepo } from "./repositories/import-l
 import { createPaymentsRepo, type PaymentsRepo } from "./repositories/payments";
 import { createPayeesRepo, type PayeesRepo } from "./repositories/payees";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
+import { createBusinessesRepo } from "./repositories/businesses";
+import { createInvoicesRepo } from "./repositories/invoices";
+import { createInvoicePaymentsRepo } from "./repositories/invoice-payments";
 import { linkReportDatabase } from "./report-db-link";
 import {
   allTimeWindow,
@@ -283,6 +286,15 @@ export * from "./change-set-types";
 export * from "./change-sets";
 export * from "./txf-types";
 export * from "./txf";
+export * from "./business-types";
+export * from "./business-parse";
+export * from "./businesses";
+export * from "./invoice-numbering";
+export * from "./invoice-math";
+export * from "./invoices";
+export * from "./invoice-matching";
+export * from "./receivables";
+export * from "./tracker-import";
 export { createTaxLinesRepo, resolveEffectiveTaxLines };
 export type { TaxLinesRepo };
 export type {
@@ -513,6 +525,9 @@ export type {
 /** Every repository, wired to one database connection. */
 export interface Repositories {
   accounts: AccountsRepo;
+  businesses: ReturnType<typeof createBusinessesRepo>;
+  invoices: ReturnType<typeof createInvoicesRepo>;
+  invoicePayments: ReturnType<typeof createInvoicePaymentsRepo>;
   agentQueries: AgentQueriesRepo;
   chat: ChatRepo;
   changeSets: ChangeSetsRepo;
@@ -544,6 +559,9 @@ export function createRepositories(db: Database): Repositories {
     const ledger = createLedgerRepo(database);
     const repos: Repositories = {
       accounts: createAccountsRepo(database, ledger),
+      businesses: createBusinessesRepo(database),
+      invoices: createInvoicesRepo(database),
+      invoicePayments: createInvoicePaymentsRepo(database),
       agentQueries: createAgentQueriesRepo(database),
       chat: createChatRepo(database),
       changeSets: createChangeSetsRepo(database),

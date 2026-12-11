@@ -5,6 +5,8 @@ mod gnucash_reader;
 mod gnucash_xml;
 mod hardware;
 mod import_archive;
+mod invoice_archive;
+mod invoice_render;
 mod llm_ollama;
 mod llm_types;
 mod ocr;
@@ -22,6 +24,7 @@ mod shared_lock;
 mod shared_sync;
 mod shared_types;
 mod statement_file;
+mod tracker_reader;
 mod txf_file;
 mod window_layout;
 mod xlsx_reader;
@@ -236,6 +239,10 @@ pub fn run() {
             ocr::ocr_pdf_page,
             txf_file::write_txf_file,
             import_archive::archive_import_file,
+            invoice_archive::archive_invoice_documents,
+            invoice_archive::attach_invoice_file,
+            invoice_archive::read_logo_png,
+            tracker_reader::read_tracker_workbook,
             llm_ollama::llm_status,
             llm_ollama::llm_list_models,
             llm_ollama::llm_loaded_models,

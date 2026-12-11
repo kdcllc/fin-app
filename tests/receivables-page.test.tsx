@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  createBusiness,
+  createCustomer,
+  createDraft,
+  issueInvoice,
+  recordManualPayment,
+  setDepositAccounts,
+  type Business,
+  type Customer,
+  type Repositories,
+} from "../src/core";
+import { openTestDb, type TestDb } from "./support/test-db";
+import { ReceivablesPage } from "../src/pages/business/ReceivablesPage";
+import { DashboardPage } from "../src/pages/DashboardPage";
+
+let t: TestDb;
+let repos: Repositories;
+let biz: Business;
+let alpha: Customer;
+let beta: Customer;
+const onOpenPage = vi.fn();
+
+function isoDaysAgo(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+async function issued(customerId: number, cents: number, issueDaysAgo: number) {
+  const d = await createDraft(repos, {
+    business_id: biz.id,
+    customer_id: customerId,
+    lines: [
+      { kind: "item", description: "Service", quantity_milli: 1000, unit_price_cents: cents },
+    ],
+  });
+  return issueInvoice(repos, d.id, { issueDate: isoDaysAgo(issueDaysAgo) });
+}
+
+beforeEach(async () => {
+  t = openTestDb();
+  repos = t.repos;
+  onOpenPage.mockReset();
+  biz = await createBusiness(repos, { name: "Acme Studio", payment_terms_days: 30 });
+  alpha = await createCustomer(repos, { business_id: biz.id, name: "Alpha Co" });
+  beta = await createCustomer(repos, { business_id: biz.id, name: "Beta LLC" });
+});
+
+afterEach(() => {
+  cleanup();
+  t.close();
+});
+
+async function cellsOf(tableName: string, rowText: string): Promise<string[]> {
+  const table = await screen.findByRole("table", { name: tableName });
+  await within(table).findAllByText(rowText);
+  const cell = within(table).getAllByText(rowText).at(-1) as HTMLElement;
+  const row = cell.closest("tr") as HTMLElement;
+  return within(row)
+    .getAllByRole("cell")
+    .map((c) => c.textContent ?? "");
+}
+
+describe("ReceivablesPage", () => {
+  it("renders tiles, aging buckets, overdue ordering and customer balances in cents", async () => {
+    const current = await issued(alpha.id, 10000, 5); // due in 25 days -> current
+    const b1 = await issued(alpha.id, 20000, 45); // 15 days overdue -> 1-30
+    const b2 = await issued(beta.id, 30000, 100); // 70 days overdue -> 61-90
+    const b3 = await issued(beta.id, 5050, 200); // 170 days overdue -> 90+
+    await recordManualPayment(repos, b1.id, { amount_cents: 5000, paid_date: isoDaysAgo(1) });
+
+    render(<ReceivablesPage repos={repos} onOpenPage={onOpenPage} />);
+
+    const tiles = await screen.findByLabelText("Receivables summary");
+    expect(within(tiles).getByText("Open invoices").parentElement?.textContent).toContain("4");
+    expect(within(tiles).getByText("Overdue invoices").parentElement?.textContent).toContain(
+      "$500.50",
+    );
+
+    // total open: 100 + 150 + 300 + 50.50 = 600.50
+    expect(within(tiles).getByText("Open invoices").parentElement?.textContent).toContain(
+      "$600.50",
+    );
+
+    const alphaRow = await cellsOf("Aging", "Alpha Co");
+    expect(alphaRow[1]).toContain("100.00"); // current
+    expect(alphaRow[2]).toContain("150.00"); // 1-30
+    const total = await cellsOf("Aging", "Total");
+    expect(total[4]).toContain("300.00"); // 61-90
+    expect(total[5]).toContain("50.50"); // 90+
+    expect(total[6]).toContain("600.50");
+
+    const overdue = await screen.findByRole("table", { name: "Overdue invoices" });
+    const numbers = within(overdue)
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(numbers).toEqual([b3.number, b2.number, b1.number]);
+    expect(within(overdue).queryByText(current.number as string)).toBeNull();
+
+    const bal = await cellsOf("Customer balances", "Alpha Co");
+    expect(bal[1]).toContain("300.00"); // invoiced
+    expect(bal[3]).toContain("50.00"); // paid
+    expect(bal[4]).toContain("250.00"); // open
+    expect(bal[5]).toContain("150.00"); // overdue
+
+    await userEvent.click(
+      within(overdue).getByRole("button", { name: `Open invoice ${b2.number}` }),
+    );
+    expect(onOpenPage).toHaveBeenCalledWith("invoices", { invoiceId: b2.id });
+  });
+});
+
+describe("Dashboard accounts receivable card", () => {
+  it("shows overdue and open amounts with a link to Receivables", async () => {
+    await issued(alpha.id, 20000, 45);
+    render(<DashboardPage repos={repos} onOpenPage={onOpenPage} />);
+    const card = (await screen.findByText("Accounts receivable")).closest("section") as HTMLElement;
+    expect(within(card).getAllByText("$200.00")).toHaveLength(2); // overdue + open
+    expect(within(card).getByText("1 overdue invoice")).toBeTruthy();
+    await userEvent.click(within(card).getByRole("button", { name: "Open Receivables" }));
+    expect(onOpenPage).toHaveBeenCalledWith("receivables");
+  });
+
+  it("hides the link when onOpenPage is absent", async () => {
+    await issued(alpha.id, 20000, 45);
+    render(<DashboardPage repos={repos} />);
+    await screen.findByText("Accounts receivable");
+    expect(screen.queryByRole("button", { name: "Open Receivables" })).toBeNull();
+  });
+
+  it("appears for unmatched deposits alone", async () => {
+    const root = await t.db.select<{ id: number }>(
+      "SELECT id FROM accounts WHERE system_role = 'root_asset'",
+    );
+    const inc = await t.db.select<{ id: number }>(
+      "SELECT id FROM accounts WHERE system_role = 'root_income'",
+    );
+    const acct = (
+      await t.db.execute("INSERT INTO accounts (name, type, parent_id) VALUES ('Chk','ASSET',?)", [
+        root[0].id,
+      ])
+    ).lastInsertId;
+    const txn = (await t.db.execute("INSERT INTO transactions (date) VALUES ('2026-01-02')"))
+      .lastInsertId;
+    await t.db.execute(
+      "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (?, ?, 500), (?, ?, -500)",
+      [txn, acct, txn, inc[0].id],
+    );
+    await setDepositAccounts(repos, biz.id, [acct]);
+    render(<DashboardPage repos={repos} onOpenPage={onOpenPage} />);
+    await screen.findByText("Accounts receivable");
+  });
+
+  it("is absent with no open invoices or deposits", async () => {
+    render(<DashboardPage repos={repos} onOpenPage={onOpenPage} />);
+    await screen.findByText("Due this month");
+    await waitFor(() => expect(screen.queryByText("Accounts receivable")).toBeNull());
+  });
+
+  it("is absent with partial repository stubs and shows no error", async () => {
+    await issued(alpha.id, 20000, 45);
+    const partial = { ...repos, businesses: undefined } as unknown as Repositories;
+    render(<DashboardPage repos={partial} onOpenPage={onOpenPage} />);
+    await screen.findByText("Due this month");
+    expect(screen.queryByText("Accounts receivable")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("is absent when the summary query fails", async () => {
+    await issued(alpha.id, 20000, 45);
+    const failing = {
+      ...repos,
+      invoicePayments: {
+        ...repos.invoicePayments,
+        listDeposits: () => Promise.reject(new Error("boom")),
+      },
+    } as unknown as Repositories;
+    render(<DashboardPage repos={failing} onOpenPage={onOpenPage} />);
+    await screen.findByText("Due this month");
+    expect(screen.queryByText("Accounts receivable")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

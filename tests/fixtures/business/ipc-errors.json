@@ -1,0 +1,45 @@
+{
+  "archive": [
+    {
+      "kind": "no_book_open"
+    },
+    {
+      "kind": "io",
+      "message": "disk full"
+    },
+    {
+      "kind": "render",
+      "message": "pdf failed"
+    },
+    {
+      "kind": "invalid_logo"
+    },
+    {
+      "kind": "not_implemented"
+    }
+  ],
+  "tracker": [
+    {
+      "kind": "missing_file",
+      "path": "/x/missing.xlsx"
+    },
+    {
+      "kind": "non_xlsx",
+      "path": "/x/file.csv"
+    },
+    {
+      "kind": "open_failed",
+      "path": "/x/a.xlsx",
+      "message": "corrupt"
+    },
+    {
+      "kind": "read_failed",
+      "path": "/x/a.xlsx",
+      "sheetName": "Tracker A",
+      "message": "bad cell"
+    },
+    {
+      "kind": "not_implemented"
+    }
+  ]
+}

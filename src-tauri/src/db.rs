@@ -83,6 +83,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (17, include_str!("../migrations/0017_txf_codes.sql")),
     (18, include_str!("../migrations/0018_import_archive.sql")),
+    (
+        19,
+        include_str!("../migrations/0019_business_invoicing.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1146,14 +1150,23 @@ mod tests {
         "account_view_state",
         "account_views",
         "accounts",
+        "business_deposit_accounts",
+        "businesses",
         "change_set_items",
         "change_sets",
         "chat_conversations",
         "chat_messages",
         "chat_tool_calls",
         "csv_profiles",
+        "custom_fields",
+        "customers",
         "gnucash_import_links",
         "import_log",
+        "invoice_deposit_ignores",
+        "invoice_documents",
+        "invoice_lines",
+        "invoice_payments",
+        "invoices",
         "legacy_category_map",
         "payees",
         "pdf_layouts",
@@ -1262,7 +1275,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 18, "latest migration should be version 18");
+        assert_eq!(LATEST_VERSION, 19, "latest migration should be version 19");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2124,7 +2137,7 @@ mod tests {
         )
         .unwrap();
 
-        apply_migrations(&mut conn, &MIGRATIONS[17..]).unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[17..18]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 18);
 
         let si: (String, i64, Option<String>, Option<String>) = conn

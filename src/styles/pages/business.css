@@ -1,0 +1,49 @@
+/* Business invoicing: invoice status badge, settings helpers, custom-fields editor. */
+
+.invoice-status {
+  display: inline-block;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: 0.8em;
+  font-weight: 500;
+  border: 1px solid currentColor;
+  color: inherit;
+  text-decoration: none;
+}
+
+.invoice-status--overdue {
+  color: var(--color-negative);
+  font-weight: 700;
+}
+
+.invoice-status--paid {
+  color: var(--color-positive);
+}
+
+.invoice-status--void {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.business-logo-preview {
+  max-height: 64px;
+  max-width: 200px;
+  object-fit: contain;
+}
+
+.business-list-item {
+  list-style: none;
+}
+
+.custom-fields-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.custom-fields-editor__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto auto auto;
+  gap: var(--space-2);
+  align-items: center;
+}

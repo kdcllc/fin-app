@@ -11,6 +11,8 @@ export interface CommandPaletteProps {
   onClose: () => void;
   onSelectPage: (pageId: PageId) => void;
   onOpenRegister: (accountId: number) => void;
+  /** Include Business-group pages (an active business exists). Default false. */
+  showBusiness?: boolean;
 }
 
 type PaletteEntry =
@@ -32,6 +34,10 @@ function flattenPostable(nodes: AccountTreeNode[], prefix: string, out: PaletteE
   }
 }
 
+function pageGroupOf(id: PageId) {
+  return PAGES.find((p) => p.id === id)?.group;
+}
+
 const PAGE_ENTRIES: PaletteEntry[] = PAGES.map((p) => ({
   key: `page:${p.id}`,
   kind: "page",
@@ -41,11 +47,12 @@ const PAGE_ENTRIES: PaletteEntry[] = PAGES.map((p) => ({
 
 interface BodyProps {
   repos: Repositories;
+  pageEntries: PaletteEntry[];
   onSelect: (entry: PaletteEntry) => void;
 }
 
 /** Mounted only while the dialog is open, so query and accounts reset on every open. */
-function PaletteBody({ repos, onSelect }: BodyProps) {
+function PaletteBody({ repos, pageEntries, onSelect }: BodyProps) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [accounts, setAccounts] = useState<PaletteEntry[]>([]);
@@ -77,9 +84,9 @@ function PaletteBody({ repos, onSelect }: BodyProps) {
 
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const all = [...PAGE_ENTRIES, ...accounts];
+    const all = [...pageEntries, ...accounts];
     return needle === "" ? all : all.filter((e) => e.label.toLowerCase().includes(needle));
-  }, [query, accounts]);
+  }, [query, accounts, pageEntries]);
 
   const activeIndex = Math.min(active, Math.max(results.length - 1, 0));
   const activeEntry = results[activeIndex];
@@ -165,7 +172,15 @@ export function CommandPalette({
   onClose,
   onSelectPage,
   onOpenRegister,
+  showBusiness = false,
 }: CommandPaletteProps) {
+  const pageEntries = useMemo(
+    () =>
+      showBusiness
+        ? PAGE_ENTRIES
+        : PAGE_ENTRIES.filter((e) => e.kind !== "page" || pageGroupOf(e.pageId) !== "Business"),
+    [showBusiness],
+  );
   function handleSelect(entry: PaletteEntry) {
     if (entry.kind === "page") onSelectPage(entry.pageId);
     else onOpenRegister(entry.accountId);
@@ -183,7 +198,7 @@ export function CommandPalette({
         </p>
       }
     >
-      <PaletteBody repos={repos} onSelect={handleSelect} />
+      <PaletteBody repos={repos} pageEntries={pageEntries} onSelect={handleSelect} />
     </Dialog>
   );
 }

@@ -28,6 +28,8 @@ import {
   TextInput,
 } from "../components";
 import { AiSettingsSection } from "./AiSettingsSection";
+import { BusinessSettingsSection } from "./settings/BusinessSettingsSection";
+import type { Repositories } from "../core";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import {
   closeSharedBook,
@@ -75,6 +77,10 @@ interface SettingsPageProps {
   appBusy?: boolean;
   /** Optional hook for app-level busy-guard during backup restore. */
   onBusyChange?: (busy: boolean) => void;
+  /** Enables the Business section when given. */
+  repos?: Repositories;
+  /** Called after a business is created, changed or archived. */
+  onBusinessesChanged?: () => void;
 }
 
 function backupsFolderPath(bookPath: string | null): string | null {
@@ -133,6 +139,8 @@ export function SettingsPage({
   onUpdate,
   appBusy = false,
   onBusyChange,
+  repos,
+  onBusinessesChanged = () => {},
 }: SettingsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
@@ -799,6 +807,17 @@ export function SettingsPage({
           >
             <AiSettingsSection />
           </section>
+
+          {repos !== undefined && (
+            <section
+              id="settings-business"
+              className="settings-section"
+              tabIndex={-1}
+              aria-label="Business"
+            >
+              <BusinessSettingsSection repos={repos} onBusinessesChanged={onBusinessesChanged} />
+            </section>
+          )}
         </div>
       </div>
 

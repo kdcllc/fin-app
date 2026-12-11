@@ -132,7 +132,7 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; the Business tables bring it to schema version 19), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Ask page** — a local chat over the open book. It uses only a local Ollama model over
@@ -162,6 +162,24 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   can export a TXF file: choose Summary or Detail and a year, preview the records and any
   skipped lines, then write the file. The TXF codes come from a migration; the HSA lines
   have no code.
+- **Business** — a sidebar section (hidden until an active business exists) with Invoices,
+  Customers, Deposits & Matching, and Receivables; Settings → Business manages one or
+  more businesses with a default business, each with a logo (PNG, up to 1 MB), an invoice
+  numbering pattern (optionally reset yearly), payment terms, payment instructions, a tax
+  rate, deposit accounts, and custom fields printed on invoices. Invoices have hourly,
+  item, and expense lines with tax and discount; you can issue, mark sent, void, create a
+  credit note, write off, or duplicate an invoice, and back-fill a past invoice with its
+  own number and attach its original file. A PDF and an XLSX are generated into
+  `invoices/<customer>/<year>/` next to the book (next to the shared book when shared);
+  an existing file is never overwritten, and an unchanged invoice is not regenerated.
+  Payments are tracked on a cash basis by linking existing ledger deposits (the ledger
+  is never changed): Deposits & Matching suggests matches, including one deposit paying
+  several invoices, lets you link a deposit by hand, including partial amounts, and lets you ignore
+  deposits that are not invoice payments; a payment can be unlinked. An invoice's "Record payment" records a payment without a deposit. Receivables shows
+  aging buckets and customer balances, and the Dashboard has an "Accounts receivable"
+  card. A tracker import wizard reads a tracker xlsx workbook (the sheet can have any name; you
+  pick the sheet or sheets) and imports every cell or lists it as unparsed; it proposes
+  deposit links, is safe to re-run, and numbering continues after imported invoice numbers that match the business's pattern.
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and
   prompts to restart; release publishing is documented in
   [docs/RELEASING.md](docs/RELEASING.md).

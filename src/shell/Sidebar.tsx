@@ -11,6 +11,8 @@ export interface SidebarProps {
   onSelectPage: (id: PageId) => void;
   onToggleCollapsed: () => void;
   onOpenSearch: () => void;
+  /** Show the Business group (an active business exists). Default false. */
+  showBusiness?: boolean;
 }
 
 interface NavItemProps {
@@ -45,6 +47,7 @@ export function Sidebar({
   onSelectPage,
   onToggleCollapsed,
   onOpenSearch,
+  showBusiness = false,
 }: SidebarProps) {
   const settingsPage = pageDef("settings");
   return (
@@ -88,7 +91,7 @@ export function Sidebar({
         )}
       </button>
       <div className="sidebar__nav">
-        {SIDEBAR_GROUPS.map((group) => (
+        {SIDEBAR_GROUPS.filter((group) => showBusiness || group !== "Business").map((group) => (
           <div key={group} className="nav-group" role="group" aria-label={group}>
             {collapsed ? null : <div className="nav-group__title">{group}</div>}
             {PAGES.filter((p) => p.group === group).map((p) => (
