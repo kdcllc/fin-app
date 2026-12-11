@@ -1,9 +1,25 @@
 // @vitest-environment jsdom
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Repositories } from "../src/core";
+
+const dashboardSpy = vi.hoisted(() => ({ calls: [] as Array<{ year: number; month: number }> }));
+
+vi.mock("../src/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/core")>();
+  return {
+    ...actual,
+    getRecurringDashboardMonth: (
+      repos: Parameters<typeof actual.getRecurringDashboardMonth>[0],
+      opts: Parameters<typeof actual.getRecurringDashboardMonth>[1],
+    ) => {
+      dashboardSpy.calls.push({ year: opts.year, month: opts.month });
+      return actual.getRecurringDashboardMonth(repos, opts);
+    },
+  };
+});
 import { DashboardPage } from "../src/pages/DashboardPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -482,5 +498,23 @@ describe("DashboardPage", () => {
       "Suggestion due day must be from 1 to 31.",
     );
     expect(await t.repos.recurringBills.list()).toHaveLength(0);
+  });
+
+  it("falls back to the current year for an invalid initialYear and rejects an invalid typed year", async () => {
+    dashboardSpy.calls.length = 0;
+    render(<DashboardPage repos={db().repos} initialYear={0} initialMonth={1} />);
+    await screen.findByText(NO_DEFINITIONS);
+    const currentYear = new Date().getFullYear();
+    const yearInput = screen.getByLabelText("Dashboard year") as HTMLInputElement;
+    expect(yearInput.value).toBe(String(currentYear));
+    expect(document.body.textContent).not.toMatch(/\b0-\d\d/);
+    expect(dashboardSpy.calls.every((c) => c.year === currentYear)).toBe(true);
+
+    dashboardSpy.calls.length = 0;
+    fireEvent.change(yearInput, { target: { value: "0" } });
+    expect(await screen.findByText("Enter a year between 1900 and 2200")).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(dashboardSpy.calls.some((c) => c.year === 0)).toBe(false);
+    expect(document.body.textContent).not.toMatch(/\b0-\d\d/);
   });
 });

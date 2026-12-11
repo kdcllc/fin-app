@@ -270,7 +270,7 @@ describe("updateTransaction / deleteTransaction", () => {
       "Transaction on 2025-03-01 is reconciled and cannot be deleted. Un-reconcile it in the Register first.",
     );
     await expect(updateTransaction(ledger, original.id, pay("2025-03-02", 5))).rejects.toThrow(
-      "Transaction on 2025-03-01 is reconciled and cannot be edited. Un-reconcile it in the Register first.",
+      "Transaction on 2025-03-01 is reconciled: only the category, payee and memo can change. Un-reconcile it in the Register to change the amount, date or reconciled account.",
     );
     // A cleared ('c') split does not lock.
     await t.db.execute("UPDATE splits SET reconcile_state = 'c' WHERE transaction_id = ?", [

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DatabaseLockedError,
+  listActivityYears,
+  listEntityActivity,
   EntityInUseError,
   ForeignKeyViolationError,
   PayeeMergeError,
@@ -8,18 +10,23 @@ import {
   type Account,
   type AccountKind,
   type Category,
+  type EntityActivity,
+  type EntityActivitySummary,
+  type EntityPeriod,
   type Payee,
   type Repositories,
 } from "../core";
 import {
   Button,
   Card,
+  Checkbox,
   ConfirmDialog,
   DataTable,
   Dialog,
   EmptyState,
   Field,
   InlineAlert,
+  Money,
   PageHeader,
   Select,
   Spinner,
@@ -31,13 +38,23 @@ import {
   type DataTableColumn,
   type TabItem,
 } from "../components";
-import { matchesSearch } from "./entities/entity-search";
+import { formatPeriodLabel, matchesSearch } from "./entities/entity-search";
 import { EntitySearchBox } from "./entities/EntitySearchBox";
+import { EntityPeriodControl } from "./entities/EntityPeriodControl";
 import { EntityTransactionsPane } from "./entities/EntityTransactionsPane";
 
 interface EntityManagementPageProps {
   repos: Repositories;
 }
+
+/** A list row plus its activity in the selected period (null = no activity). */
+type WithActivity<T> = T & { activity: EntityActivity | null };
+
+type ActivityState =
+  | { key: string; status: "ready"; summary: EntityActivitySummary }
+  | { key: string; status: "error"; message: string };
+
+const ALL_TIME: EntityPeriod = { kind: "all" };
 
 type LoadState = "idle" | "loading";
 type EntityKind = "payee" | "account" | "category";
@@ -159,6 +176,27 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     account: null,
     category: null,
   });
+  const currentYear = useMemo(() => new Date().getFullYear(), []);
+  // The period always starts at the current year when the page mounts.
+  const [period, setPeriod] = useState<EntityPeriod>({ kind: "year", year: currentYear });
+  const [showInactive, setShowInactive] = useState(false);
+  const [activityYears, setActivityYears] = useState<number[]>([]);
+  const [activityVersion, setActivityVersion] = useState(0);
+  const [activity, setActivity] = useState<ActivityState | null>(null);
+  const activityKey = `${JSON.stringify(period)}:${activityVersion}`;
+  // Anything not settled for the current key (earlier period, in flight) counts as loading.
+  const activityNow = activity?.key === activityKey ? activity : null;
+  // While a newer request is in flight, keep rendering the last ready result.
+  const shownActivity = activityNow ?? (activity?.status === "ready" ? activity : null);
+  const activityMaps = useMemo(() => {
+    const byId = (list: EntityActivity[]) => new Map(list.map((a) => [a.id, a]));
+    return shownActivity?.status === "ready"
+      ? {
+          payee: byId(shownActivity.summary.payees),
+          category: byId(shownActivity.summary.categories),
+        }
+      : null;
+  }, [shownActivity]);
   const sectionRef = useRef<HTMLElement>(null);
 
   const [mergeSurvivorId, setMergeSurvivorId] = useState<string>("");
@@ -175,9 +213,32 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     [categories],
   );
 
+  /** Period-scoped list: entities with activity first, then (optionally) the rest. */
+  function scope<T extends { id: number }>(
+    list: T[],
+    map: Map<number, EntityActivity> | undefined,
+  ): Array<WithActivity<T>> {
+    if (!map) return [];
+    const active = list.filter((e) => map.has(e.id));
+    const rest = showInactive ? list.filter((e) => !map.has(e.id)) : [];
+    return [
+      ...active.map((e) => ({ ...e, activity: map.get(e.id) ?? null })),
+      ...rest.map((e) => ({ ...e, activity: null })),
+    ];
+  }
+  const scopedPayees = useMemo(
+    () => scope(payees, activityMaps?.payee),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [payees, activityMaps, showInactive],
+  );
+  const scopedCategories = useMemo(
+    () => scope(categories, activityMaps?.category),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [categories, activityMaps, showInactive],
+  );
   const filteredPayees = useMemo(
-    () => payees.filter((payee) => matchesSearch(queries.payee, [payee.name])),
-    [payees, queries.payee],
+    () => scopedPayees.filter((payee) => matchesSearch(queries.payee, [payee.name])),
+    [scopedPayees, queries.payee],
   );
   const filteredAccounts = useMemo(
     () =>
@@ -186,13 +247,13 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   );
   const filteredCategories = useMemo(
     () =>
-      categories.filter((category) =>
+      scopedCategories.filter((category) =>
         matchesSearch(queries.category, [
           category.name,
           category.parent_id === null ? null : categoryNames.get(category.parent_id),
         ]),
       ),
-    [categories, categoryNames, queries.category],
+    [scopedCategories, categoryNames, queries.category],
   );
 
   /** The selected entity's name, or null when nothing is selected or it no longer exists. */
@@ -229,6 +290,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       setPayees(nextPayees);
       setAccounts(nextAccounts);
       setCategories(nextCategories);
+      setActivityVersion((n) => n + 1);
     } catch (e) {
       setError(toUiErrorMessage(e));
     } finally {
@@ -262,6 +324,46 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       cancelled = true;
     };
   }, [repos]);
+
+  // Years offered by the period control; refreshed with the entity data.
+  useEffect(() => {
+    let cancelled = false;
+    listActivityYears(repos).then(
+      (years) => {
+        if (!cancelled) setActivityYears(years);
+      },
+      () => {
+        // The control still offers the current year; the activity load surfaces real errors.
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, activityVersion]);
+
+  // Period activity. The effect cleanup is the request token: a response for an earlier
+  // period (or reload) finds `cancelled` set and is ignored.
+  useEffect(() => {
+    let cancelled = false;
+    listEntityActivity(repos, period).then(
+      (summary) => {
+        if (!cancelled) setActivity({ key: activityKey, status: "ready", summary });
+      },
+      (e: unknown) => {
+        if (!cancelled)
+          setActivity({ key: activityKey, status: "error", message: toUiErrorMessage(e) });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+    // `activityKey` encodes `period` and the reload counter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repos, activityKey]);
+
+  function changePeriod(next: EntityPeriod) {
+    setPeriod((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+  }
 
   /** Runs a mutation, then reloads. Resolves true when the mutation succeeded. */
   async function run(action: () => Promise<void>): Promise<boolean> {
@@ -466,8 +568,35 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
 
   const statusText = (archived: boolean) => (archived ? "Archived" : "Active");
 
-  const payeeColumns: Array<DataTableColumn<Payee>> = [
+  const activityColumns = <T extends { activity: EntityActivity | null }>(): Array<
+    DataTableColumn<T>
+  > => [
+    {
+      id: "txCount",
+      header: "Transactions",
+      width: "sm",
+      align: "end",
+      cell: (row) =>
+        row.activity ? (
+          row.activity.txCount
+        ) : (
+          <span className="entity-no-activity">No activity</span>
+        ),
+      sortValue: (row) => row.activity?.txCount ?? null,
+    },
+    {
+      id: "total",
+      header: "Total",
+      width: "md",
+      align: "end",
+      cell: (row) => (row.activity ? <Money cents={row.activity.totalCents} /> : "-"),
+      sortValue: (row) => row.activity?.totalCents ?? null,
+    },
+  ];
+
+  const payeeColumns: Array<DataTableColumn<WithActivity<Payee>>> = [
     { id: "name", header: "Name", cell: (payee) => payee.name },
+    ...activityColumns<WithActivity<Payee>>(),
     { id: "status", header: "Status", width: "sm", cell: (payee) => statusText(payee.archived) },
     {
       id: "actions",
@@ -493,7 +622,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     },
   ];
 
-  const categoryColumns: Array<DataTableColumn<Category>> = [
+  const categoryColumns: Array<DataTableColumn<WithActivity<Category>>> = [
     { id: "name", header: "Name", cell: (category) => category.name },
     {
       id: "parent",
@@ -501,6 +630,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       cell: (category) =>
         category.parent_id === null ? "-" : (categoryNames.get(category.parent_id) ?? "-"),
     },
+    ...activityColumns<WithActivity<Category>>(),
     { id: "status", header: "Status", width: "sm", cell: (c) => statusText(c.archived) },
     {
       id: "actions",
@@ -537,6 +667,28 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
 
   const showEmpty = loadState === "idle" && !error;
 
+  function totalEntities(kind: EntityKind): number {
+    return kind === "payee" ? payees.length : kind === "category" ? categories.length : 0;
+  }
+
+  function noActivity(kind: EntityKind, periodLabel: string) {
+    const allTime = period.kind === "all";
+    return (
+      <EmptyState
+        title={
+          allTime
+            ? `No ${KIND_PLURAL[kind]} with transactions.`
+            : `No ${KIND_PLURAL[kind]} with transactions in ${periodLabel}.`
+        }
+        action={
+          allTime ? undefined : (
+            <Button onClick={() => changePeriod(ALL_TIME)}>Show all time</Button>
+          )
+        }
+      />
+    );
+  }
+
   function searchEmpty(kind: EntityKind) {
     return (
       <EmptyState
@@ -558,10 +710,28 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   ) {
     const name = selectedName(kind);
     const selectedId = selectedIds[kind];
+    const scoped = kind !== "account";
+    const periodLabel = formatPeriodLabel(period);
+    const activityLoading = scoped && activityNow === null;
+    const showActivitySpinner = activityLoading && loadState === "idle";
     return (
       <div className={`entity-split${name !== null ? " entity-split--open" : ""}`}>
         <div className="entity-tab-stack">
-          <Card title={tableLabel(kind)} actions={newButton(kind)}>
+          <Card
+            title={scoped ? `${tableLabel(kind)} · ${periodLabel}` : tableLabel(kind)}
+            actions={newButton(kind)}
+          >
+            {scoped && (
+              <Checkbox
+                label="Show entities without activity"
+                checked={showInactive}
+                onChange={(event) => setShowInactive(event.currentTarget.checked)}
+              />
+            )}
+            {showActivitySpinner && <Spinner label="Loading activity…" />}
+            {scoped && activityNow?.status === "error" && (
+              <InlineAlert tone="error">{activityNow.message}</InlineAlert>
+            )}
             <EntitySearchBox
               noun={KIND_PLURAL[kind]}
               value={queries[kind]}
@@ -569,24 +739,28 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
               matchCount={filtered.length}
               totalCount={all.length}
             />
-            <DataTable
-              aria-label={tableLabel(kind)}
-              columns={columns}
-              rows={filtered}
-              getRowId={(row) => String(row.id)}
-              zebra
-              selectedId={selectedId === null ? null : String(selectedId)}
-              onSelect={(_id, row) => selectEntity(kind, row.id)}
-              emptyState={
-                !showEmpty
-                  ? undefined
-                  : all.length === 0
-                    ? emptyList(kind)
-                    : queries[kind].trim() !== ""
-                      ? searchEmpty(kind)
-                      : undefined
-              }
-            />
+            <div aria-busy={activityLoading ? "true" : undefined}>
+              <DataTable
+                aria-label={tableLabel(kind)}
+                columns={columns}
+                rows={filtered}
+                getRowId={(row) => String(row.id)}
+                zebra
+                selectedId={selectedId === null ? null : String(selectedId)}
+                onSelect={(_id, row) => selectEntity(kind, row.id)}
+                emptyState={
+                  !showEmpty || activityLoading || (scoped && activityNow?.status === "error")
+                    ? undefined
+                    : all.length === 0
+                      ? scoped && totalEntities(kind) > 0
+                        ? noActivity(kind, periodLabel)
+                        : emptyList(kind)
+                      : queries[kind].trim() !== ""
+                        ? searchEmpty(kind)
+                        : undefined
+                }
+              />
+            </div>
           </Card>
           {extra}
         </div>
@@ -596,6 +770,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
             kind={kind}
             id={selectedId}
             name={name}
+            period={scoped ? period : ALL_TIME}
             onClose={() => closePane(kind)}
           />
         )}
@@ -632,6 +807,16 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       {pageError && <InlineAlert tone="error">{pageError}</InlineAlert>}
       {loadState === "loading" && <Spinner label="Refreshing entities…" />}
 
+      {/* Stays mounted (hidden on Accounts) so the chosen period survives tab switches. */}
+      <div hidden={activeTab === "account"}>
+        <EntityPeriodControl
+          currentYear={currentYear}
+          years={activityYears}
+          period={period}
+          onChange={changePeriod}
+        />
+      </div>
+
       <Tabs
         aria-label="Entity types"
         idPrefix={TABS_ID_PREFIX}
@@ -643,7 +828,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       <TabPanel idPrefix={TABS_ID_PREFIX} id="payee" selected={activeTab === "payee"}>
         {entityTab(
           "payee",
-          payees,
+          scopedPayees,
           filteredPayees,
           payeeColumns,
           <Card title="Merge payees">
@@ -695,7 +880,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       </TabPanel>
 
       <TabPanel idPrefix={TABS_ID_PREFIX} id="category" selected={activeTab === "category"}>
-        {entityTab("category", categories, filteredCategories, categoryColumns)}
+        {entityTab("category", scopedCategories, filteredCategories, categoryColumns)}
       </TabPanel>
 
       <Dialog

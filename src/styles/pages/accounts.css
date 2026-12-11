@@ -29,9 +29,37 @@
   gap: var(--space-2);
 }
 
-.accounts-pick {
-  min-width: 14rem;
-  max-height: 5rem;
+.accounts-filters {
+  align-items: flex-start;
+}
+
+.accounts-filters__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.accounts-filters__legend {
+  padding: 0 var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.accounts-search-row .accounts-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.accounts-search-row .accounts-pick {
+  flex: 2 1 18rem;
 }
 
 .accounts-sort-dir {

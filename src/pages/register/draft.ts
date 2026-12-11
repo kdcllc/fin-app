@@ -38,6 +38,11 @@ export interface Draft {
   ghostKey: number;
   /** Archived accounts that may still be chosen (the transaction already uses them). */
   allowIds: number[];
+  /**
+   * True when the edited transaction has a reconciled (`y`) split: date, amounts and reconciled
+   * accounts are locked; category, payee and memo stay editable.
+   */
+  reconciled: boolean;
 }
 
 export interface AccountChoice {
@@ -94,6 +99,7 @@ export function makeBlankDraft(today: string): Draft {
     splits: [],
     ghostKey: newKey(),
     allowIds: [],
+    reconciled: false,
   };
 }
 
@@ -155,6 +161,7 @@ export function draftFromTransaction(
     memo: tx.memo ?? "",
     allowIds: asNew ? [] : tx.splits.map((s) => s.account_id),
     splitView: split,
+    reconciled: !asNew && tx.splits.some((s) => s.reconcile_state === "y"),
   };
   if (split) {
     base.splits = tx.splits.map((s) => ({

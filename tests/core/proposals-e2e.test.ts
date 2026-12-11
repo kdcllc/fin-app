@@ -386,7 +386,37 @@ describe("agent proposals: stage -> commit -> undo against a real book", () => {
     expect(await t.db.select("SELECT 1 FROM account_tax_lines")).toEqual([]);
   });
 
-  it("a transaction reconciled between stage and commit makes commit throw StaleChangeError", async () => {
+  it("a recategorize target reconciled between stage and commit makes commit throw StaleChangeError", async () => {
+    const sets = await stageViaAgent();
+    const recat = sets.get("propose_recategorize_splits") as ChangeSet;
+    await decideItems(
+      t.repos,
+      recat.id,
+      recat.items.map((i) => ({ item_id: i.id, decision: "accepted" as const })),
+    );
+    const before = await snapshot();
+    // Reconcile (y) T2's targeted split after staging; that recategorize item must now be refused.
+    await t.db.execute("UPDATE splits SET reconcile_state = 'y' WHERE id = ?", [
+      await splitId(ids.t2, 1),
+    ]);
+    const afterReconcile = await snapshot();
+    expect(
+      afterReconcile.transactions.find((x) => x.id === ids.t2)?.splits[1].reconcile_state,
+    ).toBe("y");
+
+    const err = await commitChangeSet(t.repos, recat.id).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(StaleChangeError);
+    expect((err as StaleChangeError).itemIds).toEqual([recat.items[1].id]); // T2's split only
+    expect((err as StaleChangeError).message).toContain("reconciled");
+    // All-or-nothing: T1's recategorize (item 0, valid) was rolled back too, and the set is still staged.
+    expect(await snapshot()).toEqual(afterReconcile);
+    expect(before.transactions.find((x) => x.id === ids.t1)?.splits[1].account_id).not.toBe(
+      ids.dining,
+    );
+    expect(((await t.repos.changeSets.get(recat.id)) as ChangeSet).status).toBe("staged");
+  });
+
+  it("a memo item on a transaction reconciled after staging still commits, leaving split 0 y (D7)", async () => {
     const sets = await stageViaAgent();
     const memos = sets.get("propose_edit_memos") as ChangeSet;
     await decideItems(
@@ -394,24 +424,14 @@ describe("agent proposals: stage -> commit -> undo against a real book", () => {
       memos.id,
       memos.items.map((i) => ({ item_id: i.id, decision: "accepted" as const })),
     );
-    const before = await snapshot();
-    // Reconcile (y) T3's checking split after staging; the memo items on T3 must now be refused.
     await t.db.execute("UPDATE splits SET reconcile_state = 'y' WHERE id = ?", [
       await splitId(ids.t3, 0),
     ]);
-    const afterReconcile = await snapshot();
-    expect(
-      afterReconcile.transactions.find((x) => x.id === ids.t3)?.splits[0].reconcile_state,
-    ).toBe("y");
-
-    const err = await commitChangeSet(t.repos, memos.id).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(StaleChangeError);
-    expect((err as StaleChangeError).itemIds).toEqual([memos.items[1].id]); // T3's split memo only
-    expect((err as StaleChangeError).message).toContain("reconciled");
-    // All-or-nothing: T2's memo (item 0, valid) was rolled back too, and the set is still staged.
-    expect(await snapshot()).toEqual(afterReconcile);
-    expect(before.transactions.find((x) => x.id === ids.t2)?.memo).toBeNull();
-    expect(((await t.repos.changeSets.get(memos.id)) as ChangeSet).status).toBe("staged");
+    const done = await commitChangeSet(t.repos, memos.id);
+    expect(done.status).toBe("committed");
+    const t3 = (await snapshot()).transactions.find((x) => x.id === ids.t3)!;
+    expect(t3.splits[0].reconcile_state).toBe("y");
+    expect(t3.splits[1].memo).toBe("birthday");
   });
 
   it("a reconcile mark whose split was reconciled meanwhile is stale, and marks never touch splits before commit", async () => {

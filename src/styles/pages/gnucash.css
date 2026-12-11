@@ -4,7 +4,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  max-width: 72rem;
+  width: 100%;
+  min-width: 0;
 }
 
 .gnucash-stack {
@@ -71,4 +72,14 @@
   inline-size: 1.25rem;
   block-size: 1.25rem;
   margin: 0;
+}
+
+/* Prose stays readable at full page width. */
+.gnucash-note {
+  max-inline-size: 70ch;
+}
+
+.gnucash-page .ui-page-header__subtitle,
+.gnucash-page .ui-empty-state__description {
+  max-inline-size: 70ch;
 }

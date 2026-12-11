@@ -1,6 +1,6 @@
 /**
  * Settings → AI assistant section: Ollama status/endpoint, hardware profile with tier
- * recommendation, primary-model picker, context size, SQL-tool opt-in and privacy badge.
+ * recommendation, Ask and Statements model pickers, context size, SQL-tool opt-in and privacy badge.
  * Probes degrade gracefully; the UI never issues SQL.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -183,6 +183,12 @@ export function AiSettingsSection() {
 
   const selectedModel =
     settings.primaryModel ?? (recommendation ? recommendation.installedChoice : null);
+  const localModels = useMemo(() => models.filter((m) => !m.remote), [models]);
+  const statementsModel = settings.statementsModel ?? null;
+  const statementsInfo =
+    statementsModel === null ? null : (localModels.find((m) => m.name === statementsModel) ?? null);
+  const statementsLacksVision =
+    statementsInfo !== null && !statementsInfo.capabilities.includes("vision");
   const reachable = status?.reachable === true;
   const localOnly = status?.localOnly ?? "unknown";
   const firstCandidate = recommendation?.candidates[0] ?? "qwen3.5:9b";
@@ -192,8 +198,8 @@ export function AiSettingsSection() {
     setSaveError(null);
     setSaving(true);
     try {
-      await saveAiSettings({ ...settings, primaryModel: selectedModel });
-      setSettings((s) => ({ ...s, primaryModel: selectedModel }));
+      await saveAiSettings({ ...settings, primaryModel: selectedModel, statementsModel });
+      setSettings((s) => ({ ...s, primaryModel: selectedModel, statementsModel }));
       setSaveMessage("AI settings saved.");
     } catch (e) {
       setSaveError(errText(e));
@@ -302,7 +308,10 @@ export function AiSettingsSection() {
             {`No tool-capable local model installed. Run \`ollama pull ${firstCandidate}\`.`}
           </p>
         ) : (
-          <Field label="Primary model">
+          <Field
+            label="Ask model"
+            hint="Answers questions on the Ask page. A smaller tool-capable model keeps answers fast."
+          >
             <Select
               value={selectedModel ?? ""}
               onChange={(e) => {
@@ -327,6 +336,32 @@ export function AiSettingsSection() {
               })}
             </Select>
           </Field>
+        )}
+
+        <Field
+          label="Statements model"
+          hint="Reads PDF statements, including scanned pages. Choose a vision model for image-only statements."
+        >
+          <Select
+            value={statementsModel ?? ""}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              setSettings((s) => ({ ...s, statementsModel: v === "" ? null : v }));
+            }}
+          >
+            <option value="">Same as Ask model</option>
+            {localModels.map((m) => (
+              <option key={m.name} value={m.name}>
+                {m.name}
+                {m.capabilities.includes("vision") ? " · vision" : ""}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {statementsLacksVision && (
+          <p className="ai-note ai-warning" role="status">
+            This model cannot read image-only pages. Scanned statements need a vision model.
+          </p>
         )}
 
         <Field label="Context size">
@@ -360,7 +395,7 @@ export function AiSettingsSection() {
         </p>
 
         <p>
-          {`Local model · ${selectedModel ?? "none"} · ${hostPort(settings.baseUrl)} · local-only mode: ${localOnly}`}
+          {`Local model · Ask · ${selectedModel ?? "none"} · Statements · ${statementsModel ?? "same as Ask"} · ${hostPort(settings.baseUrl)} · local-only mode: ${localOnly}`}
         </p>
         {localOnly !== "on" && (
           <p className="ai-note">

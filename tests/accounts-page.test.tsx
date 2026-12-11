@@ -912,7 +912,7 @@ describe("AccountsPage views", () => {
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(names()).toContain("Checking X"));
 
-    await user.selectOptions(screen.getByLabelText("Pick accounts"), String(food.id));
+    await pickAccount(user, "Expenses:Food");
     await waitFor(() => expect(names()).not.toContain("Checking X"));
     expect(names()).toEqual(expect.arrayContaining(["Food", "Dining", "Coffee"]));
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
@@ -922,20 +922,131 @@ describe("AccountsPage views", () => {
     expect(names()).toContain("Checking X");
   });
 
+  async function openPicker(user: User): Promise<HTMLElement> {
+    const input = screen.getByRole("combobox", { name: "Pick accounts" });
+    await user.click(input);
+    return screen.getByRole("listbox", { name: "Pick accounts options" });
+  }
+
+  async function pickAccount(user: User, path: string) {
+    const list = await openPicker(user);
+    await user.click(within(list).getByRole("option", { name: path }));
+  }
+
+  function optionNames(list: HTMLElement): string[] {
+    return within(list)
+      .queryAllByRole("option")
+      .map((o) => o.textContent ?? "");
+  }
+
   it("lists archived accounts in the picker only when Show archived is on", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("button", { name: "Checking X" });
-    const picker = screen.getByLabelText("Pick accounts");
-    expect(within(picker).queryByText("Assets:Old Bank")).toBeNull();
+    const list = await openPicker(user);
+    expect(optionNames(list)).not.toContain("Assets:Old Bank");
     await user.click(screen.getByLabelText("Show archived"));
     expect(await screen.findByRole("button", { name: "Old Bank" })).toBeTruthy();
-    expect(within(picker).getByText("Assets:Old Bank")).toBeTruthy();
+    expect(optionNames(await openPicker(user))).toContain("Assets:Old Bank");
     expect(
       within(screen.getByRole("group", { name: "Account filters" })).getByLabelText(
         "Show archived",
       ),
     ).toBeTruthy();
+  });
+
+  it("filter bar groups Types, Subtypes and Options in labelled fieldsets", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    const group = screen.getByRole("group", { name: "Account filters" });
+    const fieldsets = Array.from(group.querySelectorAll("fieldset"));
+    expect(fieldsets.map((f) => f.querySelector("legend")?.textContent)).toEqual([
+      "Types",
+      "Subtypes",
+      "Options",
+    ]);
+    expect(within(fieldsets[2] as HTMLElement).getByLabelText("Hide zero balances")).toBeTruthy();
+    expect(within(fieldsets[2] as HTMLElement).getByLabelText("Show archived")).toBeTruthy();
+  });
+
+  it("offers only accounts passing the subtype, search and archived filters", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    const group = screen.getByRole("group", { name: "Account filters" });
+    await user.click(within(group).getByLabelText("Bank"));
+    await user.click(within(group).getByLabelText("Savings"));
+    let list = await openPicker(user);
+    expect(optionNames(list).sort()).toEqual(["Assets:Bank Group:Checking X", "Assets:Savings X"]);
+    await user.type(screen.getByLabelText("Search accounts"), "sav");
+    list = await openPicker(user);
+    expect(optionNames(list)).toEqual(["Assets:Savings X"]);
+    await user.clear(screen.getByLabelText("Search accounts"));
+    await user.click(within(group).getByLabelText("Show archived"));
+    list = await openPicker(user);
+    expect(optionNames(list)).toContain("Assets:Old Bank");
+  });
+
+  it("narrows picker options by Type checkboxes and by Hide zero balances", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    const group = screen.getByRole("group", { name: "Account filters" });
+    await user.click(within(group).getByLabelText("Expense"));
+    let list = await openPicker(user);
+    const expenseOptions = optionNames(list);
+    expect(expenseOptions).toContain("Expenses:Food");
+    expect(expenseOptions.every((n) => n.startsWith("Expenses:"))).toBe(true);
+    await user.click(within(group).getByLabelText("Expense"));
+    list = await openPicker(user);
+    expect(optionNames(list)).toContain("Expenses:Food:Coffee");
+    await user.click(within(group).getByLabelText("Hide zero balances"));
+    list = await openPicker(user);
+    expect(optionNames(list)).not.toContain("Expenses:Food:Coffee");
+    expect(optionNames(list)).toContain("Assets:Bank Group:Checking X");
+  });
+
+  it("shows the empty text when no account passes the filters", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    await user.type(screen.getByLabelText("Search accounts"), "zzz-no-match");
+    await openPicker(user);
+    expect(screen.getByText("No accounts match the current filters")).toBeTruthy();
+  });
+
+  it("picking accounts filters the tree, saves into a view and restores; Clear filters empties the chips", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    await pickAccount(user, "Expenses:Food");
+    await waitFor(() => expect(names()).not.toContain("Checking X"));
+    expect(screen.getByRole("button", { name: "Remove Expenses:Food" })).toBeTruthy();
+    expect(screen.getByLabelText("View modified")).toBeTruthy();
+    await saveAs(user, "Food only");
+    await waitFor(async () =>
+      expect((await t.repos.accountViews.list())[0]?.criteria.accountIds).toEqual([food.id]),
+    );
+    await selectView(user, "preset:all");
+    await waitFor(() => expect(names()).toContain("Checking X"));
+    expect(screen.queryByRole("button", { name: "Remove Expenses:Food" })).toBeNull();
+    await selectView(user, "saved:" + (await t.repos.accountViews.list())[0].id);
+    await waitFor(() => expect(names()).not.toContain("Checking X"));
+    expect(screen.getByRole("button", { name: "Remove Expenses:Food" })).toBeTruthy();
+    expect(screen.queryByLabelText("View modified")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(names()).toContain("Checking X"));
+    expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
+  });
+
+  it("keeps a selected account as a chip after a filter hides it from the picker", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Checking X" });
+    await pickAccount(user, "Expenses:Food");
+    expect(optionNames(await openPicker(user))).toContain("Assets:Bank Group:Checking X");
+    await user.type(screen.getByLabelText("Search accounts"), "zzz-no-match");
+    expect(screen.getByRole("button", { name: "Remove Expenses:Food" })).toBeTruthy();
   });
 
   it("returning to Tree resets the direction so a preset is not shown as modified", async () => {

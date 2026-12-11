@@ -278,17 +278,27 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
   const rows = resolved.rows;
   // Every sort keeps the hierarchy (siblings are reordered), so the tree always applies.
   const { visible, parents } = useMemo(() => flattenVisible(rows, collapsed), [rows, collapsed]);
-  const pickRows = useMemo(
+  const allPickRows = useMemo(
     () =>
       resolveAccountView(
         tree,
         { ...cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA), includeArchived: true },
         DEFAULT_ACCOUNT_VIEW_SORT,
-      ).rows.filter(
-        (row) =>
-          row.account.parent_id !== null && (criteria.includeArchived || !row.account.archived),
-      ),
-    [tree, criteria.includeArchived],
+      ).rows.filter((row) => row.account.parent_id !== null),
+    [tree],
+  );
+  // Picker options use the tree's own predicate (matchAccountView via resolveAccountView) with
+  // the picked ids ignored, so they respect every other active filter.
+  const pickRows = useMemo(
+    () =>
+      resolveAccountView(tree, { ...criteria, accountIds: [] }, DEFAULT_ACCOUNT_VIEW_SORT, {
+        reconciledCents,
+      }).rows.filter((row) => row.matched && row.account.parent_id !== null),
+    [tree, criteria, reconciledCents],
+  );
+  const pickLabels = useMemo(
+    () => Object.fromEntries(allPickRows.map((row) => [String(row.account.id), row.path])),
+    [allPickRows],
   );
 
   const effectiveRef = definitionOf(viewRef, savedViews) === null ? PRESET_ALL_REF : viewRef;
@@ -773,6 +783,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         onPatch={patchCriteria}
         onClear={() => setCriteria(cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA))}
         pickRows={pickRows}
+        pickLabels={pickLabels}
         sort={sort}
         onSort={changeSort}
       />

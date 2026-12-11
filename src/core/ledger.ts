@@ -234,6 +234,85 @@ function assertNotReconciled(transaction: Transaction, verb: string): void {
   }
 }
 
+interface ExistingShape {
+  date: string;
+  memo?: string | null;
+  splits: { account_id: number; amount_cents: number; reconcile_state?: string | null }[];
+}
+interface InputShape {
+  date: string;
+  splits: { account_id: number; amount_cents: number }[];
+}
+
+interface ReconciledMatch {
+  violation: string | null;
+  /** Per input split: stored reconcile state after the edit. */
+  states: ("n" | "c" | "y")[];
+}
+
+function matchReconciledEdit(existing: ExistingShape, input: InputShape): ReconciledMatch {
+  const memo =
+    existing.memo === null || existing.memo === undefined || existing.memo === ""
+      ? ""
+      : ` "${existing.memo}"`;
+  const violation = `Transaction on ${existing.date}${memo} is reconciled: only the category, payee and memo can change. Un-reconcile it in the Register to change the amount, date or reconciled account.`;
+  const fail: ReconciledMatch = { violation, states: [] };
+  if (input.date !== existing.date || input.splits.length !== existing.splits.length) return fail;
+  const states: ("n" | "c" | "y")[] = input.splits.map(() => "n");
+  const used = input.splits.map(() => false);
+  const isY = (s: { reconcile_state?: string | null }): boolean => s.reconcile_state === "y";
+  const take = (
+    split: ExistingShape["splits"][number],
+    sameAccount: boolean,
+    position: number,
+  ): number => {
+    const fits = (candidate: InputShape["splits"][number], i: number): boolean =>
+      !used[i] &&
+      candidate.amount_cents === split.amount_cents &&
+      (!sameAccount || candidate.account_id === split.account_id);
+    // Position first: a tick stays on its own line item when that line still fits.
+    if (position < input.splits.length && fits(input.splits[position], position)) return position;
+    return input.splits.findIndex(fits);
+  };
+  for (const [position, split] of existing.splits.entries()) {
+    if (!isY(split)) continue;
+    const at = take(split, true, position);
+    if (at === -1) return fail;
+    used[at] = true;
+    states[at] = "y";
+  }
+  const unmatched: { split: ExistingShape["splits"][number]; position: number }[] = [];
+  for (const [position, split] of existing.splits.entries()) {
+    if (isY(split)) continue;
+    const at = take(split, true, position);
+    if (at === -1) {
+      unmatched.push({ split, position });
+      continue;
+    }
+    used[at] = true;
+    states[at] = split.reconcile_state === "c" ? "c" : "n";
+  }
+  for (const { split, position } of unmatched) {
+    const at = take(split, false, position);
+    if (at === -1) return fail;
+    used[at] = true;
+    states[at] = "n";
+  }
+  return { violation: null, states };
+}
+
+/**
+ * Why `input` may not replace a reconciled `existing` transaction, or `null`
+ * when it may (no `y` split, or only category/payee/memo change).
+ * @param existing the stored transaction (or a same-shaped view)
+ * @param input the replacement (only date, account ids and amounts are compared)
+ * @returns the {@link ReconciledTransactionError} message, or `null`
+ */
+export function reconciledEditViolation(existing: ExistingShape, input: InputShape): string | null {
+  if (!existing.splits.some((s) => s.reconcile_state === "y")) return null;
+  return matchReconciledEdit(existing, input).violation;
+}
+
 /**
  * Validate and insert a transaction atomically (one batch).
  * @param ledger repository to write through
@@ -268,7 +347,7 @@ export async function postTransaction(
  * @param id transaction id
  * @param input replacement fields and splits (must sum to 0)
  * @returns the stored transaction, or `null` for an unknown id
- * @throws ReconciledTransactionError when an existing split is reconciled (`y`)
+ * @throws ReconciledTransactionError when a reconciled (`y`) transaction's date, amounts, split count or reconciled account would change
  * @throws UnbalancedTransactionError when the splits do not sum to 0
  */
 export async function updateTransaction(
@@ -280,13 +359,20 @@ export async function updateTransaction(
   const accounts = await validateReferences(ledger, input);
   const existing = await ledger.getTransaction(id);
   if (existing === null) return null;
-  assertNotReconciled(existing, "edited");
   let toStore = input;
+  if (existing.splits.some((split) => split.reconcile_state === "y")) {
+    const match = matchReconciledEdit(existing, input);
+    if (match.violation !== null) throw new ReconciledTransactionError(match.violation);
+    toStore = {
+      ...input,
+      splits: input.splits.map((split, i) => ({ ...split, reconcile_state: match.states[i] })),
+    };
+  }
   if ((input.source ?? existing.source) === "xlsx") {
     const snapshot = paymentSnapshot(input, accounts);
-    if (snapshot !== null) toStore = { ...input, ...snapshot };
+    if (snapshot !== null) toStore = { ...toStore, ...snapshot };
   } else {
-    toStore = { ...input, import_account_id: null, import_amount_cents: null };
+    toStore = { ...toStore, import_account_id: null, import_amount_cents: null };
   }
   return ledger.replaceTransaction(id, toStore);
 }

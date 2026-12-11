@@ -6,6 +6,8 @@ export interface AiSettings {
   primaryModel: string | null;
   numCtx: number;
   sqlToolEnabled: boolean;
+  /** Model for statement parsing; absent/null falls back to `primaryModel`. */
+  statementsModel?: string | null;
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -76,11 +78,25 @@ export async function loadAiSettings(): Promise<AiSettings> {
     ) {
       merged.numCtx = stored.numCtx;
     }
+    if (typeof stored.statementsModel === "string" || stored.statementsModel === null) {
+      merged.statementsModel = stored.statementsModel;
+    }
     if (typeof stored.sqlToolEnabled === "boolean") merged.sqlToolEnabled = stored.sqlToolEnabled;
     return merged;
   } catch {
     return { ...DEFAULT_AI_SETTINGS };
   }
+}
+
+/** Statements model if set and non-empty, else the primary model, else null. */
+export function resolveStatementsModel(s: AiSettings): string | null {
+  if (s.statementsModel) return s.statementsModel;
+  return s.primaryModel ? s.primaryModel : null;
+}
+
+/** Model for the Ask surface: the non-empty primary model, else null. */
+export function resolveAskModel(s: AiSettings): string | null {
+  return s.primaryModel ? s.primaryModel : null;
 }
 
 export async function saveAiSettings(s: AiSettings): Promise<void> {

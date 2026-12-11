@@ -1,0 +1,250 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type {
+  LlmChatRequest,
+  LlmChatResult,
+  LlmModelInfo,
+  LlmProvider,
+  LlmStreamEvent,
+  Repositories,
+} from "../src/core";
+import type { AiSettings } from "../src/ai-settings";
+import type { AppSettings } from "../src/settings";
+import { forgetChat } from "../src/pages/chat-session";
+import { openTestDb, type TestDb } from "./support/test-db";
+
+type Gate = { release: (answer: string) => void };
+
+/** Scripted provider: every chat call waits until the test releases it. */
+class GatedProvider implements LlmProvider {
+  calls = 0;
+  gates: Gate[] = [];
+  async chat(_req: LlmChatRequest, onEvent: (e: LlmStreamEvent) => void): Promise<LlmChatResult> {
+    this.calls += 1;
+    const answer = await new Promise<string>((resolve) => {
+      this.gates.push({ release: resolve });
+    });
+    onEvent({ kind: "token", text: answer });
+    return { message: { role: "assistant", content: answer }, cancelled: false };
+  }
+  async cancel(): Promise<void> {}
+}
+
+const DEFAULTS: AiSettings = {
+  baseUrl: "http://127.0.0.1:11434",
+  primaryModel: "qwen3.5:9b",
+  numCtx: 16384,
+  sqlToolEnabled: false,
+};
+const MODEL: LlmModelInfo = {
+  name: "qwen3.5:9b",
+  digest: "d",
+  sizeBytes: 6e9,
+  capabilities: ["completion", "tools"],
+  contextLength: null,
+  parameterSize: "9B",
+  quantization: "Q4_K_M",
+  family: null,
+  license: null,
+  remote: false,
+};
+
+let t: TestDb;
+let provider: GatedProvider;
+let repos: Repositories;
+const dbStub = { marker: "db" };
+const openBookMock = vi.fn(async () => ({ db: dbStub, repos }));
+let persistedSettings: AppSettings;
+
+vi.mock("../src/book", () => ({ openBook: () => openBookMock() }));
+vi.mock("../src/backup", () => ({ runScheduledBackupIfDue: async () => ({ status: "skipped" }) }));
+vi.mock("../src/updater", () => ({ checkForUpdate: async () => ({ status: "none" }) }));
+vi.mock("../src/settings", () => ({
+  loadSettings: async () => ({ ...persistedSettings }),
+  updateSettings: async (patch: Partial<AppSettings>) => {
+    persistedSettings = { ...persistedSettings, ...patch };
+    return { ...persistedSettings };
+  },
+}));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ onCloseRequested: async () => () => {}, destroy: async () => {} }),
+}));
+vi.mock("../src/llm-bridge", () => ({
+  llmStatus: async () => ({
+    reachable: true,
+    version: "0",
+    baseUrl: "",
+    localOnly: "on",
+    error: null,
+  }),
+  llmListModels: async () => [MODEL],
+  hardwareProfile: async () => ({}),
+  createOllamaProvider: () => provider,
+  createReadonlySqlPort: () => null,
+}));
+vi.mock("../src/ai-settings", async () => {
+  const actual = await vi.importActual<typeof import("../src/ai-settings")>("../src/ai-settings");
+  return { ...actual, loadAiSettings: async () => ({ ...DEFAULTS }) };
+});
+vi.mock("../src/pages/DashboardPage", () => ({
+  DashboardPage: () => (
+    <section>
+      <h1>Dashboard</h1>
+    </section>
+  ),
+}));
+
+import App from "../src/App";
+import { ChatPage } from "../src/pages/ChatPage";
+
+beforeEach(() => {
+  forgetChat();
+  t = openTestDb();
+  repos = t.repos;
+  provider = new GatedProvider();
+  persistedSettings = {
+    bookPath: "/tmp/fin-app/fin-app.db",
+    bookMode: "local",
+    defaultYear: null,
+    backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
+  } as AppSettings;
+});
+
+afterEach(() => {
+  cleanup();
+  t.close();
+});
+
+const nav = () => screen.getByRole("navigation", { name: "Main" });
+const go = (user: ReturnType<typeof userEvent.setup>, name: string) =>
+  user.click(within(nav()).getByRole("button", { name }));
+const composer = () => screen.getByLabelText("Your question") as HTMLTextAreaElement;
+
+async function openAsk(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+  await go(user, "Ask");
+  await waitFor(() => expect(composer().disabled).toBe(false));
+}
+
+describe("Ask keeps its in-flight request across navigation", () => {
+  it("finishes in the background and shows the answer on return, calling the provider once", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await openAsk(user);
+    await user.type(composer(), "How much on groceries?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(provider.calls).toBe(1));
+    expect(screen.getByRole("status").textContent).toContain("answering");
+
+    await go(user, "Dashboard");
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    provider.gates[0]?.release("You spent a little on groceries.");
+    await waitFor(async () => {
+      const msgs = await repos.chat.listConversations();
+      expect(msgs).toHaveLength(1);
+    });
+    // Hidden page must not steal focus when its turn ends.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.activeElement).not.toBe(document.querySelector("textarea"));
+
+    await go(user, "Ask");
+    expect(await screen.findByText("You spent a little on groceries.")).toBeTruthy();
+    expect(provider.calls).toBe(1);
+    expect(
+      within(screen.getByRole("log", { name: "Conversation" })).getAllByText(
+        "How much on groceries?",
+      ),
+    ).toHaveLength(1);
+  });
+});
+
+describe("Ask restores the last conversation and draft", () => {
+  async function answeredChat() {
+    const user = userEvent.setup();
+    const first = render(<ChatPage repos={repos} />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    await user.type(composer(), "Question one");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(provider.calls).toBe(1));
+    provider.gates[0]?.release("Answer one");
+    expect(await screen.findByText("Answer one")).toBeTruthy();
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    await user.type(composer(), "half-typed");
+    first.unmount();
+    return user;
+  }
+
+  it("restores conversation and draft for the same repos", async () => {
+    await answeredChat();
+    render(<ChatPage repos={repos} />);
+    expect(await screen.findByText("Answer one")).toBeTruthy();
+    expect(composer().value).toBe("half-typed");
+  });
+
+  it("does not restore for a different repos object", async () => {
+    await answeredChat();
+    const other = { ...repos } as Repositories;
+    render(<ChatPage repos={other} />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    expect(composer().value).toBe("");
+    expect(screen.queryByText("Answer one")).toBeNull();
+  });
+
+  it("shows the interrupted notice when the tab closed mid-turn", async () => {
+    const user = userEvent.setup();
+    const view = render(<ChatPage repos={repos} />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    await user.type(composer(), "Never answered");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(provider.calls).toBe(1));
+    view.unmount();
+    render(<ChatPage repos={repos} />);
+    expect(
+      await screen.findByText("The previous request was interrupted — ask again."),
+    ).toBeTruthy();
+  });
+});
+
+describe("a new chat closed mid-turn", () => {
+  it("restores the persisted answer with no interrupted notice", async () => {
+    const user = userEvent.setup();
+    const view = render(<ChatPage repos={repos} />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    await user.type(composer(), "Brand new question");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(provider.calls).toBe(1));
+    view.unmount();
+    provider.gates[0]?.release("Background answer");
+    await waitFor(async () => {
+      const [conv] = await repos.chat.listConversations();
+      expect(conv).toBeTruthy();
+      expect((await repos.chat.getMessages(conv!.id)).length).toBe(2);
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    render(<ChatPage repos={repos} />);
+    expect(await screen.findByText("Background answer")).toBeTruthy();
+    expect(screen.queryByText("The previous request was interrupted — ask again.")).toBeNull();
+  });
+});
+
+describe("hidden ChatPage", () => {
+  it("does not take focus when inactive and its turn ends", async () => {
+    const user = userEvent.setup();
+    const view = render(<ChatPage repos={repos} active />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    await user.type(composer(), "Hi");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(provider.calls).toBe(1));
+    view.rerender(<ChatPage repos={repos} active={false} />);
+    provider.gates[0]?.release("Hello");
+    await screen.findByText("Hello");
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    expect(document.activeElement).not.toBe(composer());
+    view.rerender(<ChatPage repos={repos} active />);
+  });
+});
+
+void React;

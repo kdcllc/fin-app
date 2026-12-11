@@ -29,7 +29,12 @@ import {
   llmListModels,
   llmStatus,
 } from "../llm-bridge";
-import { DEFAULT_AI_SETTINGS, loadAiSettings, type AiSettings } from "../ai-settings";
+import {
+  DEFAULT_AI_SETTINGS,
+  loadAiSettings,
+  resolveAskModel,
+  type AiSettings,
+} from "../ai-settings";
 import {
   Button,
   ConfirmDialog,
@@ -40,11 +45,13 @@ import {
   Spinner,
 } from "../components";
 import { renderChatText } from "./chat-render";
+import { nextTurnId, recallChat, rememberChat } from "./chat-session";
 import { ProposalCard } from "./proposals/ProposalCard";
 import { parseProposalResult, parseToolError } from "./proposals/parse-result";
 
 const SETUP_NOTICE =
   "The assistant needs a local Ollama model. Open Settings → AI assistant to set it up.";
+const INTERRUPTED_NOTICE = "The previous request was interrupted — ask again.";
 const READONLY_NOTICE = "This chat isn't being saved (book is read-only).";
 const MAX_SOURCES = 50;
 const MAX_SQL_ROWS = 50;
@@ -179,9 +186,10 @@ async function resolveReadiness(settings: AiSettings): Promise<Readiness> {
     if (!status.reachable) return { kind: "needs-setup" };
     const installed = await llmListModels(settings.baseUrl);
     const capable = installed.filter(isToolCapableLocalModel);
-    if (settings.primaryModel !== null) {
-      return capable.some((m) => m.name === settings.primaryModel)
-        ? { kind: "ready", settings, model: settings.primaryModel }
+    const primary = resolveAskModel(settings);
+    if (primary !== null) {
+      return capable.some((m) => m.name === primary)
+        ? { kind: "ready", settings, model: primary }
         : { kind: "needs-setup" };
     }
     const recommended = recommendModel(await hardwareProfile(), installed).installedChoice;
@@ -444,22 +452,30 @@ function AssistantMessage({
 export function ChatPage({
   repos,
   onOpenProposals,
+  active = true,
 }: {
   repos: Repositories;
   onOpenProposals?: (changeSetId: number) => void;
+  /** False while the page is kept alive but hidden: it must not grab focus. */
+  active?: boolean;
 }) {
+  // Read once per mount: the last conversation and draft remembered for this book.
+  const [restored] = useState(() => recallChat(repos));
   const [readiness, setReadiness] = useState<Readiness>({ kind: "loading" });
   // The configured endpoint, known as soon as settings load (shown in the badge in every state).
   const [baseUrl, setBaseUrl] = useState(DEFAULT_AI_SETTINGS.baseUrl);
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [listNotice, setListNotice] = useState<string | null>(null);
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<number | null>(restored?.conversationId ?? null);
   const [messages, setMessages] = useState<MessageView[]>([]);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(restored?.draft ?? "");
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingTurn | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(
+    restored?.inFlight === true && restored.conversationId === null ? INTERRUPTED_NOTICE : null,
+  );
   const [stopped, setStopped] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
@@ -469,6 +485,7 @@ export function ChatPage({
   const mountedRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const wasBusyRef = useRef(false);
+  const turnRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -476,6 +493,41 @@ export function ChatPage({
       mountedRef.current = false;
     };
   }, []);
+
+  // Remember the conversation, draft and whether a turn is running (read when the tab reopens).
+  useEffect(() => {
+    rememberChat(repos, {
+      conversationId: activeId,
+      draft: input,
+      inFlight: busy,
+      turn: busy && turnRef.current !== null ? turnRef.current : undefined,
+    });
+  }, [repos, activeId, input, busy]);
+
+  // Reopen the remembered conversation from SQLite; flag it when its last turn never got an answer.
+  useEffect(() => {
+    const id = restored?.conversationId ?? null;
+    if (id === null) return;
+    let cancelled = false;
+    const token = ++loadTokenRef.current;
+    repos.chat
+      .getMessages(id)
+      .then(async (records) => {
+        const views = await toMessageViews(repos, records);
+        if (cancelled || token !== loadTokenRef.current) return;
+        setMessages(views);
+        const last = views[views.length - 1];
+        if (restored?.inFlight === true && (last === undefined || last.role === "user")) {
+          setNotice(INTERRUPTED_NOTICE);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not load this conversation.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, restored]);
 
   const refreshConversations = useCallback(async (): Promise<void> => {
     try {
@@ -520,6 +572,7 @@ export function ChatPage({
   async function openConversation(id: number): Promise<void> {
     const token = ++loadTokenRef.current;
     setActiveId(id);
+    setNotice(null);
     setWarning(null);
     setError(null);
     try {
@@ -537,6 +590,7 @@ export function ChatPage({
     loadTokenRef.current += 1;
     setActiveId(null);
     setMessages([]);
+    setNotice(null);
     setWarning(null);
     setError(null);
   }
@@ -573,10 +627,13 @@ export function ChatPage({
     };
     setMessages((m) => [...m, userView]);
     setInput("");
+    const turn = nextTurnId();
+    turnRef.current = turn;
     setBusy(true);
     setPending({ text: "", progress: [] });
     setWarning(null);
     setError(null);
+    setNotice(null);
     setStopped(false);
     activeRequestRef.current = null;
 
@@ -606,6 +663,7 @@ export function ChatPage({
     let errorSeen = false;
     let finalAnswer: Extract<AgentEvent, { kind: "final" }>["answer"] | null = null;
     const onEvent = (ev: AgentEvent): void => {
+      if (ev.kind === "final") finalAnswer = ev.answer; // kept even after unmount (see below)
       if (!mountedRef.current) return;
       switch (ev.kind) {
         case "token":
@@ -628,8 +686,7 @@ export function ChatPage({
           setError(errorText(ev.message, "The assistant could not answer."));
           break;
         case "final":
-          finalAnswer = ev.answer;
-          break;
+          break; // captured above
       }
     };
 
@@ -650,10 +707,21 @@ export function ChatPage({
       errorSeen = true;
       if (mountedRef.current) setError(errorText(err, "The assistant could not answer."));
     }
-    if (!mountedRef.current) return;
-
     const answer = finalAnswer as Extract<AgentEvent, { kind: "final" }>["answer"] | null;
     const conversationId = answer?.conversationId ?? activeId;
+    if (!mountedRef.current) {
+      // Closed mid-turn: point the remembered entry at the stored conversation, unless a newer
+      // mount has already replaced it.
+      const mem = recallChat(repos);
+      if (mem !== null && mem.turn === turn) {
+        rememberChat(repos, {
+          conversationId,
+          draft: mem.draft,
+          inFlight: !(answer?.persisted ?? false),
+        });
+      }
+      return;
+    }
     if (conversationId !== null && (answer?.persisted ?? false)) {
       // Persisted: reload so the rows (and their tool calls) are the stored ones.
       const token = ++loadTokenRef.current;
@@ -701,9 +769,9 @@ export function ChatPage({
 
   // The composer is disabled while a turn runs, which drops focus; hand it back when the turn ends.
   useEffect(() => {
-    if (wasBusyRef.current && !busy && ready) inputRef.current?.focus();
+    if (wasBusyRef.current && !busy && ready && active) inputRef.current?.focus();
     wasBusyRef.current = busy;
-  }, [busy, ready]);
+  }, [busy, ready, active]);
 
   const badgeModel = readiness.kind === "ready" ? readiness.model : "no model";
   const badgeHost = hostOf(baseUrl);
@@ -765,6 +833,10 @@ export function ChatPage({
             </InlineAlert>
           )}
           {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+          {notice !== null && <InlineAlert tone="info">{notice}</InlineAlert>}
+          <p className="ui-visually-hidden" role="status" aria-live="polite">
+            {busy ? "The assistant is answering…" : ""}
+          </p>
           {stopped && (
             <p className="chat-muted" role="status">
               Stopped.

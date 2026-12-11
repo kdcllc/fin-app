@@ -29,7 +29,12 @@ export interface EntryRowProps {
   onRemoveSplit: (key: number) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => void;
   onFocus?: (event: FocusEvent<HTMLTableRowElement>) => void;
+  /** Reconciled mode: opens the un-reconcile confirmation (absent when not offered). */
+  onUnreconcile?: () => void;
 }
+
+/** Hint shown while a reconciled transaction is edited. */
+export const RECONCILED_HINT = "Reconciled — only the category, payee and memo can change.";
 
 function emptySplit(key: number): SplitDraft {
   return { key, accountText: "", debit: "", credit: "", memo: "", reconcileState: "n" };
@@ -53,8 +58,15 @@ export function EntryRow({
   onRemoveSplit,
   onKeyDown,
   onFocus,
+  onUnreconcile,
 }: EntryRowProps) {
   const errorId = useId();
+  const hintId = useId();
+  const locked = draft.reconciled;
+  const lockedDescribedBy = (field: string) => {
+    const ids = [invalid(field) ? errorId : undefined, locked ? hintId : undefined].filter(Boolean);
+    return ids.length > 0 ? ids.join(" ") : undefined;
+  };
   const first = columns.first.toLowerCase();
   const second = columns.second.toLowerCase();
   const invalid = (field: string) => error !== null && error.field === field;
@@ -88,8 +100,9 @@ export function EntryRow({
             ref={dateRef}
             aria-label={`${prefix} date`}
             aria-invalid={invalid("date") ? true : undefined}
-            aria-describedby={describedBy("date")}
-            autoFocus={autoFocus}
+            aria-describedby={lockedDescribedBy("date")}
+            disabled={locked}
+            autoFocus={autoFocus && !locked}
             value={draft.date}
             onChange={(iso) => onChange({ date: iso })}
           />
@@ -100,6 +113,7 @@ export function EntryRow({
             value={draft.payeeText}
             options={payeeOptions}
             placement={placement}
+            autoFocus={autoFocus && locked}
             onChange={(text) => onChange({ payeeText: text })}
           />
         </td>
@@ -113,6 +127,14 @@ export function EntryRow({
         <td role="gridcell">
           {draft.splitView ? (
             <span className="register-entry__split-label">{SPLIT_COUNTERPART_LABEL}</span>
+          ) : locked && draft.otherState === "y" ? (
+            <TextInput
+              aria-label={`${prefix} transfer`}
+              aria-describedby={hintId}
+              disabled
+              value={draft.transferText}
+              readOnly
+            />
           ) : (
             <Combobox
               label={`${prefix} transfer`}
@@ -134,7 +156,8 @@ export function EntryRow({
               inputMode="decimal"
               aria-label={`${prefix} ${first}`}
               aria-invalid={invalid("amount") ? true : undefined}
-              aria-describedby={describedBy("amount")}
+              aria-describedby={lockedDescribedBy("amount")}
+              disabled={locked}
               value={draft.debit}
               onChange={(e) => onChange({ debit: e.target.value })}
             />
@@ -146,7 +169,8 @@ export function EntryRow({
               inputMode="decimal"
               aria-label={`${prefix} ${second}`}
               aria-invalid={invalid("amount") ? true : undefined}
-              aria-describedby={describedBy("amount")}
+              aria-describedby={lockedDescribedBy("amount")}
+              disabled={locked}
               value={draft.credit}
               onChange={(e) => onChange({ credit: e.target.value })}
             />
@@ -154,6 +178,25 @@ export function EntryRow({
         </td>
         <td role="gridcell" />
       </tr>
+      {locked && (
+        <tr role="row" className="register-entry register-entry--hint">
+          <td role="gridcell" colSpan={8}>
+            <div className="register-entry__hint">
+              <span id={hintId}>{RECONCILED_HINT}</span>
+              {onUnreconcile !== undefined ? (
+                <Button size="sm" onClick={onUnreconcile}>
+                  Need to change the amount or date? Un-reconcile
+                </Button>
+              ) : (
+                <span className="register-entry__hint-note">
+                  Reconciled in another account — un-reconcile it there to change the amount or
+                  date.
+                </span>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
       {draft.splitView &&
         splitLines.map((split, index) => {
           const isGhost = split.key === draft.ghostKey;
@@ -178,15 +221,25 @@ export function EntryRow({
                 />
               </td>
               <td role="gridcell">
-                <Combobox
-                  label={`${label} account`}
-                  value={split.accountText}
-                  options={splitOptions}
-                  placement={placement}
-                  invalid={accountBad}
-                  describedBy={accountBad ? errorId : undefined}
-                  onChange={(text) => changeSplit(split.key, { accountText: text })}
-                />
+                {locked && (split.reconcileState === "y" || isGhost) ? (
+                  <TextInput
+                    aria-label={`${label} account`}
+                    aria-describedby={hintId}
+                    disabled
+                    readOnly
+                    value={split.accountText}
+                  />
+                ) : (
+                  <Combobox
+                    label={`${label} account`}
+                    value={split.accountText}
+                    options={splitOptions}
+                    placement={placement}
+                    invalid={accountBad}
+                    describedBy={accountBad ? errorId : undefined}
+                    onChange={(text) => changeSplit(split.key, { accountText: text })}
+                  />
+                )}
               </td>
               <td role="gridcell" className="register-r">
                 {isGhost ? null : (
@@ -203,7 +256,12 @@ export function EntryRow({
                   inputMode="decimal"
                   aria-label={`${label} ${first}`}
                   aria-invalid={amountBad ? true : undefined}
-                  aria-describedby={amountBad ? errorId : undefined}
+                  aria-describedby={
+                    [amountBad ? errorId : undefined, locked ? hintId : undefined]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
+                  disabled={locked}
                   value={split.debit}
                   onChange={(e) => changeSplit(split.key, { debit: e.target.value })}
                 />
@@ -213,7 +271,12 @@ export function EntryRow({
                   inputMode="decimal"
                   aria-label={`${label} ${second}`}
                   aria-invalid={amountBad ? true : undefined}
-                  aria-describedby={amountBad ? errorId : undefined}
+                  aria-describedby={
+                    [amountBad ? errorId : undefined, locked ? hintId : undefined]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
+                  disabled={locked}
                   value={split.credit}
                   onChange={(e) => changeSplit(split.key, { credit: e.target.value })}
                 />
@@ -223,7 +286,7 @@ export function EntryRow({
                   <Button
                     size="sm"
                     aria-label={`Remove ${label}`}
-                    disabled={draft.splits.length <= 2}
+                    disabled={locked || draft.splits.length <= 2}
                     onClick={() => onRemoveSplit(split.key)}
                   >
                     Remove

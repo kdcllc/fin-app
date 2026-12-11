@@ -321,6 +321,7 @@ describe("migration 0009 fidelity", () => {
       expect(migrated, `payment ${legacy.id}`).toEqual({
         ...legacy,
         category_id: expectedCategory,
+        reconcile_state: "n",
       });
     }
     // The facade sees exactly the legacy rows, nothing extra.

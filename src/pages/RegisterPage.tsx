@@ -122,9 +122,6 @@ export function RegisterPage({
   const [blankActive, setBlankActive] = useState(false);
   const [draftFor, setDraftFor] = useState<number | null>(null);
   const [discardPending, setDiscardPending] = useState<{ run: () => void } | null>(null);
-  const [reconciledEdit, setReconciledEdit] = useState<{ row: RegisterRow; split: boolean } | null>(
-    null,
-  );
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [unreconcileConfirm, setUnreconcileConfirm] = useState<UnreconcileConfirm | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
@@ -133,6 +130,8 @@ export function RegisterPage({
   /** Keeps a not-found alert visible through the reload it triggers. */
   const keepErrorOnReload = useRef(false);
   const mounted = useRef(true);
+  /** Set after an un-reconcile rebuilds the edit; moves focus to its now-enabled date. */
+  const focusEditDate = useRef(false);
   const selectedIdRef = useRef<number | null>(null);
   const blankDateRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -192,7 +191,6 @@ export function RegisterPage({
     setEdit(null);
     setBlankActive(false);
     setDiscardPending(null);
-    setReconciledEdit(null);
   }
 
   useEffect(() => {
@@ -257,6 +255,13 @@ export function RegisterPage({
     rows.some((row) => row.transaction_id === edit.draft.transactionId)
       ? edit
       : null;
+  useEffect(() => {
+    if (!focusEditDate.current || activeEdit === null || activeEdit.draft.reconciled) return;
+    focusEditDate.current = false;
+    rootRef.current
+      ?.querySelector<HTMLElement>(`tr[data-entry-row="edit"] input[aria-label="Edit date"]`)
+      ?.focus();
+  }, [activeEdit]);
   const editDirty = activeEdit !== null && draftSignature(activeEdit.draft) !== activeEdit.original;
   const blankDirty = !isDraftBlank(blank.draft, today);
   const pageDirty = editDirty || blankDirty;
@@ -427,8 +432,9 @@ export function RegisterPage({
       setEdit(null);
       setSelectedTxId(row.transaction_id);
       setBlankActive(false);
-      if (row.reconcile_state === "y") setReconciledEdit({ row, split });
-      else beginEdit(row, split);
+      // A reconciled row opens the normal inline editor; the draft locks date, amounts and
+      // reconciled accounts (EntryRow "reconciled mode").
+      beginEdit(row, split);
     });
   }
 
@@ -606,6 +612,44 @@ export function RegisterPage({
       const changed = await unreconcile(repos.ledger, selectedId, confirm.transactionId);
       if (!mounted.current) return;
       setUnreconcileConfirm(null);
+      // The open edit was built as reconciled (locked): rebuild it from the reloaded transaction
+      // (fresh amounts, date and states, now unlocked) and carry the typed payee, memo and
+      // unlocked account texts over so nothing typed is lost. Focus moves to the date.
+      const fresh = await repos.ledger.getTransaction(confirm.transactionId);
+      if (!mounted.current) return;
+      setEdit((current) => {
+        if (current === null || current.draft.transactionId !== confirm.transactionId)
+          return current;
+        if (fresh === null) return null;
+        const base = draftFromTransaction(fresh, confirm.accountId, labelOf, {
+          forceSplit: current.draft.splitView,
+          today,
+        });
+        const typed = current.draft;
+        const draft: Draft = {
+          ...base,
+          payeeText: typed.payeeText,
+          memo: typed.memo,
+          transferText:
+            base.splitView || (base.reconciled && base.otherState === "y")
+              ? base.transferText
+              : typed.transferText,
+          splits:
+            base.splitView && typed.splits.length === base.splits.length
+              ? typed.splits.map((s, i) => ({
+                  ...s,
+                  reconcileState: base.splits[i].reconcileState,
+                  accountText:
+                    base.splits[i].reconcileState === "y"
+                      ? base.splits[i].accountText
+                      : s.accountText,
+                }))
+              : base.splits,
+          ghostKey: typed.ghostKey,
+        };
+        focusEditDate.current = true;
+        return { draft, original: draftSignature(base), error: null };
+      });
       setStatus(
         changed > 0
           ? "Transaction un-reconciled."
@@ -636,10 +680,7 @@ export function RegisterPage({
   }, [selectedRow, selectedId]);
 
   const dialogOpen =
-    deleteConfirmId !== null ||
-    unreconcileConfirm !== null ||
-    discardPending !== null ||
-    reconciledEdit !== null;
+    deleteConfirmId !== null || unreconcileConfirm !== null || discardPending !== null;
 
   function onPageKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "d") return;
@@ -674,7 +715,12 @@ export function RegisterPage({
       ? "The splits must balance before saving"
       : "Save the transaction";
 
-  function renderEntry(target: EntryTarget, state: BlankState) {
+  const editRow =
+    activeEdit === null || rows === null
+      ? null
+      : (rows.find((r) => r.transaction_id === activeEdit.draft.transactionId) ?? null);
+
+  function renderEntry(target: EntryTarget, state: BlankState, onUnreconcile?: () => void) {
     const totals = splitTotals(state.draft.splits);
     return (
       <EntryRow
@@ -695,6 +741,7 @@ export function RegisterPage({
         onRemoveSplit={(key) => removeSplit(target, key)}
         onKeyDown={(event) => onEntryKeyDown(target, event)}
         onFocus={target === "new" ? () => setBlankActive(true) : undefined}
+        onUnreconcile={onUnreconcile}
       />
     );
   }
@@ -828,7 +875,17 @@ export function RegisterPage({
                     onEdit={(row) => requestEdit(row)}
                     onToggleR={(row) => void handleReconcileClick(row)}
                     editingId={activeEdit === null ? null : activeEdit.draft.transactionId}
-                    editNode={activeEdit === null ? null : renderEntry("edit", activeEdit)}
+                    editNode={
+                      activeEdit === null
+                        ? null
+                        : renderEntry(
+                            "edit",
+                            activeEdit,
+                            editRow !== null && editRow.reconcile_state === "y"
+                              ? () => void handleReconcileClick(editRow)
+                              : undefined,
+                          )
+                    }
                     entryNode={renderEntry("new", blank)}
                   />
                   {rows.length === 0 && (
@@ -892,19 +949,6 @@ export function RegisterPage({
           pending?.run();
         }}
         onCancel={() => setDiscardPending(null)}
-      />
-      <ConfirmDialog
-        open={reconciledEdit !== null}
-        title="Edit reconciled transaction"
-        message="This transaction is reconciled. Saving changes is refused until you un-reconcile it. Edit it anyway?"
-        confirmLabel="Edit anyway"
-        cancelLabel="Keep as is"
-        onConfirm={() => {
-          const pending = reconciledEdit;
-          setReconciledEdit(null);
-          if (pending !== null) beginEdit(pending.row, pending.split);
-        }}
-        onCancel={() => setReconciledEdit(null)}
       />
     </section>
   );

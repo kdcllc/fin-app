@@ -24,6 +24,7 @@ import {
   createEntityTransactionsRepo,
   type EntityTransactionsRepo,
 } from "./repositories/entity-transactions";
+import { createEntityActivityRepo, type EntityActivityRepo } from "./repositories/entity-activity";
 import { createCategoriesRepo, type CategoriesRepo } from "./repositories/categories";
 import {
   annotateImportRowsWithDedup,
@@ -248,6 +249,18 @@ export type {
   EntityTransactionRow,
   EntityTransactions,
 } from "./entity-transactions";
+export { listEntityActivity, listActivityYears, periodBounds } from "./entity-activity";
+export type { EntityPeriod, EntityActivity, EntityActivitySummary } from "./entity-activity";
+export { createEntityActivityRepo } from "./repositories/entity-activity";
+export type { EntityActivityRepo } from "./repositories/entity-activity";
+export { DEFAULT_PAYMENT_SORT, applyPaymentQuery, monthWindow, shiftMonth } from "./payment-query";
+export type {
+  PaymentNameLookup,
+  PaymentQuery,
+  PaymentSort,
+  PaymentSortKey,
+  PaymentStatus,
+} from "./payment-query";
 export type { EntityTransactionsRepo } from "./repositories/entity-transactions";
 export { createStatementsRepo } from "./repositories/statements";
 export { createAgentQueriesRepo } from "./repositories/agent-queries";
@@ -507,6 +520,7 @@ export interface Repositories {
   taxLines: TaxLinesRepo;
   accountViews: AccountViewsRepo;
   categories: CategoriesRepo;
+  entityActivity: EntityActivityRepo;
   entityTransactions: EntityTransactionsRepo;
   importLog: ImportLogRepo;
   ledger: LedgerRepo;
@@ -537,6 +551,7 @@ export function createRepositories(db: Database): Repositories {
       taxLines: createTaxLinesRepo(database),
       accountViews: createAccountViewsRepo(database),
       categories: createCategoriesRepo(database, ledger),
+      entityActivity: createEntityActivityRepo(database),
       entityTransactions: createEntityTransactionsRepo(database),
       importLog: createImportLogRepo(database),
       ledger,

@@ -630,7 +630,7 @@ describe("Register inline edit", () => {
     expect(within(rowEl(shop1)).getByText("Food")).toBeTruthy();
   });
 
-  it("warns before editing a reconciled row and Keep leaves it alone", async () => {
+  it("edits a reconciled row in place: no dialog, locked fields, memo saves and the row stays y", async () => {
     const user = userEvent.setup();
     const locked = await postTransaction(t.repos.ledger, {
       date: "2020-04-01",
@@ -644,17 +644,14 @@ describe("Register inline edit", () => {
     await waitForRow(locked);
     await selectRow(user, locked);
     await user.click(toolbarButton("Edit"));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/This transaction is reconciled/)).toBeTruthy();
-    await user.click(within(dialog).getByRole("button", { name: "Keep as is" }));
-    expect(screen.queryByLabelText("Edit memo")).toBeNull();
-
-    await user.click(toolbarButton("Edit"));
-    await user.click(await screen.findByRole("button", { name: "Edit anyway" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((input("Edit date") as HTMLInputElement).disabled).toBe(true);
     await typeInto(user, "Edit memo", "Nope");
     await user.keyboard("{Enter}");
-    expect((await screen.findByRole("alert")).textContent).toMatch(/reconciled/i);
-    expect((await t.repos.ledger.getTransaction(locked.id))!.memo).toBe("Locked");
+    await waitFor(() => expect(screen.queryByLabelText("Edit memo")).toBeNull());
+    const stored = (await t.repos.ledger.getTransaction(locked.id))!;
+    expect(stored.memo).toBe("Nope");
+    expect(stored.splits.some((s) => s.reconcile_state === "y")).toBe(true);
   });
 });
 

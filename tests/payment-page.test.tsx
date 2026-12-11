@@ -79,7 +79,7 @@ function createMockRepos(): Repositories {
       payee_id: 1,
       account_id: 1,
       category_id: 1,
-      date: "2026-02-10",
+      date: "2026-12-05",
       amount_cents: 4005,
       memo: "monthly",
       source: "manual",
@@ -230,17 +230,23 @@ function createMockRepos(): Repositories {
   return repos as Repositories;
 }
 
+function inTable() {
+  return within(screen.getByRole("table", { name: "Payments" }));
+}
+
 describe("PaymentsPage", () => {
   let fixtureDb: TestDb | null = null;
 
   beforeEach(() => {
-    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 10, 12, 0, 0));
   });
 
   afterEach(() => {
     fixtureDb?.close();
     fixtureDb = null;
     cleanup();
+    vi.useRealTimers();
   });
 
   it("opens quick-add from keyboard and pre-fills payee defaults", async () => {
@@ -364,7 +370,7 @@ describe("PaymentsPage", () => {
     await user.keyboard("{Tab}");
     await user.keyboard("{Tab}");
     await user.keyboard("{Control>}a{/Control}{Backspace}");
-    await user.keyboard("2026-04-18");
+    await user.keyboard("2026-12-18");
     await user.keyboard("{Tab}"); // straight to amount: the calendar button is not a tab stop
     await user.keyboard("45.67");
     await user.keyboard("{Tab}");
@@ -374,13 +380,13 @@ describe("PaymentsPage", () => {
 
     await screen.findByText("Payment saved.");
 
-    const persisted = await fixtureDb.repos.payments.list({ from: "2026-04-01", to: "2026-04-30" });
+    const persisted = await fixtureDb.repos.payments.list({ from: "2026-12-01", to: "2026-12-31" });
     expect(persisted).toHaveLength(1);
     expect(persisted[0]).toMatchObject({
       payee_id: powerCo.id,
       account_id: checking.id,
       category_id: utilities.id,
-      date: "2026-04-18",
+      date: "2026-12-18",
       amount_cents: 4567,
       memo: "keyboard override memo",
       source: "manual",
@@ -484,7 +490,7 @@ describe("PaymentsPage", () => {
       payee_id: payee.id,
       account_id: checking.id,
       category_id: power.id,
-      date: "2026-06-05",
+      date: "2026-12-05",
       amount_cents: 4005,
       memo: "before edit",
       source: "manual",
@@ -513,7 +519,7 @@ describe("PaymentsPage", () => {
       id: seeded.id,
       amount_cents: 4105,
       memo: "after edit",
-      date: "2026-06-05",
+      date: "2026-12-05",
       payee_id: payee.id,
       account_id: checking.id,
       category_id: power.id,
@@ -538,7 +544,7 @@ describe("PaymentsPage", () => {
     render(<PaymentsPage repos={fixtureDb.repos} />);
 
     expect(screen.getByRole("status").textContent).toContain("Refreshing payments…");
-    await screen.findByText("No payments in this year yet.");
+    await screen.findByText("No payments in December 2026.");
     expect(screen.queryByText("Refreshing payments…")).toBeNull();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
@@ -565,7 +571,7 @@ describe("PaymentsPage", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("payments unavailable");
     failing = false;
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    await screen.findByText("$40.05");
+    await inTable().findByText("$40.05");
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
@@ -579,7 +585,7 @@ describe("PaymentsPage", () => {
     expect(within(row).getByText("Checking")).toBeTruthy();
     expect(within(row).getByText("Utilities")).toBeTruthy();
     expect(within(row).getByText("$40.05")).toBeTruthy();
-    expect(within(row).getByText("2026-02-10")).toBeTruthy();
+    expect(within(row).getByText("2026-12-05")).toBeTruthy();
   });
 
   it("closes the form on Cancel and Escape, and cancels a delete confirmation", async () => {
@@ -587,7 +593,7 @@ describe("PaymentsPage", () => {
     const user = userEvent.setup();
     render(<PaymentsPage repos={repos} />);
 
-    await screen.findByText("$40.05");
+    await inTable().findByText("$40.05");
     await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
     await screen.findByLabelText("Amount");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -600,7 +606,7 @@ describe("PaymentsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByText("$40.05")).toBeTruthy();
+    expect(inTable().getByText("$40.05")).toBeTruthy();
     expect(await repos.payments.get(1)).not.toBeNull();
   });
 
@@ -609,7 +615,7 @@ describe("PaymentsPage", () => {
     const user = userEvent.setup();
     render(<PaymentsPage repos={repos} />);
 
-    await screen.findByText("$40.05");
+    await inTable().findByText("$40.05");
     await repos.payments.delete(1);
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await user.click(screen.getByRole("button", { name: "Delete payment" }));
@@ -626,13 +632,13 @@ describe("PaymentsPage", () => {
     const user = userEvent.setup();
     render(<PaymentsPage repos={fixtureDb.repos} />);
 
-    await screen.findByText("No payments in this year yet.");
+    await screen.findByText("No payments in December 2026.");
     await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
     await user.type(await screen.findByLabelText("Amount"), "$1,234.56");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await screen.findByText("Payment saved.");
-    await screen.findByText("$1,234.56");
+    await inTable().findByText("$1,234.56");
     const saved = await fixtureDb.repos.payments.list({ from: "2000-01-01", to: "2100-12-31" });
     expect(saved[0].amount_cents).toBe(123456);
   });

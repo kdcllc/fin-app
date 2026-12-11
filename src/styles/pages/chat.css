@@ -3,7 +3,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  max-width: 72rem;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
 }
@@ -107,7 +108,7 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-raised);
   padding: var(--space-3) var(--space-4);
-  max-width: 90%;
+  max-width: min(90%, 80ch);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -246,4 +247,15 @@
     flex: 0 0 auto;
     max-height: 9rem;
   }
+}
+
+/* Prose stays readable at full page width. */
+.chat-muted,
+.chat-hint {
+  max-inline-size: 70ch;
+}
+
+.chat-page .ui-page-header__subtitle,
+.chat-page .ui-empty-state__description {
+  max-inline-size: 70ch;
 }

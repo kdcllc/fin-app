@@ -261,6 +261,22 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         return { reassignedPayments: 2 };
       },
     },
+    // Every payee/category counts as active in any period so list assertions stay period-agnostic;
+    // period behaviour itself is covered by tests/entities-period.test.tsx against a real book.
+    entityActivity: {
+      async summarize() {
+        const row = (e: { id: number }) => ({
+          id: e.id,
+          txCount: 1,
+          totalCents: 100,
+          lastDate: null,
+        });
+        return { payees: payees.map(row), categories: categories.map(row) };
+      },
+      async years() {
+        return [];
+      },
+    },
     importLog: {} as Repositories["importLog"],
     ledger: {} as Repositories["ledger"],
     payments: {} as Repositories["payments"],

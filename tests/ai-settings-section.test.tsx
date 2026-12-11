@@ -130,14 +130,14 @@ describe("AiSettingsSection", () => {
 
   it("reachable: preselects the recommended model and lists only tool-capable local models", async () => {
     render(<AiSettingsSection />);
-    const select = (await screen.findByLabelText("Primary model")) as HTMLSelectElement;
+    const select = (await screen.findByLabelText("Ask model")) as HTMLSelectElement;
     expect(select.value).toBe("qwen3.6:35b");
     const labels = Array.from(select.options).map((o) => o.textContent ?? "");
     expect(labels).toHaveLength(4);
     expect(labels.find((l) => l.startsWith("qwen3.6:35b"))).toContain("(recommended)");
     expect(labels.find((l) => l.startsWith("qwen3.5:9b"))).not.toContain("(recommended)");
-    expect(screen.queryByText(/qwen2\.5-coder/)).toBeNull();
-    expect(screen.queryByText(/nomic-embed/)).toBeNull();
+    expect(labels.some((l) => l.startsWith("qwen2.5-coder"))).toBe(false);
+    expect(labels.some((l) => l.startsWith("nomic-embed"))).toBe(false);
     expect(screen.getByText(/Ollama 0\.9\.1 at/)).toBeTruthy();
     expect(screen.getByText("Logical cores: 16")).toBeTruthy();
     expect(screen.getByText("RAM: 62.0 GiB")).toBeTruthy();
@@ -154,7 +154,7 @@ describe("AiSettingsSection", () => {
       model("cloud-big:cloud", 1, ["completion", "tools"], true),
     ]);
     render(<AiSettingsSection />);
-    const select = (await screen.findByLabelText("Primary model")) as HTMLSelectElement;
+    const select = (await screen.findByLabelText("Ask model")) as HTMLSelectElement;
     expect(select.options).toHaveLength(4);
     expect(screen.queryByText(/cloud-big/)).toBeNull();
     expect(screen.getByText("remote/cloud models are installed and will be ignored")).toBeTruthy();
@@ -179,7 +179,7 @@ describe("AiSettingsSection", () => {
     llmLoadedModelsMock.mockRejectedValue({ kind: "http", message: "ps failed" });
     render(<AiSettingsSection />);
     expect(await screen.findByText("Loaded-model details unavailable: ps failed")).toBeTruthy();
-    expect(screen.getByLabelText("Primary model")).toBeTruthy();
+    expect(screen.getByLabelText("Ask model")).toBeTruthy();
   });
 
   it("unreachable: shows setup help, still renders hardware, and the empty-model hint", async () => {
@@ -208,7 +208,7 @@ describe("AiSettingsSection", () => {
     hardwareProfileMock.mockRejectedValue({ kind: "protocol", message: "probe blew up" });
     render(<AiSettingsSection />);
     expect(await screen.findByText(/Hardware details unavailable: probe blew up/)).toBeTruthy();
-    expect(await screen.findByLabelText("Primary model")).toBeTruthy();
+    expect(await screen.findByLabelText("Ask model")).toBeTruthy();
   });
 
   it("renders unknown VRAM as 'unknown', never 0", async () => {
@@ -262,7 +262,7 @@ describe("AiSettingsSection", () => {
     saveAiSettingsMock.mockRejectedValue(new Error("disk full"));
     const user = userEvent.setup();
     render(<AiSettingsSection />);
-    await screen.findByLabelText("Primary model");
+    await screen.findByLabelText("Ask model");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("disk full")).toBeTruthy();
     expect(screen.queryByText("AI settings saved.")).toBeNull();
@@ -273,7 +273,7 @@ describe("AiSettingsSection", () => {
     const { unmount } = render(<AiSettingsSection />);
     expect(
       await screen.findByText(
-        "Local model · qwen3.6:35b · 127.0.0.1:11434 · local-only mode: unknown",
+        "Local model · Ask · qwen3.6:35b · Statements · same as Ask · 127.0.0.1:11434 · local-only mode: unknown",
       ),
     ).toBeTruthy();
     expect(screen.getByText(/set OLLAMA_NO_CLOUD=1/)).toBeTruthy();
@@ -295,12 +295,79 @@ describe("AiSettingsSection", () => {
   it("Refresh re-probes", async () => {
     const user = userEvent.setup();
     render(<AiSettingsSection />);
-    await screen.findByLabelText("Primary model");
+    await screen.findByLabelText("Ask model");
     expect(llmStatusMock).toHaveBeenCalledTimes(1);
     expect(hardwareProfileMock).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(llmStatusMock).toHaveBeenCalledTimes(2));
     expect(hardwareProfileMock).toHaveBeenCalledTimes(2);
     expect(llmListModelsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("Statements model: offers Same as Ask plus every local model, labels vision, helper text", async () => {
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Statements model")) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    const labels = Array.from(select.options).map((o) => o.textContent ?? "");
+    expect(labels[0]).toBe("Same as Ask model");
+    expect(labels).toHaveLength(1 + MODELS.length);
+    expect(labels.find((l) => l.startsWith("qwen3.6:35b"))).toContain("· vision");
+    expect(labels.find((l) => l.startsWith("qwen3.5:9b"))).not.toContain("vision");
+    expect(
+      screen.getByText(
+        "Reads PDF statements, including scanned pages. Choose a vision model for image-only statements.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Answers questions on the Ask page. A smaller tool-capable model keeps answers fast.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("saves the chosen Statements model with primaryModel unchanged; Same as Ask saves null", async () => {
+    const user = userEvent.setup();
+    loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, primaryModel: "qwen3.5:9b" });
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Statements model")) as HTMLSelectElement;
+    await user.selectOptions(select, "qwen3.6:35b");
+    expect(select.value).toBe("qwen3.6:35b");
+    expect(screen.getByText(/Statements · qwen3\.6:35b/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveAiSettingsMock).toHaveBeenCalledTimes(1));
+    expect(saveAiSettingsMock.mock.calls[0]![0]).toMatchObject({
+      statementsModel: "qwen3.6:35b",
+      primaryModel: "qwen3.5:9b",
+    });
+    await user.selectOptions(select, "");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveAiSettingsMock).toHaveBeenCalledTimes(2));
+    expect(saveAiSettingsMock.mock.calls[1]![0]).toMatchObject({
+      statementsModel: null,
+      primaryModel: "qwen3.5:9b",
+    });
+  });
+
+  it("a stored Statements model reloads into the picker", async () => {
+    loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, statementsModel: "qwen3.6:35b" });
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Statements model")) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe("qwen3.6:35b"));
+  });
+
+  it("warns, without blocking Save, when a non-vision Statements model is chosen", async () => {
+    const user = userEvent.setup();
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Statements model")) as HTMLSelectElement;
+    expect(
+      screen.queryByText(/image-only pages need a vision model|cannot read image-only/),
+    ).toBeNull();
+    await user.selectOptions(select, "qwen3.5:9b");
+    expect(screen.getByText(/cannot read image-only pages/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    await user.selectOptions(select, "qwen3.6:35b");
+    expect(screen.queryByText(/cannot read image-only pages/)).toBeNull();
   });
 });

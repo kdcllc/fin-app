@@ -136,12 +136,11 @@ async function openReconcileFor(user: User, name: string) {
 const reconciledCell = (accountId: number) =>
   document.querySelector(`tr[data-account-id="${accountId}"] td[title]`) as HTMLElement;
 
-/** Selects the row and opens it for inline edit; a reconciled row asks for confirmation first. */
-async function editRegisterRow(user: User, tx: Transaction, reconciled = false) {
+/** Selects the row and opens it for inline edit; a reconciled row opens in locked (reconciled) mode. */
+async function editRegisterRow(user: User, tx: Transaction) {
   const row = document.querySelector(`tr[data-transaction-id="${tx.id}"]`) as HTMLElement;
   await user.click(within(row).getByText(tx.date));
   await user.click(screen.getByRole("button", { name: "Edit" }));
-  if (reconciled) await user.click(await screen.findByRole("button", { name: "Edit anyway" }));
 }
 
 const toolbarButton = (name: string) =>
@@ -202,16 +201,18 @@ describe("reconciliation flow", () => {
     await waitFor(() => expect(rButton(food).textContent).toBe("y"));
     expect(rButton(opening).textContent).toBe("y");
     expect(rButton(later).textContent).toBe("n");
-    await editRegisterRow(user, food, true);
+    await editRegisterRow(user, food);
+    expect((screen.getByLabelText("Edit date") as HTMLInputElement).disabled).toBe(true);
     const memo = screen.getByLabelText("Edit memo");
     await user.clear(memo);
     await user.type(memo, "Food edited");
     await user.click(toolbarButton("Enter"));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/reconciled/i);
-    expect((await t.repos.ledger.getTransaction(food.id))!.memo).toBe("Food");
-    await user.click(toolbarButton("Cancel"));
-    await user.click(await screen.findByRole("button", { name: "Discard" }));
-    expect(screen.queryByLabelText("Edit memo")).toBeNull();
+    // A memo change is allowed on a reconciled row: it saves and the row stays reconciled.
+    await waitFor(() => expect(screen.queryByLabelText("Edit memo")).toBeNull());
+    await waitFor(async () =>
+      expect((await t.repos.ledger.getTransaction(food.id))!.memo).toBe("Food edited"),
+    );
+    expect(rButton(food).textContent).toBe("y");
 
     // Accounts: reconciled balance and date.
     await user.click(screen.getByRole("button", { name: "Go to Accounts" }));

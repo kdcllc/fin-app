@@ -4,7 +4,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  max-width: 72rem;
+  width: 100%;
+  min-width: 0;
 }
 
 .payment-form {
@@ -18,4 +19,65 @@
   display: flex;
   gap: var(--space-2);
   flex-wrap: wrap;
+}
+
+.payments-page .ui-page-header__subtitle,
+.payments-page .ui-empty-state__description {
+  max-inline-size: 70ch;
+}
+
+/* Toolbar: wraps at narrow widths. */
+.payments-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-block-end: var(--space-3);
+}
+
+.payments-toolbar__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+
+.payments-toolbar__period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: flex-end;
+}
+
+.payments-toolbar__month {
+  min-inline-size: 9rem;
+  text-align: center;
+  font-weight: 600;
+  align-self: center;
+}
+
+.payments-toolbar__filters > .ui-field {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+}
+
+.payments-summary {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.payments-badge {
+  margin-inline-start: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-hover);
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.payment-form__hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-text-muted);
 }

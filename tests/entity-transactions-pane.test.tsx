@@ -22,7 +22,16 @@ afterEach(() => {
 });
 
 async function ready() {
+  // The fixture book's activity is not in the current year; the list defaults to This year.
+  await userEvent.click(await screen.findByRole("radio", { name: "All time" }));
   await screen.findByRole("cell", { name: "Downtown Dentist Office" }, { timeout: 10_000 });
+}
+
+/** Lists payees/categories with no transactions too, so "N of M" counts every entity. */
+async function showInactive() {
+  await userEvent.click(
+    await screen.findByRole("checkbox", { name: "Show entities without activity" }),
+  );
 }
 
 function tableRows(name: string): HTMLElement[] {
@@ -42,6 +51,7 @@ describe("Managed Entities search", () => {
     const user = userEvent.setup();
     render(<EntityManagementPage repos={t.repos} />);
     await ready();
+    await showInactive();
     const total = (await t.repos.payees.list({ includeArchived: true })).length;
     expect(screen.getByText(`${total} of ${total}`)).toBeTruthy();
     expect(screen.getByText(`${total} of ${total}`).getAttribute("aria-live")).toBe("polite");
@@ -68,6 +78,7 @@ describe("Managed Entities search", () => {
     await t.repos.accounts.insert({ name: "Travel Card", kind: "credit", last4: "7788" });
     render(<EntityManagementPage repos={t.repos} />);
     await ready();
+    await showInactive(); // the category total below is "N of every category"
     await user.type(screen.getByRole("searchbox", { name: "Search payees" }), "dentist");
     await user.click(screen.getByRole("tab", { name: "Accounts" }));
     expect(

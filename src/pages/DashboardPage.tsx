@@ -135,9 +135,15 @@ function suggestionKey(suggestion: RecurringBillSuggestion): string {
   return `${suggestion.payee_id}|${suggestion.frequency}|${suggestion.due_day}|${suggestion.expected_amount_cents ?? "null"}|${suggestion.anchor_month}|${suggestion.anchor_phase}`;
 }
 
+function isValidYear(value: number | undefined): value is number {
+  return value !== undefined && Number.isInteger(value) && value >= 1900 && value <= 2200;
+}
+
 export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPageProps) {
   const now = new Date();
-  const [year, setYear] = useState(initialYear ?? now.getFullYear());
+  const [year, setYear] = useState(isValidYear(initialYear) ? initialYear : now.getFullYear());
+  const [yearText, setYearText] = useState(String(year));
+  const yearInvalid = !isValidYear(Number(yearText)) || !/^\d+$/.test(yearText.trim());
   const [month, setMonth] = useState(initialMonth ?? now.getMonth() + 1);
   const [toleranceText, setToleranceText] = useState("500");
 
@@ -393,16 +399,20 @@ export function DashboardPage({ repos, initialYear, initialMonth }: DashboardPag
         subtitle="Due this month, paid, overdue, and recurring bill suggestions."
         actions={
           <div className="dashboard-filters">
-            <Field label="Year">
+            <Field
+              label="Year"
+              error={yearInvalid ? "Enter a year between 1900 and 2200" : undefined}
+            >
               <TextInput
                 aria-label="Dashboard year"
                 inputMode="numeric"
                 autoComplete="off"
-                value={String(year)}
+                value={yearText}
                 onChange={(event) => {
-                  const next = Number.parseInt(event.currentTarget.value, 10);
-                  if (!Number.isInteger(next)) return;
-                  setYear(next);
+                  const text = event.currentTarget.value;
+                  setYearText(text);
+                  const next = Number(text.trim());
+                  if (/^\d+$/.test(text.trim()) && isValidYear(next)) setYear(next);
                 }}
               />
             </Field>

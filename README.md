@@ -28,8 +28,8 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   placeholders) also show the reconciled balance in a Reconciled column (hovering it shows the
   last reconciled statement date, or "Never reconciled"), and the toolbar's Reconcile button opens them. An "Account view" selector offers presets (All
   accounts, Bank & cash, Credit cards, Loans, Income, Expenses) and saved views you can
-  save, rename, and delete. Filter by type and subtype, search, pick accounts (a parent
-  includes its descendants), hide zero balances, or show archived. Click any column
+  save, rename, and delete. Filter by type and subtype (the Types and Subtypes groups), search, pick accounts with the searchable "Pick accounts" picker (a parent
+  includes its descendants; its options follow the other filters, and picks show as chips), hide zero balances, or show archived. Click any column
   header to sort ascending, then descending, then off; the tree hierarchy is kept
   (children sort within their parent); saving a view saves its sort. View totals show per-type subtotals (Net only for asset/liability-only
   views). Each view remembers the last sort you chose in it, and the page reopens on the
@@ -49,8 +49,11 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   y reconciled); clicking n or c toggles it, and clicking y asks to confirm, then
   un-reconciles that account's splits to c. The confirm says the transaction becomes
   editable again — or, when its splits in other accounts stay reconciled, that it stays
-  locked until those are un-reconciled too. Reconciled transactions cannot be edited or
-  deleted. Asset and liability accounts have a Reconcile button.
+  locked until those are un-reconciled too. A reconciled transaction edits inline with a
+  hint: only the category (the non-reconciled split's account), payee and memo can change;
+  the amount, date and reconciled split stay locked, and delete is still blocked. The
+  row offers "Un-reconcile" (typed values are kept), or says to un-reconcile it in the
+  other account when it is reconciled there. Asset and liability accounts have a Reconcile button.
 - **Reconciliation** — reconcile an asset or liability account (bank, cash, credit card)
   against a statement: enter the statement date and ending balance, then tick transactions
   dated on or before the statement date until the difference is $0.00 (later-dated
@@ -97,7 +100,17 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
 - **Manage Entities** — manage payees, accounts, and categories on tabs, each with a
   search box (case- and accent-insensitive, shows "N of M", Esc clears). Selecting a row
   opens a transactions pane (date, account, payee, category, memo, amount; sortable, with
-  count and total, and a notice when the list is truncated).
+  count and total, and a notice when the list is truncated). The page opens on
+  This year; a period control (This year, Year, Custom range, All time) scopes the payee
+  and category lists to entities with activity in that period, each with its transaction
+  count and total, and their transactions pane to the same period (the accounts list is
+  not period-scoped). "Show entities without activity" adds the rest.
+- **Payments page** — opens on the current month, with a month stepper (previous and
+  next month), This month, and Custom range. Search matches payee or memo; Account,
+  Category and Status filters and Min and Max amounts narrow the list; columns are
+  sortable; a summary shows the count and total. Reconciled payments show a Reconciled
+  badge, their account, date and amount are locked while payee, category and memo can
+  change, and they cannot be deleted (un-reconcile in the Register first).
 - **Bills Grid** — hides payees with no payments in the selected year; the "Show all
   payees" checkbox (remembered) shows them.
 - **Dates and window** — every date field is typed or picked, shows yyyy-mm-dd, and
@@ -129,13 +142,18 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   saved in the book. Without Ollama the page asks you to set it up in Settings. The assistant can also propose
   changes (categories, payees, memos, reconcile marks, and tax lines); proposals are
   staged and shown as cards in the chat, and nothing changes the book until you commit
-  them on the Proposals page.
+  them on the Proposals page. The chat, and any request in flight, survive switching
+  to other pages; reopening restores the last conversation, and an "interrupted" notice
+  appears if a request could not finish.
 - **Proposals page** — a Staged view and a History view of change sets. Accept or reject
   each item, or use Accept all and Reject all; Commit and Undo ask for confirmation. If
   the book changed since a proposal was made, the commit is refused as stale, and
-  reconciled (`y`) transactions are locked.
-- **AI assistant settings** — in Settings: pick the Ollama model, with a hardware profile
-  and tier recommendation, and context size. An opt-in read-only SQL tool is off by
+  recategorize, payee, and memo items on reconciled (`y`) transactions apply (the
+  amount, date, and reconciled split stay locked).
+- **AI assistant settings** — in Settings: pick the Ollama Ask model and a separate Statements model
+  ("Same as Ask model" by default; vision-capable models are labelled), with a hardware
+  profile and tier recommendation, and context size. The Statements page uses the
+  Statements model. An opt-in read-only SQL tool is off by
   default; when on, queries can only read the assistant views and results are shown with
   the SQL. A "Statement OCR" subsection shows the OCR model status, downloads the models
   with progress, and shows the licence notice.

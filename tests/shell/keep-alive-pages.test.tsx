@@ -8,6 +8,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../../src/settings";
 import type { LedgerAccount, Repositories } from "../../src/core";
+import type { PageId } from "../../src/shell/pages";
 
 const account = (id: number, name: string): LedgerAccount => ({
   id,
@@ -90,6 +91,7 @@ vi.mock("../../src/ai-settings", () => ({
   }),
 }));
 
+vi.mock("../../src/pages/ChatPage", () => ({ ChatPage: stub("Ask") }));
 vi.mock("../../src/pages/DashboardPage", () => ({ DashboardPage: stub("Dashboard") }));
 vi.mock("../../src/pages/AccountsPage", () => ({ AccountsPage: stub("Accounts") }));
 vi.mock("../../src/pages/ImportPage", () => ({
@@ -109,7 +111,7 @@ vi.mock("../../src/pages/StatementsPage", async (importOriginal) => {
   };
 });
 
-import App from "../../src/App";
+import App, { KeepAlivePinnedPages } from "../../src/App";
 
 function baseSettings(): AppSettings {
   return {
@@ -188,6 +190,48 @@ describe("keep-alive Statements and Import pages", () => {
       "abc",
     );
     await waitFor(() => expect(mounts.Import).toBe(1));
+  });
+
+  it("keeps the Ask page mounted (hidden) after first visit", async () => {
+    const user = await ready();
+    await go(user, "Ask");
+    await screen.findByRole("heading", { level: 1, name: "Ask" });
+    expect(pageProps.Ask?.active).toBe(true);
+    await go(user, "Dashboard");
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    expect(pageProps.Ask?.active).toBe(false);
+    expect(document.querySelector("[hidden] h1")?.textContent).toBe("Ask");
+    await go(user, "Ask");
+    await screen.findByRole("heading", { level: 1, name: "Ask" });
+    expect(mounts.Ask).toBe(1);
+  });
+
+  it("drops kept-alive pages when the book (repos) changes", () => {
+    const noop = async () => {};
+    const props = (repos: Repositories, pageId: PageId) =>
+      ({
+        pageId,
+        repos,
+        db: dbStub,
+        settings: baseSettings(),
+        appBusy: false,
+        onBusyChange: () => {},
+        onSettingsUpdate: noop,
+        onOpenRegister: () => {},
+        onReconcile: () => {},
+        onOpenProposals: () => {},
+        focusChangeSetId: null,
+      }) as unknown as React.ComponentProps<typeof KeepAlivePinnedPages>;
+    const view = render(<KeepAlivePinnedPages {...props(reposStub, "ask")} />);
+    expect(mounts.Ask).toBe(1);
+    view.rerender(<KeepAlivePinnedPages {...props(reposStub, "dashboard")} />);
+    expect(document.querySelector("[hidden] h1")?.textContent).toBe("Ask");
+    expect(mounts.Ask).toBe(1);
+    const otherRepos = { ...reposStub } as Repositories;
+    view.rerender(<KeepAlivePinnedPages {...props(otherRepos, "dashboard")} />);
+    expect(document.querySelector("[hidden] h1")).toBeNull();
+    view.rerender(<KeepAlivePinnedPages {...props(otherRepos, "ask")} />);
+    expect(mounts.Ask).toBe(2);
   });
 
   it("does not keep other pages alive: Dashboard remounts", async () => {

@@ -368,10 +368,16 @@ describe("stage validation", () => {
     await refuses([item], "Item index 0: before guard does not match the book.");
   });
 
-  it("refuses edit_split_memo on a reconciled transaction", async () => {
-    const item = await splitMemo(txFood, 1, "s1", "x");
+  it("refuses recategorizing the reconciled split itself", async () => {
+    const item = await recat(txFood, 0, bank, savings);
     await setYSplit(txFood, 0);
     await refuses([item], "Item index 0: the transaction is reconciled and cannot be changed.");
+  });
+
+  it("stages edit_split_memo on a reconciled transaction (memo cannot change a balance)", async () => {
+    const item = await splitMemo(txFood, 1, "s1", "x");
+    await setYSplit(txFood, 0);
+    await expect(stage([item])).resolves.toBeDefined();
   });
 
   it("validates payees and tax lines", async () => {
@@ -409,10 +415,10 @@ describe("stage validation", () => {
     await expect(stage([await mark(txMixed, 0)])).rejects.toThrow(/not n/);
   });
 
-  it("refuses content items on a reconciled transaction but stages a mark on it", async () => {
+  it("stages recategorize/memo/payee items on a reconciled transaction but refuses the reconciled split", async () => {
     await setYSplit(txFood, 0);
-    await expect(stage([txMemo(txFood, "orig", "x")])).rejects.toThrow(/reconciled/);
-    await expect(stage([await recat(txFood, 1, food, dining)])).rejects.toThrow(/reconciled/);
+    await expect(stage([txMemo(txFood, "orig", "x")])).resolves.toBeDefined();
+    await expect(stage([await recat(txFood, 1, food, dining)])).resolves.toBeDefined();
     await expect(
       stage([
         payeeItem(
@@ -421,8 +427,18 @@ describe("stage validation", () => {
           { payee_id: null, payee_name: "P" },
         ),
       ]),
-    ).rejects.toThrow(/reconciled/);
-    expect(await setCount()).toBe(0);
+    ).resolves.toBeDefined();
+    await expect(stage([await recat(txFood, 0, bank, savings)])).rejects.toThrow(/reconciled/);
+    expect(await setCount()).toBe(3);
+  });
+
+  it("applies a recategorize-only item on a reconciled transaction and keeps the split y", async () => {
+    await setYSplit(txFood, 0);
+    const set = await stageAccept([await recat(txFood, 1, food, dining)]);
+    await commitChangeSet(t.repos, set.id);
+    const after = await snap(txFood);
+    expect(after.splits[1].account_id).toBe(dining);
+    expect(await stateOf(txFood)).toEqual(["y", "n"]);
   });
 
   it("simulates earlier items so a second item on the same split chains", async () => {
@@ -746,21 +762,21 @@ describe("stale detection and y lock", () => {
     expect(await stateOf(txFood)).toEqual(["n", "n"]);
   });
 
-  it("content item whose transaction gained a y split: commit is stale with reason reconciled", async () => {
-    const set = await stageAccept([txMemo(txFood, "orig", "x")]);
+  it("content item that would move a split that gained y: commit is stale with reason reconciled", async () => {
+    const set = await stageAccept([await recat(txFood, 1, food, dining)]);
     await setYSplit(txFood, 1);
     const err = await commitChangeSet(t.repos, set.id).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(StaleChangeError);
     expect(err).not.toBeInstanceOf(ReconciledTransactionError);
     expect((err as StaleChangeError).itemIds).toEqual([set.items[0].id]);
     expect((err as StaleChangeError).message).toMatch(/reconciled/);
-    expect((await snap(txFood)).memo).toBe("orig");
+    expect((await snap(txFood)).splits[1].account_id).toBe(food);
   });
 
   it("undo of a content item after a split became y: stale reason reconciled", async () => {
     const set = await stageAccept([await recat(txFood, 1, food, dining)]);
     await commitChangeSet(t.repos, set.id);
-    await setYSplit(txFood, 0);
+    await setYSplit(txFood, 1);
     const err = await undoChangeSet(t.repos, set.id).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(StaleChangeError);
     expect(err).not.toBeInstanceOf(ReconciledTransactionError);
