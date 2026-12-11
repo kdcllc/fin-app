@@ -1,5 +1,6 @@
 /** Invoice number patterns (pure; no SQL). */
 import type { Business } from "./business-types";
+import { ValidationError } from "./errors";
 
 const TOKEN_RE = /\{([^{}]*)\}/g;
 const SEQ_TOKEN_RE = /^SEQ(?::(\d+))?$/;
@@ -65,7 +66,7 @@ export function formatInvoiceNumber(
   ctx: { date: string; seq: number; customerExternalId?: string | null },
 ): string {
   const result = tokenize(pattern);
-  if ("error" in result) throw new Error(result.error);
+  if ("error" in result) throw new ValidationError(result.error);
   const { year, month } = dateParts(ctx.date);
   return result.tokens
     .map((token) => {

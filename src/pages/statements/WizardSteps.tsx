@@ -8,13 +8,19 @@ export interface WizardStepItem<Id extends string> {
 interface WizardStepsProps<Id extends string> {
   steps: Array<WizardStepItem<Id>>;
   current: Id;
+  /** Accessible name of the progress landmark. */
+  ariaLabel?: string;
 }
 
 /** Step indicator: completed steps are marked with text as well as style; the current one has aria-current. */
-export function WizardSteps<Id extends string>({ steps, current }: WizardStepsProps<Id>) {
+export function WizardSteps<Id extends string>({
+  steps,
+  current,
+  ariaLabel = "Statement import progress",
+}: WizardStepsProps<Id>) {
   const currentIndex = steps.findIndex((step) => step.id === current);
   return (
-    <nav aria-label="Statement import progress">
+    <nav aria-label={ariaLabel}>
       <ol className="statements-steps">
         {steps.map((step, index) => {
           const state = index < currentIndex ? "done" : index === currentIndex ? "current" : "todo";

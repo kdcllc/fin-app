@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   SAMPLE_ARCHIVED_FILE,
+  SAMPLE_ESTIMATE_RENDER_SPEC,
   SAMPLE_EXISTING_DOCUMENT,
   SAMPLE_IPC_ERRORS,
   SAMPLE_RENDER_SPEC,
+  SAMPLE_STATEMENT_SPEC,
   SAMPLE_TRACKER_WORKBOOK,
 } from "../../src/core/business-ipc-samples";
 
@@ -20,6 +22,7 @@ describe("business IPC contract fixtures", () => {
   it("render-spec.json equals the TS samples", () => {
     const sample = {
       spec: SAMPLE_RENDER_SPEC,
+      estimateSpec: SAMPLE_ESTIMATE_RENDER_SPEC,
       archived: SAMPLE_ARCHIVED_FILE,
       existing: SAMPLE_EXISTING_DOCUMENT,
     };
@@ -57,5 +60,38 @@ describe("business IPC contract fixtures", () => {
     }
     expect(SAMPLE_RENDER_SPEC.lines.some((l) => l.kind === "hourly")).toBe(true);
     expect(SAMPLE_RENDER_SPEC.lines).toHaveLength(2);
+  });
+
+  it("the render spec sample populates every line field", () => {
+    for (const line of SAMPLE_RENDER_SPEC.lines) {
+      for (const [key, value] of Object.entries(line)) {
+        expect(value, key).not.toBeNull();
+      }
+    }
+    expect(SAMPLE_RENDER_SPEC.lines[1].date).toBe("2026-02-15");
+  });
+
+  it("the estimate sample is an unpaid Estimate", () => {
+    expect(SAMPLE_ESTIMATE_RENDER_SPEC.title).toBe("Estimate");
+    expect(SAMPLE_ESTIMATE_RENDER_SPEC.number).toBe("Q-20260001");
+    expect(SAMPLE_ESTIMATE_RENDER_SPEC.paidCents).toBe(0);
+    expect(SAMPLE_ESTIMATE_RENDER_SPEC.balanceCents).toBe(73319);
+    expect(SAMPLE_ESTIMATE_RENDER_SPEC.dueDate).toBe("2026-03-31");
+  });
+
+  it("statement-spec.json equals the TS sample", () => {
+    expect(JSON.parse(fixture("statement-spec.json"))).toEqual(SAMPLE_STATEMENT_SPEC);
+    expect(fixture("statement-spec.json")).toBe(JSON.stringify(SAMPLE_STATEMENT_SPEC, null, 2));
+  });
+
+  it("the statement sample is fully populated and internally consistent", () => {
+    const s = SAMPLE_STATEMENT_SPEC;
+    for (const [key, value] of Object.entries(s)) expect(value, key).not.toBeNull();
+    expect(s.openInvoices.length).toBeGreaterThanOrEqual(2);
+    expect(s.recentPayments.length).toBeGreaterThanOrEqual(1);
+    expect(s.aging.map((b) => b.label)).toEqual(["Current", "1-30", "31-60", "61-90", "90+"]);
+    const open = s.openInvoices.reduce((n, i) => n + i.balanceCents, 0);
+    expect(s.totalDueCents).toBe(open);
+    expect(s.aging.reduce((n, b) => n + b.amountCents, 0)).toBe(open);
   });
 });

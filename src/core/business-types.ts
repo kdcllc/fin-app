@@ -21,6 +21,15 @@ export type CreditReason = "credit" | "write_off";
 export type InvoiceSource = "app" | "tracker_import" | "manual_backfill";
 export type PaymentRecordSource = "match" | "manual" | "tracker_import";
 export type InvoiceDocumentKind = "pdf" | "xlsx" | "attachment";
+export type EstimateStoredStatus = "draft" | "sent" | "accepted" | "declined";
+export type EstimateDisplayStatus = EstimateStoredStatus | "expired";
+export type RecurringFrequency = "weekly" | "biweekly" | "monthly";
+export type LateFeeKind = "none" | "percent" | "flat";
+export type ReminderChannel = "email";
+export type EmailTemplateKind = "invoice" | "reminder" | "estimate";
+export type EmailPlaceholder =
+  "customer" | "number" | "total" | "balance" | "due_date" | "days_overdue" | "business";
+export type RevenueGroupBy = "month" | "customer";
 
 // ---------------------------------------------------------------- rows
 
@@ -53,6 +62,19 @@ export interface Business {
   archived: boolean;
   created_at: string;
   updated_at: string;
+  estimate_number_pattern: string;
+  estimate_next_seq: number;
+  estimate_seq_year: number | null;
+  estimate_valid_days: number;
+  invoice_email_subject: string | null;
+  invoice_email_body: string | null;
+  reminder_email_subject: string | null;
+  reminder_email_body: string | null;
+  estimate_email_subject: string | null;
+  estimate_email_body: string | null;
+  late_fee_kind: LateFeeKind;
+  late_fee_value: number;
+  late_fee_after_days: number;
 }
 
 export interface Customer {
@@ -72,6 +94,10 @@ export interface Customer {
   archived: boolean;
   created_at: string;
   updated_at: string;
+  late_fee_override: boolean;
+  late_fee_kind: LateFeeKind | null;
+  late_fee_value: number | null;
+  late_fee_after_days: number | null;
 }
 
 export interface CustomField {
@@ -115,6 +141,8 @@ export interface Invoice {
   void_reason: string | null;
   created_at: string;
   updated_at: string;
+  recurring_schedule_id: number | null;
+  late_fee_for_invoice_id: number | null;
 }
 
 export interface InvoiceLine {
@@ -153,6 +181,107 @@ export interface InvoiceDocument {
   created_at: string;
 }
 
+export interface Estimate {
+  id: number;
+  business_id: number;
+  customer_id: number;
+  number: string | null;
+  status: EstimateStoredStatus;
+  issue_date: string | null;
+  valid_until: string | null;
+  period_start: string | null;
+  period_end: string | null;
+  hourly_rate_cents: number | null;
+  tax_rate_bp: number;
+  discount_kind: DiscountKind;
+  discount_value: number;
+  subtotal_cents: number;
+  discount_cents: number;
+  tax_cents: number;
+  total_cents: number;
+  notes: string | null;
+  terms_text: string | null;
+  converted_invoice_id: number | null;
+  sent_at: string | null;
+  accepted_at: string | null;
+  declined_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EstimateLine {
+  id: number;
+  estimate_id: number;
+  sort_order: number;
+  kind: LineKind;
+  service_date: string | null;
+  description: string;
+  quantity_milli: number;
+  unit_price_cents: number;
+  amount_cents: number;
+  taxable: boolean;
+}
+
+export interface EstimateCustomField {
+  id: number;
+  estimate_id: number;
+  label: string;
+  value: string;
+  sort_order: number;
+  print_on_invoice: boolean;
+}
+
+export interface EstimateDocument {
+  id: number;
+  estimate_id: number;
+  kind: "pdf" | "xlsx";
+  archived_path: string;
+  sha256: string;
+  version: number;
+  spec_sha256: string | null;
+  created_at: string;
+}
+
+export interface RecurringSchedule {
+  id: number;
+  business_id: number;
+  customer_id: number;
+  source_invoice_id: number;
+  frequency: RecurringFrequency;
+  next_run_date: string;
+  active: boolean;
+  last_generated_invoice_id: number | null;
+  created_at: string;
+}
+
+export interface TimeEntry {
+  id: number;
+  business_id: number;
+  customer_id: number;
+  work_date: string;
+  hours_milli: number;
+  description: string;
+  rate_cents: number | null;
+  invoice_id: number | null;
+  created_at: string;
+}
+
+export interface InvoiceReminder {
+  id: number;
+  invoice_id: number;
+  reminded_at: string;
+  channel: ReminderChannel;
+  note: string | null;
+  created_at: string;
+}
+
+export interface Customer1099 {
+  customer_id: number;
+  year: number;
+  reported_cents: number;
+  updated_at: string;
+}
+
 // ---------------------------------------------------------------- inputs
 
 /** Omitted optional fields take the column default / NULL. */
@@ -176,6 +305,17 @@ export interface NewBusiness {
   credit_number_pattern?: string;
   default_tax_rate_bp?: number;
   currency?: string;
+  estimate_number_pattern?: string;
+  estimate_valid_days?: number;
+  invoice_email_subject?: string | null;
+  invoice_email_body?: string | null;
+  reminder_email_subject?: string | null;
+  reminder_email_body?: string | null;
+  estimate_email_subject?: string | null;
+  estimate_email_body?: string | null;
+  late_fee_kind?: LateFeeKind;
+  late_fee_value?: number;
+  late_fee_after_days?: number;
 }
 
 export type BusinessPatch = Partial<NewBusiness>;
@@ -193,6 +333,10 @@ export interface NewCustomer {
   line_prefix?: string | null;
   payer_match?: string | null;
   notes?: string | null;
+  late_fee_override?: boolean;
+  late_fee_kind?: LateFeeKind | null;
+  late_fee_value?: number | null;
+  late_fee_after_days?: number | null;
 }
 
 export type CustomerPatch = Partial<Omit<NewCustomer, "business_id">>;
@@ -260,6 +404,64 @@ export interface NewInvoiceDocument {
   version: number;
   original_name: string | null;
   spec_sha256: string | null;
+}
+
+export interface NewEstimate {
+  business_id: number;
+  customer_id: number;
+  issue_date: string;
+  valid_until?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  hourly_rate_cents?: number | null;
+  tax_rate_bp?: number;
+  discount_kind?: DiscountKind;
+  discount_value?: number;
+  notes?: string | null;
+  terms_text?: string | null;
+  lines?: NewInvoiceLine[];
+  custom_fields?: NewCustomField[];
+}
+
+export type EstimatePatch = Partial<Omit<NewEstimate, "business_id">>;
+
+export interface NewEstimateDocument {
+  kind: "pdf" | "xlsx";
+  archived_path: string;
+  sha256: string;
+  version: number;
+  spec_sha256: string | null;
+}
+
+export interface NewRecurringSchedule {
+  source_invoice_id: number;
+  frequency: RecurringFrequency;
+  next_run_date: string;
+}
+
+export interface RecurringSchedulePatch {
+  frequency?: RecurringFrequency;
+  next_run_date?: string;
+  active?: boolean;
+}
+
+export interface NewTimeEntry {
+  business_id: number;
+  customer_id: number;
+  work_date: string;
+  hours_milli: number;
+  description?: string;
+  rate_cents?: number | null;
+}
+
+export type TimeEntryPatch = Partial<Omit<NewTimeEntry, "business_id">>;
+
+export interface TimeEntryFilter {
+  business_id: number;
+  customer_id?: number;
+  billed?: boolean;
+  from?: string | null;
+  to?: string | null;
 }
 
 export interface ImportedInvoiceInput {
@@ -388,6 +590,246 @@ export interface ReceivablesSummary {
   unlinked_payment_cents: number;
 }
 
+// ---------------------------------------------------------------- extras domain
+
+export interface EstimateFilter {
+  business_id: number;
+  customer_id?: number;
+  statuses?: EstimateDisplayStatus[];
+  year?: number | null;
+  text?: string;
+}
+
+export interface EstimateWithStatus extends Estimate {
+  customer_name: string;
+  display_status: EstimateDisplayStatus;
+}
+
+export interface EstimateDetail extends EstimateWithStatus {
+  lines: EstimateLine[];
+  custom_fields: EstimateCustomField[];
+  documents: EstimateDocument[];
+}
+
+export interface ConvertEstimateResult {
+  estimate: EstimateDetail;
+  invoice: InvoiceDetail;
+}
+
+export interface RecurringScheduleWithNames extends RecurringSchedule {
+  customer_name: string;
+  source_invoice_number: string | null;
+}
+
+export interface RecurringRunResult {
+  created: { schedule_id: number; invoice_id: number; period_start: string | null }[];
+  skipped: { schedule_id: number; reason: string }[];
+}
+
+export interface TimeEntryWithNames extends TimeEntry {
+  customer_name: string;
+  invoice_number: string | null;
+  invoice_status: InvoiceStoredStatus | null;
+}
+
+export interface BillTimeResult {
+  invoice: InvoiceDetail;
+  billed_entry_ids: number[];
+}
+
+export interface LateFeeRule {
+  kind: LateFeeKind;
+  value: number;
+  after_days: number;
+  source: "business" | "customer";
+}
+
+export interface LateFeeSuggestion {
+  invoice_id: number;
+  invoice_number: string | null;
+  customer_id: number;
+  customer_name: string;
+  due_date: string;
+  days_overdue: number;
+  balance_cents: number;
+  fee_cents: number;
+  rule: LateFeeRule;
+}
+
+export interface MailtoInput {
+  to: string[];
+  cc?: string[];
+  subject: string;
+  body: string;
+}
+
+export interface EmailTemplate {
+  subject: string;
+  body: string;
+}
+
+export type EmailPlaceholderValues = Partial<Record<EmailPlaceholder, string>>;
+
+export interface EmailDraft {
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  mailto: string;
+}
+
+export interface CustomerReminderEmail extends EmailDraft {
+  invoice_ids: number[];
+}
+
+export interface RevenueRow {
+  key: string;
+  label: string;
+  invoiced_cents: number;
+  credited_cents: number;
+  net_invoiced_cents: number;
+  collected_cents: number;
+}
+
+export interface RevenueReport {
+  business_id: number;
+  year: number;
+  group_by: RevenueGroupBy;
+  rows: RevenueRow[];
+  totals: {
+    invoiced_cents: number;
+    credited_cents: number;
+    net_invoiced_cents: number;
+    collected_cents: number;
+  };
+}
+
+export interface Reconcile1099Row {
+  customer_id: number;
+  customer_name: string;
+  reported_cents: number | null;
+  collected_cents: number;
+  difference_cents: number | null;
+}
+
+export interface Reconcile1099Report {
+  business_id: number;
+  year: number;
+  rows: Reconcile1099Row[];
+  totals: { reported_cents: number; collected_cents: number; difference_cents: number };
+}
+
+export interface YearEndIncomeSummary {
+  business_id: number;
+  year: number;
+  rows: {
+    customer_id: number;
+    customer_name: string;
+    collected_cents: number;
+    payment_count: number;
+  }[];
+  total_cents: number;
+}
+
+export interface TrackerExportRow {
+  invoice_date: string | null;
+  amount_cents: number;
+  number: string | null;
+  paid_date: string | null;
+  deposit_cents: number | null;
+}
+
+export interface TrackerExport {
+  business_id: number;
+  year: number;
+  rows: TrackerExportRow[];
+  total_invoiced_cents: number;
+  total_deposited_cents: number;
+  unpaid_cents: number;
+}
+
+/** 0-based, like `TrackerCell`. */
+export interface InvoiceXlsxCellRef {
+  row: number;
+  col: number;
+}
+
+export interface InvoiceXlsxCellMap {
+  business_name: InvoiceXlsxCellRef;
+  issue_date: InvoiceXlsxCellRef;
+  number: InvoiceXlsxCellRef;
+  customer_external_id: InvoiceXlsxCellRef;
+  bill_to_email: InvoiceXlsxCellRef;
+  bill_to_company: InvoiceXlsxCellRef;
+  bill_to_address: InvoiceXlsxCellRef[];
+  bill_to_phone: InvoiceXlsxCellRef;
+  period_start: InvoiceXlsxCellRef;
+  period_end: InvoiceXlsxCellRef;
+  rate: InvoiceXlsxCellRef;
+  total: InvoiceXlsxCellRef;
+  line_header_row: number;
+  line_first_row: number;
+  line_columns: { date: number; description: number; hours: number; amount: number };
+}
+
+export interface InvoiceXlsxLinePlan {
+  row: number;
+  service_date: string | null;
+  description: string;
+  quantity_milli: number | null;
+  unit_price_cents: number | null;
+  amount_cents: number | null;
+  status: "ok" | "unparsed";
+}
+
+export interface InvoiceXlsxUnparsedCell {
+  sheet: string;
+  row: number;
+  col: number;
+  text: string;
+  reason: string;
+}
+
+export interface InvoiceXlsxFilePlan {
+  source_path: string;
+  file_sha256: string;
+  sheet: string;
+  status: "new" | "duplicate" | "needs_customer" | "unparsed";
+  number: string | null;
+  issue_date: string | null;
+  period_start: string | null;
+  period_end: string | null;
+  hourly_rate_cents: number | null;
+  customer_external_id: string | null;
+  bill_to: {
+    email: string | null;
+    company: string | null;
+    address_lines: string[];
+    phone: string | null;
+  };
+  customer_id: number | null;
+  customer_match: "given" | "external_id" | "name" | "none";
+  lines: InvoiceXlsxLinePlan[];
+  total_cents: number | null;
+  lines_total_cents: number;
+  total_mismatch: boolean;
+  fields: { label: string; row: number; col: number; text: string }[];
+  unparsed_cells: InvoiceXlsxUnparsedCell[];
+  warnings: string[];
+}
+
+export interface InvoiceXlsxCommitResult {
+  created: { invoice_id: number; number: string; source_path: string }[];
+  skipped: {
+    source_path: string;
+    number: string | null;
+    reason: "duplicate_number" | "no_customer" | "unparsed";
+    /** Present when the plan was skipped because of an error raised while writing it. */
+    message?: string;
+  }[];
+  next_seq: number;
+}
+
 // ---------------------------------------------------------------- tracker (core, snake_case)
 
 /** 0-based columns. */
@@ -483,7 +925,7 @@ export interface TrackerWorkbook {
 }
 
 export interface InvoiceRenderSpec {
-  title: "Invoice" | "Credit Note";
+  title: "Invoice" | "Credit Note" | "Estimate";
   currency: string;
   business: {
     name: string;
@@ -563,3 +1005,39 @@ export type TrackerReadError =
   | { kind: "open_failed"; path: string; message: string }
   | { kind: "read_failed"; path: string; sheetName: string; message: string }
   | { kind: "not_implemented" };
+
+export interface StatementInvoiceRow {
+  number: string | null;
+  issueDate: string | null;
+  dueDate: string | null;
+  totalCents: number;
+  paidCents: number;
+  creditedCents: number;
+  balanceCents: number;
+  daysOverdue: number;
+}
+
+export interface StatementAgingBucket {
+  label: string;
+  amountCents: number;
+}
+
+export interface StatementPaymentRow {
+  paidDate: string;
+  invoiceNumber: string | null;
+  amountCents: number;
+}
+
+export interface StatementRenderSpec {
+  currency: string;
+  asOf: string;
+  business: InvoiceRenderSpec["business"];
+  customer: InvoiceRenderSpec["customer"];
+  openInvoices: StatementInvoiceRow[];
+  aging: StatementAgingBucket[];
+  recentPayments: StatementPaymentRow[];
+  paymentsSince: string;
+  totalDueCents: number;
+  paymentInstructions: string | null;
+  remitTo: string | null;
+}

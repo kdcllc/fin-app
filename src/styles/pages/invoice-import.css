@@ -1,0 +1,36 @@
+/* Invoice xlsx import wizard styles — owned by task 11. */
+.invoice-import__files {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-5);
+}
+
+.invoice-import__error {
+  color: var(--color-negative);
+}
+
+.invoice-import__file {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.invoice-import__file > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.invoice-import__facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0;
+}
+
+.invoice-import__facts dt {
+  color: var(--color-text-muted);
+}
+
+.invoice-import__facts dd {
+  margin: 0;
+}

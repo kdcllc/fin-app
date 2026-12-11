@@ -408,6 +408,179 @@ describe("BusinessSettingsSection", () => {
   });
 });
 
+describe("BusinessSettingsSection extras", () => {
+  async function open1(): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = userEvent.setup();
+    await createBusiness(repos, { name: "Acme" });
+    renderSection();
+    await ready();
+    return user;
+  }
+  async function setText(user: ReturnType<typeof userEvent.setup>, label: string, text: string) {
+    const el = screen.getByLabelText(label);
+    await user.clear(el);
+    if (text !== "") await user.type(el, text);
+  }
+  const save = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: "Save business" }));
+  const stored = async () => (await listBusinesses(repos))[0];
+
+  it("estimate valid days saves 45 and 0, and rejects 366, -3 and abc", async () => {
+    const user = await open1();
+    await setText(user, "Estimate valid for (days)", "45");
+    await save(user);
+    await screen.findByText("Business saved.");
+    expect((await stored()).estimate_valid_days).toBe(45);
+
+    await ready();
+    await setText(user, "Estimate valid for (days)", "0");
+    await save(user);
+    await waitFor(async () => expect((await stored()).estimate_valid_days).toBe(0));
+    await screen.findByText("Business saved.");
+
+    for (const bad of ["366", "-3", "abc"]) {
+      await ready();
+      await setText(user, "Estimate valid for (days)", bad);
+      await save(user);
+      expect((await screen.findAllByText("Enter 0 to 365")).length).toBeGreaterThan(0);
+      expect((await stored()).estimate_valid_days).toBe(0);
+    }
+  });
+
+  it("estimate pattern previews the pinned year and rejects an invalid pattern", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2031, 4, 10, 12, 0, 0));
+    try {
+      const user = userEvent.setup({ advanceTimers: () => {} });
+      await createBusiness(repos, { name: "Acme" });
+      renderSection();
+      await ready();
+      expect(await screen.findByText(/Next estimate number: Q-20310001/)).toBeTruthy();
+      await setText(user, "Estimate number pattern", "EST-");
+      expect(screen.getByText("Number pattern must contain exactly one {SEQ} token")).toBeTruthy();
+      await save(user);
+      expect((await stored()).estimate_number_pattern).toBe("Q-{YYYY}{SEQ:4}");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("email template blank saves NULL, previews the core default, resets, warns on unknown", async () => {
+    const user = await open1();
+    expect(screen.getByText(/Invoice \{number\} from \{business\}/)).toBeTruthy();
+    expect(screen.getByText("{days_overdue}", { selector: "code" })).toBeTruthy();
+    await save(user);
+    await waitFor(async () => {
+      const row = await t.db.select<{ s: string | null; b: string | null; v: string | null }>(
+        "SELECT invoice_email_subject AS s, invoice_email_body AS b FROM businesses",
+      );
+      expect(row[0].s).toBeNull();
+      expect(row[0].b).toBeNull();
+    });
+
+    await ready();
+    await setText(user, "Reminder email subject", "Hi {{foo} re {{number}");
+    expect(screen.getByText(/Unknown placeholder: \{foo\}/)).toBeTruthy();
+    await save(user);
+    await waitFor(async () =>
+      expect((await stored()).reminder_email_subject).toBe("Hi {foo} re {number}"),
+    );
+
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Reset reminder email to default" }));
+    expect((screen.getByLabelText("Reminder email subject") as HTMLInputElement).value).toBe("");
+    await save(user);
+    await waitFor(async () => expect((await stored()).reminder_email_subject).toBeNull());
+  });
+
+  it("late fee converts percent to bp, flat to cents, none to 0, and rejects bad input", async () => {
+    const user = await open1();
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "percent");
+    await setText(user, "Late fee value", "1.5");
+    await save(user);
+    let b = await stored();
+    await waitFor(async () => {
+      b = await stored();
+      expect([b.late_fee_kind, b.late_fee_value]).toEqual(["percent", 150]);
+    });
+
+    await ready();
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "flat");
+    await setText(user, "Late fee value", "25.00");
+    await save(user);
+    await waitFor(async () => {
+      b = await stored();
+      expect([b.late_fee_kind, b.late_fee_value]).toEqual(["flat", 2500]);
+    });
+
+    await ready();
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "percent");
+    for (const bad of ["101", "1.234"]) {
+      await setText(user, "Late fee value", bad);
+      await save(user);
+      expect(
+        (await screen.findAllByText(/Enter a percentage from 0 to 100/)).length,
+      ).toBeGreaterThan(0);
+      expect((await stored()).late_fee_value).toBe(2500);
+    }
+    await setText(user, "Late fee value", "2");
+    await setText(user, "Late fee after (days)", "-1");
+    await save(user);
+    expect((await screen.findAllByText("Enter 0 to 365")).length).toBeGreaterThan(0);
+    expect((await stored()).late_fee_value).toBe(2500);
+
+    await setText(user, "Late fee after (days)", "10");
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "none");
+    expect(screen.queryByLabelText("Late fee value")).toBeNull();
+    await save(user);
+    await waitFor(async () => {
+      b = await stored();
+      expect([b.late_fee_kind, b.late_fee_value, b.late_fee_after_days]).toEqual(["none", 0, 10]);
+    });
+  });
+
+  it("saving disables Save and the deposit combobox, and the notice follows the reload", async () => {
+    const user = await open1();
+    await addAsset("Checking");
+    const original = repos.businesses.updateBusiness.bind(repos.businesses);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    repos.businesses.updateBusiness = async (id, f) => {
+      await gate;
+      return original(id, f);
+    };
+    const originalList = repos.businesses.listBusinesses.bind(repos.businesses);
+    let releaseList: () => void = () => {};
+    const listGate = new Promise<void>((r) => (releaseList = r));
+    let listGated = false;
+    let listCalled = false;
+    repos.businesses.listBusinesses = async (...args) => {
+      if (listGated) {
+        listCalled = true;
+        await listGate;
+      }
+      return originalList(...args);
+    };
+    await save(user);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: /Save business/ }) as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+    expect(
+      (screen.getByRole("combobox", { name: "Deposit accounts" }) as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByText("Business saved.")).toBeNull();
+    listGated = true;
+    release();
+    await waitFor(() => expect(listCalled).toBe(true));
+    // The update has committed; the reload is still gated, so no success notice yet.
+    expect(screen.queryByText("Business saved.")).toBeNull();
+    releaseList();
+    expect(await screen.findByText("Business saved.")).toBeTruthy();
+  });
+});
+
 describe("CustomFieldsEditor", () => {
   function Harness({ initial }: { initial: NewCustomField[] }) {
     const [fields, setFields] = useState(initial);

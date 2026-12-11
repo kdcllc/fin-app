@@ -1,6 +1,6 @@
 //! Archive generated invoice files and attachments next to the book.
 //!
-//! Task 01 freezes the IPC types and the command signatures; task 07 implements them.
+//! The IPC types and command signatures are frozen by task 01.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,9 +14,10 @@ use crate::import_archive::{
     write_bytes_unique,
 };
 use crate::invoice_render::{
-    render_invoice_pdf, render_invoice_xlsx, InvoiceRenderSpec, RenderError,
+    render_invoice_pdf, render_invoice_xlsx, InvoiceRenderSpec, InvoiceTitle, RenderError,
 };
 use crate::shared_types::BookKind;
+use crate::statement_render::{render_statement_pdf, StatementRenderSpec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,24 +86,40 @@ impl From<RenderError> for InvoiceArchiveError {
     }
 }
 
-/// Pure resolution of the invoice archive folder; `no_book_open` when there is no book.
+/// Pure resolution of an archive folder `<book dir>/invoices/<customer>[/<section>]/<year>`;
+/// `NoBookOpen` when there is no book.
+fn section_dir(
+    shared_path: Option<&Path>,
+    book_path: Option<&Path>,
+    customer_label: &str,
+    section: Option<&str>,
+    year: i32,
+) -> Result<PathBuf, InvoiceArchiveError> {
+    let book_dir =
+        resolve_book_dir(shared_path, book_path).ok_or(InvoiceArchiveError::NoBookOpen)?;
+    let mut dir = book_dir
+        .join("invoices")
+        .join(sanitize_component(customer_label));
+    if let Some(section) = section {
+        dir = dir.join(section);
+    }
+    Ok(dir.join(year.to_string()))
+}
+
+/// Pure resolution of the invoice archive folder; `NoBookOpen` when there is no book.
 fn invoice_dir(
     shared_path: Option<&Path>,
     book_path: Option<&Path>,
     customer_label: &str,
     year: i32,
 ) -> Result<PathBuf, InvoiceArchiveError> {
-    let book_dir =
-        resolve_book_dir(shared_path, book_path).ok_or(InvoiceArchiveError::NoBookOpen)?;
-    Ok(book_dir
-        .join("invoices")
-        .join(sanitize_component(customer_label))
-        .join(year.to_string()))
+    section_dir(shared_path, book_path, customer_label, None, year)
 }
 
-fn current_dir(
+fn current_section_dir(
     state: &OpenBookState,
     customer_label: &str,
+    section: Option<&str>,
     year: i32,
 ) -> Result<PathBuf, InvoiceArchiveError> {
     let shared = match db::book_kind(state).map_err(|e| io_err(e.to_string()))? {
@@ -110,7 +127,16 @@ fn current_dir(
         _ => None,
     };
     let book = db::open_book_path(state);
-    invoice_dir(shared.as_deref(), book.as_deref(), customer_label, year)
+    match section {
+        None => invoice_dir(shared.as_deref(), book.as_deref(), customer_label, year),
+        Some(section) => section_dir(
+            shared.as_deref(),
+            book.as_deref(),
+            customer_label,
+            Some(section),
+            year,
+        ),
+    }
 }
 
 fn versioned_name(base: &str, ext: &str, attempt: u32) -> String {
@@ -131,6 +157,30 @@ fn version_of_path(path: &Path) -> u32 {
         .unwrap_or(1)
 }
 
+/// Whether `name` is `<base>.<ext>` or `<base> (vN).<ext>` (N >= 2).
+fn in_family(name: &str, base: &str, ext: &str) -> bool {
+    name == versioned_name(base, ext, 1)
+        || (name.starts_with(&format!("{base} (v"))
+            && name.ends_with(&format!(").{ext}"))
+            && version_of_path(Path::new(name)) >= 2)
+}
+
+/// The `existing` document's file, only when it is safe to reuse: it exists, it lies directly
+/// inside the (canonicalised) target directory, and its name belongs to this document family.
+/// Anything else (outside the archive, symlink escapes, other families) is ignored.
+fn confined_existing(dir: &Path, archived_path: &str, base: &str, ext: &str) -> Option<PathBuf> {
+    let canon_dir = fs::canonicalize(dir).ok()?;
+    let canon = fs::canonicalize(archived_path).ok()?;
+    if canon.parent() != Some(canon_dir.as_path()) || !canon.is_file() {
+        return None;
+    }
+    let name = canon.file_name()?.to_str()?;
+    if !in_family(name, base, ext) {
+        return None;
+    }
+    Some(PathBuf::from(archived_path))
+}
+
 /// Write `bytes` as `<base>.<ext>` / `<base> (vN).<ext>` in `dir`, unless a file of that
 /// family already holds identical bytes.
 fn archive_bytes(
@@ -149,11 +199,10 @@ fn archive_bytes(
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let in_family = name == versioned_name(base, ext, 1)
-                || (name.starts_with(&format!("{base} (v"))
-                    && name.ends_with(&format!(").{ext}"))
-                    && version_of_path(&path) >= 2);
-            if in_family && path.is_file() && sha256_file(&path).ok().as_deref() == Some(&sha) {
+            if in_family(name, base, ext)
+                && path.is_file()
+                && sha256_file(&path).ok().as_deref() == Some(&sha)
+            {
                 return Ok(ArchivedInvoiceFile {
                     kind,
                     archived_path: path.to_string_lossy().into_owned(),
@@ -177,6 +226,28 @@ fn archive_bytes(
     })
 }
 
+fn render_document(
+    format: InvoiceFileFormat,
+    spec: &InvoiceRenderSpec,
+) -> Result<Vec<u8>, RenderError> {
+    match format {
+        InvoiceFileFormat::Pdf => render_invoice_pdf(spec),
+        InvoiceFileFormat::Xlsx => {
+            #[cfg(test)]
+            if tests::FAIL_XLSX.with(|f| f.get()) {
+                return Err(RenderError::Xlsx("forced failure".into()));
+            }
+            render_invoice_xlsx(spec)
+        }
+    }
+}
+
+/// A requested format resolved to either an existing file to reuse or freshly rendered bytes.
+enum Planned {
+    Reuse(PathBuf),
+    Render(Vec<u8>),
+}
+
 fn archive_documents_in(
     dir: &Path,
     spec: &InvoiceRenderSpec,
@@ -191,44 +262,126 @@ fn archive_documents_in(
         sanitize_component(spec.number.as_deref().unwrap_or("")),
         sanitize_component(customer_label)
     );
-    let mut out = Vec::new();
+    // Phase 1: resolve reuse and render EVERY requested format into memory, so a failing
+    // render leaves nothing on disk.
+    let mut planned: Vec<(ArchivedFileKind, &str, Planned)> = Vec::new();
     for format in formats {
         let (kind, ext) = match format {
             InvoiceFileFormat::Pdf => (ArchivedFileKind::Pdf, "pdf"),
             InvoiceFileFormat::Xlsx => (ArchivedFileKind::Xlsx, "xlsx"),
         };
-        let reuse = existing.iter().find(|e| {
-            e.kind == *format
-                && e.spec_sha256.as_deref() == Some(spec_sha.as_str())
-                && Path::new(&e.archived_path).is_file()
-        });
-        if let Some(e) = reuse {
-            let path = Path::new(&e.archived_path);
-            let sha = sha256_file(path).map_err(|err| io_err(err.to_string()))?;
-            out.push(ArchivedInvoiceFile {
-                kind,
-                archived_path: e.archived_path.clone(),
-                sha256: sha,
-                version: version_of_path(path),
-                deduplicated: true,
-                spec_sha256: Some(spec_sha.clone()),
-            });
-            continue;
-        }
-        let bytes = match format {
-            InvoiceFileFormat::Pdf => render_invoice_pdf(spec)?,
-            InvoiceFileFormat::Xlsx => render_invoice_xlsx(spec)?,
+        let reuse = existing
+            .iter()
+            .filter(|e| e.kind == *format && e.spec_sha256.as_deref() == Some(spec_sha.as_str()))
+            .find_map(|e| confined_existing(dir, &e.archived_path, &base, ext));
+        let plan = match reuse {
+            Some(path) => Planned::Reuse(path),
+            None => Planned::Render(render_document(*format, spec)?),
         };
-        out.push(archive_bytes(
-            dir,
-            &base,
-            ext,
-            kind,
-            &bytes,
-            Some(spec_sha.clone()),
-        )?);
+        planned.push((kind, ext, plan));
+    }
+    // Phase 2: write. If a later write fails, remove the files this call created (never
+    // reused files) so a failed call leaves nothing new behind.
+    let mut out: Vec<ArchivedInvoiceFile> = Vec::new();
+    for (kind, ext, plan) in planned {
+        let step = (|| -> Result<ArchivedInvoiceFile, InvoiceArchiveError> {
+            match plan {
+                Planned::Reuse(path) => {
+                    let sha = sha256_file(&path).map_err(|err| io_err(err.to_string()))?;
+                    Ok(ArchivedInvoiceFile {
+                        kind,
+                        version: version_of_path(&path),
+                        archived_path: path.to_string_lossy().into_owned(),
+                        sha256: sha,
+                        deduplicated: true,
+                        spec_sha256: Some(spec_sha.clone()),
+                    })
+                }
+                Planned::Render(bytes) => {
+                    #[cfg(test)]
+                    if kind == ArchivedFileKind::Xlsx && tests::FAIL_WRITE.with(|f| f.get()) {
+                        return Err(io_err("forced write failure"));
+                    }
+                    archive_bytes(dir, &base, ext, kind, &bytes, Some(spec_sha.clone()))
+                }
+            }
+        })();
+        match step {
+            Ok(file) => out.push(file),
+            Err(e) => {
+                for created in out.iter().filter(|f| !f.deduplicated) {
+                    let _ = fs::remove_file(&created.archived_path);
+                }
+                return Err(e);
+            }
+        }
     }
     Ok(out)
+}
+
+fn require_title(
+    spec: &InvoiceRenderSpec,
+    estimate: bool,
+    command: &str,
+) -> Result<(), InvoiceArchiveError> {
+    if (spec.title == InvoiceTitle::Estimate) == estimate {
+        return Ok(());
+    }
+    Err(InvoiceArchiveError::Render {
+        message: if estimate {
+            format!("{command} requires an Estimate spec")
+        } else {
+            format!("{command} does not accept an Estimate spec")
+        },
+    })
+}
+
+fn archive_invoice_in(
+    dir: &Path,
+    spec: &InvoiceRenderSpec,
+    formats: &[InvoiceFileFormat],
+    customer_label: &str,
+    existing: &[ExistingInvoiceDocument],
+) -> Result<Vec<ArchivedInvoiceFile>, InvoiceArchiveError> {
+    require_title(spec, false, "archive_invoice_documents")?;
+    archive_documents_in(dir, spec, formats, customer_label, existing)
+}
+
+fn archive_estimate_in(
+    dir: &Path,
+    spec: &InvoiceRenderSpec,
+    formats: &[InvoiceFileFormat],
+    customer_label: &str,
+    existing: &[ExistingInvoiceDocument],
+) -> Result<Vec<ArchivedInvoiceFile>, InvoiceArchiveError> {
+    require_title(spec, true, "archive_estimate_documents")?;
+    archive_documents_in(dir, spec, formats, customer_label, existing)
+}
+
+fn archive_statement_in(
+    dir: &Path,
+    spec: &StatementRenderSpec,
+    customer_label: &str,
+) -> Result<ArchivedInvoiceFile, InvoiceArchiveError> {
+    let spec_json = serde_json::to_vec(spec).map_err(|e| io_err(e.to_string()))?;
+    let spec_sha = sha256_bytes(&spec_json);
+    let base = format!(
+        "Statement_{}_{}",
+        sanitize_component(customer_label),
+        sanitize_component(&spec.as_of)
+    );
+    let bytes = render_statement_pdf(spec).map_err(|e| match e {
+        RenderError::InvalidLogo => InvoiceArchiveError::InvalidLogo,
+        other => other.into(),
+    })?;
+    archive_bytes(
+        dir,
+        &base,
+        "pdf",
+        ArchivedFileKind::Pdf,
+        &bytes,
+        Some(spec_sha),
+    )
 }
 
 fn attach_in(
@@ -274,8 +427,8 @@ pub fn archive_invoice_documents(
     year: i32,
     existing: Vec<ExistingInvoiceDocument>,
 ) -> Result<Vec<ArchivedInvoiceFile>, InvoiceArchiveError> {
-    let dir = current_dir(&state, &customer_label, year)?;
-    archive_documents_in(&dir, &spec, &formats, &customer_label, &existing)
+    let dir = current_section_dir(&state, &customer_label, None, year)?;
+    archive_invoice_in(&dir, &spec, &formats, &customer_label, &existing)
 }
 
 #[tauri::command]
@@ -286,7 +439,7 @@ pub fn attach_invoice_file(
     customer_label: String,
     year: i32,
 ) -> Result<ArchivedInvoiceFile, InvoiceArchiveError> {
-    let dir = current_dir(&state, &customer_label, year)?;
+    let dir = current_section_dir(&state, &customer_label, None, year)?;
     attach_in(
         &dir,
         Path::new(&source_path),
@@ -300,9 +453,51 @@ pub fn read_logo_png(path: String) -> Result<String, InvoiceArchiveError> {
     read_logo(Path::new(&path))
 }
 
+/// Archive an estimate's PDF/xlsx files with the invoice archive's never-overwrite/dedup
+/// semantics.
+///
+/// Target folder: `invoices/<customer>/estimates/<year>/`.
+#[tauri::command]
+pub fn archive_estimate_documents(
+    state: State<'_, OpenBookState>,
+    spec: InvoiceRenderSpec,
+    formats: Vec<InvoiceFileFormat>,
+    customer_label: String,
+    year: i32,
+    existing: Vec<ExistingInvoiceDocument>,
+) -> Result<Vec<ArchivedInvoiceFile>, InvoiceArchiveError> {
+    let dir = current_section_dir(&state, &customer_label, Some("estimates"), year)?;
+    archive_estimate_in(&dir, &spec, &formats, &customer_label, &existing)
+}
+
+/// Archive a customer statement PDF; identical bytes dedup, changed content versions.
+///
+/// Target file: `invoices/<customer>/statements/<year>/Statement_<customer>_<asOf>.pdf`.
+#[tauri::command]
+pub fn archive_statement_pdf(
+    state: State<'_, OpenBookState>,
+    spec: StatementRenderSpec,
+    customer_label: String,
+    year: i32,
+) -> Result<ArchivedInvoiceFile, InvoiceArchiveError> {
+    let dir = current_section_dir(&state, &customer_label, Some("statements"), year)?;
+    archive_statement_in(&dir, &spec, &customer_label)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Test hook: force the xlsx renderer to fail after the PDF succeeded.
+        pub(super) static FAIL_XLSX: Cell<bool> = const { Cell::new(false) };
+        /// Test hook: force the xlsx file write to fail after the PDF file was written.
+        pub(super) static FAIL_WRITE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    const STATEMENT_FIXTURE: &str =
+        include_str!("../../tests/fixtures/business/statement-spec.json");
 
     const SPEC_FIXTURE: &str = include_str!("../../tests/fixtures/business/render-spec.json");
     const ERRORS_FIXTURE: &str = include_str!("../../tests/fixtures/business/ipc-errors.json");
@@ -503,5 +698,308 @@ mod tests {
         assert!(matches!(err, InvoiceArchiveError::Render { .. }));
         assert!(!dir.exists());
         fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    fn estimate_spec() -> InvoiceRenderSpec {
+        let doc: serde_json::Value = serde_json::from_str(SPEC_FIXTURE).unwrap();
+        serde_json::from_value(doc["estimateSpec"].clone()).unwrap()
+    }
+
+    fn statement_spec() -> StatementRenderSpec {
+        serde_json::from_str(STATEMENT_FIXTURE).unwrap()
+    }
+
+    fn file_count(dir: &Path) -> usize {
+        fs::read_dir(dir).map(|d| d.flatten().count()).unwrap_or(0)
+    }
+
+    fn existing_of(files: &[ArchivedInvoiceFile]) -> Vec<ExistingInvoiceDocument> {
+        files
+            .iter()
+            .map(|f| ExistingInvoiceDocument {
+                kind: if f.kind == ArchivedFileKind::Pdf {
+                    InvoiceFileFormat::Pdf
+                } else {
+                    InvoiceFileFormat::Xlsx
+                },
+                spec_sha256: f.spec_sha256.clone(),
+                archived_path: f.archived_path.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn section_dir_layout() {
+        let book = Path::new("/books/main.db");
+        assert_eq!(
+            section_dir(None, Some(book), "Acme/Co", Some("estimates"), 2026).unwrap(),
+            Path::new("/books/invoices/Acme_Co/estimates/2026")
+        );
+        assert_eq!(
+            section_dir(None, Some(book), "Acme", Some("statements"), 2025).unwrap(),
+            Path::new("/books/invoices/Acme/statements/2025")
+        );
+        assert_eq!(
+            section_dir(None, Some(book), "Acme", None, 2026).unwrap(),
+            invoice_dir(None, Some(book), "Acme", 2026).unwrap()
+        );
+        assert_eq!(
+            section_dir(None, None, "A", Some("statements"), 2026),
+            Err(InvoiceArchiveError::NoBookOpen)
+        );
+    }
+
+    #[test]
+    fn estimate_archive_writes_reuses_versions_and_dedups() {
+        let tmp = temp_dir("estimate");
+        let dir = section_dir(
+            None,
+            Some(&tmp.join("book.db")),
+            "Sample Customer",
+            Some("estimates"),
+            2026,
+        )
+        .unwrap();
+        assert!(dir.ends_with("invoices/Sample Customer/estimates/2026"));
+        let spec = estimate_spec();
+        let first = archive_estimate_in(&dir, &spec, &BOTH, "Sample Customer", &[]).unwrap();
+        assert_eq!(first.len(), 2);
+        assert!(first
+            .iter()
+            .all(|f| !f.deduplicated && f.version == 1 && f.archived_path.contains("estimates")));
+        let existing = existing_of(&first);
+        let again = archive_estimate_in(&dir, &spec, &BOTH, "Sample Customer", &existing).unwrap();
+        assert!(again.iter().all(|f| f.deduplicated && f.version == 1));
+        assert_eq!(file_count(&dir), 2);
+        // Without `existing`, identical bytes still dedup (xlsx is deterministic).
+        let xlsx_only = archive_estimate_in(
+            &dir,
+            &spec,
+            &[InvoiceFileFormat::Xlsx],
+            "Sample Customer",
+            &[],
+        )
+        .unwrap();
+        assert!(xlsx_only[0].deduplicated);
+        let mut changed = spec.clone();
+        changed.lines[0].description = "Changed".into();
+        let third =
+            archive_estimate_in(&dir, &changed, &BOTH, "Sample Customer", &existing).unwrap();
+        assert!(third
+            .iter()
+            .all(|f| !f.deduplicated && f.version == 2 && f.archived_path.contains("(v2)")));
+        assert_eq!(file_count(&dir), 4);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn estimate_and_invoice_commands_reject_wrong_titles() {
+        let tmp = temp_dir("titles");
+        let dir = tmp.join("out");
+        let err = archive_estimate_in(&dir, &fixture_spec(), &BOTH, "C", &[]).unwrap_err();
+        assert_eq!(
+            err,
+            InvoiceArchiveError::Render {
+                message: "archive_estimate_documents requires an Estimate spec".into()
+            }
+        );
+        let err = archive_invoice_in(&dir, &estimate_spec(), &BOTH, "C", &[]).unwrap_err();
+        assert!(matches!(err, InvoiceArchiveError::Render { .. }));
+        assert!(!dir.exists());
+        assert!(archive_invoice_in(&dir, &fixture_spec(), &BOTH, "C", &[]).is_ok());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn statement_archive_creates_dedups_and_versions() {
+        let tmp = temp_dir("statement");
+        let dir = section_dir(
+            None,
+            Some(&tmp.join("book.db")),
+            "Acme/Co",
+            Some("statements"),
+            2026,
+        )
+        .unwrap();
+        assert!(dir.ends_with("invoices/Acme_Co/statements/2026"));
+        let spec = statement_spec();
+        let first = archive_statement_in(&dir, &spec, "Acme/Co").unwrap();
+        assert!(first
+            .archived_path
+            .ends_with("Statement_Acme_Co_2026-04-15.pdf"));
+        assert_eq!(first.kind, ArchivedFileKind::Pdf);
+        assert_eq!((first.version, first.deduplicated), (1, false));
+        let expected_sha = sha256_bytes(&serde_json::to_vec(&spec).unwrap());
+        assert_eq!(first.spec_sha256.as_deref(), Some(expected_sha.as_str()));
+        let v1_bytes = fs::read(&first.archived_path).unwrap();
+
+        let second = archive_statement_in(&dir, &spec, "Acme/Co").unwrap();
+        assert!(second.deduplicated);
+        assert_eq!(second.archived_path, first.archived_path);
+        assert_eq!(file_count(&dir), 1);
+
+        let mut changed = spec.clone();
+        changed.open_invoices[0].balance_cents = 1;
+        changed.total_due_cents = 20_001;
+        let third = archive_statement_in(&dir, &changed, "Acme/Co").unwrap();
+        assert!(third.archived_path.ends_with("(v2).pdf"));
+        assert_eq!((third.version, third.deduplicated), (2, false));
+        assert_eq!(fs::read(&first.archived_path).unwrap(), v1_bytes);
+        assert_eq!(file_count(&dir), 2);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn statement_archive_maps_logo_errors() {
+        let tmp = temp_dir("statement-logo");
+        let dir = tmp.join("out");
+        let mut spec = statement_spec();
+        spec.business.logo_png_base64 = Some("AAAA".into());
+        assert_eq!(
+            archive_statement_in(&dir, &spec, "C"),
+            Err(InvoiceArchiveError::InvalidLogo)
+        );
+        assert!(!dir.exists());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn failing_second_format_leaves_no_files() {
+        let tmp = temp_dir("orphan");
+        let dir = tmp.join("out");
+        FAIL_XLSX.with(|f| f.set(true));
+        let err = archive_documents_in(&dir, &fixture_spec(), &BOTH, "C", &[]).unwrap_err();
+        FAIL_XLSX.with(|f| f.set(false));
+        assert!(matches!(err, InvoiceArchiveError::Render { .. }));
+        assert_eq!(file_count(&dir), 0);
+        let ok = archive_documents_in(&dir, &fixture_spec(), &BOTH, "C", &[]).unwrap();
+        assert_eq!(ok.len(), 2);
+        assert_eq!(file_count(&dir), 2);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn failing_second_write_removes_the_first_new_file() {
+        let tmp = temp_dir("write-fail");
+        let dir = tmp.join("out");
+        let spec = fixture_spec();
+        // A pre-existing PDF (reused below) must survive; only new files are cleaned up.
+        let first = archive_documents_in(&dir, &spec, &[InvoiceFileFormat::Pdf], "C", &[]).unwrap();
+        let existing = existing_of(&first);
+        let mut changed = spec.clone();
+        changed.lines[0].description = "Changed".into();
+        FAIL_WRITE.with(|f| f.set(true));
+        let err = archive_documents_in(&dir, &changed, &BOTH, "C", &[]).unwrap_err();
+        let reuse_err = archive_documents_in(&dir, &spec, &BOTH, "C", &existing).unwrap_err();
+        FAIL_WRITE.with(|f| f.set(false));
+        assert!(matches!(err, InvoiceArchiveError::Io { .. }));
+        assert!(matches!(reuse_err, InvoiceArchiveError::Io { .. }));
+        // Only the pre-existing v1 PDF remains: the new (v2) PDF was removed, the reused one kept.
+        assert_eq!(file_count(&dir), 1);
+        assert!(Path::new(&first[0].archived_path).is_file());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn existing_outside_the_target_dir_is_not_reused() {
+        let tmp = temp_dir("confine");
+        let dir = tmp.join("out");
+        let spec = fixture_spec();
+        let spec_sha = sha256_bytes(&serde_json::to_vec(&spec).unwrap());
+        let outside = tmp.join("20260001_Sample Customer.pdf");
+        fs::write(&outside, b"not an invoice").unwrap();
+        // A `..` path that resolves outside the target dir.
+        fs::create_dir_all(&dir).unwrap();
+        let traversal = dir.join("..").join("20260001_Sample Customer.pdf");
+        for path in [&outside, &traversal] {
+            fs::create_dir_all(&dir).unwrap();
+            let existing = vec![ExistingInvoiceDocument {
+                kind: InvoiceFileFormat::Pdf,
+                spec_sha256: Some(spec_sha.clone()),
+                archived_path: path.to_string_lossy().into_owned(),
+            }];
+            let out = archive_documents_in(
+                &dir,
+                &spec,
+                &[InvoiceFileFormat::Pdf],
+                "Sample Customer",
+                &existing,
+            )
+            .unwrap();
+            assert!(!out[0].deduplicated);
+            assert!(out[0].archived_path.starts_with(dir.to_str().unwrap()));
+            assert!(fs::read(&out[0].archived_path)
+                .unwrap()
+                .starts_with(b"%PDF"));
+            fs::remove_dir_all(&dir).unwrap();
+        }
+        assert_eq!(fs::read(&outside).unwrap(), b"not an invoice");
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn existing_in_dir_but_wrong_family_is_not_reused() {
+        let tmp = temp_dir("family");
+        let dir = tmp.join("out");
+        fs::create_dir_all(&dir).unwrap();
+        let spec = fixture_spec();
+        let spec_sha = sha256_bytes(&serde_json::to_vec(&spec).unwrap());
+        let stray = dir.join("other.pdf");
+        fs::write(&stray, b"stray").unwrap();
+        let existing = vec![ExistingInvoiceDocument {
+            kind: InvoiceFileFormat::Pdf,
+            spec_sha256: Some(spec_sha),
+            archived_path: stray.to_string_lossy().into_owned(),
+        }];
+        let out = archive_documents_in(
+            &dir,
+            &spec,
+            &[InvoiceFileFormat::Pdf],
+            "Sample Customer",
+            &existing,
+        )
+        .unwrap();
+        assert!(!out[0].deduplicated);
+        assert_eq!(fs::read(&stray).unwrap(), b"stray");
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_escaping_the_target_dir_is_not_reused() {
+        let tmp = temp_dir("symlink");
+        let dir = tmp.join("out");
+        fs::create_dir_all(&dir).unwrap();
+        let spec = fixture_spec();
+        let spec_sha = sha256_bytes(&serde_json::to_vec(&spec).unwrap());
+        let target = tmp.join("20260001_Sample Customer.pdf");
+        fs::write(&target, b"secret").unwrap();
+        let link = dir.join("20260001_Sample Customer.pdf");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let existing = vec![ExistingInvoiceDocument {
+            kind: InvoiceFileFormat::Pdf,
+            spec_sha256: Some(spec_sha),
+            archived_path: link.to_string_lossy().into_owned(),
+        }];
+        let out = archive_documents_in(
+            &dir,
+            &spec,
+            &[InvoiceFileFormat::Pdf],
+            "Sample Customer",
+            &existing,
+        )
+        .unwrap();
+        assert!(!out[0].deduplicated);
+        assert_eq!(fs::read(&target).unwrap(), b"secret");
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn in_family_matches_only_base_and_versions() {
+        assert!(in_family("1_C.pdf", "1_C", "pdf"));
+        assert!(in_family("1_C (v2).pdf", "1_C", "pdf"));
+        assert!(!in_family("1_C (v1).pdf", "1_C", "pdf"));
+        assert!(!in_family("1_C.xlsx", "1_C", "pdf"));
+        assert!(!in_family("2_C.pdf", "1_C", "pdf"));
     }
 }

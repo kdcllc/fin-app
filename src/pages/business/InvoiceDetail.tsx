@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   Button,
   ConfirmDialog,
@@ -15,33 +15,53 @@ import {
   Field,
   InlineAlert,
   Money,
+  Select,
   TextInput,
 } from "../../components";
 import {
+  buildInvoiceEmail,
+  buildReminderEmail,
   buildRenderSpec,
   createCreditNote,
+  createLateFeeInvoice,
+  createRecurringSchedule,
+  daysPastDue,
   deleteInvoicePayment,
+  deleteRecurringSchedule,
   duplicateInvoice,
   formatLocalIsoDate,
   getBusiness,
   getInvoiceDetail,
+  getRecurringScheduleForInvoice,
+  isOpenInvoice,
   issueInvoice,
   listInvoicePaymentsWithDeposits,
+  listInvoices,
+  listReminders,
   markSent,
   nextNumberPreview,
+  nextRunDate,
   parseMoneyToCents,
   recordInvoiceDocument,
   recordManualPayment,
+  recordReminder,
+  suggestLateFees,
   unlinkPayment,
+  updateRecurringSchedule,
   voidInvoice,
   writeOffInvoice,
   type Business,
   type ExistingInvoiceDocument,
   type InvoiceDetail as InvoiceDetailData,
   type InvoicePaymentWithDeposit,
+  type InvoiceReminder,
+  type LateFeeSuggestion,
+  type RecurringFrequency,
+  type RecurringSchedule,
   type Repositories,
 } from "../../core";
 import { archiveInvoiceDocuments, attachInvoiceFile } from "../../invoice-files";
+import { centsToDollarText, milliToText } from "./invoice-format";
 
 function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -54,20 +74,26 @@ function errorMessage(e: unknown): string {
   return String(e);
 }
 
-/** Cents -> plain dollar text by integer string arithmetic (no float math). */
-function centsToDollarText(cents: number): string {
-  const abs = Math.abs(cents);
-  const frac = String(abs % 100).padStart(2, "0");
-  return `${cents < 0 ? "-" : ""}${Math.floor(abs / 100)}.${frac}`;
+/** An issued invoice is "#<number>"; an unnumbered draft is "draft #<id>". */
+function invoiceLabel(inv: { id: number; number: string | null }): string {
+  return inv.number !== null ? `#${inv.number}` : `draft #${inv.id}`;
 }
 
-/** Thousandths -> quantity text ("8", "2.5", "0.125") by integer string arithmetic. */
-function milliToText(milli: number): string {
-  const whole = Math.floor(milli / 1000);
-  const frac = String(milli % 1000)
-    .padStart(3, "0")
-    .replace(/0+$/, "");
-  return frac === "" ? String(whole) : `${whole}.${frac}`;
+const FREQUENCY_LABEL: Record<RecurringFrequency, string> = {
+  weekly: "Weekly",
+  biweekly: "Biweekly",
+  monthly: "Monthly",
+};
+
+/** A recording failure part-way through archiving; earlier documents stay recorded. */
+class PartialArchiveError extends Error {
+  constructor(
+    readonly recorded: number,
+    total: number,
+    cause: unknown,
+  ) {
+    super(`Archived ${recorded} of ${total} documents: ${errorMessage(cause)}`);
+  }
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -87,12 +113,43 @@ export function StatusBadge({ status }: { status: string }) {
   );
 }
 
+async function loadLateFeeState(
+  repos: Repositories,
+  inv: InvoiceDetailData,
+  today: string,
+): Promise<LateFeeState> {
+  const [suggestions, all] = await Promise.all([
+    suggestLateFees(repos, inv.business_id, today),
+    listInvoices(repos, { business_id: inv.business_id, customer_id: inv.customer_id }),
+  ]);
+  const existing = all.find((i) => i.late_fee_for_invoice_id === inv.id && i.status !== "void");
+  return {
+    suggestion: suggestions.find((s) => s.invoice_id === inv.id) ?? null,
+    existingFee: existing ? { id: existing.id, number: existing.number } : null,
+  };
+}
+
 function basename(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] ?? path;
 }
 
-type Modal = "issue" | "payment" | "void" | "credit" | "writeoff" | null;
+type Modal =
+  | "issue"
+  | "payment"
+  | "void"
+  | "credit"
+  | "writeoff"
+  | "recurring"
+  | "latefee"
+  | "deleteSchedule"
+  | null;
+
+/** Why the late fee button is disabled, or `null` when it can be used. */
+interface LateFeeState {
+  suggestion: LateFeeSuggestion | null;
+  existingFee: { id: number; number: string | null } | null;
+}
 
 export interface InvoiceDetailProps {
   repos: Repositories;
@@ -101,6 +158,8 @@ export interface InvoiceDetailProps {
   onEditDraft: (id: number) => void;
   /** Called after any action changed the invoice (so a parent list can refresh). */
   onChanged?: () => void;
+  /** Opens another invoice (late-fee links); the parent swaps the detail view. */
+  onOpenInvoice?: (id: number) => void;
 }
 
 export function InvoiceDetail({
@@ -109,10 +168,17 @@ export function InvoiceDetail({
   onBack,
   onEditDraft,
   onChanged,
+  onOpenInvoice,
 }: InvoiceDetailProps) {
   const [detail, setDetail] = useState<InvoiceDetailData | null>(null);
   const [business, setBusiness] = useState<Business | null>(null);
   const [payments, setPayments] = useState<InvoicePaymentWithDeposit[]>([]);
+  const [schedule, setSchedule] = useState<RecurringSchedule | null>(null);
+  const [reminders, setReminders] = useState<InvoiceReminder[]>([]);
+  const [lateFee, setLateFee] = useState<LateFeeState>({ suggestion: null, existingFee: null });
+  const [feeParent, setFeeParent] = useState<{ id: number; number: string | null } | null>(null);
+  const [frequency, setFrequency] = useState<RecurringFrequency>("monthly");
+  const [firstRun, setFirstRun] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -142,23 +208,41 @@ export function InvoiceDetail({
         const d = await getInvoiceDetail(repos, invoiceId);
         if (cancelled) return;
         if (!d) {
+          pendingNotice.current = null;
           setError(`Invoice ${invoiceId} does not exist.`);
           return;
         }
-        const [biz, pays] = await Promise.all([
+        const todayIso = formatLocalIsoDate(new Date());
+        const overdue = isOpenInvoice(d) && daysPastDue(d, todayIso) > 0;
+        const [biz, pays, sched, rems, parent, fee] = await Promise.all([
           getBusiness(repos, d.business_id),
           listInvoicePaymentsWithDeposits(repos, invoiceId),
+          getRecurringScheduleForInvoice(repos, invoiceId),
+          listReminders(repos, invoiceId),
+          d.late_fee_for_invoice_id === null
+            ? Promise.resolve(null)
+            : getInvoiceDetail(repos, d.late_fee_for_invoice_id),
+          overdue && d.late_fee_for_invoice_id === null
+            ? loadLateFeeState(repos, d, todayIso)
+            : Promise.resolve<LateFeeState>({ suggestion: null, existingFee: null }),
         ]);
         if (cancelled) return;
         setDetail(d);
         setBusiness(biz);
         setPayments(pays);
+        setSchedule(sched);
+        setReminders(rems);
+        setFeeParent(parent === null ? null : { id: parent.id, number: parent.number });
+        setLateFee(fee);
         if (pendingNotice.current !== null) {
           setNotice(pendingNotice.current);
           pendingNotice.current = null;
         }
       } catch (e) {
-        if (!cancelled) setError(errorMessage(e));
+        if (!cancelled) {
+          pendingNotice.current = null;
+          setError(errorMessage(e));
+        }
       }
     })();
     return () => {
@@ -210,6 +294,11 @@ export function InvoiceDetail({
       reload();
       onChanged?.();
     } catch (e) {
+      if (e instanceof PartialArchiveError && e.recorded > 0) {
+        // Documents recorded before the failure are real: show them.
+        reload();
+        onChanged?.();
+      }
       if (inModal) setModalError(errorMessage(e));
       else setError(errorMessage(e));
     } finally {
@@ -253,17 +342,21 @@ export function InvoiceDetail({
         existing,
       });
       const known = new Set(d.documents.map((doc) => doc.archived_path));
+      const fresh = files.filter((file) => !known.has(file.archivedPath));
       let recorded = 0;
-      for (const file of files) {
-        if (known.has(file.archivedPath)) continue;
-        await recordInvoiceDocument(repos, d.id, {
-          kind: file.kind,
-          archived_path: file.archivedPath,
-          sha256: file.sha256,
-          version: file.version,
-          original_name: null,
-          spec_sha256: file.specSha256,
-        });
+      for (const file of fresh) {
+        try {
+          await recordInvoiceDocument(repos, d.id, {
+            kind: file.kind,
+            archived_path: file.archivedPath,
+            sha256: file.sha256,
+            version: file.version,
+            original_name: null,
+            spec_sha256: file.specSha256,
+          });
+        } catch (e) {
+          throw new PartialArchiveError(recorded, fresh.length, e);
+        }
         recorded += 1;
       }
       if (recorded === 0 && files.every((f) => f.deduplicated)) return "Already archived.";
@@ -395,6 +488,61 @@ export function InvoiceDetail({
     });
   }
 
+  async function sendEmail() {
+    if (!detail) return;
+    const d = detail;
+    await run(async () => {
+      const draft = await buildInvoiceEmail(repos, d.id, today);
+      await openUrl(draft.mailto);
+      if (d.sent_at === null) await markSent(repos, d.id);
+      return "Email opened. Attach the generated PDF manually in your mail app.";
+    });
+  }
+
+  async function remind() {
+    if (!detail) return;
+    const d = detail;
+    await run(async () => {
+      const draft = await buildReminderEmail(repos, d.id, today);
+      await openUrl(draft.mailto);
+      await recordReminder(repos, d.id, today);
+      return "Reminder email opened and recorded.";
+    });
+  }
+
+  function openRecurring() {
+    setFrequency("monthly");
+    setFirstRun(nextRunDate(today, "monthly"));
+    setModalError(null);
+    setModal("recurring");
+  }
+
+  function submitRecurring() {
+    if (!detail) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(firstRun) || firstRun < today) {
+      setModalError("Enter a first run date on or after today.");
+      return;
+    }
+    const d = detail;
+    void run(async () => {
+      await createRecurringSchedule(repos, {
+        source_invoice_id: d.id,
+        frequency,
+        next_run_date: firstRun,
+      });
+      return `Recurring schedule created for ${invoiceLabel(d)}.`;
+    }, true);
+  }
+
+  function submitLateFee() {
+    if (!detail) return;
+    const id = detail.id;
+    void run(async () => {
+      const fee = await createLateFeeInvoice(repos, id, today);
+      return `Late fee invoice ${fee.number} created.`;
+    });
+  }
+
   function doDuplicate() {
     if (!detail) return;
     const id = detail.id;
@@ -410,6 +558,16 @@ export function InvoiceDetail({
   }
 
   const hasPayments = payments.length > 0;
+  const isOpen = isOpenInvoice(detail);
+  const isOverdue = isOpen && daysPastDue(detail, today) > 0;
+  let lateFeeReason: string | null = null;
+  if (isOverdue && detail.late_fee_for_invoice_id === null) {
+    if (lateFee.existingFee !== null) lateFeeReason = "A late fee already exists for this invoice.";
+    else if (lateFee.suggestion === null) {
+      lateFeeReason =
+        "No late fee applies (no rule, not yet past the grace days, or the fee rounds to zero).";
+    }
+  }
 
   return (
     <section aria-label="Invoice detail">
@@ -417,6 +575,9 @@ export function InvoiceDetail({
         <Button onClick={onBack}>Back to invoices</Button>
         <h2>
           {detail.number ?? "Draft"} <StatusBadge status={detail.display_status} />
+          {detail.recurring_schedule_id !== null && (
+            <span className="invoice-badge">Recurring</span>
+          )}
         </h2>
       </div>
       {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
@@ -468,7 +629,62 @@ export function InvoiceDetail({
         <Button disabled={!isInvoice || busy} onClick={doDuplicate}>
           Duplicate
         </Button>
+        {isOpen && (
+          <Button disabled={busy} onClick={() => void sendEmail()}>
+            Send
+          </Button>
+        )}
+        {isOpen && isOverdue && (
+          <Button disabled={busy} onClick={() => void remind()}>
+            Remind
+          </Button>
+        )}
+        {isInvoice && detail.status !== "void" && schedule === null && (
+          <Button disabled={busy} onClick={openRecurring}>
+            Make recurring
+          </Button>
+        )}
+        {isOpen && isOverdue && detail.late_fee_for_invoice_id === null && (
+          <Button
+            disabled={busy || lateFee.suggestion === null}
+            onClick={() => setModal("latefee")}
+          >
+            Create late fee invoice
+          </Button>
+        )}
       </div>
+      {isOpen && (
+        <p className="invoice-extras__hint">
+          Send opens your mail app. Attach the generated PDF manually (see Documents below).
+        </p>
+      )}
+      {lateFeeReason !== null && <p className="invoice-extras__hint">{lateFeeReason}</p>}
+      {lateFee.existingFee !== null && (
+        <p className="invoice-extras__hint">
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              if (lateFee.existingFee) onOpenInvoice?.(lateFee.existingFee.id);
+            }}
+          >
+            Late fee invoice {lateFee.existingFee.number ?? `draft #${lateFee.existingFee.id}`}
+          </a>
+        </p>
+      )}
+      {feeParent !== null && (
+        <p className="invoice-extras__hint">
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenInvoice?.(feeParent.id);
+            }}
+          >
+            Late fee for {invoiceLabel(feeParent)}
+          </a>
+        </p>
+      )}
 
       <dl aria-label="Invoice summary">
         <dt>Customer</dt>
@@ -610,6 +826,53 @@ export function InvoiceDetail({
             ))}
           </ul>
         </>
+      )}
+
+      {schedule !== null && (
+        <section className="invoice-extras__section" aria-label="Recurring schedule">
+          <h3>Recurring schedule</h3>
+          <p>
+            {FREQUENCY_LABEL[schedule.frequency]} · next run {schedule.next_run_date} ·{" "}
+            {schedule.active ? "Active" : "Paused"}
+          </p>
+          <div className="toolbar-row">
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await updateRecurringSchedule(repos, schedule.id, { active: !schedule.active });
+                  return schedule.active ? "Schedule paused." : "Schedule resumed.";
+                })
+              }
+            >
+              {schedule.active ? "Pause schedule" : "Resume schedule"}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy}
+              onClick={() => setModal("deleteSchedule")}
+            >
+              Delete schedule
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {reminders.length > 0 && (
+        <section className="invoice-extras__section" aria-label="Reminders">
+          <h3>Reminders</h3>
+          <p>Last reminded {reminders[0].reminded_at}</p>
+          <ul className="invoice-extras__list" aria-label="Reminder history">
+            {reminders.map((r) => (
+              <li key={r.id}>
+                {r.reminded_at}
+                {r.note ? ` — ${r.note}` : ""}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <h3>Documents</h3>
@@ -779,6 +1042,74 @@ export function InvoiceDetail({
           });
         }}
         onCancel={() => setDeletePaymentId(null)}
+      />
+
+      <Dialog
+        open={modal === "recurring"}
+        title="Make recurring"
+        onClose={closeModal}
+        footer={
+          <>
+            <Button onClick={closeModal}>Cancel</Button>
+            <Button variant="primary" loading={busy} onClick={submitRecurring}>
+              Create schedule
+            </Button>
+          </>
+        }
+      >
+        <div className="settings-stack">
+          <Field label="Frequency">
+            <Select
+              value={frequency}
+              onChange={(e) => setFrequency(e.target.value as RecurringFrequency)}
+            >
+              <option value="weekly">Weekly</option>
+              <option value="biweekly">Biweekly</option>
+              <option value="monthly">Monthly</option>
+            </Select>
+          </Field>
+          <Field label="First run date" hint="Drafts are generated on or after this date.">
+            {(props) => (
+              <DateInput
+                id={props.id}
+                aria-label="First run date"
+                value={firstRun}
+                onChange={setFirstRun}
+              />
+            )}
+          </Field>
+          {modalError !== null && <InlineAlert tone="error">{modalError}</InlineAlert>}
+        </div>
+      </Dialog>
+
+      <ConfirmDialog
+        open={modal === "deleteSchedule"}
+        title="Delete schedule"
+        message="Delete this recurring schedule? Drafts it already generated are kept."
+        confirmLabel="Delete schedule"
+        tone="danger"
+        onConfirm={() => {
+          const id = schedule?.id;
+          if (id === undefined) return;
+          void run(async () => {
+            await deleteRecurringSchedule(repos, id);
+            return "Schedule deleted.";
+          });
+        }}
+        onCancel={closeModal}
+      />
+
+      <ConfirmDialog
+        open={modal === "latefee"}
+        title="Create late fee invoice"
+        message={
+          lateFee.suggestion === null
+            ? "No late fee applies."
+            : `Create an issued late fee invoice of $${centsToDollarText(lateFee.suggestion.fee_cents)} for ${invoiceLabel(detail)} (${lateFee.suggestion.days_overdue} days overdue)?`
+        }
+        confirmLabel="Create late fee invoice"
+        onConfirm={submitLateFee}
+        onCancel={closeModal}
       />
 
       <ConfirmDialog

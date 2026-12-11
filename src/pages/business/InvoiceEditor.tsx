@@ -42,6 +42,7 @@ import {
   type Repositories,
 } from "../../core";
 import { CustomFieldsEditor } from "./CustomFieldsEditor";
+import { centsToDollarText, milliToText } from "./invoice-format";
 
 function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -52,22 +53,6 @@ function errorMessage(e: unknown): string {
     if (typeof obj.kind === "string") return obj.kind;
   }
   return String(e);
-}
-
-/** Cents -> plain dollar text by integer string arithmetic (no float math). */
-function centsToDollarText(cents: number): string {
-  const abs = Math.abs(cents);
-  const frac = String(abs % 100).padStart(2, "0");
-  return `${cents < 0 ? "-" : ""}${Math.floor(abs / 100)}.${frac}`;
-}
-
-/** Thousandths -> quantity text ("8", "7.5", "0.125") by integer string arithmetic. */
-function milliToText(milli: number): string {
-  const whole = Math.floor(milli / 1000);
-  const frac = String(milli % 1000)
-    .padStart(3, "0")
-    .replace(/0+$/, "");
-  return frac === "" ? String(whole) : `${whole}.${frac}`;
 }
 
 function blankToNull(text: string): string | null {
@@ -179,7 +164,7 @@ export function InvoiceEditor({
       try {
         const [biz, list, existing] = await Promise.all([
           getBusiness(repos, businessId),
-          listCustomers(repos, businessId),
+          listCustomers(repos, businessId, { includeArchived: true }),
           invoiceId === null ? Promise.resolve(null) : getInvoiceDetail(repos, invoiceId),
         ]);
         if (cancelled) return;
@@ -445,11 +430,13 @@ export function InvoiceEditor({
       <Field label="Customer" required>
         <Select value={customerId} onChange={(e) => onCustomerChange(e.target.value)}>
           <option value="">Choose a customer…</option>
-          {customers.map((c) => (
-            <option key={c.id} value={String(c.id)}>
-              {c.name}
-            </option>
-          ))}
+          {customers
+            .filter((c) => !c.archived || String(c.id) === customerId)
+            .map((c) => (
+              <option key={c.id} value={String(c.id)}>
+                {c.archived ? `${c.name} (archived)` : c.name}
+              </option>
+            ))}
         </Select>
       </Field>
       {detail === null && (

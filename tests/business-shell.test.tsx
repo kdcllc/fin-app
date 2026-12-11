@@ -8,7 +8,15 @@ import type { Database, Repositories } from "../src/core";
 import { CommandPalette } from "../src/shell/CommandPalette";
 import { Sidebar } from "../src/shell/Sidebar";
 
-const BUSINESS_LABELS = ["Invoices", "Customers", "Deposits & Matching", "Receivables"];
+const BUSINESS_LABELS = [
+  "Invoices",
+  "Estimates",
+  "Customers",
+  "Time Log",
+  "Deposits & Matching",
+  "Receivables",
+  "Business Reports",
+];
 
 const countActiveMock = vi.fn<() => Promise<number>>(async () => 0);
 let includeBusinessesRepo = true;
@@ -18,7 +26,8 @@ function makeRepos(): Repositories {
     ledger: { listAccounts: vi.fn(async () => []) },
     batch: vi.fn(async () => []),
   };
-  if (includeBusinessesRepo) stub.businesses = { countActive: countActiveMock };
+  if (includeBusinessesRepo)
+    stub.businesses = { countActive: countActiveMock, listBusinesses: vi.fn(async () => []) };
   return stub as unknown as Repositories;
 }
 
@@ -118,7 +127,7 @@ describe("Business sidebar group (component level)", () => {
     expect(businessButtons()).toEqual([]);
   });
 
-  it("shows the four Business pages when showBusiness is true", () => {
+  it("shows the seven Business pages when showBusiness is true", () => {
     render(<Sidebar {...sidebarProps({ showBusiness: true })} />);
     const group = screen.getByRole("group", { name: "Business" });
     expect(
@@ -157,7 +166,7 @@ describe("Business command palette entries", () => {
     }
   });
 
-  it("lists the four Business pages when true", async () => {
+  it("lists the seven Business pages when true", async () => {
     const options = await openPalette(true);
     for (const label of BUSINESS_LABELS) {
       expect(options.some((o) => o.includes(label))).toBe(true);
@@ -203,7 +212,7 @@ describe("App Business group detection", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("shows four sidebar items and four palette entries with one active business", async () => {
+  it("shows seven sidebar items and seven palette entries with one active business", async () => {
     countActiveMock.mockResolvedValue(1);
     const user = userEvent.setup();
     render(<App />);
@@ -250,5 +259,42 @@ describe("App Business group detection", () => {
       }),
     );
     await waitFor(() => expect(screen.getByTestId("focus-invoice").textContent).toBe("none"));
+  });
+
+  it.each(["Estimates", "Time Log", "Business Reports"])(
+    "opens the %s page with its h1",
+    async (label) => {
+      countActiveMock.mockResolvedValue(1);
+      const user = userEvent.setup();
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+      await user.click(
+        within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", {
+          name: label,
+        }),
+      );
+      expect(await screen.findByRole("heading", { level: 1, name: label })).toBeTruthy();
+    },
+  );
+
+  it("ignores a stale first response that resolves after a newer one (B4)", async () => {
+    let resolveFirst: (n: number) => void = () => {};
+    countActiveMock.mockImplementationOnce(
+      () => new Promise<number>((resolve) => (resolveFirst = resolve)),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    countActiveMock.mockResolvedValue(0);
+    await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
+    await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(2));
+
+    resolveFirst(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(businessButtons()).toEqual([]);
   });
 });

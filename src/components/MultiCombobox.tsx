@@ -19,6 +19,8 @@ export interface MultiComboboxProps {
   /** Labels for selected values that are not (or no longer) in `options`, so their chips stay readable. */
   chipLabels?: Readonly<Record<string, string>>;
   className?: string;
+  /** Inert while true: the input and chip remove buttons are disabled and the list cannot open. */
+  disabled?: boolean;
 }
 
 export function MultiCombobox({
@@ -30,6 +32,7 @@ export function MultiCombobox({
   emptyText = "No matches",
   chipLabels,
   className,
+  disabled = false,
 }: MultiComboboxProps) {
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -58,6 +61,7 @@ export function MultiCombobox({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (disabled) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setOpen(true);
@@ -97,6 +101,7 @@ export function MultiCombobox({
               type="button"
               className="ui-multicombo__chip-remove"
               aria-label={`Remove ${labelOf(value)}`}
+              disabled={disabled}
               onClick={() => onChange(selected.filter((v) => v !== value))}
             >
               <X size={12} aria-hidden="true" />
@@ -108,11 +113,12 @@ export function MultiCombobox({
           role="combobox"
           className="ui-multicombo__input"
           aria-label={label}
-          aria-expanded={open}
+          aria-expanded={open && !disabled}
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={activeId}
           autoComplete="off"
+          disabled={disabled}
           placeholder={placeholder}
           value={query}
           onChange={(event) => {
@@ -131,7 +137,7 @@ export function MultiCombobox({
         aria-multiselectable="true"
         aria-label={`${label} options`}
         className="ui-multicombo__list"
-        hidden={!open}
+        hidden={!open || disabled}
       >
         {filtered.map((option, index) => (
           <li
@@ -143,6 +149,7 @@ export function MultiCombobox({
             className="ui-multicombo__option"
             onMouseDown={(event) => {
               event.preventDefault();
+              if (disabled) return;
               toggle(option.value);
             }}
           >
@@ -151,7 +158,7 @@ export function MultiCombobox({
           </li>
         ))}
       </ul>
-      {open && filtered.length === 0 ? (
+      {open && !disabled && filtered.length === 0 ? (
         <div className="ui-multicombo__empty" role="status">
           {emptyText}
         </div>

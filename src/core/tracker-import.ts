@@ -84,7 +84,7 @@ function serialToIso(serial: number): string | null {
 }
 
 /** ISO date from a date-column cell, or null when it is not a date. */
-function parseDateCell(cell: TrackerCell): string | null {
+export function parseTrackerDateCell(cell: TrackerCell): string | null {
   if (cell.kind === "error" || cell.kind === "bool") return null;
   if (cell.isoDate) return cell.isoDate;
   const text = cell.text.trim();
@@ -141,6 +141,12 @@ function headerField(text: string): FieldKey | null {
   return null;
 }
 
+function isYearTitle(cell: TrackerCell): boolean {
+  return (
+    cell.kind === "number" && cell.formula === null && /^(19|20|21)\d{2}$/.test(cell.text.trim())
+  );
+}
+
 const REQUIRED_FIELDS = ["invoice_date", "amount", "number"] as const;
 
 function detectColumns(sheet: TrackerSheet): {
@@ -150,7 +156,8 @@ function detectColumns(sheet: TrackerSheet): {
   missing: FieldKey[];
 } {
   for (const [row, cells] of groupByRow(nonEmptyCells(sheet))) {
-    if (!cells.every((c) => c.kind === "string")) continue;
+    // a column title may be a bare year (e.g. 2024); any other non-text cell means a data row
+    if (!cells.every((c) => c.kind === "string" || isYearTitle(c))) continue;
     const found = new Map<FieldKey, number>();
     for (const cell of cells) {
       const field = headerField(cell.text);
@@ -224,7 +231,7 @@ export function detectTrackerSheets(workbook: TrackerWorkbook): TrackerSheetScor
       const at = (col: number) => rowCells.find((c) => c.col === col);
       const date = at(map.invoice_date);
       const amount = at(map.amount);
-      const dateLike = date !== undefined && parseDateCell(date) !== null;
+      const dateLike = date !== undefined && parseTrackerDateCell(date) !== null;
       const amountLike = amount !== undefined && (parseAmountCell(amount) ?? 0) > 0;
       if (dateLike && amountLike && looksLikeNumber(at(map.number))) score += 1;
     }
@@ -250,11 +257,18 @@ function unparsed(sheet: string, cell: TrackerCell, reason: string): TrackerUnpa
   return { sheet, row: cell.row, col: cell.col, text: cell.text, reason };
 }
 
-function isSummaryRow(cells: TrackerCell[]): boolean {
-  return cells.some(
-    (c) =>
-      (c.formula !== null && SUMMARY_FORMULA_RE.test(c.formula)) || SUMMARY_TEXT_RE.test(c.text),
-  );
+/**
+ * A summary row has a SUM/SUBTOTAL formula anywhere, a total/year/unpaid label as its first
+ * non-empty cell, or such a text label in a row with no date in the invoice-date column
+ * (a description that merely mentions "total" on a dated row is a data row).
+ */
+function isSummaryRow(cells: TrackerCell[], dateCol: number): boolean {
+  if (cells.some((c) => c.formula !== null && SUMMARY_FORMULA_RE.test(c.formula))) return true;
+  const first = cells.find(isNonEmpty);
+  if (first !== undefined && SUMMARY_TEXT_RE.test(first.text)) return true;
+  const dateCell = cells.find((c) => c.col === dateCol);
+  const dated = dateCell !== undefined && parseTrackerDateCell(dateCell) !== null;
+  return !dated && cells.some((c) => c.kind === "string" && SUMMARY_TEXT_RE.test(c.text));
 }
 
 function planSheet(
@@ -277,7 +291,7 @@ function planSheet(
       for (const c of cells) out.unparsed.push(unparsed(sheet.name, c, "before_header"));
       continue;
     }
-    if (isSummaryRow(cells)) {
+    if (isSummaryRow(cells, map.invoice_date)) {
       for (const c of cells) out.unparsed.push(unparsed(sheet.name, c, "summary_row"));
       continue;
     }
@@ -317,7 +331,7 @@ function planSheet(
       failed = true;
       out.unparsed.push(unparsed(sheet.name, cell, reason));
     };
-    const date = parseDateCell(dateCell);
+    const date = parseTrackerDateCell(dateCell);
     if (date === null) fail(dateCell, "bad_date");
     else plan.invoice_date = date;
     const amount = parseAmountCell(amountCell);
@@ -327,7 +341,7 @@ function planSheet(
 
     const paidCell = at(map.paid_date);
     if (paidCell) {
-      const paid = parseDateCell(paidCell);
+      const paid = parseTrackerDateCell(paidCell);
       if (paid === null) fail(paidCell, "bad_date");
       else plan.paid_date = paid;
     }
@@ -354,11 +368,14 @@ function proposeDeposits(
     amount_cents: number;
     remaining_cents: number;
   }[],
+  importableSums?: ReadonlyMap<string, number>,
 ): void {
   const remaining = new Map(candidates.map((c) => [c.transaction_id, c.remaining_cents]));
   for (const group of groups) {
     if (group.paid_date === null) continue;
     const paid = group.paid_date;
+    // only the rows that will be imported consume the deposit; year-excluded rows do not
+    const consumes = importableSums?.get(group.id) ?? group.invoices_sum_cents;
     const matches = candidates
       .filter(
         (c) =>
@@ -366,7 +383,8 @@ function proposeDeposits(
           // linking allocates every invoice in full, so the deposit must cover their sum
           group.invoices_sum_cents <= group.deposit_cents &&
           Math.abs(dayDiff(c.date, paid)) <= DEPOSIT_WINDOW_DAYS &&
-          (remaining.get(c.transaction_id) ?? 0) >= group.deposit_cents,
+          (remaining.get(c.transaction_id) ?? 0) >=
+            group.deposit_cents - (group.invoices_sum_cents - consumes),
       )
       .sort(
         (a, b) =>
@@ -378,10 +396,7 @@ function proposeDeposits(
     if (best) {
       group.proposed_transaction_id = best.transaction_id;
       // one ledger deposit is never proposed twice beyond its remaining amount
-      remaining.set(
-        best.transaction_id,
-        (remaining.get(best.transaction_id) ?? 0) - group.invoices_sum_cents,
-      );
+      remaining.set(best.transaction_id, (remaining.get(best.transaction_id) ?? 0) - consumes);
     }
   }
 }
@@ -463,8 +478,9 @@ export async function planTrackerImport(
   const byDate = new Map<string, ParsedRow[]>();
   for (const parsed of out.rows) {
     const { plan } = parsed;
-    if (plan.status !== "new") continue;
+    if (plan.status !== "new" && plan.status !== "excluded_year") continue;
     if (plan.paid_date === null) {
+      if (plan.status !== "new") continue;
       if (parsed.deposit !== null) {
         warnings.push(
           `sheet "${plan.sheet}" row ${plan.row + 1} has a deposit amount but no paid date; no payment will be recorded`,
@@ -477,15 +493,24 @@ export async function planTrackerImport(
     else byDate.set(plan.paid_date, [parsed]);
   }
   const groups: TrackerDepositGroup[] = [];
+  const importableSums = new Map<string, number>();
   for (const [paidDate, members] of [...byDate.entries()].sort((a, b) =>
     a[0].localeCompare(b[0]),
   )) {
+    // year-excluded rows only join a group that also has an importable row
+    if (!members.some((m) => m.plan.status === "new")) continue;
     const sum = members.reduce((n, m) => n + (m.plan.amount_cents as number), 0);
     const deposits = members.filter((m) => m.deposit !== null);
     const depositTotal = deposits.reduce((n, m) => n + (m.deposit as number), 0);
     const hasDeposit = deposits.length > 0;
     const id = `g:${paidDate}`;
     for (const m of members) m.plan.group_id = id;
+    importableSums.set(
+      id,
+      members
+        .filter((m) => m.plan.status === "new")
+        .reduce((n, m) => n + (m.plan.amount_cents as number), 0),
+    );
     groups.push({
       id,
       paid_date: paidDate,
@@ -498,7 +523,7 @@ export async function planTrackerImport(
     });
   }
   if (groups.length > 0) {
-    proposeDeposits(groups, await listDepositCandidates(repos, opts.business_id));
+    proposeDeposits(groups, await listDepositCandidates(repos, opts.business_id), importableSums);
   }
 
   return {

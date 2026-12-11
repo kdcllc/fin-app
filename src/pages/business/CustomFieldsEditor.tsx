@@ -12,6 +12,8 @@ export interface CustomFieldsEditorProps {
   fields: NewCustomField[];
   onChange: (fields: NewCustomField[]) => void;
   disabled?: boolean;
+  /** Accessible group label; defaults to "Custom fields (<owner kind>)". */
+  label?: string;
 }
 
 function ownerKind(owner: CustomFieldOwner): string {
@@ -20,7 +22,13 @@ function ownerKind(owner: CustomFieldOwner): string {
   return "invoice";
 }
 
-export function CustomFieldsEditor({ owner, fields, onChange, disabled }: CustomFieldsEditorProps) {
+export function CustomFieldsEditor({
+  owner,
+  fields,
+  onChange,
+  disabled,
+  label,
+}: CustomFieldsEditorProps) {
   const kind = ownerKind(owner);
 
   function update(index: number, patch: Partial<NewCustomField>) {
@@ -36,7 +44,11 @@ export function CustomFieldsEditor({ owner, fields, onChange, disabled }: Custom
   }
 
   return (
-    <div className="custom-fields-editor" role="group" aria-label={`Custom fields (${kind})`}>
+    <div
+      className="custom-fields-editor"
+      role="group"
+      aria-label={label ?? `Custom fields (${kind})`}
+    >
       {fields.length === 0 && <p className="ui-field__hint">No custom fields.</p>}
       {fields.map((field, index) => {
         const n = index + 1;

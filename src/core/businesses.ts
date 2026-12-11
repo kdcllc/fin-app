@@ -44,7 +44,50 @@ function isIntInRange(value: unknown, min: number, max: number): boolean {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 }
 
-function validateBusinessFields(fields: BusinessPatch): void {
+const LATE_FEE_KINDS: readonly string[] = ["none", "percent", "flat"];
+const TEMPLATE_KEYS = [
+  "invoice_email_subject",
+  "invoice_email_body",
+  "reminder_email_subject",
+  "reminder_email_body",
+  "estimate_email_subject",
+  "estimate_email_body",
+] as const;
+const MAX_LATE_FEE_VALUE = 100_000_000;
+
+/** Shared late-fee rule checks; `kind` is the effective kind (patch, else stored). */
+function validateLateFeeFields(
+  fields: {
+    late_fee_kind?: unknown;
+    late_fee_value?: unknown;
+    late_fee_after_days?: unknown;
+  },
+  effectiveKind: unknown,
+  effectiveValue: unknown,
+  nullable: boolean,
+): void {
+  const { late_fee_kind: kind, late_fee_value: value, late_fee_after_days: days } = fields;
+  if (kind !== undefined && !(nullable && kind === null)) {
+    if (typeof kind !== "string" || !LATE_FEE_KINDS.includes(kind)) {
+      throw new ValidationError("late_fee_kind must be none, percent or flat");
+    }
+  }
+  if (value !== undefined && !(nullable && value === null)) {
+    if (!isIntInRange(value, 0, MAX_LATE_FEE_VALUE)) {
+      throw new ValidationError("late_fee_value must be an integer from 0 to 100000000");
+    }
+  }
+  if (effectiveKind === "percent" && typeof effectiveValue === "number" && effectiveValue > 10000) {
+    throw new ValidationError("late_fee_value must be at most 10000 basis points for percent");
+  }
+  if (days !== undefined && !(nullable && days === null)) {
+    if (!isIntInRange(days, 0, 365)) {
+      throw new ValidationError("late_fee_after_days must be an integer from 0 to 365");
+    }
+  }
+}
+
+function validateBusinessFields(fields: BusinessPatch, stored?: Business): void {
   if (fields.name !== undefined && fields.name.trim() === "") {
     throw new ValidationError("name must not be empty");
   }
@@ -57,7 +100,11 @@ function validateBusinessFields(fields: BusinessPatch): void {
   ) {
     throw new ValidationError("default_tax_rate_bp must be an integer from 0 to 10000");
   }
-  for (const key of ["number_pattern", "credit_number_pattern"] as const) {
+  for (const key of [
+    "number_pattern",
+    "credit_number_pattern",
+    "estimate_number_pattern",
+  ] as const) {
     const pattern = fields[key];
     if (pattern === undefined) continue;
     const error = validateNumberPattern(pattern);
@@ -67,11 +114,33 @@ function validateBusinessFields(fields: BusinessPatch): void {
     const error = validateLogoBase64(fields.logo_png_base64);
     if (error) throw new ValidationError(`logo_png_base64: ${error}`);
   }
+  if (
+    fields.estimate_valid_days !== undefined &&
+    !isIntInRange(fields.estimate_valid_days, 0, 365)
+  ) {
+    throw new ValidationError("estimate_valid_days must be an integer from 0 to 365");
+  }
+  validateLateFeeFields(
+    fields,
+    fields.late_fee_kind ?? stored?.late_fee_kind ?? "none",
+    fields.late_fee_value ?? stored?.late_fee_value,
+    false,
+  );
+  for (const key of TEMPLATE_KEYS) {
+    const value: unknown = fields[key];
+    if (value !== undefined && value !== null && typeof value !== "string") {
+      throw new ValidationError(`${key} must be text or null`);
+    }
+  }
 }
 
 function businessFields(fields: BusinessPatch): FieldMap {
   const out: FieldMap = { ...fields };
   if (fields.name !== undefined) out.name = fields.name.trim();
+  for (const key of TEMPLATE_KEYS) {
+    const value = fields[key];
+    if (typeof value === "string" && value.trim() === "") out[key] = null;
+  }
   return out;
 }
 
@@ -110,7 +179,8 @@ export async function updateBusiness(
   id: number,
   patch: BusinessPatch,
 ): Promise<Business> {
-  validateBusinessFields(patch);
+  const stored = await repos.businesses.getBusiness(id);
+  validateBusinessFields(patch, stored ?? undefined);
   await requireBusiness(repos, id);
   await repos.businesses.updateBusiness(id, businessFields(patch));
   return requireBusiness(repos, id);
@@ -195,11 +265,14 @@ export async function raiseNextSeq(
     if (!business.seq_reset_yearly) raises = seq > storedSeq;
     else if (storedYear === null || year > storedYear) raises = true;
     else raises = year === storedYear && seq > storedSeq;
-    if (raises) await tx.businesses.setNextSeq(businessId, kind, seq, year);
+    // with yearly reset off the stored year only ever moves forward
+    const recordYear =
+      !business.seq_reset_yearly && storedYear !== null && storedYear > year ? storedYear : year;
+    if (raises) await tx.businesses.setNextSeq(businessId, kind, seq, recordYear);
   });
 }
 
-function validateCustomerFields(fields: CustomerPatch): void {
+function validateCustomerFields(fields: CustomerPatch, stored?: Customer): void {
   if (fields.name !== undefined && fields.name.trim() === "") {
     throw new ValidationError("name must not be empty");
   }
@@ -210,6 +283,30 @@ function validateCustomerFields(fields: CustomerPatch): void {
   const terms = fields.payment_terms_days;
   if (terms !== undefined && terms !== null && !isIntInRange(terms, 0, 365)) {
     throw new ValidationError("payment_terms_days must be an integer from 0 to 365 or null");
+  }
+  const override = fields.late_fee_override;
+  if (override !== undefined && typeof override !== "boolean") {
+    throw new ValidationError("late_fee_override must be a boolean");
+  }
+  const kind = fields.late_fee_kind !== undefined ? fields.late_fee_kind : stored?.late_fee_kind;
+  validateLateFeeFields(
+    fields,
+    kind ?? null,
+    fields.late_fee_value !== undefined ? fields.late_fee_value : stored?.late_fee_value,
+    true,
+  );
+  const effective = (patchValue: unknown, storedValue: unknown) =>
+    patchValue !== undefined ? patchValue : (storedValue ?? null);
+  if (override ?? stored?.late_fee_override ?? false) {
+    if (
+      kind == null ||
+      effective(fields.late_fee_value, stored?.late_fee_value) === null ||
+      effective(fields.late_fee_after_days, stored?.late_fee_after_days) === null
+    ) {
+      throw new ValidationError(
+        "a late-fee override needs late_fee_kind, late_fee_value and late_fee_after_days",
+      );
+    }
   }
 }
 
@@ -259,9 +356,9 @@ export async function updateCustomer(
   id: number,
   patch: CustomerPatch,
 ): Promise<Customer> {
-  validateCustomerFields(patch);
   return repos.withTransaction(async (tx) => {
     const existing = await requireCustomer(tx, id);
+    validateCustomerFields(patch, existing);
     const fields: FieldMap = { ...patch };
     if (patch.name !== undefined) {
       fields.name = patch.name.trim();
@@ -296,6 +393,23 @@ export function listCustomFields(
   return repos.businesses.listCustomFields(owner);
 }
 
+async function assertCustomFieldOwner(repos: Repositories, owner: CustomFieldOwner): Promise<void> {
+  let kind: string;
+  let id: number;
+  let found: unknown;
+  if ("business_id" in owner) {
+    [kind, id] = ["business", owner.business_id];
+    found = await repos.businesses.getBusiness(id);
+  } else if ("customer_id" in owner) {
+    [kind, id] = ["customer", owner.customer_id];
+    found = await repos.businesses.getCustomer(id);
+  } else {
+    [kind, id] = ["invoice", owner.invoice_id];
+    found = await repos.invoices.getInvoiceRow(id);
+  }
+  if (!found) throw new ValidationError(`${kind} ${id} not found`);
+}
+
 export async function saveCustomFields(
   repos: Repositories,
   owner: CustomFieldOwner,
@@ -305,6 +419,7 @@ export async function saveCustomFields(
     if (field.label.trim() === "")
       throw new ValidationError("custom field label must not be empty");
   }
+  await assertCustomFieldOwner(repos, owner);
   await repos.businesses.replaceCustomFields(owner, fields);
   return repos.businesses.listCustomFields(owner);
 }

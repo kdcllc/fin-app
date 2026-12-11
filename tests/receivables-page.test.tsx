@@ -98,7 +98,7 @@ describe("ReceivablesPage", () => {
 
     const overdue = await screen.findByRole("table", { name: "Overdue invoices" });
     const numbers = within(overdue)
-      .getAllByRole("button")
+      .getAllByRole("button", { name: /^Open invoice/ })
       .map((b) => b.textContent);
     expect(numbers).toEqual([b3.number, b2.number, b1.number]);
     expect(within(overdue).queryByText(current.number as string)).toBeNull();
@@ -113,6 +113,15 @@ describe("ReceivablesPage", () => {
       within(overdue).getByRole("button", { name: `Open invoice ${b2.number}` }),
     );
     expect(onOpenPage).toHaveBeenCalledWith("invoices", { invoiceId: b2.id });
+  });
+});
+
+describe("ReceivablesPage empty aging", () => {
+  it("empty aging: shows the No open invoices state when nothing is outstanding", async () => {
+    render(<ReceivablesPage repos={repos} onOpenPage={onOpenPage} />);
+    const aging = await screen.findByRole("table", { name: "Aging" });
+    expect(await screen.findByText("No open invoices")).toBeTruthy();
+    expect(within(aging).queryByRole("cell", { name: "Total" })).toBeNull();
   });
 });
 

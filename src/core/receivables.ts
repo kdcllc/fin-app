@@ -41,11 +41,11 @@ function emptyBuckets(): Record<AgingBucket, number> {
 }
 
 /** Issued, non-void invoices (not credit notes) that still owe money. */
-function isOpen(inv: InvoiceWithBalance): boolean {
+export function isOpenInvoice(inv: InvoiceWithBalance): boolean {
   return inv.kind === "invoice" && inv.status === "sent" && inv.balance_cents > 0;
 }
 
-function daysPastDue(inv: InvoiceWithBalance, today: string): number {
+export function daysPastDue(inv: InvoiceWithBalance, today: string): number {
   const due = inv.due_date ?? inv.issue_date;
   return due === null ? 0 : diffDaysIso(due, today);
 }
@@ -86,7 +86,7 @@ export async function suggestDepositMatches(
     loadInvoices(repos, businessId),
     listCustomers(repos, businessId, { includeArchived: true }),
   ]);
-  const open: OpenInvoiceForMatch[] = invoices.filter(isOpen).map((inv) => ({
+  const open: OpenInvoiceForMatch[] = invoices.filter(isOpenInvoice).map((inv) => ({
     invoice_id: inv.id,
     customer_id: inv.customer_id,
     number: inv.number,
@@ -195,7 +195,15 @@ async function depositDate(tx: Repositories, businessId: number, transactionId: 
   return deposit.date;
 }
 
-export function confirmMatch(repos: Repositories, suggestion: MatchSuggestion): Promise<void> {
+export function confirmMatch(
+  repos: Repositories,
+  suggestion: MatchSuggestion,
+  opts?: { source?: "match" | "manual" },
+): Promise<void> {
+  const source = opts?.source ?? "match";
+  if (source !== "match" && source !== "manual") {
+    return Promise.reject(new ValidationError(`unsupported payment source: ${String(source)}`));
+  }
   return repos.withTransaction(async (tx) => {
     const perInvoice = await validateAllocations(
       tx,
@@ -210,7 +218,7 @@ export function confirmMatch(repos: Repositories, suggestion: MatchSuggestion): 
         transaction_id: suggestion.transaction_id,
         amount_cents: amount,
         paid_date: paidDate,
-        source: "match",
+        source,
         note: null,
       });
     }
@@ -358,7 +366,7 @@ export async function agingReport(
   businessId: number,
   today: string,
 ): Promise<AgingReport> {
-  const open = (await loadInvoices(repos, businessId)).filter(isOpen);
+  const open = (await loadInvoices(repos, businessId)).filter(isOpenInvoice);
   const totals = emptyBuckets();
   const byCustomer = new Map<number, AgingReport["customers"][number]>();
   for (const inv of open) {
@@ -443,7 +451,7 @@ export async function receivablesSummary(
   const seenDeposits = new Set<number>();
   for (const id of businessIds) {
     const invoices = await loadInvoices(repos, id);
-    for (const inv of invoices.filter(isOpen)) {
+    for (const inv of invoices.filter(isOpenInvoice)) {
       summary.open_count += 1;
       summary.open_cents += inv.balance_cents;
       if (daysPastDue(inv, today) > 0) {

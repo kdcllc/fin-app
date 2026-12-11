@@ -1,0 +1,43 @@
+/* Business Reports page styles — owned by task 13. */
+.business-reports__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-block-end: var(--space-3);
+}
+
+.business-reports__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block: var(--space-3);
+}
+
+.business-reports__actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.business-reports__reported {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+
+.business-reports__row-error {
+  color: var(--color-negative);
+  font-size: var(--text-sm);
+}
+
+.business-reports__mismatch {
+  color: var(--color-negative);
+  font-weight: 600;
+}
+
+.business-reports__total {
+  margin-block-start: var(--space-3);
+}

@@ -4,6 +4,7 @@ import type {
   ExistingInvoiceDocument,
   InvoiceFileFormat,
   InvoiceRenderSpec,
+  StatementRenderSpec,
   TrackerWorkbook,
 } from "./core";
 
@@ -13,6 +14,14 @@ export interface ArchiveInvoiceDocumentsInput {
   customerLabel: string;
   year: number;
   existing: ExistingInvoiceDocument[];
+}
+
+export type ArchiveEstimateDocumentsInput = ArchiveInvoiceDocumentsInput;
+
+export interface ArchiveStatementPdfInput {
+  spec: StatementRenderSpec;
+  customerLabel: string;
+  year: number;
 }
 
 export interface AttachInvoiceFileInput {
@@ -34,6 +43,28 @@ export async function archiveInvoiceDocuments(
     year,
     existing,
   });
+}
+
+/** Render the estimate to the requested formats and archive them next to the book. */
+export async function archiveEstimateDocuments(
+  input: ArchiveEstimateDocumentsInput,
+): Promise<ArchivedInvoiceFile[]> {
+  const { spec, formats, customerLabel, year, existing } = input;
+  return invoke<ArchivedInvoiceFile[]>("archive_estimate_documents", {
+    spec,
+    formats,
+    customerLabel,
+    year,
+    existing,
+  });
+}
+
+/** Render a customer statement PDF and archive it next to the book. */
+export async function archiveStatementPdf(
+  input: ArchiveStatementPdfInput,
+): Promise<ArchivedInvoiceFile> {
+  const { spec, customerLabel, year } = input;
+  return invoke<ArchivedInvoiceFile>("archive_statement_pdf", { spec, customerLabel, year });
 }
 
 /** Copy a user-chosen file into the invoice archive as an attachment. */

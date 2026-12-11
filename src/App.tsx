@@ -6,6 +6,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -41,6 +42,9 @@ import { InvoicesPage } from "./pages/business/InvoicesPage";
 import { CustomersPage } from "./pages/business/CustomersPage";
 import { DepositMatchingPage } from "./pages/business/DepositMatchingPage";
 import { ReceivablesPage } from "./pages/business/ReceivablesPage";
+import { EstimatesPage } from "./pages/business/EstimatesPage";
+import { TimeLogPage } from "./pages/business/TimeLogPage";
+import { BusinessReportsPage } from "./pages/business/BusinessReportsPage";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
 import { SharedBookGate } from "./SharedBookGate";
 import { SharedStatusBar } from "./SharedStatusBar";
@@ -517,6 +521,12 @@ function PinnedPage({
       return <DepositMatchingPage repos={repos} onOpenPage={onOpenPage} />;
     case "receivables":
       return <ReceivablesPage repos={repos} onOpenPage={onOpenPage} />;
+    case "estimates":
+      return <EstimatesPage repos={repos} onOpenPage={onOpenPage} />;
+    case "time-log":
+      return <TimeLogPage repos={repos} onOpenPage={onOpenPage} />;
+    case "business-reports":
+      return <BusinessReportsPage repos={repos} onOpenPage={onOpenPage} />;
     case "accounts":
       return (
         <AccountsPage repos={repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />
@@ -689,15 +699,28 @@ function ReadyShell({
   const [focusInvoiceId, setFocusInvoiceId] = useState<number | null>(null);
   const [showBusiness, setShowBusiness] = useState(false);
   // Fails closed: a missing repo (partial test stubs) or a thrown/rejected call hides the group.
+  // Only the latest call's result is applied, and results that arrive after `repos` changed are ignored.
+  const businessesRequestRef = useRef(0);
+  const currentReposRef = useRef(repos);
+  useLayoutEffect(() => {
+    currentReposRef.current = repos;
+  }, [repos]);
   const refreshBusinesses = useCallback(() => {
+    businessesRequestRef.current += 1;
+    const requestId = businessesRequestRef.current;
+    const stale = () =>
+      requestId !== businessesRequestRef.current || currentReposRef.current !== repos;
     void (async () => {
       try {
         if (repos.businesses === undefined) {
           setShowBusiness(false);
           return;
         }
-        setShowBusiness((await countActiveBusinesses(repos)) > 0);
+        const count = await countActiveBusinesses(repos);
+        if (stale()) return;
+        setShowBusiness(count > 0);
       } catch {
+        if (stale()) return;
         setShowBusiness(false);
       }
     })();

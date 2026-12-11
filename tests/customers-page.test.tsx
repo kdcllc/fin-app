@@ -10,6 +10,7 @@ import {
   createDraft,
   issueInvoice,
   setDefaultBusiness,
+  updateBusiness,
   listCustomFields,
   listCustomers,
   saveCustomFields,
@@ -278,5 +279,41 @@ describe("BusinessPicker", () => {
 
     await user.selectOptions(select, String(biz.id));
     expect(screen.getByTestId("chosen").textContent).toBe(String(biz.id));
+  });
+});
+
+describe("CustomersPage B14", () => {
+  it("pageError clears after a later successful save", async () => {
+    const user = userEvent.setup();
+    await createCustomer(repos, { business_id: biz.id, name: "Alpha Co" });
+    const failing = {
+      ...repos,
+      businesses: {
+        ...repos.businesses,
+        setCustomerArchived: () => Promise.reject(new Error("archive blew up")),
+      },
+    } as unknown as Repositories;
+    render(<CustomersPage repos={failing} onOpenPage={vi.fn()} />);
+    const row = await rowFor("Alpha Co");
+    await user.click(within(row).getByRole("button", { name: "Archive" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }),
+    );
+    await screen.findByText(/archive blew up/);
+    // a later successful editor save (not a `run` action) must clear the stale error
+    await user.click(within(await rowFor("Alpha Co")).getByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Save customer" }));
+    await screen.findByText("Customer saved.");
+    expect(screen.queryByText(/archive blew up/)).toBeNull();
+  });
+
+  it("terms label shows the configured business default (45 days)", async () => {
+    await updateBusiness(repos, biz.id, { payment_terms_days: 45 });
+    await createCustomer(repos, { business_id: biz.id, name: "Gamma" });
+    renderPage();
+    const row = await rowFor("Gamma");
+    await waitFor(() => expect(row.textContent).toContain("Business default (45 days)"));
+    await userEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    expect(await screen.findByText(/business default \(45 days\)/)).toBeTruthy();
   });
 });

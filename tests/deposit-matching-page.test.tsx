@@ -3,6 +3,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import * as core from "../src/core";
 import {
   createBusiness,
   createCustomer,
@@ -115,6 +116,64 @@ describe("DepositMatchingPage suggestions", () => {
     await screen.findByText("No suggested matches");
   });
 
+  it("shows the success notice only after the reloaded data commits", async () => {
+    const inv = await issued(40000, "2026-01-05");
+    await deposit("2026-01-20", 40000, "ALPHA CO PAYMENT");
+    const real = core.listDepositCandidates;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const spy = vi.spyOn(core, "listDepositCandidates").mockImplementation(async (...args) => {
+      calls += 1;
+      if (calls > 1) await gate; // hold the post-confirm reload
+      return real(...args);
+    });
+    try {
+      renderPage();
+      const row = await tableRow("Suggested matches", inv.number as string);
+      await userEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+      await waitFor(() => expect(calls).toBe(2));
+      await waitFor(async () => expect(await paidOf(inv.id)).toBe(40000));
+      // reload still in flight: stale data on screen, no notice yet
+      expect(screen.queryByText("Match confirmed.")).toBeNull();
+      expect(within(row).getByRole("button", { name: "Confirm" })).toBeTruthy();
+      release();
+      await screen.findByText("No suggested matches");
+      expect(screen.getByText("Match confirmed.")).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a failed reload then a later successful load shows no stale notice", async () => {
+    const inv = await issued(40000, "2026-01-05");
+    await deposit("2026-01-20", 40000, "ALPHA CO PAYMENT");
+    const real = core.listDepositCandidates;
+    let calls = 0;
+    const spy = vi.spyOn(core, "listDepositCandidates").mockImplementation(async (...args) => {
+      calls += 1;
+      if (calls === 2) throw new Error("reload exploded");
+      return real(...args);
+    });
+    try {
+      const view = renderPage();
+      const row = await tableRow("Suggested matches", inv.number as string);
+      await userEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+      expect(await screen.findByText(/reload exploded/)).toBeTruthy();
+      expect(screen.queryByText("Match confirmed.")).toBeNull();
+      // a later successful load (new repos identity re-runs the effect)
+      view.rerender(<DepositMatchingPage repos={{ ...repos }} onOpenPage={onOpenPage} />);
+      await waitFor(() => expect(calls).toBe(3));
+      await screen.findByText("No suggested matches");
+      expect(screen.queryByText(/reload exploded/)).toBeNull();
+      expect(screen.queryByText("Match confirmed.")).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("dismiss hides the suggestion without persisting anything", async () => {
     const inv = await issued(40000, "2026-01-05");
     await deposit("2026-01-20", 40000, "ALPHA CO");
@@ -187,6 +246,74 @@ describe("DepositMatchingPage manual link", () => {
     await waitFor(async () => expect(await paidOf(inv.id)).toBe(10050));
     const [dep] = await listDepositCandidates(repos, biz.id);
     expect(dep.remaining_cents).toBe(25000 - 10050);
+  });
+});
+
+describe("DepositMatchingPage date filter", () => {
+  async function seedFour() {
+    await deposit("2026-01-31", 1001, "jan-end");
+    await deposit("2026-02-01", 1002, "feb-start");
+    await deposit("2026-02-28", 1003, "feb-end");
+    await deposit("2026-03-01", 1004, "mar-start");
+  }
+  const names = ["jan-end", "feb-start", "feb-end", "mar-start"];
+
+  it("filters unmatched deposits inclusively, errors on From > To, and restores on clear", async () => {
+    await seedFour();
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Unmatched deposits" });
+    await within(table).findByText("mar-start", { exact: false });
+    const from = screen.getByLabelText("From date");
+    const to = screen.getByLabelText("To date");
+
+    await userEvent.type(from, "2026-02-01");
+    await userEvent.type(to, "2026-02-28");
+    await waitFor(() => {
+      expect(within(table).queryByText("jan-end", { exact: false })).toBeNull();
+      expect(within(table).queryByText("mar-start", { exact: false })).toBeNull();
+    });
+    expect(within(table).getByText("feb-start", { exact: false })).toBeTruthy();
+    expect(within(table).getByText("feb-end", { exact: false })).toBeTruthy();
+
+    await userEvent.clear(to);
+    await userEvent.type(to, "2026-01-15");
+    await screen.findByText("From date must be on or before the To date.");
+    for (const n of names) expect(within(table).getByText(n, { exact: false })).toBeTruthy();
+
+    await userEvent.clear(from);
+    await userEvent.clear(to);
+    await waitFor(() => expect(screen.queryByText(/must be on or before/)).toBeNull());
+    for (const n of names) expect(within(table).getByText(n, { exact: false })).toBeTruthy();
+  });
+});
+
+describe("DepositMatchingPage link source", () => {
+  async function sources(): Promise<string[]> {
+    const rows = await t.db.select<{ source: string }>("SELECT source FROM invoice_payments");
+    return rows.map((r) => r.source);
+  }
+
+  it("records source manual for a hand-made link", async () => {
+    await issued(40000, "2026-01-05");
+    await deposit("2026-01-20", 25000, "mystery");
+    renderPage();
+    const row = await tableRow("Unmatched deposits", "mystery");
+    await userEvent.click(within(row).getByRole("button", { name: "Link to invoices" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("checkbox"));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Link deposit" }));
+    await screen.findByText("Deposit linked to invoices.");
+    expect(await sources()).toEqual(["manual"]);
+  });
+
+  it("records source match when confirming a suggestion", async () => {
+    const inv = await issued(40000, "2026-01-05");
+    await deposit("2026-01-20", 40000, "ALPHA CO PAYMENT");
+    renderPage();
+    const row = await tableRow("Suggested matches", inv.number as string);
+    await userEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+    await screen.findByText("Match confirmed.");
+    expect(await sources()).toEqual(["match"]);
   });
 });
 

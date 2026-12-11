@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MultiCombobox } from "../src/components";
@@ -85,5 +85,30 @@ describe("MultiCombobox", () => {
     expect(value()).toBe("g");
     await user.keyboard("{Backspace}");
     expect(value()).toBe("");
+  });
+
+  it("is inert when disabled: input and chip removers disabled, list never opens", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <MultiCombobox
+        label="Pick things"
+        options={OPTIONS}
+        selected={["a"]}
+        onChange={onChange}
+        disabled
+      />,
+    );
+    const input = screen.getByRole("combobox", { name: "Pick things" }) as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    await user.click(input);
+    await user.keyboard("{ArrowDown}");
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect((screen.getByRole("listbox", { hidden: true }) as HTMLElement).hidden).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Remove Alpha" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Remove Alpha" }));
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

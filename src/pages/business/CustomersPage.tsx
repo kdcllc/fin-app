@@ -3,7 +3,8 @@
  * add/edit/archive, per-customer defaults and custom fields. All persistence goes through
  * `src/core`; money is integer cents and rates are entered as dollar text.
  */
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Plus } from "lucide-react";
 import {
   Button,
@@ -21,6 +22,8 @@ import {
 } from "../../components";
 import {
   archiveCustomer,
+  buildCustomerReminderEmail,
+  buildStatementSpec,
   createCustomer,
   customerBalances,
   effectiveTermsDays,
@@ -29,6 +32,7 @@ import {
   listCustomFields,
   listCustomers,
   parseMoneyToCents,
+  recordReminder,
   saveCustomFields,
   updateCustomer,
   type Business,
@@ -38,6 +42,7 @@ import {
   type NewCustomer,
 } from "../../core";
 import type { BusinessPageProps } from "../../shell/pages";
+import { archiveStatementPdf } from "../../invoice-files";
 import { BusinessPicker } from "./BusinessPicker";
 import { CustomFieldsEditor } from "./CustomFieldsEditor";
 
@@ -164,12 +169,20 @@ type EditorTarget = { kind: "new" } | { kind: "edit"; customer: Customer };
 interface CustomerEditorProps {
   repos: BusinessPageProps["repos"];
   businessId: number;
+  defaultTermsDays: number | null;
   target: EditorTarget;
   onClose: () => void;
   onSaved: (message: string) => void;
 }
 
-function CustomerEditor({ repos, businessId, target, onClose, onSaved }: CustomerEditorProps) {
+function CustomerEditor({
+  repos,
+  businessId,
+  defaultTermsDays,
+  target,
+  onClose,
+  onSaved,
+}: CustomerEditorProps) {
   const editing = target.kind === "edit" ? target.customer : null;
   const [form, setForm] = useState<FormState>(
     editing ? formFromCustomer(editing) : { ...EMPTY_FORM },
@@ -290,7 +303,11 @@ function CustomerEditor({ repos, businessId, target, onClose, onSaved }: Custome
         </Field>
         <Field
           label="Payment terms (days)"
-          hint="Leave blank to use the business default."
+          hint={
+            defaultTermsDays === null
+              ? "Leave blank to use the business default."
+              : `Leave blank to use the business default (${defaultTermsDays} days).`
+          }
           error={fieldErrors.terms}
         >
           <TextInput
@@ -359,6 +376,10 @@ export function CustomersPage({ repos }: BusinessPageProps) {
   const [archiveTarget, setArchiveTarget] = useState<Customer | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [notePath, setNotePath] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** A success notice waits here until the reload that follows the action commits. */
+  const pendingNotice = useRef<{ text: string; path: string | null } | null>(null);
 
   const [reloadTick, setReloadTick] = useState(0);
   const reload = useCallback(() => setReloadTick((n) => n + 1), []);
@@ -379,8 +400,16 @@ export function CustomersPage({ repos }: BusinessPageProps) {
         setCustomers(list);
         setBalances(new Map(bal.map((b) => [b.customer_id, b])));
         setLoaded(true);
+        setPageError(null);
+        setNotice(pendingNotice.current?.text ?? null);
+        setNotePath(pendingNotice.current?.path ?? null);
+        pendingNotice.current = null;
       } catch (e) {
-        if (!cancelled) setPageError(errorMessage(e));
+        if (cancelled) return;
+        pendingNotice.current = null;
+        setNotice(null);
+        setNotePath(null);
+        setPageError(errorMessage(e));
       }
     })();
     return () => {
@@ -397,6 +426,71 @@ export function CustomersPage({ repos }: BusinessPageProps) {
       ),
     );
   }, [customers, filter]);
+
+  /** Runs an action; success reloads and the notice follows the reload, failure shows the error. */
+  async function run(action: () => Promise<{ text: string; path?: string }>) {
+    setBusy(true);
+    setPageError(null);
+    setNotice(null);
+    setNotePath(null);
+    pendingNotice.current = null;
+    try {
+      const result = await action();
+      pendingNotice.current = { text: result.text, path: result.path ?? null };
+      reload();
+    } catch (e) {
+      setPageError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function statement(c: Customer) {
+    void run(async () => {
+      const today = formatLocalIsoDate(new Date());
+      const spec = await buildStatementSpec(repos, c.id, { asOf: today });
+      const file = await archiveStatementPdf({
+        spec,
+        customerLabel: c.name,
+        year: Number(today.slice(0, 4)),
+      });
+      return {
+        text: file.deduplicated
+          ? "Statement already archived."
+          : `Statement archived: ${file.archivedPath}`,
+        path: file.archivedPath,
+      };
+    });
+  }
+
+  function remindAll(c: Customer) {
+    void run(async () => {
+      const today = formatLocalIsoDate(new Date());
+      const draft = await buildCustomerReminderEmail(repos, c.id, today);
+      await openUrl(draft.mailto);
+      for (const id of draft.invoice_ids) await recordReminder(repos, id, today);
+      const n = draft.invoice_ids.length;
+      return { text: `Reminder email opened for ${n} overdue invoice${n === 1 ? "" : "s"}.` };
+    });
+  }
+
+  async function reveal(path: string) {
+    try {
+      await revealItemInDir(path);
+    } catch (e) {
+      setPageError(errorMessage(e));
+    }
+  }
+
+  function canRemind(c: Customer): boolean {
+    return (balances.get(c.id)?.overdue_cents ?? 0) > 0 && (c.billing_emails ?? "").trim() !== "";
+  }
+
+  function remindTitle(c: Customer): string | undefined {
+    if ((balances.get(c.id)?.overdue_cents ?? 0) <= 0) return "No overdue invoices";
+    if ((c.billing_emails ?? "").trim() === "") return "No billing email on file";
+    return undefined;
+  }
 
   const columns: Array<DataTableColumn<Customer>> = [
     {
@@ -440,12 +534,29 @@ export function CustomersPage({ repos }: BusinessPageProps) {
       id: "actions",
       header: "Actions",
       cell: (c) => (
-        <span className="ui-toolbar-inline">
+        <span className="ui-toolbar-inline collections-actions">
           <Button size="sm" onClick={() => setEditor({ kind: "edit", customer: c })}>
             Edit
-          </Button>{" "}
+          </Button>
           <Button size="sm" onClick={() => setArchiveTarget(c)}>
             {c.archived ? "Unarchive" : "Archive"}
+          </Button>
+          <Button
+            size="sm"
+            disabled={busy}
+            aria-label={`Statement for ${c.name}`}
+            onClick={() => statement(c)}
+          >
+            Statement
+          </Button>
+          <Button
+            size="sm"
+            disabled={busy || !canRemind(c)}
+            title={remindTitle(c)}
+            aria-label={`Remind all overdue for ${c.name}`}
+            onClick={() => remindAll(c)}
+          >
+            Remind all overdue
           </Button>
         </span>
       ),
@@ -456,14 +567,10 @@ export function CustomersPage({ repos }: BusinessPageProps) {
     const target = archiveTarget;
     if (!target) return;
     setArchiveTarget(null);
-    setPageError(null);
-    try {
+    await run(async () => {
       await archiveCustomer(repos, target.id, !target.archived);
-      setNotice(target.archived ? "Customer unarchived." : "Customer archived.");
-      reload();
-    } catch (e) {
-      setPageError(errorMessage(e));
-    }
+      return { text: target.archived ? "Customer unarchived." : "Customer archived." };
+    });
   }
 
   return (
@@ -482,7 +589,18 @@ export function CustomersPage({ repos }: BusinessPageProps) {
         }
       />
       <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
-      {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
+      {notice !== null && (
+        <InlineAlert tone="success">
+          <span className="collections-notice">
+            {notice}
+            {notePath !== null && (
+              <Button size="sm" onClick={() => void reveal(notePath)}>
+                Reveal in folder
+              </Button>
+            )}
+          </span>
+        </InlineAlert>
+      )}
       {pageError !== null && <InlineAlert tone="error">{pageError}</InlineAlert>}
       <div className="toolbar-row">
         <Field label="Filter customers">
@@ -511,11 +629,15 @@ export function CustomersPage({ repos }: BusinessPageProps) {
           key={editor.kind === "edit" ? editor.customer.id : "new"}
           repos={repos}
           businessId={businessId}
+          defaultTermsDays={business?.payment_terms_days ?? null}
           target={editor}
           onClose={() => setEditor(null)}
           onSaved={(message) => {
             setEditor(null);
-            setNotice(message);
+            setPageError(null);
+            setNotice(null);
+            setNotePath(null);
+            pendingNotice.current = { text: message, path: null };
             reload();
           }}
         />

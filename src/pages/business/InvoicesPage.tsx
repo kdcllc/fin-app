@@ -2,8 +2,8 @@
  * Invoices: list with status/customer/year/text filters and totals, the draft editor and the
  * invoice detail with lifecycle actions. Persistence goes through `src/core` only.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FileSpreadsheet, Plus, Upload } from "lucide-react";
 import {
   Button,
   DataTable,
@@ -17,16 +17,20 @@ import {
   type DataTableColumn,
 } from "../../components";
 import {
+  formatLocalIsoDate,
+  generateDueRecurringDrafts,
   listCustomers,
   listInvoices,
   type Customer,
   type InvoiceDisplayStatus,
   type InvoiceWithBalance,
+  type RecurringRunResult,
 } from "../../core";
 import type { BusinessPageProps } from "../../shell/pages";
 import { BusinessPicker } from "./BusinessPicker";
 import { InvoiceDetail, StatusBadge } from "./InvoiceDetail";
 import { InvoiceEditor } from "./InvoiceEditor";
+import { InvoiceXlsxImportWizard } from "./InvoiceXlsxImportWizard";
 import { TrackerImportWizard } from "./TrackerImportWizard";
 
 const ALL_STATUSES: InvoiceDisplayStatus[] = [
@@ -51,6 +55,9 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Outcome of the once-per-business recurring catch-up; never rejects. */
+type GenerationOutcome = { result: RecurringRunResult } | { error: string };
+
 type View =
   { kind: "list" } | { kind: "detail"; id: number } | { kind: "editor"; id: number | null };
 
@@ -67,6 +74,11 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
   const [yearText, setYearText] = useState(() => String(new Date().getFullYear()));
   const [text, setText] = useState("");
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [xlsxOpen, setXlsxOpen] = useState(false);
+  const [generationIssues, setGenerationIssues] = useState<string[]>([]);
+  // One catch-up run per business id; StrictMode's second effect pass reuses the same promise.
+  const generation = useRef<{ businessId: number; run: Promise<GenerationOutcome> } | null>(null);
+  const reported = useRef<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -89,6 +101,19 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
     let cancelled = false;
     void (async () => {
       try {
+        if (generation.current?.businessId !== businessId) {
+          generation.current = {
+            businessId,
+            run: generateDueRecurringDrafts(repos, formatLocalIsoDate(new Date()), {
+              businessId,
+            }).then(
+              (result): GenerationOutcome => ({ result }),
+              (e: unknown): GenerationOutcome => ({ error: errorMessage(e) }),
+            ),
+          };
+        }
+        const outcome = await generation.current.run;
+        if (cancelled) return;
         const filter = {
           business_id: businessId,
           customer_id: customerFilter === "" ? undefined : Number(customerFilter),
@@ -107,8 +132,25 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
         setCustomers(custs);
         setLoaded(true);
         setPageError(null);
+        if (reported.current !== businessId) {
+          reported.current = businessId;
+          const issues: string[] = [];
+          if ("error" in outcome) {
+            issues.push(`Recurring invoices could not be generated: ${outcome.error}`);
+          } else {
+            for (const skip of outcome.result.skipped) {
+              issues.push(`Schedule ${skip.schedule_id} skipped: ${skip.reason}`);
+            }
+            const n = outcome.result.created.length;
+            if (n > 0) setNotice(`Generated ${n} recurring draft${n === 1 ? "" : "s"}`);
+          }
+          setGenerationIssues(issues);
+        }
       } catch (e) {
-        if (!cancelled) setPageError(errorMessage(e));
+        if (!cancelled) {
+          setNotice(null);
+          setPageError(errorMessage(e));
+        }
       }
     })();
     return () => {
@@ -116,10 +158,14 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
     };
   }, [repos, businessId, customerFilter, text, year, tick]);
 
-  const rows = useMemo(
-    () => invoices.filter((i) => statuses.has(i.display_status)),
-    [invoices, statuses],
-  );
+  // Drafts first (display only); the sort is stable so each group keeps the core order.
+  const rows = useMemo(() => {
+    const visible = invoices.filter((i) => statuses.has(i.display_status));
+    return [
+      ...visible.filter((i) => i.status === "draft"),
+      ...visible.filter((i) => i.status !== "draft"),
+    ];
+  }, [invoices, statuses]);
 
   // Invoiced counts non-void invoices (not credit notes); credits reduce the open balance.
   const totals = useMemo(() => {
@@ -148,7 +194,12 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
     {
       id: "number",
       header: "Number",
-      cell: (i) => i.number ?? "Draft",
+      cell: (i) => (
+        <>
+          {i.number ?? "Draft"}
+          {i.recurring_schedule_id !== null && <span className="invoice-badge">Recurring</span>}
+        </>
+      ),
       sortValue: (i) => i.number ?? "",
     },
     { id: "customer", header: "Customer", cell: (i) => i.customer_name },
@@ -214,6 +265,7 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
         onBack={backToList}
         onEditDraft={(id) => setView({ kind: "editor", id })}
         onChanged={reload}
+        onOpenInvoice={(id) => setView({ kind: "detail", id })}
       />
     );
   } else {
@@ -301,6 +353,13 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
               Import tracker…
             </Button>
             <Button
+              icon={<FileSpreadsheet size={14} />}
+              disabled={businessId === null}
+              onClick={() => setXlsxOpen(true)}
+            >
+              Import past invoices (xlsx)
+            </Button>
+            <Button
               variant="primary"
               icon={<Plus size={14} />}
               disabled={businessId === null}
@@ -314,6 +373,13 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
       <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
       {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
       {pageError !== null && <InlineAlert tone="error">{pageError}</InlineAlert>}
+      {generationIssues.length > 0 && (
+        <InlineAlert tone="warning">
+          {generationIssues.map((issue) => (
+            <div key={issue}>{issue}</div>
+          ))}
+        </InlineAlert>
+      )}
       {body}
       {businessId !== null && (
         <TrackerImportWizard
@@ -322,6 +388,17 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
           repos={repos}
           onClose={() => {
             setWizardOpen(false);
+            reload();
+          }}
+        />
+      )}
+      {businessId !== null && (
+        <InvoiceXlsxImportWizard
+          open={xlsxOpen}
+          businessId={businessId}
+          repos={repos}
+          onClose={() => {
+            setXlsxOpen(false);
             reload();
           }}
         />

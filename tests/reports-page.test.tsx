@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fs from "node:fs";
 import os from "node:os";
@@ -149,6 +149,61 @@ describe("ReportsPage", () => {
         expect(within(tableRow).getByText(formatted)).toBeTruthy();
       }
     }
+  });
+
+  describe("stale responses", () => {
+    function deferred() {
+      let resolve!: (rows: core.ReportRow[]) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise<core.ReportRow[]>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+    const row = (label: string, cents: number): core.ReportRow => ({
+      groupKey: 1,
+      groupLabel: label,
+      periodKey: "all",
+      total_cents: cents,
+      count: 1,
+    });
+
+    async function startTwoRequests() {
+      if (!fixtureDb) throw new Error("fixture db not available");
+      const first = deferred();
+      const second = deferred();
+      runReportQuerySpy.mockReset();
+      runReportQuerySpy
+        .mockImplementationOnce(() => first.promise)
+        .mockImplementationOnce(() => second.promise);
+      const user = userEvent.setup();
+      render(<ReportsPage repos={fixtureDb.repos} asOfDate={AS_OF} initialYear={2026} />);
+      await waitFor(() => expect(runReportQuerySpy).toHaveBeenCalledTimes(1));
+      await user.selectOptions(screen.getByLabelText("Report type"), "payee-ranking");
+      await waitFor(() => expect(runReportQuerySpy).toHaveBeenCalledTimes(2));
+      return { first, second };
+    }
+
+    it("shows the newer request's data when the older one resolves last", async () => {
+      const { first, second } = await startTwoRequests();
+      second.resolve([row("Newer payee", 22200)]);
+      await screen.findByText("Newer payee");
+      first.resolve([row("Older group", 11100)]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByText("Older group")).toBeNull();
+      expect(screen.getByText("Newer payee")).toBeTruthy();
+    });
+
+    it("does not show an error from a stale request", async () => {
+      const { first, second } = await startTwoRequests();
+      second.resolve([row("Newer payee", 22200)]);
+      await screen.findByText("Newer payee");
+      first.reject(new Error("stale boom"));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByText(/stale boom/)).toBeNull();
+      expect(screen.getByText("Newer payee")).toBeTruthy();
+    });
   });
 
   it("applies all four window presets for non-YoY reports", async () => {

@@ -149,6 +149,44 @@ describe("computeTotals", () => {
   });
 });
 
+describe("computeTotals credit notes (negative subtotal)", () => {
+  const lineOf = (cents: number) => [{ quantity_milli: 1000, unit_price_cents: cents }];
+  const opts = { tax_rate_bp: 825, discount_kind: "percent" as const, discount_value: 1500 };
+
+  it("mirrors the positive result exactly for +-$333.33 at 8.25% tax and 15% discount", () => {
+    const pos = computeTotals(lineOf(33333), opts);
+    const neg = computeTotals(lineOf(-33333), opts);
+    expect(pos).toEqual({
+      subtotal_cents: 33333,
+      discount_cents: 5000,
+      tax_cents: 2337,
+      total_cents: 30670,
+    });
+    expect(neg).toEqual({
+      subtotal_cents: -33333,
+      discount_cents: -5000,
+      tax_cents: -2337,
+      total_cents: -30670,
+    });
+  });
+
+  it("mirrors percent discount and tax independently", () => {
+    for (const cents of [1, 5, 333, 1001, 99999]) {
+      for (const o of [
+        { tax_rate_bp: 0, discount_kind: "percent" as const, discount_value: 1500 },
+        { tax_rate_bp: 825, discount_kind: "none" as const, discount_value: 0 },
+        opts,
+      ]) {
+        const pos = computeTotals(lineOf(cents), o);
+        const neg = computeTotals(lineOf(-cents), o);
+        expect(neg.discount_cents).toBe(pos.discount_cents === 0 ? 0 : -pos.discount_cents);
+        expect(neg.tax_cents).toBe(pos.tax_cents === 0 ? 0 : -pos.tax_cents);
+        expect(neg.total_cents).toBe(pos.total_cents === 0 ? 0 : -pos.total_cents);
+      }
+    }
+  });
+});
+
 describe("expandHourlyLines", () => {
   it("returns one hourly line per calendar day, inclusive", () => {
     const lines = expandHourlyLines("2026-03-02", "2026-03-08", 20000, { default: 8000 }, "Work");

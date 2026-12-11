@@ -132,7 +132,7 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Ask page** — a local chat over the open book. It uses only a local Ollama model over
@@ -163,10 +163,13 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   skipped lines, then write the file. The TXF codes come from a migration; the HSA lines
   have no code.
 - **Business** — a sidebar section (hidden until an active business exists) with Invoices,
-  Customers, Deposits & Matching, and Receivables; Settings → Business manages one or
+  Estimates, Customers, Time Log, Deposits & Matching, Receivables, and Business Reports;
+  Settings → Business manages one or
   more businesses with a default business, each with a logo (PNG, up to 1 MB), an invoice
   numbering pattern (optionally reset yearly), payment terms, payment instructions, a tax
-  rate, deposit accounts, and custom fields printed on invoices. Invoices have hourly,
+  rate, deposit accounts, and custom fields printed on invoices, plus an estimate numbering
+  pattern and validity (days), email templates (invoice, reminder, estimate), and a late-fee
+  rule (none, percent or flat, after a number of days). Invoices have hourly,
   item, and expense lines with tax and discount; you can issue, mark sent, void, create a
   credit note, write off, or duplicate an invoice, and back-fill a past invoice with its
   own number and attach its original file. A PDF and an XLSX are generated into
@@ -180,6 +183,16 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   card. A tracker import wizard reads a tracker xlsx workbook (the sheet can have any name; you
   pick the sheet or sheets) and imports every cell or lists it as unparsed; it proposes
   deposit links, is safe to re-run, and numbering continues after imported invoice numbers that match the business's pattern.
+  A past-invoice xlsx import wizard reviews each file's mapped fields, lines, and unparsed
+  cells before anything is written. Estimates have their own numbering, are sent by email,
+  marked accepted or declined, and converted to an invoice draft. An invoice can be set to
+  recur weekly, biweekly, or monthly, which generates the due drafts when the Invoices page opens. The Time Log records
+  hours per customer and bills unbilled time into invoice drafts. Invoices and estimates are
+  sent by opening a `mailto:` draft in your mail app (attach the generated PDF yourself).
+  Receivables lists overdue invoices with the last reminder date, opens reminder emails
+  (recorded per invoice), suggests late fees, and archives a customer statement PDF.
+  Business Reports shows revenue (invoiced vs collected), a 1099 reconciliation, a
+  year-end income summary, and the tracker layout; the first three export to CSV or XLSX, the tracker layout to XLSX.
 - **Auto-updates** — Settings checks for updates, downloads and installs them, and
   prompts to restart; release publishing is documented in
   [docs/RELEASING.md](docs/RELEASING.md).

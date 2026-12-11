@@ -19,3 +19,10 @@
 @import "./styles/pages/reports.css";
 @import "./styles/pages/settings.css";
 @import "./styles/pages/statements.css";
+@import "./styles/pages/estimates.css";
+@import "./styles/pages/time-log.css";
+@import "./styles/pages/invoices-extras.css";
+@import "./styles/pages/invoice-import.css";
+@import "./styles/pages/collections.css";
+@import "./styles/pages/business-reports.css";
+@import "./styles/pages/business-settings.css";

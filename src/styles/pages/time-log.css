@@ -1,0 +1,33 @@
+/* Time Log page styles — owned by task 9. */
+.time-log-form,
+.time-log-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+  margin-block-end: var(--space-4);
+}
+
+.time-log-form-actions,
+.time-log-actions,
+.time-log-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.time-log-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.time-log-dialog p {
+  margin: 0;
+}
+
+.time-log-totals {
+  margin-block: var(--space-3);
+  font-weight: 600;
+}

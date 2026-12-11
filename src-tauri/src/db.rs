@@ -87,6 +87,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         19,
         include_str!("../migrations/0019_business_invoicing.sql"),
     ),
+    (20, include_str!("../migrations/0020_business_extras.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1144,7 +1145,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0018).
+    /// Tables after all shipped migrations (0001–0020).
     const EXPECTED_TABLES: &[&str] = &[
         "account_tax_lines",
         "account_view_state",
@@ -1159,13 +1160,19 @@ mod tests {
         "chat_tool_calls",
         "csv_profiles",
         "custom_fields",
+        "customer_1099",
         "customers",
+        "estimate_custom_fields",
+        "estimate_documents",
+        "estimate_lines",
+        "estimates",
         "gnucash_import_links",
         "import_log",
         "invoice_deposit_ignores",
         "invoice_documents",
         "invoice_lines",
         "invoice_payments",
+        "invoice_reminders",
         "invoices",
         "legacy_category_map",
         "payees",
@@ -1173,11 +1180,13 @@ mod tests {
         "reconciliations",
         "recurring_bill_suggestion_dismissals",
         "recurring_bills",
+        "recurring_schedules",
         "splits",
         "statement_accounts",
         "statement_import_lines",
         "statement_imports",
         "tax_lines",
+        "time_entries",
         "transactions",
     ];
 
@@ -1275,7 +1284,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 19, "latest migration should be version 19");
+        assert_eq!(LATEST_VERSION, 20, "latest migration should be version 20");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2109,6 +2118,99 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM tax_lines", [], |r| r.get(0))
             .unwrap();
         assert_eq!(seeded, 30);
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn v19_book_upgrades_to_v20_with_rows_intact_and_new_columns_defaulted() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..19]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 19);
+        conn.execute(
+            "INSERT INTO businesses (id, name, payment_terms_days) VALUES (1, 'Acme', 45)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO customers (id, business_id, name) VALUES (2, 1, 'Globex')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO invoices (id, business_id, customer_id, number, status, issue_date, total_cents)
+             VALUES (3, 1, 2, '20260001', 'sent', '2026-01-05', 5000)",
+            [],
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn, &MIGRATIONS[19..]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 20);
+
+        let b: (String, i64, i64, String, i64, String, i64, i64) = conn
+            .query_row(
+                "SELECT name, payment_terms_days, estimate_next_seq, estimate_number_pattern,
+                        estimate_valid_days, late_fee_kind, late_fee_value, late_fee_after_days
+                 FROM businesses WHERE id = 1",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            b,
+            (
+                "Acme".to_string(),
+                45,
+                1,
+                "Q-{YYYY}{SEQ:4}".to_string(),
+                30,
+                "none".to_string(),
+                0,
+                30
+            )
+        );
+        let nulls: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM businesses WHERE id = 1 AND estimate_seq_year IS NULL
+                   AND invoice_email_subject IS NULL AND invoice_email_body IS NULL
+                   AND reminder_email_subject IS NULL AND reminder_email_body IS NULL
+                   AND estimate_email_subject IS NULL AND estimate_email_body IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(nulls, 1);
+        let c: (String, i64, i64) = conn
+            .query_row(
+                "SELECT name, late_fee_override,
+                        (late_fee_kind IS NULL AND late_fee_value IS NULL AND late_fee_after_days IS NULL)
+                 FROM customers WHERE id = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(c, ("Globex".to_string(), 0, 1));
+        let i: (String, i64, i64) = conn
+            .query_row(
+                "SELECT number, total_cents,
+                        (recurring_schedule_id IS NULL AND late_fee_for_invoice_id IS NULL)
+                 FROM invoices WHERE id = 3",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(i, ("20260001".to_string(), 5000, 1));
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }
 

@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import {
   createBusiness,
   detectColumnMap,
+  detectTrackerSheets,
   createCustomer,
   setDepositAccounts,
   type Business,
@@ -125,6 +126,24 @@ async function pickFileAndCustomer(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("table", { name: "Workbook sheets" });
   await screen.findByRole("option", { name: "Globex" });
   await user.selectOptions(screen.getByLabelText(/^Customer/), String(cust.id));
+}
+
+/** The wizard's default sampler, loaded lazily so the spy wraps real behaviour. */
+function realSampler() {
+  return (sh: TrackerSheet, afterRow: number | null) => {
+    const out = new Map<number, string[]>();
+    const cells = sh.cells
+      .filter((c) => c.text.trim() !== "" && (afterRow === null || c.row > afterRow))
+      .sort((a, b) => a.row - b.row);
+    for (const c of cells) {
+      const list = out.get(c.col) ?? [];
+      if (list.length < 3) {
+        list.push(c.text.trim());
+        out.set(c.col, list);
+      }
+    }
+    return out;
+  };
 }
 
 const next = (user: ReturnType<typeof userEvent.setup>) =>
@@ -337,5 +356,64 @@ describe("TrackerImportWizard", () => {
     await user.click(screen.getByRole("button", { name: "Back" }));
     await screen.findByRole("table", { name: "Workbook sheets" });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("labels the progress nav as the tracker import", async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await pickFileAndCustomer(user);
+    expect(screen.getByRole("navigation", { name: "Tracker import progress" })).toBeTruthy();
+  });
+
+  it("computes sample values once per sheet, not on every render", async () => {
+    const user = userEvent.setup();
+    const sampler = vi.fn(realSampler());
+    render(
+      <TrackerImportWizard
+        open
+        onClose={vi.fn()}
+        businessId={biz.id}
+        repos={repos}
+        sampler={sampler}
+      />,
+    );
+    await pickFileAndCustomer(user);
+    const afterPick = sampler.mock.calls.length;
+    expect(afterPick).toBe(3); // one call per sheet of the workbook
+    await next(user);
+    await user.selectOptions(screen.getByLabelText("Billing: Amount column"), "0");
+    await user.selectOptions(screen.getByLabelText("Year"), "all");
+    expect(sampler.mock.calls.length).toBe(afterPick);
+  });
+
+  it("offers years found only in text dates", async () => {
+    const user = userEvent.setup();
+    const textOnly = sheet("Billing", [
+      ["Invoice Date", "Amount", "Invoice #"],
+      ["2019-05-04", 100, "INV-1"],
+      ["3/4/2018", 200, "INV-2"],
+    ]);
+    bridge.readTrackerWorkbook.mockResolvedValue({
+      fileSha256: "0".repeat(64),
+      sheets: [textOnly],
+    });
+    renderWizard();
+    await pickFileAndCustomer(user);
+    await next(user);
+    const year = screen.getByLabelText("Year");
+    expect(within(year).getByRole("option", { name: "2019" })).toBeTruthy();
+    expect(within(year).getByRole("option", { name: "2018" })).toBeTruthy();
+  });
+
+  it("shows only the row count in the rows column", async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(await screen.findByRole("button", { name: /Choose \.xlsx file/ }));
+    const sheets = await screen.findByRole("table", { name: "Workbook sheets" });
+    const billing = within(sheets).getByText("Billing").closest("tr") as HTMLElement;
+    const cells = within(billing).getAllByRole("cell");
+    const expected = detectTrackerSheets(workbook()).find((r) => r.name === "Billing")!;
+    expect(expected.candidate_rows).toBeGreaterThan(0);
+    expect(cells[3].textContent).toBe(String(expected.candidate_rows));
   });
 });

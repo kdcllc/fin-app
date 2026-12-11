@@ -13,20 +13,27 @@ import {
   Field,
   InlineAlert,
   MultiCombobox,
+  Select,
   TextInput,
   type MultiComboboxOption,
 } from "../../components";
 import {
   archiveBusiness,
   createBusiness,
+  DEFAULT_EMAIL_TEMPLATES,
+  EMAIL_PLACEHOLDERS,
   formatBpAsPercent,
+  formatCentsDecimal,
   formatLocalIsoDate,
   listBusinesses,
   listCustomFields,
   listDepositAccounts,
+  nextEstimateNumberPreview,
   nextNumberPreview,
+  parseMoneyToCents,
   parsePercentToBp,
   raiseNextSeq,
+  resolveEmailTemplate,
   saveCustomFields,
   setDefaultBusiness,
   setDepositAccounts,
@@ -34,6 +41,8 @@ import {
   validateLogoBase64,
   validateNumberPattern,
   type Business,
+  type EmailTemplateKind,
+  type LateFeeKind,
   type NewBusiness,
   type NewCustomField,
   type Repositories,
@@ -91,16 +100,60 @@ const NEW_BUSINESS_DEFAULTS: Business = {
   archived: false,
   created_at: "",
   updated_at: "",
+  estimate_number_pattern: "Q-{YYYY}{SEQ:4}",
+  estimate_next_seq: 1,
+  estimate_seq_year: null,
+  estimate_valid_days: 30,
+  invoice_email_subject: null,
+  invoice_email_body: null,
+  reminder_email_subject: null,
+  reminder_email_body: null,
+  estimate_email_subject: null,
+  estimate_email_body: null,
+  late_fee_kind: "none",
+  late_fee_value: 0,
+  late_fee_after_days: 30,
 };
+
+const EMAIL_KINDS: readonly { kind: EmailTemplateKind; label: string }[] = [
+  { kind: "invoice", label: "Invoice" },
+  { kind: "reminder", label: "Reminder" },
+  { kind: "estimate", label: "Estimate" },
+];
+
+/** Placeholders written in `text` that core does not know (warning only, never blocks saving). */
+function unknownPlaceholders(text: string): string[] {
+  const known: readonly string[] = EMAIL_PLACEHOLDERS;
+  const found = new Set<string>();
+  for (const match of text.matchAll(/\{([^{}\s]+)\}/g)) {
+    if (!known.includes(match[1])) found.add(`{${match[1]}}`);
+  }
+  return [...found];
+}
+
+function lateFeeValueText(kind: LateFeeKind, value: number): string {
+  if (kind === "percent") return formatBpAsPercent(value);
+  if (kind === "flat") return formatCentsDecimal(value);
+  return "";
+}
+
+type EmailDrafts = Record<EmailTemplateKind, { subject: string; body: string }>;
 
 interface BusinessEditorProps {
   repos: Repositories;
   business: Business | null;
   accountOptions: MultiComboboxOption[];
+  onSaveStart?: () => void;
   onSaved: (id: number, created: boolean, error?: string) => void;
 }
 
-function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEditorProps) {
+function BusinessEditor({
+  repos,
+  business,
+  accountOptions,
+  onSaveStart,
+  onSaved,
+}: BusinessEditorProps) {
   const base = business ?? NEW_BUSINESS_DEFAULTS;
   const [name, setName] = useState(base.name);
   const [legalName, setLegalName] = useState(base.legal_name ?? "");
@@ -127,6 +180,18 @@ function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEd
   const [remitTo, setRemitTo] = useState(base.remit_to ?? "");
   const [notes, setNotes] = useState(base.default_notes ?? "");
   const [thankYou, setThankYou] = useState(base.thank_you_message ?? "");
+  const [estimatePattern, setEstimatePattern] = useState(base.estimate_number_pattern);
+  const [estimateDays, setEstimateDays] = useState(String(base.estimate_valid_days));
+  const [emails, setEmails] = useState<EmailDrafts>({
+    invoice: { subject: base.invoice_email_subject ?? "", body: base.invoice_email_body ?? "" },
+    reminder: { subject: base.reminder_email_subject ?? "", body: base.reminder_email_body ?? "" },
+    estimate: { subject: base.estimate_email_subject ?? "", body: base.estimate_email_body ?? "" },
+  });
+  const [lateKind, setLateKind] = useState<LateFeeKind>(base.late_fee_kind);
+  const [lateValue, setLateValue] = useState(
+    lateFeeValueText(base.late_fee_kind, base.late_fee_value),
+  );
+  const [lateDays, setLateDays] = useState(String(base.late_fee_after_days));
   const [depositIds, setDepositIds] = useState<string[]>([]);
   const [customFields, setCustomFields] = useState<NewCustomField[]>([]);
   const [childrenLoaded, setChildrenLoaded] = useState(business === null);
@@ -176,6 +241,25 @@ function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEd
       : nextSeqValue < effectiveSeq
         ? `The next number can only be raised (currently ${effectiveSeq})`
         : null;
+  const estimatePatternError = validateNumberPattern(estimatePattern);
+  const estimateDaysError =
+    /^\d+$/.test(estimateDays.trim()) && Number(estimateDays) <= 365 ? null : "Enter 0 to 365";
+  const lateDaysError =
+    /^\d+$/.test(lateDays.trim()) && Number(lateDays) <= 365 ? null : "Enter 0 to 365";
+  let lateValueCents: number | null = 0;
+  let lateValueError: string | null = null;
+  if (lateKind === "percent") {
+    lateValueCents = parsePercentToBp(lateValue);
+    if (lateValueCents === null) {
+      lateValueError = "Enter a percentage from 0 to 100 with at most 2 decimals, e.g. 1.5";
+    }
+  } else if (lateKind === "flat") {
+    lateValueCents = parseMoneyToCents(lateValue);
+    if (lateValueCents === null || lateValueCents < 0 || lateValueCents > 100_000_000) {
+      lateValueCents = null;
+      lateValueError = "Enter a dollar amount of 0 or more, e.g. 25.00";
+    }
+  }
   const logoStoredError = logo !== null ? validateLogoBase64(logo) : null;
 
   const preview = useMemo(() => {
@@ -209,6 +293,28 @@ function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEd
     today,
   ]);
 
+  const estimatePreview = useMemo(() => {
+    if (estimatePatternError !== null) return null;
+    try {
+      return nextEstimateNumberPreview(
+        { ...base, estimate_number_pattern: estimatePattern },
+        today,
+      );
+    } catch {
+      return null;
+    }
+  }, [base, estimatePattern, estimatePatternError, today]);
+  const emailPreviews = EMAIL_KINDS.map(({ kind }) =>
+    resolveEmailTemplate(
+      {
+        ...base,
+        [`${kind}_email_subject`]: blankToNull(emails[kind].subject),
+        [`${kind}_email_body`]: blankToNull(emails[kind].body),
+      },
+      kind,
+    ),
+  );
+
   const customFieldsError = customFields.some((f) => f.label.trim() === "")
     ? "Every custom field needs a label"
     : null;
@@ -220,6 +326,10 @@ function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEd
     patternError !== null ||
     creditPatternError !== null ||
     nextSeqError !== null ||
+    estimatePatternError !== null ||
+    estimateDaysError !== null ||
+    lateDaysError !== null ||
+    lateValueError !== null ||
     logoStoredError !== null;
   const show = (message: string | null) => (submitted ? message : null);
 
@@ -248,8 +358,9 @@ function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEd
   async function save() {
     setSubmitted(true);
     setSaveError(null);
-    if (hasErrors || taxBp === null) return;
+    if (hasErrors || taxBp === null || lateValueCents === null) return;
     setSaving(true);
+    onSaveStart?.();
     let createdId: number | null = null;
     try {
       const fields: NewBusiness = {
@@ -271,6 +382,17 @@ function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEd
         seq_reset_yearly: resetYearly,
         credit_number_pattern: creditPattern,
         default_tax_rate_bp: taxBp,
+        estimate_number_pattern: estimatePattern,
+        estimate_valid_days: Number(estimateDays),
+        invoice_email_subject: blankToNull(emails.invoice.subject),
+        invoice_email_body: blankToNull(emails.invoice.body),
+        reminder_email_subject: blankToNull(emails.reminder.subject),
+        reminder_email_body: blankToNull(emails.reminder.body),
+        estimate_email_subject: blankToNull(emails.estimate.subject),
+        estimate_email_body: blankToNull(emails.estimate.body),
+        late_fee_kind: lateKind,
+        late_fee_value: lateKind === "none" ? 0 : lateValueCents,
+        late_fee_after_days: Number(lateDays),
         currency: currency.trim() === "" ? "USD" : currency.trim().toUpperCase(),
       };
       const saved =
@@ -423,6 +545,127 @@ function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEd
         </p>
       </fieldset>
 
+      <fieldset className="settings-radio-group">
+        <legend>Estimates</legend>
+        <Field
+          label="Estimate number pattern"
+          hint="Same tokens as invoices, e.g. Q-{YYYY}{SEQ:4}"
+          error={estimatePatternError}
+        >
+          <TextInput
+            value={estimatePattern}
+            placeholder="Q-{YYYY}{SEQ:4}"
+            onChange={(e) => setEstimatePattern(e.target.value)}
+            disabled={disabled}
+          />
+        </Field>
+        <Field label="Estimate valid for (days)" error={show(estimateDaysError)}>
+          <TextInput
+            inputMode="numeric"
+            value={estimateDays}
+            onChange={(e) => setEstimateDays(e.target.value)}
+            disabled={disabled}
+          />
+        </Field>
+        <p role="status" aria-label="Next estimate number preview">
+          {estimatePreview !== null
+            ? `Next estimate number: ${estimatePreview}`
+            : "Fix the estimate pattern to see a preview."}
+        </p>
+      </fieldset>
+
+      <fieldset className="settings-radio-group">
+        <legend>Email templates</legend>
+        <p className="ui-field__hint">
+          Leave a field blank to use the default. Placeholders:{" "}
+          {EMAIL_PLACEHOLDERS.map((name) => (
+            <code key={name} className="business-settings-placeholder">{`{${name}}`}</code>
+          ))}
+        </p>
+        {EMAIL_KINDS.map(({ kind, label }, index) => {
+          const draft = emails[kind];
+          const unknown = unknownPlaceholders(`${draft.subject}\n${draft.body}`);
+          const setDraft = (patch: Partial<{ subject: string; body: string }>) =>
+            setEmails((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }));
+          return (
+            <div key={kind} className="business-settings-template">
+              <Field label={`${label} email subject`}>
+                <TextInput
+                  value={draft.subject}
+                  placeholder={DEFAULT_EMAIL_TEMPLATES[kind].subject}
+                  onChange={(e) => setDraft({ subject: e.target.value })}
+                  disabled={disabled}
+                />
+              </Field>
+              <Field label={`${label} email body`}>
+                <textarea
+                  rows={5}
+                  value={draft.body}
+                  placeholder={DEFAULT_EMAIL_TEMPLATES[kind].body}
+                  onChange={(e) => setDraft({ body: e.target.value })}
+                  disabled={disabled}
+                />
+              </Field>
+              {unknown.length > 0 && (
+                <InlineAlert tone="warning">{`Unknown placeholder: ${unknown.join(", ")}`}</InlineAlert>
+              )}
+              <div
+                className="business-settings-template__preview"
+                aria-label={`${label} email preview`}
+              >
+                <p>{`Subject: ${emailPreviews[index].subject}`}</p>
+                <pre>{emailPreviews[index].body}</pre>
+              </div>
+              <Button
+                disabled={disabled}
+                onClick={() =>
+                  setEmails((current) => ({ ...current, [kind]: { subject: "", body: "" } }))
+                }
+              >
+                {`Reset ${label.toLowerCase()} email to default`}
+              </Button>
+            </div>
+          );
+        })}
+      </fieldset>
+
+      <fieldset className="settings-radio-group">
+        <legend>Late fees</legend>
+        <Field label="Late fee rule">
+          <Select
+            value={lateKind}
+            onChange={(e) => setLateKind(e.target.value as LateFeeKind)}
+            disabled={disabled}
+          >
+            <option value="none">No late fee</option>
+            <option value="percent">Percent of balance</option>
+            <option value="flat">Flat amount</option>
+          </Select>
+        </Field>
+        {lateKind !== "none" && (
+          <Field
+            label="Late fee value"
+            hint={lateKind === "percent" ? "Percent, e.g. 1.5" : "Dollars, e.g. 25.00"}
+            error={show(lateValueError)}
+          >
+            <TextInput
+              inputMode="decimal"
+              value={lateValue}
+              onChange={(e) => setLateValue(e.target.value)}
+              disabled={disabled}
+            />
+          </Field>
+        )}
+        <Field label="Late fee after (days)" error={show(lateDaysError)}>
+          <TextInput
+            inputMode="numeric"
+            value={lateDays}
+            onChange={(e) => setLateDays(e.target.value)}
+            disabled={disabled}
+          />
+        </Field>
+      </fieldset>
+
       <Field label="Payment terms (days)" error={show(termsError)}>
         <TextInput
           inputMode="numeric"
@@ -486,6 +729,7 @@ function BusinessEditor({ repos, business, accountOptions, onSaved }: BusinessEd
           selected={depositIds}
           onChange={setDepositIds}
           placeholder="Search asset accounts"
+          disabled={disabled}
         />
         <p className="ui-field__hint">
           Payment matching only looks at deposits into these accounts.
@@ -603,6 +847,7 @@ export function BusinessSettingsSection({
       }
       if (created) onBusinessesChanged?.();
     } catch (e) {
+      setNotice(null);
       setActionError(errorMessage(e));
     }
   }
@@ -697,6 +942,7 @@ export function BusinessSettingsSection({
                 repos={repos}
                 business={selected}
                 accountOptions={accountOptions}
+                onSaveStart={() => setNotice(null)}
                 onSaved={(id, created, error) => void handleSaved(id, created, error)}
               />
             )}
