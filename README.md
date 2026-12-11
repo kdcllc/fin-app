@@ -132,7 +132,7 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; the Business tables bring it to schema version 19), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Ask page** — a local chat over the open book. It uses only a local Ollama model over
