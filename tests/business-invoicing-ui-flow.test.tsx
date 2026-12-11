@@ -215,7 +215,7 @@ describe("business invoicing through the real app shell", () => {
     bridge.archiveInvoiceDocuments.mockResolvedValueOnce([pdf, xlsx]);
     await user.click(screen.getByRole("button", { name: "Generate PDF + XLSX" }));
     expect(await screen.findByText("Archived 2 documents.")).toBeTruthy();
-    expect(screen.getByText(/PDF v1/)).toBeTruthy();
+    expect(await screen.findByText(/PDF v1/)).toBeTruthy();
     const call = bridge.archiveInvoiceDocuments.mock.calls[0][0];
     expect(call.spec.number).toBe(issued.number);
     expect(call.spec.totalCents).toBe(150050);

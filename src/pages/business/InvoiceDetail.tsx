@@ -4,7 +4,7 @@
  * write off, duplicate). All persistence goes through `src/core`; file work goes through the
  * `src/invoice-files.ts` bridge.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
@@ -130,6 +130,9 @@ export function InvoiceDetail({
   const [deletePaymentId, setDeletePaymentId] = useState<number | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
 
+  // Success message waits for the reload so message and data are always consistent.
+  const pendingNotice = useRef<string | null>(null);
+
   const reload = useCallback(() => setTick((n) => n + 1), []);
 
   useEffect(() => {
@@ -150,6 +153,10 @@ export function InvoiceDetail({
         setDetail(d);
         setBusiness(biz);
         setPayments(pays);
+        if (pendingNotice.current !== null) {
+          setNotice(pendingNotice.current);
+          pendingNotice.current = null;
+        }
       } catch (e) {
         if (!cancelled) setError(errorMessage(e));
       }
@@ -195,9 +202,10 @@ export function InvoiceDetail({
     setBusy(true);
     setError(null);
     setNotice(null);
+    pendingNotice.current = null;
     try {
       const message = await action();
-      if (message) setNotice(message);
+      pendingNotice.current = message || null;
       closeModal();
       reload();
       onChanged?.();

@@ -377,7 +377,9 @@ describe("InvoicesPage detail", () => {
     const number = (await getInvoiceDetail(repos, draft.id))!.number!;
     expect(number).toBeTruthy();
     expect(await screen.findByText(`Issued as ${number}.`)).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(number);
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(number),
+    );
   });
 
   it("marks sent and duplicates into a new draft in the editor", async () => {
@@ -422,7 +424,7 @@ describe("InvoicesPage detail", () => {
       ["pdf", "s".repeat(64)],
       ["xlsx", "s".repeat(64)],
     ]);
-    expect(screen.getByText(/PDF v1/)).toBeTruthy();
+    expect(await screen.findByText(/PDF v1/)).toBeTruthy();
 
     // second run: the bridge reports spec-hash hits; existing is passed, nothing new recorded
     bridge.archiveInvoiceDocuments.mockResolvedValueOnce([
@@ -553,7 +555,7 @@ describe("InvoicesPage detail", () => {
     await user.click(within(dlg).getByRole("button", { name: "Create credit note" }));
     expect(await screen.findByText(/Credit note \S+ created\./)).toBeTruthy();
     expect((await getInvoiceDetail(repos, inv.id))!.credited_cents).toBe(3000);
-    expect(screen.getByRole("list", { name: "Credit notes" })).toBeTruthy();
+    expect(await screen.findByRole("list", { name: "Credit notes" })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Write off" }));
     dlg = await screen.findByRole("dialog");
