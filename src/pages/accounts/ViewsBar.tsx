@@ -5,6 +5,7 @@ import {
   DateInput,
   Field,
   IconButton,
+  MultiCombobox,
   Select,
   TextInput,
 } from "../../components";
@@ -40,7 +41,10 @@ export interface ViewsBarProps {
   criteria: AccountViewCriteria;
   onPatch: (patch: Partial<AccountViewCriteria>) => void;
   onClear: () => void;
+  /** Accounts that pass every other active filter. */
   pickRows: AccountViewRow[];
+  /** Path label per account id (string), so chips for filtered-out selections stay readable. */
+  pickLabels: Record<string, string>;
   sort: AccountViewSort;
   onSort: (next: AccountViewSort) => void;
 }
@@ -105,61 +109,76 @@ export function ViewsBar(props: ViewsBarProps) {
         ) : null}
       </div>
 
-      <div className="accounts-views__row" role="group" aria-label="Account filters">
-        {TYPE_FILTERS.map(({ value, label }) => (
+      <div
+        className="accounts-views__row accounts-filters"
+        role="group"
+        aria-label="Account filters"
+      >
+        <fieldset className="accounts-filters__group">
+          <legend className="accounts-filters__legend">Types</legend>
+          {TYPE_FILTERS.map(({ value, label }) => (
+            <Checkbox
+              key={value}
+              label={label}
+              checked={criteria.types.includes(value)}
+              onChange={(e) => onPatch({ types: toggled(criteria.types, value, e.target.checked) })}
+            />
+          ))}
+        </fieldset>
+        <fieldset className="accounts-filters__group">
+          <legend className="accounts-filters__legend">Subtypes</legend>
+          {SUBTYPE_FILTERS.map(({ value, label }) => (
+            <Checkbox
+              key={value}
+              label={label}
+              checked={criteria.subtypes.includes(value)}
+              onChange={(e) =>
+                onPatch({ subtypes: toggled(criteria.subtypes, value, e.target.checked) })
+              }
+            />
+          ))}
+        </fieldset>
+        <fieldset className="accounts-filters__group">
+          <legend className="accounts-filters__legend">Options</legend>
           <Checkbox
-            key={value}
-            label={label}
-            checked={criteria.types.includes(value)}
-            onChange={(e) => onPatch({ types: toggled(criteria.types, value, e.target.checked) })}
+            label="Hide zero balances"
+            checked={criteria.hideZero}
+            onChange={(e) => onPatch({ hideZero: e.target.checked })}
           />
-        ))}
-        {SUBTYPE_FILTERS.map(({ value, label }) => (
           <Checkbox
-            key={value}
-            label={label}
-            checked={criteria.subtypes.includes(value)}
-            onChange={(e) =>
-              onPatch({ subtypes: toggled(criteria.subtypes, value, e.target.checked) })
-            }
+            label="Show archived"
+            checked={criteria.includeArchived}
+            onChange={(e) => onPatch({ includeArchived: e.target.checked })}
           />
-        ))}
-        <Checkbox
-          label="Hide zero balances"
-          checked={criteria.hideZero}
-          onChange={(e) => onPatch({ hideZero: e.target.checked })}
-        />
-        <Checkbox
-          label="Show archived"
-          checked={criteria.includeArchived}
-          onChange={(e) => onPatch({ includeArchived: e.target.checked })}
-        />
+        </fieldset>
       </div>
 
-      <div className="accounts-views__row">
+      <div className="accounts-views__row accounts-search-row">
         <TextInput
           type="search"
+          className="accounts-search"
           aria-label="Search accounts"
           placeholder="Search accounts"
           maxLength={200}
           value={criteria.search}
           onChange={(e) => onPatch({ search: e.target.value })}
         />
-        <Select
-          multiple
-          aria-label="Pick accounts"
+        <MultiCombobox
+          label="Pick accounts"
           className="accounts-pick"
-          value={criteria.accountIds.map(String)}
-          onChange={(e) =>
-            onPatch({ accountIds: Array.from(e.target.selectedOptions, (o) => Number(o.value)) })
-          }
-        >
-          {props.pickRows.map((row) => (
-            <option key={row.account.id} value={row.account.id}>
-              {row.path}
-            </option>
-          ))}
-        </Select>
+          placeholder="Pick accounts…"
+          emptyText="No accounts match the current filters"
+          options={props.pickRows.map((row) => ({
+            value: String(row.account.id),
+            label: row.path,
+          }))}
+          chipLabels={props.pickLabels}
+          selected={criteria.accountIds.map(String)}
+          onChange={(next) => onPatch({ accountIds: next.map(Number) })}
+        />
+      </div>
+
+      <div className="accounts-views__row">
         <Button size="sm" onClick={props.onClear}>
           Clear filters
         </Button>

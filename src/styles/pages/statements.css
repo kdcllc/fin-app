@@ -4,7 +4,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 72rem;
+  width: 100%;
+  min-width: 0;
 }
 
 .statements-steps {
@@ -178,4 +179,15 @@
 .statements-pdf__retry-hint {
   margin: var(--space-3) 0 0;
   font-size: var(--text-sm);
+}
+
+/* Prose stays readable at full page width. */
+.statements-hint,
+.statements-pdf__status {
+  max-inline-size: 70ch;
+}
+
+.statements-page .ui-page-header__subtitle,
+.statements-page .ui-empty-state__description {
+  max-inline-size: 70ch;
 }

@@ -58,11 +58,44 @@ describe("payments repository", () => {
       source_col: null,
       occurrence_index: null,
       created_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
+      reconcile_state: "n",
     });
     expect(Number.isInteger(payment.amount_cents)).toBe(true);
 
     const [listed] = await t.repos.payments.list({ from: "2026-02-01", to: "2026-02-28" });
     expect(listed.amount_cents).toBe(4005);
+  });
+
+  it("exposes the funding split's reconcile state on list, get and xlsx lookup", async () => {
+    const a = await pay("2026-03-01", 100);
+    const b = await pay("2026-03-02", 200);
+    const c = await pay("2026-03-03", 300, {
+      source: "xlsx",
+      source_sheet: "S",
+      source_row: 1,
+      source_col: 1,
+      occurrence_index: 1,
+    });
+    const setState = (id: number, state: string) =>
+      t.db.execute(
+        `UPDATE splits SET reconcile_state = ? WHERE transaction_id = ? AND account_id = ?`,
+        [state, id, accountId],
+      );
+    await setState(b.id, "c");
+    await setState(c.id, "y");
+    // The expense split's state must never leak into the payment's state.
+    await t.db.execute(
+      `UPDATE splits SET reconcile_state = 'y' WHERE transaction_id = ? AND account_id = ?`,
+      [a.id, categoryId],
+    );
+
+    const listed = await t.repos.payments.list({ from: "2026-03-01", to: "2026-03-31" });
+    expect(listed.map((p) => p.reconcile_state)).toEqual(["n", "c", "y"]);
+    expect((await t.repos.payments.get(b.id))?.reconcile_state).toBe("c");
+    const xlsx = await t.repos.payments.listXlsxByBusinessKeys([
+      { payee_id: payeeId, account_id: accountId, date: "2026-03-03", amount_cents: 300 },
+    ]);
+    expect(xlsx.map((p) => p.reconcile_state)).toEqual(["y"]);
   });
 
   it("filters by inclusive date window", async () => {

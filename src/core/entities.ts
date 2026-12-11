@@ -93,6 +93,8 @@ export interface Payment {
   occurrence_index: number | null;
   /** Set by the DB default `datetime('now')`. */
   created_at: string;
+  /** Reconcile state of the funding (ASSET/LIABILITY) split; populated on reads. */
+  reconcile_state?: "n" | "c" | "y";
 }
 
 interface NewPaymentBase {

@@ -212,3 +212,7 @@
   width: 12rem;
   vertical-align: middle;
 }
+
+.ai-warning {
+  color: var(--color-warning, var(--color-text-muted));
+}

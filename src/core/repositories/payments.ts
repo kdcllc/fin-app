@@ -28,7 +28,8 @@ const PAYMENT_SELECT = `
          t.source_row AS source_row,
          t.source_col AS source_col,
          t.occurrence_index AS occurrence_index,
-         t.created_at AS created_at
+         t.created_at AS created_at,
+         fs.reconcile_state AS reconcile_state
   FROM transactions t
   JOIN splits es ON es.transaction_id = t.id
   JOIN accounts ea ON ea.id = es.account_id AND ea.type = 'EXPENSE'

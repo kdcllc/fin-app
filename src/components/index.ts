@@ -28,3 +28,5 @@ export type {
 } from "./Feedback";
 export { ColumnChooser } from "./ColumnChooser";
 export type { ChooserColumn, ColumnChooserProps } from "./ColumnChooser";
+export { MultiCombobox } from "./MultiCombobox";
+export type { MultiComboboxOption, MultiComboboxProps } from "./MultiCombobox";

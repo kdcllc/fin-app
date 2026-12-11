@@ -4,7 +4,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  max-width: 72rem;
+  width: 100%;
+  min-width: 0;
 }
 
 .entity-form {
@@ -120,4 +121,84 @@
 /* Long memos and names wrap instead of widening the pane. */
 .entity-pane .ui-table td {
   overflow-wrap: anywhere;
+}
+
+.entity-management-page .ui-page-header__subtitle,
+.entity-management-page .ui-empty-state__description {
+  max-inline-size: 70ch;
+}
+
+/* Period scope control (segmented radiogroup) above the payee/category lists. */
+.entity-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.entity-period__group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.entity-period__option {
+  min-height: 2.5rem;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-inline-end: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.entity-period__option:last-child {
+  border-inline-end: 0;
+}
+
+.entity-period__option:hover {
+  background: var(--color-hover);
+}
+
+.entity-period__option--on,
+.entity-period__option--on:hover {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.entity-period__option:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.entity-period__range {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.entity-period__error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-negative);
+}
+
+.entity-no-activity {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.entity-pane__period {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entity-period__option {
+    transition: none;
+  }
 }

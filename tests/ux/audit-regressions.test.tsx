@@ -237,6 +237,10 @@ describe("page fix classes", () => {
     });
     const user = userEvent.setup();
     const view = render(<EntityManagementPage repos={t.repos} />);
+    // Seeded entities have no transactions this year; list them via the toggle.
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Show entities without activity" }),
+    );
     await screen.findByRole("cell", { name: "Corner Shop" });
     for (const [tab, rowName] of [
       ["Payees", "Corner Shop"],

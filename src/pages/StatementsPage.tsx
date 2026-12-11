@@ -62,7 +62,7 @@ import {
 } from "../components";
 import { readStatementFile } from "../statement-file";
 import { tauriPdfPort } from "../pdf-file";
-import { loadAiSettings } from "../ai-settings";
+import { loadAiSettings, resolveStatementsModel } from "../ai-settings";
 import { createOllamaProvider, llmListModels } from "../llm-bridge";
 import { WizardSteps } from "./statements/WizardSteps";
 import { PdfStatementPanel } from "./statements/PdfStatementPanel";
@@ -260,6 +260,7 @@ export function StatementsPage({
   const [saveLayout, setSaveLayout] = useState(false);
   const [activeRequest, setActiveRequest] = useState<string | null>(null);
   const [defaultLlm, setDefaultLlm] = useState<LlmConfig | null>(null);
+  const [noModelError, setNoModelError] = useState<string | null>(null);
   const [pdfStep, setPdfStep] = useState<"ocr" | "layout" | "vision" | null>(null);
   const [pdfProgress, setPdfProgress] = useState<PdfProgress | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -367,11 +368,13 @@ export function StatementsPage({
       try {
         const settings = await loadAiSettings();
         if (cancelled) return;
-        if (typeof settings.primaryModel !== "string" || settings.primaryModel === "") {
+        const model = resolveStatementsModel(settings);
+        if (model === null) {
           setDefaultLlm(null);
+          setNoModelError("Choose a Statements model in Settings → AI.");
           return;
         }
-        const model = settings.primaryModel;
+        setNoModelError(null);
         let capabilities: string[] | null = null;
         try {
           const models = await llmListModels(settings.baseUrl);
@@ -1316,6 +1319,9 @@ export function StatementsPage({
         </Card>
       )}
 
+      {format === "pdf" && outcome !== null && llm === null && noModelError !== null && (
+        <InlineAlert tone="error">{noModelError}</InlineAlert>
+      )}
       {format === "pdf" && outcome !== null && (
         <PdfStatementPanel
           outcome={outcome}

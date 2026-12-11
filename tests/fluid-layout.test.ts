@@ -1,0 +1,44 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const PAGES: Array<[string, string]> = [
+  ["payments", ".payments-page"],
+  ["entities", ".entity-management-page"],
+  ["chat", ".chat-page"],
+  ["reports", ".reports-page"],
+  ["dashboard", ".dashboard-page"],
+  ["statements", ".statements-page"],
+  ["proposals", ".proposals-page"],
+  ["gnucash", ".gnucash-page"],
+  ["import", ".import-page"],
+];
+
+function rootRule(file: string, selector: string): string {
+  const css = readFileSync(`src/styles/pages/${file}.css`, "utf8");
+  const start = css.indexOf(`${selector} {`);
+  expect(start, `${selector} rule in ${file}.css`).toBeGreaterThanOrEqual(0);
+  return css.slice(start, css.indexOf("}", start));
+}
+
+describe("fluid page layout", () => {
+  it.each(PAGES)("%s page root fills the width with no max-width", (file, selector) => {
+    const rule = rootRule(file, selector);
+    expect(rule).toMatch(/min-width:\s*0;/);
+    expect(rule).toMatch(/width:\s*100%;/);
+    expect(rule).not.toMatch(/max-width/);
+  });
+
+  it.each(PAGES)("%s page caps subtitle and empty-state prose", (file, selector) => {
+    const css = readFileSync(`src/styles/pages/${file}.css`, "utf8");
+    for (const part of ["ui-page-header__subtitle", "ui-empty-state__description"]) {
+      const re = new RegExp(
+        `${selector.replace(".", "\\.")} \\.${part}[^{]*\\{[^}]*max-inline-size:`,
+      );
+      expect(css, `${file}.css ${part} cap`).toMatch(re);
+    }
+  });
+
+  it("settings keeps its readable column", () => {
+    expect(readFileSync("src/styles/pages/settings.css", "utf8")).toContain("max-width: 64rem");
+  });
+});

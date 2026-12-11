@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   listEntityTransactions,
+  periodBounds,
   type EntityKind,
+  type EntityPeriod,
   type EntityTransactionRow,
   type EntityTransactions,
   type Repositories,
@@ -16,12 +18,15 @@ import {
   type DataTableColumn,
   type DataTableSort,
 } from "../../components";
+import { formatPeriodLabel } from "./entity-search";
 
 interface EntityTransactionsPaneProps {
   repos: Repositories;
   kind: EntityKind;
   id: number;
   name: string;
+  /** Scopes the transactions to the period's inclusive bounds. */
+  period: EntityPeriod;
   onClose: () => void;
 }
 
@@ -82,18 +87,28 @@ export function EntityTransactionsPane({
   kind,
   id,
   name,
+  period,
   onClose,
 }: EntityTransactionsPaneProps) {
   const [settled, setSettled] = useState<Settled | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const requestKey = `${kind}:${id}:${attempt}`;
+  const periodKey = JSON.stringify(period);
+  const requestKey = `${kind}:${id}:${periodKey}:${attempt}`;
   const state: PaneState = settled?.key === requestKey ? settled : { status: "loading" };
   const [sort, setSort] = useState<DataTableSort | null>({ columnId: "date", direction: "desc" });
 
   useEffect(() => {
     // `cancelled` makes responses for a previous selection (or retry) inert.
     let cancelled = false;
-    listEntityTransactions(repos, { kind, id }).then(
+    const { from, to } = periodBounds(period);
+    listEntityTransactions(
+      repos,
+      {
+        kind,
+        id,
+      },
+      { from: from ?? undefined, to: to ?? undefined },
+    ).then(
       (data) => {
         if (!cancelled) setSettled({ key: requestKey, status: "ready", data });
       },
@@ -104,6 +119,8 @@ export function EntityTransactionsPane({
     return () => {
       cancelled = true;
     };
+    // `period` is captured through `periodKey` (stable string) in requestKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repos, kind, id, requestKey]);
 
   const rows = state.status === "ready" ? state.data.rows : [];
@@ -119,6 +136,7 @@ export function EntityTransactionsPane({
         <div className="entity-pane__titles">
           <p className="entity-pane__kind">{KIND_TITLE[kind]}</p>
           <h3 className="entity-pane__title">{name}</h3>
+          <p className="entity-pane__period">{formatPeriodLabel(period)}</p>
         </div>
         <Button size="sm" aria-label={`Close ${name} transactions`} onClick={onClose}>
           Close

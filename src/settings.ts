@@ -56,6 +56,13 @@ export function normalizeBackups(
   };
 }
 
+/** Keep a stored default year only when it is an integer in 1900-2200; otherwise null. */
+function sanitizeDefaultYear(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1900 && value <= 2200
+    ? value
+    : null;
+}
+
 export async function loadSettings(): Promise<AppSettings> {
   const [bookPath, bookMode, defaultYear, backups, ui] = await Promise.all([
     store.get<string>("bookPath"),
@@ -67,7 +74,7 @@ export async function loadSettings(): Promise<AppSettings> {
   return {
     bookPath: bookPath ?? null,
     bookMode: bookMode === "shared" ? "shared" : "local",
-    defaultYear: defaultYear ?? null,
+    defaultYear: sanitizeDefaultYear(defaultYear),
     backups: normalizeBackups(backups),
     ui: ui == null ? { ...DEFAULT_UI_PREFERENCES } : normalizeUiPreferences(ui),
   };

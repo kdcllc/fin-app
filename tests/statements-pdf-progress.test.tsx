@@ -19,7 +19,10 @@ import { StatementsPage, type LlmConfig } from "../src/pages/StatementsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const aiSettings = vi.hoisted(() => ({ load: vi.fn() }));
-vi.mock("../src/ai-settings", () => ({ loadAiSettings: aiSettings.load }));
+vi.mock("../src/ai-settings", async () => {
+  const actual = await vi.importActual<typeof import("../src/ai-settings")>("../src/ai-settings");
+  return { ...actual, loadAiSettings: aiSettings.load };
+});
 vi.mock("../src/llm-bridge", () => ({
   llmListModels: vi.fn(async () => []),
   createOllamaProvider: vi.fn(() => ({
@@ -417,5 +420,54 @@ describe("Statements PDF progress, cancel and guidance", () => {
     } finally {
       errors.mockRestore();
     }
+  });
+
+  it("uses statementsModel when set, falls back to primaryModel, and errors when neither is set", async () => {
+    const user = userEvent.setup();
+    const llmBridge = await import("../src/llm-bridge");
+    const listModels = vi.mocked(llmBridge.llmListModels);
+    const asked: string[] = [];
+    listModels.mockImplementation(async () => {
+      asked.push("list");
+      return [];
+    });
+    const seen: string[] = [];
+    vi.mocked(llmBridge.createOllamaProvider).mockImplementation(
+      () =>
+        ({
+          chat: async (req: LlmChatRequest) => {
+            seen.push(req.model);
+            return { message: { role: "assistant", content: "" }, cancelled: false };
+          },
+          cancel: async () => undefined,
+        }) as unknown as LlmProvider,
+    );
+
+    // neither set: the new error
+    renderPage(fakePort(), undefined, { active: true });
+    await choose(user, "/fx/bad-total.pdf");
+    expect(await screen.findByText("Choose a Statements model in Settings → AI.")).toBeTruthy();
+    cleanup();
+
+    // statementsModel wins over primaryModel
+    aiSettings.load.mockResolvedValue({
+      primaryModel: "ask-m",
+      statementsModel: "stmt-m",
+      baseUrl: "http://x",
+    });
+    renderPage(fakePort(), undefined, { active: true });
+    await choose(user, "/fx/bad-total.pdf");
+    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
+    await vi.waitFor(() => expect(seen).toContain("stmt-m"));
+    expect(seen).not.toContain("ask-m");
+    cleanup();
+
+    // fallback to primaryModel
+    seen.length = 0;
+    aiSettings.load.mockResolvedValue({ primaryModel: "ask-m", baseUrl: "http://x" });
+    renderPage(fakePort(), undefined, { active: true });
+    await choose(user, "/fx/bad-total.pdf");
+    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
+    await vi.waitFor(() => expect(seen).toContain("ask-m"));
   });
 });

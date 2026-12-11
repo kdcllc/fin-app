@@ -226,6 +226,27 @@ describe("staging", () => {
     });
   });
 
+  it("edit_memos on a reconciled transaction stages (memo edits are allowed, D7)", async () => {
+    const before = await bookSnapshot();
+    const result = ok(
+      await run("propose_edit_memos", {
+        title: "x",
+        items: [{ transaction_id: txLocked, memo: "m" }],
+      }),
+    );
+    expect(await bookSnapshot()).toBe(before);
+    const set = (await t.repos.changeSets.get(
+      (result.data as { change_set_id: number }).change_set_id,
+    ))!;
+    expect(set.items[0]).toMatchObject({
+      kind: "edit_transaction_memo",
+      transaction_id: txLocked,
+      before: { memo: "locked" },
+      after: { memo: "m" },
+    });
+    expect(await stagedSets()).toHaveLength(1);
+  });
+
   it("edit_memos edits transaction and split memos, empty string becomes null, text is sanitized", async () => {
     const before = await bookSnapshot();
     const [s0] = await splitIds(txFood);
@@ -351,13 +372,9 @@ describe("invalid proposals stage nothing", () => {
     title: "x",
     items: [{ split_id: (await splitIds(txFood))[1], to_account_id: 999_999 }],
   }));
-  add("reconciled transaction", "propose_edit_memos", async () => ({
-    title: "x",
-    items: [{ transaction_id: txLocked, memo: "m" }],
-  }));
   add("reconciled transaction recategorize", "propose_recategorize_splits", async () => ({
     title: "x",
-    items: [{ split_id: (await splitIds(txLocked))[1], to_account_id: dining }],
+    items: [{ split_id: (await splitIds(txLocked))[0], to_account_id: dining }],
   }));
   add("split of another transaction", "propose_edit_memos", async () => ({
     title: "x",

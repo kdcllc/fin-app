@@ -17,7 +17,7 @@
  */
 import type { Repositories } from "./index";
 import type { NewSplit, NewTransaction, Transaction } from "./entities";
-import { ReconciledTransactionError, updateTransaction } from "./ledger";
+import { ReconciledTransactionError, reconciledEditViolation, updateTransaction } from "./ledger";
 import {
   ChangeSetStateError,
   ProposalValidationError,
@@ -37,12 +37,6 @@ import {
 } from "./change-set-types";
 
 const SPLIT_KINDS: ChangeItemKind[] = ["recategorize_split", "edit_split_memo", "reconcile_mark"];
-const CONTENT_KINDS: ChangeItemKind[] = [
-  "recategorize_split",
-  "edit_transaction_memo",
-  "edit_split_memo",
-  "set_payee",
-];
 
 function orderedSplits(transaction: Transaction) {
   return [...transaction.splits].sort((a, b) => a.id - b.id);
@@ -137,8 +131,11 @@ export async function stageChangeSet(
     return splitIndex;
   }
 
-  function requireUnlocked(index: number, vtx: VirtualTx): void {
-    if (vtx.splits.some((s) => s.reconcile_state === "y")) {
+  /** Reject only when the resulting edit would be refused by the ledger's reconciled rule. */
+  function requireUnlocked(index: number, vtx: VirtualTx, recategorize?: [number, number]): void {
+    const next = vtx.splits.map((s) => ({ ...s }));
+    if (recategorize !== undefined) next[recategorize[0]].account_id = recategorize[1];
+    if (reconciledEditViolation({ date: "", splits: vtx.splits }, { date: "", splits: next })) {
       fail(index, "the transaction is reconciled and cannot be changed.");
     }
   }
@@ -160,7 +157,6 @@ export async function stageChangeSet(
     switch (item.kind) {
       case "recategorize_split": {
         const vtx = await loadTx(i, item.transaction_id);
-        requireUnlocked(i, vtx);
         const at = splitAt(i, vtx, item.split_index);
         const before = item.before as RecategorizeSplitPayload;
         const after = item.after as RecategorizeSplitPayload;
@@ -179,6 +175,7 @@ export async function stageChangeSet(
         if (target!.archived) fail(i, `account "${target!.name}" is archived.`);
         if (target!.placeholder) fail(i, `account "${target!.name}" is a placeholder.`);
         if (after.account_id === current) fail(i, "the target account equals the current account.");
+        requireUnlocked(i, vtx, [at, after.account_id]);
         vtx.splits[at].account_id = after.account_id;
         staged.push({
           ...item,
@@ -390,10 +387,6 @@ async function applyOne(
   if (item.transaction_id === null) return "changed";
   const transaction = await repos.ledger.getTransaction(item.transaction_id);
   if (transaction === null) return "changed";
-  const isContent = CONTENT_KINDS.includes(item.kind);
-  if (isContent && transaction.splits.some((s) => s.reconcile_state === "y")) {
-    return "reconciled";
-  }
   const splits = orderedSplits(transaction);
   let at = -1;
   if (SPLIT_KINDS.includes(item.kind)) {

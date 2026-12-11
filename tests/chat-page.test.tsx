@@ -67,6 +67,7 @@ vi.mock("../src/ai-settings", async () => {
 });
 
 import { ChatPage } from "../src/pages/ChatPage";
+import { forgetChat } from "../src/pages/chat-session";
 
 const GIB = 2 ** 30;
 const DEFAULTS: AiSettings = {
@@ -120,6 +121,7 @@ let ledger: AgentLedger;
 let provider: FakeProvider;
 
 beforeEach(async () => {
+  forgetChat();
   t = openTestDb();
   ledger = await buildAgentLedger(t);
   provider = new FakeProvider([]);
@@ -448,6 +450,7 @@ describe("ChatPage", () => {
     await ask(first, "groceries 2025?");
     await screen.findByText(`Groceries were ${GROCERIES_DISPLAY}.`);
     cleanup();
+    forgetChat(); // a fresh session: pick the conversation from the list rather than auto-restore
 
     const ctx = await renderPage();
     expect(screen.queryByText(`Groceries were ${GROCERIES_DISPLAY}.`)).toBeNull();

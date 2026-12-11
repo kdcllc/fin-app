@@ -455,7 +455,7 @@ interface PinnedPageProps {
 }
 
 /** Pages that stay mounted (hidden) in the pinned tab once visited, so wizard state survives navigation. */
-const KEEP_ALIVE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["statements", "import"]);
+const KEEP_ALIVE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["statements", "import", "ask"]);
 
 function PinnedPage({
   pageId,
@@ -507,7 +507,7 @@ function PinnedPage({
     case "reports":
       return <ReportsPage repos={repos} />;
     case "ask":
-      return <ChatPage repos={repos} onOpenProposals={onOpenProposals} />;
+      return <ChatPage repos={repos} onOpenProposals={onOpenProposals} active={active} />;
     case "proposals":
       return <ProposalsPage repos={repos} focusChangeSetId={focusChangeSetId} />;
     case "gnucash":
@@ -516,7 +516,7 @@ function PinnedPage({
 }
 
 /** Renders the pinned page; keep-alive pages stay mounted (hidden) after first visit. Visited set resets when the book (repos) changes. */
-function KeepAlivePinnedPages(props: PinnedPageProps) {
+export function KeepAlivePinnedPages(props: PinnedPageProps) {
   const { pageId, repos } = props;
   const [state, setState] = useState<{ repos: Repositories; visited: PageId[] }>({
     repos,
