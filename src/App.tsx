@@ -13,7 +13,12 @@ import {
   type MouseEvent,
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Database, LedgerAccount, Repositories } from "./core";
+import {
+  countActiveBusinesses,
+  type Database,
+  type LedgerAccount,
+  type Repositories,
+} from "./core";
 import { openBook } from "./book";
 import { runScheduledBackupIfDue } from "./backup";
 import { checkForUpdate } from "./updater";
@@ -32,6 +37,10 @@ import { GnuCashPage } from "./pages/GnuCashPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ReconcilePage } from "./pages/ReconcilePage";
+import { InvoicesPage } from "./pages/business/InvoicesPage";
+import { CustomersPage } from "./pages/business/CustomersPage";
+import { DepositMatchingPage } from "./pages/business/DepositMatchingPage";
+import { ReceivablesPage } from "./pages/business/ReceivablesPage";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
 import { SharedBookGate } from "./SharedBookGate";
 import { SharedStatusBar } from "./SharedStatusBar";
@@ -47,7 +56,7 @@ import { Sidebar } from "./shell/Sidebar";
 import { TabStrip } from "./shell/TabStrip";
 import { CommandPalette } from "./shell/CommandPalette";
 import { useShortcuts } from "./shell/use-shortcuts";
-import type { PageId } from "./shell/pages";
+import type { BusinessPageProps, PageId } from "./shell/pages";
 import type { TabAction } from "./shell/tab-model";
 import {
   PINNED_TAB_ID,
@@ -450,6 +459,12 @@ interface PinnedPageProps {
   onReconcile: (accountId: number) => void;
   onOpenProposals: (changeSetId: number) => void;
   focusChangeSetId: number | null;
+  /** Navigate to another page (Business pages and the Dashboard). */
+  onOpenPage?: BusinessPageProps["onOpenPage"];
+  /** Invoice to focus when the Invoices page opens. */
+  focusInvoiceId?: number | null;
+  /** Re-check whether any active business exists (Settings -> Business). */
+  onBusinessesChanged?: () => void;
   /** True when this page is the one visible in the pinned tab (keep-alive pages stay mounted hidden). */
   active?: boolean;
 }
@@ -469,6 +484,9 @@ function PinnedPage({
   onReconcile,
   onOpenProposals,
   focusChangeSetId,
+  onOpenPage = () => {},
+  focusInvoiceId = null,
+  onBusinessesChanged,
   active = true,
 }: PinnedPageProps) {
   switch (pageId) {
@@ -479,10 +497,26 @@ function PinnedPage({
           onUpdate={onSettingsUpdate}
           appBusy={appBusy}
           onBusyChange={onBusyChange}
+          repos={repos}
+          onBusinessesChanged={onBusinessesChanged}
         />
       );
     case "dashboard":
-      return <DashboardPage repos={repos} initialYear={settings.defaultYear ?? undefined} />;
+      return (
+        <DashboardPage
+          repos={repos}
+          initialYear={settings.defaultYear ?? undefined}
+          onOpenPage={onOpenPage}
+        />
+      );
+    case "invoices":
+      return <InvoicesPage repos={repos} onOpenPage={onOpenPage} focusInvoiceId={focusInvoiceId} />;
+    case "customers":
+      return <CustomersPage repos={repos} onOpenPage={onOpenPage} />;
+    case "deposit-matching":
+      return <DepositMatchingPage repos={repos} onOpenPage={onOpenPage} />;
+    case "receivables":
+      return <ReceivablesPage repos={repos} onOpenPage={onOpenPage} />;
     case "accounts":
       return (
         <AccountsPage repos={repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />
@@ -652,6 +686,29 @@ function ReadyShell({
     dispatch({ type: "openReconcile", accountId });
   }, []);
   const [focusChangeSetId, setFocusChangeSetId] = useState<number | null>(null);
+  const [focusInvoiceId, setFocusInvoiceId] = useState<number | null>(null);
+  const [showBusiness, setShowBusiness] = useState(false);
+  // Fails closed: a missing repo (partial test stubs) or a thrown/rejected call hides the group.
+  const refreshBusinesses = useCallback(() => {
+    void (async () => {
+      try {
+        if (repos.businesses === undefined) {
+          setShowBusiness(false);
+          return;
+        }
+        setShowBusiness((await countActiveBusinesses(repos)) > 0);
+      } catch {
+        setShowBusiness(false);
+      }
+    })();
+  }, [repos]);
+  useEffect(() => {
+    refreshBusinesses();
+  }, [refreshBusinesses]);
+  const openPage = useCallback((pageId: PageId, opts?: { invoiceId?: number }) => {
+    setFocusInvoiceId(opts?.invoiceId ?? null);
+    dispatch({ type: "selectPage", pageId });
+  }, []);
   const handleOpenProposals = useCallback((changeSetId: number) => {
     setFocusChangeSetId(changeSetId);
     dispatch({ type: "selectPage", pageId: "proposals" });
@@ -678,9 +735,10 @@ function ReadyShell({
         activePageId={activePageId}
         collapsed={collapsed}
         bookMode={bookMode}
-        onSelectPage={(pageId) => dispatch({ type: "selectPage", pageId })}
+        onSelectPage={(pageId) => openPage(pageId)}
         onToggleCollapsed={() => setCollapsed((c) => !c)}
         onOpenSearch={openPalette}
+        showBusiness={showBusiness}
       />
       <main className="shell-main" id="main-content" tabIndex={-1}>
         {(sharedStatus?.mode === "shared" || backupNotice !== null || updateNotice !== null) && (
@@ -745,6 +803,9 @@ function ReadyShell({
                 onReconcile={handleReconcile}
                 onOpenProposals={handleOpenProposals}
                 focusChangeSetId={focusChangeSetId}
+                onOpenPage={openPage}
+                focusInvoiceId={focusInvoiceId}
+                onBusinessesChanged={refreshBusinesses}
               />
             ) : tab.kind === "register" ? (
               <RegisterPage
@@ -777,8 +838,9 @@ function ReadyShell({
         open={paletteOpen}
         repos={repos}
         onClose={closePalette}
-        onSelectPage={(pageId) => dispatch({ type: "selectPage", pageId })}
+        onSelectPage={(pageId) => openPage(pageId)}
         onOpenRegister={handleOpenRegister}
+        showBusiness={showBusiness}
       />
     </div>
   );

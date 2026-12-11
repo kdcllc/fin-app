@@ -70,7 +70,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn sha256_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -82,6 +82,25 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
         hasher.update(&buf[..n]);
     }
     Ok(hex(&hasher.finalize()))
+}
+
+/// Lowercase hex sha256 of an in-memory byte slice.
+pub(crate) fn sha256_bytes(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+/// Standard-alphabet base64 encoding.
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Standard-alphabet base64 decoding.
+pub(crate) fn decode_base64(text: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(text)
+        .map_err(|e| format!("invalid base64: {e}"))
 }
 
 fn temp_path(dest_dir: &Path) -> PathBuf {
@@ -118,6 +137,64 @@ fn copy_atomic(source: &Path, dest_dir: &Path, base: &str) -> Result<PathBuf, St
         let mut attempt = 1;
         loop {
             let dest = dest_dir.join(collision_name(base, attempt));
+            match claim_name(&dest) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                    continue;
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "cannot create archive file {}: {e}",
+                        dest.display()
+                    ));
+                }
+            }
+            return match fs::rename(&tmp, &dest) {
+                Ok(()) => Ok(dest),
+                Err(e) => {
+                    let _ = fs::remove_file(&dest);
+                    Err(format!(
+                        "cannot finalize archive file {}: {e}",
+                        dest.display()
+                    ))
+                }
+            };
+        }
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Write `bytes` into `dest_dir` under the first free `name_for_attempt(n)` (n = 1, 2, …).
+/// Creates `dest_dir`; a name is claimed with `create_new` and the bytes are written to a
+/// temp file that is renamed onto the claim, so an existing file is never overwritten.
+pub(crate) fn write_bytes_unique(
+    dest_dir: &Path,
+    name_for_attempt: &dyn Fn(u32) -> String,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("cannot create archive folder {}: {e}", dest_dir.display()))?;
+    let tmp = temp_path(dest_dir);
+    let result = (|| -> Result<PathBuf, String> {
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| format!("cannot create archive file in {}: {e}", dest_dir.display()))?;
+        out.write_all(bytes)
+            .map_err(|e| format!("cannot write archive file: {e}"))?;
+        out.flush()
+            .map_err(|e| format!("cannot write archive file: {e}"))?;
+        out.sync_all()
+            .map_err(|e| format!("cannot write archive file: {e}"))?;
+        drop(out);
+        let mut attempt = 1;
+        loop {
+            let dest = dest_dir.join(name_for_attempt(attempt));
             match claim_name(&dest) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -477,5 +554,42 @@ mod tests {
         assert!(archive_file(&root.join("b"), &src, "A", 10000).is_err());
         assert!(archive_file(&root.join("b"), &src, "A", 1900).is_ok());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sha256_bytes_matches_sha256_file() {
+        let root = temp_dir("sha-bytes");
+        let p = write(&root, "x.bin", "hello bytes");
+        assert_eq!(sha256_bytes(b"hello bytes"), sha256_file(&p).unwrap());
+        assert_ne!(sha256_bytes(b"other"), sha256_file(&p).unwrap());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn write_bytes_unique_takes_next_name_and_never_overwrites() {
+        let root = temp_dir("bytes-unique");
+        let dir = root.join("nested").join("dest");
+        let name = |n: u32| collision_name("inv.pdf", n);
+        let first = write_bytes_unique(&dir, &name, b"one").unwrap();
+        assert_eq!(first, dir.join("inv.pdf"));
+        let second = write_bytes_unique(&dir, &name, b"two").unwrap();
+        assert_eq!(second, dir.join("inv (2).pdf"));
+        assert_eq!(fs::read(&first).unwrap(), b"one");
+        assert_eq!(fs::read(&second).unwrap(), b"two");
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            2,
+            "no temp files remain"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn base64_round_trips_and_rejects_invalid() {
+        let data = [0u8, 1, 2, 250, 251, 255];
+        let text = encode_base64(&data);
+        assert_eq!(text, "AAEC+vv/");
+        assert_eq!(decode_base64(&text).unwrap(), data);
+        assert!(decode_base64("not base64!!").is_err());
     }
 }

@@ -1,0 +1,71 @@
+{
+  "fileSha256": "0000000000000000000000000000000000000000000000000000000000000003",
+  "sheets": [
+    {
+      "name": "Tracker A",
+      "cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "kind": "string",
+          "text": "Date",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "kind": "string",
+          "text": "Amount",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 1,
+          "col": 0,
+          "kind": "date",
+          "text": "3/1/2026",
+          "isoDate": "2026-03-01",
+          "formula": null
+        },
+        {
+          "row": 1,
+          "col": 1,
+          "kind": "number",
+          "text": "1250.5",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 2,
+          "col": 1,
+          "kind": "number",
+          "text": "2501",
+          "isoDate": null,
+          "formula": "B2*2"
+        }
+      ]
+    },
+    {
+      "name": "Tracker B",
+      "cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "kind": "bool",
+          "text": "TRUE",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "kind": "error",
+          "text": "#DIV/0!",
+          "isoDate": null,
+          "formula": null
+        }
+      ]
+    }
+  ]
+}

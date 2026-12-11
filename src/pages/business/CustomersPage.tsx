@@ -1,0 +1,537 @@
+/**
+ * Customers: manage the active business's customers — list with open/overdue balances,
+ * add/edit/archive, per-customer defaults and custom fields. All persistence goes through
+ * `src/core`; money is integer cents and rates are entered as dollar text.
+ */
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
+import {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  Dialog,
+  EmptyState,
+  Field,
+  InlineAlert,
+  Money,
+  PageHeader,
+  Checkbox,
+  TextInput,
+  type DataTableColumn,
+} from "../../components";
+import {
+  archiveCustomer,
+  createCustomer,
+  customerBalances,
+  effectiveTermsDays,
+  formatLocalIsoDate,
+  getBusiness,
+  listCustomFields,
+  listCustomers,
+  parseMoneyToCents,
+  saveCustomFields,
+  updateCustomer,
+  type Business,
+  type Customer,
+  type CustomerBalance,
+  type NewCustomField,
+  type NewCustomer,
+} from "../../core";
+import type { BusinessPageProps } from "../../shell/pages";
+import { BusinessPicker } from "./BusinessPicker";
+import { CustomFieldsEditor } from "./CustomFieldsEditor";
+
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function blankToNull(text: string): string | null {
+  const trimmed = text.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/** Comma/newline-separated addresses: normalized to ", " joined, or an error message. */
+function parseEmails(text: string): { value: string | null; error: string | null } {
+  const parts = text
+    .split(/[,\n]/)
+    .map((p) => p.trim())
+    .filter((p) => p !== "");
+  const bad = parts.find((p) => !EMAIL_RE.test(p));
+  if (bad !== undefined) return { value: null, error: `"${bad}" is not a valid email address` };
+  return { value: parts.length === 0 ? null : parts.join(", "), error: null };
+}
+
+/** Cents -> plain dollar text by integer string arithmetic (no float math). */
+function centsToDollarText(cents: number): string {
+  const abs = Math.abs(cents);
+  const frac = String(abs % 100).padStart(2, "0");
+  return `${cents < 0 ? "-" : ""}${Math.floor(abs / 100)}.${frac}`;
+}
+
+interface FormState {
+  name: string;
+  company: string;
+  externalId: string;
+  rate: string;
+  terms: string;
+  billingEmails: string;
+  address: string;
+  phone: string;
+  linePrefix: string;
+  payerMatch: string;
+  notes: string;
+}
+
+const EMPTY_FORM: FormState = {
+  name: "",
+  company: "",
+  externalId: "",
+  rate: "",
+  terms: "",
+  billingEmails: "",
+  address: "",
+  phone: "",
+  linePrefix: "",
+  payerMatch: "",
+  notes: "",
+};
+
+function formFromCustomer(c: Customer): FormState {
+  return {
+    name: c.name,
+    company: c.company ?? "",
+    externalId: c.external_id ?? "",
+    rate: c.default_rate_cents === null ? "" : centsToDollarText(c.default_rate_cents),
+    terms: c.payment_terms_days === null ? "" : String(c.payment_terms_days),
+    billingEmails: c.billing_emails ?? "",
+    address: c.address ?? "",
+    phone: c.phone ?? "",
+    linePrefix: c.line_prefix ?? "",
+    payerMatch: c.payer_match ?? "",
+    notes: c.notes ?? "",
+  };
+}
+
+type FieldErrors = Partial<Record<"name" | "rate" | "terms" | "billingEmails", string>>;
+
+/** Validates and converts the form; returns field errors or the core input fields. */
+function convertForm(
+  form: FormState,
+): { errors: FieldErrors } | { fields: Omit<NewCustomer, "business_id"> } {
+  const errors: FieldErrors = {};
+  if (form.name.trim() === "") errors.name = "Name is required.";
+
+  let rate: number | null = null;
+  if (form.rate.trim() !== "") {
+    rate = parseMoneyToCents(form.rate);
+    if (rate === null || rate < 0) errors.rate = "Enter a dollar amount such as 125.00.";
+  }
+
+  let terms: number | null = null;
+  if (form.terms.trim() !== "") {
+    if (!/^\d+$/.test(form.terms.trim()) || Number(form.terms.trim()) > 365) {
+      errors.terms = "Enter whole days from 0 to 365, or leave blank to use the business default.";
+    } else {
+      terms = Number(form.terms.trim());
+    }
+  }
+
+  const emails = parseEmails(form.billingEmails);
+  if (emails.error !== null) errors.billingEmails = emails.error;
+
+  if (Object.keys(errors).length > 0) return { errors };
+  return {
+    fields: {
+      name: form.name.trim(),
+      company: blankToNull(form.company),
+      external_id: blankToNull(form.externalId),
+      default_rate_cents: rate,
+      payment_terms_days: terms,
+      billing_emails: emails.value,
+      address: blankToNull(form.address),
+      phone: blankToNull(form.phone),
+      line_prefix: blankToNull(form.linePrefix),
+      payer_match: blankToNull(form.payerMatch),
+      notes: blankToNull(form.notes),
+    },
+  };
+}
+
+type EditorTarget = { kind: "new" } | { kind: "edit"; customer: Customer };
+
+interface CustomerEditorProps {
+  repos: BusinessPageProps["repos"];
+  businessId: number;
+  target: EditorTarget;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}
+
+function CustomerEditor({ repos, businessId, target, onClose, onSaved }: CustomerEditorProps) {
+  const editing = target.kind === "edit" ? target.customer : null;
+  const [form, setForm] = useState<FormState>(
+    editing ? formFromCustomer(editing) : { ...EMPTY_FORM },
+  );
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [customFields, setCustomFields] = useState<NewCustomField[]>([]);
+  const [fieldsLoaded, setFieldsLoaded] = useState(editing === null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!editing) return;
+    let cancelled = false;
+    void listCustomFields(repos, { customer_id: editing.id })
+      .then((rows) => {
+        if (cancelled) return;
+        setCustomFields(
+          rows.map((r) => ({
+            label: r.label,
+            value: r.value,
+            print_on_invoice: r.print_on_invoice,
+          })),
+        );
+        setFieldsLoaded(true);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(errorMessage(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, editing]);
+
+  function set<K extends keyof FormState>(key: K, value: string) {
+    setForm((f) => ({ ...f, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    const converted = convertForm(form);
+    if ("errors" in converted) {
+      setFieldErrors(converted.errors);
+      return;
+    }
+    setFieldErrors({});
+    setSaving(true);
+    let customerId: number | null = editing ? editing.id : null;
+    try {
+      if (editing) {
+        await updateCustomer(repos, editing.id, converted.fields);
+      } else {
+        const created = await createCustomer(repos, {
+          business_id: businessId,
+          ...converted.fields,
+        });
+        customerId = created.id;
+      }
+      if (customerId !== null && fieldsLoaded) {
+        await saveCustomFields(repos, { customer_id: customerId }, customFields);
+      }
+      onSaved(editing ? "Customer saved." : "Customer added.");
+    } catch (e) {
+      const message = errorMessage(e);
+      if (editing === null && customerId !== null) {
+        onSaved(`Customer added, but saving custom fields failed: ${message}`);
+      } else {
+        setError(message);
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const formId = "customer-editor-form";
+  return (
+    <Dialog
+      open
+      title={editing ? "Edit customer" : "Add customer"}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            loading={saving}
+            disabled={!fieldsLoaded}
+          >
+            Save customer
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} className="settings-stack" onSubmit={(e) => void submit(e)} noValidate>
+        <Field label="Name" required error={fieldErrors.name}>
+          <TextInput value={form.name} onChange={(e) => set("name", e.target.value)} />
+        </Field>
+        <Field label="Company">
+          <TextInput value={form.company} onChange={(e) => set("company", e.target.value)} />
+        </Field>
+        <Field label="Customer ID">
+          <TextInput value={form.externalId} onChange={(e) => set("externalId", e.target.value)} />
+        </Field>
+        <Field
+          label="Default hourly rate ($)"
+          hint="Dollars, e.g. 125.00. Leave blank for no default."
+          error={fieldErrors.rate}
+        >
+          <TextInput
+            inputMode="decimal"
+            value={form.rate}
+            onChange={(e) => set("rate", e.target.value)}
+          />
+        </Field>
+        <Field
+          label="Payment terms (days)"
+          hint="Leave blank to use the business default."
+          error={fieldErrors.terms}
+        >
+          <TextInput
+            inputMode="numeric"
+            value={form.terms}
+            onChange={(e) => set("terms", e.target.value)}
+          />
+        </Field>
+        <Field
+          label="Billing emails"
+          hint="Separate addresses with commas or new lines."
+          error={fieldErrors.billingEmails}
+        >
+          <textarea
+            rows={2}
+            value={form.billingEmails}
+            onChange={(e) => set("billingEmails", e.target.value)}
+          />
+        </Field>
+        <Field label="Address">
+          <textarea
+            rows={3}
+            value={form.address}
+            onChange={(e) => set("address", e.target.value)}
+          />
+        </Field>
+        <Field label="Phone">
+          <TextInput value={form.phone} onChange={(e) => set("phone", e.target.value)} />
+        </Field>
+        <Field label="Line prefix" hint="Prepended to this customer's invoice line descriptions.">
+          <TextInput value={form.linePrefix} onChange={(e) => set("linePrefix", e.target.value)} />
+        </Field>
+        <Field
+          label="Payer match text"
+          hint="Text that appears in the deposit payee or memo, e.g. ACME"
+        >
+          <TextInput value={form.payerMatch} onChange={(e) => set("payerMatch", e.target.value)} />
+        </Field>
+        <Field label="Notes">
+          <textarea rows={2} value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+        </Field>
+        <fieldset className="settings-fieldset">
+          <legend>Custom fields</legend>
+          <CustomFieldsEditor
+            owner={editing ? { customer_id: editing.id } : { customer_id: 0 }}
+            fields={customFields}
+            onChange={setCustomFields}
+            disabled={!fieldsLoaded}
+          />
+        </fieldset>
+        {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      </form>
+    </Dialog>
+  );
+}
+
+export function CustomersPage({ repos }: BusinessPageProps) {
+  const [businessId, setBusinessId] = useState<number | null>(null);
+  const [business, setBusiness] = useState<Business | null>(null);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [balances, setBalances] = useState<Map<number, CustomerBalance>>(new Map());
+  const [loaded, setLoaded] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Customer | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
+
+  const [reloadTick, setReloadTick] = useState(0);
+  const reload = useCallback(() => setReloadTick((n) => n + 1), []);
+
+  useEffect(() => {
+    if (businessId === null) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const today = formatLocalIsoDate(new Date());
+        const [biz, list, bal] = await Promise.all([
+          getBusiness(repos, businessId),
+          listCustomers(repos, businessId, { includeArchived: showArchived }),
+          customerBalances(repos, businessId, today),
+        ]);
+        if (cancelled) return;
+        setBusiness(biz);
+        setCustomers(list);
+        setBalances(new Map(bal.map((b) => [b.customer_id, b])));
+        setLoaded(true);
+      } catch (e) {
+        if (!cancelled) setPageError(errorMessage(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, businessId, showArchived, reloadTick]);
+
+  const rows = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    if (needle === "") return customers;
+    return customers.filter((c) =>
+      [c.name, c.company, c.external_id, c.billing_emails, c.payer_match].some((v) =>
+        (v ?? "").toLowerCase().includes(needle),
+      ),
+    );
+  }, [customers, filter]);
+
+  const columns: Array<DataTableColumn<Customer>> = [
+    {
+      id: "name",
+      header: "Name",
+      cell: (c) => (c.archived ? `${c.name} (archived)` : c.name),
+      sortValue: (c) => c.name.toLowerCase(),
+    },
+    { id: "company", header: "Company", cell: (c) => c.company ?? "" },
+    { id: "external_id", header: "Customer ID", cell: (c) => c.external_id ?? "" },
+    {
+      id: "rate",
+      header: "Default rate",
+      align: "end",
+      cell: (c) =>
+        c.default_rate_cents === null ? "" : <Money cents={c.default_rate_cents} tone="none" />,
+    },
+    {
+      id: "terms",
+      header: "Terms",
+      cell: (c) =>
+        c.payment_terms_days !== null
+          ? `${c.payment_terms_days} days`
+          : business
+            ? `Business default (${effectiveTermsDays(c, business)} days)`
+            : "Business default",
+    },
+    {
+      id: "open",
+      header: "Open balance",
+      align: "end",
+      cell: (c) => <Money cents={balances.get(c.id)?.open_cents ?? 0} tone="none" />,
+    },
+    {
+      id: "overdue",
+      header: "Overdue",
+      align: "end",
+      cell: (c) => <Money cents={balances.get(c.id)?.overdue_cents ?? 0} tone="none" />,
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (c) => (
+        <span className="ui-toolbar-inline">
+          <Button size="sm" onClick={() => setEditor({ kind: "edit", customer: c })}>
+            Edit
+          </Button>{" "}
+          <Button size="sm" onClick={() => setArchiveTarget(c)}>
+            {c.archived ? "Unarchive" : "Archive"}
+          </Button>
+        </span>
+      ),
+    },
+  ];
+
+  async function confirmArchive() {
+    const target = archiveTarget;
+    if (!target) return;
+    setArchiveTarget(null);
+    setPageError(null);
+    try {
+      await archiveCustomer(repos, target.id, !target.archived);
+      setNotice(target.archived ? "Customer unarchived." : "Customer archived.");
+      reload();
+    } catch (e) {
+      setPageError(errorMessage(e));
+    }
+  }
+
+  return (
+    <section className="page">
+      <PageHeader
+        title="Customers"
+        actions={
+          <Button
+            variant="primary"
+            icon={<Plus size={14} />}
+            disabled={businessId === null}
+            onClick={() => setEditor({ kind: "new" })}
+          >
+            Add customer
+          </Button>
+        }
+      />
+      <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
+      {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
+      {pageError !== null && <InlineAlert tone="error">{pageError}</InlineAlert>}
+      <div className="toolbar-row">
+        <Field label="Filter customers">
+          <TextInput value={filter} onChange={(e) => setFilter(e.target.value)} />
+        </Field>
+        <Checkbox
+          label="Show archived"
+          checked={showArchived}
+          onChange={(e) => setShowArchived(e.target.checked)}
+        />
+      </div>
+      {loaded && (
+        <DataTable
+          aria-label="Customers"
+          columns={columns}
+          rows={rows}
+          getRowId={(c) => String(c.id)}
+          zebra
+          emptyState={
+            <EmptyState title="No customers" description="Add a customer to start invoicing." />
+          }
+        />
+      )}
+      {editor !== null && businessId !== null && (
+        <CustomerEditor
+          key={editor.kind === "edit" ? editor.customer.id : "new"}
+          repos={repos}
+          businessId={businessId}
+          target={editor}
+          onClose={() => setEditor(null)}
+          onSaved={(message) => {
+            setEditor(null);
+            setNotice(message);
+            reload();
+          }}
+        />
+      )}
+      <ConfirmDialog
+        open={archiveTarget !== null}
+        title={archiveTarget?.archived ? "Unarchive customer" : "Archive customer"}
+        message={
+          archiveTarget?.archived
+            ? `Unarchive ${archiveTarget.name}?`
+            : `Archive ${archiveTarget?.name ?? ""}? It will be hidden from the list and from new invoices.`
+        }
+        confirmLabel={archiveTarget?.archived ? "Unarchive" : "Archive"}
+        onConfirm={() => void confirmArchive()}
+        onCancel={() => setArchiveTarget(null)}
+      />
+    </section>
+  );
+}

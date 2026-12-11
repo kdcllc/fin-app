@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { AppSettings } from "../src/settings";
+import type { Database, Repositories } from "../src/core";
+import { CommandPalette } from "../src/shell/CommandPalette";
+import { Sidebar } from "../src/shell/Sidebar";
+
+const BUSINESS_LABELS = ["Invoices", "Customers", "Deposits & Matching", "Receivables"];
+
+const countActiveMock = vi.fn<() => Promise<number>>(async () => 0);
+let includeBusinessesRepo = true;
+
+function makeRepos(): Repositories {
+  const stub: Record<string, unknown> = {
+    ledger: { listAccounts: vi.fn(async () => []) },
+    batch: vi.fn(async () => []),
+  };
+  if (includeBusinessesRepo) stub.businesses = { countActive: countActiveMock };
+  return stub as unknown as Repositories;
+}
+
+const dbStub = {} as Database;
+const openBookMock = vi.fn(async () => ({ db: dbStub, repos: makeRepos() }));
+let persistedSettings: AppSettings;
+
+vi.mock("../src/book", () => ({
+  BOOK_FILE_NAME: "fin-app.db",
+  openBook: (path: string) => openBookMock(path),
+}));
+vi.mock("../src/backup", () => ({
+  backupNow: vi.fn(),
+  listBackups: vi.fn(async () => []),
+  restoreBackup: vi.fn(async () => {}),
+  runScheduledBackupIfDue: vi.fn(async () => ({ status: "skipped", reason: "disabled" })),
+}));
+vi.mock("../src/settings", () => ({
+  DEFAULT_BACKUPS: { enabled: true, retention: 20, intervalDays: 7, lastBackupAt: null },
+  loadSettings: async () => ({ ...persistedSettings, backups: { ...persistedSettings.backups } }),
+  updateSettings: async (patch: Partial<AppSettings>) => ({ ...persistedSettings, ...patch }),
+}));
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(async () => undefined),
+}));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    onCloseRequested: async () => () => {},
+    destroy: async () => {},
+  }),
+}));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/api/path", () => ({
+  appConfigDir: async () => "/home/test/.config/fin-app/",
+  join: async (a: string, b: string) => `${a}/${b}`,
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: vi.fn(async () => {}) }));
+vi.mock("../src/pages/DashboardPage", () => ({
+  DashboardPage: (props: {
+    onOpenPage?: (id: "invoices", opts?: { invoiceId?: number }) => void;
+  }) => (
+    <section className="page">
+      <h1>Dashboard</h1>
+      <button type="button" onClick={() => props.onOpenPage?.("invoices", { invoiceId: 42 })}>
+        Jump to invoice 42
+      </button>
+    </section>
+  ),
+}));
+vi.mock("../src/pages/business/InvoicesPage", () => ({
+  InvoicesPage: (props: { focusInvoiceId?: number | null }) => (
+    <section className="page">
+      <h1>Invoices</h1>
+      <p data-testid="focus-invoice">{String(props.focusInvoiceId ?? "none")}</p>
+    </section>
+  ),
+}));
+vi.mock("../src/pages/SettingsPage", () => ({
+  SettingsPage: (props: { onBusinessesChanged?: () => void }) => (
+    <section className="page">
+      <h1>Settings</h1>
+      <button type="button" onClick={() => props.onBusinessesChanged?.()}>
+        Simulate business change
+      </button>
+    </section>
+  ),
+}));
+
+import App from "../src/App";
+
+function sidebarProps(extra: { showBusiness?: boolean } = {}) {
+  return {
+    activePageId: null,
+    collapsed: false,
+    bookMode: "local" as const,
+    onSelectPage: vi.fn(),
+    onToggleCollapsed: vi.fn(),
+    onOpenSearch: vi.fn(),
+    ...extra,
+  };
+}
+
+function businessButtons(): string[] {
+  const nav = screen.getByRole("navigation", { name: "Main" });
+  return BUSINESS_LABELS.filter((l) => within(nav).queryByRole("button", { name: l }) !== null);
+}
+
+describe("Business sidebar group (component level)", () => {
+  afterEach(cleanup);
+
+  it("omits the Business group by default and when showBusiness is false", () => {
+    const { rerender } = render(<Sidebar {...sidebarProps()} />);
+    expect(screen.queryByRole("group", { name: "Business" })).toBeNull();
+    expect(businessButtons()).toEqual([]);
+    rerender(<Sidebar {...sidebarProps({ showBusiness: false })} />);
+    expect(businessButtons()).toEqual([]);
+  });
+
+  it("shows the four Business pages when showBusiness is true", () => {
+    render(<Sidebar {...sidebarProps({ showBusiness: true })} />);
+    const group = screen.getByRole("group", { name: "Business" });
+    expect(
+      within(group)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(BUSINESS_LABELS);
+  });
+});
+
+describe("Business command palette entries", () => {
+  afterEach(cleanup);
+
+  async function openPalette(showBusiness?: boolean) {
+    render(
+      <CommandPalette
+        open
+        repos={makeRepos()}
+        onClose={() => {}}
+        onSelectPage={() => {}}
+        onOpenRegister={() => {}}
+        {...(showBusiness === undefined ? {} : { showBusiness })}
+      />,
+    );
+    await screen.findByRole("option", { name: /Dashboard/ });
+    return screen.getAllByRole("option").map((o) => o.textContent ?? "");
+  }
+
+  it("omits Business pages by default and when false", async () => {
+    for (const flag of [undefined, false]) {
+      const options = await openPalette(flag);
+      for (const label of BUSINESS_LABELS) {
+        expect(options.some((o) => o.includes(label))).toBe(false);
+      }
+      cleanup();
+    }
+  });
+
+  it("lists the four Business pages when true", async () => {
+    const options = await openPalette(true);
+    for (const label of BUSINESS_LABELS) {
+      expect(options.some((o) => o.includes(label))).toBe(true);
+    }
+  });
+});
+
+describe("App Business group detection", () => {
+  beforeEach(() => {
+    persistedSettings = {
+      bookPath: "/tmp/fin-app/fin-app.db",
+      bookMode: "local",
+      defaultYear: null,
+      backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
+    };
+    includeBusinessesRepo = true;
+    countActiveMock.mockReset();
+    countActiveMock.mockResolvedValue(0);
+  });
+  afterEach(cleanup);
+
+  it("hides the Business group with zero businesses", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(countActiveMock).toHaveBeenCalled());
+    expect(businessButtons()).toEqual([]);
+  });
+
+  it("hides the Business group (no error UI) when repos.businesses is missing", async () => {
+    includeBusinessesRepo = false;
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    expect(businessButtons()).toEqual([]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("fails closed when the count rejects", async () => {
+    countActiveMock.mockRejectedValue(new Error("db gone"));
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(countActiveMock).toHaveBeenCalled());
+    expect(businessButtons()).toEqual([]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows four sidebar items and four palette entries with one active business", async () => {
+    countActiveMock.mockResolvedValue(1);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+
+    await user.click(screen.getByRole("button", { name: "Search pages and accounts" }));
+    const dialog = await screen.findByRole("dialog");
+    const options = (await within(dialog).findAllByRole("option")).map((o) => o.textContent ?? "");
+    for (const label of BUSINESS_LABELS) {
+      expect(options.some((o) => o.includes(label))).toBe(true);
+    }
+  });
+
+  it("re-checks when Settings reports that businesses changed", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(1));
+    expect(businessButtons()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    countActiveMock.mockResolvedValue(1);
+    await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
+    await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+  });
+
+  it("clears the focused invoice when a page is opened from the sidebar", async () => {
+    countActiveMock.mockResolvedValue(1);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+
+    await user.click(screen.getByRole("button", { name: "Jump to invoice 42" }));
+    expect((await screen.findByTestId("focus-invoice")).textContent).toBe("42");
+
+    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", {
+        name: "Invoices",
+      }),
+    );
+    await waitFor(() => expect(screen.getByTestId("focus-invoice").textContent).toBe("none"));
+  });
+});

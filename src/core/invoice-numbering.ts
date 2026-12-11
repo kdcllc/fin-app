@@ -1,0 +1,145 @@
+/** Invoice number patterns (pure; no SQL). */
+import type { Business } from "./business-types";
+
+const TOKEN_RE = /\{([^{}]*)\}/g;
+const SEQ_TOKEN_RE = /^SEQ(?::(\d+))?$/;
+
+type Token =
+  | { type: "literal"; text: string }
+  | { type: "year4" | "year2" | "month" | "cust" }
+  | { type: "seq"; pad: number };
+
+/** Tokenise a pattern, or return an error message. */
+function tokenize(pattern: string): { tokens: Token[] } | { error: string } {
+  if (pattern.trim() === "") return { error: "Number pattern must not be empty" };
+  const tokens: Token[] = [];
+  let last = 0;
+  let seqCount = 0;
+  const pushLiteral = (text: string): string | null => {
+    if (text.includes("{") || text.includes("}")) return "Number pattern has an unmatched brace";
+    if (text) tokens.push({ type: "literal", text });
+    return null;
+  };
+  for (const match of pattern.matchAll(TOKEN_RE)) {
+    const literalError = pushLiteral(pattern.slice(last, match.index));
+    if (literalError) return { error: literalError };
+    last = match.index + match[0].length;
+    const name = match[1];
+    if (name === "YYYY") tokens.push({ type: "year4" });
+    else if (name === "YY") tokens.push({ type: "year2" });
+    else if (name === "MM") tokens.push({ type: "month" });
+    else if (name === "CUST") tokens.push({ type: "cust" });
+    else {
+      const seq = SEQ_TOKEN_RE.exec(name);
+      if (!seq) return { error: `Unknown number pattern token {${name}}` };
+      let pad = 0;
+      if (seq[1] !== undefined) {
+        pad = Number(seq[1]);
+        if (!Number.isInteger(pad) || pad < 1 || pad > 9) {
+          return { error: "{SEQ:n} padding must be between 1 and 9" };
+        }
+      }
+      seqCount += 1;
+      tokens.push({ type: "seq", pad });
+    }
+  }
+  const tailError = pushLiteral(pattern.slice(last));
+  if (tailError) return { error: tailError };
+  if (seqCount !== 1) return { error: "Number pattern must contain exactly one {SEQ} token" };
+  return { tokens };
+}
+
+export function validateNumberPattern(pattern: string): string | null {
+  const result = tokenize(pattern);
+  return "error" in result ? result.error : null;
+}
+
+function dateParts(date: string): { year: string; month: string } {
+  const match = /^(\d{4})-(\d{2})-\d{2}/.exec(date);
+  if (!match) throw new Error(`Invalid date for invoice number: ${date}`);
+  return { year: match[1], month: match[2] };
+}
+
+export function formatInvoiceNumber(
+  pattern: string,
+  ctx: { date: string; seq: number; customerExternalId?: string | null },
+): string {
+  const result = tokenize(pattern);
+  if ("error" in result) throw new Error(result.error);
+  const { year, month } = dateParts(ctx.date);
+  return result.tokens
+    .map((token) => {
+      switch (token.type) {
+        case "literal":
+          return token.text;
+        case "year4":
+          return year;
+        case "year2":
+          return year.slice(2);
+        case "month":
+          return month;
+        case "cust":
+          return ctx.customerExternalId ?? "";
+        case "seq":
+          return String(ctx.seq).padStart(token.pad, "0");
+      }
+    })
+    .join("");
+}
+
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function parseNumberSeq(
+  pattern: string,
+  number: string,
+  ctx: { date: string; customerExternalId?: string | null },
+): number | null {
+  const result = tokenize(pattern);
+  if ("error" in result) return null;
+  let year: string;
+  let month: string;
+  try {
+    ({ year, month } = dateParts(ctx.date));
+  } catch {
+    return null;
+  }
+  const source = result.tokens
+    .map((token) => {
+      switch (token.type) {
+        case "literal":
+          return escapeRegex(token.text);
+        case "year4":
+          return escapeRegex(year);
+        case "year2":
+          return escapeRegex(year.slice(2));
+        case "month":
+          return escapeRegex(month);
+        case "cust":
+          return escapeRegex(ctx.customerExternalId ?? "");
+        case "seq":
+          return token.pad > 0 ? `(\\d{${token.pad},})` : "(\\d+)";
+      }
+    })
+    .join("");
+  const match = new RegExp(`^${source}$`).exec(number);
+  if (!match) return null;
+  const seq = Number(match[1]);
+  return Number.isSafeInteger(seq) && seq >= 1 ? seq : null;
+}
+
+/** `kind` defaults to `'invoice'`. */
+export function nextNumberPreview(
+  business: Business,
+  date: string,
+  kind: "invoice" | "credit_note" = "invoice",
+): string {
+  const credit = kind === "credit_note";
+  const pattern = credit ? business.credit_number_pattern : business.number_pattern;
+  const storedSeq = credit ? business.credit_next_seq : business.next_seq;
+  const storedYear = credit ? business.credit_seq_year : business.seq_year;
+  const year = Number(dateParts(date).year);
+  const seq = business.seq_reset_yearly && storedYear !== year ? 1 : storedSeq;
+  return formatInvoiceNumber(pattern, { date, seq });
+}

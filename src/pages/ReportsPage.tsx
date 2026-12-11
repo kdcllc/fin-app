@@ -660,7 +660,7 @@ export function ReportsPage({
     wrap?.querySelector("table")?.classList.add("reports-table");
   }, []);
 
-  const hasRows = loadState === "idle" && !error && !emptyBook && rows.length > 0;
+  const hasRows = loadState === "idle" && !error && !emptyBook && !rangeInvalid && rows.length > 0;
   const showEmpty =
     loadState === "idle" && !error && !rangeInvalid && (emptyBook || rows.length === 0);
 
