@@ -1,0 +1,188 @@
+// Drive the real fin-app window over WebDriver (tauri-driver -> WebKitWebDriver) and save the
+// six site screenshots. Started by capture.sh, which owns the display, the isolated HOME/XDG
+// dirs, the demo book and every process; this file only talks HTTP to tauri-driver.
+//
+// Usage: node capture.mjs <tauri-driver url> <app binary> <output dir>
+// No npm dependencies: Node's built-in fetch speaks the W3C WebDriver protocol.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [driverUrl, appBinary, outDir] = process.argv.slice(2);
+if (!driverUrl || !appBinary || !outDir) {
+  console.error("usage: node capture.mjs <tauri-driver url> <app binary> <output dir>");
+  process.exit(2);
+}
+const WIDTH = 1600;
+const HEIGHT = 1000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function wd(method, path, body) {
+  const response = await fetch(driverUrl + path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await response.json();
+  if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(json).slice(0, 400)}`);
+  return json.value;
+}
+
+let session = null;
+const s = (path) => `/session/${session}${path}`;
+/** Run a script in the page; the body is a function body that may `return` a JSON value. */
+const js = (script, ...args) => wd("POST", s("/execute/sync"), { script, args });
+
+async function waitFor(label, script, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    try {
+      last = await js(script);
+      if (last) return last;
+    } catch (error) {
+      last = String(error);
+    }
+    await sleep(250);
+  }
+  throw new Error(`timed out waiting for ${label} (last: ${JSON.stringify(last)})`);
+}
+
+// Page-side helpers, shipped as strings (they run inside the app's webview).
+const HELPERS = `
+  const text = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim();
+  const button = (label, root = document) =>
+    [...root.querySelectorAll("button")].filter((b) => text(b) === label || b.getAttribute("aria-label") === label);
+`;
+
+async function sidebar(label) {
+  await js(
+    `const b = document.querySelector('nav[aria-label="Main"] button[aria-label="' + arguments[0] + '"]');
+     if (!b) throw new Error("no sidebar button " + arguments[0]); b.click(); return true;`,
+    label,
+  );
+}
+
+/** Click the last visible button with this label (tabs keep earlier pages mounted but hidden). */
+async function clickButton(label) {
+  const ok = await js(
+    `${HELPERS}
+     const all = button(arguments[0]).filter((b) => b.offsetParent !== null && !b.disabled);
+     if (all.length === 0) return false;
+     all[all.length - 1].click(); return true;`,
+    label,
+  );
+  if (!ok) throw new Error(`no enabled button "${label}"`);
+}
+
+async function shot(name) {
+  // Settle: no spinner or loading text, fonts loaded, two animation frames, then a pause for
+  // chart animations to finish.
+  await waitFor(
+    `${name} to settle`,
+    `return document.fonts.status === "loaded" &&
+       !document.querySelector('[role="progressbar"], .spinner, [aria-busy="true"]');`,
+    15_000,
+  ).catch(() => {});
+  await sleep(1200);
+  const png = Buffer.from(await wd("GET", s("/screenshot")), "base64");
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  if (width < 1200) throw new Error(`${name}.png is only ${width}px wide`);
+  writeFileSync(join(outDir, `${name}.png`), png);
+  console.log(`captured ${name}.png ${width}x${height}`);
+}
+
+async function main() {
+  mkdirSync(outDir, { recursive: true });
+  // tauri-driver may need a moment to listen.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const value = await wd("POST", "/session", {
+        capabilities: { alwaysMatch: { "tauri:options": { application: appBinary } } },
+      });
+      session = value.sessionId;
+      break;
+    } catch (error) {
+      if (attempt >= 40) throw error;
+      await sleep(500);
+    }
+  }
+  await wd("POST", s("/window/rect"), { x: 0, y: 0, width: WIDTH, height: HEIGHT });
+  await waitFor(
+    "the app shell",
+    `return !!document.querySelector('nav[aria-label="Main"]');`,
+    60_000,
+  );
+  const theme = await js(`return document.documentElement.getAttribute("data-theme");`);
+  if (theme !== "light") throw new Error(`expected the light theme, got ${theme}`);
+
+  // Accounts: the account tree, with the checking account selected.
+  await sidebar("Accounts");
+  await waitFor(
+    "the account tree",
+    `return [...document.querySelectorAll('tr[role="row"]')].some((r) => r.textContent.includes("Sample Bank Checking"));`,
+  );
+  await js(`[...document.querySelectorAll('tr[role="row"]')]
+    .find((r) => r.textContent.includes("Sample Bank Checking")).click(); return true;`);
+  await shot("accounts");
+
+  // Register: open the checking register and expand the latest loan payment (a split).
+  await clickButton("Open");
+  await waitFor(
+    "the register",
+    `return [...document.querySelectorAll("tr.register-row")].some((r) => r.offsetParent !== null && r.textContent.includes("Auto loan payment"));`,
+  );
+  await js(`const rows = [...document.querySelectorAll("tr.register-row")]
+      .filter((r) => r.offsetParent !== null && r.textContent.includes("Auto loan payment"));
+    const row = rows[rows.length - 1]; row.scrollIntoView({ block: "center" }); row.click(); return true;`);
+  await clickButton("Split");
+  await waitFor("the split editor", `return document.body.innerText.includes("Imbalance");`);
+  await js(`document.activeElement && document.activeElement.blur(); return true;`);
+  await shot("register");
+  await clickButton("Cancel");
+
+  // Reconcile: resume the in-progress statement for the checking account.
+  await clickButton("Reconcile");
+  await waitFor(
+    "the reconcile page",
+    `return document.body.innerText.includes("Transactions to clear") && document.body.innerText.includes("Difference");`,
+  );
+  await shot("reconcile");
+
+  // Reports, Statements (import history), Invoices.
+  await sidebar("Reports");
+  await waitFor(
+    "the report chart",
+    `return document.body.innerText.includes("Where the money goes") && !!document.querySelector("canvas, svg path");`,
+  );
+  await shot("reports");
+
+  await sidebar("Statements");
+  await waitFor("the import history", `return document.body.innerText.includes("example-visa-");`);
+  await shot("statements");
+
+  await sidebar("Invoices");
+  await waitFor(
+    "the invoice list",
+    `return document.body.innerText.includes("Acme Co") && document.body.innerText.includes("Overdue");`,
+  );
+  await shot("invoices");
+
+  await wd("DELETE", s("")).catch(() => {});
+  session = null;
+}
+
+main().catch(async (error) => {
+  console.error(`capture failed: ${error instanceof Error ? error.message : String(error)}`);
+  if (session !== null) {
+    try {
+      const png = Buffer.from(await wd("GET", s("/screenshot")), "base64");
+      writeFileSync(join(outDir, "failure.png"), png);
+      console.error(`state at failure saved to ${join(outDir, "failure.png")}`);
+    } catch {
+      // ignore
+    }
+    await wd("DELETE", s("")).catch(() => {});
+  }
+  process.exit(1);
+});

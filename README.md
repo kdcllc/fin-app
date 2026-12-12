@@ -14,8 +14,7 @@ GnuCash books, so you can bring your history with you.
 [Quick start](#quick-start) · [Feature reference](#feature-reference) ·
 [Build from source](#development-environment)
 
-<!-- Screenshot: once site/screenshots/accounts.png exists, show it here with
-     ![The Accounts page in fin-app](site/screenshots/accounts.png) -->
+![The Accounts page in fin-app](site/screenshots/accounts.png)
 
 ## Who it's for
 
@@ -386,6 +385,7 @@ lookup error above and restart using the command in this section.
 - `docs/RESEARCH.md` — research report the project plan is based on
 - `docs/design-system.md` — design tokens, themes, shared components, and the page standard
 - `site/` — the project website, published to GitHub Pages by `.github/workflows/pages.yml`
+- `scripts/site-screenshots/` — regenerates the site screenshots from a made-up demo book; see its README
 - `docs/RELEASING.md` — release runbook (minisign-signed updater artifacts; OS installers unsigned)
 - `_memory/work/goals/` — goal and task scratch (gitignored)
 - `goals/` — legacy pre-kit goal archive (read-only history)

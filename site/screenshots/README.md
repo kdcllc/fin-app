@@ -1,13 +1,16 @@
 # Site screenshots
 
-The site shows these files when they exist; until then each slot shows a placeholder.
-Capture them from a demo book (never a real one) at about 1600×1000, light theme:
+The site shows these files; a slot shows a placeholder when its file is missing. They are
+captured from the real app running on a fictitious demo book (never a real one) at
+1600×1000, light theme. To regenerate them, run `scripts/site-screenshots/capture.sh` from
+the repository root — see [scripts/site-screenshots/README.md](../../scripts/site-screenshots/README.md)
+for prerequisites and options.
 
-| File | Page |
-| --- | --- |
-| `accounts.png` | Accounts |
-| `register.png` | Register (one account, a few transactions, one split expanded) |
-| `reconcile.png` | Reconcile (a statement in progress) |
-| `reports.png` | Reports |
-| `statements.png` | Statements (review step of an import) |
-| `invoices.png` | Invoices |
+| File             | Page                                                           |
+| ---------------- | -------------------------------------------------------------- |
+| `accounts.png`   | Accounts                                                       |
+| `register.png`   | Register (Sample Bank Checking, a split loan payment expanded) |
+| `reconcile.png`  | Reconcile (a statement in progress)                            |
+| `reports.png`    | Reports                                                        |
+| `statements.png` | Statements (import history with an imported card statement)    |
+| `invoices.png`   | Invoices                                                       |
