@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>fin-app · Private, local-first personal finance for your desktop</title>
+    <meta
+      name="description"
+      content="fin-app is a free, open-source desktop app for household and small-business finances. Double-entry ledger, statement import, reconciliation, reports and invoicing, all stored on your own computer."
+    />
+    <meta property="og:title" content="fin-app" />
+    <meta
+      property="og:description"
+      content="Private, local-first personal finance for Windows, macOS and Linux. No cloud, no subscription."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="wrap topbar__inner">
+        <a class="brand" href="#top"><img src="icon.svg" alt="" width="28" height="28" /> fin-app</a>
+        <nav aria-label="Sections">
+          <a href="#features">Features</a>
+          <a href="#screenshots">Screenshots</a>
+          <a href="#download">Download</a>
+          <a href="#quick-start">Quick start</a>
+          <a href="https://github.com/kdcllc/fin-app">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="wrap hero__inner">
+          <div class="hero__text">
+            <h1>Your money, on your own computer.</h1>
+            <p class="lead">
+              fin-app is a free, open-source desktop app for household and small-business
+              finances. Import your statements, reconcile them, and see where the money goes,
+              with every byte kept on your machine.
+            </p>
+            <p class="hero__actions">
+              <a class="button button--primary" href="#download">Download for free</a>
+              <a class="button" href="https://github.com/kdcllc/fin-app">View on GitHub</a>
+            </p>
+            <p class="muted small">
+              Windows · macOS (Apple Silicon) · Linux · MIT licence ·
+              <span data-latest-version>latest release</span>
+            </p>
+          </div>
+          <figure class="shot shot--hero">
+            <img src="screenshots/accounts.png" alt="The Accounts page in fin-app" loading="eager" />
+          </figure>
+        </div>
+      </section>
+
+      <section class="pillars wrap" aria-label="Why fin-app">
+        <div>
+          <h2>No cloud</h2>
+          <p>Your book is a single file on your computer or your own network drive. No sign-up, no server, no subscription.</p>
+        </div>
+        <div>
+          <h2>Real bookkeeping</h2>
+          <p>A double-entry ledger and a GnuCash-style register, so every balance adds up and every transaction has a home.</p>
+        </div>
+        <div>
+          <h2>Bring your history</h2>
+          <p>Import bank statements, old spreadsheets and GnuCash books. Lines that can't be read are listed, never dropped.</p>
+        </div>
+      </section>
+
+      <section id="features" class="section">
+        <div class="wrap">
+          <h2 class="section__title">What you can do</h2>
+          <div class="grid">
+            <article class="card">
+              <h3>Accounts and register</h3>
+              <p>Bank, card, loan, income and expense accounts in one tree. Edit transactions inline, split them across categories, and watch the running balance.</p>
+            </article>
+            <article class="card">
+              <h3>Statement import</h3>
+              <p>OFX, QFX, CSV and PDF statements, with OCR for scanned PDFs. Review every line first; duplicates are flagged and can be linked instead of imported twice.</p>
+            </article>
+            <article class="card">
+              <h3>Reconciliation</h3>
+              <p>Enter the statement's ending balance and tick transactions until the difference is $0.00. Every reconciliation is kept in a history.</p>
+            </article>
+            <article class="card">
+              <h3>Reports</h3>
+              <p>Spending by category, payee, account and year, with trends over time. Saved account views let you focus on just your cards or just your bank.</p>
+            </article>
+            <article class="card">
+              <h3>Business</h3>
+              <p>Invoices as PDF and XLSX, estimates, recurring invoices, a time log, deposit matching, receivables aging and a 1099 reconciliation.</p>
+            </article>
+            <article class="card">
+              <h3>Ask, privately</h3>
+              <p>Chat with a local <a href="https://ollama.com">Ollama</a> model about your book. Cloud models are refused, and any change it suggests waits for your approval.</p>
+            </article>
+            <article class="card">
+              <h3>GnuCash friendly</h3>
+              <p>Import a whole GnuCash book once, or link one and map its accounts. GnuCash files are only ever read.</p>
+            </article>
+            <article class="card">
+              <h3>Backups and sharing</h3>
+              <p>Automatic timestamped backups with one-click restore. Optionally keep the book on a network drive and use it from several computers.</p>
+            </article>
+            <article class="card">
+              <h3>Taxes</h3>
+              <p>Assign tax lines to accounts and export a TXF file for your tax software.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="screenshots" class="section section--alt">
+        <div class="wrap">
+          <h2 class="section__title">A look inside</h2>
+          <div class="gallery">
+            <figure class="shot">
+              <img src="screenshots/register.png" alt="The Register page showing an account's transactions and a split" loading="lazy" />
+              <figcaption>Register: inline editing, splits and a running balance.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img src="screenshots/reconcile.png" alt="The Reconcile page with a statement in progress" loading="lazy" />
+              <figcaption>Reconcile: tick until the difference is $0.00.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img src="screenshots/reports.png" alt="The Reports page with spending by category" loading="lazy" />
+              <figcaption>Reports: by category, payee, account and year.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img src="screenshots/statements.png" alt="Reviewing an imported bank statement" loading="lazy" />
+              <figcaption>Statements: review every line before it's saved.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img src="screenshots/invoices.png" alt="The Invoices page" loading="lazy" />
+              <figcaption>Invoices: issue, track and get paid.</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="download" class="section">
+        <div class="wrap">
+          <h2 class="section__title">Download</h2>
+          <p class="muted center">
+            <span data-latest-version>The latest release</span> is free.
+            Pick your system:
+          </p>
+          <div class="downloads">
+            <a class="download" data-asset="windows" href="https://github.com/kdcllc/fin-app/releases/latest">
+              <strong>Windows</strong>
+              <span>10 and 11, 64-bit installer</span>
+            </a>
+            <a class="download" data-asset="mac" href="https://github.com/kdcllc/fin-app/releases/latest">
+              <strong>macOS</strong>
+              <span>Apple Silicon (.dmg)</span>
+            </a>
+            <a class="download" data-asset="linux" href="https://github.com/kdcllc/fin-app/releases/latest">
+              <strong>Linux</strong>
+              <span>AppImage (any distro)</span>
+            </a>
+          </div>
+          <p class="center small">
+            Also available: <a data-asset="msi" href="https://github.com/kdcllc/fin-app/releases/latest">.msi</a> ·
+            <a data-asset="deb" href="https://github.com/kdcllc/fin-app/releases/latest">.deb</a> ·
+            <a data-asset="rpm" href="https://github.com/kdcllc/fin-app/releases/latest">.rpm</a> ·
+            <a href="https://github.com/kdcllc/fin-app/releases">all releases</a>
+          </p>
+          <div class="note">
+            <h3>First launch</h3>
+            <p>
+              The installers aren't signed with a Windows or Apple certificate, so your system
+              warns you once.
+            </p>
+            <ul>
+              <li><strong>Windows:</strong> on "Windows protected your PC", click <em>More info</em>, then <em>Run anyway</em>.</li>
+              <li><strong>macOS:</strong> right-click the app, choose <em>Open</em>, then confirm <em>Open</em>.</li>
+            </ul>
+            <p>After that, fin-app updates itself, and every update is signature-checked before it installs.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="quick-start" class="section section--alt">
+        <div class="wrap narrow">
+          <h2 class="section__title">Quick start</h2>
+          <ol class="steps">
+            <li>
+              <h3>Pick a folder for your book</h3>
+              <p>On first run, choose where to keep your book, a single file that holds all your data. Documents is a good place. Use <em>Open a shared book…</em> for a network folder.</p>
+            </li>
+            <li>
+              <h3>Add your accounts</h3>
+              <p>On the Accounts page, add your bank, card and loan accounts with their opening balances. Coming from GnuCash? Use GnuCash → Full import instead.</p>
+            </li>
+            <li>
+              <h3>Import a statement</h3>
+              <p>On the Statements page, pick the OFX, QFX, CSV or PDF file your bank gives you, check the lines, and commit them.</p>
+            </li>
+            <li>
+              <h3>Reconcile</h3>
+              <p>Open Reconcile for that account, enter the statement's ending balance, and tick transactions until the difference is $0.00.</p>
+            </li>
+            <li>
+              <h3>See where it went</h3>
+              <p>Open Reports for spending by category, payee and month.</p>
+            </li>
+          </ol>
+          <p class="muted">
+            Want the Ask page? Install <a href="https://ollama.com">Ollama</a>, then pick a model under Settings → AI assistant.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer__inner">
+        <p>fin-app is open source under the <a href="https://github.com/kdcllc/fin-app/blob/main/LICENSE">MIT licence</a>. © 2026 King David Consulting LLC.</p>
+        <p>
+          <a href="https://github.com/kdcllc/fin-app">Source</a> ·
+          <a href="https://github.com/kdcllc/fin-app/issues">Report a problem</a> ·
+          <a href="https://github.com/kdcllc/fin-app#development-environment">Build from source</a>
+        </p>
+      </div>
+    </footer>
+
+    <script src="site.js" defer></script>
+  </body>
+</html>
