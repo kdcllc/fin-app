@@ -1,5 +1,5 @@
 /** Invoice number patterns (pure; no SQL). */
-import type { Business } from "./business-types";
+import type { Business, Customer } from "./business-types";
 import { ValidationError } from "./errors";
 
 const TOKEN_RE = /\{([^{}]*)\}/g;
@@ -130,17 +130,30 @@ export function parseNumberSeq(
   return Number.isSafeInteger(seq) && seq >= 1 ? seq : null;
 }
 
-/** `kind` defaults to `'invoice'`. */
+/**
+ * `kind` defaults to `'invoice'`. With a `customer` the `{CUST}` token uses its code; when the
+ * business scope is `'customer'` (invoices only) the customer's own counter drives the sequence.
+ */
 export function nextNumberPreview(
   business: Business,
   date: string,
   kind: "invoice" | "credit_note" = "invoice",
+  customer?: Customer | null,
 ): string {
   const credit = kind === "credit_note";
   const pattern = credit ? business.credit_number_pattern : business.number_pattern;
-  const storedSeq = credit ? business.credit_next_seq : business.next_seq;
-  const storedYear = credit ? business.credit_seq_year : business.seq_year;
+  const perCustomer = !credit && customer != null && business.seq_scope === "customer";
+  let storedSeq = credit ? business.credit_next_seq : business.next_seq;
+  let storedYear = credit ? business.credit_seq_year : business.seq_year;
+  if (perCustomer) {
+    storedSeq = customer.next_seq;
+    storedYear = customer.seq_year;
+  }
   const year = Number(dateParts(date).year);
   const seq = business.seq_reset_yearly && storedYear !== year ? 1 : storedSeq;
-  return formatInvoiceNumber(pattern, { date, seq });
+  return formatInvoiceNumber(pattern, {
+    date,
+    seq,
+    customerExternalId: customer?.external_id ?? null,
+  });
 }

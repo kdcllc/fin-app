@@ -41,6 +41,18 @@
   --color-info: #1d4f91;
   --color-info-bg: #e4edfa;
 
+  --color-status-paid: #047857;
+  --color-status-paid-bg: #ecfdf5;
+  --color-status-overdue: #b91c1c;
+  --color-status-overdue-bg: #fef2f2;
+  --color-status-draft: #475569;
+  --color-status-draft-bg: #f1f5f9;
+  --color-status-void: #4b5563;
+  --color-status-void-bg: #f3f4f6;
+  --color-status-sent: #1d4ed8;
+  --color-status-sent-bg: #eff6ff;
+  --color-brand-navy: #1e3a5f;
+
   /* Ledger */
   --color-row-band: #f2f4f8;
   --color-row-selected: #dbe6fb;
@@ -153,6 +165,18 @@
   --color-info: #8db5f5;
   --color-info-bg: #172640;
 
+  --color-status-paid: #6ee7b7;
+  --color-status-paid-bg: #12301f;
+  --color-status-overdue: #fca5a5;
+  --color-status-overdue-bg: #3a1a19;
+  --color-status-draft: #cbd5e1;
+  --color-status-draft-bg: #262c36;
+  --color-status-void: #b6bdc9;
+  --color-status-void-bg: #2a2d33;
+  --color-status-sent: #93c5fd;
+  --color-status-sent-bg: #172640;
+  --color-brand-navy: #8fb0dc;
+
   --color-row-band: #1a1e25;
   --color-row-selected: #1f3257;
   --color-row-editing: #3a3216;
@@ -193,6 +217,18 @@
     --color-warning-bg: #3a2e0d;
     --color-info: #8db5f5;
     --color-info-bg: #172640;
+
+    --color-status-paid: #6ee7b7;
+    --color-status-paid-bg: #12301f;
+    --color-status-overdue: #fca5a5;
+    --color-status-overdue-bg: #3a1a19;
+    --color-status-draft: #cbd5e1;
+    --color-status-draft-bg: #262c36;
+    --color-status-void: #b6bdc9;
+    --color-status-void-bg: #2a2d33;
+    --color-status-sent: #93c5fd;
+    --color-status-sent-bg: #172640;
+    --color-brand-navy: #8fb0dc;
 
     --color-row-band: #1a1e25;
     --color-row-selected: #1f3257;

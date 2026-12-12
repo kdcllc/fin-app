@@ -75,7 +75,10 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   `statements/<account>/<year>/` next to the book (next to the shared book when shared);
   identical content is not copied twice, an existing archived file is never overwritten,
   the copy runs in the background after a statement import commits, and a failed copy
-  shows a warning while the import stays; spreadsheet imports are archived the same way (under "Spreadsheet imports" when rows span several accounts). Import history has "Show archived file", and lists past imports with undo, which is refused once any of its
+  shows a warning while the import stays; statement archives are named
+  `<Account> YYYY-MM.ext` (the statement period's end month; without a valid period end the original name is kept), a name collision adds a
+  ` (n)` suffix, and on opening a writable book a background pass renames older statement
+  archives the same way ("Renamed N statement files"); spreadsheet imports are archived the same way (under "Spreadsheet imports" when rows span several accounts) but keep their source file names. Import history has "Show archived file", and lists past imports with undo, which is refused once any of its
   transactions is reconciled (`y`). Reconcile is prefilled from an OFX statement balance,
   and the Reconcile page has a "Record empty statement" button. Only USD statements are
   imported, OFX/QFX/CSV files over 10 MiB are refused, PDFs over 25 MiB or 60 pages are
@@ -132,7 +135,7 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Ask page** — a local chat over the open book. It uses only a local Ollama model over
@@ -141,8 +144,12 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   a figure is not found). Tax answers carry a "not tax advice" disclaimer. Chat history is
   saved in the book. Without Ollama the page asks you to set it up in Settings. The assistant can also propose
   changes (categories, payees, memos, reconcile marks, and tax lines); proposals are
-  staged and shown as cards in the chat, and nothing changes the book until you commit
-  them on the Proposals page. The chat, and any request in flight, survive switching
+  staged and shown as cards in the chat, and no ledger change is made until you commit
+  them on the Proposals page. When a business exists, the assistant can also read
+  customers, invoices, receivables, unbilled time, estimates and revenue, and prepare
+  business actions (such as creating or issuing an invoice); a prepared action shows a
+  Confirm/Cancel card in the chat and is written only when you click Confirm. The outcome
+  is kept with the chat and the assistant remembers it. The chat, and any request in flight, survive switching
   to other pages; reopening restores the last conversation, and an "interrupted" notice
   appears if a request could not finish.
 - **Proposals page** — a Staged view and a History view of change sets. Accept or reject
@@ -164,17 +171,26 @@ SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
   have no code.
 - **Business** — a sidebar section (hidden until an active business exists) with Invoices,
   Estimates, Customers, Time Log, Deposits & Matching, Receivables, and Business Reports;
-  Settings → Business manages one or
+  the Business settings page (also opened from the Settings "Business" card, whose button reads
+  "Set up your business" when none exists) manages one or
   more businesses with a default business, each with a logo (PNG, up to 1 MB), an invoice
-  numbering pattern (optionally reset yearly), payment terms, payment instructions, a tax
+  numbering pattern (optionally reset yearly, and numbered per business or per customer —
+  per customer needs `{CUST}` in the pattern and uses each customer's code, 1–20 letters,
+  digits, `-` or `_`, unique per business — with its own counter), payment terms, payment instructions, a tax
   rate, deposit accounts, and custom fields printed on invoices, plus an estimate numbering
   pattern and validity (days), email templates (invoice, reminder, estimate), and a late-fee
   rule (none, percent or flat, after a number of days). Invoices have hourly,
   item, and expense lines with tax and discount; you can issue, mark sent, void, create a
   credit note, write off, or duplicate an invoice, and back-fill a past invoice with its
-  own number and attach its original file. A PDF and an XLSX are generated into
-  `invoices/<customer>/<year>/` next to the book (next to the shared book when shared);
-  an existing file is never overwritten, and an unchanged invoice is not regenerated.
+  own number and attach its original file; a number can also be typed when issuing, with a
+  preview of the next number. An invoice can be deleted after typed confirmation when it has no payments or credit notes
+  and is not the source of a recurring schedule (a credit note only while draft or void); this removes its archived files that no
+  other document uses; numbers are not reused. The invoices list has a summary strip, status
+  chips, search and a row Actions menu, and the invoice detail shows Amount due (open), Paid or Total by state with a
+  primary action and a More actions menu. A PDF and an XLSX are generated into
+  `invoices/<customer>/<year>/` next to the book (next to the shared book when shared),
+  the PDF with a classic letterhead layout, a bordered line table, "Page x of y" and a
+  DRAFT, PAID or VOID stamp; an existing file is never overwritten, and an unchanged invoice is not regenerated.
   Payments are tracked on a cash basis by linking existing ledger deposits (the ledger
   is never changed): Deposits & Matching suggests matches, including one deposit paying
   several invoices, lets you link a deposit by hand, including partial amounts, and lets you ignore

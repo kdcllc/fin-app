@@ -11,14 +11,21 @@ import {
   Field,
   InlineAlert,
   Money,
+  OverflowMenu,
   PageHeader,
   Select,
+  StatCard,
   TextInput,
+  type OverflowMenuItem,
   type DataTableColumn,
 } from "../../components";
 import {
+  canDeleteInvoice,
+  deleteInvoice,
   formatLocalIsoDate,
   generateDueRecurringDrafts,
+  getInvoiceDetail,
+  hasRecurringSource,
   listCustomers,
   listInvoices,
   type Customer,
@@ -26,8 +33,10 @@ import {
   type InvoiceWithBalance,
   type RecurringRunResult,
 } from "../../core";
+import { deleteInvoiceFiles } from "../../invoice-files";
 import type { BusinessPageProps } from "../../shell/pages";
 import { BusinessPicker } from "./BusinessPicker";
+import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
 import { InvoiceDetail, StatusBadge } from "./InvoiceDetail";
 import { InvoiceEditor } from "./InvoiceEditor";
 import { InvoiceXlsxImportWizard } from "./InvoiceXlsxImportWizard";
@@ -58,15 +67,35 @@ function errorMessage(e: unknown): string {
 /** Outcome of the once-per-business recurring catch-up; never rejects. */
 type GenerationOutcome = { result: RecurringRunResult } | { error: string };
 
+/** Delete eligibility of one row, fetched when its actions menu opens. */
+type Eligibility = "pending" | "failed" | { deletable: boolean; fileNames: string[] };
+
+interface DeleteTarget {
+  id: number;
+  number: string | null;
+  fileNames: string[];
+}
+
+function basename(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] ?? path;
+}
+
+function countLabel(n: number): string {
+  return `${n} invoice${n === 1 ? "" : "s"}`;
+}
+
 type View =
   { kind: "list" } | { kind: "detail"; id: number } | { kind: "editor"; id: number | null };
 
-export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
+export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPageProps) {
   const [businessId, setBusinessId] = useState<number | null>(null);
   const [view, setView] = useState<View>({ kind: "list" });
   const [invoices, setInvoices] = useState<InvoiceWithBalance[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // Whether the business has any invoice in any year (the year filter must not fake a first run).
+  const [anyInvoices, setAnyInvoices] = useState(false);
   const [statuses, setStatuses] = useState<Set<InvoiceDisplayStatus>>(
     () => new Set(DEFAULT_STATUSES),
   );
@@ -82,6 +111,12 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [eligibility, setEligibility] = useState<Record<number, Eligibility>>({});
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [fileWarnings, setFileWarnings] = useState<{ path: string; message: string | null }[]>([]);
+  // A delete notice waits here until the reloaded list commits (then it is shown with it).
+  const pendingNotice = useRef<string | null>(null);
   const reload = useCallback(() => setTick((n) => n + 1), []);
 
   // Open the focused invoice when the prop changes (adjust state during render, not in an effect).
@@ -129,9 +164,16 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
         const seen = new Set(list.map((i) => i.id));
         const drafts = undated.filter((i) => i.issue_date === null && !seen.has(i.id));
         setInvoices([...drafts, ...list]);
+        // With a year set, `undated` is the all-years query; otherwise `list` already is.
+        setAnyInvoices((year === null ? list : undated).length > 0);
         setCustomers(custs);
+        setEligibility({});
         setLoaded(true);
         setPageError(null);
+        if (pendingNotice.current !== null) {
+          setNotice(pendingNotice.current);
+          pendingNotice.current = null;
+        }
         if (reported.current !== businessId) {
           reported.current = businessId;
           const issues: string[] = [];
@@ -180,6 +222,113 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
     }
     return { invoiced, paid, open };
   }, [rows]);
+
+  // Summary strip: from the loaded list (not the status chips), so it follows the business filter.
+  const summary = useMemo(() => {
+    let outstanding = 0;
+    let overdue = 0;
+    let overdueCount = 0;
+    let drafts = 0;
+    for (const inv of invoices) {
+      if (inv.status === "draft") drafts += 1;
+      if (inv.kind !== "invoice") continue;
+      const status = inv.display_status;
+      if (status !== "sent" && status !== "partial" && status !== "overdue") continue;
+      outstanding += inv.balance_cents;
+      if (status === "overdue") {
+        overdue += inv.balance_cents;
+        overdueCount += 1;
+      }
+    }
+    return { outstanding, overdue, overdueCount, drafts };
+  }, [invoices]);
+
+  const defaultStatuses =
+    statuses.size === DEFAULT_STATUSES.length && DEFAULT_STATUSES.every((s) => statuses.has(s));
+  const sourceFilterActive = customerFilter !== "" || text.trim() !== "";
+  const firstRun = loaded && !anyInvoices && !sourceFilterActive;
+
+  function clearFilters() {
+    setStatuses(new Set(DEFAULT_STATUSES));
+    setCustomerFilter("");
+    setText("");
+    setYearText("");
+  }
+
+  /** Loads delete eligibility for a row; called when its actions menu opens. */
+  function loadEligibility(id: number) {
+    if (eligibility[id] !== undefined) return;
+    setEligibility((prev) => ({ ...prev, [id]: "pending" }));
+    void (async () => {
+      try {
+        const [detail, recurring] = await Promise.all([
+          getInvoiceDetail(repos, id),
+          hasRecurringSource(repos, id),
+        ]);
+        const result: Eligibility =
+          detail === null
+            ? { deletable: false, fileNames: [] }
+            : {
+                deletable: canDeleteInvoice(detail, recurring).ok,
+                fileNames: detail.documents.map((doc) => basename(doc.archived_path)),
+              };
+        setEligibility((prev) => ({ ...prev, [id]: result }));
+      } catch {
+        setEligibility((prev) => ({ ...prev, [id]: "failed" }));
+      }
+    })();
+  }
+
+  function rowMenuItems(inv: InvoiceWithBalance): OverflowMenuItem[] {
+    const items: OverflowMenuItem[] = [
+      { label: "Open", onSelect: () => setView({ kind: "detail", id: inv.id }) },
+    ];
+    const info = eligibility[inv.id];
+    if (info === "pending") {
+      items.push({ label: "Checking delete options…", disabled: true, onSelect: () => {} });
+    } else if (info === "failed") {
+      items.push({ label: "Couldn't check delete options", disabled: true, onSelect: () => {} });
+    } else if (info !== undefined && info.deletable) {
+      items.push({
+        label: "Delete…",
+        tone: "danger",
+        separatorBefore: true,
+        onSelect: () =>
+          setDeleteTarget({ id: inv.id, number: inv.number, fileNames: info.fileNames }),
+      });
+    }
+    return items;
+  }
+
+  async function confirmDelete() {
+    if (deleteTarget === null) return;
+    const target = deleteTarget;
+    setDeleteBusy(true);
+    setNotice(null);
+    setFileWarnings([]);
+    pendingNotice.current = null;
+    try {
+      const { deletedDocumentPaths } = await deleteInvoice(repos, target.id);
+      let failed: { path: string; message: string | null }[] = [];
+      if (deletedDocumentPaths.length > 0) {
+        try {
+          const results = await deleteInvoiceFiles(deletedDocumentPaths);
+          failed = results.filter((r) => r.status === "error");
+        } catch (e) {
+          failed = deletedDocumentPaths.map((path) => ({ path, message: errorMessage(e) }));
+        }
+      }
+      setDeleteTarget(null);
+      setFileWarnings(failed);
+      pendingNotice.current = `Invoice ${target.number ?? `draft #${target.id}`} deleted.`;
+      reload();
+    } catch (e) {
+      setDeleteTarget(null);
+      setPageError(errorMessage(e));
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
 
   function toggleStatus(status: InvoiceDisplayStatus) {
     setStatuses((prev) => {
@@ -231,6 +380,30 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
       cell: (i) => (i.kind === "invoice" ? <Money cents={i.balance_cents} tone="none" /> : ""),
     },
     { id: "status", header: "Status", cell: (i) => <StatusBadge status={i.display_status} /> },
+    {
+      id: "actions",
+      header: "Actions",
+      align: "end",
+      cell: (i) => (
+        // Eligibility is fetched when the menu opens (click or ArrowDown on the trigger).
+        <div
+          className="invoices-list__actions"
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("[aria-haspopup='menu']")) loadEligibility(i.id);
+          }}
+          onKeyDown={(e) => {
+            if (
+              e.key === "ArrowDown" &&
+              (e.target as HTMLElement).closest("[aria-haspopup='menu']")
+            ) {
+              loadEligibility(i.id);
+            }
+          }}
+        >
+          <OverflowMenu label={`Actions for ${i.number ?? "draft"}`} items={rowMenuItems(i)} />
+        </div>
+      ),
+    },
   ];
 
   const backToList = () => {
@@ -266,22 +439,37 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
         onEditDraft={(id) => setView({ kind: "editor", id })}
         onChanged={reload}
         onOpenInvoice={(id) => setView({ kind: "detail", id })}
+        onOpenCustomers={() => onOpenPage("customers")}
+        onDeleted={(message) => {
+          pendingNotice.current = message;
+          reload();
+        }}
       />
     );
   } else {
     body = (
-      <>
-        <div className="toolbar-row" role="group" aria-label="Status filter">
+      <div className="invoices-list">
+        <div className="invoices-list__summary" role="group" aria-label="Invoice summary">
+          <StatCard label="Outstanding" value={<Money cents={summary.outstanding} tone="none" />} />
+          <StatCard
+            label="Overdue"
+            value={<Money cents={summary.overdue} tone="none" />}
+            delta={countLabel(summary.overdueCount)}
+            tone={summary.overdueCount > 0 ? "negative" : "neutral"}
+          />
+          <StatCard label="Drafts" value={summary.drafts} />
+        </div>
+        <div className="invoices-list__chips" role="group" aria-label="Status filter">
           {ALL_STATUSES.map((status) => (
-            <Button
+            <button
               key={status}
-              size="sm"
-              variant={statuses.has(status) ? "primary" : "secondary"}
+              type="button"
+              className="invoices-list__chip"
               aria-pressed={statuses.has(status)}
               onClick={() => toggleStatus(status)}
             >
               {STATUS_TEXT[status]}
-            </Button>
+            </button>
           ))}
         </div>
         <div className="toolbar-row">
@@ -298,28 +486,77 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
           <Field label="Year" hint="Blank for all years.">
             <TextInput
               inputMode="numeric"
+              name="invoice-year"
+              autoComplete="off"
+              placeholder="e.g. 2026…"
               value={yearText}
               onChange={(e) => setYearText(e.target.value)}
             />
           </Field>
           <Field label="Search invoices">
-            <TextInput value={text} onChange={(e) => setText(e.target.value)} />
+            <TextInput
+              type="search"
+              name="invoice-search"
+              autoComplete="off"
+              placeholder="e.g. INV-0042 or Alpha Co…"
+              spellCheck={false}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
           </Field>
         </div>
+        {!loaded && <p role="status">Loading invoices…</p>}
         {loaded && (
           <>
+            <p className="invoices-list__count" aria-live="polite">
+              {countLabel(rows.length)}
+            </p>
+            {fileWarnings.length > 0 && (
+              <InlineAlert tone="warning" title="Some archived files could not be removed">
+                <ul aria-label="Files not removed">
+                  {fileWarnings.map((f) => (
+                    <li key={f.path}>
+                      {basename(f.path)}
+                      {f.message ? ` — ${f.message}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </InlineAlert>
+            )}
             <DataTable
               aria-label="Invoices"
+              className="invoices-list__table"
               columns={columns}
               rows={rows}
               getRowId={(i) => String(i.id)}
               zebra
               onSelect={(id) => setView({ kind: "detail", id: Number(id) })}
               emptyState={
-                <EmptyState
-                  title="No invoices"
-                  description="Adjust the filters or create a new invoice."
-                />
+                firstRun ? (
+                  <EmptyState
+                    title="No invoices"
+                    description="Create your first invoice to start tracking what you are owed."
+                    action={
+                      <Button
+                        variant="primary"
+                        icon={<Plus size={14} />}
+                        onClick={() => setView({ kind: "editor", id: null })}
+                      >
+                        Create first invoice
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <EmptyState
+                    title="No invoices match these filters"
+                    description={
+                      defaultStatuses && !sourceFilterActive
+                        ? "Adjust the year filter or create a new invoice."
+                        : "Try different statuses, customer or search text."
+                    }
+                    action={<Button onClick={clearFilters}>Clear filters</Button>}
+                  />
+                )
               }
             />
             <div className="toolbar-row" role="group" aria-label="Invoice totals">
@@ -335,7 +572,15 @@ export function InvoicesPage({ repos, focusInvoiceId }: BusinessPageProps) {
             </div>
           </>
         )}
-      </>
+        <DeleteInvoiceDialog
+          open={deleteTarget !== null}
+          invoiceNumber={deleteTarget?.number ?? null}
+          fileNames={deleteTarget?.fileNames ?? []}
+          busy={deleteBusy}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      </div>
     );
   }
 

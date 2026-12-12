@@ -92,6 +92,12 @@ async function issued(cents: number, issueDate: string, customerId = alpha.id) {
 
 const iso = (offsetFromToday: number) => addDaysIso(TODAY, offsetFromToday);
 
+/** Opens "More actions" and picks the menu item by its (unchanged) accessible name. */
+async function menuAction(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
+
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 15, 12, 0, 0));
@@ -204,7 +210,7 @@ describe("invoices page walk: recurring drafts, drafts first, remind", () => {
     // remind the overdue invoice from its detail
     await user.click(within(table).getByText(overdue.number as string));
     await screen.findByRole("region", { name: "Invoice detail" });
-    await user.click(screen.getByRole("button", { name: "Remind" }));
+    await menuAction(user, "Remind");
     expect(await screen.findByText(/Reminder email opened/)).toBeTruthy();
     expect(decodeURIComponent(opener.openUrl.mock.calls[0][0])).toContain("1 days overdue");
     const reminders = await listReminders(repos, overdue.id);

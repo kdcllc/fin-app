@@ -9,6 +9,7 @@ import type {
   LlmToolSpec,
 } from "./llm-types";
 import type { ChatRepo } from "./repositories/chat";
+import { BUSINESS_TOOL_PREFIX } from "./agent-business-tools";
 
 export const MAX_TOOL_ROUNDS = 8;
 const MAX_HISTORY_MESSAGES = 12;
@@ -31,6 +32,17 @@ export const PROPOSAL_PROMPT = [
   "The propose_* tools only stage changes; the user must review them on the Proposals page.",
   "Never claim a change was made, only that it was proposed for review.",
   "Never propose amount changes.",
+].join("\n");
+
+/** Appended to the system prompt only when `prepare_*` business tools are offered. */
+export const BUSINESS_PROMPT = [
+  "The prepare_* tools only prepare an action; nothing is written until the user presses Confirm on the card shown under your reply.",
+  'Never say an action was done, created, sent or recorded. Say "review and confirm the card" instead.',
+  "If required information is missing, ask for it in one short question at a time; never guess names, amounts, rates or dates.",
+  "For a new customer ask for the name (required), then company, billing email(s), address, default hourly rate, payment terms and customer code before preparing.",
+  "Invoice lines are hours times rate: use the rate the user gives, else the customer's default hourly rate; if neither exists, ask for the rate.",
+  'Dates are YYYY-MM-DD; resolve words like "last month" or "yesterday" against today\'s date.',
+  'Copy money values from the tool results\' "display" strings and the card summary; never compute them yourself.',
 ].join("\n");
 
 export const TAX_DISCLAIMER =
@@ -142,13 +154,37 @@ function addDisplay(display: string, out: Set<string>): void {
   if (n.startsWith("-$")) out.add(n.slice(1));
 }
 
+/** Money figures inside a prepared action's summary (title, line values, warnings). */
+function collectSummaryFigures(summary: unknown, out: Set<string>): void {
+  if (typeof summary !== "object" || summary === null) return;
+  const s = summary as { title?: unknown; lines?: unknown; warnings?: unknown };
+  const strings: string[] = [];
+  if (typeof s.title === "string") strings.push(s.title);
+  if (Array.isArray(s.warnings)) {
+    for (const w of s.warnings) if (typeof w === "string") strings.push(w);
+  }
+  if (Array.isArray(s.lines)) {
+    for (const l of s.lines) {
+      const line = l as { label?: unknown; value?: unknown } | null;
+      if (typeof line?.label === "string") strings.push(line.label);
+      if (typeof line?.value === "string") strings.push(line.value);
+    }
+  }
+  for (const str of strings) {
+    for (const m of str.matchAll(MONEY)) addDisplay(m[0], out);
+  }
+}
+
 function collectDisplays(value: unknown, out: Set<string>): void {
   if (Array.isArray(value)) {
     for (const v of value) collectDisplays(v, out);
   } else if (typeof value === "object" && value !== null) {
     for (const [k, v] of Object.entries(value)) {
       if (k === "display" && typeof v === "string") addDisplay(v, out);
-      else collectDisplays(v, out);
+      else if (k === "summary") {
+        collectSummaryFigures(v, out);
+        collectDisplays(v, out);
+      } else collectDisplays(v, out);
     }
   }
 }
@@ -209,6 +245,22 @@ function messageChars(m: LlmMessage): number {
   return m.content.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0);
 }
 
+/**
+ * History budget, in the same chars/4 estimated tokens as before:
+ * - input budget = floor(numCtx * HISTORY_BUDGET_FRACTION). 0.75 leaves 25% of the window
+ *   (>= 4,096 estimated tokens at the default numCtx 16384) for in-turn tool rounds and the answer.
+ *   It was 0.5 until the business tools (~10k chars of specs) made the fixed part alone
+ *   exceed that, which silently dropped every prior message.
+ * - keep-last-exchange: the most recent complete exchange (the last user message plus the
+ *   assistant/tool messages after it) is never dropped while `fixed + exchange <=
+ *   numCtx * KEEP_EXCHANGE_FRACTION`. That trades output room for conversational continuity
+ *   (follow-up questions, `[action ...]` outcome lines) and only fires when even one exchange
+ *   would not fit the 0.75 budget; past 0.9 the old drop-oldest behaviour applies.
+ * The chars/4 estimator itself is unchanged.
+ */
+const HISTORY_BUDGET_FRACTION = 0.75;
+const KEEP_EXCHANGE_FRACTION = 0.9;
+
 function trimHistory(
   history: LlmMessage[],
   system: LlmMessage,
@@ -222,8 +274,21 @@ function trimHistory(
     while (kept.length > 0 && kept[0].role === "tool") kept = kept.slice(1);
   };
   dropLeadingOrphans();
-  const size = (): number => (fixed + kept.reduce((n, m) => n + messageChars(m), 0)) / 4;
-  while (kept.length > 0 && size() > numCtx / 2) {
+  const charsOf = (msgs: LlmMessage[]): number => msgs.reduce((n, m) => n + messageChars(m), 0);
+  const budget = Math.floor(numCtx * HISTORY_BUDGET_FRACTION);
+  const size = (): number => (fixed + charsOf(kept)) / 4;
+  let lastUser = -1;
+  for (let i = kept.length - 1; i >= 0; i -= 1) {
+    if (kept[i].role === "user") {
+      lastUser = i;
+      break;
+    }
+  }
+  const exchange = lastUser < 0 ? [] : kept.slice(lastUser);
+  const keepExchange =
+    exchange.length > 0 && (fixed + charsOf(exchange)) / 4 <= numCtx * KEEP_EXCHANGE_FRACTION;
+  const floor = keepExchange ? exchange.length : 0;
+  while (kept.length > floor && size() > budget) {
     kept = kept.slice(1);
     dropLeadingOrphans();
   }
@@ -290,11 +355,12 @@ export async function runAgentTurn(
 
   const specs = deps.tools.map((t) => t.spec);
   const proposalsOn = deps.tools.some((t) => t.spec.name.startsWith("propose_"));
+  const businessOn = deps.tools.some((t) => t.spec.name.startsWith(BUSINESS_TOOL_PREFIX));
   const system: LlmMessage = {
     role: "system",
     content: `${AGENT_SYSTEM_PROMPT}\nToday's date is ${deps.toolContext.today}.${
       proposalsOn ? `\n${PROPOSAL_PROMPT}` : ""
-    }`,
+    }${businessOn ? `\n${BUSINESS_PROMPT}` : ""}`,
   };
   const kept = trimHistory(history, system, input.userText, specs, input.numCtx);
   const messages: LlmMessage[] = [system, ...kept, { role: "user", content: input.userText }];
@@ -423,6 +489,7 @@ export async function runAgentTurn(
             result: r.result,
             ok: r.result.ok,
             transactionIds: r.result.ok ? r.result.provenance.transactionIds : [],
+            actionStatus: r.result.ok && r.name.startsWith(BUSINESS_TOOL_PREFIX) ? "pending" : null,
           });
         }
       } catch {

@@ -12,6 +12,8 @@ export interface ArchiveSourceInput {
   sourcePath: string;
   accountLabel: string;
   year: number;
+  /** Archive under this bare file name instead of the source file name. */
+  targetName?: string;
   /** Persists the archive path + hash on the import record (e.g. `repos.statements.setArchive`). */
   record: (archive: ImportArchive) => Promise<void>;
 }
@@ -26,6 +28,7 @@ export async function archiveSource(input: ArchiveSourceInput): Promise<ArchiveO
       sourcePath: input.sourcePath,
       accountLabel: input.accountLabel,
       year: input.year,
+      targetName: input.targetName,
     });
     await input.record({
       archived_path: result.archivedPath,

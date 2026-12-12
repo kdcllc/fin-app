@@ -16,6 +16,7 @@ const BUSINESS_LABELS = [
   "Deposits & Matching",
   "Receivables",
   "Business Reports",
+  "Business settings",
 ];
 
 const countActiveMock = vi.fn<() => Promise<number>>(async () => 0);
@@ -87,9 +88,19 @@ vi.mock("../src/pages/business/InvoicesPage", () => ({
   ),
 }));
 vi.mock("../src/pages/SettingsPage", () => ({
-  SettingsPage: (props: { onBusinessesChanged?: () => void }) => (
+  SettingsPage: (props: { onOpenPage?: (id: "business-settings") => void }) => (
     <section className="page">
       <h1>Settings</h1>
+      <button type="button" onClick={() => props.onOpenPage?.("business-settings")}>
+        Open Business settings
+      </button>
+    </section>
+  ),
+}));
+vi.mock("../src/pages/business/BusinessSettingsPage", () => ({
+  BusinessSettingsPage: (props: { onBusinessesChanged?: () => void }) => (
+    <section className="page">
+      <h1>Business settings</h1>
       <button type="button" onClick={() => props.onBusinessesChanged?.()}>
         Simulate business change
       </button>
@@ -127,7 +138,7 @@ describe("Business sidebar group (component level)", () => {
     expect(businessButtons()).toEqual([]);
   });
 
-  it("shows the seven Business pages when showBusiness is true", () => {
+  it("shows the Business pages when showBusiness is true", () => {
     render(<Sidebar {...sidebarProps({ showBusiness: true })} />);
     const group = screen.getByRole("group", { name: "Business" });
     expect(
@@ -166,7 +177,7 @@ describe("Business command palette entries", () => {
     }
   });
 
-  it("lists the seven Business pages when true", async () => {
+  it("lists the Business pages when true", async () => {
     const options = await openPalette(true);
     for (const label of BUSINESS_LABELS) {
       expect(options.some((o) => o.includes(label))).toBe(true);
@@ -212,7 +223,7 @@ describe("App Business group detection", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("shows seven sidebar items and seven palette entries with one active business", async () => {
+  it("shows every sidebar item and palette entry with one active business", async () => {
     countActiveMock.mockResolvedValue(1);
     const user = userEvent.setup();
     render(<App />);
@@ -227,7 +238,7 @@ describe("App Business group detection", () => {
     }
   });
 
-  it("re-checks when Settings reports that businesses changed", async () => {
+  it("re-checks when Business settings reports that businesses changed", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -235,6 +246,8 @@ describe("App Business group detection", () => {
     expect(businessButtons()).toEqual([]);
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
+    await screen.findByRole("heading", { level: 1, name: "Business settings" });
     countActiveMock.mockResolvedValue(1);
     await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
     await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(2));
@@ -289,6 +302,8 @@ describe("App Business group detection", () => {
     await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(1));
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
+    await screen.findByRole("heading", { level: 1, name: "Business settings" });
     countActiveMock.mockResolvedValue(0);
     await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
     await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(2));

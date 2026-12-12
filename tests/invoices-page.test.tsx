@@ -82,6 +82,12 @@ function dateField(name: string): HTMLElement {
   return screen.getByRole("textbox", { name });
 }
 
+/** Opens "More actions" and picks the menu item by its (unchanged) accessible name. */
+async function menuAction(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
+
 beforeEach(async () => {
   bridge.archiveInvoiceDocuments.mockReset();
   bridge.attachInvoiceFile.mockReset();
@@ -369,20 +375,21 @@ describe("InvoicesPage detail", () => {
       lines: [item("Work", 10000)],
     });
     await openDetail(draft.id);
-    expect(screen.getByRole("button", { name: "Mark sent" })).toHaveProperty("disabled", true);
+    // a draft's primary action is Issue; Mark sent is not offered
+    expect(screen.queryByRole("button", { name: "Mark sent" })).toBeNull();
     expect(screen.getByRole("button", { name: "Generate PDF + XLSX" })).toHaveProperty(
       "disabled",
       true,
     );
     await user.click(screen.getByRole("button", { name: "Issue" }));
     const dlg = await screen.findByRole("dialog");
-    expect(within(dlg).getByText(/Next number: \S+/)).toBeTruthy();
+    expect(within(dlg).getByLabelText(/Invoice number \(leave blank to use \S+\)/)).toBeTruthy();
     await user.click(within(dlg).getByRole("button", { name: "Confirm issue" }));
     const number = (await getInvoiceDetail(repos, draft.id))!.number!;
     expect(number).toBeTruthy();
     expect(await screen.findByText(`Issued as ${number}.`)).toBeTruthy();
     await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(number),
+      expect(screen.getByRole("heading", { name: new RegExp(number) })).toBeTruthy(),
     );
   });
 
@@ -395,7 +402,7 @@ describe("InvoicesPage detail", () => {
       expect((await getInvoiceDetail(repos, inv.id))!.sent_at).toBeTruthy(),
     );
 
-    await user.click(screen.getByRole("button", { name: "Duplicate" }));
+    await menuAction(user, "Duplicate");
     await screen.findByRole("form", { name: "Invoice editor" });
     const all = await listInvoices(repos, { business_id: biz.id });
     expect(all.filter((i) => i.status === "draft")).toHaveLength(1);
@@ -473,7 +480,7 @@ describe("InvoicesPage detail", () => {
       deduplicated: false,
       specSha256: null,
     });
-    await user.click(screen.getByRole("button", { name: "Attach file" }));
+    await menuAction(user, "Attach file");
     expect(await screen.findByText("File attached.")).toBeTruthy();
     const opts = dialog.open.mock.calls[0][0];
     expect(opts.filters[0].extensions).toEqual(["pdf", "xlsx", "xls"]);
@@ -522,7 +529,7 @@ describe("InvoicesPage detail", () => {
 
     renderPage(paid.id);
     await screen.findByRole("region", { name: "Invoice detail" });
-    await user.click(screen.getByRole("button", { name: "Void" }));
+    await menuAction(user, "Void");
     let dlg = await screen.findByRole("dialog");
     expect(within(dlg).getByText(/Delete its payments first/)).toBeTruthy();
     expect(within(dlg).getByRole("button", { name: "Void invoice" })).toHaveProperty(
@@ -533,7 +540,7 @@ describe("InvoicesPage detail", () => {
 
     renderPage(clean.id);
     await screen.findByRole("region", { name: "Invoice detail" });
-    await user.click(screen.getByRole("button", { name: "Void" }));
+    await menuAction(user, "Void");
     dlg = await screen.findByRole("dialog");
     await user.click(within(dlg).getByRole("button", { name: "Void invoice" }));
     expect(await within(dlg).findByText("A void reason is required.")).toBeTruthy();
@@ -547,7 +554,7 @@ describe("InvoicesPage detail", () => {
     const user = userEvent.setup();
     const inv = await issued(alpha.id, 10000, `${THIS_YEAR}-01-05`);
     await openDetail(inv.id);
-    await user.click(screen.getByRole("button", { name: "Credit note" }));
+    await menuAction(user, "Credit note");
     let dlg = await screen.findByRole("dialog");
     await user.type(within(dlg).getByLabelText(/Credit amount/), "150.00");
     await user.type(within(dlg).getByLabelText(/Credit reason/), "Goodwill");
@@ -561,7 +568,7 @@ describe("InvoicesPage detail", () => {
     expect((await getInvoiceDetail(repos, inv.id))!.credited_cents).toBe(3000);
     expect(await screen.findByRole("list", { name: "Credit notes" })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Write off" }));
+    await menuAction(user, "Write off");
     dlg = await screen.findByRole("dialog");
     expect(within(dlg).getByText(/remaining balance of 70.00/)).toBeTruthy();
     await user.click(within(dlg).getByRole("button", { name: "Write off" }));
@@ -580,7 +587,7 @@ describe("InvoicesPage detail", () => {
     const user = userEvent.setup();
     const inv = await issued(alpha.id, 10000, `${THIS_YEAR}-01-05`);
     await openDetail(inv.id);
-    await user.click(screen.getByRole("button", { name: "Write off" }));
+    await menuAction(user, "Write off");
     const dlg = await screen.findByRole("dialog");
     await user.click(within(dlg).getByRole("button", { name: "Write off" }));
     await screen.findByText(/Written off with credit note/);
@@ -741,7 +748,7 @@ describe("InvoicesPage review fixes", () => {
     expect((await getInvoiceDetail(repos, inv.id))!.payments).toHaveLength(0);
     expect(screen.getByTestId("detail-balance").textContent).toBe("$100.00");
 
-    await user.click(screen.getByRole("button", { name: "Void" }));
+    await menuAction(user, "Void");
     const dlg = await screen.findByRole("dialog");
     expect(within(dlg).queryByText(/Delete its payments first/)).toBeNull();
     await user.type(within(dlg).getByLabelText(/Void reason/), "Billed in error");
@@ -766,7 +773,7 @@ describe("InvoicesPage review fixes", () => {
     expect(detail.payments).toHaveLength(1);
     expect(detail.payments[0].transaction_id).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Void" }));
+    await menuAction(user, "Void");
     const dlg = await screen.findByRole("dialog");
     expect(within(dlg).getByText(/Delete its payments first/)).toBeTruthy();
     expect(within(dlg).getByRole("button", { name: "Void invoice" })).toHaveProperty(

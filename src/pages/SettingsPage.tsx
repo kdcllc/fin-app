@@ -1,5 +1,5 @@
 /**
- * Settings page: sectioned cards (Appearance, Backups, Updates, Shared book, AI assistant) with an
+ * Settings page: sectioned cards (Appearance, Backups, Updates, Shared book, AI assistant, Business link) with an
  * in-page section nav. All values persist via the settings store and survive restart.
  */
 import { useCallback, useEffect, useState } from "react";
@@ -28,8 +28,8 @@ import {
   TextInput,
 } from "../components";
 import { AiSettingsSection } from "./AiSettingsSection";
-import { BusinessSettingsSection } from "./settings/BusinessSettingsSection";
-import type { Repositories } from "../core";
+import { listBusinesses, type Repositories } from "../core";
+import type { BusinessPageProps } from "../shell/pages";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import {
   closeSharedBook,
@@ -47,6 +47,7 @@ const SECTIONS = [
   { id: "settings-updates", label: "Updates" },
   { id: "settings-shared-book", label: "Shared book" },
   { id: "settings-ai", label: "AI assistant" },
+  { id: "settings-business", label: "Business" },
 ] as const;
 
 function jumpToSection(id: string): void {
@@ -77,10 +78,10 @@ interface SettingsPageProps {
   appBusy?: boolean;
   /** Optional hook for app-level busy-guard during backup restore. */
   onBusyChange?: (busy: boolean) => void;
-  /** Enables the Business section when given. */
+  /** Used to count non-archived businesses for the Business card. */
   repos?: Repositories;
-  /** Called after a business is created, changed or archived. */
-  onBusinessesChanged?: () => void;
+  /** Opens another page (the Business card links to Business settings); no button when absent. */
+  onOpenPage?: BusinessPageProps["onOpenPage"];
 }
 
 function backupsFolderPath(bookPath: string | null): string | null {
@@ -140,9 +141,11 @@ export function SettingsPage({
   appBusy = false,
   onBusyChange,
   repos,
-  onBusinessesChanged = () => {},
+  onOpenPage,
 }: SettingsPageProps) {
   const [error, setError] = useState<string | null>(null);
+  // null = unknown (no repos yet, still loading, or the count failed): shows the "moved" copy.
+  const [businessCount, setBusinessCount] = useState<number | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -413,6 +416,25 @@ export function SettingsPage({
     setRestoreTarget(null);
     setRestoreError(null);
   }
+
+  useEffect(() => {
+    if (repos === undefined) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await listBusinesses(repos);
+        if (!cancelled) setBusinessCount(list.length);
+      } catch {
+        // Partial repos or a failed read: keep the neutral "moved" copy.
+        if (!cancelled) setBusinessCount(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repos]);
+
+  const noBusiness = businessCount === 0;
 
   return (
     <section className="page settings-page">
@@ -808,16 +830,32 @@ export function SettingsPage({
             <AiSettingsSection />
           </section>
 
-          {repos !== undefined && (
-            <section
-              id="settings-business"
-              className="settings-section"
-              tabIndex={-1}
-              aria-label="Business"
-            >
-              <BusinessSettingsSection repos={repos} onBusinessesChanged={onBusinessesChanged} />
-            </section>
-          )}
+          <section
+            id="settings-business"
+            className="settings-section"
+            tabIndex={-1}
+            aria-label="Business"
+          >
+            <Card title="Business">
+              <div className="settings-stack">
+                <p className="settings-note">
+                  {noBusiness
+                    ? "Invoicing is off until you add a business."
+                    : "Business profile, invoice numbering and templates moved to Business settings."}
+                </p>
+                {onOpenPage !== undefined && (
+                  <div className="settings-actions">
+                    <Button
+                      variant={noBusiness ? "primary" : "secondary"}
+                      onClick={() => onOpenPage("business-settings")}
+                    >
+                      {noBusiness ? "Set up your business" : "Open Business settings"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </Card>
+          </section>
         </div>
       </div>
 

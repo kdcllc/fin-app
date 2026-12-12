@@ -418,7 +418,7 @@ export function InvoiceEditor({
 
   return (
     <form
-      className="settings-stack"
+      className="settings-stack invoice-editor"
       aria-label="Invoice editor"
       onSubmit={(e) => {
         e.preventDefault();
@@ -481,14 +481,28 @@ export function InvoiceEditor({
       </div>
       {fillError !== null && <InlineAlert tone="error">{fillError}</InlineAlert>}
 
-      <div role="group" aria-label="Invoice lines">
+      <div role="group" aria-label="Invoice lines" className="invoice-editor__lines">
+        {rows.length > 0 && (
+          <div className="invoice-editor__line invoice-editor__line--head" aria-hidden="true">
+            <span>Date</span>
+            <span>Description</span>
+            <span className="invoice-editor__num">Qty</span>
+            <span className="invoice-editor__num">Rate</span>
+            <span>Tax</span>
+            <span />
+          </div>
+        )}
         {rows.length === 0 && <p className="ui-field__hint">No lines yet.</p>}
         {rows.map((row, index) => {
           const n = index + 1;
+          const qtyBad = row.qty.trim() !== "" && parseQuantityToMilli(row.qty) === null;
+          const priceBad = row.price.trim() !== "" && parseMoneyToCents(row.price) === null;
+          const qtyMsgId = `line-${row.key}-qty-msg`;
+          const priceMsgId = `line-${row.key}-price-msg`;
           return (
             <div
               key={row.key}
-              className="toolbar-row"
+              className="invoice-editor__line"
               role="group"
               aria-label={`Line ${n} (${KIND_LABEL[row.kind]})`}
             >
@@ -499,13 +513,19 @@ export function InvoiceEditor({
               />
               <TextInput
                 aria-label={`Line ${n} description`}
-                placeholder="Description"
+                placeholder="Description…"
+                autoComplete="off"
                 value={row.description}
                 onChange={(e) => updateRow(row.key, { description: e.target.value })}
               />
               <TextInput
                 aria-label={`Line ${n} ${row.kind === "hourly" ? "hours" : "quantity"}`}
                 inputMode="decimal"
+                className="invoice-editor__num"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={qtyBad || undefined}
+                aria-describedby={qtyBad ? qtyMsgId : undefined}
                 value={row.qty}
                 onChange={(e) => updateRow(row.key, { qty: e.target.value })}
               />
@@ -513,6 +533,11 @@ export function InvoiceEditor({
                 aria-label={`Line ${n} unit price`}
                 inputMode="decimal"
                 placeholder="0.00"
+                className="invoice-editor__num"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={priceBad || undefined}
+                aria-describedby={priceBad ? priceMsgId : undefined}
                 value={row.price}
                 onChange={(e) => updateRow(row.key, { price: e.target.value })}
               />
@@ -539,6 +564,16 @@ export function InvoiceEditor({
                 icon={<Trash2 size={14} />}
                 onClick={() => setRows((prev) => prev.filter((r) => r.key !== row.key))}
               />
+              {qtyBad && (
+                <p id={qtyMsgId} className="invoice-editor__error">
+                  Line {n}: enter a quantity such as 2.5.
+                </p>
+              )}
+              {priceBad && (
+                <p id={priceMsgId} className="invoice-editor__error">
+                  Line {n}: enter a price such as 125.00.
+                </p>
+              )}
             </div>
           );
         })}
@@ -584,7 +619,7 @@ export function InvoiceEditor({
         )}
       </div>
 
-      <dl aria-label="Invoice totals">
+      <dl aria-label="Invoice totals" className="invoice-editor__totals">
         <dt>Subtotal</dt>
         <dd data-testid="total-subtotal">
           <Money cents={totals.subtotal_cents} tone="none" />

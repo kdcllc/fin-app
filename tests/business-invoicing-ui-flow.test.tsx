@@ -106,7 +106,13 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: vi.fn(async () =>
 
 import App from "../src/App";
 
-const BUSINESS_LABELS = ["Invoices", "Customers", "Deposits & Matching", "Receivables"];
+const BUSINESS_LABELS = [
+  "Invoices",
+  "Customers",
+  "Deposits & Matching",
+  "Receivables",
+  "Business settings",
+];
 
 function businessButtons(): string[] {
   const nav = screen.getByRole("navigation", { name: "Main" });
@@ -139,7 +145,7 @@ afterEach(() => {
 });
 
 describe("business invoicing through the real app shell", () => {
-  it("creates a business in Settings, then a customer, an overdue invoice, its documents and the dashboard A/R card", async () => {
+  it("creates a business in Business settings, then a customer, an overdue invoice, its documents and the dashboard A/R card", async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -148,8 +154,10 @@ describe("business invoicing through the real app shell", () => {
     expect(businessButtons()).toEqual([]);
     expect(screen.queryByText("Accounts receivable")).toBeNull();
 
-    // --- the REAL SettingsPage -> BusinessSettingsSection creates the business
+    // --- the REAL SettingsPage card opens the Business settings page, which creates the business
     await goTo(user, "Settings");
+    await user.click(await screen.findByRole("button", { name: "Set up your business" }));
+    await screen.findByRole("heading", { level: 1, name: "Business settings" });
     expect(await screen.findByText("No business yet")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Create business" }));
     await user.type(await screen.findByLabelText(/Business name/), "Acme Studio");

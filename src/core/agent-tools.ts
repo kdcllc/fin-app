@@ -23,6 +23,7 @@ import { naturalBalance } from "./ledger";
 import { describeChangeItem, stageChangeSet } from "./change-sets";
 import { ProposalValidationError, type NewChangeItem, type SplitGuard } from "./change-set-types";
 import type { Transaction } from "./entities";
+import { createBusinessToolCatalog } from "./agent-business-tools";
 
 // ---------------------------------------------------------------------------
 // Errors, constants, small pure helpers
@@ -182,8 +183,8 @@ export function resolveDateRange(
 // Runtime argument validation (subset of JSON Schema)
 // ---------------------------------------------------------------------------
 
-interface Schema {
-  type: "object" | "string" | "integer" | "boolean" | "array";
+export interface Schema {
+  type: "object" | "string" | "integer" | "number" | "boolean" | "array";
   description?: string;
   default?: unknown;
   format?: string;
@@ -199,12 +200,12 @@ interface Schema {
   maxItems?: number;
 }
 
-type Args = Record<string, unknown>;
+export type Args = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Args =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function bad(message: string): never {
+export function bad(message: string): never {
   throw new AgentToolError("bad_args", message);
 }
 
@@ -249,6 +250,15 @@ function check(schema: Schema, value: unknown, label: string): unknown {
       }
       return value;
     }
+    case "number": {
+      // A decimal as a finite number or a plain decimal string ("7.5"); handlers parse it with
+      // integer-safe helpers, never as a float.
+      const ok =
+        (typeof value === "number" && Number.isFinite(value)) ||
+        (typeof value === "string" && /^\d+(\.\d+)?$/.test(value.trim()));
+      if (!ok) bad(`${label} must be a number`);
+      return value;
+    }
     case "boolean": {
       if (typeof value !== "boolean") bad(`${label} must be a boolean`);
       return value;
@@ -269,7 +279,7 @@ function validateArgs(schema: Schema, args: unknown): Args {
   return check(schema, input, "arguments") as Args;
 }
 
-const obj = (
+export const obj = (
   properties: Record<string, Schema>,
   required: string[] = [],
   description?: string,
@@ -280,23 +290,23 @@ const obj = (
   required,
   additionalProperties: false,
 });
-const text = (description: string, extra: Partial<Schema> = {}): Schema => ({
+export const text = (description: string, extra: Partial<Schema> = {}): Schema => ({
   type: "string",
   description,
   maxLength: 2000,
   ...extra,
 });
-const int = (description: string, extra: Partial<Schema> = {}): Schema => ({
+export const int = (description: string, extra: Partial<Schema> = {}): Schema => ({
   type: "integer",
   description,
   ...extra,
 });
-const bool = (description: string, defaultValue: boolean): Schema => ({
+export const bool = (description: string, defaultValue: boolean): Schema => ({
   type: "boolean",
   description,
   default: defaultValue,
 });
-const list = (description: string, items: Schema): Schema => ({
+export const list = (description: string, items: Schema): Schema => ({
   type: "array",
   description,
   items,
@@ -338,7 +348,7 @@ const FILTER_PROPERTIES: Record<string, Schema> = {
 // Result helpers
 // ---------------------------------------------------------------------------
 
-const fail = (code: string, message: string): ToolResult => ({
+export const fail = (code: string, message: string): ToolResult => ({
   ok: false,
   error: { code, message },
 });
@@ -359,7 +369,7 @@ function capMerge(must: number[], extra: number[]): { ids: number[]; truncated: 
   };
 }
 
-function makeProvenance(
+export function makeProvenance(
   transactionIds: Iterable<number>,
   splitIds: Iterable<number>,
   query: Record<string, unknown>,
@@ -375,7 +385,7 @@ function makeProvenance(
   };
 }
 
-function success(
+export function success(
   data: Record<string, unknown>,
   provenance: Provenance,
   options: { truncated?: boolean; nextCursor?: string | null } = {},
@@ -390,7 +400,7 @@ function success(
 }
 
 /** Keep the longest prefix of `rows` whose serialized data fits the 8000-character cap. */
-function fitRows<T>(
+export function fitRows<T>(
   rows: T[],
   build: (kept: T[]) => Record<string, unknown>,
 ): { kept: T[]; truncated: boolean } {
@@ -437,7 +447,7 @@ function percentChange(a: number, b: number): string | null {
 // Fuzzy matching (resolve_payee / resolve_account)
 // ---------------------------------------------------------------------------
 
-const normalizeText = (value: string): string =>
+export const normalizeText = (value: string): string =>
   value
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
@@ -460,7 +470,7 @@ function jaccard(a: string, b: string): number {
 }
 
 /** exact 1 > prefix 0.9 > substring 0.75 > trigram Jaccard (>= 0.3) scaled to <= 0.7; else null. */
-function matchScore(query: string, candidate: string): number | null {
+export function matchScore(query: string, candidate: string): number | null {
   if (query === "" || candidate === "") return null;
   if (candidate === query) return 1;
   if (candidate.startsWith(query)) return 0.9;
@@ -479,7 +489,7 @@ function rankCandidates<T extends { id: number; score: number; name: string }>(i
 // Filters and natural-sign aggregation
 // ---------------------------------------------------------------------------
 
-const get = <T>(args: Args, key: string): T | undefined => args[key] as T | undefined;
+export const get = <T>(args: Args, key: string): T | undefined => args[key] as T | undefined;
 
 const rangeOf = (args: Args, key: string, ctx: AgentToolContext): { from: string; to: string } =>
   resolveDateRange(get<DateRangeArg>(args, key), ctx.today);
@@ -658,7 +668,7 @@ async function fetchAllSplits(
   }
 }
 
-function defineTool(
+export function defineTool(
   name: string,
   description: string,
   parameters: Schema,
@@ -677,7 +687,7 @@ function defineTool(
   };
 }
 
-const money = (cents: number): Money => formatMoney(cents);
+export const money = (cents: number): Money => formatMoney(cents);
 
 // ---------------------------------------------------------------------------
 // Tools
@@ -1882,6 +1892,8 @@ const proposeReconcileMarks = defineProposeTool(
 export function createAgentToolCatalog(options: {
   sqlToolEnabled: boolean;
   proposalsEnabled?: boolean;
+  /** Appends the business read and `prepare_*` tools last; default false (catalog unchanged). */
+  businessEnabled?: boolean;
 }): AgentTool[] {
   const tools = [
     listAccounts,
@@ -1898,14 +1910,18 @@ export function createAgentToolCatalog(options: {
     findAnomalies,
   ];
   const base = options.sqlToolEnabled ? [...tools, runReadonlySql] : tools;
-  return options.proposalsEnabled === true
-    ? [
-        ...base,
-        proposeRecategorizeSplits,
-        proposeEditMemos,
-        proposeSetPayees,
-        proposeTaxLines,
-        proposeReconcileMarks,
-      ]
-    : base;
+  const withProposals =
+    options.proposalsEnabled === true
+      ? [
+          ...base,
+          proposeRecategorizeSplits,
+          proposeEditMemos,
+          proposeSetPayees,
+          proposeTaxLines,
+          proposeReconcileMarks,
+        ]
+      : base;
+  return options.businessEnabled === true
+    ? [...withProposals, ...createBusinessToolCatalog()]
+    : withProposals;
 }

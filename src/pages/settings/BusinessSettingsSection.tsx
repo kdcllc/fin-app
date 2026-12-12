@@ -1,5 +1,5 @@
 /**
- * Settings -> Business: list/add/archive businesses, set the default, and edit a profile
+ * Business settings: list/add/archive businesses, set the default, and edit a profile
  * (identity, logo, numbering with a live preview, terms and texts, tax rate, currency, deposit
  * accounts and custom fields). All persistence goes through `src/core`.
  */
@@ -41,6 +41,7 @@ import {
   validateLogoBase64,
   validateNumberPattern,
   type Business,
+  type Customer,
   type EmailTemplateKind,
   type LateFeeKind,
   type NewBusiness,
@@ -113,7 +114,13 @@ const NEW_BUSINESS_DEFAULTS: Business = {
   late_fee_kind: "none",
   late_fee_value: 0,
   late_fee_after_days: 30,
+  seq_scope: "business",
 };
+
+type SeqScope = Business["seq_scope"];
+
+/** A stand-in customer so the numbering preview shows a realistic `{CUST}`. */
+const PREVIEW_CUSTOMER = { external_id: "ACME", next_seq: 1, seq_year: null } as Customer;
 
 const EMAIL_KINDS: readonly { kind: EmailTemplateKind; label: string }[] = [
   { kind: "invoice", label: "Invoice" },
@@ -173,6 +180,7 @@ function BusinessEditor({
   const [nextSeq, setNextSeq] = useState(
     String(base.seq_reset_yearly && base.seq_year !== currentYear ? 1 : base.next_seq),
   );
+  const [scope, setScope] = useState<SeqScope>(base.seq_scope);
   const [resetYearly, setResetYearly] = useState(base.seq_reset_yearly);
   const effectiveSeq = resetYearly && base.seq_year !== currentYear ? 1 : base.next_seq;
   const [creditPattern, setCreditPattern] = useState(base.credit_number_pattern);
@@ -236,11 +244,13 @@ function BusinessEditor({
   const creditPatternError = validateNumberPattern(creditPattern);
   const nextSeqValue = /^\d+$/.test(nextSeq.trim()) ? Number(nextSeq) : NaN;
   const nextSeqError =
-    !Number.isSafeInteger(nextSeqValue) || nextSeqValue < 1
-      ? "Enter a whole number of 1 or more"
-      : nextSeqValue < effectiveSeq
-        ? `The next number can only be raised (currently ${effectiveSeq})`
-        : null;
+    scope === "customer"
+      ? null
+      : !Number.isSafeInteger(nextSeqValue) || nextSeqValue < 1
+        ? "Enter a whole number of 1 or more"
+        : nextSeqValue < effectiveSeq
+          ? `The next number can only be raised (currently ${effectiveSeq})`
+          : null;
   const estimatePatternError = validateNumberPattern(estimatePattern);
   const estimateDaysError =
     /^\d+$/.test(estimateDays.trim()) && Number(estimateDays) <= 365 ? null : "Enter 0 to 365";
@@ -270,12 +280,13 @@ function BusinessEditor({
         number_pattern: pattern,
         credit_number_pattern: creditPattern,
         seq_reset_yearly: resetYearly,
+        seq_scope: scope,
         next_seq: Number.isSafeInteger(nextSeqValue) && nextSeqValue >= 1 ? nextSeqValue : 1,
         // An edited next number is saved against the current year (see `raiseNextSeq`).
         seq_year: nextSeqValue !== effectiveSeq ? Number(today.slice(0, 4)) : base.seq_year,
       };
       return {
-        invoice: nextNumberPreview(sample, today),
+        invoice: nextNumberPreview(sample, today, "invoice", PREVIEW_CUSTOMER),
         credit: nextNumberPreview(sample, today, "credit_note"),
       };
     } catch {
@@ -286,6 +297,7 @@ function BusinessEditor({
     pattern,
     creditPattern,
     resetYearly,
+    scope,
     nextSeqValue,
     effectiveSeq,
     patternError,
@@ -380,6 +392,7 @@ function BusinessEditor({
         thank_you_message: blankToNull(thankYou),
         number_pattern: pattern,
         seq_reset_yearly: resetYearly,
+        seq_scope: scope,
         credit_number_pattern: creditPattern,
         default_tax_rate_bp: taxBp,
         estimate_number_pattern: estimatePattern,
@@ -400,7 +413,7 @@ function BusinessEditor({
           ? await createBusiness(repos, fields)
           : await updateBusiness(repos, business.id, fields);
       createdId = business === null ? saved.id : null;
-      if (nextSeqValue > effectiveSeq) {
+      if (scope === "business" && nextSeqValue > effectiveSeq) {
         await raiseNextSeq(repos, saved.id, nextSeqValue, Number(today.slice(0, 4)));
       }
       if (business !== null || depositIds.length > 0) {
@@ -422,6 +435,9 @@ function BusinessEditor({
   }
 
   const disabled = saving || !childrenLoaded;
+  // The core guard (customer scope without {CUST}) is shown next to the numbering controls.
+  const scopeGuardError =
+    saveError !== null && scope === "customer" && !pattern.includes("{CUST}") ? saveError : null;
 
   return (
     <form
@@ -506,23 +522,65 @@ function BusinessEditor({
 
       <fieldset className="settings-radio-group">
         <legend>Invoice numbering</legend>
+        <div className="settings-radio-options">
+          <label className="settings-radio">
+            <input
+              type="radio"
+              name="invoice-seq-scope"
+              checked={scope === "business"}
+              onChange={() => {
+                setScope("business");
+                setSaveError(null);
+              }}
+              disabled={disabled}
+            />
+            One sequence for the business
+          </label>
+          <label className="settings-radio">
+            <input
+              type="radio"
+              name="invoice-seq-scope"
+              checked={scope === "customer"}
+              onChange={() => {
+                setScope("customer");
+                setSaveError(null);
+              }}
+              disabled={disabled}
+            />
+            Separate sequence per customer
+          </label>
+        </div>
         <Field
           label="Invoice number pattern"
-          hint="Tokens: {YYYY} {YY} {MM} {SEQ:4} (exactly one {SEQ}), {CUST}"
+          hint="Tokens: {YYYY} {YY} {MM} {CUST} {SEQ:n}. {CUST} is the customer code."
           error={patternError}
         >
           <TextInput
             value={pattern}
-            onChange={(e) => setPattern(e.target.value)}
+            onChange={(e) => {
+              setPattern(e.target.value);
+              setSaveError(null);
+            }}
             disabled={disabled}
+            spellCheck={false}
+            autoComplete="off"
           />
         </Field>
-        <Field label="Next invoice number" error={show(nextSeqError)}>
+        {scopeGuardError !== null && <InlineAlert tone="error">{scopeGuardError}</InlineAlert>}
+        <Field
+          label="Next invoice number"
+          error={show(nextSeqError)}
+          hint={
+            scope === "customer"
+              ? "Each customer has its own invoice sequence (set it on the customer). Credit notes and estimates keep their own counters."
+              : undefined
+          }
+        >
           <TextInput
             inputMode="numeric"
             value={nextSeq}
             onChange={(e) => setNextSeq(e.target.value)}
-            disabled={disabled}
+            disabled={disabled || scope === "customer"}
           />
         </Field>
         <Checkbox
@@ -749,7 +807,9 @@ function BusinessEditor({
         )}
       </fieldset>
 
-      {saveError !== null && <InlineAlert tone="error">{saveError}</InlineAlert>}
+      {saveError !== null && scopeGuardError === null && (
+        <InlineAlert tone="error">{saveError}</InlineAlert>
+      )}
       <div>
         <Button type="submit" variant="primary" disabled={disabled} loading={saving}>
           {business === null ? "Create business" : "Save business"}

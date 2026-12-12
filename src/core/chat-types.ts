@@ -36,6 +36,10 @@ export interface ChatToolCallRecord {
   ok: boolean;
   transactionIds: number[];
   createdAt: string;
+  /** AI business-action state (design-brief D5); null for ordinary tool calls. */
+  actionStatus: "pending" | "confirmed" | "cancelled" | "failed" | null;
+  actionResultJson: string | null;
+  actionUpdatedAt: string | null;
 }
 
 export interface NewChatToolCall {
@@ -45,6 +49,8 @@ export interface NewChatToolCall {
   result: unknown;
   ok: boolean;
   transactionIds: number[];
+  /** Initial action state; default null (not an action). */
+  actionStatus?: "pending" | null;
 }
 
 export type TaxLineKind = "deduction" | "income" | "business_expense" | "business_income" | "info";

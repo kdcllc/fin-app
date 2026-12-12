@@ -42,6 +42,7 @@ export type PageId =
   | "deposit-matching"
   | "receivables"
   | "business-reports"
+  | "business-settings"
   | "settings";
 
 export type PageGroup = "Overview" | "Books" | "Business" | "Insights" | "Data" | "Settings";
@@ -65,6 +66,7 @@ export const PAGES: PageDef[] = [
   { id: "deposit-matching", label: "Deposits & Matching", icon: HandCoins, group: "Business" },
   { id: "receivables", label: "Receivables", icon: FileSpreadsheet, group: "Business" },
   { id: "business-reports", label: "Business Reports", icon: PieChart, group: "Business" },
+  { id: "business-settings", label: "Business settings", icon: Settings, group: "Business" },
   { id: "reports", label: "Reports", icon: BarChart3, group: "Insights" },
   { id: "ask", label: "Ask", icon: MessageSquare, group: "Insights" },
   { id: "proposals", label: "Proposals", icon: ListChecks, group: "Insights" },

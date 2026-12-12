@@ -80,6 +80,19 @@ export async function attachInvoiceFile(
   });
 }
 
+export type DeleteInvoiceFileStatus = "deleted" | "missing" | "error";
+
+export interface DeleteInvoiceFileResult {
+  path: string;
+  status: DeleteInvoiceFileStatus;
+  message: string | null;
+}
+
+/** Delete archived invoice files (confined to `<book dir>/invoices/`; files only). */
+export async function deleteInvoiceFiles(paths: string[]): Promise<DeleteInvoiceFileResult[]> {
+  return invoke<DeleteInvoiceFileResult[]>("delete_invoice_files", { paths });
+}
+
 /** Read a PNG logo file and return it as base64. */
 export async function readLogoPng(path: string): Promise<string> {
   return invoke<string>("read_logo_png", { path });

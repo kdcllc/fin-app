@@ -45,6 +45,8 @@ import { ReceivablesPage } from "./pages/business/ReceivablesPage";
 import { EstimatesPage } from "./pages/business/EstimatesPage";
 import { TimeLogPage } from "./pages/business/TimeLogPage";
 import { BusinessReportsPage } from "./pages/business/BusinessReportsPage";
+import { BusinessSettingsPage } from "./pages/business/BusinessSettingsPage";
+import { startStatementArchiveRenames } from "./statement-archive-renames";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
 import { SharedBookGate } from "./SharedBookGate";
 import { SharedStatusBar } from "./SharedStatusBar";
@@ -137,10 +139,29 @@ function triggerUpdateCheckOnce(onAvailable: (version: string) => void): void {
     });
 }
 
+/** Fire-and-forget statement-archive rename pass; a notice appears only when files were renamed. */
+function startArchiveRenames(
+  repos: Repositories,
+  readOnly: boolean,
+  onNotice: (message: string) => void,
+): void {
+  startStatementArchiveRenames(repos, {
+    readOnly,
+    onSummary: (summary) => {
+      if (summary.renamed > 0) {
+        onNotice(
+          `Renamed ${summary.renamed} statement ${summary.renamed === 1 ? "file" : "files"}`,
+        );
+      }
+    },
+  });
+}
+
 function App() {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [updateNotice, setUpdateNotice] = useState<string | null>(null);
+  const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState(false);
   const [bookMode, setBookMode] = useState<BookMode>("local");
   const [closeState, setCloseState] = useState<CloseState | null>(null);
@@ -183,6 +204,7 @@ function App() {
         triggerUpdateCheckOnce((version) => {
           setUpdateNotice(version);
         });
+        startArchiveRenames(repos, false, setArchiveNotice);
       }
     })().catch((e: unknown) => {
       if (!cancelled) {
@@ -211,6 +233,7 @@ function App() {
     triggerUpdateCheckOnce((version) => {
       setUpdateNotice(version);
     });
+    startArchiveRenames(repos, false, setArchiveNotice);
   }
 
   async function handleChooseShared(sharedBookPath: string) {
@@ -239,6 +262,8 @@ function App() {
     triggerUpdateCheckOnce((version) => {
       setUpdateNotice(version);
     });
+    // A read-only shared session must not move files.
+    startArchiveRenames(repos, result.status.state === "read_only", setArchiveNotice);
   }, []);
 
   const handleChooseAnotherBook = useCallback(() => {
@@ -445,6 +470,8 @@ function App() {
         onDismissBackupNotice={() => setBackupNotice(null)}
         updateNotice={updateNotice}
         onDismissUpdateNotice={() => setUpdateNotice(null)}
+        archiveNotice={archiveNotice}
+        onDismissArchiveNotice={() => setArchiveNotice(null)}
       />
       {overlay}
     </>
@@ -467,7 +494,7 @@ interface PinnedPageProps {
   onOpenPage?: BusinessPageProps["onOpenPage"];
   /** Invoice to focus when the Invoices page opens. */
   focusInvoiceId?: number | null;
-  /** Re-check whether any active business exists (Settings -> Business). */
+  /** Re-check whether any active business exists (Business settings page). */
   onBusinessesChanged?: () => void;
   /** True when this page is the one visible in the pinned tab (keep-alive pages stay mounted hidden). */
   active?: boolean;
@@ -502,7 +529,15 @@ function PinnedPage({
           appBusy={appBusy}
           onBusyChange={onBusyChange}
           repos={repos}
+          onOpenPage={onOpenPage}
+        />
+      );
+    case "business-settings":
+      return (
+        <BusinessSettingsPage
+          repos={repos}
           onBusinessesChanged={onBusinessesChanged}
+          onOpenPage={onOpenPage}
         />
       );
     case "dashboard":
@@ -551,7 +586,14 @@ function PinnedPage({
     case "reports":
       return <ReportsPage repos={repos} />;
     case "ask":
-      return <ChatPage repos={repos} onOpenProposals={onOpenProposals} active={active} />;
+      return (
+        <ChatPage
+          repos={repos}
+          onOpenProposals={onOpenProposals}
+          active={active}
+          onOpenPage={onOpenPage}
+        />
+      );
     case "proposals":
       return <ProposalsPage repos={repos} focusChangeSetId={focusChangeSetId} />;
     case "gnucash":
@@ -598,6 +640,8 @@ interface ReadyShellProps {
   onDismissBackupNotice: () => void;
   updateNotice: string | null;
   onDismissUpdateNotice: () => void;
+  archiveNotice: string | null;
+  onDismissArchiveNotice: () => void;
 }
 
 /** The ready-phase shell: sidebar, banners, tab strip and the tab panels. Tab state is session-only. */
@@ -614,6 +658,8 @@ function ReadyShell({
   onDismissBackupNotice,
   updateNotice,
   onDismissUpdateNotice,
+  archiveNotice,
+  onDismissArchiveNotice,
 }: ReadyShellProps) {
   const [tabState, dispatch] = useReducer(tabReducer, undefined, () => initialTabState());
   const [collapsed, setCollapsed] = useState(false);
@@ -764,7 +810,10 @@ function ReadyShell({
         showBusiness={showBusiness}
       />
       <main className="shell-main" id="main-content" tabIndex={-1}>
-        {(sharedStatus?.mode === "shared" || backupNotice !== null || updateNotice !== null) && (
+        {(sharedStatus?.mode === "shared" ||
+          backupNotice !== null ||
+          updateNotice !== null ||
+          archiveNotice !== null) && (
           <div className="shell-banners">
             {sharedStatus?.mode === "shared" && <SharedStatusBar initialStatus={sharedStatus} />}
             {backupNotice !== null && (
@@ -772,6 +821,16 @@ function ReadyShell({
                 <p>Automatic backup failed: {backupNotice}</p>
                 <div className="shell-banner__actions">
                   <Button size="sm" onClick={onDismissBackupNotice}>
+                    Dismiss
+                  </Button>
+                </div>
+              </InlineAlert>
+            )}
+            {archiveNotice !== null && (
+              <InlineAlert tone="info">
+                <p>{archiveNotice}</p>
+                <div className="shell-banner__actions">
+                  <Button size="sm" onClick={onDismissArchiveNotice}>
                     Dismiss
                   </Button>
                 </div>

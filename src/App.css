@@ -26,3 +26,6 @@
 @import "./styles/pages/collections.css";
 @import "./styles/pages/business-reports.css";
 @import "./styles/pages/business-settings.css";
+@import "./styles/pages/invoice-detail.css";
+@import "./styles/pages/invoices-list.css";
+@import "./styles/pages/chat-actions.css";

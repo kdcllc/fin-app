@@ -124,6 +124,15 @@ export interface InvoicesRepo {
   listPayments(invoiceId: number): Promise<InvoicePaymentWithDeposit[]>;
   /** Number of payments linked to the invoice. */
   countPayments(invoiceId: number): Promise<number>;
+  /** Number of credit notes (any status) that credit the invoice. */
+  countCreditNotes(invoiceId: number): Promise<number>;
+  /** Whether a recurring schedule uses the invoice as its source. */
+  hasRecurringSource(invoiceId: number): Promise<boolean>;
+  /**
+   * Whether `path` is referenced by an `invoice_documents` row of another invoice or by any
+   * `estimate_documents` row.
+   */
+  isDocumentPathShared(path: string, excludeInvoiceId: number): Promise<boolean>;
   /** Newest first. */
   listDocuments(invoiceId: number): Promise<InvoiceDocument[]>;
   insertDocument(invoiceId: number, doc: NewInvoiceDocument): Promise<void>;
@@ -260,6 +269,32 @@ export function createInvoicesRepo(db: Database): InvoicesRepo {
         [invoiceId],
       );
       return rows[0]?.n ?? 0;
+    },
+
+    async countCreditNotes(invoiceId) {
+      const rows = await db.select<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM invoices WHERE credits_invoice_id = ?",
+        [invoiceId],
+      );
+      return rows[0]?.n ?? 0;
+    },
+
+    async hasRecurringSource(invoiceId) {
+      const rows = await db.select<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM recurring_schedules WHERE source_invoice_id = ?",
+        [invoiceId],
+      );
+      return (rows[0]?.n ?? 0) > 0;
+    },
+
+    async isDocumentPathShared(path, excludeInvoiceId) {
+      const rows = await db.select<{ n: number }>(
+        `SELECT (SELECT COUNT(*) FROM invoice_documents
+                  WHERE archived_path = ? AND invoice_id != ?)
+              + (SELECT COUNT(*) FROM estimate_documents WHERE archived_path = ?) AS n`,
+        [path, excludeInvoiceId, path],
+      );
+      return (rows[0]?.n ?? 0) > 0;
     },
 
     listDocuments(invoiceId) {
