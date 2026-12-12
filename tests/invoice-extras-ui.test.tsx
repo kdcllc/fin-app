@@ -133,6 +133,12 @@ async function count(sql: string): Promise<number> {
   return rows[0].n;
 }
 
+/** Opens "More actions" and picks the menu item by its (unchanged) accessible name. */
+async function menuAction(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
+
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 15, 12, 0, 0));
@@ -250,7 +256,7 @@ describe("recurring", () => {
     const user = userEvent.setup();
     const inv = await issued(10000, "2026-12-01");
     await openDetail(inv.id);
-    await user.click(screen.getByRole("button", { name: "Make recurring" }));
+    await menuAction(user, "Make recurring");
     const dlg = await screen.findByRole("dialog", { name: "Make recurring" });
     await user.selectOptions(within(dlg).getByLabelText("Frequency"), "biweekly");
     fireEvent.change(within(dlg).getByRole("textbox", { name: "First run date" }), {
@@ -331,7 +337,7 @@ describe("recurring", () => {
     const inv = await issued(10000, "2026-12-01");
     const gate = makeGate();
     await openDetail(inv.id, gatedRepos(gate));
-    await user.click(screen.getByRole("button", { name: "Make recurring" }));
+    await menuAction(user, "Make recurring");
     const dlg = await screen.findByRole("dialog", { name: "Make recurring" });
     fireEvent.change(within(dlg).getByRole("textbox", { name: "First run date" }), {
       target: { value: "2027-01-05" },
@@ -409,10 +415,12 @@ describe("send", () => {
     await recordManualPayment(repos, paid.id, { amount_cents: 10000, paid_date: "2026-10-05" });
     const voided = await issued(5000, "2026-10-02");
     await voidInvoice(repos, voided.id, "mistake");
+    const user = userEvent.setup();
     for (const id of [paid.id, voided.id]) {
       await openDetail(id);
       expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Remind" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "More actions" }));
+      expect(screen.queryByRole("menuitem", { name: "Remind" })).toBeNull();
       cleanup();
     }
   });
@@ -422,19 +430,22 @@ describe("remind", () => {
   it("remind: due today is not remindable, due yesterday is", async () => {
     const today = await issued(10000, "2026-11-15"); // due 2026-12-15
     const yesterday = await issued(10000, "2026-11-14"); // due 2026-12-14
+    const user = userEvent.setup();
     await openDetail(today.id);
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remind" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Remind" })).toBeNull();
     cleanup();
     await openDetail(yesterday.id);
-    expect(screen.getByRole("button", { name: "Remind" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Remind" })).toBeTruthy();
   });
 
   it("remind: records one reminder after a resolved openUrl and shows the history", async () => {
     const user = userEvent.setup();
     const inv = await issued(10000, "2026-11-14");
     await openDetail(inv.id);
-    await user.click(screen.getByRole("button", { name: "Remind" }));
+    await menuAction(user, "Remind");
     expect(await screen.findByText(/Reminder email opened/)).toBeTruthy();
     const url = decodeURIComponent(opener.openUrl.mock.calls[0][0]);
     expect(url).toContain("1 days overdue");
@@ -449,7 +460,7 @@ describe("remind", () => {
     const inv = await issued(10000, "2026-11-14");
     opener.openUrl.mockRejectedValueOnce(new Error("blocked"));
     await openDetail(inv.id);
-    await user.click(screen.getByRole("button", { name: "Remind" }));
+    await menuAction(user, "Remind");
     expect(await screen.findByText(/blocked/)).toBeTruthy();
     expect(await listReminders(repos, inv.id)).toHaveLength(0);
     expect(screen.queryByText(/Last reminded/)).toBeNull();
@@ -461,7 +472,7 @@ describe("remind", () => {
     const gate = makeGate();
     await openDetail(inv.id, gatedRepos(gate));
     gate.armed = true;
-    await user.click(screen.getByRole("button", { name: "Remind" }));
+    await menuAction(user, "Remind");
     await waitFor(() => expect(gate.hits).toBeGreaterThan(0));
     expect(screen.queryByText(/Reminder email opened/)).toBeNull();
     gate.release();
@@ -488,7 +499,7 @@ describe("late fee", () => {
     });
     const inv = await overdue333();
     await openDetail(inv.id);
-    await user.click(screen.getByRole("button", { name: "Create late fee invoice" }));
+    await menuAction(user, "Create late fee invoice");
     const dlg = await screen.findByRole("dialog", { name: "Create late fee invoice" });
     expect(dlg.textContent).toContain("$5.00");
     await user.click(within(dlg).getByRole("button", { name: "Create late fee invoice" }));
@@ -499,8 +510,10 @@ describe("late fee", () => {
     );
     expect(fees).toHaveLength(1);
     expect(fees[0]).toMatchObject({ status: "sent", total_cents: 500 });
-    const button = await screen.findByRole("button", { name: "Create late fee invoice" });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const button = await screen.findByRole("menuitem", { name: "Create late fee invoice" });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
+    await user.keyboard("{Escape}");
     expect(screen.getByText(/late fee already exists/i)).toBeTruthy();
 
     // the fee invoice links back to the original
@@ -517,7 +530,7 @@ describe("late fee", () => {
     });
     const inv = await overdue333();
     await openDetail(inv.id);
-    await user.click(screen.getByRole("button", { name: "Create late fee invoice" }));
+    await menuAction(user, "Create late fee invoice");
     const dlg = await screen.findByRole("dialog", { name: "Create late fee invoice" });
     expect(dlg.textContent).toContain("$12.50");
     await user.click(within(dlg).getByRole("button", { name: "Create late fee invoice" }));
@@ -529,9 +542,11 @@ describe("late fee", () => {
   });
 
   it("late fee: disabled with a reason when no rule applies, hidden when not overdue", async () => {
+    const user = userEvent.setup();
     const inv = await overdue333();
     await openDetail(inv.id);
-    const button = screen.getByRole("button", {
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const button = screen.getByRole("menuitem", {
       name: "Create late fee invoice",
     }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -539,7 +554,8 @@ describe("late fee", () => {
     cleanup();
     const current = await issued(10000, "2026-12-10");
     await openDetail(current.id);
-    expect(screen.queryByRole("button", { name: "Create late fee invoice" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Create late fee invoice" })).toBeNull();
   });
 
   it("late fee: the created notice waits for the gated reload", async () => {
@@ -552,7 +568,7 @@ describe("late fee", () => {
     const inv = await overdue333();
     const gate = makeGate();
     await openDetail(inv.id, gatedRepos(gate));
-    await user.click(screen.getByRole("button", { name: "Create late fee invoice" }));
+    await menuAction(user, "Create late fee invoice");
     const dlg = await screen.findByRole("dialog", { name: "Create late fee invoice" });
     gate.armed = true;
     await user.click(within(dlg).getByRole("button", { name: "Create late fee invoice" }));
@@ -594,7 +610,7 @@ describe("discount amount", () => {
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await screen.findByRole("region", { name: "Invoice detail" });
     expect(screen.getByTestId("detail-total").textContent).toBe(money(expected.total_cents));
-    expect(screen.getByText(/^Subtotal/).textContent).toContain("Discount $25.50");
+    expect(screen.getByLabelText("Invoice summary").textContent).toContain("Discount$25.50");
 
     // reopening the editor shows the stored amount as plain dollars
     await user.click(screen.getByRole("button", { name: "Edit draft" }));

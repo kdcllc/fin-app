@@ -3,8 +3,9 @@
 //! The IPC types and renderer signatures are frozen by task 01. Money is integer cents, rates are basis points, quantities are thousandths.
 
 use printpdf::{
-    BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt, RawImage,
-    TextItem, XObjectTransform,
+    BuiltinFont, Color, Line, LinePoint, Mm, Op, PaintMode, PdfDocument, PdfFontHandle, PdfPage,
+    PdfSaveOptions, Point, Polygon, PolygonRing, Pt, RawImage, Rgb, TextItem, WindingOrder,
+    XObject, XObjectId, XObjectTransform,
 };
 use rust_xlsxwriter::{
     DocProperties, ExcelDateTime, Format, FormatAlign, Formula, Image, Workbook,
@@ -28,6 +29,15 @@ pub enum RenderLineKind {
     Hourly,
     Item,
     Expense,
+}
+
+/// Optional document status drawn as a stamp on page 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RenderStatus {
+    Draft,
+    Paid,
+    Void,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +110,8 @@ pub struct InvoiceRenderSpec {
     pub notes: Option<String>,
     pub terms_text: Option<String>,
     pub thank_you_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<RenderStatus>,
 }
 
 /// Renderer failures.
@@ -273,9 +285,16 @@ pub(crate) const LEFT: f32 = 20.0;
 pub(crate) const RIGHT: f32 = PAGE_W - 20.0;
 pub(crate) const TOP: f32 = PAGE_H - 18.0;
 pub(crate) const BOTTOM: f32 = 22.0;
-const COL_DATE: f32 = LEFT;
-const COL_DESC: f32 = LEFT + 26.0;
-const COL_QTY: f32 = 140.0;
+/// Line-table column edges (mm): date, description, qty, rate, amount.
+const TABLE_EDGES: [f32; 6] = [LEFT, 42.0, 120.0, 140.0, 168.0, RIGHT];
+const CELL_PAD: f32 = 1.5;
+/// Where the totals block labels start.
+const TOTALS_X: f32 = 130.0;
+/// Left edge of the meta grid (right of the bill-to block).
+const META_X: f32 = 138.0;
+const NAVY: (u8, u8, u8) = (0x1E, 0x3A, 0x5F);
+const GRID_GREY: (u8, u8, u8) = (0x9C, 0xA3, 0xAF);
+const HEADER_FILL: (u8, u8, u8) = (0xE5, 0xE7, 0xEB);
 pub(crate) const LINE_H: f32 = 5.0;
 const MM_TO_PT: f32 = 72.0 / 25.4;
 /// Characters per line in the business block (left of the title block).
@@ -310,6 +329,10 @@ impl PdfCanvas {
         } else {
             BuiltinFont::Helvetica
         };
+        self.text_font(text, x, y, size, font);
+    }
+
+    pub(crate) fn text_font(&mut self, text: &str, x: f32, y: f32, size: f32, font: BuiltinFont) {
         self.ops.push(Op::StartTextSection);
         self.ops.push(Op::SetTextCursor {
             pos: Point::new(Mm(x), Mm(y)),
@@ -330,6 +353,144 @@ impl PdfCanvas {
         self.text_at(text, right_x - width_mm, y, size, bold);
     }
 
+    /// Right-aligned text in an arbitrary builtin font; `factor` is the average glyph width
+    /// as a fraction of the font size (layout geometry only).
+    fn text_right_font(
+        &mut self,
+        text: &str,
+        right_x: f32,
+        y: f32,
+        size: f32,
+        font: BuiltinFont,
+        factor: f32,
+    ) {
+        let width_mm = text.chars().count() as f32 * size * factor * 25.4 / 72.0;
+        self.text_font(text, right_x - width_mm, y, size, font);
+    }
+
+    /// Right-aligned Helvetica using per-glyph width classes (layout geometry only).
+    fn text_right_helv(&mut self, text: &str, right_x: f32, y: f32, size: f32, bold: bool) {
+        let em: f32 = text.chars().map(helv_width).sum::<f32>() * if bold { 1.07 } else { 1.0 };
+        let width_mm = em * size * 25.4 / 72.0;
+        self.text_at(text, right_x - width_mm, y, size, bold);
+    }
+
+    fn hline(&mut self, x0: f32, x1: f32, y: f32, thickness_pt: f32, col: (u8, u8, u8)) {
+        self.segment(x0, y, x1, y, thickness_pt, col);
+    }
+
+    fn segment(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        thickness_pt: f32,
+        col: (u8, u8, u8),
+    ) {
+        self.ops.push(Op::SaveGraphicsState);
+        self.ops.push(Op::SetOutlineColor { col: rgb(col) });
+        self.ops.push(Op::SetOutlineThickness {
+            pt: Pt(thickness_pt),
+        });
+        self.ops.push(Op::DrawLine {
+            line: Line {
+                points: vec![lp(x0, y0, false), lp(x1, y1, false)],
+                is_closed: false,
+            },
+        });
+        self.ops.push(Op::RestoreGraphicsState);
+    }
+
+    fn fill_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, col: (u8, u8, u8)) {
+        self.ops.push(Op::SaveGraphicsState);
+        self.ops.push(Op::SetFillColor { col: rgb(col) });
+        self.ops.push(Op::DrawPolygon {
+            polygon: Polygon {
+                rings: vec![PolygonRing {
+                    points: vec![
+                        lp(x0, y0, false),
+                        lp(x1, y0, false),
+                        lp(x1, y1, false),
+                        lp(x0, y1, false),
+                    ],
+                }],
+                mode: PaintMode::Fill,
+                winding_order: WindingOrder::NonZero,
+            },
+        });
+        self.ops.push(Op::RestoreGraphicsState);
+    }
+
+    fn stroke_rect(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        thickness_pt: f32,
+        col: (u8, u8, u8),
+    ) {
+        self.ops.push(Op::SaveGraphicsState);
+        self.ops.push(Op::SetOutlineColor { col: rgb(col) });
+        self.ops.push(Op::SetOutlineThickness {
+            pt: Pt(thickness_pt),
+        });
+        self.ops.push(Op::DrawLine {
+            line: Line {
+                points: vec![
+                    lp(x0, y0, false),
+                    lp(x1, y0, false),
+                    lp(x1, y1, false),
+                    lp(x0, y1, false),
+                ],
+                is_closed: true,
+            },
+        });
+        self.ops.push(Op::RestoreGraphicsState);
+    }
+
+    /// Outlined rounded box with centred bold text (the status stamp).
+    fn stamp(&mut self, text: &str, x0: f32, y0: f32, x1: f32, y1: f32, col: (u8, u8, u8)) {
+        const K: f32 = 0.5523;
+        let r = 3.0_f32;
+        let k = r * K;
+        let pts = vec![
+            lp(x0 + r, y0, false),
+            lp(x1 - r, y0, false),
+            lp(x1 - r + k, y0, true),
+            lp(x1, y0 + r - k, true),
+            lp(x1, y0 + r, false),
+            lp(x1, y1 - r, false),
+            lp(x1, y1 - r + k, true),
+            lp(x1 - r + k, y1, true),
+            lp(x1 - r, y1, false),
+            lp(x0 + r, y1, false),
+            lp(x0 + r - k, y1, true),
+            lp(x0, y1 - r + k, true),
+            lp(x0, y1 - r, false),
+            lp(x0, y0 + r, false),
+            lp(x0, y0 + r - k, true),
+            lp(x0 + r - k, y0, true),
+        ];
+        self.ops.push(Op::SaveGraphicsState);
+        self.ops.push(Op::SetOutlineColor { col: rgb(col) });
+        self.ops.push(Op::SetOutlineThickness { pt: Pt(1.6) });
+        self.ops.push(Op::DrawLine {
+            line: Line {
+                points: pts,
+                is_closed: true,
+            },
+        });
+        self.ops.push(Op::SetFillColor { col: rgb(col) });
+        let size = 20.0_f32;
+        let text_w = text.chars().count() as f32 * size * 0.62 * 25.4 / 72.0;
+        let tx = (x0 + x1) / 2.0 - text_w / 2.0;
+        let ty = (y0 + y1) / 2.0 - size * 0.35 * 25.4 / 72.0;
+        self.text_font(text, tx, ty, size, BuiltinFont::HelveticaBold);
+        self.ops.push(Op::RestoreGraphicsState);
+    }
+
     pub(crate) fn line(&mut self, text: &str, x: f32, size: f32, bold: bool) {
         self.text_at(text, x, self.y, size, bold);
         self.y -= LINE_H;
@@ -345,12 +506,58 @@ impl PdfCanvas {
     }
 }
 
+/// Approximate Helvetica advance width in em for one glyph.
+fn helv_width(ch: char) -> f32 {
+    match ch {
+        '0'..='9' | '$' | '#' | '_' => 0.556,
+        ' ' | '.' | ',' | ':' | ';' | '/' | '!' | '|' | 'f' | 't' | 'I' => 0.278,
+        'i' | 'j' | 'l' => 0.222,
+        'r' | '-' | '(' | ')' | '[' | ']' => 0.333,
+        'm' => 0.833,
+        'w' => 0.722,
+        'M' => 0.833,
+        'W' => 0.944,
+        '@' => 1.015,
+        '%' => 0.889,
+        'A'..='Z' => 0.68,
+        _ => 0.5,
+    }
+}
+
+fn rgb(c: (u8, u8, u8)) -> Color {
+    Color::Rgb(Rgb::new(
+        f32::from(c.0) / 255.0,
+        f32::from(c.1) / 255.0,
+        f32::from(c.2) / 255.0,
+        None,
+    ))
+}
+
+fn lp(x: f32, y: f32, bezier: bool) -> LinePoint {
+    LinePoint {
+        p: Point::new(Mm(x), Mm(y)),
+        bezier,
+    }
+}
+
+const HEADER_H: f32 = 7.0;
+
+/// Shaded, bordered header row of the line table; advances `c.y` past it.
 fn table_header(c: &mut PdfCanvas) {
-    c.text_at("Date", COL_DATE, c.y, 10.0, true);
-    c.text_at("Description", COL_DESC, c.y, 10.0, true);
-    c.text_at("Hours/Qty", COL_QTY, c.y, 10.0, true);
-    c.text_right("Line Total", RIGHT, c.y, 10.0, true);
-    c.y -= LINE_H + 1.0;
+    let top = c.y;
+    let bot = top - HEADER_H;
+    c.fill_rect(LEFT, bot, RIGHT, top, HEADER_FILL);
+    c.stroke_rect(LEFT, bot, RIGHT, top, 0.5, GRID_GREY);
+    for x in &TABLE_EDGES[1..5] {
+        c.segment(*x, bot, *x, top, 0.5, GRID_GREY);
+    }
+    let y = bot + 2.3;
+    c.text_at("Date", TABLE_EDGES[0] + CELL_PAD, y, 9.0, true);
+    c.text_at("Description", TABLE_EDGES[1] + CELL_PAD, y, 9.0, true);
+    c.text_right_helv("Qty", TABLE_EDGES[3] - CELL_PAD, y, 9.0, true);
+    c.text_right_helv("Rate", TABLE_EDGES[4] - CELL_PAD, y, 9.0, true);
+    c.text_right_helv("Amount", TABLE_EDGES[5] - CELL_PAD, y, 9.0, true);
+    c.y = bot;
 }
 
 pub(crate) fn draw_logo(
@@ -364,7 +571,12 @@ pub(crate) fn draw_logo(
     if image.width == 0 || image.height == 0 {
         return Err(RenderError::InvalidLogo);
     }
-    let image_id = doc.add_image(&image);
+    // Fixed id (not `add_image`'s random one) so identical specs give identical bytes.
+    let image_id = XObjectId("FinAppLogo".to_string());
+    doc.resources
+        .xobjects
+        .map
+        .insert(image_id.clone(), XObject::Image(image.clone()));
     // Layout geometry only (mm); never money.
     let dpi = 96.0_f32;
     let w_mm = image.width as f32 / dpi * 25.4;
@@ -393,75 +605,67 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
         InvoiceTitle::CreditNote => "Credit Note",
         InvoiceTitle::Estimate => "Estimate",
     };
+    let is_estimate = spec.title == InvoiceTitle::Estimate;
     let mut doc = PdfDocument::new(&format!("{title} {}", spec.number.as_deref().unwrap_or("")));
     let mut c = PdfCanvas::new();
 
-    // Top-left: logo + business block.
+    // Letterhead: logo left, business block right-aligned, navy rule below.
     let logo_h = match &logo {
-        Some(bytes) => draw_logo(&mut c, &mut doc, bytes)? + 3.0,
+        Some(bytes) => draw_logo(&mut c, &mut doc, bytes)?,
         None => 0.0,
     };
-    let mut biz_y = TOP - logo_h;
-    let mut biz_lines: Vec<(String, bool)> = vec![(spec.business.name.clone(), true)];
-    biz_lines.extend(
-        spec.business
-            .address_lines
-            .iter()
-            .map(|l| (l.clone(), false)),
-    );
+    let mut by = TOP - 4.0;
+    for piece in wrap_block(std::slice::from_ref(&spec.business.name), 40) {
+        c.text_right_font(&piece, RIGHT, by, 16.0, BuiltinFont::TimesBold, 0.54);
+        by -= 6.5;
+    }
+    let mut biz_lines: Vec<String> = spec.business.address_lines.clone();
     for v in [
         &spec.business.email,
         &spec.business.phone,
         &spec.business.website,
     ] {
         if let Some(t) = non_empty(v) {
-            biz_lines.push((t.to_string(), false));
+            biz_lines.push(t.to_string());
         }
     }
     if let Some(t) = non_empty(&spec.business.tax_id) {
-        biz_lines.push((format!("Tax ID: {t}"), false));
+        biz_lines.push(format!("Tax ID: {t}"));
     }
     if let Some(t) = non_empty(&spec.business.slogan) {
-        biz_lines.push((t.to_string(), false));
+        biz_lines.push(t.to_string());
     }
-    for (text, bold) in &biz_lines {
-        for piece in wrap_block(std::slice::from_ref(text), BIZ_WRAP) {
-            c.text_at(&piece, LEFT, biz_y, 10.0, *bold);
-            biz_y -= LINE_H;
-        }
+    for piece in wrap_block(&biz_lines, BIZ_WRAP) {
+        c.text_right_helv(&piece, RIGHT, by, 9.0, false);
+        by -= LINE_H - 1.0;
     }
+    let rule_y = (TOP - logo_h).min(by) - 1.0;
+    c.hline(LEFT, RIGHT, rule_y, 1.4, NAVY);
 
-    // Top-right: title / date / number / customer id.
-    let mut ry = TOP;
-    c.text_right(title, RIGHT, ry, 20.0, true);
-    ry -= 9.0;
-    let mut right_rows: Vec<String> = Vec::new();
-    if let Some(d) = non_empty(&spec.issue_date) {
-        right_rows.push(format!("Date: {d}"));
-    }
-    if let Some(n) = non_empty(&spec.number) {
-        right_rows.push(format!("{title} #: {n}"));
-    }
-    if let Some(d) = non_empty(&spec.due_date) {
-        let label = if spec.title == InvoiceTitle::Estimate {
-            "Valid until"
-        } else {
-            "Due date"
+    // Title (left) and status stamp (right, page 1 only).
+    let title_y = rule_y - 11.0;
+    c.text_font(
+        &title.to_uppercase(),
+        LEFT,
+        title_y,
+        26.0,
+        BuiltinFont::TimesBold,
+    );
+    if let Some(status) = spec.status {
+        let (text, col) = match status {
+            RenderStatus::Draft => ("DRAFT", (0x6B, 0x72, 0x80)),
+            RenderStatus::Paid => ("PAID", (0x05, 0x96, 0x69)),
+            RenderStatus::Void => ("VOID", (0xDC, 0x26, 0x26)),
         };
-        right_rows.push(format!("{label}: {d}"));
+        c.stamp(text, RIGHT - 38.0, title_y - 3.0, RIGHT, title_y + 9.0, col);
     }
-    if let Some(id) = non_empty(&spec.customer.external_id) {
-        right_rows.push(format!("Customer ID: {id}"));
-    }
-    for r in &right_rows {
-        c.text_right(r, RIGHT, ry, 10.0, false);
-        ry -= LINE_H;
-    }
+    let grid_top = title_y - 9.0;
 
-    c.y = biz_y.min(ry) - 6.0;
-
-    // Bill to.
-    c.line("Bill to:", LEFT, 10.0, true);
+    // Bill to (left).
+    let mut ly = grid_top;
+    c.text_font("Bill to", LEFT, ly, 11.0, BuiltinFont::TimesBold);
+    ly -= LINE_H;
+    let mut first = true;
     let mut bill: Vec<String> = vec![spec.customer.name.clone()];
     if let Some(co) = non_empty(&spec.customer.company) {
         bill.push(co.to_string());
@@ -473,115 +677,215 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
     if let Some(p) = non_empty(&spec.customer.phone) {
         bill.push(p.to_string());
     }
-    for l in &wrap_block(&bill, BILL_WRAP) {
-        c.ensure(LINE_H);
-        c.line(l, LEFT, 10.0, false);
+    for l in &wrap_block(&bill, BILL_WRAP.min(58)) {
+        if first {
+            c.text_font(l, LEFT, ly, 12.0, BuiltinFont::TimesRoman);
+            first = false;
+        } else {
+            c.text_at(l, LEFT, ly, 10.0, false);
+        }
+        ly -= LINE_H;
     }
-    c.y -= 3.0;
 
+    // Meta grid (right).
+    let mut meta: Vec<String> = Vec::new();
+    if let Some(n) = non_empty(&spec.number) {
+        meta.push(format!("{title} #: {n}"));
+    }
+    if let Some(d) = non_empty(&spec.issue_date) {
+        meta.push(format!("Issue date: {d}"));
+    }
+    if let Some(d) = non_empty(&spec.due_date) {
+        let label = if is_estimate {
+            "Valid until"
+        } else {
+            "Due date"
+        };
+        meta.push(format!("{label}: {d}"));
+    }
     if let Some(p) = period_text(spec) {
-        c.line(&format!("Period: {p}"), LEFT, 10.0, false);
+        meta.push(format!("Period: {p}"));
     }
     if let Some(rate) = spec.hourly_rate_cents {
-        c.line(
-            &format!("Rate: {}/hour", format_money(rate, cur)),
-            LEFT,
-            10.0,
-            false,
-        );
+        meta.push(format!("Rate: {}/hour", format_money(rate, cur)));
     }
-    c.y -= 3.0;
+    if let Some(id) = non_empty(&spec.customer.external_id) {
+        meta.push(format!("Customer ID: {id}"));
+    }
+    // Short single-line terms live in the grid; longer terms stay in the footer.
+    let terms_in_grid = non_empty(&spec.terms_text)
+        .filter(|t| t.chars().count() <= 40 && !t.contains('\n'))
+        .map(str::to_string);
+    if let Some(t) = &terms_in_grid {
+        meta.push(format!("Terms: {t}"));
+    }
+    let mut my = grid_top;
+    for m in &meta {
+        for (i, piece) in wrap_block(std::slice::from_ref(m), 35).iter().enumerate() {
+            let x = if i == 0 { META_X } else { META_X + 3.0 };
+            c.text_at(piece, x, my, 9.0, false);
+            my -= LINE_H - 0.4;
+        }
+    }
+    c.y = ly.min(my) - 2.0;
 
     // Line table.
     table_header(&mut c);
     for l in &spec.lines {
-        let desc = wrap_text(&l.description, 58);
-        let needed = LINE_H * desc.len() as f32;
-        if c.ensure(needed + LINE_H) {
+        let desc = wrap_text(&l.description, 44);
+        let row_h = LINE_H * desc.len() as f32 + 2.0;
+        if c.ensure(row_h) {
             table_header(&mut c);
         }
-        let y = c.y;
-        c.text_at(non_empty(&l.date).unwrap_or(""), COL_DATE, y, 9.0, false);
-        c.text_at(&format_qty(l.quantity_milli), COL_QTY, y, 9.0, false);
-        c.text_right(&format_money(l.amount_cents, cur), RIGHT, y, 9.0, false);
-        for (i, d) in desc.iter().enumerate() {
-            c.text_at(d, COL_DESC, y - LINE_H * i as f32, 9.0, false);
+        let top = c.y;
+        let bot = top - row_h;
+        c.stroke_rect(LEFT, bot, RIGHT, top, 0.5, GRID_GREY);
+        for x in &TABLE_EDGES[1..5] {
+            c.segment(*x, bot, *x, top, 0.5, GRID_GREY);
         }
-        c.y -= needed;
+        let y = top - 4.0;
+        c.text_at(
+            non_empty(&l.date).unwrap_or(""),
+            TABLE_EDGES[0] + CELL_PAD,
+            y,
+            9.0,
+            false,
+        );
+        for (i, d) in desc.iter().enumerate() {
+            c.text_at(
+                d,
+                TABLE_EDGES[1] + CELL_PAD,
+                y - LINE_H * i as f32,
+                9.0,
+                false,
+            );
+        }
+        c.text_right_helv(
+            &format_qty(l.quantity_milli),
+            TABLE_EDGES[3] - CELL_PAD,
+            y,
+            9.0,
+            false,
+        );
+        c.text_right_helv(
+            &format_money(l.unit_price_cents, cur),
+            TABLE_EDGES[4] - CELL_PAD,
+            y,
+            9.0,
+            false,
+        );
+        c.text_right_helv(
+            &format_money(l.amount_cents, cur),
+            TABLE_EDGES[5] - CELL_PAD,
+            y,
+            9.0,
+            false,
+        );
+        c.y = bot;
     }
     c.y -= 3.0;
 
-    // Totals.
-    let mut totals: Vec<(String, String, bool)> = vec![(
-        "Subtotal".into(),
-        format_money(spec.subtotal_cents, cur),
-        false,
-    )];
+    // Totals: right-aligned block, double rule, bold final row.
+    let mut totals: Vec<(String, String)> =
+        vec![("Subtotal".into(), format_money(spec.subtotal_cents, cur))];
     if spec.discount_cents != 0 {
         let label = non_empty(&spec.discount_label).unwrap_or("Discount");
-        totals.push((
-            label.to_string(),
-            format_money(-spec.discount_cents, cur),
-            false,
-        ));
+        totals.push((label.to_string(), format_money(-spec.discount_cents, cur)));
     }
     if spec.tax_rate_bp != 0 {
         totals.push((
             format!("Tax ({})", format_bp(spec.tax_rate_bp)),
             format_money(spec.tax_cents, cur),
+        ));
+    }
+    let has_paid = spec.paid_cents > 0 && !is_estimate;
+    if has_paid {
+        totals.push(("Total".into(), format_money(spec.total_cents, cur)));
+        totals.push(("Paid".into(), format_money(-spec.paid_cents, cur)));
+    }
+    let (final_label, final_cents) = if is_estimate {
+        ("Total", spec.total_cents)
+    } else if has_paid {
+        ("Amount due", spec.balance_cents)
+    } else {
+        ("Amount due", spec.total_cents)
+    };
+    c.ensure(LINE_H * totals.len() as f32 + 14.0);
+    for (label, value) in &totals {
+        c.text_at(label, TOTALS_X, c.y, 10.0, false);
+        c.text_right_helv(value, RIGHT, c.y, 10.0, false);
+        c.y -= LINE_H;
+    }
+    c.y += LINE_H - 2.0;
+    c.hline(TOTALS_X, RIGHT, c.y, 0.6, NAVY);
+    c.hline(TOTALS_X, RIGHT, c.y - 0.9, 0.6, NAVY);
+    c.y -= 6.5;
+    c.text_at(final_label, TOTALS_X, c.y, 12.0, true);
+    c.text_right_helv(&format_money(final_cents, cur), RIGHT, c.y, 12.0, true);
+    c.y -= 5.0;
+
+    // Footer sections.
+    let mut blocks: Vec<(Option<&str>, String, bool)> = Vec::new();
+    if let Some(p) = non_empty(&spec.payment_instructions) {
+        blocks.push((Some("Payment instructions"), p.to_string(), false));
+    }
+    if let Some(r) = non_empty(&spec.remit_to) {
+        blocks.push((
+            Some("Remit to"),
+            format!("Make all checks payable to: {r}"),
             false,
         ));
     }
-    totals.push(("Total".into(), format_money(spec.total_cents, cur), true));
-    if spec.paid_cents > 0 && spec.title != InvoiceTitle::Estimate {
-        totals.push(("Paid".into(), format_money(-spec.paid_cents, cur), false));
-        totals.push((
-            "Balance due".into(),
-            format_money(spec.balance_cents, cur),
-            true,
-        ));
-    }
-    c.ensure(LINE_H * totals.len() as f32 + 2.0);
-    for (label, value, bold) in &totals {
-        c.text_at(label, COL_QTY - 10.0, c.y, 10.0, *bold);
-        c.text_right(value, RIGHT, c.y, 10.0, *bold);
-        c.y -= LINE_H;
-    }
-    c.y -= 4.0;
-
-    // Footer blocks.
-    let mut blocks: Vec<(Option<&str>, String)> = Vec::new();
-    if let Some(p) = non_empty(&spec.payment_instructions) {
-        blocks.push((Some("Payment instructions"), p.to_string()));
-    }
-    if let Some(r) = non_empty(&spec.remit_to) {
-        blocks.push((None, format!("Make all checks payable to: {r}")));
-    }
     for f in &spec.custom_fields {
-        blocks.push((None, format!("{}: {}", f.label, f.value)));
+        blocks.push((None, format!("{}: {}", f.label, f.value), false));
     }
     if let Some(n) = non_empty(&spec.notes) {
-        blocks.push((Some("Notes"), n.to_string()));
+        blocks.push((Some("Notes"), n.to_string(), false));
     }
-    if let Some(t) = non_empty(&spec.terms_text) {
-        blocks.push((Some("Terms"), t.to_string()));
+    if terms_in_grid.is_none() {
+        if let Some(t) = non_empty(&spec.terms_text) {
+            blocks.push((Some("Terms"), t.to_string(), false));
+        }
     }
     if let Some(t) = non_empty(&spec.thank_you_message) {
-        blocks.push((None, t.to_string()));
+        blocks.push((None, t.to_string(), true));
     }
-    for (heading, text) in &blocks {
+    for (heading, text, serif) in &blocks {
         if let Some(h) = heading {
             c.ensure(LINE_H * 2.0);
-            c.line(h, LEFT, 10.0, true);
+            c.text_font(h, LEFT, c.y, 11.0, BuiltinFont::TimesBold);
+            c.y -= LINE_H;
         }
         for l in wrap_text(text, 95) {
             c.ensure(LINE_H);
-            c.line(&l, LEFT, 10.0, false);
+            if *serif {
+                c.text_font(&l, LEFT, c.y, 11.0, BuiltinFont::TimesRoman);
+                c.y -= LINE_H;
+            } else {
+                c.line(&l, LEFT, 10.0, false);
+            }
         }
-        c.y -= 2.0;
+        c.y -= 1.0;
     }
 
     c.new_page();
+    let total_pages = c.pages.len();
+    for (i, ops) in c.pages.iter_mut().enumerate() {
+        let label = format!("Page {} of {}", i + 1, total_pages);
+        let x = PAGE_W / 2.0 - label.len() as f32 * 9.0 * 0.52 * 25.4 / 72.0 / 2.0;
+        ops.push(Op::StartTextSection);
+        ops.push(Op::SetTextCursor {
+            pos: Point::new(Mm(x), Mm(12.0)),
+        });
+        ops.push(Op::SetFont {
+            font: PdfFontHandle::Builtin(BuiltinFont::Helvetica),
+            size: Pt(9.0),
+        });
+        ops.push(Op::ShowText {
+            items: vec![TextItem::Text(label)],
+        });
+        ops.push(Op::EndTextSection);
+    }
     let pages: Vec<PdfPage> = c
         .pages
         .into_iter()
@@ -594,7 +898,30 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
     if bytes.is_empty() {
         return Err(RenderError::Pdf("empty output".into()));
     }
-    Ok(bytes)
+    Ok(stabilise_trailer_id(bytes))
+}
+
+/// printpdf writes a random 2 x 32 byte `/ID` into the trailer. Replace both with a digest of
+/// the rest of the file (same length, so every xref offset stays valid) so identical specs give
+/// identical bytes.
+fn stabilise_trailer_id(mut bytes: Vec<u8>) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    const TAG: &[u8] = b"/ID[(";
+    let Some(pos) = bytes.windows(TAG.len()).rposition(|w| w == TAG) else {
+        return bytes;
+    };
+    let first = pos + TAG.len();
+    let second = first + 32 + 2;
+    if second + 32 > bytes.len() || &bytes[first + 32..second] != b")(" {
+        return bytes;
+    }
+    bytes[first..first + 32].fill(b'0');
+    bytes[second..second + 32].fill(b'0');
+    let digest = Sha256::digest(&bytes);
+    let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    bytes[first..first + 32].copy_from_slice(hex.as_bytes());
+    bytes[second..second + 32].copy_from_slice(hex.as_bytes());
+    bytes
 }
 
 // ---------------------------------------------------------------- XLSX
@@ -1020,7 +1347,7 @@ mod tests {
         assert!(contains(&bytes, "Sample Customer"));
         assert!(contains(&bytes, "$733.19"));
         assert!(contains(&bytes, "Make all checks payable to"));
-        assert!(contains(&bytes, "Balance due"));
+        assert!(contains(&bytes, "Amount due"));
         assert!(contains(&bytes, "Tax (8.25%)"));
     }
 
@@ -1170,7 +1497,7 @@ mod tests {
         assert!(contains(&bytes, spec.number.as_deref().unwrap()));
         assert!(contains(&bytes, "Valid until: 2026-03-31"));
         assert!(!contains(&bytes, "Due date"));
-        assert!(!contains(&bytes, "Balance due"));
+        assert!(!contains(&bytes, "Amount due"));
         assert!(!contains(&bytes, "Paid"));
     }
 
@@ -1272,6 +1599,24 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn long_business_name_is_wrapped_not_drawn_as_one_string() {
+        let mut spec = fixture_spec();
+        let name: String = (0..14)
+            .map(|i| format!("Name{i:02}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(name.chars().count() >= 70);
+        spec.business.name = name.clone();
+        let bytes = render_invoice_pdf(&spec).unwrap();
+        assert!(!contains(&bytes, &name));
+        let pieces = wrap_block(std::slice::from_ref(&name), 40);
+        assert!(pieces.len() > 1);
+        assert!(contains(&bytes, &pieces[0]));
+        assert!(contains(&bytes, pieces.last().unwrap()));
+        assert_eq!(page_count(&bytes), 1);
+    }
+
     fn sum_formula(spec: &InvoiceRenderSpec) -> (String, u32) {
         let bytes = render_invoice_xlsx(spec).unwrap();
         let mut wb = open_sheet(&bytes);
@@ -1310,5 +1655,135 @@ mod tests {
         spec.lines.clear();
         let (f, header) = sum_formula(&spec);
         assert_eq!(f, format!("SUM(E{0}:E{0})", header + 1));
+    }
+
+    const FIXTURE_PAID: &str = include_str!("../../tests/fixtures/business/render-spec-paid.json");
+
+    fn paid_spec() -> InvoiceRenderSpec {
+        let doc: serde_json::Value = serde_json::from_str(FIXTURE_PAID).unwrap();
+        serde_json::from_value(doc["spec"].clone()).unwrap()
+    }
+
+    fn count(hay: &[u8], needle: &str) -> usize {
+        String::from_utf8_lossy(hay).matches(needle).count()
+    }
+
+    fn sixty_line_spec() -> InvoiceRenderSpec {
+        let mut spec = fixture_spec();
+        let line = spec.lines[0].clone();
+        spec.lines = (0..60).map(|_| line.clone()).collect();
+        spec
+    }
+
+    #[test]
+    fn paid_fixture_round_trips_with_status() {
+        let doc: serde_json::Value = serde_json::from_str(FIXTURE_PAID).unwrap();
+        let part = doc["spec"].clone();
+        let spec: InvoiceRenderSpec = serde_json::from_value(part.clone()).unwrap();
+        assert_eq!(spec.status, Some(RenderStatus::Paid));
+        assert_eq!(serde_json::to_value(&spec).unwrap()["status"], "paid");
+        // The legacy fixture has no status and still deserializes.
+        assert_eq!(fixture_spec().status, None);
+    }
+
+    #[test]
+    fn status_stamp_text_appears_per_status_and_is_absent_without() {
+        let none = render_invoice_pdf(&fixture_spec()).unwrap();
+        for stamp in ["DRAFT", "PAID", "VOID"] {
+            assert!(!contains(&none, stamp), "{stamp} without status");
+        }
+        for (status, stamp) in [
+            (RenderStatus::Paid, "PAID"),
+            (RenderStatus::Void, "VOID"),
+            (RenderStatus::Draft, "DRAFT"),
+        ] {
+            let mut spec = fixture_spec();
+            spec.status = Some(status);
+            let bytes = render_invoice_pdf(&spec).unwrap();
+            assert!(contains(&bytes, stamp), "{stamp} missing");
+            for other in ["DRAFT", "PAID", "VOID"] {
+                if other != stamp {
+                    assert!(!contains(&bytes, other), "{other} leaked into {stamp}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn status_stamp_is_on_first_page_only() {
+        let mut spec = sixty_line_spec();
+        spec.status = Some(RenderStatus::Paid);
+        let bytes = render_invoice_pdf(&spec).unwrap();
+        assert_eq!(count(&bytes, "(PAID)"), 1, "stamp text drawn once");
+    }
+
+    #[test]
+    fn pdf_shows_page_x_of_y_on_every_page() {
+        let one = render_invoice_pdf(&fixture_spec()).unwrap();
+        assert!(contains(&one, "Page 1 of 1"));
+        let many = render_invoice_pdf(&sixty_line_spec()).unwrap();
+        let pages = page_count(&many);
+        assert!(pages > 1);
+        assert!(contains(&many, "Page 1 of"));
+        assert!(contains(&many, &format!("Page {pages} of {pages}")));
+    }
+
+    #[test]
+    fn pdf_references_times_and_helvetica_fonts() {
+        let bytes = render_invoice_pdf(&fixture_spec()).unwrap();
+        assert!(contains(&bytes, "Times-Roman"));
+        assert!(contains(&bytes, "Times-Bold"));
+        assert!(contains(&bytes, "Helvetica"));
+    }
+
+    #[test]
+    fn table_header_repeats_on_continuation_pages() {
+        let bytes = render_invoice_pdf(&sixty_line_spec()).unwrap();
+        let pages = page_count(&bytes);
+        assert!(pages > 1);
+        assert_eq!(count(&bytes, "(Description)"), pages);
+        assert_eq!(count(&bytes, "(Amount)"), pages);
+    }
+
+    #[test]
+    fn pdf_is_deterministic_with_status() {
+        let spec = paid_spec();
+        assert_eq!(
+            render_invoice_pdf(&spec).unwrap(),
+            render_invoice_pdf(&spec).unwrap()
+        );
+        let mut void = fixture_spec();
+        void.status = Some(RenderStatus::Void);
+        assert_eq!(
+            render_invoice_pdf(&void).unwrap(),
+            render_invoice_pdf(&void).unwrap()
+        );
+    }
+
+    #[test]
+    fn pdf_shows_amount_due_and_estimate_shows_total() {
+        let inv = render_invoice_pdf(&fixture_spec()).unwrap();
+        assert!(contains(&inv, "Amount due"));
+        let est = render_invoice_pdf(&estimate_spec()).unwrap();
+        assert!(!contains(&est, "Amount due"));
+        assert!(contains(&est, "ESTIMATE"));
+    }
+
+    /// Writes visual samples for manual inspection; run with `--ignored`.
+    #[test]
+    #[ignore]
+    fn write_visual_samples() {
+        let dir = std::path::Path::new("/tmp/fin-app-t07");
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("sample-paid.pdf"),
+            render_invoice_pdf(&paid_spec()).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("sample-60.pdf"),
+            render_invoice_pdf(&sixty_line_spec()).unwrap(),
+        )
+        .unwrap();
     }
 }

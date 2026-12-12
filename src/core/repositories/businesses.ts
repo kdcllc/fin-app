@@ -45,6 +45,7 @@ const BUSINESS_COLUMNS = [
   "late_fee_kind",
   "late_fee_value",
   "late_fee_after_days",
+  "seq_scope",
 ] as const;
 
 const CUSTOMER_COLUMNS = [
@@ -64,6 +65,7 @@ const CUSTOMER_COLUMNS = [
   "late_fee_kind",
   "late_fee_value",
   "late_fee_after_days",
+  "next_seq",
 ] as const;
 
 type BusinessRow = Omit<Business, "seq_reset_yearly" | "is_default" | "archived"> & {
@@ -152,6 +154,8 @@ export interface BusinessesRepo {
   insertCustomer(fields: FieldMap): Promise<number>;
   updateCustomer(id: number, fields: FieldMap): Promise<void>;
   setCustomerArchived(id: number, archived: boolean): Promise<void>;
+  /** Overwrites the per-customer invoice counter and its year (customer-scope numbering). */
+  setCustomerNextSeq(customerId: number, seq: number, year: number | null): Promise<void>;
   listCustomFields(owner: CustomFieldOwner): Promise<CustomField[]>;
   /** One batch (atomic): delete the owner's set, insert the new one. */
   replaceCustomFields(owner: CustomFieldOwner, fields: NewCustomField[]): Promise<void>;
@@ -307,6 +311,13 @@ export function createBusinessesRepo(db: Database): BusinessesRepo {
       const { cols, values } = pick(CUSTOMER_COLUMNS, { ...fields, business_id: undefined });
       const sets = [...cols.map((col) => `${col} = ?`), "updated_at = datetime('now')"];
       await db.execute(`UPDATE customers SET ${sets.join(", ")} WHERE id = ?`, [...values, id]);
+    },
+
+    async setCustomerNextSeq(customerId, seq, year) {
+      await db.execute(
+        "UPDATE customers SET next_seq = ?, seq_year = ?, updated_at = datetime('now') WHERE id = ?",
+        [seq, year, customerId],
+      );
     },
 
     async setCustomerArchived(id, archived) {

@@ -4,11 +4,13 @@
  * (React elements only). All data access goes through the core repositories.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import type { BusinessPageProps } from "../shell/pages";
 import {
   cancelAgentTurn,
   createAgentToolCatalog,
   formatLocalIsoDate,
   isToolCapableLocalModel,
+  listBusinesses,
   naturalBalance,
   recommendModel,
   runAgentTurn,
@@ -18,6 +20,7 @@ import {
   type ChatConversation,
   type ChatMessageRecord,
   type LlmMessage,
+  type PreparedBusinessAction,
   type Repositories,
   type SplitDetailRow,
   type ToolResult,
@@ -48,6 +51,7 @@ import { renderChatText } from "./chat-render";
 import { nextTurnId, recallChat, rememberChat } from "./chat-session";
 import { ProposalCard } from "./proposals/ProposalCard";
 import { parseProposalResult, parseToolError } from "./proposals/parse-result";
+import { BusinessActionCard, type ActionStatus } from "./chat/BusinessActionCard";
 
 const SETUP_NOTICE =
   "The assistant needs a local Ollama model. Open Settings → AI assistant to set it up.";
@@ -57,6 +61,10 @@ const MAX_SOURCES = 50;
 const MAX_SQL_ROWS = 50;
 
 interface ToolCallView {
+  /** Persisted tool-call id; null for live (not yet stored) and unsaved calls. */
+  id: number | null;
+  actionStatus: ActionStatus | null;
+  actionResultJson: string | null;
   name: string;
   args: unknown;
   ok: boolean;
@@ -83,6 +91,8 @@ type Readiness =
 interface PendingTurn {
   text: string;
   progress: string[];
+  /** Successful prepare calls seen so far (cards stay disabled until the turn is stored). */
+  actions: ToolCallView[];
 }
 
 function errorText(e: unknown, fallback: string): string {
@@ -122,6 +132,9 @@ function formatArgValue(v: unknown): string {
 }
 
 function toolCallFromRecord(r: {
+  id: number;
+  actionStatus: ActionStatus | null;
+  actionResultJson: string | null;
   toolName: string;
   argsJson: string;
   resultJson: string;
@@ -129,6 +142,9 @@ function toolCallFromRecord(r: {
   transactionIds: number[];
 }): ToolCallView {
   return {
+    id: r.id,
+    actionStatus: r.actionStatus,
+    actionResultJson: r.actionResultJson,
     name: r.toolName,
     args: parseJson(r.argsJson),
     ok: r.ok,
@@ -139,6 +155,9 @@ function toolCallFromRecord(r: {
 
 function toolCallFromResult(name: string, args: unknown, result: ToolResult): ToolCallView {
   return {
+    id: null,
+    actionStatus: null,
+    actionResultJson: null,
     name,
     args,
     ok: result.ok,
@@ -147,12 +166,56 @@ function toolCallFromResult(name: string, args: unknown, result: ToolResult): To
   };
 }
 
+/** The prepared action inside a successful `prepare_*` tool result JSON, or null. */
+function parsePreparedAction(resultJson: string): PreparedBusinessAction | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(resultJson);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || parsed.ok !== true || !isRecord(parsed.data)) return null;
+  const { action, summary } = parsed.data;
+  if (!isRecord(action) || typeof action.kind !== "string" || !isRecord(summary)) return null;
+  if (typeof summary.title !== "string" || !Array.isArray(summary.lines)) return null;
+  return parsed.data as unknown as PreparedBusinessAction;
+}
+
+/** The persisted outcome message, or null when absent or malformed. */
+function outcomeMessage(json: string | null): string | null {
+  if (json === null) return null;
+  const v = parseJson(json);
+  return isRecord(v) && typeof v.message === "string" ? v.message : null;
+}
+
+/** The sentence appended to the model-visible tool result for a prepare call. */
+function actionHistoryLine(prepared: PreparedBusinessAction, call: ToolCallView): string {
+  const kind = prepared.action.kind;
+  switch (call.actionStatus) {
+    case "confirmed":
+    case "failed": {
+      const message = outcomeMessage(call.actionResultJson) ?? "outcome not recorded";
+      return `[action ${kind}: ${call.actionStatus}; ${message}]`;
+    }
+    case "cancelled":
+      return `[action ${kind}: cancelled; cancelled by the user]`;
+    default:
+      return `[action ${kind}: awaiting user confirmation]`;
+  }
+}
+
 /** History as user → (tool messages) → assistant so earlier figures stay verifiable. */
 function buildHistory(messages: MessageView[]): LlmMessage[] {
   const out: LlmMessage[] = [];
   for (const m of messages) {
     if (m.role === "assistant") {
-      for (const c of m.toolCalls) out.push(toolResultMessage(c.name, c.resultJson));
+      for (const c of m.toolCalls) {
+        const prepared =
+          c.ok && c.name.startsWith("prepare_") ? parsePreparedAction(c.resultJson) : null;
+        const resultJson =
+          prepared === null ? c.resultJson : `${c.resultJson}\n${actionHistoryLine(prepared, c)}`;
+        out.push(toolResultMessage(c.name, resultJson));
+      }
     }
     out.push({ role: m.role, content: m.content });
   }
@@ -420,14 +483,63 @@ function ProposalCards({
   );
 }
 
+interface ActionHandlers {
+  today: string;
+  onOpenPage?: BusinessPageProps["onOpenPage"];
+  onChange: (id: number, status: ActionStatus, resultJson: string | null) => void;
+  onReload: () => Promise<void>;
+}
+
+function ActionCards({
+  repos,
+  calls,
+  streaming,
+  handlers,
+}: {
+  repos: Repositories;
+  calls: ToolCallView[];
+  streaming: boolean;
+  handlers: ActionHandlers;
+}) {
+  return (
+    <>
+      {calls
+        .filter((c) => c.name.startsWith("prepare_"))
+        .map((call, i) => {
+          const prepared = call.ok ? parsePreparedAction(call.resultJson) : null;
+          if (prepared !== null) {
+            return (
+              <BusinessActionCard
+                key={call.id ?? `live-${i}`}
+                repos={repos}
+                prepared={prepared}
+                call={call}
+                streaming={streaming}
+                {...handlers}
+              />
+            );
+          }
+          const message = call.ok ? null : parseToolError(call.resultJson);
+          return message === null ? null : (
+            <InlineAlert key={i} tone="error">
+              {message}
+            </InlineAlert>
+          );
+        })}
+    </>
+  );
+}
+
 function AssistantMessage({
   repos,
   message,
   onOpenProposals,
+  handlers,
 }: {
   repos: Repositories;
   message: MessageView;
   onOpenProposals?: (changeSetId: number) => void;
+  handlers: ActionHandlers;
 }) {
   const ids = [...new Set(message.toolCalls.flatMap((c) => c.transactionIds))].sort(
     (a, b) => a - b,
@@ -443,6 +555,7 @@ function AssistantMessage({
         </InlineAlert>
       )}
       <ProposalCards calls={message.toolCalls} onOpenProposals={onOpenProposals} />
+      <ActionCards repos={repos} calls={message.toolCalls} streaming={false} handlers={handlers} />
       {message.toolCalls.length > 0 && <Provenance calls={message.toolCalls} />}
       <Sources repos={repos} ids={ids} />
     </>
@@ -453,11 +566,14 @@ export function ChatPage({
   repos,
   onOpenProposals,
   active = true,
+  onOpenPage,
 }: {
   repos: Repositories;
   onOpenProposals?: (changeSetId: number) => void;
   /** False while the page is kept alive but hidden: it must not grab focus. */
   active?: boolean;
+  /** Navigate to another page (consumed by the chat action cards). */
+  onOpenPage?: BusinessPageProps["onOpenPage"];
 }) {
   // Read once per mount: the last conversation and draft remembered for this book.
   const [restored] = useState(() => recallChat(repos));
@@ -478,7 +594,12 @@ export function ChatPage({
   );
   const [stopped, setStopped] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [businessEnabled, setBusinessEnabled] = useState(false);
 
+  const messagesRef = useRef<MessageView[]>([]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
   const activeRequestRef = useRef<string | null>(null);
   const depsRef = useRef<AgentLoopDeps | null>(null);
   const loadTokenRef = useRef(0);
@@ -528,6 +649,22 @@ export function ChatPage({
       cancelled = true;
     };
   }, [repos, restored]);
+
+  // Business tools are offered only while the book has at least one non-archived business.
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => listBusinesses(repos))
+      .then((list) => {
+        if (!cancelled) setBusinessEnabled(list.length > 0);
+      })
+      .catch(() => {
+        if (!cancelled) setBusinessEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos]);
 
   const refreshConversations = useCallback(async (): Promise<void> => {
     try {
@@ -586,6 +723,37 @@ export function ChatPage({
     }
   }
 
+  /** Patch one stored tool call after a card decision. */
+  function updateAction(id: number, status: ActionStatus, resultJson: string | null): void {
+    setMessages((list) =>
+      list.map((m) => ({
+        ...m,
+        toolCalls: m.toolCalls.map((c) =>
+          c.id === id ? { ...c, actionStatus: status, actionResultJson: resultJson } : c,
+        ),
+      })),
+    );
+  }
+
+  /** Re-read the stored tool calls (a claim lost to an earlier decision, or a failed write). */
+  async function reloadActions(): Promise<void> {
+    const current = messagesRef.current;
+    const fresh = new Map<number, ToolCallView[]>();
+    for (const m of current) {
+      if (m.recordId !== null && m.toolCalls.some((c) => c.id !== null)) {
+        fresh.set(m.recordId, (await repos.chat.listToolCalls(m.recordId)).map(toolCallFromRecord));
+      }
+    }
+    if (!mountedRef.current) return;
+    setMessages((list) =>
+      list.map((m) =>
+        m.recordId !== null && fresh.has(m.recordId)
+          ? { ...m, toolCalls: fresh.get(m.recordId) as ToolCallView[] }
+          : m,
+      ),
+    );
+  }
+
   function newChat(): void {
     loadTokenRef.current += 1;
     setActiveId(null);
@@ -630,7 +798,7 @@ export function ChatPage({
     const turn = nextTurnId();
     turnRef.current = turn;
     setBusy(true);
-    setPending({ text: "", progress: [] });
+    setPending({ text: "", progress: [], actions: [] });
     setWarning(null);
     setError(null);
     setNotice(null);
@@ -642,6 +810,7 @@ export function ChatPage({
       tools: createAgentToolCatalog({
         sqlToolEnabled: settings.sqlToolEnabled,
         proposalsEnabled: true,
+        businessEnabled,
       }),
       toolContext: {
         repos,
@@ -675,9 +844,14 @@ export function ChatPage({
             p ? { ...p, progress: [...p.progress, `Looking up: ${ev.call.name}`] } : p,
           );
           break;
-        case "toolResult":
-          liveCalls.push(toolCallFromResult(ev.name, startArgs.get(ev.callId) ?? {}, ev.result));
+        case "toolResult": {
+          const view = toolCallFromResult(ev.name, startArgs.get(ev.callId) ?? {}, ev.result);
+          liveCalls.push(view);
+          if (view.ok && view.name.startsWith("prepare_")) {
+            setPending((p) => (p ? { ...p, actions: [...p.actions, view] } : p));
+          }
           break;
+        }
         case "warning":
           setWarning(READONLY_NOTICE);
           break;
@@ -776,6 +950,12 @@ export function ChatPage({
   const badgeModel = readiness.kind === "ready" ? readiness.model : "no model";
   const badgeHost = hostOf(baseUrl);
 
+  const handlers: ActionHandlers = {
+    today: formatLocalIsoDate(new Date()),
+    onOpenPage,
+    onChange: updateAction,
+    onReload: reloadActions,
+  };
   const deleteTarget = conversations.find((c) => c.id === confirmDeleteId) ?? null;
 
   return (
@@ -853,7 +1033,11 @@ export function ChatPage({
             {messages.length === 0 && pending === null && (
               <EmptyState
                 title="Ask a question about your books"
-                description="For example “How much did I spend on groceries last year?”"
+                description={
+                  businessEnabled
+                    ? "For example “How much did I spend on groceries last year?”, “Create an invoice for Acme for Dec 1–15, 32 hours of API work”, or “Mark INV-2026-014 as paid today”."
+                    : "For example “How much did I spend on groceries last year?”"
+                }
               />
             )}
             {messages.map((m) => (
@@ -862,7 +1046,12 @@ export function ChatPage({
                 {m.role === "user" ? (
                   <p className="chat-user-text">{m.content}</p>
                 ) : (
-                  <AssistantMessage repos={repos} message={m} onOpenProposals={onOpenProposals} />
+                  <AssistantMessage
+                    repos={repos}
+                    message={m}
+                    onOpenProposals={onOpenProposals}
+                    handlers={handlers}
+                  />
                 )}
               </article>
             ))}
@@ -877,6 +1066,12 @@ export function ChatPage({
                 {pending.text !== "" && (
                   <div className="chat-text">{renderChatText(pending.text)}</div>
                 )}
+                <ActionCards
+                  repos={repos}
+                  calls={pending.actions}
+                  streaming={true}
+                  handlers={handlers}
+                />
                 {pending.text === "" && pending.progress.length === 0 && (
                   <p className="chat-muted">Thinking…</p>
                 )}

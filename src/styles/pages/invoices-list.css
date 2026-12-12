@@ -1,0 +1,81 @@
+/* Invoices list (task 11): summary strip, filter chips, table and row actions. Tokens only. */
+.invoices-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.invoices-list__summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-3);
+}
+
+.invoices-list__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.invoices-list__chip {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.invoices-list__chip:hover {
+  background: var(--color-hover);
+}
+
+.invoices-list__chip[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.invoices-list__chip:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.invoices-list__count {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The table scrolls inside its wrapper on narrow windows; the floor keeps columns readable at 1024px. */
+.invoices-list__table.ui-table-wrap {
+  overflow-x: auto;
+  /* room for a row's open actions menu below the last row */
+  min-block-size: 11rem;
+}
+
+.invoices-list__table .ui-table {
+  min-inline-size: 52rem;
+}
+
+.invoices-list__table .ui-table td,
+.invoices-list__table .ui-table th {
+  font-variant-numeric: tabular-nums;
+}
+
+.invoices-list__table .ui-align--end {
+  text-align: end;
+}
+
+.invoices-list__actions {
+  display: inline-block;
+}
+
+/* Long customer names wrap instead of overflowing their fixed-width cell. */
+.invoices-list__table .ui-table td {
+  overflow-wrap: anywhere;
+}

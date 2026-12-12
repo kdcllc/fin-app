@@ -134,6 +134,20 @@ function validateBusinessFields(fields: BusinessPatch, stored?: Business): void 
   }
 }
 
+const SCOPE_NEEDS_CUST = "per-customer numbering needs {CUST} in the number pattern";
+const DEFAULT_NUMBER_PATTERN = "{YYYY}{SEQ:4}";
+
+/** Customer-scope numbering needs `{CUST}` in the effective invoice number pattern. */
+function validateSeqScope(fields: BusinessPatch, stored?: Business): void {
+  const scope = fields.seq_scope ?? stored?.seq_scope ?? "business";
+  if (fields.seq_scope !== undefined && fields.seq_scope !== "business" && scope !== "customer") {
+    throw new ValidationError("seq_scope must be business or customer");
+  }
+  if (scope !== "customer") return;
+  const pattern = fields.number_pattern ?? stored?.number_pattern ?? DEFAULT_NUMBER_PATTERN;
+  if (!pattern.includes("{CUST}")) throw new ValidationError(SCOPE_NEEDS_CUST);
+}
+
 function businessFields(fields: BusinessPatch): FieldMap {
   const out: FieldMap = { ...fields };
   if (fields.name !== undefined) out.name = fields.name.trim();
@@ -167,6 +181,7 @@ export function getDefaultBusiness(repos: Repositories): Promise<Business | null
 
 export async function createBusiness(repos: Repositories, input: NewBusiness): Promise<Business> {
   validateBusinessFields(input);
+  validateSeqScope(input);
   return repos.withTransaction(async (tx) => {
     const hasDefault = (await tx.businesses.getDefaultBusiness()) !== null;
     const id = await tx.businesses.insertBusiness(businessFields(input), !hasDefault);
@@ -181,6 +196,7 @@ export async function updateBusiness(
 ): Promise<Business> {
   const stored = await repos.businesses.getBusiness(id);
   validateBusinessFields(patch, stored ?? undefined);
+  validateSeqScope(patch, stored ?? undefined);
   await requireBusiness(repos, id);
   await repos.businesses.updateBusiness(id, businessFields(patch));
   return requireBusiness(repos, id);
@@ -248,6 +264,27 @@ export async function setDepositAccounts(
   });
 }
 
+/**
+ * Pure: the counter value to store after allocating `seq` in `year`, or null when the stored
+ * counter already covers it (a counter is never lowered).
+ */
+export function computeSeqRaise(
+  counter: { seq: number; year: number | null },
+  seq: number,
+  year: number,
+  resetYearly: boolean,
+): { seq: number; year: number } | null {
+  let raises: boolean;
+  if (!resetYearly) raises = seq > counter.seq;
+  else if (counter.year === null || year > counter.year) raises = true;
+  else raises = year === counter.year && seq > counter.seq;
+  if (!raises) return null;
+  // with yearly reset off the stored year only ever moves forward
+  const recordYear =
+    !resetYearly && counter.year !== null && counter.year > year ? counter.year : year;
+  return { seq, year: recordYear };
+}
+
 /** Raises the stored next sequence (never lowers it). `kind` defaults to `'invoice'`. */
 export async function raiseNextSeq(
   repos: Repositories,
@@ -259,16 +296,36 @@ export async function raiseNextSeq(
   await repos.withTransaction(async (tx) => {
     const business = await requireBusiness(tx, businessId);
     const credit = kind === "credit_note";
-    const storedSeq = credit ? business.credit_next_seq : business.next_seq;
-    const storedYear = credit ? business.credit_seq_year : business.seq_year;
-    let raises: boolean;
-    if (!business.seq_reset_yearly) raises = seq > storedSeq;
-    else if (storedYear === null || year > storedYear) raises = true;
-    else raises = year === storedYear && seq > storedSeq;
-    // with yearly reset off the stored year only ever moves forward
-    const recordYear =
-      !business.seq_reset_yearly && storedYear !== null && storedYear > year ? storedYear : year;
-    if (raises) await tx.businesses.setNextSeq(businessId, kind, seq, recordYear);
+    const next = computeSeqRaise(
+      {
+        seq: credit ? business.credit_next_seq : business.next_seq,
+        year: credit ? business.credit_seq_year : business.seq_year,
+      },
+      seq,
+      year,
+      business.seq_reset_yearly,
+    );
+    if (next) await tx.businesses.setNextSeq(businessId, kind, next.seq, next.year);
+  });
+}
+
+/** Raises a customer's own invoice counter with the same monotonic rule as `raiseNextSeq`. */
+export async function raiseCustomerNextSeq(
+  repos: Repositories,
+  customerId: number,
+  seq: number,
+  year: number,
+): Promise<void> {
+  await repos.withTransaction(async (tx) => {
+    const customer = await requireCustomer(tx, customerId);
+    const business = await requireBusiness(tx, customer.business_id);
+    const next = computeSeqRaise(
+      { seq: customer.next_seq, year: customer.seq_year },
+      seq,
+      year,
+      business.seq_reset_yearly,
+    );
+    if (next) await tx.businesses.setCustomerNextSeq(customerId, next.seq, next.year);
   });
 }
 
@@ -283,6 +340,9 @@ function validateCustomerFields(fields: CustomerPatch, stored?: Customer): void 
   const terms = fields.payment_terms_days;
   if (terms !== undefined && terms !== null && !isIntInRange(terms, 0, 365)) {
     throw new ValidationError("payment_terms_days must be an integer from 0 to 365 or null");
+  }
+  if (fields.next_seq !== undefined && !isIntInRange(fields.next_seq, 1, Number.MAX_SAFE_INTEGER)) {
+    throw new ValidationError("next sequence must be a whole number of at least 1");
   }
   const override = fields.late_fee_override;
   if (override !== undefined && typeof override !== "boolean") {
@@ -340,13 +400,63 @@ async function assertNameFree(
   }
 }
 
+const CUSTOMER_CODE_RE = /^[A-Za-z0-9_-]{1,20}$/;
+
+/**
+ * Validates a supplied customer code (already trimmed, non-empty) against the format and the
+ * business's other customers, case-insensitively.
+ */
+async function assertCodeValid(
+  repos: Repositories,
+  businessId: number,
+  code: string,
+  selfId: number | null,
+): Promise<void> {
+  if (!CUSTOMER_CODE_RE.test(code)) {
+    throw new ValidationError("customer code may use letters, digits, - and _ (max 20)");
+  }
+  const others = await repos.businesses.listCustomers(businessId, true);
+  const clash = others.find(
+    (c) =>
+      c.id !== selfId &&
+      c.external_id !== null &&
+      c.external_id.toLowerCase() === code.toLowerCase(),
+  );
+  if (clash) throw new ValidationError(`customer code is already used by ${clash.name}`);
+}
+
+/** Trim; empty becomes null; undefined stays undefined. */
+function normalizeCode(raw: string | null | undefined): string | null | undefined {
+  if (raw === undefined || raw === null) return raw;
+  const trimmed = raw.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/** Runs the full create validation for a customer without writing (for prepare tools). */
+export async function validateCustomerInput(
+  repos: Repositories,
+  businessId: number,
+  input: Omit<NewCustomer, "business_id">,
+  selfId: number | null = null,
+): Promise<void> {
+  validateCustomerFields(input);
+  await requireBusiness(repos, businessId);
+  await assertNameFree(repos, businessId, input.name.trim(), selfId ?? undefined);
+  const code = normalizeCode(input.external_id);
+  if (code) await assertCodeValid(repos, businessId, code, selfId);
+}
+
 export async function createCustomer(repos: Repositories, input: NewCustomer): Promise<Customer> {
   validateCustomerFields(input);
   return repos.withTransaction(async (tx) => {
     await requireBusiness(tx, input.business_id);
     const name = input.name.trim();
     await assertNameFree(tx, input.business_id, name);
-    const id = await tx.businesses.insertCustomer({ ...input, name });
+    const code = normalizeCode(input.external_id);
+    if (code) await assertCodeValid(tx, input.business_id, code, null);
+    const fields = { ...input, name };
+    if (code !== undefined) fields.external_id = code;
+    const id = await tx.businesses.insertCustomer(fields);
     return requireCustomer(tx, id);
   });
 }
@@ -363,6 +473,14 @@ export async function updateCustomer(
     if (patch.name !== undefined) {
       fields.name = patch.name.trim();
       await assertNameFree(tx, existing.business_id, fields.name as string, id);
+    }
+    const code = normalizeCode(patch.external_id);
+    if (code !== undefined) {
+      // legacy codes stay editable: validate only when the value actually changes
+      if (code !== null && code !== existing.external_id) {
+        await assertCodeValid(tx, existing.business_id, code, id);
+      }
+      fields.external_id = code;
     }
     await tx.businesses.updateCustomer(id, fields);
     return requireCustomer(tx, id);

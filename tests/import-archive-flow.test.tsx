@@ -160,6 +160,7 @@ describe("statement import archiving", () => {
       sourcePath: "/fx/bank-columns.pdf",
       accountLabel: "Checking Q",
       year: 2025,
+      targetName: expect.stringMatching(/^Checking Q 2025-\d{2}\.pdf$/),
     });
     const imports = await t.repos.statements.listImports();
     expect(imports[0].format).toBe("pdf");

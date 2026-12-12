@@ -317,3 +317,58 @@ describe("CustomersPage B14", () => {
     expect(await screen.findByText(/business default \(45 days\)/)).toBeTruthy();
   });
 });
+
+describe("CustomersPage customer code and sequence (task 08)", () => {
+  it("labels the id as Customer code in the form and the column header, with the {CUST} hint", async () => {
+    const user = userEvent.setup();
+    await createCustomer(repos, { business_id: biz.id, name: "Alpha Co", external_id: "ALPHA" });
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Customers" });
+    expect(within(table).getByRole("columnheader", { name: /Customer code/ })).toBeTruthy();
+    expect(within(table).queryByRole("columnheader", { name: /Customer ID/ })).toBeNull();
+    await user.click(within(await rowFor("Alpha Co")).getByRole("button", { name: "Edit" }));
+    expect(await screen.findByLabelText("Customer code")).toBeTruthy();
+    expect(screen.queryByLabelText("Customer ID")).toBeNull();
+    expect(screen.getByText(/Used for \{CUST\} in invoice numbers/)).toBeTruthy();
+    expect(screen.getByLabelText(/Default hourly rate/)).toBeTruthy();
+  });
+
+  it("hides Next invoice sequence in business scope", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add customer" }));
+    await screen.findByLabelText("Customer code");
+    expect(screen.queryByLabelText("Next invoice sequence")).toBeNull();
+  });
+
+  it("shows and saves Next invoice sequence in customer scope", async () => {
+    const user = userEvent.setup();
+    await updateBusiness(repos, biz.id, {
+      number_pattern: "{CUST}-{SEQ:3}",
+      seq_scope: "customer",
+    });
+    await createCustomer(repos, { business_id: biz.id, name: "Alpha Co", external_id: "ALPHA" });
+    renderPage();
+    await user.click(within(await rowFor("Alpha Co")).getByRole("button", { name: "Edit" }));
+    const seq = await screen.findByLabelText("Next invoice sequence");
+    await user.clear(seq);
+    await user.type(seq, "42");
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    await screen.findByText("Customer saved.");
+    expect((await allCustomers())[0].next_seq).toBe(42);
+  });
+
+  it("shows the core customer-code validation message inline on the code field", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add customer" }));
+    await user.type(await screen.findByLabelText(/^Name/), "Zed");
+    await user.type(screen.getByLabelText("Customer code"), "bad code!");
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    const message = await screen.findByText(/customer code may use letters, digits/);
+    expect(screen.getByLabelText("Customer code").getAttribute("aria-describedby") ?? "").toContain(
+      message.id,
+    );
+    expect(await allCustomers()).toHaveLength(0);
+  });
+});

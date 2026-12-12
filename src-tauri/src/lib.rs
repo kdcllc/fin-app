@@ -1,4 +1,7 @@
+mod archive_files;
 mod backup;
+#[cfg(test)]
+mod business_ux_scenarios;
 mod db;
 mod gnucash_book;
 mod gnucash_reader;
@@ -240,6 +243,8 @@ pub fn run() {
             ocr::ocr_pdf_page,
             txf_file::write_txf_file,
             import_archive::archive_import_file,
+            archive_files::rename_archived_statements,
+            archive_files::delete_invoice_files,
             llm_ollama::llm_status,
             llm_ollama::llm_list_models,
             llm_ollama::llm_loaded_models,

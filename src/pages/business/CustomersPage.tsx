@@ -80,6 +80,7 @@ interface FormState {
   company: string;
   externalId: string;
   rate: string;
+  nextSeq: string;
   terms: string;
   billingEmails: string;
   address: string;
@@ -94,6 +95,7 @@ const EMPTY_FORM: FormState = {
   company: "",
   externalId: "",
   rate: "",
+  nextSeq: "1",
   terms: "",
   billingEmails: "",
   address: "",
@@ -109,6 +111,7 @@ function formFromCustomer(c: Customer): FormState {
     company: c.company ?? "",
     externalId: c.external_id ?? "",
     rate: c.default_rate_cents === null ? "" : centsToDollarText(c.default_rate_cents),
+    nextSeq: String(c.next_seq),
     terms: c.payment_terms_days === null ? "" : String(c.payment_terms_days),
     billingEmails: c.billing_emails ?? "",
     address: c.address ?? "",
@@ -119,11 +122,15 @@ function formFromCustomer(c: Customer): FormState {
   };
 }
 
-type FieldErrors = Partial<Record<"name" | "rate" | "terms" | "billingEmails", string>>;
+type FieldErrors = Partial<
+  Record<"name" | "externalId" | "rate" | "nextSeq" | "terms" | "billingEmails", string>
+>;
 
 /** Validates and converts the form; returns field errors or the core input fields. */
 function convertForm(
   form: FormState,
+  seqScope: Business["seq_scope"],
+  editing: Customer | null,
 ): { errors: FieldErrors } | { fields: Omit<NewCustomer, "business_id"> } {
   const errors: FieldErrors = {};
   if (form.name.trim() === "") errors.name = "Name is required.";
@@ -143,6 +150,17 @@ function convertForm(
     }
   }
 
+  // Only a per-customer scope uses the sequence; it is sent when new or changed.
+  let nextSeq: number | undefined;
+  if (seqScope === "customer") {
+    const text = form.nextSeq.trim();
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)) || Number(text) < 1) {
+      errors.nextSeq = "Enter a whole number of 1 or more.";
+    } else if (editing === null || Number(text) !== editing.next_seq) {
+      nextSeq = Number(text);
+    }
+  }
+
   const emails = parseEmails(form.billingEmails);
   if (emails.error !== null) errors.billingEmails = emails.error;
 
@@ -153,6 +171,7 @@ function convertForm(
       company: blankToNull(form.company),
       external_id: blankToNull(form.externalId),
       default_rate_cents: rate,
+      ...(nextSeq === undefined ? {} : { next_seq: nextSeq }),
       payment_terms_days: terms,
       billing_emails: emails.value,
       address: blankToNull(form.address),
@@ -170,6 +189,7 @@ interface CustomerEditorProps {
   repos: BusinessPageProps["repos"];
   businessId: number;
   defaultTermsDays: number | null;
+  seqScope: Business["seq_scope"];
   target: EditorTarget;
   onClose: () => void;
   onSaved: (message: string) => void;
@@ -179,6 +199,7 @@ function CustomerEditor({
   repos,
   businessId,
   defaultTermsDays,
+  seqScope,
   target,
   onClose,
   onSaved,
@@ -223,7 +244,7 @@ function CustomerEditor({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    const converted = convertForm(form);
+    const converted = convertForm(form, seqScope, editing);
     if ("errors" in converted) {
       setFieldErrors(converted.errors);
       return;
@@ -249,6 +270,8 @@ function CustomerEditor({
       const message = errorMessage(e);
       if (editing === null && customerId !== null) {
         onSaved(`Customer added, but saving custom fields failed: ${message}`);
+      } else if (/^customer code/.test(message)) {
+        setFieldErrors({ externalId: message });
       } else {
         setError(message);
       }
@@ -287,8 +310,17 @@ function CustomerEditor({
         <Field label="Company">
           <TextInput value={form.company} onChange={(e) => set("company", e.target.value)} />
         </Field>
-        <Field label="Customer ID">
-          <TextInput value={form.externalId} onChange={(e) => set("externalId", e.target.value)} />
+        <Field
+          label="Customer code"
+          hint="Used for {CUST} in invoice numbers; letters, digits, - and _"
+          error={fieldErrors.externalId}
+        >
+          <TextInput
+            value={form.externalId}
+            onChange={(e) => set("externalId", e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
         </Field>
         <Field
           label="Default hourly rate ($)"
@@ -301,6 +333,19 @@ function CustomerEditor({
             onChange={(e) => set("rate", e.target.value)}
           />
         </Field>
+        {seqScope === "customer" && (
+          <Field
+            label="Next invoice sequence"
+            hint="The next number for this customer's invoices."
+            error={fieldErrors.nextSeq}
+          >
+            <TextInput
+              inputMode="numeric"
+              value={form.nextSeq}
+              onChange={(e) => set("nextSeq", e.target.value)}
+            />
+          </Field>
+        )}
         <Field
           label="Payment terms (days)"
           hint={
@@ -500,7 +545,7 @@ export function CustomersPage({ repos }: BusinessPageProps) {
       sortValue: (c) => c.name.toLowerCase(),
     },
     { id: "company", header: "Company", cell: (c) => c.company ?? "" },
-    { id: "external_id", header: "Customer ID", cell: (c) => c.external_id ?? "" },
+    { id: "external_id", header: "Customer code", cell: (c) => c.external_id ?? "" },
     {
       id: "rate",
       header: "Default rate",
@@ -630,6 +675,7 @@ export function CustomersPage({ repos }: BusinessPageProps) {
           repos={repos}
           businessId={businessId}
           defaultTermsDays={business?.payment_terms_days ?? null}
+          seqScope={business?.seq_scope ?? "business"}
           target={editor}
           onClose={() => setEditor(null)}
           onSaved={(message) => {

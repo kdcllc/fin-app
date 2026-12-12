@@ -18,7 +18,12 @@ import type {
   NewInvoiceLine,
 } from "./business-types";
 import { formatBpAsPercent } from "./business-parse";
-import { effectiveTermsDays, raiseNextSeq, saveCustomFields } from "./businesses";
+import {
+  effectiveTermsDays,
+  raiseCustomerNextSeq,
+  raiseNextSeq,
+  saveCustomFields,
+} from "./businesses";
 import { ValidationError } from "./errors";
 import type { Repositories } from "./index";
 import { formatInvoiceNumber } from "./invoice-numbering";
@@ -332,6 +337,66 @@ export async function deleteDraft(repos: Repositories, id: number): Promise<void
   });
 }
 
+const DELETE_BLOCKERS = {
+  payments: "invoice has payments: delete its payments first",
+  credits: "invoice has credit notes: delete them first",
+  recurring: "invoice is the source of a recurring schedule: delete the schedule first",
+  creditStatus: "only draft or void credit notes can be deleted",
+} as const;
+
+/** Pure: whether `deleteInvoice` would accept the invoice (same blocker messages). */
+export function canDeleteInvoice(
+  detail: InvoiceDetail,
+  hasRecurringSource: boolean,
+): { ok: true } | { ok: false; reason: string } {
+  if (detail.paid_cents > 0 || detail.payments.length > 0) {
+    return { ok: false, reason: DELETE_BLOCKERS.payments };
+  }
+  if (detail.credit_notes.length > 0) return { ok: false, reason: DELETE_BLOCKERS.credits };
+  if (hasRecurringSource) return { ok: false, reason: DELETE_BLOCKERS.recurring };
+  if (detail.kind === "credit_note" && detail.status !== "draft" && detail.status !== "void") {
+    return { ok: false, reason: DELETE_BLOCKERS.creditStatus };
+  }
+  return { ok: true };
+}
+
+export async function hasRecurringSource(repos: Repositories, invoiceId: number): Promise<boolean> {
+  return repos.invoices.hasRecurringSource(invoiceId);
+}
+
+/**
+ * Deletes an invoice (any status) when nothing depends on it. Returns the archived document
+ * paths no other invoice or estimate document still uses, for the caller to remove from disk.
+ * The number counter is not rolled back (gaps are kept).
+ */
+export function deleteInvoice(
+  repos: Repositories,
+  id: number,
+): Promise<{ deletedDocumentPaths: string[] }> {
+  return repos.withTransaction(async (tx) => {
+    const inv = await requireRow(tx, id);
+    if ((await tx.invoices.countPayments(id)) > 0) {
+      throw new ValidationError(DELETE_BLOCKERS.payments);
+    }
+    if ((await tx.invoices.countCreditNotes(id)) > 0) {
+      throw new ValidationError(DELETE_BLOCKERS.credits);
+    }
+    if (await tx.invoices.hasRecurringSource(id)) {
+      throw new ValidationError(DELETE_BLOCKERS.recurring);
+    }
+    if (inv.kind === "credit_note" && inv.status !== "draft" && inv.status !== "void") {
+      throw new ValidationError(DELETE_BLOCKERS.creditStatus);
+    }
+    const paths = new Set((await tx.invoices.listDocuments(id)).map((doc) => doc.archived_path));
+    const deletedDocumentPaths: string[] = [];
+    for (const path of paths) {
+      if (!(await tx.invoices.isDocumentPathShared(path, id))) deletedDocumentPaths.push(path);
+    }
+    await tx.invoices.deleteInvoice(id);
+    return { deletedDocumentPaths };
+  });
+}
+
 // ---------------------------------------------------------------- numbering
 
 /** Next free number for the series; the sequence used is returned for the counter update. */
@@ -344,8 +409,13 @@ async function allocateNumber(
 ): Promise<{ number: string; seq: number; year: number }> {
   const credit = kind === "credit_note";
   const pattern = credit ? business.credit_number_pattern : business.number_pattern;
-  const storedSeq = credit ? business.credit_next_seq : business.next_seq;
-  const storedYear = credit ? business.credit_seq_year : business.seq_year;
+  const perCustomer = !credit && business.seq_scope === "customer";
+  let storedSeq = credit ? business.credit_next_seq : business.next_seq;
+  let storedYear = credit ? business.credit_seq_year : business.seq_year;
+  if (perCustomer) {
+    storedSeq = customer.next_seq;
+    storedYear = customer.seq_year;
+  }
   const year = Number(date.slice(0, 4));
   let seq = business.seq_reset_yearly && storedYear !== year ? 1 : storedSeq;
   for (;;) {
@@ -389,7 +459,11 @@ export function issueInvoice(
     } else {
       const allocated = await allocateNumber(tx, business, customer, "invoice", issueDate);
       number = allocated.number;
-      await raiseNextSeq(tx, business.id, allocated.seq + 1, allocated.year, "invoice");
+      if (business.seq_scope === "customer") {
+        await raiseCustomerNextSeq(tx, customer.id, allocated.seq + 1, allocated.year);
+      } else {
+        await raiseNextSeq(tx, business.id, allocated.seq + 1, allocated.year, "invoice");
+      }
     }
 
     await tx.invoices.updateInvoice(id, {
@@ -679,8 +753,21 @@ export async function buildRenderSpec(repos: Repositories, id: number): Promise<
     }
   }
 
+  let status: InvoiceRenderSpec["status"] = null;
+  if (detail.status === "void") status = "void";
+  else if (detail.status === "draft") status = "draft";
+  else if (
+    detail.kind === "invoice" &&
+    detail.status === "sent" &&
+    detail.total_cents > 0 &&
+    detail.balance_cents === 0
+  ) {
+    status = "paid";
+  }
+
   return {
     title: detail.kind === "credit_note" ? "Credit Note" : "Invoice",
+    status,
     currency: business.currency,
     business: {
       name: business.name,

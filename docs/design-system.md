@@ -19,6 +19,7 @@ The `ui-ux-pro-max` design-system search for "fintech personal finance dashboard
 | Borders | `--color-border`, `--color-border-strong` |
 | Accent | `--color-accent`, `--color-accent-hover`, `--color-accent-text` |
 | Status | `--color-positive`, `--color-negative`, `--color-warning`, `--color-info`, each with `-bg` |
+| Invoice status | `--color-status-paid`, `-overdue`, `-draft`, `-void`, `-sent`, each with `-bg`; `--color-brand-navy` (defined, not yet used by UI CSS; the invoice PDF uses its own navy constant) |
 | Ledger | `--color-row-band`, `--color-row-selected`, `--color-row-editing`, `--color-focus-ring` |
 | Type | `--font-sans`, `--font-mono`, `--text-xs`..`--text-2xl`, `--leading-tight/normal`, `--font-weight-regular/medium/semibold` |
 | Space | `--space-1`..`--space-8` |
@@ -59,12 +60,24 @@ Comfortable is the default (no attribute). `data-density="compact"` lowers `--ro
 | light | border-strong on surface | 4.04 |
 | dark | border-strong `#7a8696` on bg | 4.86 |
 | dark | border-strong `#7a8696` on surface | 4.47 |
+| light | status-paid `#047857` on status-paid-bg `#ecfdf5` | 5.21 |
+| light | status-overdue `#b91c1c` on status-overdue-bg `#fef2f2` | 5.91 |
+| light | status-draft `#475569` on status-draft-bg `#f1f5f9` | 6.92 |
+| light | status-void `#4b5563` on status-void-bg `#f3f4f6` | 6.87 |
+| light | status-sent `#1d4ed8` on status-sent-bg `#eff6ff` | 6.16 |
+| light | brand-navy `#1e3a5f` on surface | 11.50 |
+| dark | status-paid `#6ee7b7` on status-paid-bg `#12301f` | 9.38 |
+| dark | status-overdue `#fca5a5` on status-overdue-bg `#3a1a19` | 8.25 |
+| dark | status-draft `#cbd5e1` on status-draft-bg `#262c36` | 9.45 |
+| dark | status-void `#b6bdc9` on status-void-bg `#2a2d33` | 7.30 |
+| dark | status-sent `#93c5fd` on status-sent-bg `#172640` | 8.39 |
+| dark | brand-navy `#8fb0dc` on surface | 7.41 |
 
 All text pairs are at or above 4.5:1; `--color-border-strong` (form control borders) is at or above 3:1 against both backgrounds.
 
 ## Component inventory (`src/components/`, exported from `src/components/index.ts`)
 
-Button and IconButton, Toolbar and ToolbarButton, Tabs and TabPanel (a tab item takes an optional decorative `icon`, hidden from assistive tech), Card and StatCard (KPI tile), Field (its `error` renders with `role="alert"` so it is announced), TextInput, Select and Checkbox (form controls are `box-sizing: border-box`, so `width: 100%` never overflows a cell), DateInput (the shared date field: type or pick from a calendar popover; use it for every date field. The calendar button is not a tab stop — Alt+ArrowDown opens the calendar from the field — and the field is marked invalid only once the typed text can no longer become a valid date), Dialog (optional `describedBy` sets `aria-describedby`) and ConfirmDialog, DataTable (opt-in header sorting: a column with `sortValue` is sortable, `sort` / `onSortChange` control it, header clicks cycle ascending, descending, off, and the header carries `aria-sort`), Money, ColumnChooser, and the feedback set StatusBar, EmptyState, Spinner (default label "Loading…"), Skeleton, InlineAlert and PageHeader.
+Button and IconButton, Toolbar and ToolbarButton, Tabs and TabPanel (a tab item takes an optional decorative `icon`, hidden from assistive tech), Card and StatCard (KPI tile), Field (its `error` renders with `role="alert"` so it is announced), TextInput, Select and Checkbox (form controls are `box-sizing: border-box`, so `width: 100%` never overflows a cell), DateInput (the shared date field: type or pick from a calendar popover; use it for every date field. The calendar button is not a tab stop — Alt+ArrowDown opens the calendar from the field — and the field is marked invalid only once the typed text can no longer become a valid date), Dialog (optional `describedBy` sets `aria-describedby`) and ConfirmDialog, OverflowMenu (a trigger button that opens an action menu: `label` is the trigger text and accessible name, `items` take `onSelect`, `tone: "danger"`, `separatorBefore` and `disabled`; ArrowDown/ArrowUp, Home/End, Escape (returns focus to the trigger) and Tab are handled), DataTable (opt-in header sorting: a column with `sortValue` is sortable, `sort` / `onSortChange` control it, header clicks cycle ascending, descending, off, and the header carries `aria-sort`), Money, ColumnChooser, and the feedback set StatusBar, EmptyState, Spinner (default label "Loading…"), Skeleton, InlineAlert and PageHeader.
 
 ## Layout rules
 
@@ -117,3 +130,14 @@ Register keys (`src/pages/RegisterPage.tsx`): Enter in an entry row saves it, Es
 | `--color-negative` | `#b3261e` | `#ff9a92` |
 | `--color-warning` | `#8a5a00` | `#f5c451` |
 | `--color-info` | `#1d4f91` | `#8db5f5` |
+| `--color-status-paid` | `#047857` | `#6ee7b7` |
+| `--color-status-paid-bg` | `#ecfdf5` | `#12301f` |
+| `--color-status-overdue` | `#b91c1c` | `#fca5a5` |
+| `--color-status-overdue-bg` | `#fef2f2` | `#3a1a19` |
+| `--color-status-draft` | `#475569` | `#cbd5e1` |
+| `--color-status-draft-bg` | `#f1f5f9` | `#262c36` |
+| `--color-status-void` | `#4b5563` | `#b6bdc9` |
+| `--color-status-void-bg` | `#f3f4f6` | `#2a2d33` |
+| `--color-status-sent` | `#1d4ed8` | `#93c5fd` |
+| `--color-status-sent-bg` | `#eff6ff` | `#172640` |
+| `--color-brand-navy` | `#1e3a5f` | `#8fb0dc` |

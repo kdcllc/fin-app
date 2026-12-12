@@ -88,6 +88,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0019_business_invoicing.sql"),
     ),
     (20, include_str!("../migrations/0020_business_extras.sql")),
+    (21, include_str!("../migrations/0021_business_ux_ai.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1145,7 +1146,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0020).
+    /// Tables after all shipped migrations (0001–0021).
     const EXPECTED_TABLES: &[&str] = &[
         "account_tax_lines",
         "account_view_state",
@@ -1284,7 +1285,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 20, "latest migration should be version 20");
+        assert_eq!(LATEST_VERSION, 21, "latest migration should be version 21");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2122,6 +2123,76 @@ mod tests {
     }
 
     #[test]
+    fn v20_book_upgrades_to_v21_with_ux_ai_columns_defaulted() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..20]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 20);
+        conn.execute("INSERT INTO businesses (id, name) VALUES (1, 'Acme')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO customers (id, business_id, name) VALUES (2, 1, 'Globex')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chat_conversations (id, title) VALUES (4, 'c')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chat_messages (id, conversation_id, seq, role, content)
+             VALUES (5, 4, 1, 'assistant', 'x')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chat_tool_calls (id, message_id, seq, tool_name, args_json, result_json, ok)
+             VALUES (6, 5, 1, 't', '{}', '{}', 1)",
+            [],
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn, &MIGRATIONS[20..]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 21);
+
+        let scope: String = conn
+            .query_row("SELECT seq_scope FROM businesses WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(scope, "business");
+        let c: (i64, i64) = conn
+            .query_row(
+                "SELECT next_seq, seq_year IS NULL FROM customers WHERE id = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(c, (1, 1));
+        let t: i64 = conn
+            .query_row(
+                "SELECT action_status IS NULL AND action_result_json IS NULL
+                        AND action_updated_at IS NULL
+                 FROM chat_tool_calls WHERE id = 6",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(t, 1);
+        assert!(conn
+            .execute("UPDATE businesses SET seq_scope = 'x' WHERE id = 1", [])
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE chat_tool_calls SET action_status = 'x' WHERE id = 6",
+                []
+            )
+            .is_err());
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
     fn v19_book_upgrades_to_v20_with_rows_intact_and_new_columns_defaulted() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
@@ -2144,7 +2215,7 @@ mod tests {
         )
         .unwrap();
 
-        apply_migrations(&mut conn, &MIGRATIONS[19..]).unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[19..20]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 20);
 
         let b: (String, i64, i64, String, i64, String, i64, i64) = conn

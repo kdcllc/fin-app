@@ -17,6 +17,7 @@ function business(over: Partial<Business> = {}): Business {
     credit_number_pattern: "CN-{YYYY}{SEQ:4}",
     credit_next_seq: 7,
     credit_seq_year: 2026,
+    seq_scope: "business",
     ...over,
   } as Business;
 }

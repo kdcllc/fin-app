@@ -90,6 +90,12 @@ async function importChecking(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(async () => {
   parseSpy.mockReset();
+  archiveSpy.mockReset();
+  archiveSpy.mockResolvedValue({
+    archivedPath: "/archive/statements/file",
+    sha256: "a".repeat(64),
+    deduplicated: false,
+  });
   const actualCore = await vi.importActual<typeof import("../src/core")>("../src/core");
   parseSpy.mockImplementation(actualCore.parseStatementFile);
   t = openTestDb();
@@ -121,13 +127,8 @@ afterEach(() => {
   t.close();
 });
 
-vi.mock("../src/import-archive", () => ({
-  archiveImportFile: vi.fn(async () => ({
-    archivedPath: "/archive/statements/file",
-    sha256: "a".repeat(64),
-    deduplicated: false,
-  })),
-}));
+const archiveSpy = vi.hoisted(() => vi.fn());
+vi.mock("../src/import-archive", () => ({ archiveImportFile: archiveSpy }));
 
 describe("StatementsPage", () => {
   it("renders the heading and an empty history", async () => {
@@ -359,6 +360,46 @@ describe("StatementsPage", () => {
     expect(await ledgerRows(checking.id)).toEqual([]);
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     expect(screen.getByText(/^Undone \d{4}-\d{2}-\d{2}$/)).toBeTruthy();
+  });
+
+  it("archives a statement with a period under a <Account> YYYY-MM target name", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "ofx/checking-v1.ofx");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Import 5 lines" }));
+    await waitFor(() => expect(archiveSpy).toHaveBeenCalledTimes(1));
+    expect(archiveSpy.mock.calls[0][0].targetName).toBe("Checking Q 2024-01.ofx");
+  });
+
+  it("omits targetName when the statement has no period", async () => {
+    const actualCore = await vi.importActual<typeof import("../src/core")>("../src/core");
+    parseSpy.mockImplementation(
+      async (...args: Parameters<typeof actualCore.parseStatementFile>) => {
+        const result = await actualCore.parseStatementFile(...args);
+        if (result.kind !== "ofx") return result;
+        return {
+          ...result,
+          parsed: {
+            ...result.parsed,
+            statements: result.parsed.statements.map((st) => ({
+              ...st,
+              period_start: null,
+              period_end: null,
+            })),
+          },
+        };
+      },
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "ofx/checking-v1.ofx");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Import 5 lines" }));
+    await waitFor(() => expect(archiveSpy).toHaveBeenCalledTimes(1));
+    expect(archiveSpy.mock.calls[0][0].targetName).toBeUndefined();
   });
 
   async function mapBankSigned(user: ReturnType<typeof userEvent.setup>) {

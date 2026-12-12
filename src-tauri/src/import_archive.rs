@@ -235,12 +235,28 @@ fn claim_name(dest: &Path) -> std::io::Result<()> {
         .map(drop)
 }
 
-/// Core of the command, independent of Tauri state.
+/// A non-empty bare file name: no separators, `..`, NUL, leading `.`, or > 200 bytes.
+pub(crate) fn validate_target_name(name: &str) -> Result<(), String> {
+    let bad = name.is_empty()
+        || name.len() > 200
+        || name.starts_with('.')
+        || name.contains(['/', '\\', '\0'])
+        || name.split(['/', '\\']).any(|c| c == "..");
+    if bad {
+        Err("invalid target file name".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// Core of the command, independent of Tauri state. `target_name` replaces the source
+/// file name when given.
 pub(crate) fn archive_file(
     book_dir: &Path,
     source: &Path,
     account_label: &str,
     year: i32,
+    target_name: Option<&str>,
 ) -> Result<ArchiveResult, String> {
     if !(1900..=9999).contains(&year) {
         return Err(format!("year out of range (1900..=9999): {year}"));
@@ -250,11 +266,17 @@ pub(crate) fn archive_file(
     if !meta.is_file() {
         return Err(format!("source is not a file: {}", source.display()));
     }
-    let base = source
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| format!("source file has no usable name: {}", source.display()))?
-        .to_string();
+    let base = match target_name {
+        Some(name) => {
+            validate_target_name(name)?;
+            name.to_string()
+        }
+        None => source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("source file has no usable name: {}", source.display()))?
+            .to_string(),
+    };
     let sha = sha256_file(source)
         .map_err(|e| format!("cannot read source file {}: {e}", source.display()))?;
 
@@ -301,6 +323,7 @@ pub fn archive_import_file(
     source_path: String,
     account_label: String,
     year: i32,
+    target_name: Option<String>,
 ) -> Result<ArchiveResult, String> {
     let shared = match db::book_kind(&state).map_err(|e| e.to_string())? {
         Some((BookKind::Shared { shared_path }, _)) => Some(shared_path),
@@ -313,6 +336,7 @@ pub fn archive_import_file(
         Path::new(&source_path),
         &account_label,
         year,
+        target_name.as_deref(),
     )
 }
 
@@ -323,9 +347,10 @@ pub(crate) fn archive_in_book(
     source: &Path,
     account_label: &str,
     year: i32,
+    target_name: Option<&str>,
 ) -> Result<ArchiveResult, String> {
     let dir = resolve_book_dir(shared_path, book_path).ok_or_else(|| NO_BOOK_OPEN.to_string())?;
-    archive_file(&dir, source, account_label, year)
+    archive_file(&dir, source, account_label, year, target_name)
 }
 
 pub(crate) const NO_BOOK_OPEN: &str = "No book is open";
@@ -397,7 +422,7 @@ mod tests {
         let root = temp_dir("copy");
         let src = write(&root, "stmt.csv", "a,b\n1,2\n");
         let book_dir = root.join("book");
-        let r = archive_file(&book_dir, &src, "Chase/Checking", 2026).unwrap();
+        let r = archive_file(&book_dir, &src, "Chase/Checking", 2026, None).unwrap();
         let expected = book_dir
             .join("statements")
             .join("Chase_Checking")
@@ -418,11 +443,11 @@ mod tests {
         let root = temp_dir("dedupe");
         let book_dir = root.join("book");
         let a = write(&root, "a.csv", "same");
-        let first = archive_file(&book_dir, &a, "Acct", 2025).unwrap();
+        let first = archive_file(&book_dir, &a, "Acct", 2025, None).unwrap();
         let other_dir = root.join("other");
         fs::create_dir_all(&other_dir).unwrap();
         let b = write(&other_dir, "renamed.csv", "same");
-        let second = archive_file(&book_dir, &b, "Acct", 2025).unwrap();
+        let second = archive_file(&book_dir, &b, "Acct", 2025, None).unwrap();
         assert!(second.deduplicated);
         assert_eq!(second.archived_path, first.archived_path);
         assert_eq!(second.sha256, first.sha256);
@@ -443,9 +468,9 @@ mod tests {
         for d in [&d1, &d2, &d3] {
             fs::create_dir_all(d).unwrap();
         }
-        let r1 = archive_file(&book_dir, &write(&d1, "s.pdf", "one"), "A", 2024).unwrap();
-        let r2 = archive_file(&book_dir, &write(&d2, "s.pdf", "two"), "A", 2024).unwrap();
-        let r3 = archive_file(&book_dir, &write(&d3, "s.pdf", "three"), "A", 2024).unwrap();
+        let r1 = archive_file(&book_dir, &write(&d1, "s.pdf", "one"), "A", 2024, None).unwrap();
+        let r2 = archive_file(&book_dir, &write(&d2, "s.pdf", "two"), "A", 2024, None).unwrap();
+        let r3 = archive_file(&book_dir, &write(&d3, "s.pdf", "three"), "A", 2024, None).unwrap();
         assert!(r1.archived_path.ends_with("s.pdf"));
         assert!(r2.archived_path.ends_with("s (2).pdf"));
         assert!(r3.archived_path.ends_with("s (3).pdf"));
@@ -458,7 +483,7 @@ mod tests {
         let root = temp_dir("missing");
         let book_dir = root.join("book");
         let missing = root.join("nope.csv");
-        let err = archive_file(&book_dir, &missing, "A", 2024).unwrap_err();
+        let err = archive_file(&book_dir, &missing, "A", 2024, None).unwrap_err();
         assert!(err.contains("nope.csv"), "{err}");
         assert!(!book_dir.join("statements").exists());
         let _ = fs::remove_dir_all(root);
@@ -513,7 +538,7 @@ mod tests {
                 fs::create_dir_all(&src_dir).unwrap();
                 let src = write(&src_dir, "stmt.csv", &format!("content {i}"));
                 let book = book.clone();
-                std::thread::spawn(move || archive_file(&book, &src, "Bank", 2026).unwrap())
+                std::thread::spawn(move || archive_file(&book, &src, "Bank", 2026, None).unwrap())
             })
             .collect();
         let mut paths: Vec<String> = handles
@@ -537,11 +562,11 @@ mod tests {
     fn archive_in_book_without_open_book_errors() {
         let root = temp_dir("nobook");
         let src = write(&root, "a.csv", "x");
-        let err = archive_in_book(None, None, &src, "A", 2026).unwrap_err();
+        let err = archive_in_book(None, None, &src, "A", 2026, None).unwrap_err();
         assert_eq!(err, NO_BOOK_OPEN);
         assert_eq!(err, "No book is open");
         let book = root.join("book").join("main.db");
-        let ok = archive_in_book(None, Some(&book), &src, "A", 2026).unwrap();
+        let ok = archive_in_book(None, Some(&book), &src, "A", 2026, None).unwrap();
         assert!(Path::new(&ok.archived_path).starts_with(root.join("book").join("statements")));
         let _ = fs::remove_dir_all(root);
     }
@@ -550,9 +575,9 @@ mod tests {
     fn year_out_of_range_is_rejected() {
         let root = temp_dir("year");
         let src = write(&root, "a.csv", "x");
-        assert!(archive_file(&root.join("b"), &src, "A", 1899).is_err());
-        assert!(archive_file(&root.join("b"), &src, "A", 10000).is_err());
-        assert!(archive_file(&root.join("b"), &src, "A", 1900).is_ok());
+        assert!(archive_file(&root.join("b"), &src, "A", 1899, None).is_err());
+        assert!(archive_file(&root.join("b"), &src, "A", 10000, None).is_err());
+        assert!(archive_file(&root.join("b"), &src, "A", 1900, None).is_ok());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -591,5 +616,58 @@ mod tests {
         assert_eq!(text, "AAEC+vv/");
         assert_eq!(decode_base64(&text).unwrap(), data);
         assert!(decode_base64("not base64!!").is_err());
+    }
+
+    #[test]
+    fn archive_file_uses_target_name_with_same_collision_and_dedupe() {
+        let root = temp_dir("target-name");
+        let book_dir = root.join("book");
+        let a = write(&root, "orig.pdf", "one");
+        let r1 = archive_file(&book_dir, &a, "A", 2024, Some("Stmt 2024-01.pdf")).unwrap();
+        assert!(r1.archived_path.ends_with("Stmt 2024-01.pdf"), "{r1:?}");
+        // Same content under another target name dedupes to the existing path.
+        let r2 = archive_file(&book_dir, &a, "A", 2024, Some("Other.pdf")).unwrap();
+        assert!(r2.deduplicated);
+        assert_eq!(r2.archived_path, r1.archived_path);
+        // Different content, same target name gets a suffix.
+        let b = write(&root, "orig2.pdf", "two");
+        let r3 = archive_file(&book_dir, &b, "A", 2024, Some("Stmt 2024-01.pdf")).unwrap();
+        assert!(r3.archived_path.ends_with("Stmt 2024-01 (2).pdf"), "{r3:?}");
+        // None keeps the source name.
+        let c = write(&root, "keep.pdf", "three");
+        let r4 = archive_file(&book_dir, &c, "A", 2024, None).unwrap();
+        assert!(r4.archived_path.ends_with("keep.pdf"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn target_name_validation_rejects_unsafe_names() {
+        let long = "a".repeat(201);
+        for bad in [
+            "",
+            "a/b.pdf",
+            "a\\b.pdf",
+            "..",
+            "../x.pdf",
+            "..\\x.pdf",
+            ".hidden",
+            "a\0b",
+            long.as_str(),
+        ] {
+            assert_eq!(
+                validate_target_name(bad).unwrap_err(),
+                "invalid target file name",
+                "{bad:?}"
+            );
+        }
+        assert!(validate_target_name(&"a".repeat(200)).is_ok());
+        assert!(validate_target_name("Chase 2024-01.pdf").is_ok());
+        assert!(validate_target_name("a..b.pdf").is_ok());
+        let root = temp_dir("target-bad");
+        let src = write(&root, "a.csv", "x");
+        let err = archive_file(&root.join("b"), &src, "A", 2024, Some("../evil.csv")).unwrap_err();
+        assert_eq!(err, "invalid target file name");
+        assert!(!root.join("b").join("statements").exists());
+        let _ = fs::remove_dir_all(root);
     }
 }

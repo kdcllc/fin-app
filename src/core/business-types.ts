@@ -75,6 +75,8 @@ export interface Business {
   late_fee_kind: LateFeeKind;
   late_fee_value: number;
   late_fee_after_days: number;
+  /** Invoice numbering scope: one counter per business, or one per customer (needs `{CUST}`). */
+  seq_scope: "business" | "customer";
 }
 
 export interface Customer {
@@ -98,6 +100,10 @@ export interface Customer {
   late_fee_kind: LateFeeKind | null;
   late_fee_value: number | null;
   late_fee_after_days: number | null;
+  /** Next per-customer invoice sequence (used when the business `seq_scope` is 'customer'). */
+  next_seq: number;
+  /** Year of the per-customer counter (yearly reset); null until first used. */
+  seq_year: number | null;
 }
 
 export interface CustomField {
@@ -316,6 +322,8 @@ export interface NewBusiness {
   late_fee_kind?: LateFeeKind;
   late_fee_value?: number;
   late_fee_after_days?: number;
+  /** Numbering scope; default "business". */
+  seq_scope?: "business" | "customer";
 }
 
 export type BusinessPatch = Partial<NewBusiness>;
@@ -337,6 +345,8 @@ export interface NewCustomer {
   late_fee_kind?: LateFeeKind | null;
   late_fee_value?: number | null;
   late_fee_after_days?: number | null;
+  /** Next per-customer invoice sequence; default 1. */
+  next_seq?: number;
 }
 
 export type CustomerPatch = Partial<Omit<NewCustomer, "business_id">>;
@@ -926,6 +936,8 @@ export interface TrackerWorkbook {
 
 export interface InvoiceRenderSpec {
   title: "Invoice" | "Credit Note" | "Estimate";
+  /** Outlined status stamp; absent or null = no stamp. */
+  status?: "draft" | "paid" | "void" | null;
   currency: string;
   business: {
     name: string;

@@ -9,30 +9,38 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   Button,
+  Card,
   ConfirmDialog,
   DateInput,
   Dialog,
+  EmptyState,
   Field,
   InlineAlert,
   Money,
+  OverflowMenu,
   Select,
   TextInput,
+  type OverflowMenuItem,
 } from "../../components";
 import {
   buildInvoiceEmail,
   buildReminderEmail,
   buildRenderSpec,
+  canDeleteInvoice,
   createCreditNote,
   createLateFeeInvoice,
   createRecurringSchedule,
   daysPastDue,
+  deleteInvoice,
   deleteInvoicePayment,
   deleteRecurringSchedule,
   duplicateInvoice,
   formatLocalIsoDate,
   getBusiness,
+  getCustomer,
   getInvoiceDetail,
   getRecurringScheduleForInvoice,
+  hasRecurringSource,
   isOpenInvoice,
   issueInvoice,
   listInvoicePaymentsWithDeposits,
@@ -51,6 +59,7 @@ import {
   voidInvoice,
   writeOffInvoice,
   type Business,
+  type Customer,
   type ExistingInvoiceDocument,
   type InvoiceDetail as InvoiceDetailData,
   type InvoicePaymentWithDeposit,
@@ -60,7 +69,12 @@ import {
   type RecurringSchedule,
   type Repositories,
 } from "../../core";
-import { archiveInvoiceDocuments, attachInvoiceFile } from "../../invoice-files";
+import {
+  archiveInvoiceDocuments,
+  attachInvoiceFile,
+  deleteInvoiceFiles,
+} from "../../invoice-files";
+import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
 import { centsToDollarText, milliToText } from "./invoice-format";
 
 function errorMessage(e: unknown): string {
@@ -160,6 +174,10 @@ export interface InvoiceDetailProps {
   onChanged?: () => void;
   /** Opens another invoice (late-fee links); the parent swaps the detail view. */
   onOpenInvoice?: (id: number) => void;
+  /** Opens the Customers page; the header link is shown only when provided. */
+  onOpenCustomers?: () => void;
+  /** Called after an invoice was deleted (after `onChanged` and `onBack`) with a success message. */
+  onDeleted?: (message: string) => void;
 }
 
 export function InvoiceDetail({
@@ -169,9 +187,18 @@ export function InvoiceDetail({
   onEditDraft,
   onChanged,
   onOpenInvoice,
+  onOpenCustomers,
+  onDeleted,
 }: InvoiceDetailProps) {
   const [detail, setDetail] = useState<InvoiceDetailData | null>(null);
   const [business, setBusiness] = useState<Business | null>(null);
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [recurringSource, setRecurringSource] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletedView, setDeletedView] = useState<{
+    message: string;
+    failed: { path: string; message: string | null }[];
+  } | null>(null);
   const [payments, setPayments] = useState<InvoicePaymentWithDeposit[]>([]);
   const [schedule, setSchedule] = useState<RecurringSchedule | null>(null);
   const [reminders, setReminders] = useState<InvoiceReminder[]>([]);
@@ -214,7 +241,7 @@ export function InvoiceDetail({
         }
         const todayIso = formatLocalIsoDate(new Date());
         const overdue = isOpenInvoice(d) && daysPastDue(d, todayIso) > 0;
-        const [biz, pays, sched, rems, parent, fee] = await Promise.all([
+        const [biz, pays, sched, rems, parent, fee, cust, recSource] = await Promise.all([
           getBusiness(repos, d.business_id),
           listInvoicePaymentsWithDeposits(repos, invoiceId),
           getRecurringScheduleForInvoice(repos, invoiceId),
@@ -225,10 +252,14 @@ export function InvoiceDetail({
           overdue && d.late_fee_for_invoice_id === null
             ? loadLateFeeState(repos, d, todayIso)
             : Promise.resolve<LateFeeState>({ suggestion: null, existingFee: null }),
+          getCustomer(repos, d.customer_id),
+          hasRecurringSource(repos, invoiceId),
         ]);
         if (cancelled) return;
         setDetail(d);
         setBusiness(biz);
+        setCustomer(cust);
+        setRecurringSource(recSource);
         setPayments(pays);
         setSchedule(sched);
         setReminders(rems);
@@ -308,12 +339,58 @@ export function InvoiceDetail({
 
   const issuePreview =
     business && /^\d{4}-\d{2}-\d{2}$/.test(issueDate) ? safePreview(business, issueDate) : null;
+  const missingCustomerCode =
+    business !== null &&
+    business.seq_scope === "customer" &&
+    customer !== null &&
+    !customer.external_id;
 
   function safePreview(biz: Business, date: string): string | null {
     try {
-      return nextNumberPreview(biz, date);
+      return nextNumberPreview(
+        biz,
+        date,
+        detail?.kind === "credit_note" ? "credit_note" : "invoice",
+        customer,
+      );
     } catch {
       return null;
+    }
+  }
+
+  async function confirmDelete() {
+    if (!detail) return;
+    const d = detail;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    pendingNotice.current = null;
+    try {
+      const { deletedDocumentPaths } = await deleteInvoice(repos, d.id);
+      let failed: { path: string; message: string | null }[] = [];
+      if (deletedDocumentPaths.length > 0) {
+        try {
+          const results = await deleteInvoiceFiles(deletedDocumentPaths);
+          failed = results.filter((r) => r.status === "error");
+        } catch (e) {
+          failed = deletedDocumentPaths.map((path) => ({ path, message: errorMessage(e) }));
+        }
+      }
+      setDeleteOpen(false);
+      const message = `Invoice ${d.number ?? `draft #${d.id}`} deleted.`;
+      onChanged?.();
+      if (failed.length > 0) {
+        // Stay on a confirmation view so the user sees which files are still on disk.
+        setDeletedView({ message, failed });
+      } else {
+        onBack();
+        onDeleted?.(message);
+      }
+    } catch (e) {
+      setDeleteOpen(false);
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -569,89 +646,169 @@ export function InvoiceDetail({
     }
   }
 
-  return (
-    <section aria-label="Invoice detail">
-      <div className="toolbar-row">
+  const deletable = canDeleteInvoice(detail, recurringSource);
+  const showMarkSent = isIssued && detail.sent_at === null && detail.display_status !== "paid";
+  const canPay = isIssued && isInvoice && detail.balance_cents > 0;
+  const primary: "issue" | "markSent" | "pay" | null = isDraft
+    ? "issue"
+    : showMarkSent
+      ? "markSent"
+      : canPay
+        ? "pay"
+        : null;
+  const heroLabel = isOpen ? "Amount due" : detail.display_status === "paid" ? "Paid" : "Total";
+  const heroCents = isOpen ? detail.balance_cents : detail.total_cents;
+  const creditsCents = detail.credited_cents;
+  const documentNames = detail.documents.map((doc) => basename(doc.archived_path));
+
+  const menuItems: OverflowMenuItem[] = [
+    { label: "Attach file", disabled: !isIssued || busy, onSelect: () => void attach() },
+  ];
+  if (isOpen && isOverdue) {
+    menuItems.push({ label: "Remind", disabled: busy, onSelect: () => void remind() });
+  }
+  menuItems.push(
+    { label: "Duplicate", disabled: !isInvoice || busy, onSelect: doDuplicate },
+    {
+      label: "Credit note",
+      disabled: !isIssued || !isInvoice || detail.balance_cents <= 0 || busy,
+      onSelect: () => openModal("credit"),
+    },
+  );
+  if (isOpen && isOverdue && detail.late_fee_for_invoice_id === null) {
+    menuItems.push({
+      label: "Create late fee invoice",
+      disabled: busy || lateFee.suggestion === null,
+      onSelect: () => setModal("latefee"),
+    });
+  }
+  if (isInvoice && detail.status !== "void" && schedule === null) {
+    menuItems.push({ label: "Make recurring", disabled: busy, onSelect: openRecurring });
+  }
+  menuItems.push(
+    {
+      label: "Write off",
+      tone: "danger",
+      separatorBefore: true,
+      disabled: !isIssued || !isInvoice || detail.balance_cents <= 0 || busy,
+      onSelect: () => openModal("writeoff"),
+    },
+    {
+      label: "Void",
+      tone: "danger",
+      disabled: !isIssued || busy,
+      onSelect: () => openModal("void"),
+    },
+  );
+  // The blocker reason stays out of the UI: an ineligible invoice simply has no Delete item.
+  if (deletable.ok) {
+    menuItems.push({
+      label: "Delete invoice",
+      tone: "danger",
+      disabled: busy,
+      onSelect: () => setDeleteOpen(true),
+    });
+  }
+
+  if (deletedView !== null) {
+    return (
+      <section aria-label="Invoice detail" className="invoice-detail">
+        <InlineAlert tone="success">{deletedView.message}</InlineAlert>
+        <InlineAlert tone="warning" title="Some archived files could not be removed">
+          <ul aria-label="Files not removed">
+            {deletedView.failed.map((f) => (
+              <li key={f.path}>
+                {f.path}
+                {f.message ? ` — ${f.message}` : ""}
+              </li>
+            ))}
+          </ul>
+        </InlineAlert>
         <Button onClick={onBack}>Back to invoices</Button>
-        <h2>
-          {detail.number ?? "Draft"} <StatusBadge status={detail.display_status} />
-          {detail.recurring_schedule_id !== null && (
-            <span className="invoice-badge">Recurring</span>
-          )}
-        </h2>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Invoice detail" className="invoice-detail">
+      <header className="invoice-detail__header">
+        <div className="invoice-detail__heading">
+          <Button variant="ghost" onClick={onBack}>
+            Back to invoices
+          </Button>
+          <h1 className="invoice-detail__title">
+            {detail.number ?? "Draft"} <StatusBadge status={detail.display_status} />
+            {detail.recurring_schedule_id !== null && (
+              <span className="invoice-badge">Recurring</span>
+            )}
+          </h1>
+          <p className="invoice-detail__meta">
+            {detail.customer_name}
+            {onOpenCustomers !== undefined && (
+              <>
+                {" · "}
+                <button type="button" className="invoice-detail__link" onClick={onOpenCustomers}>
+                  Customers
+                </button>
+              </>
+            )}
+            {" · Issued "}
+            {detail.issue_date ?? "—"}
+            {" · Due "}
+            {detail.due_date ?? "—"}
+          </p>
+        </div>
+        <div className="invoice-detail__hero">
+          <span className="invoice-detail__hero-label">{heroLabel}</span>
+          <span className="invoice-detail__hero-amount" data-testid="detail-hero">
+            <Money cents={heroCents} tone="none" />
+          </span>
+        </div>
+      </header>
+      <div aria-live="polite">
+        {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
       </div>
-      {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
 
-      <div className="toolbar-row" role="group" aria-label="Invoice actions">
+      <div className="invoice-detail__actions" role="group" aria-label="Invoice actions">
         {isDraft && <Button onClick={() => onEditDraft(detail.id)}>Edit draft</Button>}
-        <Button variant="primary" disabled={!isDraft || busy} onClick={() => openModal("issue")}>
-          Issue
-        </Button>
-        <Button
-          disabled={!isIssued || busy}
-          onClick={() =>
-            void run(async () => {
-              await markSent(repos, detail.id);
-              return "Marked as sent.";
-            })
-          }
-        >
-          Mark sent
-        </Button>
+        {primary === "issue" && (
+          <Button variant="primary" disabled={busy} onClick={() => openModal("issue")}>
+            Issue
+          </Button>
+        )}
+        {primary === "markSent" && (
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await markSent(repos, detail.id);
+                return "Marked as sent.";
+              })
+            }
+          >
+            Mark sent
+          </Button>
+        )}
+        {canPay && (
+          <Button
+            variant={primary === "pay" ? "primary" : "secondary"}
+            disabled={busy}
+            onClick={() => openModal("payment")}
+          >
+            Record payment
+          </Button>
+        )}
         <Button disabled={!isIssued || busy} onClick={() => void generate()}>
           Generate PDF + XLSX
-        </Button>
-        <Button disabled={!isIssued || busy} onClick={() => void attach()}>
-          Attach file
-        </Button>
-        <Button
-          disabled={!isIssued || !isInvoice || detail.balance_cents <= 0 || busy}
-          onClick={() => openModal("payment")}
-        >
-          Record payment
-        </Button>
-        <Button disabled={!isIssued || busy} onClick={() => openModal("void")}>
-          Void
-        </Button>
-        <Button
-          disabled={!isIssued || !isInvoice || detail.balance_cents <= 0 || busy}
-          onClick={() => openModal("credit")}
-        >
-          Credit note
-        </Button>
-        <Button
-          disabled={!isIssued || !isInvoice || detail.balance_cents <= 0 || busy}
-          onClick={() => openModal("writeoff")}
-        >
-          Write off
-        </Button>
-        <Button disabled={!isInvoice || busy} onClick={doDuplicate}>
-          Duplicate
         </Button>
         {isOpen && (
           <Button disabled={busy} onClick={() => void sendEmail()}>
             Send
           </Button>
         )}
-        {isOpen && isOverdue && (
-          <Button disabled={busy} onClick={() => void remind()}>
-            Remind
-          </Button>
-        )}
-        {isInvoice && detail.status !== "void" && schedule === null && (
-          <Button disabled={busy} onClick={openRecurring}>
-            Make recurring
-          </Button>
-        )}
-        {isOpen && isOverdue && detail.late_fee_for_invoice_id === null && (
-          <Button
-            disabled={busy || lateFee.suggestion === null}
-            onClick={() => setModal("latefee")}
-          >
-            Create late fee invoice
-          </Button>
-        )}
+        <OverflowMenu label="More actions" items={menuItems} />
       </div>
       {isOpen && (
         <p className="invoice-extras__hint">
@@ -686,84 +843,85 @@ export function InvoiceDetail({
         </p>
       )}
 
-      <dl aria-label="Invoice summary">
-        <dt>Customer</dt>
-        <dd>{detail.customer_name}</dd>
-        <dt>Issue date</dt>
-        <dd>{detail.issue_date ?? "—"}</dd>
-        <dt>Due date</dt>
-        <dd>{detail.due_date ?? "—"}</dd>
-        {detail.period_start && (
-          <>
-            <dt>Period</dt>
-            <dd>
-              {detail.period_start} to {detail.period_end ?? ""}
-            </dd>
-          </>
-        )}
-        <dt>Total</dt>
-        <dd data-testid="detail-total">
-          <Money cents={detail.total_cents} tone="none" />
-        </dd>
-        <dt>Paid</dt>
-        <dd data-testid="detail-paid">
-          <Money cents={detail.paid_cents} tone="none" />
-        </dd>
-        <dt>Balance</dt>
-        <dd data-testid="detail-balance">
-          <Money cents={detail.balance_cents} tone="none" />
-        </dd>
-        {detail.void_reason && (
-          <>
-            <dt>Void reason</dt>
-            <dd>{detail.void_reason}</dd>
-          </>
-        )}
-      </dl>
+      <div className="invoice-detail__grid">
+        <Card title="Lines" className="invoice-detail__lines">
+          {detail.period_start && (
+            <p className="invoice-detail__period">
+              Period {detail.period_start} to {detail.period_end ?? ""}
+            </p>
+          )}
+          <table className="ui-table invoice-detail__table" aria-label="Invoice lines">
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Description</th>
+                <th scope="col">Kind</th>
+                <th scope="col" className="invoice-detail__num">
+                  Qty
+                </th>
+                <th scope="col" className="invoice-detail__num">
+                  Rate
+                </th>
+                <th scope="col" className="invoice-detail__num">
+                  Amount
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {detail.lines.map((line) => (
+                <tr key={line.id}>
+                  <td>{line.service_date ?? ""}</td>
+                  <td>{line.description}</td>
+                  <td>{line.kind}</td>
+                  <td className="invoice-detail__num">{milliToText(line.quantity_milli)}</td>
+                  <td className="invoice-detail__num">
+                    <Money cents={line.unit_price_cents} tone="none" />
+                  </td>
+                  <td className="invoice-detail__num">
+                    <Money cents={line.amount_cents} tone="none" />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
 
-      <h3>Lines</h3>
-      <table className="ui-table" aria-label="Invoice lines">
-        <thead>
-          <tr>
-            <th scope="col">Date</th>
-            <th scope="col">Description</th>
-            <th scope="col">Kind</th>
-            <th scope="col">Qty</th>
-            <th scope="col">Unit price</th>
-            <th scope="col">Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          {detail.lines.map((line) => (
-            <tr key={line.id}>
-              <td>{line.service_date ?? ""}</td>
-              <td>{line.description}</td>
-              <td>{line.kind}</td>
-              <td>{milliToText(line.quantity_milli)}</td>
-              <td>
-                <Money cents={line.unit_price_cents} tone="none" />
-              </td>
-              <td>
-                <Money cents={line.amount_cents} tone="none" />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>
-        Subtotal <Money cents={detail.subtotal_cents} tone="none" />
-        {detail.discount_cents > 0 && (
-          <>
-            {" "}
-            · Discount <Money cents={detail.discount_cents} tone="none" />
-          </>
-        )}{" "}
-        · Tax <Money cents={detail.tax_cents} tone="none" />
-      </p>
+        <Card title="Totals" className="invoice-detail__totals">
+          <dl aria-label="Invoice summary" className="invoice-detail__totals-list">
+            <dt>Subtotal</dt>
+            <dd>
+              <Money cents={detail.subtotal_cents} tone="none" />
+            </dd>
+            <dt>Discount</dt>
+            <dd>
+              <Money cents={detail.discount_cents} tone="none" />
+            </dd>
+            <dt>Tax</dt>
+            <dd>
+              <Money cents={detail.tax_cents} tone="none" />
+            </dd>
+            <dt>Total</dt>
+            <dd data-testid="detail-total">
+              <Money cents={detail.total_cents} tone="none" />
+            </dd>
+            <dt>Paid</dt>
+            <dd data-testid="detail-paid">
+              <Money cents={detail.paid_cents} tone="none" />
+            </dd>
+            <dt>Credits</dt>
+            <dd>
+              <Money cents={creditsCents} tone="none" />
+            </dd>
+            <dt className="invoice-detail__due">Amount due</dt>
+            <dd className="invoice-detail__due" data-testid="detail-balance">
+              <Money cents={detail.balance_cents} tone="none" />
+            </dd>
+          </dl>
+        </Card>
+      </div>
 
       {detail.custom_fields.length > 0 && (
-        <>
-          <h3>Custom fields</h3>
+        <Card title="Custom fields">
           <ul aria-label="Custom fields">
             {detail.custom_fields.map((f) => (
               <li key={f.id}>
@@ -771,53 +929,53 @@ export function InvoiceDetail({
               </li>
             ))}
           </ul>
-        </>
+        </Card>
       )}
 
-      <h3>Payments</h3>
-      {payments.length === 0 ? (
-        <p>No payments.</p>
-      ) : (
-        <ul aria-label="Payments">
-          {payments.map((p) => (
-            <li key={p.id}>
-              <Money cents={p.amount_cents} tone="none" /> on {p.paid_date} —{" "}
-              {p.transaction_id !== null && p.deposit_date !== null
-                ? `Deposit ${p.deposit_date}${p.deposit_account_name ? ` · ${p.deposit_account_name}` : ""}`
-                : "Not linked to a deposit"}{" "}
-              {p.transaction_id !== null && (
+      <Card title="Payments">
+        {payments.length === 0 ? (
+          <EmptyState title="No payments." description="Recorded payments appear here." />
+        ) : (
+          <ul aria-label="Payments" className="invoice-detail__list">
+            {payments.map((p) => (
+              <li key={p.id}>
+                <Money cents={p.amount_cents} tone="none" /> on {p.paid_date} —{" "}
+                {p.transaction_id !== null && p.deposit_date !== null
+                  ? `Deposit ${p.deposit_date}${p.deposit_account_name ? ` · ${p.deposit_account_name}` : ""}`
+                  : "Not linked to a deposit"}{" "}
+                {p.transaction_id !== null && (
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    aria-label={`Unlink payment ${p.id} from deposit`}
+                    onClick={() =>
+                      void run(async () => {
+                        await unlinkPayment(repos, p.id);
+                        return "Payment unlinked from its deposit.";
+                      })
+                    }
+                  >
+                    Unlink from deposit
+                  </Button>
+                )}{" "}
                 <Button
                   size="sm"
+                  variant="danger"
                   disabled={busy}
-                  aria-label={`Unlink payment ${p.id} from deposit`}
-                  onClick={() =>
-                    void run(async () => {
-                      await unlinkPayment(repos, p.id);
-                      return "Payment unlinked from its deposit.";
-                    })
-                  }
+                  aria-label={`Delete payment ${p.id}`}
+                  onClick={() => setDeletePaymentId(p.id)}
                 >
-                  Unlink from deposit
+                  Delete payment
                 </Button>
-              )}{" "}
-              <Button
-                size="sm"
-                variant="danger"
-                disabled={busy}
-                aria-label={`Delete payment ${p.id}`}
-                onClick={() => setDeletePaymentId(p.id)}
-              >
-                Delete payment
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       {detail.credit_notes.length > 0 && (
-        <>
-          <h3>Credit notes</h3>
-          <ul aria-label="Credit notes">
+        <Card title="Credit notes">
+          <ul aria-label="Credit notes" className="invoice-detail__list">
             {detail.credit_notes.map((c) => (
               <li key={c.id}>
                 {c.number} — <Money cents={c.total_cents} tone="none" /> (
@@ -825,75 +983,99 @@ export function InvoiceDetail({
               </li>
             ))}
           </ul>
-        </>
+        </Card>
       )}
 
       {schedule !== null && (
-        <section className="invoice-extras__section" aria-label="Recurring schedule">
-          <h3>Recurring schedule</h3>
-          <p>
-            {FREQUENCY_LABEL[schedule.frequency]} · next run {schedule.next_run_date} ·{" "}
-            {schedule.active ? "Active" : "Paused"}
-          </p>
-          <div className="toolbar-row">
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await updateRecurringSchedule(repos, schedule.id, { active: !schedule.active });
-                  return schedule.active ? "Schedule paused." : "Schedule resumed.";
-                })
-              }
-            >
-              {schedule.active ? "Pause schedule" : "Resume schedule"}
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={busy}
-              onClick={() => setModal("deleteSchedule")}
-            >
-              Delete schedule
-            </Button>
-          </div>
-        </section>
+        <Card title="Recurring schedule">
+          <section className="invoice-extras__section" aria-label="Recurring schedule">
+            <p>
+              {FREQUENCY_LABEL[schedule.frequency]} · next run {schedule.next_run_date} ·{" "}
+              {schedule.active ? "Active" : "Paused"}
+            </p>
+            <div className="toolbar-row">
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await updateRecurringSchedule(repos, schedule.id, {
+                      active: !schedule.active,
+                    });
+                    return schedule.active ? "Schedule paused." : "Schedule resumed.";
+                  })
+                }
+              >
+                {schedule.active ? "Pause schedule" : "Resume schedule"}
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                onClick={() => setModal("deleteSchedule")}
+              >
+                Delete schedule
+              </Button>
+            </div>
+          </section>
+        </Card>
       )}
 
-      {reminders.length > 0 && (
-        <section className="invoice-extras__section" aria-label="Reminders">
-          <h3>Reminders</h3>
-          <p>Last reminded {reminders[0].reminded_at}</p>
-          <ul className="invoice-extras__list" aria-label="Reminder history">
-            {reminders.map((r) => (
-              <li key={r.id}>
-                {r.reminded_at}
-                {r.note ? ` — ${r.note}` : ""}
+      <Card title="Documents">
+        {detail.documents.length === 0 ? (
+          <EmptyState
+            title="No documents."
+            description="Generate or attach a file once the invoice is issued."
+          />
+        ) : (
+          <ul aria-label="Documents" className="invoice-detail__list">
+            {detail.documents.map((doc) => (
+              <li key={doc.id}>
+                {doc.kind.toUpperCase()} v{doc.version} — {basename(doc.archived_path)}{" "}
+                <Button
+                  size="sm"
+                  aria-label={`Reveal ${basename(doc.archived_path)} in folder`}
+                  onClick={() => void reveal(doc.archived_path)}
+                >
+                  Reveal in folder
+                </Button>
               </li>
             ))}
           </ul>
-        </section>
-      )}
+        )}
+      </Card>
 
-      <h3>Documents</h3>
-      {detail.documents.length === 0 ? (
-        <p>No documents.</p>
-      ) : (
-        <ul aria-label="Documents">
-          {detail.documents.map((doc) => (
-            <li key={doc.id}>
-              {doc.kind.toUpperCase()} v{doc.version} — {basename(doc.archived_path)}{" "}
-              <Button
-                size="sm"
-                aria-label={`Reveal ${basename(doc.archived_path)} in folder`}
-                onClick={() => void reveal(doc.archived_path)}
-              >
-                Reveal in folder
-              </Button>
-            </li>
-          ))}
+      <Card title="Activity">
+        <ul aria-label="Activity" className="invoice-detail__list">
+          {detail.sent_at !== null && <li>Sent {detail.sent_at}</li>}
+          {detail.void_reason && <li>Voided — Void reason: {detail.void_reason}</li>}
+          {detail.sent_at === null && !detail.void_reason && reminders.length === 0 && (
+            <li>No activity yet.</li>
+          )}
         </ul>
-      )}
+        {reminders.length > 0 && (
+          <section className="invoice-extras__section" aria-label="Reminders">
+            <p>Last reminded {reminders[0].reminded_at}</p>
+            <ul className="invoice-extras__list" aria-label="Reminder history">
+              {reminders.map((r) => (
+                <li key={r.id}>
+                  {r.reminded_at}
+                  {r.note ? ` — ${r.note}` : ""}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </Card>
+
+      <DeleteInvoiceDialog
+        open={deleteOpen}
+        invoiceNumber={detail.number}
+        fileNames={documentNames}
+        busy={busy}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeleteOpen(false)}
+      />
 
       <Dialog
         open={modal === "issue"}
@@ -920,10 +1102,22 @@ export function InvoiceDetail({
             )}
           </Field>
           <Field
-            label="Invoice number (optional override)"
-            hint={issuePreview ? `Next number: ${issuePreview}` : undefined}
+            label={
+              issuePreview
+                ? `Invoice number (leave blank to use ${issuePreview})`
+                : "Invoice number (optional override)"
+            }
+            hint={
+              missingCustomerCode
+                ? "This customer has no code, so {CUST} will be empty."
+                : undefined
+            }
           >
-            <TextInput value={numberOverride} onChange={(e) => setNumberOverride(e.target.value)} />
+            <TextInput
+              value={numberOverride}
+              placeholder={issuePreview ?? undefined}
+              onChange={(e) => setNumberOverride(e.target.value)}
+            />
           </Field>
           {modalError !== null && <InlineAlert tone="error">{modalError}</InlineAlert>}
         </div>

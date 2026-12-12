@@ -21,6 +21,7 @@ import {
   parseStatementFile,
   planStatementImport,
   savePdfLayout,
+  statementArchiveFileName,
   suggestAccountForPdf,
   suggestAccountForStatement,
   suggestCsvProfile,
@@ -835,10 +836,19 @@ export function StatementsPage({
         // file never holds the post-commit UI; the note and history update when it finishes.
         const accountName = accounts.find((a) => a.id === plan.account_id)?.name ?? null;
         const seq = showArchiveNote({ tone: "info", text: "Archiving the source file…" });
+        const originalName = sourcePath.slice(
+          Math.max(sourcePath.lastIndexOf("/"), sourcePath.lastIndexOf("\\")) + 1,
+        );
+        const targetName = statementArchiveFileName(
+          archiveAccountLabel(accountName),
+          plan.period_end,
+          originalName,
+        );
         void archiveSource({
           sourcePath,
           accountLabel: archiveAccountLabel(accountName),
           year: archiveYear(plan.period_end, null, new Date()),
+          ...(targetName !== originalName ? { targetName } : {}),
           record: (archive) => repos.statements.setArchive(result.import_id, archive),
         }).then(async (outcome) => {
           if (!mounted.current) return;

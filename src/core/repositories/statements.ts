@@ -6,6 +6,7 @@
 import type { BatchStatement, Database, SqlValue } from "../db";
 import { ImportRecordNotFoundError, mapSqliteError } from "../errors";
 import { validateImportArchive, type ImportArchive } from "../import-archive";
+import type { ArchivedStatementRow } from "../statement-archive-names";
 import type { PdfExtractionMethod } from "../pdf-types";
 import {
   StatementImportError,
@@ -61,6 +62,8 @@ export interface StatementsRepo {
   commitImport(input: StatementCommitInput): Promise<StatementImportResult>;
   /** Newest first. */
   listImports(accountId?: number): Promise<StatementImportSummary[]>;
+  /** Imports with an archived file, joined to the account name, ordered by id. */
+  listArchivedStatementImports(): Promise<ArchivedStatementRow[]>;
   /** Record where the source file was archived. @throws ValidationError / ImportRecordNotFoundError */
   setArchive(importId: number, archive: ImportArchive): Promise<void>;
   /** ONE db.batch. */
@@ -471,6 +474,29 @@ export function createStatementsRepo(db: Database): StatementsRepo {
         accountId === undefined ? [] : [accountId],
       );
       return rows.map((row) => ({ ...row, undoable: row.undoable === 1 }));
+    },
+
+    async listArchivedStatementImports() {
+      const rows = await db.select<{
+        id: number;
+        archived_path: string;
+        archived_sha256: string;
+        period_end: string | null;
+        account_name: string | null;
+      }>(
+        `SELECT i.id AS id, i.archived_path AS archived_path, i.archived_sha256 AS archived_sha256,
+                i.period_end AS period_end, a.name AS account_name
+         FROM statement_imports i JOIN accounts a ON a.id = i.account_id
+         WHERE i.archived_path IS NOT NULL
+         ORDER BY i.id`,
+      );
+      return rows.map((r) => ({
+        importId: r.id,
+        archivedPath: r.archived_path,
+        archivedSha256: r.archived_sha256,
+        periodEnd: r.period_end,
+        accountName: r.account_name,
+      }));
     },
 
     async setArchive(importId, archive) {

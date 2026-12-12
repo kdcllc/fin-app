@@ -897,26 +897,26 @@ describe("agent loop: history trimming", () => {
     expect(msgs[1].content).toBe("h0...");
   });
 
-  it("drops oldest history first when over numCtx/2, exactly at the boundary", async () => {
+  it("drops oldest history first when over numCtx * 0.75, exactly at the boundary", async () => {
     const history = plain(4, 40);
     const probe = new FakeProvider([{ content: "ok" }]);
     await run(probe, [rent], { numCtx: 1000000 }, history);
     const req = probe.requests[0];
     const total =
       req.messages.reduce((n, m) => n + m.content.length, 0) + JSON.stringify(req.tools).length;
-    const pad = (4 - (total % 4)) % 4;
+    const pad = (12 - (total % 12)) % 12;
     const padded = history.map((m, i) =>
       i === 0 ? { ...m, content: m.content + "z".repeat(pad) } : m,
     );
-    const exact = total + pad; // divisible by 4
+    const exact = total + pad; // divisible by 12, so exact / 3 is an integer numCtx
     const at = async (numCtx: number): Promise<LlmMessage[]> => {
       const p = new FakeProvider([{ content: "ok" }]);
       await run(p, [rent], { numCtx }, padded);
       return p.requests[0].messages;
     };
-    // estimate = exact/4 chars-tokens; threshold = numCtx/2
-    expect((await at(exact / 2)).length).toBe(6); // equal -> nothing dropped
-    const dropped = await at(exact / 2 - 1); // just over -> oldest dropped
+    // estimate = exact/4 chars-tokens; threshold = floor(numCtx * 0.75) = exact/4 at numCtx = exact/3
+    expect((await at(exact / 3)).length).toBe(6); // equal -> nothing dropped
+    const dropped = await at(exact / 3 - 1); // just over -> oldest dropped
     expect(dropped.length).toBe(5);
     expect(dropped[1].content).toBe(padded[1].content);
     expect((await at(10)).length).toBe(2); // everything droppable is dropped, system + user stay
@@ -936,7 +936,7 @@ describe("agent loop: history trimming", () => {
       { role: "assistant", content: "a2" },
     ];
     const p = new FakeProvider([{ content: "Earlier it was $111.00." }]);
-    const { answer } = await run(p, [], { numCtx: 2000 }, history);
+    const { answer } = await run(p, [], { numCtx: 1400 }, history);
     const roles = p.requests[0].messages.map((m) => m.role);
     expect(roles).not.toContain("tool");
     expect(p.requests[0].messages.some((m) => m.toolCalls !== undefined)).toBe(false);

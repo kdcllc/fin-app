@@ -17,6 +17,18 @@ export interface ChatRepo {
   appendMessage(m: NewChatMessage): Promise<ChatMessageRecord>;
   appendToolCall(c: NewChatToolCall): Promise<ChatToolCallRecord>;
   listToolCalls(messageId: number): Promise<ChatToolCallRecord[]>;
+  /** Claim or cancel a pending action; false when the row is not 'pending'. */
+  setToolCallAction(
+    id: number,
+    status: "confirmed" | "cancelled" | "failed",
+    resultJson: string | null,
+  ): Promise<boolean>;
+  /** Record a claimed action's outcome once; false unless 'confirmed' with no result yet. */
+  finalizeToolCallAction(
+    id: number,
+    status: "confirmed" | "failed",
+    resultJson: string,
+  ): Promise<boolean>;
 }
 
 interface ConversationRow {
@@ -47,12 +59,15 @@ interface ToolCallRow {
   ok: number;
   transaction_ids_json: string;
   created_at: string;
+  action_status: ChatToolCallRecord["actionStatus"];
+  action_result_json: string | null;
+  action_updated_at: string | null;
 }
 
 const CONVERSATION_COLUMNS = "id, title, model, created_at, updated_at";
 const MESSAGE_COLUMNS = "id, conversation_id, seq, role, content, figure_check_ok, created_at";
 const TOOL_CALL_COLUMNS =
-  "id, message_id, seq, tool_name, args_json, result_json, ok, transaction_ids_json, created_at";
+  "id, message_id, seq, tool_name, args_json, result_json, ok, transaction_ids_json, created_at, action_status, action_result_json, action_updated_at";
 
 function toConversation(row: ConversationRow): ChatConversation {
   return {
@@ -87,6 +102,9 @@ function toToolCall(row: ToolCallRow): ChatToolCallRecord {
     ok: row.ok === 1,
     transactionIds: JSON.parse(row.transaction_ids_json) as number[],
     createdAt: row.created_at,
+    actionStatus: row.action_status,
+    actionResultJson: row.action_result_json,
+    actionUpdatedAt: row.action_updated_at,
   };
 }
 
@@ -164,8 +182,8 @@ export function createChatRepo(db: Database): ChatRepo {
     async appendToolCall(c) {
       return db.transaction(async (tx) => {
         const result = await tx.execute(
-          `INSERT INTO chat_tool_calls (message_id, seq, tool_name, args_json, result_json, ok, transaction_ids_json)
-           VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_tool_calls WHERE message_id = ?), ?, ?, ?, ?, ?)`,
+          `INSERT INTO chat_tool_calls (message_id, seq, tool_name, args_json, result_json, ok, transaction_ids_json, action_status)
+           VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_tool_calls WHERE message_id = ?), ?, ?, ?, ?, ?, ?)`,
           [
             c.messageId,
             c.messageId,
@@ -174,6 +192,7 @@ export function createChatRepo(db: Database): ChatRepo {
             toJson(c.result),
             c.ok ? 1 : 0,
             JSON.stringify(c.transactionIds),
+            c.actionStatus ?? null,
           ],
         );
         const rows = await tx.select<ToolCallRow>(
@@ -190,6 +209,24 @@ export function createChatRepo(db: Database): ChatRepo {
         [messageId],
       );
       return rows.map(toToolCall);
+    },
+
+    async setToolCallAction(id, status, resultJson) {
+      const result = await db.execute(
+        `UPDATE chat_tool_calls SET action_status = ?, action_result_json = ?, action_updated_at = ?
+         WHERE id = ? AND action_status = 'pending'`,
+        [status, resultJson, new Date().toISOString(), id],
+      );
+      return result.rowsAffected > 0;
+    },
+
+    async finalizeToolCallAction(id, status, resultJson) {
+      const result = await db.execute(
+        `UPDATE chat_tool_calls SET action_status = ?, action_result_json = ?, action_updated_at = ?
+         WHERE id = ? AND action_status = 'confirmed' AND action_result_json IS NULL`,
+        [status, resultJson, new Date().toISOString(), id],
+      );
+      return result.rowsAffected > 0;
     },
   };
 }

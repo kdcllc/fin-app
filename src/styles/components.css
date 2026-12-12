@@ -918,3 +918,63 @@ textarea {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
+
+/* Overflow menu */
+.ui-overflow {
+  position: relative;
+  display: inline-block;
+}
+
+.ui-overflow__menu {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  z-index: 20;
+  min-width: 14rem;
+  margin-block-start: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-md);
+}
+
+.ui-overflow__item {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ui-overflow__item:hover:not(:disabled),
+.ui-overflow__item:focus-visible {
+  background: var(--color-hover);
+}
+
+.ui-overflow__item:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.ui-overflow__item:disabled {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.ui-overflow__item--danger {
+  color: var(--color-negative);
+}
+
+.ui-overflow__separator {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--color-border);
+}
