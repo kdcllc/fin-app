@@ -1,0 +1,614 @@
+/**
+ * Seed a demo book for the site screenshots. FICTITIOUS DATA ONLY.
+ *
+ * Run by `capture.sh` (bundled with esbuild, then run with node) against a book file that
+ * the app itself has just created and migrated — this script never applies a schema of its
+ * own. Everything is written through the public core API (`src/core`) over a file-backed
+ * better-sqlite3 adapter that mirrors `tests/support/test-db.ts`. Money is integer cents.
+ *
+ * Usage: node seed.cjs <book.db> <today YYYY-MM-DD>
+ * Dates are relative to <today>, so the screenshots always show "recent" activity.
+ */
+import BetterSqlite3 from "better-sqlite3";
+import {
+  applyCsvMapping,
+  commitStatementImport,
+  confirmMatch,
+  createBusiness,
+  createCustomer,
+  createDraft,
+  finish,
+  issueInvoice,
+  listCandidates,
+  mapSqliteError,
+  markSent,
+  naturalBalance,
+  parseStatementFile,
+  planStatementImport,
+  postTransaction,
+  recordManualPayment,
+  setCleared,
+  setDepositAccounts,
+  setOpeningBalance,
+  startOrResume,
+  voidInvoice,
+  createRepositories,
+  type BatchStatement,
+  type CsvMapping,
+  type Database,
+  type ExecuteResult,
+  type LedgerAccount,
+  type LineDecision,
+  type NewSplit,
+  type Repositories,
+  type SqlValue,
+} from "../../src/core";
+
+// ------------------------------------------------------------------ file-backed adapter
+
+/** Open an existing (app-migrated) book file; same semantics as tests/support/test-db.ts. */
+function openFileDb(path: string): { db: Database; close(): void; userVersion(): number } {
+  const raw = new BetterSqlite3(path, { fileMustExist: true });
+  raw.pragma("foreign_keys = ON");
+  raw.pragma("busy_timeout = 5000");
+
+  async function execute(sql: string, params: SqlValue[] = []): Promise<ExecuteResult> {
+    try {
+      const r = raw.prepare(sql).run(...params);
+      return { lastInsertId: Number(r.lastInsertRowid), rowsAffected: r.changes };
+    } catch (error) {
+      throw mapSqliteError(error);
+    }
+  }
+  async function select<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
+    try {
+      return raw.prepare(sql).all(...params) as T[];
+    } catch (error) {
+      throw mapSqliteError(error);
+    }
+  }
+  function runStatements(statements: BatchStatement[]): ExecuteResult[] {
+    return statements.map((s, index) => {
+      try {
+        const r = raw.prepare(s.sql).run(...s.params);
+        return { lastInsertId: Number(r.lastInsertRowid), rowsAffected: r.changes };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw mapSqliteError(new Error(`batch statement ${index} failed: ${message}`));
+      }
+    });
+  }
+  let sp = 0;
+  const txHandle: Database = {
+    execute,
+    select,
+    async batch(statements) {
+      sp += 1;
+      const name = `seed_sp_${sp}`;
+      raw.exec(`SAVEPOINT ${name}`);
+      try {
+        const out = runStatements(statements);
+        raw.exec(`RELEASE ${name}`);
+        return out;
+      } catch (error) {
+        raw.exec(`ROLLBACK TO ${name}`);
+        raw.exec(`RELEASE ${name}`);
+        throw error;
+      }
+    },
+    transaction: (work) => work(txHandle),
+  };
+  const db: Database = {
+    execute,
+    select,
+    async batch(statements) {
+      raw.exec("BEGIN");
+      try {
+        const out = runStatements(statements);
+        raw.exec("COMMIT");
+        return out;
+      } catch (error) {
+        raw.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    async transaction(work) {
+      raw.exec("BEGIN IMMEDIATE");
+      try {
+        const out = await work(txHandle);
+        raw.exec("COMMIT");
+        return out;
+      } catch (error) {
+        raw.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return {
+    db,
+    close: () => {
+      raw.pragma("wal_checkpoint(TRUNCATE)");
+      raw.close();
+    },
+    userVersion: () => Number(raw.pragma("user_version", { simple: true })),
+  };
+}
+
+// ------------------------------------------------------------------ date helpers
+
+function parseIso(iso: string): Date {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
+function iso(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+function addDays(isoDate: string, days: number): string {
+  return iso(new Date(parseIso(isoDate).getTime() + days * 86_400_000));
+}
+/** The `day`th of the month `offset` months from `today`'s month (day clamped to the month). */
+function dayOf(today: string, offset: number, day: number): string {
+  const t = parseIso(today);
+  const first = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + offset, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return iso(new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(day, last))));
+}
+function endOfMonth(today: string, offset: number): string {
+  return dayOf(today, offset, 31);
+}
+
+// ------------------------------------------------------------------ seed
+
+async function main(): Promise<void> {
+  const [bookPath, today] = process.argv.slice(2);
+  if (!bookPath || !/^\d{4}-\d{2}-\d{2}$/.test(today ?? "")) {
+    throw new Error("usage: node seed.cjs <book.db> <today YYYY-MM-DD>");
+  }
+  const file = openFileDb(bookPath);
+  if (file.userVersion() === 0) {
+    throw new Error("book has user_version 0 — let the app create and migrate it first");
+  }
+  const repos: Repositories = createRepositories(file.db);
+  const ledger = repos.ledger;
+
+  const existing = await file.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM transactions");
+  if (existing[0].n !== 0) throw new Error("book is not empty; refusing to seed twice");
+
+  const sys = async (role: Parameters<typeof ledger.getSystemAccount>[0]) => {
+    const a = await ledger.getSystemAccount(role);
+    if (a === null) throw new Error(`missing system account ${role}`);
+    return a;
+  };
+  const rootAsset = await sys("root_asset");
+  const rootLiability = await sys("root_liability");
+  const rootIncome = await sys("root_income");
+  const rootExpense = await sys("root_expense");
+
+  const acct = (
+    name: string,
+    parent: LedgerAccount,
+    extra: { subtype?: "bank" | "savings" | "credit_card" | "loan"; last4?: string } = {},
+  ) =>
+    ledger.insertAccount({
+      name,
+      type: parent.type,
+      parent_id: parent.id,
+      subtype: extra.subtype ?? null,
+      last4: extra.last4 ?? null,
+    });
+
+  // Accounts (all names made up).
+  const checking = await acct("Sample Bank Checking", rootAsset, {
+    subtype: "bank",
+    last4: "0101",
+  });
+  const savings = await acct("Sample Bank Savings", rootAsset, {
+    subtype: "savings",
+    last4: "0202",
+  });
+  const visa = await acct("Example Visa", rootLiability, { subtype: "credit_card", last4: "4242" });
+  const autoLoan = await acct("Demo Auto Loan", rootLiability, { subtype: "loan" });
+  const salary = await acct("Salary", rootIncome);
+  const consulting = await acct("Consulting Income", rootIncome);
+  const interest = await acct("Interest Income", rootIncome);
+  const housing = await ledger.insertAccount({
+    name: "Housing",
+    type: "EXPENSE",
+    parent_id: rootExpense.id,
+    placeholder: true,
+  });
+  const rent = await acct("Rent", housing);
+  const utilities = await acct("Utilities", housing);
+  const groceries = await acct("Groceries", rootExpense);
+  const household = await acct("Household Supplies", rootExpense);
+  const dining = await acct("Dining Out", rootExpense);
+  const fuel = await acct("Fuel", rootExpense);
+  const insurance = await acct("Insurance", rootExpense);
+  const phone = await acct("Phone & Internet", rootExpense);
+  const loanInterest = await acct("Loan Interest", rootExpense);
+
+  // Payees (fictitious).
+  /** Default categories must be expense accounts, so income payees get none. */
+  const payee = async (name: string, category: LedgerAccount | null) =>
+    (
+      await repos.payees.insert({
+        name,
+        default_category_id: category?.type === "EXPENSE" ? category.id : null,
+      })
+    ).id;
+  const pPayroll = await payee("Acme Co Payroll", salary);
+  const pLandlord = await payee("Maple Street Apartments", rent);
+  const pPower = await payee("City Power & Light", utilities);
+  const pMarket = await payee("Fresh Market", groceries);
+  const pCafe = await payee("Corner Cafe", dining);
+  const pFuel = await payee("QuickFuel", fuel);
+  const pInsure = await payee("Pine Mutual Insurance", insurance);
+  const pTelecom = await payee("Northwind Telecom", phone);
+  const pAutoFin = await payee("Sample Auto Finance", null);
+  const pBank = await payee("Sample Bank", interest);
+  const pAcmeAch = await payee("ACME CO ACH", consulting);
+  const pGlobexAch = await payee("GLOBEX EXAMPLE INC", consulting);
+  await payee("Bluebird Bakery", dining);
+  await payee("Hilltop Hardware", household);
+
+  // Opening balances on the first day of the month three months back.
+  const start = dayOf(today, -3, 1);
+  await setOpeningBalance(ledger, checking.id, start, 4_250_00);
+  await setOpeningBalance(ledger, savings.id, start, 12_000_00);
+  await setOpeningBalance(ledger, visa.id, start, 380_25);
+  await setOpeningBalance(ledger, autoLoan.id, start, 18_500_00);
+
+  const post = (date: string, payeeId: number | null, splits: NewSplit[], memo?: string) =>
+    postTransaction(ledger, { date, payee_id: payeeId, memo: memo ?? null, splits });
+  /** Money out of `from` into expense/asset `to` (natural amount, positive cents). */
+  const spend = (
+    date: string,
+    payeeId: number | null,
+    from: LedgerAccount,
+    to: LedgerAccount,
+    cents: number,
+    memo?: string,
+  ) =>
+    post(
+      date,
+      payeeId,
+      [
+        { account_id: to.id, amount_cents: cents },
+        { account_id: from.id, amount_cents: -cents },
+      ],
+      memo,
+    );
+  const income = (
+    date: string,
+    payeeId: number | null,
+    into: LedgerAccount,
+    from: LedgerAccount,
+    cents: number,
+    memo?: string,
+  ) =>
+    post(
+      date,
+      payeeId,
+      [
+        { account_id: into.id, amount_cents: cents },
+        { account_id: from.id, amount_cents: -cents },
+      ],
+      memo,
+    );
+
+  const groceryAmounts = [
+    86_42, 112_17, 74_90, 131_05, 95_60, 104_33, 69_48, 122_76, 88_14, 99_99, 117_40, 81_25,
+  ];
+  const diningAmounts = [24_50, 41_80, 18_75, 36_20, 29_95, 52_10];
+  const utilityAmounts = [112_40, 98_75, 131_20, 127_85];
+  let g = 0;
+  let d = 0;
+  // Months -3, -2, -1 in full; the current month only up to today. The latest full month's
+  // card activity arrives through the statement import below instead of by hand.
+  for (let m = -3; m <= 0; m += 1) {
+    const upTo = m === 0 ? today : endOfMonth(today, m);
+    const on = (day: number) => {
+      const date = dayOf(today, m, day);
+      return date <= upTo ? date : null;
+    };
+    const run = async (day: number, fn: (date: string) => Promise<unknown>) => {
+      const date = on(day);
+      if (date !== null) await fn(date);
+    };
+    await run(1, (dt) => income(dt, pPayroll, checking, salary, 2_850_00, "Semi-monthly pay"));
+    await run(3, (dt) => spend(dt, pLandlord, checking, rent, 1_650_00, "Monthly rent"));
+    await run(5, (dt) =>
+      post(
+        dt,
+        null,
+        [
+          { account_id: savings.id, amount_cents: 300_00 },
+          { account_id: checking.id, amount_cents: -300_00 },
+        ],
+        "Transfer to savings",
+      ),
+    );
+    await run(9, (dt) => spend(dt, pPower, checking, utilities, utilityAmounts[(m + 3) % 4]));
+    await run(12, (dt) => spend(dt, pInsure, checking, insurance, 142_00, "Auto + renters"));
+    await run(15, (dt) => income(dt, pPayroll, checking, salary, 2_850_00, "Semi-monthly pay"));
+    // Loan payment: one split transaction (principal + interest).
+    await run(20, (dt) =>
+      post(
+        dt,
+        pAutoFin,
+        [
+          { account_id: autoLoan.id, amount_cents: 355_00, memo: "Principal" },
+          { account_id: loanInterest.id, amount_cents: 57_50, memo: "Interest" },
+          { account_id: checking.id, amount_cents: -412_50 },
+        ],
+        "Auto loan payment",
+      ),
+    );
+    await run(28, (dt) =>
+      income(dt, pBank, savings, interest, 10_25 + (m + 3) * 35, "Interest paid"),
+    );
+    if (m !== -1) {
+      // Card activity entered by hand (month -1 comes from the imported statement).
+      for (const day of [4, 11, 18, 25]) {
+        await run(day, async (dt) => {
+          if (day === 11) {
+            // A split grocery run: food plus household supplies.
+            const food = groceryAmounts[g++ % groceryAmounts.length];
+            await post(dt, pMarket, [
+              { account_id: groceries.id, amount_cents: food, memo: "Food" },
+              { account_id: household.id, amount_cents: 28_00, memo: "Cleaning supplies" },
+              { account_id: visa.id, amount_cents: -(food + 28_00) },
+            ]);
+          } else {
+            await spend(dt, pMarket, visa, groceries, groceryAmounts[g++ % groceryAmounts.length]);
+          }
+        });
+      }
+      await run(7, (dt) =>
+        spend(dt, pCafe, visa, dining, diningAmounts[d++ % diningAmounts.length]),
+      );
+      await run(14, (dt) => spend(dt, pFuel, visa, fuel, 48_30 + (m + 3) * 125));
+      await run(22, (dt) =>
+        spend(dt, pCafe, visa, dining, diningAmounts[d++ % diningAmounts.length]),
+      );
+      await run(19, (dt) => spend(dt, pTelecom, visa, phone, 79_99));
+    } else {
+      // Entered by hand before the statement arrived: the import links to it instead of duplicating.
+      await run(19, (dt) => spend(dt, pTelecom, visa, phone, 79_99));
+    }
+    // Card payment from checking.
+    await run(26, (dt) =>
+      post(
+        dt,
+        null,
+        [
+          { account_id: visa.id, amount_cents: 600_00 },
+          { account_id: checking.id, amount_cents: -600_00 },
+        ],
+        "Card payment",
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------- statement import (CSV)
+  const m1 = (day: number) => dayOf(today, -1, day);
+  const csvLines: [string, string, number][] = [
+    [m1(4), "FRESH MARKET #112", 93_27],
+    [m1(7), "CORNER CAFE", 33_40],
+    [m1(11), "FRESH MARKET #112", 127_64],
+    [m1(14), "QUICKFUEL 0457", 52_80],
+    [m1(19), "NORTHWIND TELECOM", 79_99],
+    [m1(21), "BLUEBIRD BAKERY", 16_45],
+    [m1(22), "CORNER CAFE", 44_15],
+    [m1(25), "FRESH MARKET #112", 108_02],
+    [m1(27), "HILLTOP HARDWARE", 63_18],
+  ];
+  const cents = (c: number) => `${Math.trunc(c / 100)}.${String(c % 100).padStart(2, "0")}`;
+  const csvText =
+    "Date,Description,Debit,Credit\n" +
+    csvLines.map(([dt, desc, c]) => `${dt},${desc},${cents(c)},`).join("\n") +
+    "\n";
+  const csvName = `example-visa-${m1(1).slice(0, 7)}.csv`;
+  const mapping: CsvMapping = {
+    delimiter: ",",
+    has_header: true,
+    date_column: 0,
+    date_format: "YYYY-MM-DD",
+    description_column: 1,
+    memo_column: null,
+    amount: { kind: "debit_credit", debit_column: 2, credit_column: 3 },
+    invert_sign: false,
+  };
+  const parsed = await parseStatementFile(csvName, new TextEncoder().encode(csvText));
+  if (parsed.kind !== "csv") throw new Error("expected a CSV statement");
+  const statementFile = applyCsvMapping(parsed.table, mapping);
+  const plan = await planStatementImport(repos, {
+    account_id: visa.id,
+    format: "csv",
+    source_file: csvName,
+    content_hash: parsed.content_hash,
+    statement: statementFile.statements[0],
+    csv_profile: { header_signature: parsed.table.header_signature, mapping },
+  });
+  const counterpart: Record<string, [LedgerAccount, string]> = {
+    "FRESH MARKET #112": [groceries, "Fresh Market"],
+    "CORNER CAFE": [dining, "Corner Cafe"],
+    "QUICKFUEL 0457": [fuel, "QuickFuel"],
+    "BLUEBIRD BAKERY": [dining, "Bluebird Bakery"],
+    "HILLTOP HARDWARE": [household, "Hilltop Hardware"],
+  };
+  const decisions: Record<string, LineDecision> = {};
+  for (const line of plan.lines) {
+    if (line.status === "match") continue; // default: link to the hand-entered phone bill
+    const hit = line.payee === null ? undefined : counterpart[line.payee];
+    if (hit === undefined) throw new Error(`no counterpart for statement line ${line.raw}`);
+    decisions[line.line_key] = {
+      action: "import",
+      counterpart_account_id: hit[0].id,
+      payee_name: hit[1],
+    };
+  }
+  const imported = await commitStatementImport(repos, plan, { lines: decisions });
+
+  // ---------------------------------------------------------------- business + invoices
+  const biz = await createBusiness(repos, {
+    name: "Sample Studio LLC",
+    legal_name: "Sample Studio LLC",
+    address: "100 Example Avenue\nSpringfield, ST 00000",
+    email: "billing@example.com",
+    payment_terms_days: 30,
+    payment_instructions: "ACH to Sample Bank, account ending 0101.",
+    thank_you_message: "Thank you for your business!",
+  });
+  await setDepositAccounts(repos, biz.id, [checking.id]);
+  const customer = (name: string, rate: number, terms: number, payer: string, email: string) =>
+    createCustomer(repos, {
+      business_id: biz.id,
+      name,
+      company: name,
+      billing_emails: email,
+      default_rate_cents: rate,
+      payment_terms_days: terms,
+      payer_match: payer,
+    });
+  const acme = await customer("Acme Co", 125_00, 30, "ACME CO", "ap@acme.example");
+  const globex = await customer("Globex Example Inc", 140_00, 15, "GLOBEX", "pay@globex.example");
+  const initech = await customer("Initech Demo Ltd", 110_00, 30, "INITECH", "ap@initech.example");
+  const umbrella = await customer(
+    "Umbrella Sample Corp",
+    150_00,
+    30,
+    "UMBRELLA",
+    "ap@umbrella.example",
+  );
+
+  const hours = (h: number) => Math.round(h * 1000);
+  const invoice = async (
+    customerId: number,
+    issueDate: string | null,
+    lines: { description: string; hours: number; rate: number; kind?: "hourly" | "item" }[],
+  ) => {
+    const draft = await createDraft(repos, {
+      business_id: biz.id,
+      customer_id: customerId,
+      lines: lines.map((l) => ({
+        kind: l.kind ?? "hourly",
+        description: l.description,
+        quantity_milli: hours(l.hours),
+        unit_price_cents: l.rate,
+        service_date: issueDate,
+      })),
+    });
+    if (issueDate === null) return draft;
+    const issued = await issueInvoice(repos, draft.id, { issueDate });
+    return markSent(repos, issued.id);
+  };
+
+  // Paid in full by a matched bank deposit.
+  const inv1 = await invoice(acme.id, dayOf(today, -3, 6), [
+    { description: "Discovery workshop", hours: 12, rate: 125_00 },
+    { description: "Architecture review", hours: 8, rate: 125_00 },
+  ]);
+  const dep1 = await income(
+    dayOf(today, -2, 2),
+    pAcmeAch,
+    checking,
+    consulting,
+    inv1.total_cents,
+    "ACH deposit",
+  );
+  await confirmMatch(repos, {
+    transaction_id: dep1.id,
+    allocations: [{ invoice_id: inv1.id, amount_cents: inv1.total_cents }],
+    rule: "exact",
+    confidence: "high",
+  });
+  const inv2 = await invoice(globex.id, dayOf(today, -2, 3), [
+    { description: "Data pipeline build-out", hours: 22.5, rate: 140_00 },
+    { description: "Cloud hosting (pass-through)", hours: 1, rate: 240_00, kind: "item" },
+  ]);
+  const dep2 = await income(
+    dayOf(today, -2, 16),
+    pGlobexAch,
+    checking,
+    consulting,
+    inv2.total_cents,
+    "ACH deposit",
+  );
+  await confirmMatch(repos, {
+    transaction_id: dep2.id,
+    allocations: [{ invoice_id: inv2.id, amount_cents: inv2.total_cents }],
+    rule: "exact",
+    confidence: "high",
+  });
+  // Issued in date order so invoice numbers ascend with issue dates.
+  // Open and overdue.
+  await invoice(acme.id, addDays(today, -48), [
+    { description: "Support retainer", hours: 10, rate: 125_00 },
+    { description: "Integration testing", hours: 6.5, rate: 125_00 },
+  ]);
+  // Voided.
+  const inv6 = await invoice(umbrella.id, addDays(today, -40), [
+    { description: "Security assessment", hours: 16, rate: 150_00 },
+  ]);
+  await voidInvoice(repos, inv6.id, "Issued to the wrong customer contact");
+  // Partly paid, not yet due.
+  const inv3 = await invoice(initech.id, addDays(today, -20), [
+    { description: "Reporting dashboard sprint", hours: 30, rate: 110_00 },
+  ]);
+  await recordManualPayment(repos, inv3.id, {
+    amount_cents: 1_500_00,
+    paid_date: addDays(today, -4),
+    note: "Partial payment by check",
+  });
+  // Open, not yet due.
+  await invoice(globex.id, addDays(today, -6), [
+    { description: "Pipeline monitoring setup", hours: 14, rate: 140_00 },
+  ]);
+  // Draft.
+  await invoice(initech.id, null, [
+    { description: "Quarterly planning session", hours: 4, rate: 110_00 },
+  ]);
+
+  // ---------------------------------------------------------------- reconciliations
+  /** Natural balance of an account's splits dated on or before `through`. */
+  const balanceThrough = async (account: LedgerAccount, through: string) => {
+    const r = await file.db.select<{ n: number | null }>(
+      `SELECT SUM(s.amount_cents) AS n FROM splits s JOIN transactions t ON t.id = s.transaction_id
+        WHERE s.account_id = ? AND t.date <= ?`,
+      [account.id, through],
+    );
+    return naturalBalance(account.type, r[0].n ?? 0);
+  };
+  // Checking: month -3 reconciled and finished.
+  const firstEnd = endOfMonth(today, -3);
+  await startOrResume(ledger, checking.id, firstEnd, await balanceThrough(checking, firstEnd));
+  for (const c of await listCandidates(ledger, checking.id, { statementDate: firstEnd })) {
+    await setCleared(ledger, checking.id, c.transaction_id, true);
+  }
+  await finish(ledger, checking.id);
+  // Checking: month -2 in progress, most lines ticked, two still open.
+  const secondEnd = endOfMonth(today, -2);
+  await startOrResume(ledger, checking.id, secondEnd, await balanceThrough(checking, secondEnd));
+  const leaveOpen = new Set([dayOf(today, -2, 9), dayOf(today, -2, 26)]);
+  for (const c of await listCandidates(ledger, checking.id, { statementDate: secondEnd })) {
+    if (!leaveOpen.has(c.date)) await setCleared(ledger, checking.id, c.transaction_id, true);
+  }
+
+  const counts = await file.db.select<{ t: number; s: number; i: number }>(
+    `SELECT (SELECT COUNT(*) FROM transactions) AS t, (SELECT COUNT(*) FROM splits) AS s,
+            (SELECT COUNT(*) FROM invoices) AS i`,
+  );
+  file.close();
+  process.stdout.write(
+    `seeded ${bookPath}: ${counts[0].t} transactions, ${counts[0].s} splits, ${counts[0].i} invoices, ` +
+      `statement import #${imported.import_id} (${imported.created_count} new, ${imported.linked_count} linked)\n`,
+  );
+}
+
+main().catch((error: unknown) => {
+  process.stderr.write(
+    `seed failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+  );
+  process.exit(1);
+});
