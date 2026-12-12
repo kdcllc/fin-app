@@ -1,12 +1,86 @@
 # fin-app
 
-A cross-platform, local-first personal-finance desktop app that replaces a yearly Excel
-bill-pay workbook and integrates with GnuCash: multi-year expense tracking, reports
-(by category, payee, account, and trends over time), with all data stored on the local
-machine (or, optionally, in a book on a network share you choose) — no cloud, no server. Built with Tauri 2.x (Rust core + React/TypeScript UI over
-SQLite), the stack recommended in [docs/RESEARCH.md](docs/RESEARCH.md) §3.
+**Your money, on your own computer.** fin-app is a free, open-source desktop app for
+tracking household and small-business finances. It keeps a proper double-entry ledger,
+imports your bank and card statements, reconciles them, and turns the results into
+reports, with every byte stored on your machine. There is no account to create, no cloud
+and no subscription.
 
-## Features
+It started as a replacement for a yearly Excel bill-pay workbook, and it reads and maps
+GnuCash books, so you can bring your history with you.
+
+[**Download the latest release**](https://github.com/kdcllc/fin-app/releases/latest) ·
+[Quick start](#quick-start) · [Feature reference](#feature-reference) ·
+[Build from source](#development-environment)
+
+<!-- Screenshot: add docs/screenshots/accounts.png (Accounts page) here once captured. -->
+
+## Who it's for
+
+- **People leaving a spreadsheet** who want categories, payees and multi-year reports
+  without retyping formulas every January.
+- **GnuCash users** who want a friendlier register, statement import and reconcile flow
+  while keeping their GnuCash book.
+- **Freelancers and small businesses** who need invoices, estimates, time tracking and
+  receivables next to their personal books.
+- **Anyone who wants their financial data private**: the optional AI assistant runs only
+  on a local [Ollama](https://ollama.com) model, never a cloud service.
+
+## What you can do
+
+| Area | Highlights |
+| --- | --- |
+| **Ledger** | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks |
+| **Statements** | Import OFX, QFX, CSV and PDF statements (with OCR for scans), review every line, skip duplicates |
+| **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
+| **Reports** | Spending by category, payee, account and year, plus trends over time |
+| **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables and 1099 reports |
+| **Ask** | Chat with a local AI model about your book; any change it proposes waits for your approval |
+| **Safety** | Automatic timestamped backups, restore, and an optional shared book on a network drive |
+
+## Download and install
+
+Installers for each release are on the
+[Releases page](https://github.com/kdcllc/fin-app/releases/latest). Pick the file for
+your system:
+
+| System | File to download |
+| --- | --- |
+| **Windows 10/11** | `fin-app_<version>_x64-setup.exe` (or the `.msi`) |
+| **macOS (Apple Silicon)** | `fin-app_<version>_aarch64.dmg` |
+| **Linux** | `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE) |
+
+The installers are not signed with a Windows or Apple certificate, so the first launch
+shows a warning:
+
+- **Windows:** on "Windows protected your PC", click **More info**, then **Run anyway**.
+- **macOS:** right-click the app, choose **Open**, then confirm **Open**.
+
+After that, fin-app updates itself: Settings checks for new versions, and every update
+is signature-checked before it installs. Details are in
+[docs/RELEASING.md](docs/RELEASING.md).
+
+## Quick start
+
+1. **Pick a folder for your book.** On first run, fin-app asks where to keep your book, a
+   single file that holds all your data. Choose a folder that is easy to back up, such as
+   Documents. If a book is already there it opens as is, and **Open a shared book…** uses
+   a network folder instead.
+2. **Set up accounts.** On the **Accounts** page, add your bank, card and loan accounts
+   and set their opening balances. Coming from GnuCash? Use **GnuCash → Full import**
+   instead.
+3. **Import a statement.** On the **Statements** page, pick an OFX, QFX, CSV or PDF file
+   from your bank, review the lines, and commit them.
+4. **Reconcile.** Open **Reconcile** for that account, enter the statement's ending
+   balance, and tick transactions until the difference is $0.00.
+5. **See where it went.** Open **Reports** for spending by category, payee and month.
+
+Optional: install [Ollama](https://ollama.com) and pick a model under **Settings → AI
+assistant** to use the **Ask** page and AI-assisted PDF statement reading.
+
+## Feature reference
+
+The rest of this section describes every page in detail.
 
 - **Double-entry ledger** — money lives in accounts (asset, liability, income, expense,
   equity tree), transactions, and splits; every transaction's splits sum to zero. Books

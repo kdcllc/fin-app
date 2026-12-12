@@ -380,7 +380,9 @@ describe("row actions", () => {
     const list = await screen.findByRole("list", { name: "Files not removed" });
     expect(list.textContent).toContain("stuck.pdf");
     expect(list.textContent).toContain("permission denied");
-    expect(screen.getByText(`Invoice ${f.sent.number} deleted.`)).toBeTruthy();
+    // The notice is shown once the list reload finishes, which can land after the
+    // file warning renders, so wait for it.
+    expect(await screen.findByText(`Invoice ${f.sent.number} deleted.`)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(within(table).queryByText(f.sent.number)).toBeNull());
     expect(await getInvoiceDetail(repos, f.sent.id)).toBeNull();
