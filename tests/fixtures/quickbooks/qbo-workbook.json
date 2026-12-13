@@ -1,0 +1,1348 @@
+{
+  "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "sheets": [
+    {
+      "name": "Account List",
+      "cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "kind": "string",
+          "text": "Cedar Lane Bakery",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 1,
+          "col": 0,
+          "kind": "string",
+          "text": "Account List",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 3,
+          "col": 0,
+          "kind": "string",
+          "text": "Account",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 3,
+          "col": 1,
+          "kind": "string",
+          "text": "Type",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 3,
+          "col": 2,
+          "kind": "string",
+          "text": "Detail Type",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 3,
+          "col": 3,
+          "kind": "string",
+          "text": "Description",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 3,
+          "col": 4,
+          "kind": "string",
+          "text": "Balance",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 3,
+          "col": 5,
+          "kind": "string",
+          "text": "Tax Line",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 0,
+          "kind": "string",
+          "text": "Checking",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 1,
+          "kind": "string",
+          "text": "Bank",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 2,
+          "kind": "string",
+          "text": "Checking",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 3,
+          "kind": "string",
+          "text": "Main operating account",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 4,
+          "kind": "number",
+          "text": "9889.5",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 0,
+          "kind": "string",
+          "text": "Savings",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 1,
+          "kind": "string",
+          "text": "Bank",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 2,
+          "kind": "string",
+          "text": "Savings",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 3,
+          "kind": "string",
+          "text": "Tax reserve",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 4,
+          "kind": "number",
+          "text": "0",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 6,
+          "col": 0,
+          "kind": "string",
+          "text": "Accounts Receivable (A/R)",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 6,
+          "col": 1,
+          "kind": "string",
+          "text": "Accounts receivable (A/R)",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 6,
+          "col": 2,
+          "kind": "string",
+          "text": "Accounts Receivable (A/R)",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 6,
+          "col": 4,
+          "kind": "number",
+          "text": "0",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 7,
+          "col": 0,
+          "kind": "string",
+          "text": "Undeposited Funds",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 7,
+          "col": 1,
+          "kind": "string",
+          "text": "Other Current Assets",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 7,
+          "col": 2,
+          "kind": "string",
+          "text": "Undeposited Funds",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 7,
+          "col": 4,
+          "kind": "number",
+          "text": "0",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 0,
+          "kind": "string",
+          "text": "Accounts Payable (A/P)",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 1,
+          "kind": "string",
+          "text": "Accounts payable (A/P)",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 2,
+          "kind": "string",
+          "text": "Accounts Payable (A/P)",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 4,
+          "kind": "number",
+          "text": "0",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 0,
+          "kind": "string",
+          "text": "Visa Card",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 1,
+          "kind": "string",
+          "text": "Credit Card",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 2,
+          "kind": "string",
+          "text": "Credit Card",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 3,
+          "kind": "string",
+          "text": "Bakery Visa",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 4,
+          "kind": "number",
+          "text": "320",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 10,
+          "col": 0,
+          "kind": "string",
+          "text": "Owner's Investment",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 10,
+          "col": 1,
+          "kind": "string",
+          "text": "Equity",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 10,
+          "col": 2,
+          "kind": "string",
+          "text": "Owner's Equity",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 10,
+          "col": 4,
+          "kind": "number",
+          "text": "10000",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 0,
+          "kind": "string",
+          "text": "Sales",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 1,
+          "kind": "string",
+          "text": "Income",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 2,
+          "kind": "string",
+          "text": "Sales of Product Income",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 3,
+          "kind": "string",
+          "text": "Bread and pastry sales",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 5,
+          "kind": "string",
+          "text": "Schedule C: Gross receipts or sales",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 12,
+          "col": 0,
+          "kind": "string",
+          "text": "Interest Earned",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 12,
+          "col": 1,
+          "kind": "string",
+          "text": "Other Income",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 12,
+          "col": 2,
+          "kind": "string",
+          "text": "Interest Earned",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 13,
+          "col": 0,
+          "kind": "string",
+          "text": "Ingredients",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 13,
+          "col": 1,
+          "kind": "string",
+          "text": "Cost of Goods Sold",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 13,
+          "col": 2,
+          "kind": "string",
+          "text": "Supplies & Materials - COGS",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 13,
+          "col": 5,
+          "kind": "string",
+          "text": "Schedule C: Cost of goods sold",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 0,
+          "kind": "string",
+          "text": "Rent",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 1,
+          "kind": "string",
+          "text": "Expenses",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 2,
+          "kind": "string",
+          "text": "Rent or Lease of Buildings",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 5,
+          "kind": "string",
+          "text": "Schedule C: Rent or lease",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 15,
+          "col": 0,
+          "kind": "string",
+          "text": "Utilities",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 15,
+          "col": 1,
+          "kind": "string",
+          "text": "Expenses",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 15,
+          "col": 2,
+          "kind": "string",
+          "text": "Utilities",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 15,
+          "col": 5,
+          "kind": "string",
+          "text": "Schedule C: Utilities",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 16,
+          "col": 0,
+          "kind": "string",
+          "text": "Utilities:Electric",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 16,
+          "col": 1,
+          "kind": "string",
+          "text": "Expenses",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 16,
+          "col": 2,
+          "kind": "string",
+          "text": "Utilities",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 16,
+          "col": 3,
+          "kind": "string",
+          "text": "Electric service",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 16,
+          "col": 5,
+          "kind": "string",
+          "text": "Schedule C: Utilities",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 18,
+          "col": 0,
+          "kind": "string",
+          "text": "Accrual Basis Monday, January 4, 2027 09:12 AM GMT-05:00",
+          "isoDate": null,
+          "formula": null
+        }
+      ]
+    },
+    {
+      "name": "Journal",
+      "cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "kind": "string",
+          "text": "Cedar Lane Bakery",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 1,
+          "col": 0,
+          "kind": "string",
+          "text": "Journal",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 2,
+          "col": 0,
+          "kind": "string",
+          "text": "January 1 - January 31, 2026",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 0,
+          "kind": "string",
+          "text": "Date",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 1,
+          "kind": "string",
+          "text": "Transaction Type",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 2,
+          "kind": "string",
+          "text": "Num",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 3,
+          "kind": "string",
+          "text": "Name",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 4,
+          "kind": "string",
+          "text": "Memo/Description",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 5,
+          "kind": "string",
+          "text": "Account",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 6,
+          "kind": "string",
+          "text": "Class",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 7,
+          "kind": "string",
+          "text": "Debit",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 4,
+          "col": 8,
+          "kind": "string",
+          "text": "Credit",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 0,
+          "kind": "date",
+          "text": "46025",
+          "isoDate": "2026-01-03",
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 1,
+          "kind": "string",
+          "text": "Deposit",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 4,
+          "kind": "string",
+          "text": "Owner investment",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 5,
+          "kind": "string",
+          "text": "Checking",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 5,
+          "col": 7,
+          "kind": "number",
+          "text": "10000",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 6,
+          "col": 4,
+          "kind": "string",
+          "text": "Owner investment",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 6,
+          "col": 5,
+          "kind": "string",
+          "text": "Owner's Investment",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 6,
+          "col": 8,
+          "kind": "number",
+          "text": "10000",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 7,
+          "col": 7,
+          "kind": "number",
+          "text": "10000",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 7,
+          "col": 8,
+          "kind": "number",
+          "text": "10000",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 0,
+          "kind": "date",
+          "text": "46030",
+          "isoDate": "2026-01-08",
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 1,
+          "kind": "string",
+          "text": "Sales Receipt",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 2,
+          "kind": "string",
+          "text": "1001",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 3,
+          "kind": "string",
+          "text": "Maple Street Cafe",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 4,
+          "kind": "string",
+          "text": "Wholesale bread",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 5,
+          "kind": "string",
+          "text": "Checking",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 6,
+          "kind": "string",
+          "text": "Wholesale",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 8,
+          "col": 7,
+          "kind": "number",
+          "text": "1250",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 3,
+          "kind": "string",
+          "text": "Maple Street Cafe",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 4,
+          "kind": "string",
+          "text": "Wholesale bread",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 5,
+          "kind": "string",
+          "text": "Sales",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 6,
+          "kind": "string",
+          "text": "Wholesale",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 9,
+          "col": 8,
+          "kind": "number",
+          "text": "1250",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 10,
+          "col": 7,
+          "kind": "number",
+          "text": "1250",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 10,
+          "col": 8,
+          "kind": "number",
+          "text": "1250",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 0,
+          "kind": "date",
+          "text": "46034",
+          "isoDate": "2026-01-12",
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 1,
+          "kind": "string",
+          "text": "Expense",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 3,
+          "kind": "string",
+          "text": "Riverbend Mills",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 4,
+          "kind": "string",
+          "text": "Flour",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 5,
+          "kind": "string",
+          "text": "Ingredients",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 6,
+          "kind": "string",
+          "text": "Retail",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 11,
+          "col": 7,
+          "kind": "number",
+          "text": "320",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 12,
+          "col": 3,
+          "kind": "string",
+          "text": "Riverbend Mills",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 12,
+          "col": 4,
+          "kind": "string",
+          "text": "Flour",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 12,
+          "col": 5,
+          "kind": "string",
+          "text": "Visa Card",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 12,
+          "col": 8,
+          "kind": "number",
+          "text": "320",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 13,
+          "col": 7,
+          "kind": "number",
+          "text": "320",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 13,
+          "col": 8,
+          "kind": "number",
+          "text": "320",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 0,
+          "kind": "date",
+          "text": "46037",
+          "isoDate": "2026-01-15",
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 1,
+          "kind": "string",
+          "text": "Expense",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 3,
+          "kind": "string",
+          "text": "Hilltop Power Co",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 4,
+          "kind": "string",
+          "text": "Electric",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 5,
+          "kind": "string",
+          "text": "Utilities:Electric",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 14,
+          "col": 7,
+          "kind": "number",
+          "text": "85",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 15,
+          "col": 3,
+          "kind": "string",
+          "text": "Hilltop Power Co",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 15,
+          "col": 4,
+          "kind": "string",
+          "text": "Electric",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 15,
+          "col": 5,
+          "kind": "string",
+          "text": "Checking",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 15,
+          "col": 8,
+          "kind": "number",
+          "text": "85",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 16,
+          "col": 7,
+          "kind": "number",
+          "text": "85",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 16,
+          "col": 8,
+          "kind": "number",
+          "text": "85",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 17,
+          "col": 0,
+          "kind": "date",
+          "text": "46037",
+          "isoDate": "2026-01-15",
+          "formula": null
+        },
+        {
+          "row": 17,
+          "col": 1,
+          "kind": "string",
+          "text": "Expense",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 17,
+          "col": 3,
+          "kind": "string",
+          "text": "Hilltop Power Co",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 17,
+          "col": 4,
+          "kind": "string",
+          "text": "Electric",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 17,
+          "col": 5,
+          "kind": "string",
+          "text": "Utilities:Electric",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 17,
+          "col": 7,
+          "kind": "number",
+          "text": "85",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 18,
+          "col": 3,
+          "kind": "string",
+          "text": "Hilltop Power Co",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 18,
+          "col": 4,
+          "kind": "string",
+          "text": "Electric",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 18,
+          "col": 5,
+          "kind": "string",
+          "text": "Checking",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 18,
+          "col": 8,
+          "kind": "number",
+          "text": "85",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 19,
+          "col": 7,
+          "kind": "number",
+          "text": "85",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 19,
+          "col": 8,
+          "kind": "number",
+          "text": "85",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 20,
+          "col": 0,
+          "kind": "date",
+          "text": "46053",
+          "isoDate": "2026-01-31",
+          "formula": null
+        },
+        {
+          "row": 20,
+          "col": 1,
+          "kind": "string",
+          "text": "Journal Entry",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 20,
+          "col": 2,
+          "kind": "string",
+          "text": "JE-7",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 20,
+          "col": 4,
+          "kind": "string",
+          "text": "Rent and interest",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 20,
+          "col": 5,
+          "kind": "string",
+          "text": "Rent",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 20,
+          "col": 7,
+          "kind": "number",
+          "text": "1200",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 21,
+          "col": 4,
+          "kind": "string",
+          "text": "Rent and interest",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 21,
+          "col": 5,
+          "kind": "string",
+          "text": "Checking",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 21,
+          "col": 8,
+          "kind": "number",
+          "text": "1190.5",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 22,
+          "col": 4,
+          "kind": "string",
+          "text": "Rent and interest",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 22,
+          "col": 5,
+          "kind": "string",
+          "text": "Interest Earned",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 22,
+          "col": 8,
+          "kind": "number",
+          "text": "9.5",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 23,
+          "col": 7,
+          "kind": "number",
+          "text": "1200",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 23,
+          "col": 8,
+          "kind": "number",
+          "text": "1200",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 24,
+          "col": 0,
+          "kind": "string",
+          "text": "TOTAL",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 24,
+          "col": 7,
+          "kind": "number",
+          "text": "12940",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 24,
+          "col": 8,
+          "kind": "number",
+          "text": "12940",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 26,
+          "col": 0,
+          "kind": "string",
+          "text": "Accrual Basis Monday, January 4, 2027 09:12 AM GMT-05:00",
+          "isoDate": null,
+          "formula": null
+        }
+      ]
+    },
+    {
+      "name": "Customers",
+      "cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "kind": "string",
+          "text": "Customer",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "kind": "string",
+          "text": "Email",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 0,
+          "col": 2,
+          "kind": "string",
+          "text": "Open Balance",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 1,
+          "col": 0,
+          "kind": "string",
+          "text": "Maple Street Cafe",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 1,
+          "col": 1,
+          "kind": "string",
+          "text": "orders@maplestreetcafe.example",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 1,
+          "col": 2,
+          "kind": "number",
+          "text": "0",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 2,
+          "col": 0,
+          "kind": "string",
+          "text": "Harbor Deli",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 2,
+          "col": 1,
+          "kind": "string",
+          "text": "hello@harbordeli.example",
+          "isoDate": null,
+          "formula": null
+        },
+        {
+          "row": 2,
+          "col": 2,
+          "kind": "number",
+          "text": "125.5",
+          "isoDate": null,
+          "formula": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Switch from QuickBooks to fin-app</title>
+    <meta
+      name="description"
+      content="How to export your books from QuickBooks Online or QuickBooks Desktop and import them into fin-app, a free, open-source desktop app that keeps your data on your own computer. Includes a short comparison with QuickBooks Online, Quicken Classic and GnuCash."
+    />
+    <meta property="og:title" content="Switch from QuickBooks to fin-app" />
+    <meta
+      property="og:description"
+      content="Export from QuickBooks Online or Desktop, import into fin-app, and keep your books in a file on your own computer."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="topbar">
+      <div class="wrap topbar__inner">
+        <a class="brand" href="index.html"
+          ><img src="icon.svg" alt="" width="28" height="28" /> fin-app</a
+        >
+        <nav aria-label="Sections">
+          <a href="index.html#why">Why</a>
+          <a href="index.html#features">Features</a>
+          <a href="index.html#screenshots">Screenshots</a>
+          <a href="index.html#download">Download</a>
+          <a href="index.html#quick-start">Quick start</a>
+          <a href="switch-from-quickbooks.html" aria-current="page">Switch from QuickBooks</a>
+          <a href="https://github.com/kdcllc/fin-app">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="switch-title">
+        <div class="wrap narrow">
+          <p class="eyebrow">Switching from QuickBooks</p>
+          <h1 id="switch-title">Bring your QuickBooks books to fin-app.</h1>
+          <p class="lead">
+            For households and small businesses that keep their books in QuickBooks Online or
+            QuickBooks Desktop and want a free, private desktop app instead. fin-app imports the
+            files QuickBooks Online and QuickBooks Desktop export, and stores everything in a file
+            on your own computer.
+          </p>
+          <p class="muted">
+            After the import, the same book handles statement import, reconciliation, reports and
+            invoicing. If you also have a GnuCash book, fin-app imports that too.
+          </p>
+        </div>
+      </section>
+
+      <section id="export-online" class="section guide" aria-labelledby="export-online-title">
+        <div class="wrap narrow">
+          <h2 id="export-online-title">Export from QuickBooks Online</h2>
+          <p>Export two reports. Keep both files together; you pick them at the same time.</p>
+          <ol class="export-steps">
+            <li>
+              <strong>The chart of accounts:</strong> open
+              <span class="menu-path">Reports → Account List</span>, then choose
+              <span class="menu-path">Export to Excel</span> (or CSV).
+            </li>
+            <li>
+              <strong>The transactions:</strong> open
+              <span class="menu-path">Reports → Journal</span>, set the date range to all dates,
+              then choose <span class="menu-path">Export to Excel</span> (or CSV).
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section
+        id="export-desktop"
+        class="section section--alt guide"
+        aria-labelledby="export-desktop-title"
+      >
+        <div class="wrap narrow">
+          <h2 id="export-desktop-title">Export from QuickBooks Desktop</h2>
+          <p>
+            Export the chart of accounts as an IIF file and the Journal report as a spreadsheet.
+          </p>
+          <ol class="export-steps">
+            <li>
+              <strong>The chart of accounts:</strong> choose
+              <span class="menu-path">File → Utilities → Export → Lists to IIF Files</span>, then
+              choose <span class="menu-path">Chart of Accounts</span> and save the .IIF file.
+            </li>
+            <li>
+              <strong>The transactions:</strong> open
+              <span class="menu-path">Reports → Accountant &amp; Taxes → Journal</span>, set the
+              date range to all dates, then choose
+              <span class="menu-path">Excel → Create new worksheet</span>
+              (or a CSV file).
+            </li>
+          </ol>
+          <p class="muted small">
+            QuickBooks Desktop cannot export transactions to IIF, so the Journal report carries your
+            history. fin-app cannot read a <code>.QBW</code> company file directly; export the files
+            above instead.
+          </p>
+        </div>
+      </section>
+
+      <section id="import" class="section guide" aria-labelledby="import-title">
+        <div class="wrap narrow">
+          <h2 id="import-title">Import into fin-app</h2>
+          <ol class="export-steps">
+            <li>Open fin-app and go to the <strong>QuickBooks</strong> page, under Data.</li>
+            <li>Click <strong>Choose files</strong> and pick the files you exported.</li>
+            <li>
+              Choose what to bring over: <strong>Full history</strong> (every Journal transaction)
+              or <strong>Accounts + opening balances</strong> (the chart of accounts with one
+              opening balance per bank, card, asset and liability account, on a date you choose).
+            </li>
+            <li>
+              Click <strong>Review import</strong> and check the plan: account types, matches with
+              accounts already in your book, possible duplicates, and any lines not imported, each
+              with its reason.
+            </li>
+            <li>
+              Click <strong>Back up and import</strong>. fin-app makes a backup of your book first,
+              then imports everything in one step.
+            </li>
+          </ol>
+          <p class="muted">
+            Importing the same files again adds nothing twice. Import one QuickBooks company per
+            fin-app book.
+          </p>
+        </div>
+      </section>
+
+      <section id="what-comes-over" class="section section--alt" aria-labelledby="coverage-title">
+        <div class="wrap">
+          <h2 id="coverage-title" class="section__title">What comes over, and what doesn't</h2>
+          <div class="audiences">
+            <section class="audience" aria-labelledby="comes-over">
+              <h3 id="comes-over" class="audience__title">What comes over</h3>
+              <ul>
+                <li>Accounts, with their types and sub-accounts</li>
+                <li>Transactions, with their payees and memos</li>
+                <li>Opening balances</li>
+              </ul>
+            </section>
+            <section class="audience" aria-labelledby="doesnt-come-over">
+              <h3 id="doesnt-come-over" class="audience__title">What doesn't come over</h3>
+              <ul>
+                <li>Customer and vendor lists as records (their names become payees)</li>
+                <li>Invoice and bill records (their Journal lines still come over)</li>
+                <li>Classes</li>
+                <li>Sales tax</li>
+                <li>Payroll</li>
+                <li>Multi-currency amounts</li>
+              </ul>
+            </section>
+          </div>
+          <p class="center muted small">
+            Lines that can't be imported are listed on the review screen with a reason, never
+            dropped.
+          </p>
+        </div>
+      </section>
+
+      <section id="compare" class="section" aria-labelledby="compare-title">
+        <div class="wrap">
+          <h2 id="compare-title" class="section__title">How fin-app compares</h2>
+          <div class="compare-wrap" role="region" aria-labelledby="compare-caption" tabindex="0">
+            <table class="compare">
+              <caption id="compare-caption">
+                fin-app compared with QuickBooks Online, Quicken Classic and GnuCash
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col">fin-app</th>
+                  <th scope="col">QuickBooks Online</th>
+                  <th scope="col">Quicken Classic</th>
+                  <th scope="col">GnuCash</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Price</th>
+                  <td>Free (MIT licence)</td>
+                  <td>Paid subscription</td>
+                  <td>Paid subscription</td>
+                  <td>Free (GPL)</td>
+                </tr>
+                <tr>
+                  <th scope="row">Where your data lives</th>
+                  <td>A file on your computer</td>
+                  <td>Intuit's servers (online)</td>
+                  <td>On your computer</td>
+                  <td>A file on your computer</td>
+                </tr>
+                <tr>
+                  <th scope="row">Runs on</th>
+                  <td>Windows, macOS, Linux</td>
+                  <td>Web browser</td>
+                  <td>Windows, Mac</td>
+                  <td>Windows, macOS, Linux</td>
+                </tr>
+                <tr>
+                  <th scope="row">Double-entry ledger</th>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>No</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">Source code</th>
+                  <td>Open source</td>
+                  <td>Closed</td>
+                  <td>Closed</td>
+                  <td>Open source</td>
+                </tr>
+                <tr>
+                  <th scope="row">Import into fin-app</th>
+                  <td>—</td>
+                  <td>Account List + Journal (Excel or CSV)</td>
+                  <td>Bank statements (OFX/QFX/CSV)</td>
+                  <td>Whole book (SQLite or XML)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="compare-note muted small">
+            Based on each vendor's public information as of December 2026. QuickBooks and Quicken
+            are trademarks of their owners; fin-app is not affiliated with them.
+          </p>
+        </div>
+      </section>
+
+      <section id="get-started" class="section section--alt" aria-labelledby="get-started-title">
+        <div class="wrap narrow center">
+          <h2 id="get-started-title" class="section__title">Ready to switch?</h2>
+          <p class="muted">
+            fin-app is free for Windows, macOS and Linux. Download it, then follow the steps above.
+          </p>
+          <p class="cta-actions">
+            <a class="button button--primary" href="index.html#download">Download fin-app</a>
+            <a class="button" href="https://github.com/kdcllc/fin-app">View on GitHub</a>
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer__inner">
+        <p>
+          fin-app is open source under the
+          <a href="https://github.com/kdcllc/fin-app/blob/main/LICENSE">MIT licence</a>. © 2026 King
+          David Consulting LLC.
+        </p>
+        <p>
+          <a href="https://github.com/kdcllc/fin-app">Source</a> ·
+          <a href="https://github.com/kdcllc/fin-app/releases">Releases</a> ·
+          <a href="https://github.com/kdcllc/fin-app/issues">Report a problem</a> ·
+          <a href="https://github.com/kdcllc/fin-app#development-environment">Build from source</a>
+        </p>
+      </div>
+    </footer>
+
+    <script src="site.js" defer></script>
+  </body>
+</html>

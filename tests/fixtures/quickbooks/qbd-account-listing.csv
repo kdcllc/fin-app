@@ -1,0 +1,26 @@
+,Cedar Lane Bakery
+,Account Listing
+,"December 31, 2026"
+
+,Account,Type,Balance Total,Description,Accnt. #,Tax Line
+,Checking,Bank,"13,234.56",Main operating account,10100,
+,Checking:Savings,Bank,0.00,Tax reserve savings,10200,
+,Accounts Receivable,Accounts Receivable,0.00,Wholesale customers,11000,
+,Prepaid Insurance,Other Current Asset,0.00,Shop insurance paid ahead,12000,
+,Equipment,Fixed Asset,"25,000.00",Ovens and mixers,15000,
+,Accounts Payable,Accounts Payable,0.00,Supplier bills,20000,
+,Business Card,Credit Card,450.00,Bakery credit card,21000,
+,Sales Tax Payable,Other Current Liability,0.00,,22000,
+,Equipment Loan,Long Term Liability,"20,000.00",Oven loan,25000,
+,Owner's Equity,Equity,"17,000.00",,30000,
+,Bakery Sales,Income,,Bread and pastry sales,40000,
+,Ingredients,Cost of Goods Sold,,"Flour, sugar, butter",50000,
+,Rent,Expense,,Shop rent,60000,
+,Utilities,Expense,,,61000,
+,Utilities:Electric,Expense,,Electric service,61100,
+,Office Supplies,Expense,,,64000,
+,Interest Income,Other Income,,Savings interest,70000,
+,Late Fees,Other Expense,,Penalties and late fees,80000,
+,Purchase Orders,Non-Posting,,,90000,
+
+,"Accrual Basis Thursday, December 31, 2026 05:00 PM"

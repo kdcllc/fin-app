@@ -89,6 +89,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (20, include_str!("../migrations/0020_business_extras.sql")),
     (21, include_str!("../migrations/0021_business_ux_ai.sql")),
+    (22, include_str!("../migrations/0022_quickbooks_import.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1146,7 +1147,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0021).
+    /// Tables after all shipped migrations (0001–0022).
     const EXPECTED_TABLES: &[&str] = &[
         "account_tax_lines",
         "account_view_state",
@@ -1178,6 +1179,9 @@ mod tests {
         "legacy_category_map",
         "payees",
         "pdf_layouts",
+        "quickbooks_import_accounts",
+        "quickbooks_import_txns",
+        "quickbooks_imports",
         "reconciliations",
         "recurring_bill_suggestion_dismissals",
         "recurring_bills",
@@ -1285,7 +1289,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 21, "latest migration should be version 21");
+        assert_eq!(LATEST_VERSION, 22, "latest migration should be version 22");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2153,7 +2157,7 @@ mod tests {
         )
         .unwrap();
 
-        apply_migrations(&mut conn, &MIGRATIONS[20..]).unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[20..21]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 21);
 
         let scope: String = conn
@@ -2189,6 +2193,57 @@ mod tests {
                 []
             )
             .is_err());
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_22_creates_quickbooks_tables() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 22);
+        let tables = table_names(&conn);
+        for name in [
+            "quickbooks_import_accounts",
+            "quickbooks_import_txns",
+            "quickbooks_imports",
+        ] {
+            assert!(tables.iter().any(|t| t == name), "missing table {name}");
+        }
+
+        conn.execute(
+            "INSERT INTO quickbooks_imports (id, mode, file_names)
+             VALUES (1, 'full_history', '[\"book.IIF\"]')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO transactions (id, date, memo) VALUES (7, '2026-01-02', 'qb')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO quickbooks_import_txns (txn_key, transaction_id, import_id)
+             VALUES ('txn:1', 7, 1)",
+            [],
+        )
+        .unwrap();
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM quickbooks_import_txns WHERE txn_key = 'txn:1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count(&conn), 1);
+        conn.execute("DELETE FROM transactions WHERE id = 7", [])
+            .unwrap();
+        assert_eq!(
+            count(&conn),
+            0,
+            "deleting a transaction should cascade to its quickbooks_import_txns row"
+        );
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }
 

@@ -131,6 +131,8 @@ describe("LinkDepositDialog with a fixed deposit", () => {
     const spy = vi.spyOn(core, "confirmMatch");
     const dialog = await renderDialog({ deposit: dep });
     expect(within(dialog).getByText(/2026-01-20 · Business Checking · combined/)).toBeTruthy();
+    // the invoice rows load after the dialog opens
+    await within(dialog).findByRole("checkbox", { name: new RegExp(b1.number as string) });
     for (const inv of [a1, a2, b1]) {
       await userEvent.click(checkboxOf(dialog, inv.number as string));
     }
@@ -186,6 +188,8 @@ describe("LinkDepositDialog with a fixed deposit", () => {
     const a2 = await issued(10000, "2026-01-06");
     const dep = await depositRow(await deposit("2026-01-20", 25000, "short"));
     const dialog = await renderDialog({ deposit: dep });
+    // the invoice rows load after the dialog opens
+    await within(dialog).findByRole("checkbox", { name: new RegExp(a2.number as string) });
     await userEvent.click(checkboxOf(dialog, a1.number as string));
     await userEvent.click(checkboxOf(dialog, a2.number as string));
     expect(amountOf(dialog, a2.number as string)).toBe("50.00");

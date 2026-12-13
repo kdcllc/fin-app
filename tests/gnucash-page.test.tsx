@@ -148,7 +148,7 @@ describe("GnuCashPage", () => {
     gnucashProbeBookMock.mockResolvedValue({ status: "xml" });
 
     await renderPage({ pickBookPath });
-    await user.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+    await user.click(await screen.findByRole("button", { name: "Choose / re-link book" }));
 
     await screen.findByText(
       "XML book linked — use Full import. Account mapping and Import need a sqlite3 book.",
@@ -175,7 +175,7 @@ describe("GnuCashPage", () => {
     expect(screen.getByRole("button", { name: "Re-link book" })).toBeTruthy();
 
     await clickTab(user, "Link book");
-    expect(screen.getByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
   });
 
   it("persists account mapping when Apply is clicked on a suggestion", async () => {
@@ -1522,7 +1522,7 @@ describe("GnuCashPage link, mapping and import review", () => {
         lastImportAt: null,
       });
       await renderPage({ pickBookPath: async () => "/tmp/other.gnucash" });
-      await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+      await u.click(await screen.findByRole("button", { name: "Choose / re-link book" }));
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toMatch(message);
       expect(updateGnucashBookStateMock).not.toHaveBeenCalled();
@@ -1537,7 +1537,7 @@ describe("GnuCashPage link, mapping and import review", () => {
       lastImportAt: null,
     });
     await renderPage({ pickBookPath: async () => "/tmp/fixture-book.gnucash" });
-    await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+    await u.click(await screen.findByRole("button", { name: "Choose / re-link book" }));
     const notice = await screen.findByText("GnuCash book linked successfully.");
     expect(notice.closest('[role="status"]')).toBeTruthy();
     expect(updateGnucashBookStateMock).toHaveBeenCalledWith({
@@ -1552,7 +1552,7 @@ describe("GnuCashPage link, mapping and import review", () => {
         throw new Error("picker exploded");
       },
     });
-    await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+    await u.click(await screen.findByRole("button", { name: "Choose / re-link book" }));
     expect((await screen.findByRole("alert")).textContent).toBe("picker exploded");
   });
 

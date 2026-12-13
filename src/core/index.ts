@@ -13,6 +13,7 @@ import { createAgentQueriesRepo, type AgentQueriesRepo } from "./repositories/ag
 import { createChatRepo, type ChatRepo } from "./repositories/chat";
 import { createChangeSetsRepo, type ChangeSetsRepo } from "./repositories/change-sets";
 import { createPdfLayoutsRepo, type PdfLayoutsRepo } from "./repositories/pdf-layouts";
+import { createQuickbooksRepo, type QuickbooksRepo } from "./repositories/quickbooks";
 import {
   createTaxLinesRepo,
   resolveEffectiveTaxLines,
@@ -538,6 +539,19 @@ export type {
   GnucashImportPlanUpdatedRow,
   GnucashImportResult,
 } from "./gnucash-import";
+export * from "./quickbooks-types";
+export { normalizeQuickbooksType, parseQuickbooksFiles } from "./quickbooks-parse";
+export {
+  commitQuickbooksImport,
+  planQuickbooksImport,
+  summarizeQuickbooksImport,
+} from "./quickbooks-import";
+export { createQuickbooksRepo } from "./repositories/quickbooks";
+export type {
+  QuickbooksAccountRef,
+  QuickbooksCommitInput,
+  QuickbooksRepo,
+} from "./repositories/quickbooks";
 
 /** Every repository, wired to one database connection. */
 export interface Repositories {
@@ -563,6 +577,7 @@ export interface Repositories {
   ledger: LedgerRepo;
   payees: PayeesRepo;
   payments: PaymentsRepo;
+  quickbooks: QuickbooksRepo;
   recurringBills: RecurringBillsRepo;
   statements: StatementsRepo;
   /**
@@ -602,6 +617,7 @@ export function createRepositories(db: Database): Repositories {
       ledger,
       payees: createPayeesRepo(database, ledger),
       payments: createPaymentsRepo(database, ledger),
+      quickbooks: createQuickbooksRepo(database),
       recurringBills: createRecurringBillsRepo(database),
       statements: createStatementsRepo(database),
       batch(statements: BatchStatement[]): Promise<ExecuteResult[]> {

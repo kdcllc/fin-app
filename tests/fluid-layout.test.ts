@@ -10,6 +10,7 @@ const PAGES: Array<[string, string]> = [
   ["statements", ".statements-page"],
   ["proposals", ".proposals-page"],
   ["gnucash", ".gnucash-page"],
+  ["quickbooks", ".quickbooks-page"],
   ["import", ".import-page"],
 ];
 

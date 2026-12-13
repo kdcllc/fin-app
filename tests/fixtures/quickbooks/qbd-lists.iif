@@ -1,0 +1,26 @@
+!ACCNT	NAME	REFNUM	TIMESTAMP	ACCNTTYPE	OBAMOUNT	DESC	ACCNUM	SCD	EXTRA	HIDDEN
+ACCNT	Checking	1	1767312000	BANK	13234.56	Main operating account	10100			N
+ACCNT	Checking:Savings	2	1767312000	BANK	0.00	Tax reserve savings	10200			N
+ACCNT	Accounts Receivable	3	1767312000	AR	0.00	Wholesale customers	11000			N
+ACCNT	Prepaid Insurance	4	1767312000	OCASSET	0.00	Shop insurance paid ahead	12000			N
+ACCNT	Equipment	5	1767312000	FIXASSET	25000.00	Ovens and mixers	15000			N
+ACCNT	Accounts Payable	6	1767312000	AP	0.00	Supplier bills	20000			N
+ACCNT	Business Card	7	1767312000	CCARD	-450.00	Bakery credit card	21000			N
+ACCNT	Sales Tax Payable	8	1767312000	OCLIAB	0.00		22000			N
+ACCNT	Equipment Loan	9	1767312000	LTLIAB	-20000.00	Oven loan	25000			N
+ACCNT	"Owner's Equity"	10	1767312000	EQUITY	-17000.00		30000			N
+ACCNT	Bakery Sales	11	1767312000	INC		Bread and pastry sales	40000			N
+ACCNT	Farmers Market Sales	12	1767312000	INC		Weekend market stall	41000			Y
+ACCNT	Ingredients	13	1767312000	COGS		Flour, sugar, butter	50000			N
+ACCNT	Rent	14	1767312000	EXP		Shop rent	60000			N
+ACCNT	Utilities	15	1767312000	EXP			61000			N
+ACCNT	Utilities:Electric	16	1767312000	EXP		Electric service	61100			N
+ACCNT	Office Supplies	17	1767312000	EXP			64000			N
+ACCNT	Interest Income	18	1767312000	EXINC		Savings interest	70000			N
+ACCNT	Late Fees	19	1767312000	EXEXP		Penalties and late fees	80000			N
+ACCNT	Purchase Orders	20	1767312000	NONPOSTING			90000			N
+!CUST	NAME	BADDR1	PHONE1
+CUST	Maple Street Cafe	12 Maple Street	555-0101
+CUST	Harbor Deli	3 Harbor Road	555-0102
+!VEND	NAME	ADDR1
+VEND	Riverbend Mills	8 Mill Lane

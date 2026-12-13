@@ -1,0 +1,19 @@
+Cedar Lane Bakery
+Account List
+
+Account,Type,Detail Type,Description,Balance,Tax Line
+Checking,Bank,Checking,Main operating account,"$9,889.50",
+Savings,Bank,Savings,Tax reserve,$0.00,
+Accounts Receivable (A/R),Accounts receivable (A/R),Accounts Receivable (A/R),,$0.00,
+Undeposited Funds,Other Current Assets,Undeposited Funds,,$0.00,
+Accounts Payable (A/P),Accounts payable (A/P),Accounts Payable (A/P),,$0.00,
+Visa Card,Credit Card,Credit Card,Bakery Visa,$320.00,
+Owner's Investment,Equity,Owner's Equity,,"$10,000.00",
+Sales,Income,Sales of Product Income,Bread and pastry sales,,Schedule C: Gross receipts or sales
+Interest Earned,Other Income,Interest Earned,,,
+Ingredients,Cost of Goods Sold,Supplies & Materials - COGS,,,Schedule C: Cost of goods sold
+Rent,Expenses,Rent or Lease of Buildings,,,Schedule C: Rent or lease
+Utilities,Expenses,Utilities,,,Schedule C: Utilities
+Utilities:Electric,Expenses,Utilities,Electric service,,Schedule C: Utilities
+
+"Accrual Basis Monday, January 4, 2027 09:12 AM GMT-05:00"
