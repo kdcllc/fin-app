@@ -7,12 +7,13 @@ reports, with every byte stored on your machine. There is no account to create, 
 and no subscription.
 
 It started as a replacement for a yearly Excel bill-pay workbook, and it reads and maps
-GnuCash books, so you can bring your history with you.
+GnuCash books and imports QuickBooks Online and QuickBooks Desktop exports, so you can
+bring your history with you.
 
 [**Website**](https://kdcllc.github.io/fin-app/) ·
 [**Download the latest release**](https://github.com/kdcllc/fin-app/releases/latest) ·
-[Quick start](#quick-start) · [Feature reference](#feature-reference) ·
-[Build from source](#development-environment)
+[Quick start](#quick-start) · [Switching from QuickBooks](#switching-from-quickbooks) ·
+[Feature reference](#feature-reference) · [Build from source](#development-environment)
 
 ![The Accounts page in fin-app](site/screenshots/accounts.png)
 
@@ -22,6 +23,8 @@ GnuCash books, so you can bring your history with you.
   without retyping formulas every January.
 - **GnuCash users** who want a friendlier register, statement import and reconcile flow
   while keeping their GnuCash book.
+- **QuickBooks users** who want to bring their chart of accounts and history from
+  QuickBooks Online or QuickBooks Desktop into a book on their own computer.
 - **Freelancers and small businesses** who need invoices, estimates, time tracking and
   receivables next to their personal books.
 - **Anyone who wants their financial data private**: the optional AI assistant runs only
@@ -69,7 +72,8 @@ is signature-checked before it installs. Details are in
    a network folder instead.
 2. **Set up accounts.** On the **Accounts** page, add your bank, card and loan accounts
    and set their opening balances. Coming from GnuCash? Use **GnuCash → Full import**
-   instead.
+   instead. Coming from QuickBooks? Use the **QuickBooks** page (see
+   [Switching from QuickBooks](#switching-from-quickbooks)).
 3. **Import a statement.** On the **Statements** page, pick an OFX, QFX, CSV or PDF file
    from your bank, review the lines, and commit them.
 4. **Reconcile.** Open **Reconcile** for that account, enter the statement's ending
@@ -78,6 +82,39 @@ is signature-checked before it installs. Details are in
 
 Optional: install [Ollama](https://ollama.com) and pick a model under **Settings → AI
 assistant** to use the **Ask** page and AI-assisted PDF statement reading.
+
+## Switching from QuickBooks
+
+fin-app imports the files QuickBooks Online and QuickBooks Desktop export. It cannot read a
+`.QBW` company file (or `.QBB`, `.QBM`, `.QBX`); export the reports below instead. The
+[Switch from QuickBooks](https://kdcllc.github.io/fin-app/switch-from-quickbooks.html) page
+on the website walks through the same steps.
+
+**Export from QuickBooks Online:** Reports › Account List › Export to CSV or Excel, and
+Reports › Journal (dates: All Dates) › Export to CSV or Excel.
+
+**Export from QuickBooks Desktop:** File › Utilities › Export › Lists to IIF Files ›
+Chart of Accounts, and Reports › Accountant & Taxes › Journal › Excel (or a CSV file).
+
+**Import:**
+
+1. Open the **QuickBooks** page, under Data, click **Choose files** and pick the exported
+   `.iif`, `.csv` or `.xlsx` files together.
+2. Choose **Full history** (the accounts and every transaction in the Journal or IIF
+   files) or **Accounts + opening balances** (the accounts and one opening balance per
+   bank, card, asset and liability account, on a date you choose).
+3. Click **Review import** and check each account to create or match, possible duplicates
+   (**Link to existing** or **Import as new**), and anything not importable or not
+   imported, each with its reason.
+4. Click **Back up and import N transactions**: fin-app backs up the book first, then
+   imports in one step. Importing the same files again adds nothing twice.
+
+Accounts (with their types and sub-accounts) and transactions (with payees and memos) come
+over. Customer and vendor records, invoice and bill records, classes, sales tax, payroll and
+multi-currency amounts do not. In **Accounts + opening balances** mode, equity balances are
+not posted: the other side of each opening balance goes to the Opening Balances equity
+account. Import one QuickBooks company per fin-app book, and do not import full history
+later for a company you brought in with opening balances: balances would count twice.
 
 ## Feature reference
 
@@ -202,6 +239,18 @@ The rest of this section describes every page in detail.
   one-time import of a whole book (sqlite3 or XML, plain or gzip; read-only) with a
   preview in which overlaps with existing payments can be linked instead of imported
   again, and a backup is taken before commit.
+- **QuickBooks import** — on the QuickBooks page (under Data): pick QuickBooks Online or
+  Desktop exports (`.iif`, `.csv` or `.xlsx`: an IIF chart of accounts, an Account List or
+  Account Listing report, and the Journal report) and choose **Full history** or
+  **Accounts + opening balances** (with an opening balance date). The review lists each file's
+  detected kind; each account to create (with a type and subtype you can change; an
+  account QuickBooks gave no usable type must be given one) or to match to an existing
+  account, with the QuickBooks balance and a warning when it differs from the imported
+  transactions; possible duplicates (**Link to existing** or **Import as new**); and
+  transactions not importable and lines not imported, each with its reason. A backup is
+  taken before commit, the import is one atomic step, and importing the same files again
+  adds nothing twice. A `.QBW` company file cannot be read. See
+  [Switching from QuickBooks](#switching-from-quickbooks).
 - **Automatic backups** — Settings configures timestamped book backups (interval and
   retention); back up on demand or restore from prior backups.
 - **Shared book** — optionally keep the book in a folder on a network share: open or
@@ -210,7 +259,7 @@ The rest of this section describes every page in detail.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; the QuickBooks import tables bring it to schema version 22), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version.
 - **Ask page** — a local chat over the open book. It uses only a local Ollama model over
