@@ -81,7 +81,9 @@ async function paidOf(invoiceId: number): Promise<number> {
   return (await getInvoiceDetail(repos, invoiceId))?.paid_cents ?? -1;
 }
 
-function renderDialog(props: { deposit?: DepositCandidate; preselectInvoiceIds?: number[] } = {}) {
+async function renderDialog(
+  props: { deposit?: DepositCandidate; preselectInvoiceIds?: number[] } = {},
+): Promise<HTMLElement> {
   render(
     <LinkDepositDialog
       repos={repos}
@@ -92,7 +94,10 @@ function renderDialog(props: { deposit?: DepositCandidate; preselectInvoiceIds?:
       onLinked={onLinked}
     />,
   );
-  return screen.findByRole("dialog", { name: "Link deposit to invoices" });
+  const dialog = await screen.findByRole("dialog", { name: "Link deposit to invoices" });
+  // the dialog loads its invoices and deposits after it opens, behind a spinner
+  await waitFor(() => expect(dialog.querySelector(".ui-spinner")).toBeNull());
+  return dialog;
 }
 
 function amountOf(dialog: HTMLElement, number: string): string {
