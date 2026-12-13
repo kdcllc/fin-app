@@ -50,6 +50,13 @@ export interface InvoicePaymentsRepo {
   transactionExists(transactionId: number): Promise<boolean>;
   upsertIgnore(transactionId: number, reason: string | null): Promise<void>;
   deleteIgnore(transactionId: number): Promise<void>;
+  /**
+   * Non-archived businesses whose deposit accounts receive a positive split of the transaction,
+   * default business first, then by name, then by id; empty when it is no business's deposit.
+   */
+  listDepositBusinesses(
+    transactionId: number,
+  ): Promise<{ business_id: number; business_name: string }[]>;
 }
 
 interface DepositSqlRow extends Omit<DepositRow, "ignored"> {
@@ -169,6 +176,10 @@ export function createInvoicePaymentsRepo(db: Database): InvoicePaymentsRepo {
       await db.execute("DELETE FROM invoice_deposit_ignores WHERE transaction_id = ?", [
         transactionId,
       ]);
+    },
+
+    listDepositBusinesses() {
+      return Promise.reject(new Error("not implemented: listDepositBusinesses"));
     },
   };
 }

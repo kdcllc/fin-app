@@ -4,6 +4,7 @@ import type {
   AgingReport,
   CustomerBalance,
   DepositCandidate,
+  DepositContext,
   InvoicePayment,
   InvoiceWithBalance,
   MatchOptions,
@@ -95,6 +96,20 @@ export async function suggestDepositMatches(
     balance_cents: inv.balance_cents,
   }));
   return suggestMatches(deposits, open, customers, opts);
+}
+
+/**
+ * The businesses a transaction is a deposit of: one entry per business from
+ * `listDepositBusinesses`, each with that business's deposit row (ignored and fully spent deposits
+ * included); `[]` when the transaction is not a business deposit.
+ */
+export function findDepositContexts(
+  repos: Repositories,
+  transactionId: number,
+): Promise<DepositContext[]> {
+  void repos;
+  void transactionId;
+  return Promise.reject(new Error("not implemented: findDepositContexts"));
 }
 
 // ---------------------------------------------------------------- payments

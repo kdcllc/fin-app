@@ -586,6 +586,26 @@ export function writeOffInvoice(
   return issueCreditNote(repos, invoiceId, "write_off", (balance) => balance, reason);
 }
 
+/**
+ * Issues a `write_off` credit note of exactly `amountCents` (integer cents, at most the invoice
+ * balance) on `invoiceId`, dated `issueDate` (YYYY-MM-DD) and described `description`; returns the
+ * new credit note's id. Must run inside the caller's `withTransaction` (`tx` is its repositories).
+ */
+export function issueWriteOffInTransaction(
+  tx: Repositories,
+  invoiceId: number,
+  amountCents: number,
+  description: string,
+  issueDate: string,
+): Promise<number> {
+  void tx;
+  void invoiceId;
+  void amountCents;
+  void description;
+  void issueDate;
+  throw new Error("not implemented: issueWriteOffInTransaction");
+}
+
 // ---------------------------------------------------------------- duplicate
 
 /** `shiftPeriod` defaults to true. */
