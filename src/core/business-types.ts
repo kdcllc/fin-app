@@ -540,18 +540,50 @@ export interface OpenInvoiceForMatch {
   balance_cents: number;
 }
 
-/** Defaults 180 / 4 / 12 are applied by `suggestMatches`. */
+/**
+ * Options for `suggestMatches`; every field is optional and its default is applied by
+ * `suggestMatches`: `window_days` 180, `max_combination_size` 8, `max_candidates_per_customer` 12,
+ * `fee_tolerance_bp` 300, `allow_cross_customer` true, `max_cross_customer_candidates` 16.
+ */
 export interface MatchOptions {
+  /** Days after an invoice's issue date within which a deposit may pay it (default 180). */
   window_days?: number;
+  /** Most invoices one suggested deposit may cover (default 8). */
   max_combination_size?: number;
+  /** Open invoices per customer considered for combinations (default 12). */
   max_candidates_per_customer?: number;
+  /**
+   * Largest shortfall, in basis points of the combined invoice balances, still suggested as a
+   * processing-fee shortfall (default 300 = 3%); 0 disables fee-shortfall suggestions.
+   */
+  fee_tolerance_bp?: number;
+  /** Whether combinations may span several customers, as a low-confidence fallback (default true). */
+  allow_cross_customer?: boolean;
+  /** Open invoices, across all customers, considered for cross-customer combinations (default 16). */
+  max_cross_customer_candidates?: number;
 }
 
+/** A proposed link of one deposit to one or more invoices; amounts are integer cents. */
 export interface MatchSuggestion {
   transaction_id: number;
   allocations: { invoice_id: number; amount_cents: number }[];
-  rule: "exact" | "combination";
-  confidence: "high" | "medium";
+  rule: "exact" | "combination" | "fee_shortfall";
+  confidence: "high" | "medium" | "low";
+  /** Set when the allocations span two or more customers. */
+  cross_customer?: true;
+  /**
+   * The shortfall written off as a "Processing fee" write-off credit note on `invoice_id` when the
+   * suggestion is confirmed; that invoice's allocation plus `amount_cents` equals its balance.
+   */
+  fee_write_off?: { invoice_id: number; amount_cents: number };
+}
+
+/** One business's view of a deposit transaction, used to start linking it to invoices. */
+export interface DepositContext {
+  business_id: number;
+  business_name: string;
+  /** That business's deposit row for the transaction, ignored or fully spent included. */
+  deposit: DepositCandidate;
 }
 
 export interface UnlinkedPayment {

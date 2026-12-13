@@ -317,8 +317,13 @@ The rest of this section describes every page in detail.
   DRAFT, PAID or VOID stamp; an existing file is never overwritten, and an unchanged invoice is not regenerated.
   Payments are tracked on a cash basis by linking existing ledger deposits (the ledger
   is never changed): Deposits & Matching suggests matches, including one deposit paying
-  several invoices, lets you link a deposit by hand, including partial amounts, and lets you ignore
-  deposits that are not invoice payments; a payment can be unlinked. An invoice's "Record payment" records a payment without a deposit. Receivables shows
+  several invoices (up to 8) of one customer or, as a low-confidence fallback, of several
+  customers, and a deposit up to 3% short of its invoices, whose shortfall is written off as a
+  "Processing fee" credit note dated the deposit date when you confirm it; it lets you link a
+  deposit by hand, including partial amounts, with a customer filter and "Fill oldest first", and
+  lets you ignore deposits that are not invoice payments; a payment can be unlinked. A deposit can
+  also be applied from the register's "Apply to invoices" button (which asks for the business when
+  the deposit belongs to more than one) or from an invoice's "Link a deposit". An invoice's "Record payment" records a payment without a deposit. Receivables shows
   aging buckets and customer balances, and the Dashboard has an "Accounts receivable"
   card. A tracker import wizard reads a tracker xlsx workbook (the sheet can have any name; you
   pick the sheet or sheets) and imports every cell or lists it as unparsed; it proposes

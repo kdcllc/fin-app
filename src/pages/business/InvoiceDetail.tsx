@@ -76,6 +76,7 @@ import {
 } from "../../invoice-files";
 import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
 import { centsToDollarText, milliToText } from "./invoice-format";
+import { LinkDepositDialog } from "./LinkDepositDialog";
 
 function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -210,6 +211,7 @@ export function InvoiceDetail({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<Modal>(null);
+  const [linkDepositOpen, setLinkDepositOpen] = useState(false);
   const [tick, setTick] = useState(0);
 
   // modal form state
@@ -800,6 +802,18 @@ export function InvoiceDetail({
             Record payment
           </Button>
         )}
+        {canPay && (
+          <Button
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+              setLinkDepositOpen(true);
+            }}
+          >
+            Link a deposit
+          </Button>
+        )}
         <Button disabled={!isIssued || busy} onClick={() => void generate()}>
           Generate PDF + XLSX
         </Button>
@@ -1315,6 +1329,24 @@ export function InvoiceDetail({
         onConfirm={submitWriteOff}
         onCancel={closeModal}
       />
+
+      {linkDepositOpen && (
+        <LinkDepositDialog
+          repos={repos}
+          businessId={detail.business_id}
+          preselectInvoiceIds={[detail.id]}
+          onClose={() => setLinkDepositOpen(false)}
+          onLinked={() => {
+            setLinkDepositOpen(false);
+            setError(null);
+            setNotice(null);
+            // Shown once payments and detail have reloaded, like the other actions.
+            pendingNotice.current = "Deposit linked.";
+            reload();
+            onChanged?.();
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -3,7 +3,7 @@
  * by hand, ignore deposits that are not invoice payments, and attach deposits to payments that
  * were recorded without one. All persistence goes through `src/core`; money is integer cents.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Button,
   Checkbox,
@@ -27,7 +27,6 @@ import {
   listDepositCandidates,
   listInvoices,
   listUnlinkedPayments,
-  parseMoneyToCents,
   suggestDepositMatches,
   unignoreDeposit,
   type DepositCandidate,
@@ -37,6 +36,7 @@ import {
 } from "../../core";
 import type { BusinessPageProps } from "../../shell/pages";
 import { BusinessPicker } from "./BusinessPicker";
+import { LinkDepositDialog } from "./LinkDepositDialog";
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -52,163 +52,31 @@ function depositLabel(d: DepositCandidate): string {
   return `${d.date} ${d.account_name} ${d.payee_name ?? ""}`.trim();
 }
 
+/**
+ * The suggestions table's "Rule" text: what kind of match it is, that it spans several customers,
+ * and for a fee shortfall how much is written off on which invoice.
+ */
+function ruleText(s: MatchSuggestion, invoiceName: (id: number) => string): ReactNode {
+  const several = s.cross_customer ? " (several customers)" : "";
+  if (s.rule === "exact") return "Exact amount";
+  if (s.rule === "combination") return `Combination${several}`;
+  const fee = s.fee_write_off;
+  if (fee === undefined) return `Fee shortfall${several}`;
+  return (
+    <>
+      Short by <Money cents={fee.amount_cents} tone="none" />: processing fee written off on{" "}
+      {invoiceName(fee.invoice_id)}
+      {several}
+    </>
+  );
+}
+
 interface LedgerData {
   hasDepositAccounts: boolean;
   deposits: DepositCandidate[];
   suggestions: MatchSuggestion[];
   invoices: InvoiceWithBalance[];
   unlinked: UnlinkedPayment[];
-}
-
-// ---------------------------------------------------------------- manual link dialog
-
-interface LinkDialogProps {
-  deposit: DepositCandidate;
-  openInvoices: InvoiceWithBalance[];
-  onClose: () => void;
-  onLinked: () => void;
-  repos: BusinessPageProps["repos"];
-}
-
-function LinkDialog({ deposit, openInvoices, onClose, onLinked, repos }: LinkDialogProps) {
-  const [selected, setSelected] = useState<Record<number, string>>({});
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  const checks = useMemo(() => {
-    let total = 0;
-    const rowErrors = new Map<number, string>();
-    const allocations: { invoice_id: number; amount_cents: number }[] = [];
-    for (const inv of openInvoices) {
-      const text = selected[inv.id];
-      if (text === undefined) continue;
-      const cents = parseMoneyToCents(text);
-      if (cents === null || cents <= 0) {
-        rowErrors.set(inv.id, "Enter a dollar amount greater than zero.");
-        continue;
-      }
-      if (cents > inv.balance_cents) {
-        rowErrors.set(inv.id, "Exceeds the invoice balance.");
-        continue;
-      }
-      total += cents;
-      allocations.push({ invoice_id: inv.id, amount_cents: cents });
-    }
-    const overTotal = total > deposit.remaining_cents;
-    return { total, rowErrors, allocations, overTotal };
-  }, [selected, openInvoices, deposit.remaining_cents]);
-
-  const canSave =
-    checks.allocations.length > 0 && checks.rowErrors.size === 0 && !checks.overTotal && !saving;
-
-  function toggle(inv: InvoiceWithBalance, on: boolean) {
-    setSelected((prev) => {
-      const next = { ...prev };
-      if (!on) {
-        delete next[inv.id];
-        return next;
-      }
-      const used = Object.entries(prev).reduce(
-        (sum, [, text]) => sum + (parseMoneyToCents(text) ?? 0),
-        0,
-      );
-      const room = Math.max(0, deposit.remaining_cents - used);
-      next[inv.id] = centsToDollarText(Math.min(inv.balance_cents, room || inv.balance_cents));
-      return next;
-    });
-  }
-
-  async function save() {
-    setError(null);
-    setSaving(true);
-    try {
-      await confirmMatch(
-        repos,
-        {
-          transaction_id: deposit.transaction_id,
-          allocations: checks.allocations,
-          rule: "combination",
-          confidence: "medium",
-        },
-        { source: "manual" },
-      );
-      onLinked();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open
-      title="Link to invoices"
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            disabled={!canSave}
-            loading={saving}
-            onClick={() => void save()}
-          >
-            Link deposit
-          </Button>
-        </>
-      }
-    >
-      <div className="settings-stack">
-        <p>
-          Deposit {depositLabel(deposit)}: remaining{" "}
-          <Money cents={deposit.remaining_cents} tone="none" />
-        </p>
-        {openInvoices.length === 0 ? (
-          <EmptyState title="No open invoices" description="This business has nothing to pay." />
-        ) : (
-          openInvoices.map((inv) => {
-            const label = inv.number ?? `Invoice ${inv.id}`;
-            const on = selected[inv.id] !== undefined;
-            return (
-              <div key={inv.id} className="toolbar-row">
-                <Checkbox
-                  label={
-                    <>
-                      {label} - {inv.customer_name} (balance{" "}
-                      <Money cents={inv.balance_cents} tone="none" />)
-                    </>
-                  }
-                  checked={on}
-                  onChange={(e) => toggle(inv, e.target.checked)}
-                />
-                {on && (
-                  <Field label={`Allocation for ${label}`} error={checks.rowErrors.get(inv.id)}>
-                    <TextInput
-                      inputMode="decimal"
-                      value={selected[inv.id]}
-                      onChange={(e) => setSelected((p) => ({ ...p, [inv.id]: e.target.value }))}
-                    />
-                  </Field>
-                )}
-              </div>
-            );
-          })
-        )}
-        <p>
-          Allocated: <Money cents={checks.total} tone="none" />
-        </p>
-        {checks.overTotal && (
-          <InlineAlert tone="error">
-            The allocation total exceeds the deposit remaining.
-          </InlineAlert>
-        )}
-        {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-      </div>
-    </Dialog>
-  );
 }
 
 // ---------------------------------------------------------------- page
@@ -279,13 +147,6 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
     [data],
   );
   const invoiceById = useMemo(() => new Map((data?.invoices ?? []).map((i) => [i.id, i])), [data]);
-  const openInvoices = useMemo(
-    () =>
-      (data?.invoices ?? []).filter(
-        (i) => i.kind === "invoice" && i.status === "sent" && i.balance_cents > 0,
-      ),
-    [data],
-  );
   const rangeError =
     dateFrom !== "" && dateTo !== "" && dateFrom > dateTo
       ? "From date must be on or before the To date."
@@ -436,7 +297,7 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
     {
       id: "rule",
       header: "Rule",
-      cell: (s) => (s.rule === "exact" ? "Exact amount" : "Combination"),
+      cell: (s) => ruleText(s, (id) => invoiceById.get(id)?.number ?? `#${id}`),
     },
     { id: "confidence", header: "Confidence", cell: (s) => s.confidence },
     {
@@ -615,11 +476,11 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
         </>
       )}
 
-      {dialog?.kind === "link" && (
-        <LinkDialog
+      {dialog?.kind === "link" && businessId !== null && (
+        <LinkDepositDialog
           repos={repos}
+          businessId={businessId}
           deposit={dialog.deposit}
-          openInvoices={openInvoices}
           onClose={closeDialog}
           onLinked={() => {
             closeDialog();
