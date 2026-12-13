@@ -6,6 +6,7 @@ import {
   BookOpen,
   Banknote,
   Briefcase,
+  Calculator,
   Clock,
   FileSignature,
   FileSpreadsheet,
@@ -35,6 +36,7 @@ export type PageId =
   | "statements"
   | "entities"
   | "gnucash"
+  | "quickbooks"
   | "invoices"
   | "estimates"
   | "customers"
@@ -74,6 +76,7 @@ export const PAGES: PageDef[] = [
   { id: "statements", label: "Statements", icon: FileText, group: "Data" },
   { id: "entities", label: "Manage Entities", icon: Users, group: "Data" },
   { id: "gnucash", label: "GnuCash", icon: BookOpen, group: "Data" },
+  { id: "quickbooks", label: "QuickBooks", icon: Calculator, group: "Data" },
   { id: "settings", label: "Settings", icon: Settings, group: "Settings" },
 ];
 

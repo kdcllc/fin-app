@@ -166,6 +166,7 @@ const PAGE_HEADINGS: [nav: string, heading: string][] = [
   ["Statements", "Statements"],
   ["Manage Entities", "Manage Entities"],
   ["GnuCash", "GnuCash"],
+  ["QuickBooks", "QuickBooks"],
   ["Settings", "Settings"],
 ];
 

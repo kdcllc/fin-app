@@ -74,6 +74,7 @@ vi.mock("../../src/pages/EntityManagementPage", () => ({
   EntityManagementPage: stub("Manage Entities"),
 }));
 vi.mock("../../src/pages/GnuCashPage", () => ({ GnuCashPage: stub("GnuCash") }));
+vi.mock("../../src/pages/QuickBooksPage", () => ({ QuickBooksPage: stub("QuickBooks") }));
 vi.mock("../../src/pages/ImportPage", () => ({
   ImportPage: stub("Import", (p) => (
     <button type="button" onClick={() => (p.onBusyChange as (b: boolean) => void)(true)}>
@@ -222,7 +223,7 @@ describe("sidebar", () => {
       { name: "Overview", items: ["Dashboard"] },
       { name: "Books", items: ["Accounts", "Bills Grid", "Payments"] },
       { name: "Insights", items: ["Reports", "Ask", "Proposals"] },
-      { name: "Data", items: ["Import", "Statements", "Manage Entities", "GnuCash"] },
+      { name: "Data", items: ["Import", "Statements", "Manage Entities", "GnuCash", "QuickBooks"] },
     ]);
     const all = within(nav())
       .getAllByRole("button")

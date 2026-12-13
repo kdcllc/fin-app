@@ -1,0 +1,200 @@
+/* QuickBooks import page (goal quickbooks-import): pick → review → done. Tokens only. */
+
+.quickbooks-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+  width: 100%;
+}
+
+.quickbooks-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.quickbooks-stack--tight {
+  gap: var(--space-1);
+}
+
+.quickbooks-step-heading {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.quickbooks-note {
+  margin: 0;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.quickbooks-counts {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.quickbooks-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.quickbooks-help {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-4);
+}
+
+.quickbooks-help__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.quickbooks-list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.quickbooks-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.quickbooks-files__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.quickbooks-files__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quickbooks-file--unrecognized {
+  color: var(--color-warning);
+  font-weight: var(--font-weight-medium);
+}
+
+.quickbooks-radio-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.quickbooks-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+}
+
+.quickbooks-date {
+  max-width: 16rem;
+}
+
+.quickbooks-type-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.quickbooks-type-row > * {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+/* Indent the account name by its QuickBooks depth (data-depth, no inline style). */
+.quickbooks-account-name {
+  display: inline-block;
+  overflow-wrap: anywhere;
+}
+
+.quickbooks-account-name[data-depth="1"] {
+  padding-inline-start: var(--space-4);
+}
+
+.quickbooks-account-name[data-depth="2"] {
+  padding-inline-start: calc(var(--space-4) * 2);
+}
+
+.quickbooks-account-name[data-depth="3"] {
+  padding-inline-start: calc(var(--space-4) * 3);
+}
+
+.quickbooks-account-name[data-depth="4"] {
+  padding-inline-start: calc(var(--space-4) * 4);
+}
+
+.quickbooks-account-name[data-depth="5"] {
+  padding-inline-start: calc(var(--space-4) * 5);
+}
+
+.quickbooks-account-name[data-depth="6"] {
+  padding-inline-start: calc(var(--space-4) * 6);
+}
+
+.quickbooks-details {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.quickbooks-details > summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-semibold);
+}
+
+.quickbooks-details[open] > summary {
+  margin-bottom: var(--space-2);
+}
+
+.quickbooks-raw {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.quickbooks-tag {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-info-bg);
+  color: var(--color-info);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.quickbooks-tag--warning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+/* Prose stays readable at full page width. */
+.quickbooks-note {
+  max-inline-size: 70ch;
+}
+
+.quickbooks-page .ui-page-header__subtitle,
+.quickbooks-page .ui-empty-state__description {
+  max-inline-size: 70ch;
+}

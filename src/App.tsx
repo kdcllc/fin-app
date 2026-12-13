@@ -35,6 +35,7 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { ChatPage } from "./pages/ChatPage";
 import { ProposalsPage } from "./pages/ProposalsPage";
 import { GnuCashPage } from "./pages/GnuCashPage";
+import { QuickBooksPage } from "./pages/QuickBooksPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ReconcilePage } from "./pages/ReconcilePage";
@@ -598,6 +599,8 @@ function PinnedPage({
       return <ProposalsPage repos={repos} focusChangeSetId={focusChangeSetId} />;
     case "gnucash":
       return <GnuCashPage db={db} repos={repos} />;
+    case "quickbooks":
+      return <QuickBooksPage repos={repos} />;
   }
 }
 
