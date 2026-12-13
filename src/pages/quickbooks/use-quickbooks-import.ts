@@ -38,7 +38,17 @@ export interface QuickbooksReview {
   plan: QuickbooksPlan;
   /** Positive-side total (integer cents) of each possible duplicate's existing transaction. */
   existingTotals: Record<number, number>;
+  /** Splits (account, integer cents) of each possible duplicate's existing transaction. */
+  existingSplits: Record<number, ExistingSplit[]>;
 }
+
+/** One split of a possible duplicate's existing fin-app transaction. */
+export interface ExistingSplit {
+  account_id: number;
+  amount_cents: number;
+}
+
+type PossibleDuplicate = QuickbooksPlan["possible_duplicates"][number];
 
 export interface UseQuickbooksImportOptions {
   repos: Repositories;
@@ -125,9 +135,43 @@ export function useQuickbooksImport({
   const [summary, setSummary] = useState<QuickbooksImportSummary | null>(null);
 
   const plan = review?.plan ?? null;
+  const accountsByKey = new Map((plan?.accounts ?? []).map((account) => [account.key, account]));
 
   function choiceFor(account: QuickbooksAccountPlan): AccountChoice {
     return accountChoices[account.key] ?? defaultChoice(account);
+  }
+
+  /** The existing fin-app account a QuickBooks line goes to under the current choices. */
+  function chosenExistingAccount(accountKey: string): number | null {
+    const account = accountsByKey.get(accountKey);
+    if (account === undefined) return null;
+    if (account.action === "already_imported") return account.ledger_account_id;
+    if (!isDecidable(account)) return null;
+    const choice = choiceFor(account);
+    return choice.kind === "match" ? choice.account_id : null;
+  }
+
+  /**
+   * Whether `dup` can still be linked: its existing fin-app transaction has a split with the
+   * same amount on the existing account chosen for one of its QuickBooks lines.
+   */
+  function canLink(dup: PossibleDuplicate): boolean {
+    const splits = review?.existingSplits[dup.existing_transaction_id];
+    if (splits === undefined) return false;
+    return dup.txn.lines.some((line) => {
+      const accountId = chosenExistingAccount(line.account_key);
+      return (
+        accountId !== null &&
+        splits.some(
+          (split) => split.account_id === accountId && split.amount_cents === line.amount_cents,
+        )
+      );
+    });
+  }
+
+  /** The action a duplicate is committed with: `import` whenever it can no longer be linked. */
+  function duplicateActionFor(dup: PossibleDuplicate): "import" | "link" {
+    return canLink(dup) ? (duplicateActions[dup.txn.key] ?? "link") : "import";
   }
 
   function buildDecisions(): QuickbooksDecisions {
@@ -147,7 +191,7 @@ export function useQuickbooksImport({
     }
     const duplicates: QuickbooksDecisions["duplicateActions"] = {};
     for (const dup of plan?.possible_duplicates ?? []) {
-      duplicates[dup.txn.key] = duplicateActions[dup.txn.key] ?? "link";
+      duplicates[dup.txn.key] = duplicateActionFor(dup);
     }
     return { accountActions, duplicateActions: duplicates };
   }
@@ -217,6 +261,7 @@ export function useQuickbooksImport({
         mode === "opening_balances" ? { mode, openingBalanceDate: openingDate } : { mode },
       );
       const existingTotals: Record<number, number> = {};
+      const existingSplits: Record<number, ExistingSplit[]> = {};
       for (const dup of nextPlan.possible_duplicates) {
         const existing = await repos.ledger.getTransaction(dup.existing_transaction_id);
         if (existing !== null) {
@@ -224,9 +269,13 @@ export function useQuickbooksImport({
             (sum, split) => (split.amount_cents > 0 ? sum + split.amount_cents : sum),
             0,
           );
+          existingSplits[existing.id] = existing.splits.map((split) => ({
+            account_id: split.account_id,
+            amount_cents: split.amount_cents,
+          }));
         }
       }
-      setReview({ book, plan: nextPlan, existingTotals });
+      setReview({ book, plan: nextPlan, existingTotals, existingSplits });
       setAccountChoices({});
       setDuplicateActions({});
       setSummary(null);
@@ -298,6 +347,8 @@ export function useQuickbooksImport({
     importBlockedReason,
     choiceFor,
     duplicateActions,
+    canLink,
+    duplicateActionFor,
     chooseFiles,
     removeFile,
     startReview,

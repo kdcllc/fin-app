@@ -78,19 +78,32 @@ export function TransactionsReview({ qb, plan, existingTotals }: TransactionsRev
       id: "action",
       header: "Action",
       width: "md",
-      cell: (dup) => (
-        <Select
-          aria-label={`Action for ${dup.txn.date} ${dup.txn.description}`}
-          disabled={busy}
-          value={qb.duplicateActions[dup.txn.key] ?? "link"}
-          onChange={(event) =>
-            qb.setDuplicateAction(dup.txn.key, event.currentTarget.value as "import" | "link")
-          }
-        >
-          <option value="link">Link to existing</option>
-          <option value="import">Import as new</option>
-        </Select>
-      ),
+      cell: (dup) => {
+        const linkable = qb.canLink(dup);
+        const noteId = `qb-dup-note-${dup.txn.key.replace(/\s+/g, "-")}`;
+        return (
+          <div className="quickbooks-stack quickbooks-stack--tight">
+            <Select
+              aria-label={`Action for ${dup.txn.date} ${dup.txn.description}`}
+              aria-describedby={linkable ? undefined : noteId}
+              disabled={busy}
+              value={qb.duplicateActionFor(dup)}
+              onChange={(event) =>
+                qb.setDuplicateAction(dup.txn.key, event.currentTarget.value as "import" | "link")
+              }
+            >
+              {linkable && <option value="link">Link to existing</option>}
+              <option value="import">Import as new</option>
+            </Select>
+            {!linkable && (
+              <span id={noteId} className="quickbooks-note">
+                Its fin-app transaction is not on the accounts you chose, so it can only be
+                imported.
+              </span>
+            )}
+          </div>
+        );
+      },
     },
   ];
 

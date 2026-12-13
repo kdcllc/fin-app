@@ -265,6 +265,62 @@ describe("QuickBooksPage", () => {
     ).toBeTruthy();
   });
 
+  it("offers only Import for a duplicate whose matched account is switched to Create new", async () => {
+    const user = userEvent.setup();
+    const rootAsset = await t.repos.ledger.getSystemAccount("root_asset");
+    const rootIncome = await t.repos.ledger.getSystemAccount("root_income");
+    const checking = await t.repos.ledger.insertAccount({
+      name: "Checking",
+      type: "ASSET",
+      subtype: "bank",
+      parent_id: rootAsset!.id,
+    });
+    const sales = await t.repos.ledger.insertAccount({
+      name: "Old Sales",
+      type: "INCOME",
+      parent_id: rootIncome!.id,
+    });
+    await t.repos.ledger.insertTransaction({
+      date: "2026-01-16",
+      memo: "Cafe deposit",
+      splits: [
+        { account_id: checking.id, amount_cents: 123456 },
+        { account_id: sales.id, amount_cents: -123456 },
+      ],
+    });
+
+    renderPage(DESKTOP_FILES.map(fixturePath));
+    await pickAndReview(user);
+
+    const dupTable = screen.getByRole("table", { name: "Possible duplicates" });
+    const row = within(dupTable).getAllByRole("row")[1];
+    const action = within(row).getByRole("combobox") as HTMLSelectElement;
+    // Precondition: while Checking is matched, the duplicate links by default.
+    expect(action.value).toBe("link");
+    expect(importButton().textContent).toBe("Back up and import 3 transactions");
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "fin-app account for Checking" }),
+      ["create"],
+    );
+    const options = within(action)
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(options).toEqual(["Import as new"]);
+    expect(action.value).toBe("import");
+    expect(
+      within(row).getByText(/not on the accounts you chose, so it can only be imported/),
+    ).toBeTruthy();
+    expect(importButton().textContent).toBe("Back up and import 4 transactions");
+
+    await user.click(importButton());
+    await screen.findByRole("heading", { level: 2, name: "Import complete" });
+    expect(screen.getByText("Accounts: 19 created, 0 matched.")).toBeTruthy();
+    expect(
+      screen.getByText("Transactions: 4 imported, 0 linked, 0 already imported."),
+    ).toBeTruthy();
+  });
+
   it("notes an archived fin-app account with the same name and type", async () => {
     const user = userEvent.setup();
     const rootExpense = await t.repos.ledger.getSystemAccount("root_expense");

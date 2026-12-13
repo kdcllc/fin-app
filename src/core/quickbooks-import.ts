@@ -818,6 +818,36 @@ export async function commitQuickbooksImport(
     }
   }
 
+  // --- Linked duplicates still touch a chosen existing account -------------------------------
+  // A duplicate was found on a matched account; if the user then creates that account (or
+  // matches another one), linking would leave the chosen account short this transaction.
+  for (const dup of linkedDuplicates) {
+    const existingTxn = await repos.ledger.getTransaction(dup.existing_transaction_id);
+    const stillMatches =
+      existingTxn !== null &&
+      dup.txn.lines.some((line) => {
+        const account = resolved.get(line.account_key);
+        if (
+          account === undefined ||
+          (account.action !== "match" && account.action !== "already_imported") ||
+          account.ledger_account_id === null
+        ) {
+          return false;
+        }
+        return existingTxn.splits.some(
+          (split) =>
+            split.account_id === account.ledger_account_id &&
+            split.amount_cents === line.amount_cents,
+        );
+      });
+    if (!stillMatches) {
+      const label = `${dup.txn.date} ${dup.txn.description}`.trim();
+      throw new ValidationError(
+        `Possible duplicate ${label} can no longer be linked: its fin-app transaction is not on any account you chose for it. Choose Import for it.`,
+      );
+    }
+  }
+
   // --- Payees ---------------------------------------------------------------------------------
   const payeePlans = new Map(plan.payees.map((payee) => [nameKey(payee.name), payee]));
   const payeesToCreate: { name: string }[] = [];

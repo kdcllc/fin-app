@@ -903,6 +903,98 @@ describe("possible duplicates", () => {
     ]);
     expect(await t.db.select("SELECT name FROM payees")).toEqual([{ name: "Shell" }]);
   });
+
+  describe("when the matched account is no longer used", () => {
+    async function switchedScenario() {
+      const checking = await existing("Checking", "ASSET", "bank");
+      const otherBank = await existing("Other Bank", "ASSET", "bank");
+      const sales = await existing("Old Sales", "INCOME");
+      const prior = await post(
+        "2026-01-16",
+        [
+          [checking.id, 123_456],
+          [sales.id, -123_456],
+        ],
+        "Cafe deposit",
+      );
+      const b = book(
+        [acct("Checking", "bank"), acct("Owner Equity", "equity"), acct("Sales", "income")],
+        [
+          txn("q-open", "2026-01-02", [
+            ["Checking", 1_200_000],
+            ["Owner Equity", -1_200_000],
+          ]),
+          txn(
+            "q-dep",
+            "2026-01-15",
+            [
+              ["Checking", 123_456],
+              ["Sales", -123_456],
+            ],
+            { txn_type: "Deposit" },
+          ),
+        ],
+      );
+      const plan = await planQuickbooksImport(t.repos, b, FULL);
+      // Precondition: the duplicate was found on the matched Checking.
+      expect(accountPlan(plan, "Checking")).toMatchObject({
+        action: "match",
+        ledger_account_id: checking.id,
+      });
+      expect(plan.possible_duplicates.map((d) => [d.txn.key, d.existing_transaction_id])).toEqual([
+        ["q-dep", prior.id],
+      ]);
+      return { checking, otherBank, plan };
+    }
+
+    const CREATE_CHECKING: QuickbooksDecisions["accountActions"] = {
+      [k("Checking")]: { action: "create", ledger_type: "ASSET", subtype: "bank" },
+    };
+
+    async function balanceOf(accountId: number): Promise<number> {
+      const rows = await t.db.select<{ n: number }>(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS n FROM splits WHERE account_id = ?",
+        [accountId],
+      );
+      return rows[0].n;
+    }
+
+    it("rejects linking it and writes nothing", async () => {
+      const { otherBank, plan } = await switchedScenario();
+      const attempts: QuickbooksDecisions[] = [
+        { accountActions: CREATE_CHECKING, duplicateActions: { "q-dep": "link" } },
+        // An absent duplicate decision defaults to link.
+        { accountActions: CREATE_CHECKING, duplicateActions: {} },
+        {
+          accountActions: { [k("Checking")]: { action: "match", account_id: otherBank.id } },
+          duplicateActions: { "q-dep": "link" },
+        },
+      ];
+      for (const decisions of attempts) {
+        const before = await tableCounts();
+        const attempt = commitQuickbooksImport(t.repos, plan, decisions);
+        await expect(attempt).rejects.toBeInstanceOf(ValidationError);
+        await expect(attempt).rejects.toThrow(/2026-01-15 Deposit.*Choose Import/);
+        expect(await tableCounts()).toEqual(before);
+      }
+    });
+
+    it("imports it into the new account when decided import", async () => {
+      const { checking, plan } = await switchedScenario();
+      const summary = await commitQuickbooksImport(t.repos, plan, {
+        accountActions: CREATE_CHECKING,
+        duplicateActions: { "q-dep": "import" },
+      });
+      expect(summary).toMatchObject({ transactions_imported: 2, transactions_linked: 0 });
+      const [link] = await t.db.select<{ account_id: number }>(
+        "SELECT account_id FROM quickbooks_import_accounts WHERE qb_key = ?",
+        [k("Checking")],
+      );
+      expect(link.account_id).not.toBe(checking.id);
+      expect(await balanceOf(link.account_id)).toBe(1_323_456);
+      expect(await balanceOf(checking.id)).toBe(123_456);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
