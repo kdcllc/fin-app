@@ -11,10 +11,12 @@ import {
   getInvoiceDetail,
   issueInvoice,
   listDepositCandidates,
+  listInvoices,
   recordManualPayment,
   setDepositAccounts,
   type Business,
   type Customer,
+  type MatchSuggestion,
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
@@ -98,6 +100,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   t.close();
 });
 
@@ -246,6 +249,100 @@ describe("DepositMatchingPage manual link", () => {
     await waitFor(async () => expect(await paidOf(inv.id)).toBe(10050));
     const [dep] = await listDepositCandidates(repos, biz.id);
     expect(dep.remaining_cents).toBe(25000 - 10050);
+  });
+});
+
+describe("DepositMatchingPage combined-deposit rules", () => {
+  it("explains cross-customer and fee-shortfall suggestions in the Rule column", async () => {
+    const beta = await createCustomer(repos, { business_id: biz.id, name: "Beta LLC" });
+    const a1 = await issued(10000, "2026-01-05");
+    const b1 = await issued(20000, "2026-01-06", beta.id);
+    const a2 = await issued(30000, "2026-01-07");
+    const a3 = await issued(40000, "2026-01-08");
+    const b2 = await issued(50000, "2026-01-09", beta.id);
+    const d1 = await deposit("2026-01-20", 30000, "cross exact");
+    const d2 = await deposit("2026-01-21", 69000, "fee same");
+    const d3 = await deposit("2026-01-22", 49500, "fee cross");
+    const crafted: MatchSuggestion[] = [
+      {
+        transaction_id: d1,
+        allocations: [
+          { invoice_id: a1.id, amount_cents: 10000 },
+          { invoice_id: b1.id, amount_cents: 20000 },
+        ],
+        rule: "combination",
+        confidence: "low",
+        cross_customer: true,
+      },
+      {
+        transaction_id: d2,
+        allocations: [
+          { invoice_id: a2.id, amount_cents: 30000 },
+          { invoice_id: a3.id, amount_cents: 39000 },
+        ],
+        rule: "fee_shortfall",
+        confidence: "low",
+        fee_write_off: { invoice_id: a3.id, amount_cents: 1000 },
+      },
+      {
+        transaction_id: d3,
+        allocations: [{ invoice_id: b2.id, amount_cents: 49500 }],
+        rule: "fee_shortfall",
+        confidence: "low",
+        cross_customer: true,
+        fee_write_off: { invoice_id: b2.id, amount_cents: 500 },
+      },
+    ];
+    vi.spyOn(core, "suggestDepositMatches").mockResolvedValueOnce(crafted);
+    renderPage();
+    const cross = await tableRow("Suggested matches", "cross exact");
+    expect(within(cross).getByText("Combination (several customers)")).toBeTruthy();
+    expect(within(cross).getByText("low")).toBeTruthy();
+    const feeSame = await tableRow("Suggested matches", "fee same");
+    expect(feeSame.textContent).toContain(
+      `Short by $10.00: processing fee written off on ${a3.number}`,
+    );
+    expect(feeSame.textContent).not.toContain("several customers");
+    const feeCross = await tableRow("Suggested matches", "fee cross");
+    expect(feeCross.textContent).toContain(
+      `Short by $5.00: processing fee written off on ${b2.number} (several customers)`,
+    );
+    // none of them is high, so the bulk confirm stays off
+    const bulk = screen.getByRole("button", { name: "Confirm all high-confidence" });
+    expect((bulk as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("confirming a fee suggestion closes both invoices with a write-off", async () => {
+    const beta = await createCustomer(repos, { business_id: biz.id, name: "Beta LLC" });
+    const paidInFull = await issued(30000, "2026-01-05");
+    const shortPaid = await issued(20000, "2026-01-06", beta.id);
+    const dep = await deposit("2026-01-20", 49000, "two customers");
+    vi.spyOn(core, "suggestDepositMatches").mockResolvedValueOnce([
+      {
+        transaction_id: dep,
+        allocations: [
+          { invoice_id: paidInFull.id, amount_cents: 30000 },
+          { invoice_id: shortPaid.id, amount_cents: 19000 },
+        ],
+        rule: "fee_shortfall",
+        confidence: "low",
+        cross_customer: true,
+        fee_write_off: { invoice_id: shortPaid.id, amount_cents: 1000 },
+      },
+    ]);
+    renderPage();
+    const row = await tableRow("Suggested matches", "two customers");
+    expect(row.textContent).toContain("Short by $10.00");
+    await userEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+    await screen.findByText("Match confirmed.");
+    await screen.findByText("No suggested matches");
+    expect((await getInvoiceDetail(repos, paidInFull.id))?.balance_cents).toBe(0);
+    expect((await getInvoiceDetail(repos, shortPaid.id))?.balance_cents).toBe(0);
+    const all = await listInvoices(repos, { business_id: biz.id });
+    const notes = all.filter((i) => i.kind === "credit_note");
+    expect(notes).toHaveLength(1);
+    expect(notes[0].credits_invoice_id).toBe(shortPaid.id);
+    expect(notes[0].credit_reason).toBe("write_off");
   });
 });
 
