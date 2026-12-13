@@ -4,6 +4,7 @@ import type {
   AgingReport,
   CustomerBalance,
   DepositCandidate,
+  DepositContext,
   InvoicePayment,
   InvoiceWithBalance,
   MatchOptions,
@@ -18,7 +19,7 @@ import { ValidationError } from "./errors";
 import type { Repositories } from "./index";
 import { suggestMatches } from "./invoice-matching";
 import { addDaysIso, diffDaysIso } from "./invoice-math";
-import { listInvoices } from "./invoices";
+import { issueWriteOffInTransaction, listInvoices } from "./invoices";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BUCKETS: AgingBucket[] = ["current", "1-30", "31-60", "61-90", "90+"];
@@ -95,6 +96,27 @@ export async function suggestDepositMatches(
     balance_cents: inv.balance_cents,
   }));
   return suggestMatches(deposits, open, customers, opts);
+}
+
+/**
+ * The businesses a transaction is a deposit of: one entry per business from
+ * `listDepositBusinesses`, each with that business's deposit row (ignored and fully spent deposits
+ * included); `[]` when the transaction is not a business deposit.
+ */
+export async function findDepositContexts(
+  repos: Repositories,
+  transactionId: number,
+): Promise<DepositContext[]> {
+  const businesses = await repos.invoicePayments.listDepositBusinesses(transactionId);
+  const contexts: DepositContext[] = [];
+  for (const { business_id, business_name } of businesses) {
+    const [deposit] = await repos.invoicePayments.listDeposits(business_id, {
+      transactionId,
+      includeSpent: true,
+    });
+    if (deposit) contexts.push({ business_id, business_name, deposit });
+  }
+  return contexts;
 }
 
 // ---------------------------------------------------------------- payments
@@ -195,6 +217,37 @@ async function depositDate(tx: Repositories, businessId: number, transactionId: 
   return deposit.date;
 }
 
+/**
+ * Checks a suggestion's `fee_write_off` before anything is written: it targets an allocated
+ * invoice, is a positive integer number of cents, and with that invoice's allocation exactly
+ * closes its current balance.
+ */
+async function validateFeeWriteOff(
+  tx: Repositories,
+  perInvoice: Map<number, number>,
+  fee: { invoice_id: number; amount_cents: number },
+): Promise<void> {
+  const allocated = perInvoice.get(fee.invoice_id);
+  if (allocated === undefined) {
+    throw new ValidationError("the fee write-off must be on one of the allocated invoices");
+  }
+  assertCents(fee.amount_cents, "fee write-off amount");
+  const inv = await tx.invoices.getInvoiceRow(fee.invoice_id);
+  if (!inv) throw new ValidationError(`invoice ${fee.invoice_id} does not exist`);
+  const balance = inv.total_cents - inv.paid_cents - inv.credited_cents;
+  if (allocated + fee.amount_cents !== balance) {
+    throw new ValidationError(
+      `allocation plus fee write-off must equal the balance of invoice ${inv.number}`,
+    );
+  }
+}
+
+/**
+ * Links the suggestion's deposit to its invoices in one transaction, dated the deposit date. When
+ * `suggestion.fee_write_off` is set, the shortfall is also written off on that invoice as a
+ * "Processing fee" write-off credit note dated the deposit date, in the same transaction; any
+ * failure rolls back the payments and the credit note.
+ */
 export function confirmMatch(
   repos: Repositories,
   suggestion: MatchSuggestion,
@@ -204,12 +257,14 @@ export function confirmMatch(
   if (source !== "match" && source !== "manual") {
     return Promise.reject(new ValidationError(`unsupported payment source: ${String(source)}`));
   }
+  const fee = suggestion.fee_write_off;
   return repos.withTransaction(async (tx) => {
     const perInvoice = await validateAllocations(
       tx,
       suggestion.transaction_id,
       suggestion.allocations,
     );
+    if (fee !== undefined) await validateFeeWriteOff(tx, perInvoice, fee);
     const first = await tx.invoices.getInvoiceRow([...perInvoice.keys()][0]);
     const paidDate = await depositDate(tx, first?.business_id as number, suggestion.transaction_id);
     for (const [invoiceId, amount] of perInvoice) {
@@ -221,6 +276,15 @@ export function confirmMatch(
         source,
         note: null,
       });
+    }
+    if (fee !== undefined) {
+      await issueWriteOffInTransaction(
+        tx,
+        fee.invoice_id,
+        fee.amount_cents,
+        "Processing fee",
+        paidDate,
+      );
     }
   });
 }
