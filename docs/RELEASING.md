@@ -96,6 +96,14 @@ Releases are cut **automatically when a version bump is merged to `main`**:
    - `src-tauri/tauri.conf.json` → `"version"`
    - `package.json` → `"version"` (and `package-lock.json`, e.g. `npm version 0.2.1 --no-git-tag-version`)
    - `src-tauri/Cargo.toml` → `version` (and the `fin-app` entry in `src-tauri/Cargo.lock`)
+
+   The same PR must also add a `## [X.Y.Z] - YYYY-MM-DD` section for the new version to
+   `CHANGELOG.md`, in the format of the sections already there (see
+   [Release notes](#release-notes)). On a PR whose version has no `v<version>` tag on
+   origin yet (merging it would cut a release), the `release-meta` step "Require CHANGELOG
+   section for a release PR" fails when that section is missing or empty. Because the
+   platform builds (`build-tauri`) need `release-meta`, they are also skipped until the
+   section is added. PRs whose version tag already exists skip this check.
 2. **Merge the PR to `main`.** The `release-meta` job reads the version; if no
    `v<version>` tag exists yet, this run is a release run: it builds and signs on all
    three platforms and creates the GitHub Release **and the `v<version>` tag** on the
@@ -109,6 +117,14 @@ Pushing a `v*` tag by hand still works (e.g. to re-run a release); the tag must 
 CI on a release run:
 
 - Runs quality gates (lint, tests, clippy).
+- Prepares the release notes: the `release-meta` step "Prepare release notes" extracts this
+  version's `CHANGELOG.md` section with `scripts/release-notes.mjs` and passes it to
+  `tauri-apps/tauri-action` as `releaseBody`, so it becomes the GitHub Release notes and
+  the `notes` in `latest.json` (the update notice in Settings). If the section is missing,
+  the step logs a warning and uses GitHub's generated release notes since the previous
+  `v*` tag; if GitHub cannot generate them, it publishes a one-line minimal body. A
+  missing section never fails a release; an unreadable or invalid `CHANGELOG.md` (for
+  example a duplicate version heading) does.
 - Builds installers on Linux, Windows, and macOS — on release runs these jobs are
   serialized to avoid a `latest.json` race (see workflow comments in
   `.github/workflows/ci.yml`); pushes to `main` never run concurrently. Each build
@@ -117,6 +133,30 @@ CI on a release run:
 - Publishes bundles, `.sig` files, and `latest.json` to
   the GitHub Release for the tag on `kdcllc/fin-app`.
 - Runs `verify-release` to ensure `latest.json` includes Linux, Windows, and macOS.
+
+## Release notes
+
+`CHANGELOG.md` holds one `## [X.Y.Z] - YYYY-MM-DD` section per version, newest first.
+Each section becomes that version's GitHub Release notes and, for new releases, the
+update notice in Settings. The Settings update notice shows the notes as plain text, so
+Markdown marks such as `###` and `- ` appear as typed.
+
+### Filling past releases (`release-notes-sync.yml`)
+
+`.github/workflows/release-notes-sync.yml` ("Release notes sync") copies `CHANGELOG.md`
+sections from the default branch onto existing GitHub Releases. It runs only by hand
+(`workflow_dispatch`) and takes three inputs:
+
+| Input | Default | Meaning |
+|-------|---------|---------|
+| `tags` | `all` | `all`, or tags separated by commas or spaces (e.g. `v0.13.0 v0.14.0`) |
+| `overwrite` | `false` | Replace release bodies that already have text |
+| `dry_run` | `true` | Only report what would change |
+
+It fills only empty release bodies unless `overwrite` is set, and skips releases that
+have no `CHANGELOG.md` section. It edits release bodies only: it never creates or deletes
+releases, tags or assets, and it does not change the `latest.json` of past releases, so
+their in-app update notice stays as it was.
 
 ## Unsigned installers (OS warnings)
 

@@ -9,6 +9,7 @@ fin-app is a Tauri 2.x cross-platform desktop personal-finance app: React and Ty
 3. **GnuCash access** — any GnuCash file access follows `.claude/skills/gnucash-data-model/SKILL.md` (read-only connections for reads; lock/version/backup discipline for writes; never touch `slots`/`versions`).
 4. **Fixtures and temp dirs only** — tests use fixtures and temporary directories; never the user's real book, real GnuCash file, or real xlsx for writes.
 5. **Importers never silently drop cells** — every input cell is parsed or surfaced as unparsed; importers must not silently discard data.
+6. **Changelog with every version bump** — a PR that bumps the version adds its `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` in the same format as the existing sections, because that section becomes the GitHub release notes and the in-app update notice.
 
 ## Orchestration
 

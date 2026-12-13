@@ -12,6 +12,7 @@ bring your history with you.
 
 [**Website**](https://kdcllc.github.io/fin-app/) ·
 [**Download the latest release**](https://github.com/kdcllc/fin-app/releases/latest) ·
+[Changelog](CHANGELOG.md) ·
 [Quick start](#quick-start) · [Switching from QuickBooks](#switching-from-quickbooks) ·
 [Feature reference](#feature-reference) · [Build from source](#development-environment)
 
@@ -435,6 +436,10 @@ lookup error above and restart using the command in this section.
 - `src/` — React + TypeScript frontend
 - `src-tauri/` — Rust backend (Tauri commands, config in `src-tauri/tauri.conf.json`)
 - `scripts/` — the PDFium and OCR model fetch scripts
+- `scripts/release-notes.mjs` — reads a version's section from `CHANGELOG.md` for CI
+  (`extract`, `check`, `list`); tests in `scripts/release-notes.test.mjs` (`node --test`)
+- `CHANGELOG.md` — what changed in each release; each version's section becomes its GitHub
+  release notes and the in-app update notice
 - `THIRD_PARTY_NOTICES.md` — third-party licence notices
 - `docs/RESEARCH.md` — research report the project plan is based on
 - `docs/design-system.md` — design tokens, themes, shared components, and the page standard
