@@ -1,0 +1,37 @@
+,Cedar Lane Bakery
+,Journal
+,"January 1 through February 28, 2026"
+
+,Trans #,Type,Date,Num,Adj,Name,Memo,Account,Debit,Credit
+,1,General Journal,01/02/2026,JE-1,,,Opening balances,10100 · Checking,"12,000.00",
+,,,,,,,Opening balances,15000 · Equipment,"25,000.00",
+,,,,,,,Opening balances,25000 · Equipment Loan,,"20,000.00"
+,,,,,,,Opening balances,Owner's Equity,,"17,000.00"
+,,,,,,,,,"37,000.00","37,000.00"
+
+,2,Deposit,01/15/2026,,,Maple Street Cafe,Weekly wholesale order,10100 · Checking,"1,234.56",
+,,,,,,Maple Street Cafe,Weekly wholesale order,Bakery Sales,,"1,234.56"
+,,,,,,,,,"1,234.56","1,234.56"
+
+,3,Credit Card Charge,01/20/2026,,,Riverbend Mills,Flour and sugar,Ingredients,450.00,
+,,,,,,Riverbend Mills,Flour and sugar,Business Card,,450.00
+,,,,,,,,,450.00,450.00
+
+,4,General Journal,02/01/2026,JE-2,,,Reclassify utilities,61000 · Utilities:61100 · Electric,"1,234.56",
+,,,,,,,Reclassify utilities,Office Supplies,300.00,
+,,,,,,,Reclassify utilities,61000 · Utilities,"(1,234.56)",
+,,,,,,,Reclassify utilities,Rent,,300.00
+,,,,,,,,,300.00,300.00
+
+,5,Check,02/10/2026,1002,,Hilltop Power Co,January electric,61000 · Utilities:61100 · Electric,210.00,
+,,,,,,Hilltop Power Co,January electric,10100 · Checking,,201.00
+,,,,,,,,,210.00,201.00
+
+,6,Deposit,02/20/2026,,,Maple Street Cafe,Market day,10100 · Checking,500.00,
+,,,,,,Maple Street Cafe,Market day,Bakery Sales,,500.00
+,,,,,,,,,550.00,500.00
+
+TOTAL,,,,,,,,,"39,694.56","39,685.56"
+,,,,,,Riverbend Mills,Late adjustment,Rent,75.00,
+
+,"Accrual Basis Tuesday, January 5, 2027 09:15 AM"

@@ -1,0 +1,17 @@
+!TRNS	TRNSID	TRNSTYPE	DATE	ACCNT	NAME	AMOUNT	DOCNUM	MEMO	CLEAR	TOPRINT
+!SPL	SPLID	TRNSTYPE	DATE	ACCNT	NAME	AMOUNT	DOCNUM	MEMO	CLEAR
+!ENDTRNS
+TRNS	101	GENERAL JOURNAL	01/02/2026	Checking		12000.00	JE-1	Opening balances	N	N
+SPL		GENERAL JOURNAL	01/02/2026	Equipment		25000.00	JE-1	Opening balances	N
+SPL		GENERAL JOURNAL	01/02/2026	Equipment Loan		-20000.00	JE-1	Opening balances	N
+SPL		GENERAL JOURNAL	01/02/2026	"Owner's Equity"		-17000.00	JE-1	Opening balances	N
+ENDTRNS
+TRNS		DEPOSIT	01/15/2026	Checking	Maple Street Cafe	1234.56		Weekly wholesale order	N	N
+SPL		DEPOSIT	01/15/2026	Bakery Sales	Maple Street Cafe	-1234.56		Weekly wholesale order	N
+ENDTRNS
+TRNS	103	CREDIT CARD	01/20/2026	Business Card	Riverbend Mills	-450.00		Flour and sugar	N	N
+SPL		CREDIT CARD	01/20/2026	Ingredients	Riverbend Mills	450.00		Flour and sugar	N
+TRNS		CHECK	02/10/2026	Checking	Hilltop Power Co	-201.00	1002	January electric	N	N
+SPL		CHECK	02/10/2026	Utilities:Electric	Hilltop Power Co	210.00	1002	January electric	N
+ENDTRNS
+SPL		CHECK	02/28/2026	Rent		75.00		Stray split	N
