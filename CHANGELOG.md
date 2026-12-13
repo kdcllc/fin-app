@@ -1,0 +1,257 @@
+# Changelog
+
+What changed in each release of fin-app, newest first.
+Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
+
+## [0.14.0] - 2026-12-13
+
+### What's new
+
+#### Import from QuickBooks
+- A new **QuickBooks** page under Data reads exports from QuickBooks Online and QuickBooks Desktop: IIF lists and transactions, the Account List or Account Listing report, and the Journal report (`.iif`, `.csv` or `.xlsx`).
+- You choose **Full history** or **Accounts + opening balances**, then review the import:
+  - account types, which you can change;
+  - matches with accounts already in your book;
+  - possible duplicates;
+  - any line that won't import, with its reason.
+- fin-app backs up your book, then imports everything in one step. Importing the same files again adds nothing twice.
+- Customers and vendors become payees. QuickBooks company files (`.QBW`) can't be read, so export the reports instead.
+- New guide: [Switching from QuickBooks](https://kdcllc.github.io/fin-app/switch-from-quickbooks.html).
+
+#### Combined deposits
+- One deposit can now pay several invoices, even for different customers.
+- A deposit a few percent short of its invoices, such as one with a card or bank fee taken out, is still suggested. When you confirm it, the shortfall is written off as a "Processing fee" credit note.
+- You can start linking a deposit from Deposits & Matching, from the register's **Apply to invoices**, or from an invoice's **Link a deposit**. The dialog has a customer filter and a **Fill oldest first** button.
+
+### Upgrade note
+- This version upgrades a book to schema version 22, which adds the QuickBooks import tables.
+
+## [0.13.0] - 2026-12-12
+
+### What's new
+- **Business settings** now has its own page in the Business group of the sidebar, with your profile, logo, numbering, templates and late fees. **Settings** shows a card that opens it, or **Set up your business** if you don't have one yet.
+- Invoice numbers can follow your customers. You can give each customer a code to use in the number, and choose one counter for the whole business or one per customer. When you issue an invoice you can type the number yourself, and the field previews the next one.
+- You can delete an unpaid invoice from the list or from the invoice itself, after typing its number. Paid invoices, credited invoices and recurring sources are protected, and numbers are never reused.
+- The **Ask** assistant can do your invoicing. Say something like "invoice Acme for Dec 1 to 15, 32 hours of API work" and it asks for anything missing, then shows a **Confirm** / **Cancel** card. Nothing is written until you click **Confirm**. The same works for issuing, marking sent, recording payments, voiding, credit notes, write-offs, estimates, time logging, recurring schedules and reminders.
+
+### Improvements
+- Invoices have a new look:
+  - the PDF has a classic letterhead with a DRAFT, PAID or VOID stamp;
+  - the invoice view shows the **Amount due** up front with one main action;
+  - the **Invoices** list has summary totals, status chips, search and an **Actions** menu on each row.
+- Bank statement files that fin-app archives next to your book are now named `<Account> YYYY-MM`. Older archived files are renamed in the background when you open the book.
+
+### Upgrade note
+- This version upgrades a book to schema version 21, which adds per-customer invoice numbering and the assistant's invoicing actions.
+
+## [0.12.0] - 2026-12-11
+
+### What's new
+- **Estimates**: create quotes, email them, mark them accepted or declined, and turn them into invoice drafts. Estimates expire after a set number of days, and PDF and Excel copies are archived like invoices.
+- Recurring invoices on a weekly, every-two-weeks or monthly schedule. Drafts for any missed dates are created when you open **Invoices**. They are never issued automatically.
+- **Time Log**: log hours per customer, then turn unbilled time into an invoice draft, either a new one or one you already have.
+- Collections: **Send** and **Remind** open emails in your mail app, using templates you set for each business. The overdue list shows when you last reminded each customer, and **Remind all** sends one email per customer. Late fees, a percent or a flat amount after a number of days, are suggested and created as separate fee invoices.
+- **Business Reports** has four tabs: revenue by month or customer, 1099 reconciliation, year-end income, and an export in your tracker's layout. You can also make customer statement PDFs, which are archived.
+- You can import invoices from earlier this year from their Excel files. Anything that can't be read is listed, duplicates are left out, and each file is attached to the invoice it created.
+
+### Improvements
+- **Deposits & Matching** has a date filter, and deposits you link by hand are now recorded as manual links.
+
+### Fixes
+- The tracker import reads dates stored as text and finds totals rows more reliably.
+- Credit notes now mirror the invoice they credit, invoice numbering never goes back to an earlier year, and negative quantities show correctly.
+- Confirmation messages appear only after the refreshed data has loaded, and a slow earlier report can no longer replace a newer one.
+
+### Upgrade note
+- This version upgrades a book to schema version 20, which adds the estimates, recurring schedules, time log, reminders and 1099 tables. Your existing data is unchanged.
+
+## [0.11.0] - 2026-12-11
+
+### What's new
+- A new **Business** area for billing your customers. It appears in the sidebar once you have set up a business.
+- In **Settings**, under Business, you can set up one or more businesses, each with a logo, an invoice-number pattern that can reset every year, payment terms, payment instructions, a tax rate, deposit accounts and custom fields printed on invoices.
+- **Customers**: set each customer's rate, terms, billing emails and custom fields, and see their open and overdue balances.
+- **Invoices**: add hourly, item and expense lines with tax and discount. You can issue, mark sent, void, credit, write off or duplicate an invoice, and enter past invoices with their own numbers.
+- Each invoice is saved as a PDF and an Excel file in an `invoices` folder next to your book (next to the shared book if you use one). Existing files are never overwritten.
+- **Deposits & Matching** links the bank deposits already in your books to the invoices they paid. It suggests matches, including one deposit that covers several invoices, and lets you link by hand, link part of a deposit, or ignore deposits that aren't invoice payments.
+- **Receivables** shows aging buckets, overdue invoices and customer balances, and the **Dashboard** has an **Accounts receivable** card.
+- A tracker import wizard brings in invoices you issued earlier this year from a tracker spreadsheet. Every cell is imported or listed as unreadable, it's safe to run again, and invoice numbering carries on afterwards.
+
+### Upgrade note
+- This version upgrades a book to schema version 19, which adds the Business tables.
+
+## [0.10.0] - 2026-12-11
+
+### What's new
+- You can now change the category, payee and memo of a reconciled transaction. The amount, date and reconciled lines stay locked, so your reconciled balances don't change. Changes proposed by the **Ask** assistant follow the same rule.
+- **Manage Entities** has a period control (This year, Year, Custom range, All time) and a **Show entities without activity** option.
+- **Payments** opens on the current month and has a new toolbar with a month stepper, date range, search, filters and sort.
+
+### Improvements
+- Pages now use the full width of the window.
+- The account picker in **Accounts** views is now a searchable list where you can pick several accounts.
+- Your **Ask** conversation stays put when you move to another page and back.
+- In AI settings you can choose one model for **Ask** and a different one for reading statements.
+
+### Fixes
+- The **Dashboard** no longer shows "Year 0" when the saved default year is invalid.
+- **Payments** no longer shows results from an older search when a newer one finishes first.
+
+## [0.9.2] - 2026-12-10
+
+### Improvements
+- fin-app has a new app icon, and the sidebar shows it beside the app name with a **Shared book** or **Local book** label.
+- Updated libraries to clear security alerts, including the ones used to read and write Excel files.
+
+## [0.9.1] - 2026-12-10
+
+### Improvements
+- In date fields, Tab now moves straight to the next field. Press Alt+Down to open the calendar.
+- **Accounts** remembers your sort for each view.
+- Account search in **Manage Entities** matches the account name and last four digits.
+- After a statement import, the result shows at once while the source file is archived in the background.
+- The **GnuCash** import checks that your From and To dates are in order when you click **Plan import**, instead of undoing what you typed.
+- Updated the app framework and its plugins.
+
+### Fixes
+- On first launch the window opens centred on screen. Before, it could open off-centre and partly off-screen.
+- The default window size is now 1200 × 800, so nothing is cut off.
+- Rows in the **Register** stay on one line at any window width.
+- When you close the app, keyboard focus stays in the closing dialog and comes back after **Cancel**.
+
+## [0.9.0] - 2026-12-09
+
+### What's new
+- fin-app remembers the size and position of its window, and whether it was maximised. A window saved on a monitor you've since disconnected comes back on a visible one.
+- **Manage Entities** has a search box on each tab, and shows the transactions of the payee, account or category you select, with a count and total.
+- After a successful import, fin-app keeps a copy of the statement or spreadsheet in a `statements` folder next to your book (in the shared folder for a shared book). **Statements** history has **Show archived file**.
+
+### Improvements
+- Every date field works the same way: type `yyyy-mm-dd` or `m/d/yyyy`, or pick from a calendar that closes when you click or tab away.
+- In **Accounts**, click a column header to sort. Sub-accounts stay under their parents.
+- **Bills Grid** hides payees with no payments in the selected year. Tick **Show all payees** to see them again.
+- Better accessibility across the app: clearer focus, labelled controls, announced errors, stronger borders, calmer charts if you prefer reduced motion, and a confirmation before you reject a proposal set or dismiss a suggestion.
+
+### Fixes
+- In the **Register**, the new-transaction row keeps every field inside its own column at any window width.
+- Backups and shared-book saves work more reliably on network shares (SMB/CIFS), and a failed copy now names the file.
+
+### Upgrade note
+- This version upgrades a book to schema version 18, which records where each imported file is archived.
+
+## [0.8.0] - 2026-12-09
+
+### What's new
+- A new look modelled on GnuCash. Accounts and registers open as tabs, so you can work in several accounts side by side, and reconciliations open in their own tabs.
+- The **Register** is a GnuCash-style grid with a toolbar, a blank row for new entries (Enter saves, Esc cancels), inline editing, splits that open in place, and Present, Future, Cleared, Reconciled and Projected minimum balances at the bottom.
+- **Accounts** is a tree table with a toolbar, keyboard navigation and a column chooser.
+- Press Ctrl+K (Cmd+K on a Mac) to jump to any page or account. Ctrl+W closes a tab and Ctrl+Tab moves between tabs.
+- Light and dark themes follow your system, or choose in **Settings** > **Appearance**, where you can also pick a compact layout.
+- **Statements** imports PDF bank and card statements. Every line is checked against the statement's own totals before anything is written, and lines that can't be read are listed. A scanned or unusual statement can be retried with OCR or with your local AI model, and a layout it learns can be saved for next time.
+- The **Ask** assistant can propose changes to categories, payees, memos, reconcile marks and tax lines. You review them on the new **Proposals** page, accept or reject each one, commit them in one step, and undo later.
+- You can export tax-line totals as a TXF file for tax software, from the tax lines dialog.
+
+### Improvements
+- While a PDF is being read, **Statements** shows each step and the time taken, and you can cancel OCR. **Statements** and **Import** keep their work when you switch to another page.
+- The **Register** is no longer in the sidebar. Open a register from **Accounts**, the Ctrl+K search or **Jump**.
+
+### Upgrade note
+- This version upgrades a book to schema version 17, which adds PDF statements, proposals and TXF codes.
+
+## [0.7.0] - 2026-12-08
+
+### What's new
+- **Accounts** has views. Pick a built-in view (All accounts, Bank & cash, Credit cards, Loans, Income, Expenses) or save your own, with filters by type, name or hand-picked accounts, hide zero balances, show archived, sorting and subtotals. The page reopens on your last view.
+- **Reports** has an **Account view** selector, so a view can limit reports and exports to its accounts and categories.
+- A new **Ask** page: a private assistant that answers questions about your books using a model running in Ollama on your own computer. Nothing leaves your computer, and cloud models are refused.
+- Answers cite the transactions they used. Any figure that can't be traced to your books is flagged or removed, and tax answers include a "not tax advice" note.
+- You can tag accounts with tax lines (Schedule A, W-2 and so on). Sub-accounts inherit them, and the assistant uses them for tax questions.
+- AI settings let you pick a local model, with suggestions based on your computer's hardware, and set the context size.
+
+### Upgrade note
+- This version upgrades a book to schema version 15, which adds saved account views, Ask conversations and tax lines.
+
+## [0.6.0] - 2026-12-07
+
+### What's new
+- A new **Statements** page imports OFX, QFX and CSV files from your bank or card. You review every line before anything is written, and lines that can't be read are listed with the reason.
+- Lines you've already imported show as **Already imported**, so you can safely import an overlapping month again.
+- A line with the same amount within three days of a transaction you entered by hand is offered as **Link to existing**, instead of making a duplicate.
+- Each new line suggests a category: the payee's default, then the last one used, then Uncategorized. You can change any of them before importing.
+- For CSV files you map the columns once per account, and fin-app reuses that mapping.
+- Every import is listed in a history, and you can undo one as long as none of its transactions are reconciled.
+- **Reconcile** starts from the ending balance on your latest OFX statement, and has **Record empty statement** for a period with no activity.
+
+### Upgrade note
+- This version upgrades a book to schema version 13, which adds the statement import tables.
+
+## [0.5.1] - 2026-12-07
+
+### Fixes
+- **Finish** on the **Reconcile** page is now all-or-nothing, and won't record a reconciliation with nothing in it.
+- Cleared balances and transaction counts are now correct when a transaction has several lines in the same account.
+- When you un-reconcile a transfer that another account still has locked, the message now says so, and no false success message appears.
+- The reconcile button in the **Register** can't be clicked twice, and screen readers announce its state.
+- Amounts show in dollars, counts read "1 transaction" or "N transactions", and the form clears after **Finish**.
+- A missing transaction, nothing to reconcile, or trying to edit a reconciled transaction now shows a plain message instead of failing silently.
+
+### Upgrade note
+- This version upgrades a book to schema version 12, which records how many transactions each reconciliation covered.
+
+## [0.5.0] - 2026-12-06
+
+### What's new
+- You can reconcile a bank, cash or credit-card account against a statement. Enter the statement date and ending balance, tick matching transactions until the difference is $0.00, then click **Finish**. Reconciled transactions are locked against edits.
+- **Save and close** lets you pause a reconciliation and pick it up later, and past reconciliations are kept in a history.
+- The **Register** has an R column. Click it to mark a transaction cleared, or to un-reconcile one after confirming. It also has a **Reconcile** button.
+- **Accounts** shows the reconciled balance and last reconciled date for asset and liability accounts, such as bank, card and loan accounts, with a **Reconcile** button.
+
+### Upgrade note
+- This version upgrades a book to schema version 11, which adds reconciliations.
+
+## [0.4.0] - 2026-12-06
+
+### What's new
+- You can keep your book in a folder on a network share and use it from several computers, one at a time. Choose **Open a shared book** on first run, or **Move book to shared location** in **Settings**. Your original local book is kept.
+- A lock file stops two computers from editing at once. Another computer sees who has the book open and can open it read-only, or take over if the lock is stale.
+- You work on a local copy, which is saved back on **Save to share**, every 5 minutes when something changed, and when you close. A safety copy is taken first.
+- After a crash you choose whether to keep your local or the shared changes, and the other version is saved as a conflict copy. If the share can't be reached, you can retry or open read-only.
+- The status bar shows Saved, Unsaved, Saving, Read-only, Lock lost or Share unreachable. If saving fails when you close, you can retry, quit anyway or cancel.
+- Backups of a shared book are kept on the share, so any computer can restore them.
+
+### Upgrade note
+- If you share a book, update every computer to the same version. An older version opens a book saved by a newer one read-only.
+
+## [0.3.0] - 2026-12-05
+
+### What's new
+- A new **Full import** tab on the **GnuCash** page brings in a whole GnuCash book, its account tree and every transaction, from the SQLite or XML format. Your GnuCash file is never changed.
+- Before anything is written, you see a preview of what will be created, matched, linked or left out, with the reason. fin-app backs up your book, then imports everything in one step.
+- Payments already in fin-app are linked rather than duplicated, and running the import again adds nothing.
+- Items fin-app doesn't support yet, such as investments and foreign currency, are listed as not imported.
+
+### Improvements
+- After an import, **Account mapping** shows linked accounts as linked, and asks before you change or remove a link.
+- The preview counts match what will be written, and **Back up and import** is turned off when there is nothing new to import.
+- Closed (archived) accounts can be chosen as matches, so a closed card's history isn't imported twice. You're warned before creating an account that duplicates an existing one.
+
+### Fixes
+- The GnuCash **Import** tab now reads transaction dates from books saved by GnuCash 3.0 and later.
+
+### Upgrade note
+- This version upgrades a book to schema version 10, which records links between GnuCash transactions and ones already in fin-app.
+
+## [0.2.0] - 2026-11-28
+
+### What's new
+- fin-app is a personal-finance desktop app that keeps your money in a double-entry book file on your own computer, with no cloud or server.
+- **Import** reads your yearly bill-pay Excel workbook, with a review step before anything is saved.
+- **Dashboard**, **Bills Grid** and **Payments** show the month at a glance, your bills by month for the year, and every payment you record. **Manage Entities** looks after payees, accounts and categories.
+- **Accounts** shows your account tree with balances as of any date. You can add, edit and archive accounts, and set opening balances.
+- **Register** shows one account's transactions with a running balance. You can enter transfers, income and transactions split across several accounts, and fin-app won't save one until it balances.
+- **Reports** charts spending by category, payee ranking, spending trend, year-over-year and account usage, and exports them to PDF, Excel or CSV.
+- **GnuCash** links a GnuCash SQLite book, maps its accounts to yours, and imports its transactions after a review. Your GnuCash file is only read.
+- **Settings** makes timestamped backups on a schedule or on demand, restores them, and checks for app updates.
+
+### Upgrade note
+- If you used an earlier build, this version upgrades your book to schema version 9, the double-entry ledger, after taking a verified backup. Every payment and category carries over. The GnuCash export and reconcile-against-GnuCash tools from earlier builds are removed.

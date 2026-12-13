@@ -1,0 +1,161 @@
+name: Release notes sync
+
+# Manual only: copies CHANGELOG.md sections (from the default branch) onto existing GitHub
+# Releases. Dry run by default; fills only empty release bodies unless overwrite is set.
+# It edits release bodies only: it never creates, deletes or renames releases or tags,
+# and never touches release assets or latest.json.
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Releases to sync: all, or tags separated by commas or spaces (e.g. v0.13.0 v0.14.0)"
+        type: string
+        required: false
+        default: all
+      overwrite:
+        description: "Replace release bodies that already have text"
+        type: boolean
+        required: false
+        default: false
+      dry_run:
+        description: "Only report what would change"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-notes-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync release notes from CHANGELOG.md
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Inputs reach the shell only through env. Release bodies and changelog text are
+      # untrusted: they travel through files, never through shell source.
+      - name: Sync release notes
+        shell: bash
+        env:
+          TAGS: ${{ inputs.tags }}
+          OVERWRITE: ${{ inputs.overwrite }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          re='^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          dry_run=true
+          if [ "${DRY_RUN}" = "false" ]; then dry_run=false; fi
+          overwrite=false
+          if [ "${OVERWRITE}" = "true" ]; then overwrite=true; fi
+
+          # Validate the tag list before any API call.
+          items=()
+          read -r -d '' -a items < <(printf '%s' "${TAGS//,/ }") || true
+          all=false
+          declare -A wanted=()
+          requested=()
+          if [ "${#items[@]}" -eq 1 ] && [ "${items[0]}" = "all" ]; then
+            all=true
+          elif [ "${#items[@]}" -eq 0 ]; then
+            echo "::error::The tags input is empty; give 'all' or a list of tags."
+            exit 1
+          else
+            for item in "${items[@]}"; do
+              if ! [[ "$item" =~ $re ]]; then
+                echo "::error::Invalid tag in the tags input (want 'all' or tags like v0.14.0, separated by commas or spaces)."
+                exit 1
+              fi
+              tag="v${item#v}"
+              if [ -z "${wanted[$tag]:-}" ]; then
+                wanted[$tag]=1
+                requested+=("$tag")
+              fi
+            done
+          fi
+          echo "Mode: dry_run=${dry_run} overwrite=${overwrite} tags=$([ "$all" = true ] && echo all || echo "${requested[*]}")"
+
+          work="${RUNNER_TEMP}/release-notes-sync"
+          mkdir -p "${work}"
+          # One paginated call; each line: id, tag, whether the body already has text.
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | [.id, .tag_name, ((.body // "") | test("\\S"))] | @tsv' > "${work}/releases.tsv"
+
+          declare -A found=()
+          failures=0
+          updated=0
+          would=0
+          skipped=0
+          while IFS=$'\t' read -r id tag has_body; do
+            [ -n "$id" ] || continue
+            if [ "$all" != true ] && [ -z "${wanted[$tag]:-}" ]; then
+              continue
+            fi
+            found[$tag]=1
+            if ! [[ "$id" =~ ^[0-9]+$ ]]; then
+              echo "::error::${tag}: release id is not a number; skipped."
+              failures=$((failures + 1))
+              continue
+            fi
+            if ! [[ "$tag" =~ $re ]]; then
+              echo "${tag}: skipped (tag is not a version)"
+              skipped=$((skipped + 1))
+              continue
+            fi
+            notes="${work}/${id}.md"
+            set +e
+            node scripts/release-notes.mjs extract --version "${tag#v}" --out "${notes}" </dev/null
+            rc=$?
+            set -e
+            if [ "$rc" -eq 3 ]; then
+              echo "${tag}: skipped (no CHANGELOG.md section)"
+              skipped=$((skipped + 1))
+              continue
+            elif [ "$rc" -ne 0 ]; then
+              echo "::error::${tag}: scripts/release-notes.mjs extract failed (exit ${rc})"
+              failures=$((failures + 1))
+              continue
+            fi
+            if [ "$has_body" = "true" ] && [ "$overwrite" != true ]; then
+              echo "${tag}: skipped (release already has notes; set overwrite to replace them)"
+              skipped=$((skipped + 1))
+              continue
+            fi
+            if [ "$dry_run" = true ]; then
+              echo "${tag}: would update"
+              would=$((would + 1))
+              continue
+            fi
+            if gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${id}" -F "body=@${notes}" </dev/null >/dev/null; then
+              echo "${tag}: updated"
+              updated=$((updated + 1))
+            else
+              echo "::error::${tag}: updating the release body failed"
+              failures=$((failures + 1))
+            fi
+          done < "${work}/releases.tsv"
+
+          for tag in "${requested[@]}"; do
+            if [ -z "${found[$tag]:-}" ]; then
+              echo "${tag}: skipped (no release with this tag)"
+              skipped=$((skipped + 1))
+            fi
+          done
+
+          echo "Summary: updated=${updated} would_update=${would} skipped=${skipped} failed=${failures}"
+          if [ "$failures" -gt 0 ]; then
+            exit 1
+          fi

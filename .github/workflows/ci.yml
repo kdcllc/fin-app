@@ -31,9 +31,13 @@ jobs:
       is_release: ${{ steps.meta.outputs.is_release }}
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Full history and tags: the release-notes fallback needs the previous v* tag.
+          fetch-depth: 0
 
       # A release is published when (a) a v* tag is pushed, or (b) a push to main carries
       # a version (src-tauri/tauri.conf.json) that has no v<version> tag yet — so merging
@@ -83,6 +87,89 @@ jobs:
             echo "version=${conf}"
           } >> "$GITHUB_OUTPUT"
 
+      # Release notes for the GitHub Release body and latest.json (the in-app update
+      # notice): this version's CHANGELOG.md section, else GitHub's generated notes, else
+      # a short fixed line. Missing notes never block a release. The text is untrusted, so
+      # it travels only through a file and a GITHUB_OUTPUT heredoc with a random delimiter.
+      - name: Prepare release notes
+        id: notes
+        if: steps.meta.outputs.is_release == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes_file="${RUNNER_TEMP}/release-notes.md"
+          set +e
+          node scripts/release-notes.mjs extract --version "${VERSION}" --out "${notes_file}"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::CHANGELOG.md has no section for ${VERSION}; using GitHub's generated release notes for ${TAG}."
+            # Previous release: the highest v* tag, other than this one, that sorts below it.
+            prev=""
+            while IFS= read -r t; do
+              if [ -z "$t" ] || [ "$t" = "$TAG" ]; then
+                continue
+              fi
+              lowest=$(printf '%s\n%s\n' "$t" "$TAG" | sort -V | head -n 1)
+              if [ "$lowest" = "$t" ]; then
+                prev="$t"
+                break
+              fi
+            done < <(git tag --list 'v*' --sort=-v:refname)
+            args=(-X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${TAG}" -f "target_commitish=${GITHUB_SHA}")
+            if [ -n "$prev" ]; then
+              args+=(-f "previous_tag_name=${prev}")
+            fi
+            body=""
+            if body=$(gh api "${args[@]}" --jq .body) && [ -n "${body//[[:space:]]/}" ]; then
+              printf '%s\n' "$body" > "${notes_file}"
+            else
+              echo "::warning::GitHub could not generate release notes for ${TAG}; publishing a minimal release body."
+              printf 'Release %s. Notes were not written for this version; see the commits on GitHub.\n' "${TAG}" > "${notes_file}"
+            fi
+          elif [ "$rc" -ne 0 ]; then
+            echo "::error::scripts/release-notes.mjs extract failed for ${VERSION} (exit ${rc}); fix CHANGELOG.md."
+            exit 1
+          fi
+          delim="NOTES_$(openssl rand -hex 16)"
+          if grep -qxF "${delim}" "${notes_file}"; then
+            echo "::error::Release notes contain the output delimiter; refusing to write them."
+            exit 1
+          fi
+          {
+            echo "notes<<${delim}"
+            cat "${notes_file}"
+            echo "${delim}"
+          } >> "$GITHUB_OUTPUT"
+
+      # A PR whose version has no v<version> tag on origin cuts a release when merged, so
+      # it must add that version's CHANGELOG.md section. Other PRs skip the check.
+      - name: Require CHANGELOG section for a release PR
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          # --exit-code: 0 = tag exists, 2 = no such tag; anything else is a lookup failure.
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null
+          rc=$?
+          set -e
+          if [ "$rc" -eq 2 ]; then
+            echo "No tag v${VERSION} on origin yet: merging this PR publishes it, so CHANGELOG.md needs its section."
+            node scripts/release-notes.mjs check --version "${VERSION}"
+          elif [ "$rc" -eq 0 ]; then
+            echo "Tag v${VERSION} already exists on origin: this PR does not cut a release; skipping the CHANGELOG check."
+          else
+            echo "::error::Could not look up tag v${VERSION} on origin (git ls-remote exit ${rc})."
+            exit 1
+          fi
+
   quality-js:
     name: Lint, Typecheck, and Vitest
     runs-on: ubuntu-latest
@@ -96,6 +183,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Test release-notes script
+        run: node --test scripts/release-notes.test.mjs
 
       - name: Install JS dependencies
         run: npm ci
@@ -343,6 +433,8 @@ jobs:
         with:
           tagName: ${{ needs.release-meta.outputs.is_release == 'true' && needs.release-meta.outputs.tag || '' }}
           releaseName: ${{ needs.release-meta.outputs.is_release == 'true' && format('fin-app {0}', needs.release-meta.outputs.tag) || '' }}
+          # Release body and latest.json notes (the in-app update notice), from release-meta.
+          releaseBody: ${{ needs.release-meta.outputs.is_release == 'true' && needs.release-meta.outputs.notes || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: ${{ needs.release-meta.outputs.is_release == 'true' }}
