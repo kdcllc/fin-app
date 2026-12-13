@@ -510,7 +510,72 @@ export function voidInvoice(
   });
 }
 
-async function issueCreditNote(
+/**
+ * Shared body of every credit note: validates the target invoice, the description, the amount
+ * (`amountOf(balance)`, integer cents, > 0 and at most the balance) and `issueDate`, then inserts
+ * the credit note dated `issueDate` with a number from the business credit series of that date.
+ * Runs on the caller's `tx`; returns the new credit note's id.
+ */
+async function insertCreditNote(
+  tx: Repositories,
+  invoiceId: number,
+  reason: CreditReason,
+  amountOf: (balance: number) => number,
+  description: string,
+  issueDate: string,
+): Promise<number> {
+  const target = await requireRow(tx, invoiceId);
+  if (target.kind !== "invoice") throw new ValidationError("a credit note cannot be credited");
+  if (target.status !== "sent") {
+    throw new ValidationError("only issued invoices can be credited");
+  }
+  if (description.trim() === "") throw new ValidationError("a description is required");
+  const balance = target.total_cents - target.paid_cents - target.credited_cents;
+  const amount = amountOf(balance);
+  if (!isInt(amount) || amount <= 0) throw new ValidationError("amount must be greater than zero");
+  if (amount > balance) throw new ValidationError("amount exceeds the invoice balance");
+  if (typeof issueDate !== "string")
+    throw new ValidationError("issue date must be a YYYY-MM-DD date");
+  assertIsoDate(issueDate, "issue date");
+
+  const business = await requireBusiness(tx, target.business_id);
+  const customer = await requireCustomerOf(tx, target.customer_id, target.business_id);
+  const allocated = await allocateNumber(tx, business, customer, "credit_note", issueDate);
+  const id = await tx.invoices.insertInvoice({
+    business_id: target.business_id,
+    customer_id: target.customer_id,
+    kind: "credit_note",
+    number: allocated.number,
+    status: "sent",
+    issue_date: issueDate,
+    credits_invoice_id: invoiceId,
+    credit_reason: reason,
+    source: "app",
+    tax_rate_bp: 0,
+    discount_kind: "none",
+    discount_value: 0,
+    subtotal_cents: amount,
+    discount_cents: 0,
+    tax_cents: 0,
+    total_cents: amount,
+  });
+  await tx.invoices.replaceLines(id, [
+    {
+      kind: "item",
+      service_date: null,
+      description: description.trim(),
+      quantity_milli: 1000,
+      unit_price_cents: amount,
+      amount_cents: amount,
+      taxable: false,
+    },
+  ]);
+  await raiseNextSeq(tx, business.id, allocated.seq + 1, allocated.year, "credit_note");
+  return id;
+}
+
+/** Issues a credit note dated today in its own transaction; returns its detail. */
+function issueCreditNote(
   repos: Repositories,
   invoiceId: number,
   reason: CreditReason,
@@ -518,52 +583,7 @@ async function issueCreditNote(
   description: string,
 ): Promise<InvoiceDetail> {
   return repos.withTransaction(async (tx) => {
-    const target = await requireRow(tx, invoiceId);
-    if (target.kind !== "invoice") throw new ValidationError("a credit note cannot be credited");
-    if (target.status !== "sent") {
-      throw new ValidationError("only issued invoices can be credited");
-    }
-    if (description.trim() === "") throw new ValidationError("a description is required");
-    const balance = target.total_cents - target.paid_cents - target.credited_cents;
-    const amount = amountOf(balance);
-    if (!isInt(amount) || amount <= 0)
-      throw new ValidationError("amount must be greater than zero");
-    if (amount > balance) throw new ValidationError("amount exceeds the invoice balance");
-
-    const business = await requireBusiness(tx, target.business_id);
-    const customer = await requireCustomerOf(tx, target.customer_id, target.business_id);
-    const today = todayIso();
-    const allocated = await allocateNumber(tx, business, customer, "credit_note", today);
-    const id = await tx.invoices.insertInvoice({
-      business_id: target.business_id,
-      customer_id: target.customer_id,
-      kind: "credit_note",
-      number: allocated.number,
-      status: "sent",
-      issue_date: today,
-      credits_invoice_id: invoiceId,
-      credit_reason: reason,
-      source: "app",
-      tax_rate_bp: 0,
-      discount_kind: "none",
-      discount_value: 0,
-      subtotal_cents: amount,
-      discount_cents: 0,
-      tax_cents: 0,
-      total_cents: amount,
-    });
-    await tx.invoices.replaceLines(id, [
-      {
-        kind: "item",
-        service_date: null,
-        description: description.trim(),
-        quantity_milli: 1000,
-        unit_price_cents: amount,
-        amount_cents: amount,
-        taxable: false,
-      },
-    ]);
-    await raiseNextSeq(tx, business.id, allocated.seq + 1, allocated.year, "credit_note");
+    const id = await insertCreditNote(tx, invoiceId, reason, amountOf, description, todayIso());
     return requireDetail(tx, id);
   });
 }
@@ -590,6 +610,7 @@ export function writeOffInvoice(
  * Issues a `write_off` credit note of exactly `amountCents` (integer cents, at most the invoice
  * balance) on `invoiceId`, dated `issueDate` (YYYY-MM-DD) and described `description`; returns the
  * new credit note's id. Must run inside the caller's `withTransaction` (`tx` is its repositories).
+ * The number comes from the business credit series of `issueDate`'s year.
  */
 export function issueWriteOffInTransaction(
   tx: Repositories,
@@ -598,12 +619,7 @@ export function issueWriteOffInTransaction(
   description: string,
   issueDate: string,
 ): Promise<number> {
-  void tx;
-  void invoiceId;
-  void amountCents;
-  void description;
-  void issueDate;
-  throw new Error("not implemented: issueWriteOffInTransaction");
+  return insertCreditNote(tx, invoiceId, "write_off", () => amountCents, description, issueDate);
 }
 
 // ---------------------------------------------------------------- duplicate

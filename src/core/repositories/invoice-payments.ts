@@ -178,8 +178,19 @@ export function createInvoicePaymentsRepo(db: Database): InvoicePaymentsRepo {
       ]);
     },
 
-    listDepositBusinesses() {
-      return Promise.reject(new Error("not implemented: listDepositBusinesses"));
+    listDepositBusinesses(transactionId) {
+      return db.select<{ business_id: number; business_name: string }>(
+        `SELECT b.id AS business_id, b.name AS business_name
+         FROM businesses b
+         WHERE b.archived = 0
+           AND EXISTS (
+             SELECT 1 FROM splits s
+             JOIN business_deposit_accounts d ON d.account_id = s.account_id
+             WHERE d.business_id = b.id AND s.transaction_id = ? AND s.amount_cents > 0
+           )
+         ORDER BY b.is_default DESC, b.name, b.id`,
+        [transactionId],
+      );
     },
   };
 }
