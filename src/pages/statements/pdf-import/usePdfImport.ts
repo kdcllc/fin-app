@@ -6,7 +6,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   diagnosePdfSetup,
+  isPdfEngineMissing,
   majorityKind,
+  pdfEngineMessage,
   pdfReviewReadiness,
   pdfSetupMessage,
   readPdfAgain,
@@ -14,9 +16,11 @@ import {
   runPdfImport,
   type LlmModelInfo,
   type LlmProvider,
+  type OcrModelStatus,
   type PdfExtractionMethod,
   type PdfImportRun,
   type PdfImportStep,
+  type PdfInstallKind,
   type PdfPipelineOptions,
   type PdfPort,
   type PdfProgress,
@@ -54,6 +58,23 @@ export const PDF_METHOD_LABELS: Record<PdfExtractionMethod, string> = {
   vision: "Vision",
 };
 
+/** One progress event of the OCR model download (bytes of the named file). */
+export interface OcrDownloadProgress {
+  name: string;
+  received: number;
+  total: number;
+}
+
+/** Downloads the OCR models (the shape of `downloadOcrModels` in `src/pdf-file.ts`). */
+export type OcrModelsDownloader = (
+  onProgress: (p: OcrDownloadProgress) => void,
+) => Promise<OcrModelStatus>;
+
+/** How this copy was started, when the caller does not say: `npm run tauri dev` or a build. */
+const DEFAULT_INSTALL: PdfInstallKind = import.meta.env.DEV ? "dev" : "release";
+
+const OCR_DOWNLOAD_TEXT = "Downloading the OCR models (about 12 MB)";
+
 export interface PdfSetupStatus {
   result: PdfSetupProbeResult;
   state: PdfSetupState;
@@ -68,6 +89,13 @@ export interface UsePdfImportOptions {
   probe?: () => Promise<PdfSetupProbeResult>;
   /** Called with every run the hook adopts (not with re-assemblies). */
   onRunAdopted?: (run: PdfImportRun) => void;
+  /**
+   * Downloads the OCR models when a scan needs them and no vision model is ready; absent:
+   * no automatic download (the setup message points to Settings instead).
+   */
+  downloadOcr?: OcrModelsDownloader;
+  /** Which PDF-reader setup message to show when PDFium is missing (default from the build). */
+  install?: PdfInstallKind;
 }
 
 export interface PdfImportState {
@@ -87,6 +115,8 @@ export interface PdfImportState {
   setConfirmed: (confirmed: boolean) => void;
   /** Request id of the running vision step, for provider cancel; null otherwise. */
   activeRequest: string | null;
+  /** The OCR models are downloading before the read (busy, no Cancel, no Read again). */
+  downloadingOcr: boolean;
   readiness: PdfReviewReadiness;
   setupMessage: PdfSetupMessage | null;
   methodLabel: string;
@@ -254,6 +284,12 @@ function diagnose(input: PdfSetupInput): PdfSetupState {
   }
 }
 
+function downloadStatusText(progress: OcrDownloadProgress | null): string {
+  if (progress === null) return `${OCR_DOWNLOAD_TEXT}…`;
+  const percent = progress.total === 0 ? 0 : Math.floor((progress.received * 100) / progress.total);
+  return `${OCR_DOWNLOAD_TEXT} — ${progress.name} ${percent}%`;
+}
+
 function statusTextFor(step: PdfImportStep | null, progress: PdfProgress | null): string {
   const part = (done: number, total: number) => Math.min(done + 1, total);
   if (step === "text") return "Reading the text layer…";
@@ -299,6 +335,8 @@ export function usePdfImport({
   llm,
   probe,
   onRunAdopted,
+  downloadOcr,
+  install,
 }: UsePdfImportOptions): PdfImportState {
   const [path, setPath] = useState<string | null>(null);
   const [doc, setDoc] = useState<PdfTextDocument | null>(null);
@@ -312,6 +350,9 @@ export function usePdfImport({
   const [confirmed, setConfirmed] = useState(false);
   const [activeRequest, setActiveRequest] = useState<string | null>(null);
   const [activeProvider, setActiveProvider] = useState<LlmProvider | null>(null);
+  const [engineMissing, setEngineMissing] = useState(false);
+  const [downloadingOcr, setDownloadingOcr] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<OcrDownloadProgress | null>(null);
 
   const seq = useRef(0);
   const mounted = useRef(true);
@@ -323,9 +364,12 @@ export function usePdfImport({
   const setupRef = useRef<PdfSetupStatus | null>(null);
   const kindRef = useRef<StatementKind | null>(null);
   const busyRef = useRef(false);
-  const deps = useRef({ repos, pdfPort, llm, probe, onRunAdopted });
+  /** The OCR model download in flight (at most one) and the open whose panel shows it. */
+  const download = useRef<Promise<OcrModelStatus> | null>(null);
+  const downloadSeq = useRef(0);
+  const deps = useRef({ repos, pdfPort, llm, probe, onRunAdopted, downloadOcr });
   useEffect(() => {
-    deps.current = { repos, pdfPort, llm, probe, onRunAdopted };
+    deps.current = { repos, pdfPort, llm, probe, onRunAdopted, downloadOcr };
   });
 
   const setRun = useCallback((next: PdfImportRun | null) => {
@@ -486,6 +530,73 @@ export function usePdfImport({
     [setBusyBoth, setRun],
   );
 
+  /**
+   * Downloads the OCR models first when a scan needs them: no text layer, no vision model
+   * ready, the models missing, and a downloader given. `skip`: nothing to download; `done`:
+   * downloaded and the setup probed again (still busy, so the caller reads next); `stop`: the
+   * download failed (error shown, not busy) or a newer open, reset or unmount won.
+   */
+  const ensureOcrModels = useCallback(
+    async (mySeq: number, status: PdfSetupStatus): Promise<"skip" | "done" | "stop"> => {
+      const d = docRef.current;
+      const downloader = deps.current.downloadOcr;
+      if (
+        d === null ||
+        d.has_text_layer ||
+        status.state.kind === "ready" ||
+        status.result.ocr_installed ||
+        downloader === undefined
+      ) {
+        return "skip";
+      }
+      const live = () => mounted.current && mySeq === seq.current;
+      setBusyBoth(true);
+      setError(null);
+      setDownloadProgress(null);
+      setDownloadingOcr(true);
+      // At most one download: a newer open joins the one in flight instead of starting another.
+      downloadSeq.current = mySeq;
+      let running = download.current;
+      if (running === null) {
+        const onProgress = (p: OcrDownloadProgress) => {
+          if (mounted.current && downloadSeq.current === seq.current) setDownloadProgress(p);
+        };
+        let started: Promise<OcrModelStatus>;
+        try {
+          started = downloader(onProgress);
+        } catch (e) {
+          started = Promise.reject(e);
+        }
+        const clear = () => {
+          if (download.current === started) download.current = null;
+        };
+        void started.then(clear, clear);
+        download.current = started;
+        running = started;
+      }
+      try {
+        await running;
+      } catch (e) {
+        if (live()) {
+          setError(
+            `The OCR models couldn't be downloaded: ${errorMessage(e)}. Check your internet connection and press Check again.`,
+          );
+          setBusyBoth(false);
+        }
+        return "stop";
+      } finally {
+        if (live()) {
+          setDownloadingOcr(false);
+          setDownloadProgress(null);
+        }
+      }
+      if (!live()) return "stop";
+      await probeSetup(mySeq);
+      return live() ? "done" : "stop";
+    },
+    [probeSetup, setBusyBoth],
+  );
+
   const reset = useCallback(() => {
     seq.current += 1;
     abortCurrent();
@@ -503,6 +614,9 @@ export function usePdfImport({
     setChecking(false);
     setActiveRequest(null);
     setActiveProvider(null);
+    setEngineMissing(false);
+    setDownloadingOcr(false);
+    setDownloadProgress(null);
   }, [abortCurrent, setBusyBoth, setRun, setSetup]);
 
   const open = useCallback(
@@ -517,7 +631,10 @@ export function usePdfImport({
         d = await deps.current.pdfPort.extractText(nextPath);
       } catch (e) {
         if (mounted.current && mySeq === seq.current) {
-          setError(errorMessage(e));
+          const message = errorMessage(e);
+          // A missing PDF reader gets setup guidance (with Check again), not the raw error.
+          if (isPdfEngineMissing(message)) setEngineMissing(true);
+          else setError(message);
           setBusyBoth(false);
         }
         return;
@@ -525,12 +642,14 @@ export function usePdfImport({
       if (!mounted.current || mySeq !== seq.current) return;
       docRef.current = d;
       setDoc(d);
-      await probeSetup(mySeq);
+      const status = await probeSetup(mySeq);
+      if (!mounted.current || mySeq !== seq.current) return;
+      if (status !== null && (await ensureOcrModels(mySeq, status)) === "stop") return;
       if (!mounted.current || mySeq !== seq.current) return;
       busyRef.current = false;
       await execute("fresh");
     },
-    [execute, probeSetup, reset, setBusyBoth],
+    [ensureOcrModels, execute, probeSetup, reset, setBusyBoth],
   );
 
   const readAgain = useCallback(async () => {
@@ -551,15 +670,36 @@ export function usePdfImport({
   }, [probeSetup]);
 
   const checkAgain = useCallback(async () => {
-    if (pathRef.current === null || docRef.current === null) return;
-    const mySeq = seq.current;
-    const status = await probeSetup(mySeq);
-    if (status === null || mySeq !== seq.current || !mounted.current) return;
-    const previous = runRef.current;
-    if (status.state.kind === "ready" && previous?.outcome.status !== "ok") {
-      await execute("again");
+    const p = pathRef.current;
+    if (p === null || download.current !== null) return;
+    if (docRef.current === null) {
+      // The PDF could not be opened (the PDF reader was missing): open it again.
+      if (!busyRef.current) await open(p);
+      return;
     }
-  }, [execute, probeSetup]);
+    const mySeq = seq.current;
+    const live = () => mounted.current && mySeq === seq.current;
+    const status = await probeSetup(mySeq);
+    if (status === null || !live()) return;
+    const previous = runRef.current;
+    const notRead = previous === null || previous.outcome.status !== "ok";
+    if (status.state.kind === "ready") {
+      if (notRead) await execute("again");
+      return;
+    }
+    const d = docRef.current;
+    if (d === null || d.has_text_layer || busyRef.current) return;
+    if (status.result.ocr_installed) {
+      // The OCR models were installed some other way (e.g. Settings): read the scan with OCR.
+      if (notRead) await execute("fresh");
+      return;
+    }
+    const downloaded = await ensureOcrModels(mySeq, status);
+    if (downloaded !== "done" || !live()) return;
+    busyRef.current = false;
+    if (notRead) await execute("fresh");
+    else setBusyBoth(false);
+  }, [ensureOcrModels, execute, open, probeSetup, setBusyBoth]);
 
   const setKind = useCallback(
     (kind: StatementKind | null) => {
@@ -578,9 +718,13 @@ export function usePdfImport({
   const visionReady =
     setup !== null && setup.state.kind === "ready" && setup.result.vision !== null;
   const canReadAgain =
-    !busy && doc !== null && (visionReady || (!hasTextLayer && ocrInstalled) || hasTextLayer);
+    !busy &&
+    !downloadingOcr &&
+    doc !== null &&
+    (visionReady || (!hasTextLayer && ocrInstalled) || hasTextLayer);
   const canCancel =
     busy &&
+    !downloadingOcr &&
     (step === "ocr" ||
       (step === "vision" &&
         activeRequest !== null &&
@@ -601,17 +745,25 @@ export function usePdfImport({
     confirmed,
     setConfirmed,
     activeRequest,
+    downloadingOcr,
     readiness: pdfReviewReadiness(run?.outcome ?? null),
-    setupMessage: setup !== null ? pdfSetupMessage(setup.state) : null,
-    methodLabel:
-      run !== null
+    setupMessage: engineMissing
+      ? pdfEngineMessage(install ?? DEFAULT_INSTALL)
+      : setup !== null
+        ? pdfSetupMessage(setup.state)
+        : null,
+    methodLabel: downloadingOcr
+      ? PDF_METHOD_LABELS.ocr
+      : run !== null
         ? PDF_METHOD_LABELS[run.outcome.method]
         : step === "vision"
           ? PDF_METHOD_LABELS.vision
           : step === "ocr"
             ? PDF_METHOD_LABELS.ocr
             : PDF_METHOD_LABELS.text,
-    statusText: statusTextFor(step, progress),
+    statusText: downloadingOcr
+      ? downloadStatusText(downloadProgress)
+      : statusTextFor(step, progress),
     canReadAgain,
     canCancel,
     open,

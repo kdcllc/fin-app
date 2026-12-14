@@ -31,6 +31,7 @@ import {
   type LineDecision,
   type ParsedStatementFile,
   type PdfImportRun,
+  type PdfInstallKind,
   type PdfPort,
   type PdfSetupProbeResult,
   type PlanLineStatus,
@@ -57,7 +58,7 @@ import {
   type DataTableColumn,
 } from "../components";
 import { readStatementFile } from "../statement-file";
-import { tauriPdfPort } from "../pdf-file";
+import { downloadOcrModels, tauriPdfPort } from "../pdf-file";
 import { WizardSteps } from "./statements/WizardSteps";
 import { PdfImportPanel } from "./statements/pdf-import/PdfImportPanel";
 import { PdfSetupHelp } from "./statements/pdf-import/PdfSetupHelp";
@@ -65,6 +66,7 @@ import {
   PDF_METHOD_LABELS,
   usePdfImport,
   type LlmConfig,
+  type OcrModelsDownloader,
 } from "./statements/pdf-import/usePdfImport";
 import { archiveFeedback, archiveSource } from "./import/archive-source";
 
@@ -77,6 +79,13 @@ export interface StatementsPageProps {
   readFile?: (path: string) => Promise<Uint8Array>;
   /** PDF access (defaults to the Tauri `pdf_*` / `ocr_*` commands). */
   pdfPort?: PdfPort;
+  /**
+   * Downloads the OCR models when a scan needs them. Defaults to the Tauri download only when
+   * `pdfPort` is not given (a caller with its own port gets no automatic download).
+   */
+  downloadOcrModels?: OcrModelsDownloader;
+  /** Which PDF-reader setup message to show when PDFium is missing (default from the build). */
+  pdfInstall?: PdfInstallKind;
   /**
    * The configured model for reading PDFs. `undefined` probes the AI settings and Ollama;
    * `null` means no model is configured. `capabilities` is the model's capability list when
@@ -234,7 +243,9 @@ export function StatementsPage({
   onReconcile,
   pickStatementPath,
   readFile,
-  pdfPort = tauriPdfPort,
+  pdfPort: pdfPortProp,
+  downloadOcrModels: downloadOcrModelsProp,
+  pdfInstall,
   llm,
   pdfSetupProbe,
   onOpenPage,
@@ -284,11 +295,17 @@ export function StatementsPage({
   const [committed, setCommitted] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState<number | null>(null);
   const [reconcileOffer, setReconcileOffer] = useState<{ id: number; name: string } | null>(null);
+  const pdfPort = pdfPortProp ?? tauriPdfPort;
+  // The real app (no port given) downloads the OCR models itself; a fake port never reaches Tauri.
+  const downloadOcr =
+    downloadOcrModelsProp ?? (pdfPortProp === undefined ? downloadOcrModels : undefined);
   const pdf = usePdfImport({
     repos,
     pdfPort,
     llm,
     ...(pdfSetupProbe !== undefined ? { probe: pdfSetupProbe } : {}),
+    ...(downloadOcr !== undefined ? { downloadOcr } : {}),
+    ...(pdfInstall !== undefined ? { install: pdfInstall } : {}),
     onRunAdopted: adoptRun,
   });
   const pdfBusy = pdf.busy;
