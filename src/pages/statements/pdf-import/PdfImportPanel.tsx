@@ -81,8 +81,8 @@ function ReadinessLine({ readiness }: { readiness: PdfReviewReadiness }) {
       return (
         <div className="statements-pdf__readiness statements-pdf__readiness--confirm">
           <p>
-            The balances don&apos;t add up, so check each line against your statement before
-            importing.
+            Some checks failed or a balance is missing, so check each line against your statement
+            before importing.
           </p>
           <ul>
             {readiness.reasons.map((r, i) => (

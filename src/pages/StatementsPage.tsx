@@ -953,7 +953,7 @@ export function StatementsPage({
         </ul>
       </InlineAlert>
     ) : format === "pdf" && pdf.readiness.level === "needs_confirmation" ? (
-      <InlineAlert tone="warning" title="The balances don't add up">
+      <InlineAlert tone="warning" title="Check these lines before importing">
         <ul className="statements-review__warnings">
           {pdf.readiness.reasons.map((r, i) => (
             <li key={i}>{r}</li>

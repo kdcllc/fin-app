@@ -121,7 +121,7 @@ describe("PdfImportPanel readiness line", () => {
       readiness: { level: "needs_confirmation", reasons: ["The balance equation failed"] },
     });
     const line = screen.getByText(
-      "The balances don't add up, so check each line against your statement before importing.",
+      "Some checks failed or a balance is missing, so check each line against your statement before importing.",
     );
     expect(
       within(line.parentElement as HTMLElement).getByText("The balance equation failed"),

@@ -373,7 +373,7 @@ describe("StatementsPage PDF path", () => {
         .getAllByRole("listitem")
         .some((li) => li.textContent?.includes("✗") && /Balance equation/.test(li.textContent)),
     ).toBe(true);
-    expect(screen.getByText(/The balances don't add up/)).toBeTruthy();
+    expect(screen.getByText(/Some checks failed or a balance is missing/)).toBeTruthy();
     // no model: setup guidance with the pull command, and no gate-failed Review block
     expect(await screen.findByText("No AI model installed")).toBeTruthy();
     expect(screen.getByText("ollama pull qwen3.5:9b")).toBeTruthy();
