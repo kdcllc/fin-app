@@ -95,9 +95,16 @@ export interface StatementImportPlan {
 }
 export interface PdfImportMeta {
   method: PdfExtractionMethod;
-  opening_balance_cents: number;
-  opening_balance_date: string;
+  /** Opening balance in integer cents; null when the PDF showed none (stored as NULL). */
+  opening_balance_cents: number | null;
+  /** Date (YYYY-MM-DD) of the opening balance; null when the PDF showed none. */
+  opening_balance_date: string | null;
   checks: PdfGateResult;
+  /**
+   * The user ticked "I checked these lines against my statement" for a PDF whose balance
+   * equation failed or whose balance was missing. Absent = false.
+   */
+  confirmed_by_user?: boolean;
 }
 export type LineDecision =
   | { action: "import"; counterpart_account_id: number; payee_name: string | null }

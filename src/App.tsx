@@ -574,6 +574,7 @@ function CorePinnedPage({
           repos={repos}
           onBusyChange={onBusyChange}
           onReconcile={onReconcile}
+          onOpenPage={onOpenPage}
           active={active}
         />
       );

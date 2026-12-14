@@ -47,7 +47,13 @@ const NOT_PDF_MSG: &str = "not a PDF";
 
 /// PDFium is not thread-safe: every PDFium call in this module holds this lock.
 static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
-static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
+/// Process-wide PDFium binding. Only a successful bind is kept, for the life of the process;
+/// a failed bind is not stored, so the next call retries the candidate directories (PDFium
+/// fetched while the app runs is found without a restart).
+static PDFIUM: OnceLock<Pdfium> = OnceLock::new();
+/// Serialises bind attempts so two threads never bind at once. Deliberately separate from
+/// `PDFIUM_LOCK`: callers call `pdfium()` while holding that lock, so taking it here would deadlock.
+static PDFIUM_INIT: Mutex<()> = Mutex::new(());
 
 /// Record the Tauri resource `pdfium/` directory (called once at app setup).
 pub(crate) fn set_resource_dir(dir: PathBuf) {
@@ -86,12 +92,29 @@ fn bind_from(dirs: &[PathBuf]) -> Result<Pdfium, String> {
     ))
 }
 
-/// Lazy, process-wide PDFium binding.
+/// Return the value in `cell`, or run `init` under `guard` and store its value on `Ok`.
+/// An `Err` is returned without storing anything, so a later call runs `init` again.
+fn get_or_try_init<'a, T>(
+    cell: &'a OnceLock<T>,
+    guard: &Mutex<()>,
+    init: impl FnOnce() -> Result<T, String>,
+) -> Result<&'a T, String> {
+    if let Some(v) = cell.get() {
+        return Ok(v);
+    }
+    let _g = guard.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(v) = cell.get() {
+        return Ok(v);
+    }
+    let value = init()?;
+    Ok(cell.get_or_init(|| value))
+}
+
+/// Lazy, process-wide PDFium binding. A success is kept for the life of the process; a
+/// failure is not cached and is retried on the next call. Takes `PDFIUM_INIT`, never
+/// `PDFIUM_LOCK`, so it is safe to call while holding `lock_pdfium()`.
 pub(crate) fn pdfium() -> Result<&'static Pdfium, String> {
-    PDFIUM
-        .get_or_init(|| bind_from(&candidate_dirs()))
-        .as_ref()
-        .map_err(Clone::clone)
+    get_or_try_init(&PDFIUM, &PDFIUM_INIT, || bind_from(&candidate_dirs()))
 }
 
 /// Hold for every direct PDFium call, including test helpers in other modules
@@ -376,6 +399,7 @@ pub async fn pdf_render_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn ci() -> bool {
@@ -503,6 +527,44 @@ mod tests {
             Err(e) if ci() => panic!("pdfium should bind under CI: {e}"),
             Err(e) => eprintln!("SKIP pdfium_binds_fetched_library: {e}"),
         }
+    }
+
+    #[test]
+    fn get_or_try_init_does_not_cache_a_failure() {
+        let cell: OnceLock<u32> = OnceLock::new();
+        let guard = Mutex::new(());
+        let calls = Cell::new(0);
+        let err = get_or_try_init(&cell, &guard, || {
+            calls.set(calls.get() + 1);
+            Err("PDFium library not found; tried: x".to_string())
+        });
+        assert_eq!(err, Err("PDFium library not found; tried: x".to_string()));
+        assert!(cell.get().is_none());
+        let ok = get_or_try_init(&cell, &guard, || {
+            calls.set(calls.get() + 1);
+            Ok(7)
+        });
+        assert_eq!(ok, Ok(&7));
+        assert_eq!(cell.get(), Some(&7));
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn get_or_try_init_keeps_a_success_without_running_init_again() {
+        let cell: OnceLock<u32> = OnceLock::new();
+        let guard = Mutex::new(());
+        let calls = Cell::new(0);
+        let first = get_or_try_init(&cell, &guard, || {
+            calls.set(calls.get() + 1);
+            Ok(1)
+        });
+        assert_eq!(first, Ok(&1));
+        let second = get_or_try_init(&cell, &guard, || {
+            calls.set(calls.get() + 1);
+            Ok(2)
+        });
+        assert_eq!(second, Ok(&1));
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]

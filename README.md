@@ -197,22 +197,42 @@ The rest of this section describes every page in detail.
   imported, OFX/QFX/CSV files over 10 MiB are refused, PDFs over 25 MiB or 60 pages are
   refused, and investment (INVSTMTRS) statements are not
   imported.
-  PDF statements are read into the same review. Math gate checks (balance
-  equation, running balance, statement period, and coverage) must pass before a PDF
-  can reach Review; a PDF that fails them stays on the import screen with the failed
-  checks shown. From there you can use "Try OCR" (needs the OCR models from Settings),
-  "Learn layout with AI" (PDFs with a text layer), or "Try vision model" (the last two
-  need a local Ollama model). When a PDF fails the checks, a hint recommends the
-  retry: "Learn layout with AI" for a PDF with a text layer (or Settings → AI assistant
-  when no model is set), "Try OCR" for a scanned PDF. While a PDF is being read, a
-  status line shows the current step ("Running OCR — page N of M", "Learning layout
-  with AI…", or "Reading pages with the vision model — part N of M") and the elapsed
-  time. An OCR run can be cancelled; it stops after the current page and shows
-  "Cancelled", and the previous result stays. "Learn layout with AI" and "Try vision
-  model" runs can also be cancelled when the AI provider supports it. A "Save this layout for future
-  statements" checkbox remembers the column layout. The Statements and Import pages
-  keep their state when you switch to another page and back; a running OCR continues
-  meanwhile, and Statements refreshes its accounts and history on return.
+  PDF statements are read into the same review, automatically when you choose the file.
+  fin-app reads the PDF's text layer first and stops there when the checks (balance
+  equation, running balance, statement period, and coverage) pass. Otherwise it reads
+  the pages with the Statements model when that is a local Ollama model that reads
+  images; a scanned PDF with no such model is read with OCR instead (when the OCR models
+  aren't installed, fin-app downloads them first, about 12 MB; they can also be
+  downloaded from Settings). The best result is kept and its checks are shown. A vision
+  read also shows "Lines per page" (lines and items not read on each page, and the bank
+  or card label the model gave it); the statement is assembled as bank or card by the
+  majority of those labels, and choosing an asset or liability target account
+  re-assembles it as bank or card without a new model call. "Read again" reads the
+  pages with the vision model again and keeps the better result (with no model ready
+  it repeats the whole read). Review opens for any PDF a statement was read from: when
+  only checks other than the balance equation fail, Review lists them and the import
+  goes ahead; when the balance equation fails or a balance is missing, Import needs
+  "I checked these lines against my statement" ticked first, and the tick is stored
+  with the import. When no vision model is ready and the PDF did not pass the checks,
+  the panel says why (Ollama isn't running, no model installed, no Statements model
+  chosen, or the chosen model isn't installed or can't read images), shows the
+  `ollama pull` command to copy when no vision model is installed, and offers "Check
+  again" (and "Open AI settings", except when Ollama has no models yet), which reads the
+  PDF with the model once it is ready. If the OCR model download fails, the panel shows
+  the error and "Check again" downloads them again. When the PDF reader (the PDFium
+  library) is missing, the panel says so instead of showing an error: a development
+  copy shows the `node scripts/fetch-pdfium.mjs` command to copy, an installed copy says
+  to reinstall fin-app, and "Check again" opens the PDF again. While a PDF
+  is being read, a status line shows the current step ("Downloading the OCR models
+  (about 12 MB)…" with each file's percentage, "Reading the text layer…",
+  "Running OCR — page N of M", or "Reading pages with the vision model — part N of M")
+  and the elapsed time. An OCR run can be cancelled; it stops after the current page
+  and shows "Cancelled", and the previous result stays. Vision model runs can also be
+  cancelled when the AI provider supports it. A "Save this layout for future
+  statements" checkbox remembers the column layout when a PDF passes the checks
+  without the vision model. The Statements and Import pages keep their state when you
+  switch to another page and back; a running OCR continues meanwhile, and Statements
+  refreshes its accounts and history on return.
 - **Manage Entities** — manage payees, accounts, and categories on tabs, each with a
   search box (case- and accent-insensitive, shows "N of M", Esc clears). Selecting a row
   opens a transactions pane (date, account, payee, category, memo, amount; sortable, with
@@ -393,8 +413,8 @@ See the [Tauri Linux prerequisites](https://tauri.app/start/prerequisites/) for 
 
 | Command                                                            | What it does                                                                                                                               |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `npm install`                                                      | Install JS dependencies                                                                                                                    |
-| `npm run tauri dev`                                                | Launch the desktop app with hot reload (Vite on :1420)                                                                                     |
+| `npm install`                                                      | Install JS dependencies and fetch PDFium (see [PDF import and OCR setup](#pdf-import-and-ocr-setup))                                       |
+| `npm run tauri dev`                                                | Fetch PDFium if missing, then launch the desktop app with hot reload (Vite on :1420)                                                       |
 | `npm run tauri build`                                              | Build the release binary + installers (`src-tauri/target/release`)                                                                         |
 | `npm run dev`                                                      | Frontend-only Vite dev server                                                                                                              |
 | `npm run build`                                                    | Type-check (`tsc`) and build the frontend bundle                                                                                           |
@@ -407,11 +427,17 @@ See the [Tauri Linux prerequisites](https://tauri.app/start/prerequisites/) for 
 
 ### PDF import and OCR setup
 
-PDF statement import needs the PDFium library: run `node scripts/fetch-pdfium.mjs` to
-put it in `src-tauri/pdfium/`, which `npm run tauri dev` and builds use. Optionally run
+PDF statement import needs the PDFium library in `src-tauri/pdfium/`, which
+`npm run tauri dev` and builds use. `npm install` (its `postinstall` script) and
+`npm run tauri dev` (its `npm run pdfium:dev` step) fetch it automatically for this
+computer's platform: the pinned release, checked against its SHA-256, and skipped when
+it is already present. The automatic fetch does nothing when `CI` is set (to anything
+but empty, `0` or `false`) or when `FIN_SKIP_PDFIUM=1`, and a failed download prints a
+warning instead of failing the install. Run `node scripts/fetch-pdfium.mjs` to fetch it
+by hand or to retry after that warning. Optionally run
 `node scripts/fetch-ocr-models.mjs` to fetch the OCR models for the OCR tests (point
-`OCRS_MODEL_DIR` at the directory); the app can instead download the models from
-Settings.
+`OCRS_MODEL_DIR` at the directory); the app downloads the models itself the first time
+a scanned PDF needs them, and they can also be downloaded from Settings.
 
 In dev builds the OCR and PDF crates are compiled optimised (one
 `[profile.dev.package.<crate>]` table per crate in `src-tauri/Cargo.toml`), so OCR in

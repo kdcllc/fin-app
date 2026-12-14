@@ -2,6 +2,13 @@
 // Fetch the pinned PDFium shared library (bblanchon/pdfium-binaries) into src-tauri/pdfium/.
 // Usage: node scripts/fetch-pdfium.mjs [--target linux-x64|win-x64|mac-arm64|mac-x64]
 //                                      [--out <dir>] [--expect-sha256 <hex>]
+//                                      [--soft] [--base-url <url>]
+// --soft: for automatic runs (npm postinstall, `npm run pdfium:dev` before `tauri dev`). It does
+//   nothing when CI is set (to anything but "", "0" or "false") or FIN_SKIP_PDFIUM=1, and any
+//   download, hash, extraction, platform or install failure prints a warning with the retry
+//   command and exits 0 instead of 1. Argument errors still exit 1.
+// --base-url: for tests only; replaces the release base URL the archive is fetched from. The
+//   pinned SHA-256 is still enforced for every base URL.
 // Node >= 20, no npm deps; extraction uses the system `tar`.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -54,14 +61,25 @@ function fail(msg) {
   process.exit(1);
 }
 
+/** A failure after argument parsing: exit 1 through fail() in strict mode, a warning in --soft. */
+class InstallError extends Error {}
+
+function stop(msg) {
+  throw new InstallError(msg);
+}
+
+const errorMessage = (e) => (e instanceof Error ? e.message : String(e));
+
 function parseArgs(argv) {
   const opts = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--target" || a === "--out" || a === "--expect-sha256") {
+    if (a === "--target" || a === "--out" || a === "--expect-sha256" || a === "--base-url") {
       const v = argv[++i];
       if (v === undefined) fail(`${a} needs a value`);
       opts[a.slice(2)] = v;
+    } else if (a === "--soft") {
+      opts.soft = true;
     } else {
       fail(`unknown argument: ${a}`);
     }
@@ -75,80 +93,132 @@ function detectTarget() {
   if (platform === "win32" && arch === "x64") return "win-x64";
   if (platform === "darwin" && arch === "arm64") return "mac-arm64";
   if (platform === "darwin" && arch === "x64") return "mac-x64";
-  return fail(`unsupported platform ${platform}/${arch}; pass --target`);
+  return stop(`unsupported platform ${platform}/${arch}; pass --target`);
+}
+
+/** Why a --soft run should do nothing here, or null. */
+function softSkipReason(env) {
+  const ci = env.CI;
+  if (ci !== undefined && !["", "0", "false"].includes(ci.toLowerCase())) {
+    return `CI is set to "${ci}"; CI fetches PDFium in its own step`;
+  }
+  if (env.FIN_SKIP_PDFIUM === "1") return "FIN_SKIP_PDFIUM=1";
+  return null;
 }
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
 const opts = parseArgs(process.argv.slice(2));
-const targetName = opts.target ?? detectTarget();
-const target = TARGETS[targetName];
-if (!target) fail(`unknown --target ${targetName}; expected ${Object.keys(TARGETS).join("|")}`);
+const soft = opts.soft === true;
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const outDir = resolve(opts.out ?? join(root, "src-tauri", "pdfium"));
-const expected = (opts["expect-sha256"] ?? target.sha256).toLowerCase();
-const libPath = join(outDir, target.lib);
-const stampPath = join(outDir, `${target.lib}.stamp.json`);
+async function install() {
+  const targetName = opts.target ?? detectTarget();
+  const target = TARGETS[targetName];
+  if (!target) fail(`unknown --target ${targetName}; expected ${Object.keys(TARGETS).join("|")}`);
 
-// Idempotence: skip when the library is present and matches the recorded hash for this pin.
-if (existsSync(libPath) && existsSync(stampPath)) {
-  try {
-    const stamp = JSON.parse(readFileSync(stampPath, "utf8"));
-    if (
-      stamp.tag === TAG &&
-      stamp.archiveSha256 === expected &&
-      stamp.libSha256 === sha256(readFileSync(libPath))
-    ) {
-      console.log(`fetch-pdfium: skipped, ${libPath} already present (${TAG}, hash matches)`);
-      process.exit(0);
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const outDir = resolve(opts.out ?? join(root, "src-tauri", "pdfium"));
+  const expected = (opts["expect-sha256"] ?? target.sha256).toLowerCase();
+  const libPath = join(outDir, target.lib);
+  const stampPath = join(outDir, `${target.lib}.stamp.json`);
+
+  // Idempotence: skip when the library is present and matches the recorded hash for this pin.
+  if (existsSync(libPath) && existsSync(stampPath)) {
+    try {
+      const stamp = JSON.parse(readFileSync(stampPath, "utf8"));
+      if (
+        stamp.tag === TAG &&
+        stamp.archiveSha256 === expected &&
+        stamp.libSha256 === sha256(readFileSync(libPath))
+      ) {
+        console.log(`fetch-pdfium: skipped, ${libPath} already present (${TAG}, hash matches)`);
+        process.exit(0);
+      }
+    } catch {
+      // unreadable stamp: fall through and re-download
     }
-  } catch {
-    // unreadable stamp: fall through and re-download
   }
-}
 
-const url = `${BASE}/${target.asset}`;
-console.log(`fetch-pdfium: downloading ${url}`);
-let archive;
-try {
-  const res = await fetch(url);
-  if (!res.ok) fail(`download failed: HTTP ${res.status} for ${url}`);
-  archive = Buffer.from(await res.arrayBuffer());
-} catch (e) {
-  fail(`download failed: ${e instanceof Error ? e.message : String(e)}`);
-}
-
-const actual = sha256(archive);
-if (actual !== expected) {
-  fail(`SHA-256 mismatch for ${target.asset}: expected ${expected}, got ${actual}`);
-}
-
-const work = mkdtempSync(join(tmpdir(), "fin-pdfium-"));
-try {
-  const archivePath = join(work, target.asset);
-  writeFileSync(archivePath, archive);
+  const base = (opts["base-url"] ?? BASE).replace(/\/+$/, "");
+  const url = `${base}/${target.asset}`;
+  console.log(`fetch-pdfium: downloading ${url}`);
+  let res;
   try {
-    execFileSync("tar", ["-xzf", archivePath, "-C", work, target.inner], { stdio: "pipe" });
+    res = await fetch(url);
   } catch (e) {
-    fail(`tar extraction failed: ${e instanceof Error ? e.message : String(e)}`);
+    stop(`download failed: ${errorMessage(e)}`);
   }
-  mkdirSync(outDir, { recursive: true });
-  copyFileSync(join(work, target.inner), libPath);
-  writeFileSync(
-    stampPath,
-    JSON.stringify(
-      {
-        tag: TAG,
-        asset: target.asset,
-        archiveSha256: actual,
-        libSha256: sha256(readFileSync(libPath)),
-      },
-      null,
-      2,
-    ) + "\n",
-  );
-  console.log(`fetch-pdfium: installed ${libPath}`);
-} finally {
-  rmSync(work, { recursive: true, force: true });
+  if (!res.ok) stop(`download failed: HTTP ${res.status} for ${url}`);
+  let archive;
+  try {
+    archive = Buffer.from(await res.arrayBuffer());
+  } catch (e) {
+    stop(`download failed: ${errorMessage(e)}`);
+  }
+
+  const actual = sha256(archive);
+  if (actual !== expected) {
+    stop(`SHA-256 mismatch for ${target.asset}: expected ${expected}, got ${actual}`);
+  }
+
+  const work = mkdtempSync(join(tmpdir(), "fin-pdfium-"));
+  let copied = false;
+  try {
+    const archivePath = join(work, target.asset);
+    writeFileSync(archivePath, archive);
+    try {
+      execFileSync("tar", ["-xzf", archivePath, "-C", work, target.inner], { stdio: "pipe" });
+    } catch (e) {
+      stop(`tar extraction failed: ${errorMessage(e)}`);
+    }
+    mkdirSync(outDir, { recursive: true });
+    copied = true;
+    copyFileSync(join(work, target.inner), libPath);
+    // The stamp is written only after the library is copied, so a later run never skips a
+    // partial install.
+    writeFileSync(
+      stampPath,
+      JSON.stringify(
+        {
+          tag: TAG,
+          asset: target.asset,
+          archiveSha256: actual,
+          libSha256: sha256(readFileSync(libPath)),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    console.log(`fetch-pdfium: installed ${libPath}`);
+  } catch (e) {
+    if (copied) {
+      for (const p of [libPath, stampPath]) {
+        try {
+          rmSync(p, { force: true });
+        } catch {
+          // keep the original error; a leftover that is not a valid stamp never makes a run skip
+        }
+      }
+    }
+    throw e;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+// --soft skip rule: checked before platform detection and before any network call.
+const skipReason = soft ? softSkipReason(process.env) : null;
+if (skipReason) {
+  console.log(`fetch-pdfium: skipped (${skipReason})`);
+} else {
+  try {
+    await install();
+  } catch (e) {
+    const reason = e instanceof InstallError ? e.message : `install failed: ${errorMessage(e)}`;
+    if (!soft) fail(reason);
+    console.error(
+      `fetch-pdfium: could not install PDFium (${reason}). PDF statement import won't work until ` +
+        "it is installed. Retry with: node scripts/fetch-pdfium.mjs",
+    );
+  }
 }
