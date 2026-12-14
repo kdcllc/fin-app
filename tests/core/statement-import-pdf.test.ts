@@ -32,6 +32,14 @@ const BAD_GATE: PdfGateResult = {
   ok: false,
   checks: [{ id: "balance_equation", ok: false, detail: "off by 100" }, ...OK_GATE.checks.slice(1)],
 };
+const REFUSAL =
+  'This PDF statement did not pass its balance checks. Tick "I checked these lines against my statement" to import it.';
+const COVERAGE_GATE: PdfGateResult = {
+  ok: false,
+  checks: OK_GATE.checks.map((c) =>
+    c.id === "coverage" ? { ...c, ok: false, detail: "2 unread items" } : c,
+  ),
+};
 
 function line(key: string, date: string, cents: number, payee: string): StatementLine {
   return {
@@ -60,23 +68,24 @@ function statement(): AccountStatement {
   };
 }
 
-function meta(checks: PdfGateResult): PdfImportMeta {
+function meta(checks: PdfGateResult, extra: Partial<PdfImportMeta> = {}): PdfImportMeta {
   return {
     method: "ocr",
     opening_balance_cents: 99500,
     opening_balance_date: "2024-01-01",
     checks,
+    ...extra,
   };
 }
 
-function planPdf(checks: PdfGateResult | undefined) {
+function planPdf(checks: PdfGateResult | undefined, extra: Partial<PdfImportMeta> = {}) {
   return planStatementImport(t.repos, {
     account_id: checking.id,
     format: "pdf",
     source_file: "jan.pdf",
     content_hash: "pdfhash",
     statement: statement(),
-    ...(checks ? { pdf: meta(checks) } : {}),
+    ...(checks ? { pdf: meta(checks, extra) } : {}),
   });
 }
 
@@ -148,7 +157,10 @@ describe("PDF statements through statement-import", () => {
       period_start: "2024-01-01",
       period_end: "2024-01-31",
     });
-    expect(JSON.parse(summary.checks_json ?? "null")).toEqual(OK_GATE);
+    expect(JSON.parse(summary.checks_json ?? "null")).toEqual({
+      ...OK_GATE,
+      confirmed_by_user: false,
+    });
     expect(await count("transactions")).toBe(2);
 
     const u = await undoStatementImport(t.repos, r.import_id);
@@ -158,8 +170,7 @@ describe("PDF statements through statement-import", () => {
 
   it("refuses a gate-failed plan with the exact message and writes nothing", async () => {
     const p = await planPdf(BAD_GATE);
-    const msg = "This PDF statement did not pass its balance checks and cannot be imported.";
-    await expect(commitStatementImport(t.repos, p, { lines: {} })).rejects.toThrow(msg);
+    await expect(commitStatementImport(t.repos, p, { lines: {} })).rejects.toThrow(REFUSAL);
     await expect(commitStatementImport(t.repos, p, { lines: {} })).rejects.toBeInstanceOf(
       StatementImportError,
     );
@@ -169,10 +180,52 @@ describe("PDF statements through statement-import", () => {
 
   it("refuses a pdf plan with no gate meta at all", async () => {
     const p = await planPdf(undefined);
-    await expect(commitStatementImport(t.repos, p, { lines: {} })).rejects.toThrow(
-      /did not pass its balance checks/,
-    );
+    await expect(commitStatementImport(t.repos, p, { lines: {} })).rejects.toThrow(REFUSAL);
     expect(await count("statement_imports")).toBe(0);
+  });
+
+  it("commits a plan whose coverage fails but whose balance equation passes", async () => {
+    const p = await planPdf(COVERAGE_GATE);
+    const r = await commitStatementImport(t.repos, p, { lines: {} });
+    expect(r.created_count).toBe(2);
+    const [summary] = await listStatementImports(t.repos, checking.id);
+    expect(JSON.parse(summary.checks_json ?? "null")).toEqual({
+      ...COVERAGE_GATE,
+      confirmed_by_user: false,
+    });
+  });
+
+  it("refuses a failing balance equation when confirmed_by_user is false", async () => {
+    const p = await planPdf(BAD_GATE, { confirmed_by_user: false });
+    await expect(commitStatementImport(t.repos, p, { lines: {} })).rejects.toThrow(REFUSAL);
+    expect(await count("statement_imports")).toBe(0);
+  });
+
+  it("commits a failing balance equation after the user's confirmation and stores it", async () => {
+    const p = await planPdf(BAD_GATE, { confirmed_by_user: true });
+    const r = await commitStatementImport(t.repos, p, { lines: {} });
+    expect(r.created_count).toBe(2);
+    const [summary] = await listStatementImports(t.repos, checking.id);
+    expect(summary.checks_json).toContain('"confirmed_by_user":true');
+    expect(JSON.parse(summary.checks_json ?? "null")).toEqual({
+      ...BAD_GATE,
+      confirmed_by_user: true,
+    });
+    expect(summary.opening_balance_cents).toBe(99500);
+  });
+
+  it("commits a confirmed plan with no opening balance and stores NULL", async () => {
+    const p = await planPdf(BAD_GATE, {
+      opening_balance_cents: null,
+      opening_balance_date: null,
+      confirmed_by_user: true,
+    });
+    expect(p.pdf?.opening_balance_cents).toBeNull();
+    await commitStatementImport(t.repos, p, { lines: {} });
+    const [summary] = await listStatementImports(t.repos, checking.id);
+    expect(summary.opening_balance_cents).toBeNull();
+    expect(summary.opening_balance_date).toBeNull();
+    expect(await count("transactions")).toBe(2);
   });
 
   it("re-planning a committed PDF marks its lines already_imported", async () => {

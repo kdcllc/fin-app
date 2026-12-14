@@ -306,10 +306,21 @@ export async function commitStatementImport(
   decisions: StatementImportDecisions,
   options?: { fail_after_statement_count?: number },
 ): Promise<StatementImportResult> {
-  if (plan.format === "pdf" && !plan.pdf?.checks.ok) {
-    throw new StatementImportError(
-      "This PDF statement did not pass its balance checks and cannot be imported.",
-    );
+  // PDF gate, the same rule as pdfReviewReadiness / pdfImportAllowed: all checks pass, or the
+  // balance equation passes, or the user confirmed the lines.
+  // Accepted risk: balances read but period dates missing gives `warnings` readiness and imports without a tick, storing a NULL opening balance.
+  if (plan.format === "pdf") {
+    const pdf = plan.pdf;
+    const allowed =
+      pdf !== undefined &&
+      (pdf.checks.ok ||
+        pdf.checks.checks.some((c) => c.id === "balance_equation" && c.ok) ||
+        pdf.confirmed_by_user === true);
+    if (!allowed) {
+      throw new StatementImportError(
+        'This PDF statement did not pass its balance checks. Tick "I checked these lines against my statement" to import it.',
+      );
+    }
   }
   await requireEligibleTarget(repos, plan.account_id);
 
@@ -398,12 +409,20 @@ export async function commitStatementImport(
     csv_profile: plan.csv_profile,
     ...(plan.format === "pdf" && plan.pdf
       ? {
-          opening_balance: {
-            amount_cents: plan.pdf.opening_balance_cents,
-            date: plan.pdf.opening_balance_date,
-          },
+          // Both halves or neither: migration 0016 requires the pair to be NULL together.
+          ...(plan.pdf.opening_balance_cents !== null && plan.pdf.opening_balance_date !== null
+            ? {
+                opening_balance: {
+                  amount_cents: plan.pdf.opening_balance_cents,
+                  date: plan.pdf.opening_balance_date,
+                },
+              }
+            : {}),
           extraction_method: plan.pdf.method,
-          checks_json: JSON.stringify(plan.pdf.checks),
+          checks_json: JSON.stringify({
+            ...plan.pdf.checks,
+            confirmed_by_user: plan.pdf.confirmed_by_user === true,
+          }),
         }
       : {}),
     payees_to_create: [...toCreate.values()],
