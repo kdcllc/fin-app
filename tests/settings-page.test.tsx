@@ -865,7 +865,7 @@ describe("SettingsPage shared book", () => {
     rerender(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
     await screen.findByText(NOTE_BACKUP);
     expect(button("Back up now").disabled).toBe(true);
-    expect(button(/^Restore /).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Restore / })).toBeNull();
     expect(button("Restart now")).toBeTruthy();
     expect(screen.queryByText(LOCAL_RO_REASON)).toBeNull();
     expect(screen.queryByText(NOTE_MOVE)).toBeNull();
@@ -909,6 +909,152 @@ describe("SettingsPage shared book", () => {
     expect(await screen.findByText(LOCAL_RO_REASON)).toBeTruthy();
     expect(screen.queryByText(/The book was copied to the shared folder/)).toBeNull();
     await waitFor(() => expect(button("Back up now").disabled).toBe(true));
+  });
+
+  const NOTE_WAITING = "Restart fin-app to see the shared book's backups.";
+  const NOTE_DIALOG = "You can't restore a backup while the book is read-only.";
+
+  it("B8: a read-only book with no backups shows the empty title without the Back up now hint", async () => {
+    mockInvoke(localStatus(LOCAL_RO_REASON));
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await screen.findByText(NOTE_BACKUP);
+    expect(screen.getByText("No backups yet.")).toBeTruthy();
+    expect(screen.queryByText("Use Back up now to create the first one.")).toBeNull();
+  });
+
+  it("B8: a writable book with no backups keeps the description", async () => {
+    mockInvoke(localStatus(null));
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("shared_book_status", undefined));
+    expect(await screen.findByText("Use Back up now to create the first one.")).toBeTruthy();
+  });
+
+  it("B4: the restore dialog says restore is unavailable once the book turns read-only", async () => {
+    let resolveStatus: (value: unknown) => void = () => {};
+    const pending = new Promise((resolve) => {
+      resolveStatus = resolve;
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "shared_book_status") {
+        return pending;
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+    await user.click(screen.getByRole("button", { name: /^Restore / }));
+    const dialog = await screen.findByRole("dialog", { name: "Restore backup" });
+    expect(within(dialog).queryByText(NOTE_DIALOG)).toBeNull();
+
+    resolveStatus(localStatus(LOCAL_RO_REASON));
+
+    expect(await within(dialog).findByText(NOTE_DIALOG)).toBeTruthy();
+  });
+
+  it("B4: the restore dialog on a writable book has no read-only line", async () => {
+    mockInvoke(localStatus(null));
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("shared_book_status", undefined));
+    await user.click(await screen.findByRole("button", { name: /^Restore / }));
+    const dialog = screen.getByRole("dialog", { name: "Restore backup" });
+    expect(within(dialog).queryByText(NOTE_DIALOG)).toBeNull();
+  });
+
+  it("B10: the move prompt tells the user to restart rather than promising a restart", async () => {
+    mockInvoke(localStatus(null));
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await user.click(button("Move book to shared location…"));
+    await screen.findByRole("button", { name: "Move" });
+    expect(
+      screen.getByText(/After the move, restart fin-app to open the shared book\./),
+    ).toBeTruthy();
+    expect(screen.queryByText(/fin-app restarts to open the shared book/)).toBeNull();
+  });
+
+  it("B9: waiting for restart hides the folder and list and shows the restart note", async () => {
+    mockInvoke(localStatus(LOCAL_RO_REASON));
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    expect(await screen.findByText(NOTE_WAITING)).toBeTruthy();
+    expect(screen.queryByText(/^Folder:/)).toBeNull();
+    expect(screen.queryByText("/mnt/share/backups")).toBeNull();
+    expect(screen.queryByText(SAMPLE_BACKUP.fileName)).toBeNull();
+    expect(screen.queryByText("No backups yet.")).toBeNull();
+    expect(button("Back up now").disabled).toBe(true);
+    expect(screen.getByText(NOTE_BACKUP)).toBeTruthy();
+  });
+
+  it("B9: with no status loaded yet the Backups card shows the folder as usual", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "shared_book_status") {
+        return new Promise(() => {});
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    expect(await screen.findByText("/mnt/share/backups")).toBeTruthy();
+    expect(await screen.findByText(SAMPLE_BACKUP.fileName)).toBeTruthy();
+    expect(screen.queryByText(NOTE_WAITING)).toBeNull();
+  });
+
+  it("B2: a failed settings save after a successful move shows the error and locks writes", async () => {
+    let moved = false;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "move_book_to_shared") {
+        moved = true;
+        return "/mnt/share/fin-app.db";
+      }
+      if (cmd === "shared_book_status") {
+        return moved ? localStatus(LOCAL_RO_REASON) : localStatus(null);
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    onUpdate.mockRejectedValueOnce(new Error("settings not saved"));
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+
+    await user.click(button("Move book to shared location…"));
+    await user.click(await screen.findByRole("button", { name: "Move" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("settings not saved");
+    await waitFor(() => expect(button("Back up now").disabled).toBe(true));
+    expect(button(/^Restore /).disabled).toBe(true);
+    expect(button("Move").disabled).toBe(true);
+    expect(screen.queryByText(/The book was copied to the shared folder/)).toBeNull();
+  });
+
+  it("a failed move does not claim success or lock the book", async () => {
+    mockInvoke(localStatus(null), {
+      move_book_to_shared: async () => {
+        throw new Error("copy failed");
+      },
+    });
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await user.click(button("Move book to shared location…"));
+    await user.click(await screen.findByRole("button", { name: "Move" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("copy failed");
+    expect(screen.queryByText(/The book was copied to the shared folder/)).toBeNull();
+    expect(button("Back up now").disabled).toBe(false);
   });
 
   async function reachInstalledShared(user: ReturnType<typeof userEvent.setup>) {

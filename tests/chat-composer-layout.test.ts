@@ -30,6 +30,23 @@ describe("chat composer layout", () => {
     expect(hintRules.some((r) => /flex:\s*1\s+0\s+100%/.test(r.body))).toBe(true);
   });
 
+  it("no selector containing .chat-hint caps the width", () => {
+    const hintRules = rules().filter((r) => r.selectors.some((s) => s.includes(".chat-hint")));
+    expect(hintRules.length).toBeGreaterThan(0);
+    for (const rule of hintRules) {
+      expect(rule.body).not.toMatch(/(^|[\s;])(max-width|max-inline-size|width|inline-size)\s*:/);
+    }
+  });
+
+  it("no later .chat-hint rule overrides the full-row flex basis", () => {
+    const hintRules = rules().filter((r) => r.selectors.some((s) => s.includes(".chat-hint")));
+    const baseIndex = hintRules.findIndex((r) => /flex:\s*1\s+0\s+100%/.test(r.body));
+    expect(baseIndex).toBeGreaterThanOrEqual(0);
+    for (const rule of hintRules.slice(baseIndex + 1)) {
+      expect(rule.body).not.toMatch(/(^|[\s;])(flex|flex-basis|flex-shrink)\s*:/);
+    }
+  });
+
   it(".chat-muted keeps its 70ch cap", () => {
     const muted = rules().filter((r) => r.selectors.includes(".chat-muted"));
     expect(muted.some((r) => /max-inline-size:\s*70ch/.test(r.body))).toBe(true);

@@ -253,7 +253,12 @@ describe("archived business through the real app", () => {
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await screen.findByText("Due this month");
     await goTo(user, "Settings");
-    await user.click(await screen.findByRole("button", { name: "Set up your business" }));
+    expect(
+      await screen.findByText(
+        "Invoicing is off because your business is archived. Unarchive it in Business settings, or add a new one.",
+      ),
+    ).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
     await user.click(await screen.findByRole("button", { name: /^Acme Studio/ }));
     await user.click(await screen.findByRole("button", { name: "Unarchive" }));

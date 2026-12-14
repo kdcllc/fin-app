@@ -177,6 +177,8 @@ export function SettingsPage({
     sharedStatus?.state === "read_only" ||
     sharedStatus?.state === "lock_lost" ||
     (sharedStatus?.mode === "local" && sharedStatus.readOnlyReason != null);
+  // Moved but not restarted: the setting says shared while the open book is still the local one.
+  const waitingForRestart = isShared && sharedStatus?.mode === "local";
   const folderPath = backupsFolderPath(settings.bookPath);
 
   const refreshSharedStatus = useCallback(async () => {
@@ -217,14 +219,20 @@ export function SettingsPage({
     }
     setMoveError(null);
     setMoveBusy(true);
+    let moved = false;
     try {
       const newPath = await moveBookToShared(moveTargetDir);
+      moved = true;
       await onUpdate({ bookPath: newPath, bookMode: "shared" });
       setMoveTargetDir(null);
       setMoveDone(true);
       await refreshSharedStatus();
     } catch (e) {
       setMoveError(errorMessage(e));
+      if (moved) {
+        // The copy exists and this book is now read-only even though saving the setting failed.
+        await refreshSharedStatus();
+      }
     } finally {
       setMoveBusy(false);
     }
@@ -478,14 +486,16 @@ export function SettingsPage({
           >
             <Card title="Backups">
               <div className="settings-stack">
-                <p>
-                  Folder:{" "}
-                  {folderPath !== null ? (
-                    <code>{folderPath}</code>
-                  ) : (
-                    <span className="settings-note">(set a book location first)</span>
-                  )}
-                </p>
+                {!waitingForRestart && (
+                  <p>
+                    Folder:{" "}
+                    {folderPath !== null ? (
+                      <code>{folderPath}</code>
+                    ) : (
+                      <span className="settings-note">(set a book location first)</span>
+                    )}
+                  </p>
+                )}
 
                 <Checkbox
                   label="Enable automatic backups"
@@ -560,12 +570,16 @@ export function SettingsPage({
                 )}
 
                 <h3 className="settings-subheading">Available backups</h3>
-                {backupsLoading ? (
+                {waitingForRestart ? (
+                  <p className="settings-note">
+                    Restart fin-app to see the shared book&apos;s backups.
+                  </p>
+                ) : backupsLoading ? (
                   <Spinner label="Loading backups…" />
                 ) : backups.length === 0 ? (
                   <EmptyState
                     title="No backups yet."
-                    description="Use Back up now to create the first one."
+                    description={readOnly ? undefined : "Use Back up now to create the first one."}
                   />
                 ) : (
                   <ul className="settings-backup-list">
@@ -749,8 +763,8 @@ export function SettingsPage({
                   <div className="settings-stack">
                     <p>
                       Move your book to <code>{joinPath(moveTargetDir, BOOK_FILE_NAME)}</code>? Your
-                      current book stays where it is as a fallback. fin-app restarts to open the
-                      shared book.
+                      current book stays where it is as a fallback. After the move, restart fin-app
+                      to open the shared book.
                     </p>
                     <div className="settings-actions">
                       <Button
@@ -868,6 +882,11 @@ export function SettingsPage({
               Restore <code>{restoreTarget.fileName}</code>? The current book will be replaced after
               a safety backup is taken first.
             </p>
+            {readOnly && (
+              <p className="settings-note">
+                You can&apos;t restore a backup while the book is read-only.
+              </p>
+            )}
             {restoreError !== null && <InlineAlert tone="error">{restoreError}</InlineAlert>}
           </div>
         )}

@@ -9,6 +9,8 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - The question box on the Ask page keeps its full width. At some window widths it could shrink to about one character.
 - The dashboard's Accounts receivable card now counts active businesses only, so archived businesses no longer add to its totals, and it is hidden when no business is active.
 - On a read-only book, Settings now turns off **Back up now**, **Restore** and **Move book to shared location**, which can't work there, and says why.
+- If your only business is archived, Settings now says you can unarchive it, instead of only offering to add a new one.
+- Settings gives clearer messages when you move a book to a shared folder: it says you need to restart fin-app, and it no longer shows the old folder's backups as if they were the shared book's.
 
 ## [0.14.1] - 2026-12-13
 

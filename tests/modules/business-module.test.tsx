@@ -334,6 +334,51 @@ describe("BusinessSettingsCard", () => {
     ).toBeTruthy();
   });
 
+  it("points to unarchiving with a primary button when only archived businesses exist", async () => {
+    h.listBusinesses.mockResolvedValue([{ id: 1, archived: true }]);
+    const onOpenPage = vi.fn();
+    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={onOpenPage} />);
+    expect(
+      await screen.findByText(
+        "Invoicing is off because your business is archived. Unarchive it in Business settings, or add a new one.",
+      ),
+    ).toBeTruthy();
+    expect(h.listBusinesses).toHaveBeenCalledWith(fakeRepos, { includeArchived: true });
+    const open = screen.getByRole("button", { name: "Open Business settings" });
+    expect(open.className).toContain("ui-button--primary");
+    await userEvent.setup().click(open);
+    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
+  });
+
+  it("uses the plural copy with several archived businesses", async () => {
+    h.listBusinesses.mockResolvedValue([
+      { id: 1, archived: true },
+      { id: 2, archived: true },
+    ]);
+    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={vi.fn()} />);
+    expect(
+      await screen.findByText(
+        "Invoicing is off because your businesses are archived. Unarchive one in Business settings, or add a new one.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("keeps the moved copy when an active business sits beside an archived one", async () => {
+    h.listBusinesses.mockResolvedValue([
+      { id: 1, archived: false },
+      { id: 2, archived: true },
+    ]);
+    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={vi.fn()} />);
+    expect(
+      await screen.findByText(
+        "Business profile, invoice numbering and templates moved to Business settings.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open Business settings" }).className).toContain(
+      "ui-button--secondary",
+    );
+  });
+
   it("has no button without onOpenPage and keeps the neutral text when the count fails", async () => {
     h.listBusinesses.mockRejectedValue(new Error("x"));
     render(<BusinessSettingsCard repos={fakeRepos} />);
