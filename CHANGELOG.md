@@ -3,6 +3,13 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.14.2] - 2026-12-14
+
+### Fixes
+- The question box on the Ask page keeps its full width. At some window widths it could shrink to about one character.
+- The dashboard's Accounts receivable card now counts active businesses only, so archived businesses no longer add to its totals, and it is hidden when no business is active.
+- On a read-only book, Settings now turns off **Back up now**, **Restore** and **Move book to shared location**, which can't work there, and says why.
+
 ## [0.14.1] - 2026-12-13
 
 ### What's new

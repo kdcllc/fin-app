@@ -493,15 +493,17 @@ export async function customerBalances(
   return [...rows.values()].sort((a, b) => a.customer_name.localeCompare(b.customer_name));
 }
 
+/**
+ * Receivables totals for one business, or for every non-archived business when `businessId` is
+ * null. An explicit id is summarized whether or not that business is archived.
+ */
 export async function receivablesSummary(
   repos: Repositories,
   businessId: number | null,
   today: string,
 ): Promise<ReceivablesSummary> {
   const businessIds =
-    businessId === null
-      ? (await listBusinesses(repos, { includeArchived: true })).map((b) => b.id)
-      : [businessId];
+    businessId === null ? (await listBusinesses(repos)).map((b) => b.id) : [businessId];
   const summary: ReceivablesSummary = {
     open_count: 0,
     open_cents: 0,

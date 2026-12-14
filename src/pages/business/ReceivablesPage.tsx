@@ -360,7 +360,22 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
   return (
     <section className="page">
       <PageHeader title="Receivables" />
-      <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
+      <BusinessPicker
+        repos={repos}
+        value={businessId}
+        onChange={setBusinessId}
+        emptyState={
+          <EmptyState
+            title="No active business"
+            description="Receivables shows invoices for active businesses. Add a business, or unarchive one, in Business settings."
+            action={
+              <Button onClick={() => onOpenPage("business-settings")}>
+                Open Business settings
+              </Button>
+            }
+          />
+        }
+      />
       {notice !== null && (
         <InlineAlert tone="success">
           <span className="collections-notice">

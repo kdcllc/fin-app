@@ -172,22 +172,23 @@ export function SettingsPage({
   const [moveRelaunchError, setMoveRelaunchError] = useState<string | null>(null);
 
   const isShared = settings.bookMode === "shared";
-  const readOnly = sharedStatus?.state === "read_only" || sharedStatus?.state === "lock_lost";
+  // A local book (or a just-moved one before restart) reports state null with a readOnlyReason.
+  const readOnly =
+    sharedStatus?.state === "read_only" ||
+    sharedStatus?.state === "lock_lost" ||
+    (sharedStatus?.mode === "local" && sharedStatus.readOnlyReason != null);
   const folderPath = backupsFolderPath(settings.bookPath);
 
   const refreshSharedStatus = useCallback(async () => {
-    if (!isShared) {
-      setSharedStatus(null);
-      return;
-    }
     try {
       const status = await sharedBookStatus();
-      setSharedStatus(status);
+      // A failed or empty status means writable; Rust still enforces read-only.
+      setSharedStatus(status ?? null);
       setSharedStatusAt(Date.now());
     } catch (e) {
-      console.warn("Could not read shared book status:", errorMessage(e));
+      console.warn("Could not read book status:", errorMessage(e));
     }
-  }, [isShared]);
+  }, []);
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
@@ -695,10 +696,10 @@ export function SettingsPage({
                     <p>
                       Location: <code>{settings.bookPath ?? "(not set)"}</code>
                     </p>
-                    {sharedStatus !== null && (
+                    {sharedStatus !== null && statusLabel(sharedStatus, sharedStatusAt) !== "" && (
                       <p className="settings-note">{statusLabel(sharedStatus, sharedStatusAt)}</p>
                     )}
-                    {readOnly && sharedStatus?.readOnlyReason != null && (
+                    {readOnly && !moveDone && sharedStatus?.readOnlyReason != null && (
                       <p className="settings-note">{sharedStatus.readOnlyReason}</p>
                     )}
                   </div>
@@ -730,12 +731,17 @@ export function SettingsPage({
                     </p>
                     <div className="settings-actions">
                       <Button
-                        disabled={settings.bookPath === null || moveBusy || appBusy}
+                        disabled={settings.bookPath === null || moveBusy || appBusy || readOnly}
                         onClick={() => void handlePickSharedFolder()}
                       >
                         Move book to shared location…
                       </Button>
                     </div>
+                    {readOnly && (
+                      <p className="settings-note">
+                        You can&apos;t move the book while it is read-only.
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -749,7 +755,7 @@ export function SettingsPage({
                     <div className="settings-actions">
                       <Button
                         variant="primary"
-                        disabled={moveBusy || appBusy}
+                        disabled={moveBusy || appBusy || readOnly}
                         onClick={() => void handleMoveConfirm()}
                       >
                         {moveBusy ? "Moving…" : "Move"}
@@ -764,6 +770,11 @@ export function SettingsPage({
                         Cancel
                       </Button>
                     </div>
+                    {readOnly && (
+                      <p className="settings-note">
+                        You can&apos;t move the book while it is read-only.
+                      </p>
+                    )}
                   </div>
                 )}
                 {moveError !== null && <InlineAlert tone="error">{moveError}</InlineAlert>}
@@ -843,7 +854,7 @@ export function SettingsPage({
             </Button>
             <Button
               variant="danger"
-              disabled={restoreBusy}
+              disabled={restoreBusy || readOnly}
               onClick={() => void handleRestoreConfirm()}
             >
               {restoreBusy ? "Restoring…" : "Confirm restore"}

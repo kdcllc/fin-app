@@ -698,7 +698,7 @@ describe("SettingsPage shared book", () => {
     await user.click(screen.getByRole("button", { name: "Move book to shared location…" }));
     await user.click(await screen.findByRole("button", { name: "Cancel" }));
 
-    expect(invokeMock).not.toHaveBeenCalled();
+    expect(invokeMock).not.toHaveBeenCalledWith("move_book_to_shared", expect.anything());
     expect(onUpdate).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
   });
@@ -745,6 +745,170 @@ describe("SettingsPage shared book", () => {
     expect((screen.getByRole("button", { name: /^Restore / }) as HTMLButtonElement).disabled).toBe(
       true,
     );
+  });
+
+  const LOCAL_RO_REASON = "This book was moved to the shared location. Restart to open it.";
+  const NOTE_BACKUP = "Backups are unavailable while the book is read-only.";
+  const NOTE_MOVE = "You can't move the book while it is read-only.";
+
+  function localStatus(readOnlyReason: string | null) {
+    return sharedStatus({
+      mode: "local",
+      sharedPath: null,
+      state: null,
+      readOnlyReason,
+    });
+  }
+
+  function button(name: string | RegExp) {
+    return screen.getByRole("button", { name }) as HTMLButtonElement;
+  }
+
+  it("read-only local book disables writes, shows both notes, keeps update and folder enabled", async () => {
+    mockInvoke(localStatus(LOCAL_RO_REASON));
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await screen.findByText(NOTE_BACKUP);
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+    expect(button("Back up now").disabled).toBe(true);
+    expect(button(/^Restore /).disabled).toBe(true);
+    expect(button("Move book to shared location…").disabled).toBe(true);
+    expect(screen.getByText(NOTE_MOVE)).toBeTruthy();
+    expect(button("Check for updates").disabled).toBe(false);
+    expect(button("Open book folder").disabled).toBe(false);
+    expect((screen.getByLabelText("Retention (max backups)") as HTMLInputElement).disabled).toBe(
+      false,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("read-only local book still offers Download and install", async () => {
+    mockInvoke(localStatus(LOCAL_RO_REASON));
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText(NOTE_BACKUP);
+
+    await user.click(button("Check for updates"));
+    expect(
+      (await screen.findByRole("button", { name: "Download and install" })).hasAttribute(
+        "disabled",
+      ),
+    ).toBe(false);
+  });
+
+  it("writable local book has nothing disabled and no notes", async () => {
+    mockInvoke(localStatus(null));
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("shared_book_status", undefined));
+    await waitFor(() => expect(button("Back up now").disabled).toBe(false));
+    expect(button(/^Restore /).disabled).toBe(false);
+    expect(button("Move book to shared location…").disabled).toBe(false);
+    expect(screen.queryByText(NOTE_BACKUP)).toBeNull();
+    expect(screen.queryByText(NOTE_MOVE)).toBeNull();
+  });
+
+  it("a rejected status call leaves the book writable without an error", async () => {
+    mockInvoke(null, {
+      shared_book_status: async () => {
+        throw new Error("status unavailable");
+      },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(button("Back up now").disabled).toBe(false);
+    expect(button("Move book to shared location…").disabled).toBe(false);
+    expect(screen.queryByText(NOTE_BACKUP)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    warn.mockRestore();
+  });
+
+  it("an undefined status leaves the book writable without an error", async () => {
+    mockInvoke(undefined);
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("shared_book_status", undefined));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(button("Back up now").disabled).toBe(false);
+    expect(button("Move book to shared location…").disabled).toBe(false);
+    expect(screen.queryByText(NOTE_BACKUP)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("after a move, backup and restore are disabled and the moved message appears once", async () => {
+    let moved = false;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "move_book_to_shared") {
+        moved = true;
+        return "/mnt/share/fin-app.db";
+      }
+      if (cmd === "shared_book_status") {
+        return moved ? localStatus(LOCAL_RO_REASON) : localStatus(null);
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    const { rerender } = render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+
+    await user.click(button("Move book to shared location…"));
+    await user.click(await screen.findByRole("button", { name: "Move" }));
+
+    await screen.findByText(/The book was copied to the shared folder\. Restart fin-app/);
+    rerender(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+    await screen.findByText(NOTE_BACKUP);
+    expect(button("Back up now").disabled).toBe(true);
+    expect(button(/^Restore /).disabled).toBe(true);
+    expect(button("Restart now")).toBeTruthy();
+    expect(screen.queryByText(LOCAL_RO_REASON)).toBeNull();
+    expect(screen.queryByText(NOTE_MOVE)).toBeNull();
+  });
+
+  it("a read-only status arriving while the move and restore panels are open disables their buttons", async () => {
+    let resolveStatus: (value: unknown) => void = () => {};
+    const pending = new Promise((resolve) => {
+      resolveStatus = resolve;
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "shared_book_status") {
+        return pending;
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    listBackupsMock.mockResolvedValue([SAMPLE_BACKUP]);
+    openDialogMock.mockResolvedValue("/mnt/share");
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await screen.findByText(SAMPLE_BACKUP.fileName);
+
+    await user.click(button("Move book to shared location…"));
+    await screen.findByRole("button", { name: "Move" });
+    await user.click(screen.getByRole("button", { name: /^Restore / }));
+    await screen.findByRole("button", { name: "Confirm restore", hidden: true });
+
+    resolveStatus(localStatus(LOCAL_RO_REASON));
+
+    await waitFor(() => expect(screen.getByText(NOTE_MOVE)).toBeTruthy());
+    const confirmMove = screen.getByRole("button", { name: "Move", hidden: true });
+    const confirmRestore = screen.getByRole("button", { name: "Confirm restore", hidden: true });
+    expect((confirmMove as HTMLButtonElement).disabled).toBe(true);
+    expect((confirmRestore as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("returning to Settings after a move shows the reason line instead of the moved message", async () => {
+    mockInvoke(localStatus(LOCAL_RO_REASON));
+    render(<SettingsPage settings={sharedSettings()} onUpdate={onUpdate} />);
+
+    expect(await screen.findByText(LOCAL_RO_REASON)).toBeTruthy();
+    expect(screen.queryByText(/The book was copied to the shared folder/)).toBeNull();
+    await waitFor(() => expect(button("Back up now").disabled).toBe(true));
   });
 
   async function reachInstalledShared(user: ReturnType<typeof userEvent.setup>) {

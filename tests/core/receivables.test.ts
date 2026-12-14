@@ -652,15 +652,23 @@ describe("receivables reports", () => {
       unmatched_deposit_cents: 1500 + 1000,
       unlinked_payment_count: 0,
     });
+    // The archived Old Co invoice (700) is left out of the all-businesses total.
     expect(await receivablesSummary(repos, null, TODAY)).toEqual({
-      open_count: 4,
-      open_cents: 3200,
-      overdue_count: 3,
-      overdue_cents: 2700,
+      open_count: 3,
+      open_cents: 2500,
+      overdue_count: 2,
+      overdue_cents: 2000,
       unmatched_deposit_count: 3,
       unmatched_deposit_cents: 6500,
       unlinked_payment_count: 1,
       unlinked_payment_cents: 300,
+    });
+    // An explicit archived id still reports its invoice.
+    expect(await receivablesSummary(repos, old.id, TODAY)).toMatchObject({
+      open_count: 1,
+      open_cents: 700,
+      overdue_count: 1,
+      overdue_cents: 700,
     });
   });
 });

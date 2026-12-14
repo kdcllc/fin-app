@@ -250,8 +250,7 @@
 }
 
 /* Prose stays readable at full page width. */
-.chat-muted,
-.chat-hint {
+.chat-muted {
   max-inline-size: 70ch;
 }
 

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   createBusiness,
   createCustomer,
+  archiveBusiness,
   createDraft,
   issueInvoice,
   recordManualPayment,
@@ -194,5 +195,87 @@ describe("Dashboard accounts receivable card", () => {
     await screen.findByText("Due this month");
     expect(screen.queryByText("Accounts receivable")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+/** Waits until the (spied) business list query has been issued and has settled. */
+async function listSettled(spy: { mock: { results: Array<{ value: unknown }> } }) {
+  await waitFor(() => expect(spy.mock.results.length).toBeGreaterThan(0));
+  await Promise.allSettled(spy.mock.results.map((r) => r.value));
+  await act(async () => {});
+}
+
+describe("Receivables without an active business", () => {
+  it("hides the dashboard card when the only business is archived", async () => {
+    await issued(alpha.id, 20000, 45);
+    await archiveBusiness(repos, biz.id, true);
+    const spy = vi.spyOn(repos.businesses, "listBusinesses");
+    render(<DashboardPage repos={repos} onOpenPage={onOpenPage} />);
+    await screen.findByText("Due this month");
+    await listSettled(spy);
+    expect(spy).toHaveBeenCalledWith(false);
+    expect(screen.queryByText("Accounts receivable")).toBeNull();
+  });
+
+  it("sums only active businesses on the dashboard card", async () => {
+    await issued(alpha.id, 20000, 45);
+    const old = await createBusiness(repos, { name: "Old Co", payment_terms_days: 30 });
+    const oldCust = await createCustomer(repos, { business_id: old.id, name: "Gamma" });
+    const d = await createDraft(repos, {
+      business_id: old.id,
+      customer_id: oldCust.id,
+      lines: [
+        { kind: "item", description: "Service", quantity_milli: 1000, unit_price_cents: 70000 },
+      ],
+    });
+    await issueInvoice(repos, d.id, { issueDate: isoDaysAgo(45) });
+    await archiveBusiness(repos, old.id, true);
+    render(<DashboardPage repos={repos} onOpenPage={onOpenPage} />);
+    const card = (await screen.findByText("Accounts receivable")).closest("section") as HTMLElement;
+    expect(within(card).getAllByText("$200.00")).toHaveLength(2);
+    expect(within(card).queryByText("$900.00")).toBeNull();
+    expect(within(card).getByText("1 open invoice")).toBeTruthy();
+  });
+
+  it("shows the empty state on the page and opens Business settings", async () => {
+    await issued(alpha.id, 20000, 45);
+    await archiveBusiness(repos, biz.id, true);
+    render(<ReceivablesPage repos={repos} onOpenPage={onOpenPage} />);
+    expect(await screen.findByText("No active business")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Receivables shows invoices for active businesses. Add a business, or unarchive one, in Business settings.",
+      ),
+    ).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Open Business settings" }));
+    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
+  });
+
+  it("never shows the empty state with an active business", async () => {
+    render(<ReceivablesPage repos={repos} onOpenPage={onOpenPage} />);
+    await screen.findByRole("table", { name: "Aging" });
+    expect(screen.queryByText("No active business")).toBeNull();
+  });
+
+  it("shows the error alert and no empty state when the business list fails", async () => {
+    vi.spyOn(repos.businesses, "listBusinesses").mockRejectedValue(new Error("boom"));
+    render(<ReceivablesPage repos={repos} onOpenPage={onOpenPage} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("boom");
+    expect(screen.queryByText("No active business")).toBeNull();
+  });
+
+  it("shows nothing while the business list is loading", async () => {
+    await archiveBusiness(repos, biz.id, true);
+    let release: (v: Business[]) => void = () => {};
+    vi.spyOn(repos.businesses, "listBusinesses").mockReturnValue(
+      new Promise<Business[]>((resolve) => {
+        release = resolve;
+      }),
+    );
+    render(<ReceivablesPage repos={repos} onOpenPage={onOpenPage} />);
+    await act(async () => {});
+    expect(screen.queryByText("No active business")).toBeNull();
+    await act(async () => release([]));
+    expect(await screen.findByText("No active business")).toBeTruthy();
   });
 });
