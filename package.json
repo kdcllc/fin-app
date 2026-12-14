@@ -13,7 +13,9 @@
     "typecheck": "node node_modules/typescript-7/bin/tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "postinstall": "node scripts/fetch-pdfium.mjs --soft",
+    "pdfium:dev": "node scripts/fetch-pdfium.mjs --soft"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
