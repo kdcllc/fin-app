@@ -46,6 +46,13 @@ updater public key. Any build that produces updater artifacts (including
 `~/.tauri/fin-app.key`. Without it, Tauri fails the bundle when a pubkey is
 configured but no signing key is present.
 
+`npm install` (its `postinstall` script) and `npm run tauri dev` (the `pdfium:dev` step of
+`beforeDevCommand`) already fetch PDFium for the host platform with
+`node scripts/fetch-pdfium.mjs --soft`. The soft fetch does nothing when `CI` is set (to
+anything but `""`, `0` or `false`) or `FIN_SKIP_PDFIUM=1`, skips when the pinned library is
+already present, and on a failed download prints a warning and exits 0 instead of failing the
+install. `npm run tauri build` does not fetch it (`beforeBuildCommand` is `npm run build`).
+
 Before `npm run tauri build`, run `node scripts/fetch-pdfium.mjs` to download the
 pinned PDFium library into `src-tauri/pdfium/` (`bundle.resources` in
 `tauri.conf.json` lists `pdfium`). Without it, `build.rs` creates an empty
@@ -67,7 +74,10 @@ consume Actions minutes; the 10x/2x minute multipliers apply only to private rep
 Each `build-tauri` job runs `node scripts/fetch-pdfium.mjs --target <platform>`
 (`linux-x64`, `win-x64`, or `mac-arm64`) so the bundle includes PDFium, and the
 `quality-rust` job fetches PDFium plus the OCR models
-(`scripts/fetch-ocr-models.mjs`) before `cargo test`.
+(`scripts/fetch-ocr-models.mjs`) before `cargo test`. These explicit steps are what install
+PDFium in CI: the `postinstall` soft fetch is skipped there, because `CI` is set on GitHub
+Actions runners (the `npm ci` in the `quality-js` job) and the `build-tauri` jobs install with
+`npm ci --ignore-scripts`.
 
 ## Private key backup
 
