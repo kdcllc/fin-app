@@ -23,7 +23,7 @@ import {
   type Repositories,
 } from "../../core";
 import { archiveEstimateDocuments } from "../../invoice-files";
-import type { PageId } from "../../shell/pages";
+import type { BusinessPageId } from "../../modules/business/page-props";
 import { milliToText } from "./invoice-format";
 
 function errorMessage(e: unknown): string {
@@ -67,7 +67,7 @@ export interface EstimateDetailProps {
   onDeleted: (message: string) => void;
   /** Called after any action changed the estimate (so a parent list can refresh). */
   onChanged?: () => void;
-  onOpenPage: (id: PageId, opts?: { invoiceId?: number }) => void;
+  onOpenPage: (id: BusinessPageId, opts?: { invoiceId?: number }) => void;
   /** Shown once the first load commits (e.g. "Estimate created."). */
   initialNotice?: string | null;
 }

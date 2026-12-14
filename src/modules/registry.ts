@@ -1,0 +1,94 @@
+/** Pure registry functions over a module list. */
+import type {
+  AppModule,
+  ModuleAssistant,
+  ModuleCard,
+  ModulePage,
+  ModuleRegisterAction,
+  ModuleSettingsSection,
+} from "./types";
+
+export function modulePages(modules: readonly AppModule[]): ModulePage[] {
+  return modules.flatMap((m) => m.pages);
+}
+
+export function findModulePage(modules: readonly AppModule[], id: string): ModulePage | null {
+  return modulePages(modules).find((p) => p.id === id) ?? null;
+}
+
+export function dashboardCards(modules: readonly AppModule[]): ModuleCard[] {
+  return modules.flatMap((m) => m.dashboardCards ?? []);
+}
+
+export function settingsSections(modules: readonly AppModule[]): ModuleSettingsSection[] {
+  return modules.flatMap((m) => m.settingsSections ?? []);
+}
+
+export function registerActions(modules: readonly AppModule[]): ModuleRegisterAction[] {
+  return modules.flatMap((m) => m.registerActions ?? []);
+}
+
+export function assistants(modules: readonly AppModule[]): ModuleAssistant[] {
+  return modules.flatMap((m) => (m.assistant ? [m.assistant] : []));
+}
+
+export function assistantForTool(
+  modules: readonly AppModule[],
+  toolName: string,
+): ModuleAssistant | null {
+  return assistants(modules).find((a) => toolName.startsWith(a.toolPrefix)) ?? null;
+}
+
+function firstDuplicate(values: readonly string[]): string | null {
+  const seen = new Set<string>();
+  for (const v of values) {
+    if (seen.has(v)) return v;
+    seen.add(v);
+  }
+  return null;
+}
+
+/** Throws an Error naming the offender when the module list is inconsistent. */
+export function validateModules(
+  modules: readonly AppModule[],
+  corePageIds: readonly string[],
+  coreToolNames: readonly string[] = [],
+): void {
+  const dupModule = firstDuplicate(modules.map((m) => m.id));
+  if (dupModule !== null) throw new Error(`Duplicate module id: ${dupModule}`);
+
+  const coreIds = new Set(corePageIds);
+  const pageIds = modulePages(modules).map((p) => p.id);
+  for (const id of pageIds) {
+    if (coreIds.has(id)) throw new Error(`Module page id collides with a core page: ${id}`);
+  }
+  const dupPage = firstDuplicate(pageIds);
+  if (dupPage !== null) throw new Error(`Duplicate module page id: ${dupPage}`);
+
+  const dupGroup = firstDuplicate(modules.map((m) => m.navGroup.label));
+  if (dupGroup !== null) throw new Error(`Duplicate nav group label: ${dupGroup}`);
+
+  const dupSection = firstDuplicate(settingsSections(modules).map((s) => s.id));
+  if (dupSection !== null) throw new Error(`Duplicate settings section id: ${dupSection}`);
+
+  for (const m of modules) {
+    if (m.assistant && m.assistant.toolPrefix === "") {
+      throw new Error(`Assistant tool prefix must not be empty (module ${m.id})`);
+    }
+  }
+  const prefixes = assistants(modules).map((a) => a.toolPrefix);
+  for (let i = 0; i < prefixes.length; i++) {
+    for (let j = 0; j < prefixes.length; j++) {
+      if (i !== j && prefixes[j].startsWith(prefixes[i])) {
+        throw new Error(`Assistant tool prefix "${prefixes[i]}" is a prefix of "${prefixes[j]}"`);
+      }
+    }
+    for (const name of coreToolNames) {
+      if (name.startsWith(prefixes[i])) {
+        throw new Error(
+          `Assistant tool prefix "${prefixes[i]}" is a prefix of core tool "${name}"`,
+        );
+      }
+    }
+  }
+}

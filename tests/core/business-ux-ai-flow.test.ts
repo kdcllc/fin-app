@@ -17,6 +17,11 @@ import {
   type Customer,
 } from "../../src/core";
 import { createAgentToolCatalog } from "../../src/core/agent-tools";
+import {
+  BUSINESS_PROMPT,
+  BUSINESS_TOOL_PREFIX,
+  createBusinessToolCatalog,
+} from "../../src/core/agent-business-tools";
 import { runAgentTurn, type AgentEvent, type AgentLoopDeps } from "../../src/core/agent-loop";
 import type { BusinessAction, BusinessActionOutcome } from "../../src/core/business-action-types";
 import { executeBusinessAction } from "../../src/core/business-actions";
@@ -76,10 +81,14 @@ async function prepare(name: string, args: Record<string, unknown>): Promise<Pre
   const provider = new Scripted([{ id: `c-${name}`, name, arguments: args }]);
   const deps: AgentLoopDeps = {
     provider,
-    tools: createAgentToolCatalog({ sqlToolEnabled: false, businessEnabled: true }),
+    tools: createAgentToolCatalog({
+      sqlToolEnabled: false,
+      moduleTools: createBusinessToolCatalog(),
+    }),
     toolContext: { repos: t.repos, today: TODAY, sqlTool: null },
     chat: t.repos.chat,
     newRequestId: () => `req-${(reqN += 1)}`,
+    actionTools: [{ prefix: BUSINESS_TOOL_PREFIX, prompt: BUSINESS_PROMPT }],
   };
   const events: AgentEvent[] = [];
   const answer = await runAgentTurn(

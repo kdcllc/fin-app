@@ -371,17 +371,18 @@ fn lock_book(state: &OpenBookState) -> std::sync::MutexGuard<'_, Option<Book>> {
     state.0.lock().expect("OpenBookState mutex poisoned")
 }
 
-const NEWER_BOOK_REASON: &str =
+pub(crate) const NEWER_BOOK_REASON: &str =
     "this book was saved by a newer version of fin-app; update fin-app to make changes";
 
-/// Effective read-only reason for a freshly opened connection: a shared book
-/// saved by a newer fin-app is forced read-only; otherwise the caller's choice.
+/// Effective read-only reason for a freshly opened connection: a book (of any
+/// kind) saved by a newer fin-app is forced read-only; otherwise the caller's
+/// choice.
 fn effective_read_only(
     conn: &Connection,
-    kind: &BookKind,
+    _kind: &BookKind,
     requested: Option<String>,
 ) -> Result<Option<String>, BackendError> {
-    if matches!(kind, BookKind::Shared { .. }) && user_version(conn)? > latest_migration_version() {
+    if user_version(conn)? > latest_migration_version() {
         return Ok(Some(NEWER_BOOK_REASON.to_string()));
     }
     Ok(requested)
@@ -2660,7 +2661,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_open_of_newer_book_is_read_only_local_open_is_not() {
+    fn newer_book_is_read_only_for_both_kinds() {
         let fx = SharedFixture::new("sh-newer");
         {
             let state = fx.open(None);
@@ -2671,12 +2672,7 @@ mod tests {
         }
         let state = fx.open(None);
         let (_, reason) = book_kind(&state).unwrap().unwrap();
-        assert_eq!(
-            reason.as_deref(),
-            Some(
-                "this book was saved by a newer version of fin-app; update fin-app to make changes"
-            )
-        );
+        assert_eq!(reason.as_deref(), Some(NEWER_BOOK_REASON));
         assert!(matches!(
             insert_payee(&state, "x"),
             Err(BackendError::ReadOnlyBook(_))
@@ -2684,8 +2680,92 @@ mod tests {
         drop(state);
 
         let state = open_session(&fx.book.path_str());
+        assert_eq!(
+            book_kind(&state).unwrap(),
+            Some((BookKind::Local, Some(NEWER_BOOK_REASON.to_string())))
+        );
+        assert!(matches!(
+            insert_payee(&state, "x"),
+            Err(BackendError::ReadOnlyBook(_))
+        ));
+    }
+
+    #[test]
+    fn newer_local_book_reads_work_writes_rejected_and_nothing_changes() {
+        let local = TempBook::new("newer-local");
+        {
+            let state = open_session(&local.path_str());
+            insert_payee(&state, "kept").unwrap();
+            close_book(&state).unwrap();
+            let conn = inspect(&local.path);
+            conn.pragma_update(None, "user_version", LATEST_VERSION + 1)
+                .unwrap();
+        }
+        let backups = crate::backup::backups_dir_for_book(&local.path);
+        let before = std::fs::read_dir(&backups).map(|d| d.count()).unwrap_or(0);
+
+        let state = open_session(&local.path_str());
+        let (_, reason) = book_kind(&state).unwrap().unwrap();
+        assert_eq!(reason.as_deref(), Some(NEWER_BOOK_REASON));
+        assert_eq!(count(&state, "payees"), 1, "reads work");
+        assert!(list_backups_impl(&state).is_ok());
+
+        let ro = |r: Result<(), BackendError>| match r {
+            Err(BackendError::ReadOnlyBook(reason)) => assert_eq!(reason, NEWER_BOOK_REASON),
+            Err(other) => panic!("expected ReadOnlyBook, got {other}"),
+            Ok(()) => panic!("expected ReadOnlyBook, got Ok"),
+        };
+        ro(insert_payee(&state, "x").map(|_| ()));
+        ro(db_batch_impl(
+            &state,
+            &[BatchStatement {
+                sql: "INSERT INTO payees (name) VALUES ('y')".into(),
+                params: vec![],
+            }],
+        )
+        .map(|_| ()));
+        ro(backup_now_impl(&state, None).map(|_| ()));
+        ro(restore_backup_impl(&state, "/nonexistent/backup.db"));
+        assert_eq!(count(&state, "payees"), 1);
+        drop(state);
+
+        let after = std::fs::read_dir(&backups).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(before, after, "no pre-migration backup was created");
+        let conn = inspect(&local.path);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION + 1);
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM payees", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn current_local_book_is_writable_without_reason() {
+        let local = TempBook::new("current-local");
+        let state = open_session(&local.path_str());
         assert_eq!(book_kind(&state).unwrap(), Some((BookKind::Local, None)));
-        insert_payee(&state, "x").expect("local open of the same file stays writable");
+        insert_payee(&state, "x").unwrap();
+    }
+
+    #[test]
+    fn restoring_a_newer_backup_reopens_read_only() {
+        let local = TempBook::new("restore-newer");
+        let state = open_session(&local.path_str());
+        insert_payee(&state, "a").unwrap();
+        let info = backup_now_impl(&state, None).unwrap();
+        // Make the backup file itself newer than the app.
+        {
+            let conn = inspect(Path::new(&info.path));
+            conn.pragma_update(None, "user_version", LATEST_VERSION + 1)
+                .unwrap();
+        }
+        restore_backup_impl(&state, &info.path).unwrap();
+        let (_, reason) = book_kind(&state).unwrap().unwrap();
+        assert_eq!(reason.as_deref(), Some(NEWER_BOOK_REASON));
+        assert!(matches!(
+            insert_payee(&state, "b"),
+            Err(BackendError::ReadOnlyBook(_))
+        ));
     }
 
     #[test]

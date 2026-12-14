@@ -1,5 +1,5 @@
 /**
- * Settings page: sectioned cards (Appearance, Backups, Updates, Shared book, AI assistant, Business link) with an
+ * Settings page: sectioned cards (Appearance, Backups, Updates, Shared book, AI assistant, module sections) with an
  * in-page section nav. All values persist via the settings store and survive restart.
  */
 import { useCallback, useEffect, useState } from "react";
@@ -28,8 +28,11 @@ import {
   TextInput,
 } from "../components";
 import { AiSettingsSection } from "./AiSettingsSection";
-import { listBusinesses, type Repositories } from "../core";
-import type { BusinessPageProps } from "../shell/pages";
+import type { Repositories } from "../core";
+import { ModuleSlot } from "../modules/ModuleSlot";
+import { INSTALLED_MODULES } from "../modules/installed";
+import { settingsSections } from "../modules/registry";
+import type { OpenPage } from "../modules/types";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import {
   closeSharedBook,
@@ -47,7 +50,6 @@ const SECTIONS = [
   { id: "settings-updates", label: "Updates" },
   { id: "settings-shared-book", label: "Shared book" },
   { id: "settings-ai", label: "AI assistant" },
-  { id: "settings-business", label: "Business" },
 ] as const;
 
 function jumpToSection(id: string): void {
@@ -78,10 +80,10 @@ interface SettingsPageProps {
   appBusy?: boolean;
   /** Optional hook for app-level busy-guard during backup restore. */
   onBusyChange?: (busy: boolean) => void;
-  /** Used to count non-archived businesses for the Business card. */
+  /** Handed to module settings sections. */
   repos?: Repositories;
-  /** Opens another page (the Business card links to Business settings); no button when absent. */
-  onOpenPage?: BusinessPageProps["onOpenPage"];
+  /** Opens another page (module sections link to their pages). */
+  onOpenPage?: OpenPage;
 }
 
 function backupsFolderPath(bookPath: string | null): string | null {
@@ -144,8 +146,6 @@ export function SettingsPage({
   onOpenPage,
 }: SettingsPageProps) {
   const [error, setError] = useState<string | null>(null);
-  // null = unknown (no repos yet, still loading, or the count failed): shows the "moved" copy.
-  const [businessCount, setBusinessCount] = useState<number | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -417,24 +417,10 @@ export function SettingsPage({
     setRestoreError(null);
   }
 
-  useEffect(() => {
-    if (repos === undefined) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const list = await listBusinesses(repos);
-        if (!cancelled) setBusinessCount(list.length);
-      } catch {
-        // Partial repos or a failed read: keep the neutral "moved" copy.
-        if (!cancelled) setBusinessCount(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [repos]);
-
-  const noBusiness = businessCount === 0;
+  const navSections = [
+    ...SECTIONS,
+    ...settingsSections(INSTALLED_MODULES).map((m) => ({ id: m.id, label: m.label })),
+  ];
 
   return (
     <section className="page settings-page">
@@ -457,7 +443,7 @@ export function SettingsPage({
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
           <ul>
-            {SECTIONS.map((section) => (
+            {navSections.map((section) => (
               <li key={section.id}>
                 <a
                   href={`#${section.id}`}
@@ -830,32 +816,19 @@ export function SettingsPage({
             <AiSettingsSection />
           </section>
 
-          <section
-            id="settings-business"
-            className="settings-section"
-            tabIndex={-1}
-            aria-label="Business"
-          >
-            <Card title="Business">
-              <div className="settings-stack">
-                <p className="settings-note">
-                  {noBusiness
-                    ? "Invoicing is off until you add a business."
-                    : "Business profile, invoice numbering and templates moved to Business settings."}
-                </p>
-                {onOpenPage !== undefined && (
-                  <div className="settings-actions">
-                    <Button
-                      variant={noBusiness ? "primary" : "secondary"}
-                      onClick={() => onOpenPage("business-settings")}
-                    >
-                      {noBusiness ? "Set up your business" : "Open Business settings"}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </Card>
-          </section>
+          {settingsSections(INSTALLED_MODULES).map((section) => (
+            <section
+              key={section.id}
+              id={section.id}
+              className="settings-section"
+              tabIndex={-1}
+              aria-label={section.label}
+            >
+              <ModuleSlot modules={INSTALLED_MODULES} slot={section}>
+                <section.component repos={repos} onOpenPage={onOpenPage} />
+              </ModuleSlot>
+            </section>
+          ))}
         </div>
       </div>
 

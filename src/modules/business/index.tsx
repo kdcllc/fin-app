@@ -1,0 +1,72 @@
+/** Business module: invoicing, estimates, customers, time log, deposits, receivables, reports. */
+import {
+  Briefcase,
+  Clock,
+  FileSignature,
+  FileSpreadsheet,
+  HandCoins,
+  PieChart,
+  Receipt,
+  Settings,
+} from "lucide-react";
+import { countActiveBusinesses } from "../../core";
+import type { AppModule } from "../types";
+import { businessAssistant } from "./assistant";
+import { ApplyToInvoicesAction } from "./ApplyToInvoicesAction";
+import { BusinessSettingsCard } from "./BusinessSettingsCard";
+import {
+  BusinessReportsModulePage,
+  BusinessSettingsModulePage,
+  CustomersModulePage,
+  DepositMatchingModulePage,
+  EstimatesModulePage,
+  InvoicesModulePage,
+  ReceivablesModulePage,
+  TimeLogModulePage,
+} from "./pages";
+import { ReceivablesCard } from "./ReceivablesCard";
+
+export const businessModule: AppModule = {
+  id: "business",
+  navGroup: { label: "Business", after: "Books" },
+  pages: [
+    { id: "invoices", label: "Invoices", icon: Receipt, component: InvoicesModulePage },
+    { id: "estimates", label: "Estimates", icon: FileSignature, component: EstimatesModulePage },
+    { id: "customers", label: "Customers", icon: Briefcase, component: CustomersModulePage },
+    { id: "time-log", label: "Time Log", icon: Clock, component: TimeLogModulePage },
+    {
+      id: "deposit-matching",
+      label: "Deposits & Matching",
+      icon: HandCoins,
+      component: DepositMatchingModulePage,
+    },
+    {
+      id: "receivables",
+      label: "Receivables",
+      icon: FileSpreadsheet,
+      component: ReceivablesModulePage,
+    },
+    {
+      id: "business-reports",
+      label: "Business Reports",
+      icon: PieChart,
+      component: BusinessReportsModulePage,
+    },
+    {
+      id: "business-settings",
+      label: "Business settings",
+      icon: Settings,
+      component: BusinessSettingsModulePage,
+    },
+  ],
+  isActive: async (repos) => {
+    if (repos.businesses === undefined) return false;
+    return (await countActiveBusinesses(repos)) > 0;
+  },
+  dashboardCards: [{ id: "receivables", component: ReceivablesCard }],
+  settingsSections: [
+    { id: "settings-business", label: "Business", component: BusinessSettingsCard },
+  ],
+  registerActions: [{ id: "apply-to-invoices", component: ApplyToInvoicesAction }],
+  assistant: businessAssistant,
+};

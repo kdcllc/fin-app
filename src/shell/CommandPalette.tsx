@@ -2,7 +2,8 @@
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { getAccountTree, type AccountTreeNode, type Repositories } from "../core";
 import { Dialog, InlineAlert, Spinner } from "../components";
-import { PAGES, type PageId } from "./pages";
+import type { PageId } from "./pages";
+import { allPages } from "./page-registry";
 import { PALETTE_DIALOG_CLASS } from "./use-shortcuts";
 
 export interface CommandPaletteProps {
@@ -11,8 +12,8 @@ export interface CommandPaletteProps {
   onClose: () => void;
   onSelectPage: (pageId: PageId) => void;
   onOpenRegister: (accountId: number) => void;
-  /** Include Business-group pages (an active business exists). Default false. */
-  showBusiness?: boolean;
+  /** Ids of the active modules; their pages are listed. Default: none. */
+  activeModuleIds?: ReadonlySet<string>;
 }
 
 type PaletteEntry =
@@ -34,16 +35,7 @@ function flattenPostable(nodes: AccountTreeNode[], prefix: string, out: PaletteE
   }
 }
 
-function pageGroupOf(id: PageId) {
-  return PAGES.find((p) => p.id === id)?.group;
-}
-
-const PAGE_ENTRIES: PaletteEntry[] = PAGES.map((p) => ({
-  key: `page:${p.id}`,
-  kind: "page",
-  label: p.label,
-  pageId: p.id,
-}));
+const NO_MODULES: ReadonlySet<string> = new Set();
 
 interface BodyProps {
   repos: Repositories;
@@ -129,7 +121,8 @@ function PaletteBody({ repos, pageEntries, onSelect }: BodyProps) {
       )}
       <ul id={listboxId} role="listbox" aria-label="Results" className="palette__list">
         {results.map((entry, index) => {
-          const page = entry.kind === "page" ? PAGES.find((p) => p.id === entry.pageId) : undefined;
+          const page =
+            entry.kind === "page" ? allPages().find((p) => p.id === entry.pageId) : undefined;
           const Icon = page?.icon;
           return (
             <li
@@ -172,14 +165,14 @@ export function CommandPalette({
   onClose,
   onSelectPage,
   onOpenRegister,
-  showBusiness = false,
+  activeModuleIds = NO_MODULES,
 }: CommandPaletteProps) {
   const pageEntries = useMemo(
-    () =>
-      showBusiness
-        ? PAGE_ENTRIES
-        : PAGE_ENTRIES.filter((e) => e.kind !== "page" || pageGroupOf(e.pageId) !== "Business"),
-    [showBusiness],
+    (): PaletteEntry[] =>
+      allPages()
+        .filter((p) => p.moduleId === null || activeModuleIds.has(p.moduleId))
+        .map((p) => ({ key: `page:${p.id}`, kind: "page", label: p.label, pageId: p.id })),
+    [activeModuleIds],
   );
   function handleSelect(entry: PaletteEntry) {
     if (entry.kind === "page") onSelectPage(entry.pageId);

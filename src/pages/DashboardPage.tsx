@@ -22,24 +22,24 @@ import {
   ValidationError,
   dismissRecurringBillSuggestion,
   getRecurringBillSuggestions,
-  formatLocalIsoDate,
   getRecurringDashboardMonth,
-  receivablesSummary,
   type BillFrequency,
   type RecurringBill,
   type RecurringBillSuggestion,
-  type ReceivablesSummary,
   type RecurringDashboardMonth,
   type Repositories,
 } from "../core";
-import type { BusinessPageProps } from "../shell/pages";
+import { ModuleSlot } from "../modules/ModuleSlot";
+import { INSTALLED_MODULES } from "../modules/installed";
+import { dashboardCards } from "../modules/registry";
+import type { OpenPage } from "../modules/types";
 
 interface DashboardPageProps {
   repos: Repositories;
   initialYear?: number;
   initialMonth?: number;
-  /** Navigate to another page (used by the Business summary card). */
-  onOpenPage?: BusinessPageProps["onOpenPage"];
+  /** Navigate to another page (used by module cards). */
+  onOpenPage?: OpenPage;
 }
 
 interface RecurringFormState {
@@ -175,24 +175,6 @@ export function DashboardPage({
 
   const [editingSuggestionKey, setEditingSuggestionKey] = useState<string | null>(null);
   const [suggestionDrafts, setSuggestionDrafts] = useState<Record<string, SuggestionDraft>>({});
-
-  const [receivables, setReceivables] = useState<ReceivablesSummary | null>(null);
-
-  useEffect(() => {
-    // Partial repository stubs (no business tables) or any failure: hide the card, no error UI.
-    if (!repos.businesses || !repos.invoicePayments || !repos.invoices) return;
-    let cancelled = false;
-    void receivablesSummary(repos, null, formatLocalIsoDate(new Date()))
-      .then((summary) => {
-        if (!cancelled) setReceivables(summary);
-      })
-      .catch(() => {
-        if (!cancelled) setReceivables(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [repos]);
 
   const activePayees = useMemo(() => payees.filter((payee) => !payee.archived), [payees]);
   const payeeNameById = useMemo(
@@ -483,41 +465,11 @@ export function DashboardPage({
 
       {status && <InlineAlert tone="success">{status}</InlineAlert>}
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
-      {receivables !== null &&
-        repos.businesses &&
-        repos.invoicePayments &&
-        repos.invoices &&
-        (receivables.open_count > 0 || receivables.unmatched_deposit_count > 0) && (
-          <Card
-            title="Accounts receivable"
-            actions={
-              onOpenPage ? (
-                <Button size="sm" onClick={() => onOpenPage("receivables")}>
-                  Open Receivables
-                </Button>
-              ) : undefined
-            }
-          >
-            <section className="dashboard-kpis" aria-label="Accounts receivable summary">
-              <StatCard
-                label="Overdue receivables"
-                value={<Money cents={receivables.overdue_cents} tone="none" />}
-                delta={
-                  receivables.overdue_count > 0
-                    ? `${receivables.overdue_count} overdue invoice${receivables.overdue_count === 1 ? "" : "s"}`
-                    : undefined
-                }
-                tone={receivables.overdue_count > 0 ? "negative" : "neutral"}
-              />
-              <StatCard
-                label="Open receivables"
-                value={<Money cents={receivables.open_cents} tone="none" />}
-                delta={`${receivables.open_count} open invoice${receivables.open_count === 1 ? "" : "s"}`}
-              />
-              <StatCard label="Unmatched deposits" value={receivables.unmatched_deposit_count} />
-            </section>
-          </Card>
-        )}
+      {dashboardCards(INSTALLED_MODULES).map((card) => (
+        <ModuleSlot key={card.id} modules={INSTALLED_MODULES} slot={card}>
+          <card.component repos={repos} onOpenPage={onOpenPage} />
+        </ModuleSlot>
+      ))}
 
       {loadState === "loading" && (
         <div role="status" className="dashboard-loading">

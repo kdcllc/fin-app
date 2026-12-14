@@ -34,7 +34,7 @@ import {
   type RecurringRunResult,
 } from "../../core";
 import { deleteInvoiceFiles } from "../../invoice-files";
-import type { BusinessPageProps } from "../../shell/pages";
+import type { BusinessPageProps } from "../../modules/business/page-props";
 import { BusinessPicker } from "./BusinessPicker";
 import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
 import { InvoiceDetail, StatusBadge } from "./InvoiceDetail";

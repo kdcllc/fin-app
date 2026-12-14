@@ -24,7 +24,7 @@ import {
   type EstimateDisplayStatus,
   type EstimateWithStatus,
 } from "../../core";
-import type { BusinessPageProps } from "../../shell/pages";
+import type { BusinessPageProps } from "../../modules/business/page-props";
 import { BusinessPicker } from "./BusinessPicker";
 import { EstimateDetail, EstimateStatusBadge } from "./EstimateDetail";
 import { EstimateEditor } from "./EstimateEditor";

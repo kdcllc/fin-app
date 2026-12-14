@@ -12,7 +12,7 @@ import {
 } from "../../core";
 import { deleteInvoiceFiles } from "../../invoice-files";
 import { Button, InlineAlert } from "../../components";
-import type { BusinessPageProps } from "../../shell/pages";
+import type { BusinessPageProps } from "../../modules/business/page-props";
 
 export type ActionStatus = "pending" | "confirmed" | "cancelled" | "failed";
 

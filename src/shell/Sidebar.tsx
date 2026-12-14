@@ -2,7 +2,8 @@
 import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { IconButton } from "../components";
 import type { BookMode } from "../settings";
-import { PAGES, SIDEBAR_GROUPS, pageDef, type PageDef, type PageId } from "./pages";
+import type { PageDef, PageId } from "./pages";
+import { pageDef, sidebarGroups } from "./page-registry";
 
 export interface SidebarProps {
   activePageId: PageId | null;
@@ -11,9 +12,11 @@ export interface SidebarProps {
   onSelectPage: (id: PageId) => void;
   onToggleCollapsed: () => void;
   onOpenSearch: () => void;
-  /** Show the Business group (an active business exists). Default false. */
-  showBusiness?: boolean;
+  /** Ids of the active modules; their groups are shown. Default: none. */
+  activeModuleIds?: ReadonlySet<string>;
 }
+
+const NO_MODULES: ReadonlySet<string> = new Set();
 
 interface NavItemProps {
   page: PageDef;
@@ -47,7 +50,7 @@ export function Sidebar({
   onSelectPage,
   onToggleCollapsed,
   onOpenSearch,
-  showBusiness = false,
+  activeModuleIds = NO_MODULES,
 }: SidebarProps) {
   const settingsPage = pageDef("settings");
   return (
@@ -91,10 +94,10 @@ export function Sidebar({
         )}
       </button>
       <div className="sidebar__nav">
-        {SIDEBAR_GROUPS.filter((group) => showBusiness || group !== "Business").map((group) => (
+        {sidebarGroups(activeModuleIds).map(({ label: group, pages }) => (
           <div key={group} className="nav-group" role="group" aria-label={group}>
             {collapsed ? null : <div className="nav-group__title">{group}</div>}
-            {PAGES.filter((p) => p.group === group).map((p) => (
+            {pages.map((p) => (
               <NavItem
                 key={p.id}
                 page={p}

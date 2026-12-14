@@ -1,0 +1,178 @@
+import { describe, expect, it } from "vitest";
+import {
+  assistantForTool,
+  assistants,
+  dashboardCards,
+  findModulePage,
+  modulePages,
+  registerActions,
+  settingsSections,
+  validateModules,
+} from "../../src/modules/registry";
+import type { AppModule, ModuleAssistant, ModulePage } from "../../src/modules/types";
+
+const Stub = () => null;
+const icon = Stub as unknown as ModulePage["icon"];
+
+function page(id: string): ModulePage {
+  return { id, label: id, icon, component: Stub };
+}
+
+function assistant(toolPrefix: string): ModuleAssistant {
+  return {
+    toolPrefix,
+    prompt: "p",
+    exampleHint: "h",
+    createTools: () => [],
+    isAvailable: async () => true,
+    isAction: () => false,
+    historyLine: () => null,
+    ActionCard: Stub,
+  };
+}
+
+function mod(id: string, extra: Partial<AppModule> = {}): AppModule {
+  return {
+    id,
+    navGroup: { label: `Group ${id}`, after: "Books" },
+    pages: [],
+    isActive: async () => true,
+    ...extra,
+  };
+}
+
+describe("modulePages / findModulePage", () => {
+  const a = mod("a", { pages: [page("a1"), page("a2")] });
+  const b = mod("b", { pages: [page("b1")] });
+  it("flattens pages in module order", () => {
+    expect(modulePages([a, b]).map((p) => p.id)).toEqual(["a1", "a2", "b1"]);
+    expect(modulePages([])).toEqual([]);
+  });
+  it("finds a page by id, null when unknown", () => {
+    expect(findModulePage([a, b], "b1")?.id).toBe("b1");
+    expect(findModulePage([a, b], "zzz")).toBeNull();
+  });
+});
+
+describe("optional slot collectors", () => {
+  const card = (id: string) => ({ id, component: Stub });
+  const section = (id: string) => ({ id, label: id, component: Stub });
+  const action = (id: string) => ({ id, component: Stub });
+  const full = mod("full", {
+    dashboardCards: [card("c1"), card("c2")],
+    settingsSections: [section("s1")],
+    registerActions: [action("r1")],
+  });
+  const full2 = mod("full2", {
+    dashboardCards: [card("c3")],
+    settingsSections: [section("s2")],
+    registerActions: [action("r2")],
+  });
+  const bare = mod("bare");
+
+  it("preserve module then declaration order", () => {
+    expect(dashboardCards([full, full2]).map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+    expect(settingsSections([full, full2]).map((c) => c.id)).toEqual(["s1", "s2"]);
+    expect(registerActions([full, full2]).map((c) => c.id)).toEqual(["r1", "r2"]);
+  });
+  it("treat absent fields as none", () => {
+    expect(dashboardCards([bare])).toEqual([]);
+    expect(settingsSections([bare])).toEqual([]);
+    expect(registerActions([bare])).toEqual([]);
+    expect(assistants([bare])).toEqual([]);
+    expect(dashboardCards([bare, full]).map((c) => c.id)).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("assistants / assistantForTool", () => {
+  const x = assistant("biz_");
+  const y = assistant("other_");
+  const mods = [mod("m1", { assistant: x }), mod("m2"), mod("m3", { assistant: y })];
+  it("lists assistants in module order", () => {
+    expect(assistants(mods)).toEqual([x, y]);
+  });
+  it("matches by tool-name prefix, null when none", () => {
+    expect(assistantForTool(mods, "biz_create")).toBe(x);
+    expect(assistantForTool(mods, "other_x")).toBe(y);
+    expect(assistantForTool(mods, "core_tool")).toBeNull();
+    expect(assistantForTool([], "biz_create")).toBeNull();
+  });
+  it("returns null when the prefix is contained but not at the start", () => {
+    expect(assistantForTool(mods, "xbiz_create")).toBeNull();
+  });
+});
+
+describe("validateModules", () => {
+  it("accepts a valid list and an empty list", () => {
+    expect(() => validateModules([], ["dashboard"])).not.toThrow();
+    expect(() =>
+      validateModules(
+        [mod("a", { pages: [page("a1")], assistant: assistant("biz_") })],
+        ["dashboard"],
+        ["query_x"],
+      ),
+    ).not.toThrow();
+  });
+  it("rejects repeated module ids", () => {
+    expect(() =>
+      validateModules(
+        [mod("dup"), mod("dup", { navGroup: { label: "Other", after: "Data" } })],
+        [],
+      ),
+    ).toThrow(/dup/);
+  });
+  it("rejects page ids repeated across modules", () => {
+    expect(() =>
+      validateModules(
+        [mod("a", { pages: [page("same")] }), mod("b", { pages: [page("same")] })],
+        [],
+      ),
+    ).toThrow(/same/);
+  });
+  it("rejects page ids colliding with core pages", () => {
+    expect(() => validateModules([mod("a", { pages: [page("settings")] })], ["settings"])).toThrow(
+      /settings/,
+    );
+  });
+  it("rejects repeated nav group labels", () => {
+    const g = { label: "Shared", after: "Books" as const };
+    expect(() =>
+      validateModules([mod("a", { navGroup: g }), mod("b", { navGroup: g })], []),
+    ).toThrow(/Shared/);
+  });
+  it("rejects repeated settings section ids", () => {
+    const s = { id: "zq9", label: "S", component: Stub };
+    expect(() =>
+      validateModules(
+        [mod("a", { settingsSections: [s] }), mod("b", { settingsSections: [s] })],
+        [],
+      ),
+    ).toThrow(/zq9/);
+  });
+  it("rejects an empty assistant tool prefix", () => {
+    expect(() => validateModules([mod("emptymod", { assistant: assistant("") })], [])).toThrow(
+      /prefix.*emptymod|emptymod.*prefix/i,
+    );
+  });
+  it("rejects a prefix that is a prefix of another", () => {
+    expect(() =>
+      validateModules(
+        [mod("a", { assistant: assistant("biz_") }), mod("b", { assistant: assistant("biz_x_") })],
+        [],
+      ),
+    ).toThrow(/biz_/);
+  });
+  it("rejects identical prefixes", () => {
+    expect(() =>
+      validateModules(
+        [mod("a", { assistant: assistant("biz_") }), mod("b", { assistant: assistant("biz_") })],
+        [],
+      ),
+    ).toThrow(/biz_/);
+  });
+  it("rejects a prefix of a core tool name", () => {
+    expect(() =>
+      validateModules([mod("a", { assistant: assistant("query_") })], [], ["query_transactions"]),
+    ).toThrow(/query_/);
+  });
+});

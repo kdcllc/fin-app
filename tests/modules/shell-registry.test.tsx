@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { Settings } from "lucide-react";
+import type { Repositories } from "../../src/core";
+import type { AppModule } from "../../src/modules/types";
+import { useActiveModules } from "../../src/modules/use-active-modules";
+import { allPages, pageDef, sidebarGroups } from "../../src/shell/page-registry";
+import { PAGES, isCorePageId } from "../../src/shell/pages";
+
+afterEach(cleanup);
+
+const BUSINESS_IDS = [
+  "invoices",
+  "estimates",
+  "customers",
+  "time-log",
+  "deposit-matching",
+  "receivables",
+  "business-reports",
+  "business-settings",
+];
+
+describe("core pages", () => {
+  it("holds core pages only", () => {
+    expect(PAGES.map((p) => p.id)).toEqual([
+      "dashboard",
+      "accounts",
+      "bills",
+      "payments",
+      "reports",
+      "ask",
+      "proposals",
+      "import",
+      "statements",
+      "entities",
+      "gnucash",
+      "quickbooks",
+      "settings",
+    ]);
+    expect(PAGES.some((p) => p.group === "Business")).toBe(false);
+    expect(isCorePageId("dashboard")).toBe(true);
+    expect(isCorePageId("invoices")).toBe(false);
+  });
+});
+
+describe("page registry", () => {
+  it("orders groups Overview, Books, Business, Insights, Data when the module is active", () => {
+    expect(sidebarGroups(new Set(["business"])).map((g) => g.label)).toEqual([
+      "Overview",
+      "Books",
+      "Business",
+      "Insights",
+      "Data",
+    ]);
+    const business = sidebarGroups(new Set(["business"])).find((g) => g.label === "Business");
+    expect(business?.pages.map((p) => p.id)).toEqual(BUSINESS_IDS);
+  });
+
+  it("hides module groups by default and for inactive modules", () => {
+    for (const groups of [sidebarGroups(), sidebarGroups(new Set(["other"]))]) {
+      expect(groups.map((g) => g.label)).toEqual(["Overview", "Books", "Insights", "Data"]);
+    }
+  });
+
+  it("lists every page in palette order with Settings last", () => {
+    const ids = allPages().map((p) => p.id);
+    expect(ids.slice(0, 4)).toEqual(["dashboard", "accounts", "bills", "payments"]);
+    expect(ids.slice(4, 12)).toEqual(BUSINESS_IDS);
+    expect(ids.slice(12)).toEqual([
+      "reports",
+      "ask",
+      "proposals",
+      "import",
+      "statements",
+      "entities",
+      "gnucash",
+      "quickbooks",
+      "settings",
+    ]);
+  });
+
+  it("looks up module pages and falls back to the Dashboard for an unknown id", () => {
+    expect(pageDef("invoices").label).toBe("Invoices");
+    expect(pageDef("invoices").moduleId).toBe("business");
+    expect(pageDef("nope").id).toBe("dashboard");
+  });
+});
+
+describe("page registry load", () => {
+  it("rejects an inconsistent installed list on load", async () => {
+    vi.resetModules();
+    vi.doMock("../../src/modules/installed", () => ({
+      INSTALLED_MODULES: [{ ...mod("bad", async () => true), pages: [{ id: "dashboard" }] }],
+    }));
+    try {
+      await expect(import("../../src/shell/page-registry")).rejects.toThrow(/dashboard/);
+    } finally {
+      vi.doUnmock("../../src/modules/installed");
+      vi.resetModules();
+    }
+  });
+});
+
+function mod(id: string, isActive: AppModule["isActive"]): AppModule {
+  return {
+    id,
+    navGroup: { label: id, after: "Books" },
+    pages: [{ id: `${id}-page`, label: id, icon: Settings, component: () => null }],
+    isActive,
+  };
+}
+
+const repos = (): Repositories => ({}) as Repositories;
+
+async function flush() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
+describe("useActiveModules", () => {
+  it("checks each module once on open and once per refresh", async () => {
+    const a = vi.fn(async () => true);
+    const b = vi.fn(async () => false);
+    const modules = [mod("a", a), mod("b", b)];
+    const r = repos();
+    const { result } = renderHook(() => useActiveModules(r, modules));
+    await flush();
+    expect([a.mock.calls.length, b.mock.calls.length]).toEqual([1, 1]);
+    expect([...result.current.activeIds]).toEqual(["a"]);
+    act(() => result.current.refresh());
+    await flush();
+    expect([a.mock.calls.length, b.mock.calls.length]).toEqual([2, 2]);
+  });
+
+  it("hides only a module whose check rejects or throws", async () => {
+    const modules = [
+      mod("ok", async () => true),
+      mod("rejects", () => Promise.reject(new Error("x"))),
+      mod("throws", () => {
+        throw new Error("y");
+      }),
+    ];
+    const r = repos();
+    const { result } = renderHook(() => useActiveModules(r, modules));
+    await flush();
+    expect([...result.current.activeIds]).toEqual(["ok"]);
+  });
+
+  it("applies only the latest request", async () => {
+    let first: (v: boolean) => void = () => {};
+    const check = vi
+      .fn<() => Promise<boolean>>()
+      .mockImplementationOnce(() => new Promise<boolean>((res) => (first = res)))
+      .mockResolvedValue(false);
+    const modules = [mod("a", check)];
+    const r = repos();
+    const { result } = renderHook(() => useActiveModules(r, modules));
+    act(() => result.current.refresh());
+    await flush();
+    await act(async () => first(true));
+    await flush();
+    expect(result.current.activeIds.size).toBe(0);
+  });
+
+  it("ignores results for an earlier repos", async () => {
+    let first: (v: boolean) => void = () => {};
+    const check = vi
+      .fn<() => Promise<boolean>>()
+      .mockImplementationOnce(() => new Promise<boolean>((res) => (first = res)))
+      .mockResolvedValue(false);
+    const modules = [mod("a", check)];
+    const r1 = repos();
+    const r2 = repos();
+    const { result, rerender } = renderHook(({ r }) => useActiveModules(r, modules), {
+      initialProps: { r: r1 },
+    });
+    rerender({ r: r2 });
+    await flush();
+    await act(async () => first(true));
+    await flush();
+    expect(result.current.activeIds.size).toBe(0);
+  });
+});
+
+describe("useActiveModules after a book change", () => {
+  it("ignores a refresh that still belongs to the earlier repos", async () => {
+    const r1 = repos();
+    const r2 = repos();
+    const modules = [mod("a", async (r) => r === r1)];
+    const { result, rerender } = renderHook(({ r }) => useActiveModules(r, modules), {
+      initialProps: { r: r1 },
+    });
+    await flush();
+    const oldRefresh = result.current.refresh;
+    rerender({ r: r2 });
+    await flush();
+    act(() => oldRefresh());
+    await flush();
+    expect(result.current.activeIds.size).toBe(0);
+  });
+});
+
+describe("App", () => {
+  it("imports nothing from Business", () => {
+    const src = readFileSync("src/App.tsx", "utf8");
+    expect(src).not.toMatch(/from "\.\/pages\/business\//);
+    expect(src).not.toMatch(/modules\/business/);
+  });
+});

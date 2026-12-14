@@ -110,7 +110,7 @@ vi.mock("../src/pages/business/BusinessSettingsPage", () => ({
 
 import App from "../src/App";
 
-function sidebarProps(extra: { showBusiness?: boolean } = {}) {
+function sidebarProps(extra: { activeModuleIds?: ReadonlySet<string> } = {}) {
   return {
     activePageId: null,
     collapsed: false,
@@ -130,16 +130,16 @@ function businessButtons(): string[] {
 describe("Business sidebar group (component level)", () => {
   afterEach(cleanup);
 
-  it("omits the Business group by default and when showBusiness is false", () => {
+  it("omits the Business group by default and when no module is active", () => {
     const { rerender } = render(<Sidebar {...sidebarProps()} />);
     expect(screen.queryByRole("group", { name: "Business" })).toBeNull();
     expect(businessButtons()).toEqual([]);
-    rerender(<Sidebar {...sidebarProps({ showBusiness: false })} />);
+    rerender(<Sidebar {...sidebarProps({ activeModuleIds: new Set() })} />);
     expect(businessButtons()).toEqual([]);
   });
 
-  it("shows the Business pages when showBusiness is true", () => {
-    render(<Sidebar {...sidebarProps({ showBusiness: true })} />);
+  it("shows the Business pages when the business module is active", () => {
+    render(<Sidebar {...sidebarProps({ activeModuleIds: new Set(["business"]) })} />);
     const group = screen.getByRole("group", { name: "Business" });
     expect(
       within(group)
@@ -152,7 +152,7 @@ describe("Business sidebar group (component level)", () => {
 describe("Business command palette entries", () => {
   afterEach(cleanup);
 
-  async function openPalette(showBusiness?: boolean) {
+  async function openPalette(activeModuleIds?: ReadonlySet<string>) {
     render(
       <CommandPalette
         open
@@ -160,15 +160,15 @@ describe("Business command palette entries", () => {
         onClose={() => {}}
         onSelectPage={() => {}}
         onOpenRegister={() => {}}
-        {...(showBusiness === undefined ? {} : { showBusiness })}
+        {...(activeModuleIds === undefined ? {} : { activeModuleIds })}
       />,
     );
     await screen.findByRole("option", { name: /Dashboard/ });
     return screen.getAllByRole("option").map((o) => o.textContent ?? "");
   }
 
-  it("omits Business pages by default and when false", async () => {
-    for (const flag of [undefined, false]) {
+  it("omits Business pages by default and when no module is active", async () => {
+    for (const flag of [undefined, new Set<string>()]) {
       const options = await openPalette(flag);
       for (const label of BUSINESS_LABELS) {
         expect(options.some((o) => o.includes(label))).toBe(false);
@@ -177,8 +177,8 @@ describe("Business command palette entries", () => {
     }
   });
 
-  it("lists the Business pages when true", async () => {
-    const options = await openPalette(true);
+  it("lists the Business pages when the business module is active", async () => {
+    const options = await openPalette(new Set(["business"]));
     for (const label of BUSINESS_LABELS) {
       expect(options.some((o) => o.includes(label))).toBe(true);
     }

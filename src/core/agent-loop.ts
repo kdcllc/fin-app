@@ -9,7 +9,6 @@ import type {
   LlmToolSpec,
 } from "./llm-types";
 import type { ChatRepo } from "./repositories/chat";
-import { BUSINESS_TOOL_PREFIX } from "./agent-business-tools";
 
 export const MAX_TOOL_ROUNDS = 8;
 const MAX_HISTORY_MESSAGES = 12;
@@ -32,17 +31,6 @@ export const PROPOSAL_PROMPT = [
   "The propose_* tools only stage changes; the user must review them on the Proposals page.",
   "Never claim a change was made, only that it was proposed for review.",
   "Never propose amount changes.",
-].join("\n");
-
-/** Appended to the system prompt only when `prepare_*` business tools are offered. */
-export const BUSINESS_PROMPT = [
-  "The prepare_* tools only prepare an action; nothing is written until the user presses Confirm on the card shown under your reply.",
-  'Never say an action was done, created, sent or recorded. Say "review and confirm the card" instead.',
-  "If required information is missing, ask for it in one short question at a time; never guess names, amounts, rates or dates.",
-  "For a new customer ask for the name (required), then company, billing email(s), address, default hourly rate, payment terms and customer code before preparing.",
-  "Invoice lines are hours times rate: use the rate the user gives, else the customer's default hourly rate; if neither exists, ask for the rate.",
-  'Dates are YYYY-MM-DD; resolve words like "last month" or "yesterday" against today\'s date.',
-  'Copy money values from the tool results\' "display" strings and the card summary; never compute them yourself.',
 ].join("\n");
 
 export const TAX_DISCLAIMER =
@@ -74,6 +62,11 @@ export interface AgentLoopDeps {
   toolContext: AgentToolContext;
   chat: ChatRepo | null;
   newRequestId: () => string;
+  /**
+   * Module action tools: a prompt is added while a tool with the prefix is offered, and a
+   * successful call whose name starts with the prefix is stored as a pending action.
+   */
+  actionTools?: readonly { prefix: string; prompt: string }[];
 }
 
 export type AgentEvent =
@@ -355,12 +348,16 @@ export async function runAgentTurn(
 
   const specs = deps.tools.map((t) => t.spec);
   const proposalsOn = deps.tools.some((t) => t.spec.name.startsWith("propose_"));
-  const businessOn = deps.tools.some((t) => t.spec.name.startsWith(BUSINESS_TOOL_PREFIX));
+  const actionTools = deps.actionTools ?? [];
+  const actionPrompts = actionTools
+    .filter((a) => deps.tools.some((t) => t.spec.name.startsWith(a.prefix)))
+    .map((a) => `\n${a.prompt}`)
+    .join("");
   const system: LlmMessage = {
     role: "system",
     content: `${AGENT_SYSTEM_PROMPT}\nToday's date is ${deps.toolContext.today}.${
       proposalsOn ? `\n${PROPOSAL_PROMPT}` : ""
-    }${businessOn ? `\n${BUSINESS_PROMPT}` : ""}`,
+    }${actionPrompts}`,
   };
   const kept = trimHistory(history, system, input.userText, specs, input.numCtx);
   const messages: LlmMessage[] = [system, ...kept, { role: "user", content: input.userText }];
@@ -489,7 +486,10 @@ export async function runAgentTurn(
             result: r.result,
             ok: r.result.ok,
             transactionIds: r.result.ok ? r.result.provenance.transactionIds : [],
-            actionStatus: r.result.ok && r.name.startsWith(BUSINESS_TOOL_PREFIX) ? "pending" : null,
+            actionStatus:
+              r.result.ok && actionTools.some((a) => r.name.startsWith(a.prefix))
+                ? "pending"
+                : null,
           });
         }
       } catch {

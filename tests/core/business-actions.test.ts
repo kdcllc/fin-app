@@ -14,6 +14,7 @@ import {
   type Repositories,
 } from "../../src/core";
 import { createAgentToolCatalog } from "../../src/core/agent-tools";
+import { createBusinessToolCatalog } from "../../src/core/agent-business-tools";
 import { executeBusinessAction } from "../../src/core/business-actions";
 import type {
   BusinessAction,
@@ -309,9 +310,10 @@ describe("executeBusinessAction: line taxable flag", () => {
     const before = await getInvoiceDetail(repos, d.id);
     expect(before?.lines.map((l) => l.taxable)).toEqual([true, false]);
     expect(before?.tax_cents).toBe(1000);
-    const tool = createAgentToolCatalog({ sqlToolEnabled: false, businessEnabled: true }).find(
-      (x) => x.spec.name === "prepare_update_invoice_draft",
-    )!;
+    const tool = createAgentToolCatalog({
+      sqlToolEnabled: false,
+      moduleTools: createBusinessToolCatalog(),
+    }).find((x) => x.spec.name === "prepare_update_invoice_draft")!;
     const res = await tool.run(
       { invoice_id: d.id, notes: "Notes only" },
       { repos, today: TODAY, sqlTool: null },
@@ -328,9 +330,10 @@ describe("executeBusinessAction: line taxable flag", () => {
 
   it("a prepare_create_invoice taxable:false line reaches the persisted invoice line", async () => {
     await t.db.execute("UPDATE businesses SET default_tax_rate_bp = 1000 WHERE id = ?", [biz.id]);
-    const tool = createAgentToolCatalog({ sqlToolEnabled: false, businessEnabled: true }).find(
-      (x) => x.spec.name === "prepare_create_invoice",
-    )!;
+    const tool = createAgentToolCatalog({
+      sqlToolEnabled: false,
+      moduleTools: createBusinessToolCatalog(),
+    }).find((x) => x.spec.name === "prepare_create_invoice")!;
     const res = await tool.run(
       {
         customer: "Globex",

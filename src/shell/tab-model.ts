@@ -1,6 +1,7 @@
 /** Pure tab reducer for the app shell. Session-only state; no persistence. */
 import type { LedgerAccount } from "../core";
-import { pageDef, type PageId } from "./pages";
+import type { PageId } from "./pages";
+import { pageDef } from "./page-registry";
 
 export interface Tab {
   id: string;

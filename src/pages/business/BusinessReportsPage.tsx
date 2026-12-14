@@ -48,7 +48,7 @@ import {
 import { formatCents } from "../../ui-format";
 import { exportReportCsv } from "../../report-csv";
 import { exportReportXlsx, type ReportXlsxSpec } from "../../report-xlsx";
-import type { BusinessPageProps } from "../../shell/pages";
+import type { BusinessPageProps } from "../../modules/business/page-props";
 import { BusinessPicker } from "./BusinessPicker";
 
 export interface BusinessReportsPageProps extends BusinessPageProps {

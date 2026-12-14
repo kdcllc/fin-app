@@ -1,30 +1,22 @@
 /** Page registry for the sidebar and the pinned page tab. Register has no entry (D6): it opens as per-account tabs. */
 import type { ComponentType } from "react";
-import type { Repositories } from "../core";
 import {
   BarChart3,
   BookOpen,
   Banknote,
-  Briefcase,
   Calculator,
-  Clock,
-  FileSignature,
-  FileSpreadsheet,
-  HandCoins,
-  Receipt,
   FileText,
   Grid3x3,
   Landmark,
   LayoutDashboard,
   ListChecks,
   MessageSquare,
-  PieChart,
   Settings,
   Upload,
   Users,
 } from "lucide-react";
 
-export type PageId =
+export type CorePageId =
   | "dashboard"
   | "accounts"
   | "bills"
@@ -37,20 +29,18 @@ export type PageId =
   | "entities"
   | "gnucash"
   | "quickbooks"
-  | "invoices"
-  | "estimates"
-  | "customers"
-  | "time-log"
-  | "deposit-matching"
-  | "receivables"
-  | "business-reports"
-  | "business-settings"
   | "settings";
 
-export type PageGroup = "Overview" | "Books" | "Business" | "Insights" | "Data" | "Settings";
+/** Core ids plus the ids of installed module pages. */
+export type PageId = string;
+
+/** Group label; core groups plus module nav group labels. */
+export type PageGroup = string;
+
+export type CoreGroup = "Overview" | "Books" | "Insights" | "Data" | "Settings";
 
 export interface PageDef {
-  id: PageId;
+  id: string;
   label: string;
   icon: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
   group: PageGroup;
@@ -61,14 +51,6 @@ export const PAGES: PageDef[] = [
   { id: "accounts", label: "Accounts", icon: Landmark, group: "Books" },
   { id: "bills", label: "Bills Grid", icon: Grid3x3, group: "Books" },
   { id: "payments", label: "Payments", icon: Banknote, group: "Books" },
-  { id: "invoices", label: "Invoices", icon: Receipt, group: "Business" },
-  { id: "estimates", label: "Estimates", icon: FileSignature, group: "Business" },
-  { id: "customers", label: "Customers", icon: Briefcase, group: "Business" },
-  { id: "time-log", label: "Time Log", icon: Clock, group: "Business" },
-  { id: "deposit-matching", label: "Deposits & Matching", icon: HandCoins, group: "Business" },
-  { id: "receivables", label: "Receivables", icon: FileSpreadsheet, group: "Business" },
-  { id: "business-reports", label: "Business Reports", icon: PieChart, group: "Business" },
-  { id: "business-settings", label: "Business settings", icon: Settings, group: "Business" },
   { id: "reports", label: "Reports", icon: BarChart3, group: "Insights" },
   { id: "ask", label: "Ask", icon: MessageSquare, group: "Insights" },
   { id: "proposals", label: "Proposals", icon: ListChecks, group: "Insights" },
@@ -80,22 +62,16 @@ export const PAGES: PageDef[] = [
   { id: "settings", label: "Settings", icon: Settings, group: "Settings" },
 ];
 
-/** Sidebar groups in display order; Settings is rendered separately at the bottom. */
-export const SIDEBAR_GROUPS: Exclude<PageGroup, "Settings">[] = [
+/** Core sidebar groups in display order; module groups are placed after the group they name. Settings is rendered separately at the bottom. */
+export const CORE_GROUPS: Exclude<CoreGroup, "Settings">[] = [
   "Overview",
   "Books",
-  "Business",
   "Insights",
   "Data",
 ];
 
-export function pageDef(id: PageId): PageDef {
-  return PAGES.find((p) => p.id === id) ?? PAGES[0];
-}
+const CORE_PAGE_IDS: ReadonlySet<string> = new Set(PAGES.map((p) => p.id));
 
-/** Props shared by the Business pages (Invoices, Estimates, Customers, Time Log, Deposits & Matching, Receivables, Business Reports). */
-export interface BusinessPageProps {
-  repos: Repositories;
-  onOpenPage: (id: PageId, opts?: { invoiceId?: number }) => void;
-  focusInvoiceId?: number | null;
+export function isCorePageId(id: string): id is CorePageId {
+  return CORE_PAGE_IDS.has(id);
 }

@@ -6,7 +6,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -14,12 +13,7 @@ import {
   type MouseEvent,
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  countActiveBusinesses,
-  type Database,
-  type LedgerAccount,
-  type Repositories,
-} from "./core";
+import { type Database, type LedgerAccount, type Repositories } from "./core";
 import { openBook } from "./book";
 import { runScheduledBackupIfDue } from "./backup";
 import { checkForUpdate } from "./updater";
@@ -39,14 +33,6 @@ import { QuickBooksPage } from "./pages/QuickBooksPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ReconcilePage } from "./pages/ReconcilePage";
-import { InvoicesPage } from "./pages/business/InvoicesPage";
-import { CustomersPage } from "./pages/business/CustomersPage";
-import { DepositMatchingPage } from "./pages/business/DepositMatchingPage";
-import { ReceivablesPage } from "./pages/business/ReceivablesPage";
-import { EstimatesPage } from "./pages/business/EstimatesPage";
-import { TimeLogPage } from "./pages/business/TimeLogPage";
-import { BusinessReportsPage } from "./pages/business/BusinessReportsPage";
-import { BusinessSettingsPage } from "./pages/business/BusinessSettingsPage";
 import { startStatementArchiveRenames } from "./statement-archive-renames";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
 import { SharedBookGate } from "./SharedBookGate";
@@ -63,7 +49,11 @@ import { Sidebar } from "./shell/Sidebar";
 import { TabStrip } from "./shell/TabStrip";
 import { CommandPalette } from "./shell/CommandPalette";
 import { useShortcuts } from "./shell/use-shortcuts";
-import type { BusinessPageProps, PageId } from "./shell/pages";
+import { isCorePageId, type CorePageId, type PageId } from "./shell/pages";
+import { INSTALLED_MODULES } from "./modules/installed";
+import { findModulePage } from "./modules/registry";
+import { useActiveModules } from "./modules/use-active-modules";
+import type { OpenPage, PageParams } from "./modules/types";
 import type { TabAction } from "./shell/tab-model";
 import {
   PINNED_TAB_ID,
@@ -86,6 +76,8 @@ type Phase =
       db: Database;
       repos: Repositories;
       sharedStatus: SharedBookStatus | null;
+      /** Why a local book opened read-only (a newer fin-app saved it); null when writable. */
+      localReadOnlyReason: string | null;
     };
 
 type CloseState = { kind: "saving" } | { kind: "failed"; message: string };
@@ -140,6 +132,17 @@ function triggerUpdateCheckOnce(onAvailable: (version: string) => void): void {
     });
 }
 
+/** Checked once right after a local book opens; a failed or empty status means writable (Rust still enforces read-only). */
+async function readLocalReadOnlyReason(): Promise<string | null> {
+  try {
+    const status = await sharedBookStatus();
+    if (status?.mode !== "local") return null;
+    return status.readOnlyReason ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Fire-and-forget statement-archive rename pass; a notice appears only when files were renamed. */
 function startArchiveRenames(
   repos: Repositories,
@@ -192,20 +195,23 @@ function App() {
         return;
       }
       const { db, repos } = await openBook(settings.bookPath);
+      const localReadOnlyReason = await readLocalReadOnlyReason();
       if (!cancelled) {
-        setPhase({ kind: "ready", settings, db, repos, sharedStatus: null });
-        triggerScheduledBackupOnce(settings, {
-          onFailure: setBackupNotice,
-          onSettingsRefresh: (fresh) => {
-            setPhase((current) =>
-              current.kind === "ready" ? { ...current, settings: fresh } : current,
-            );
-          },
-        });
+        setPhase({ kind: "ready", settings, db, repos, sharedStatus: null, localReadOnlyReason });
+        if (localReadOnlyReason === null) {
+          triggerScheduledBackupOnce(settings, {
+            onFailure: setBackupNotice,
+            onSettingsRefresh: (fresh) => {
+              setPhase((current) =>
+                current.kind === "ready" ? { ...current, settings: fresh } : current,
+              );
+            },
+          });
+        }
         triggerUpdateCheckOnce((version) => {
           setUpdateNotice(version);
         });
-        startArchiveRenames(repos, false, setArchiveNotice);
+        startArchiveRenames(repos, localReadOnlyReason !== null, setArchiveNotice);
       }
     })().catch((e: unknown) => {
       if (!cancelled) {
@@ -222,19 +228,22 @@ function App() {
     settingsRef.current = settings;
     setBookMode(settings.bookMode);
     const { db, repos } = await openBook(bookPath);
-    setPhase({ kind: "ready", settings, db, repos, sharedStatus: null });
-    triggerScheduledBackupOnce(settings, {
-      onFailure: setBackupNotice,
-      onSettingsRefresh: (fresh) => {
-        setPhase((current) =>
-          current.kind === "ready" ? { ...current, settings: fresh } : current,
-        );
-      },
-    });
+    const localReadOnlyReason = await readLocalReadOnlyReason();
+    setPhase({ kind: "ready", settings, db, repos, sharedStatus: null, localReadOnlyReason });
+    if (localReadOnlyReason === null) {
+      triggerScheduledBackupOnce(settings, {
+        onFailure: setBackupNotice,
+        onSettingsRefresh: (fresh) => {
+          setPhase((current) =>
+            current.kind === "ready" ? { ...current, settings: fresh } : current,
+          );
+        },
+      });
+    }
     triggerUpdateCheckOnce((version) => {
       setUpdateNotice(version);
     });
-    startArchiveRenames(repos, false, setArchiveNotice);
+    startArchiveRenames(repos, localReadOnlyReason !== null, setArchiveNotice);
   }
 
   async function handleChooseShared(sharedBookPath: string) {
@@ -249,7 +258,14 @@ function App() {
     const { db, repos } = await openBook(result.localPath);
     const settings = settingsRef.current;
     if (settings === null) return;
-    setPhase({ kind: "ready", settings, db, repos, sharedStatus: result.status });
+    setPhase({
+      kind: "ready",
+      settings,
+      db,
+      repos,
+      sharedStatus: result.status,
+      localReadOnlyReason: null,
+    });
     if (result.status.state !== "read_only") {
       triggerScheduledBackupOnce(settings, {
         onFailure: setBackupNotice,
@@ -463,6 +479,7 @@ function App() {
         db={phase.db}
         settings={phase.settings}
         sharedStatus={phase.sharedStatus}
+        localReadOnlyReason={phase.localReadOnlyReason}
         bookMode={bookMode}
         appBusy={appBusy}
         onBusyChange={handleBusyChange}
@@ -491,20 +508,20 @@ interface PinnedPageProps {
   onReconcile: (accountId: number) => void;
   onOpenProposals: (changeSetId: number) => void;
   focusChangeSetId: number | null;
-  /** Navigate to another page (Business pages and the Dashboard). */
-  onOpenPage?: BusinessPageProps["onOpenPage"];
-  /** Invoice to focus when the Invoices page opens. */
-  focusInvoiceId?: number | null;
-  /** Re-check whether any active business exists (Business settings page). */
-  onBusinessesChanged?: () => void;
+  /** Navigate to another page (module pages and the Dashboard). */
+  onOpenPage?: OpenPage;
+  /** Params the page was opened with; null when none. */
+  params?: PageParams | null;
+  /** Re-check which modules are active (module settings pages). */
+  onModuleChanged?: () => void;
   /** True when this page is the one visible in the pinned tab (keep-alive pages stay mounted hidden). */
   active?: boolean;
 }
 
 /** Pages that stay mounted (hidden) in the pinned tab once visited, so wizard state survives navigation. */
-const KEEP_ALIVE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["statements", "import", "ask"]);
+const KEEP_ALIVE_PAGES: ReadonlySet<string> = new Set<string>(["statements", "import", "ask"]);
 
-function PinnedPage({
+function CorePinnedPage({
   pageId,
   repos,
   db,
@@ -517,10 +534,8 @@ function PinnedPage({
   onOpenProposals,
   focusChangeSetId,
   onOpenPage = () => {},
-  focusInvoiceId = null,
-  onBusinessesChanged,
   active = true,
-}: PinnedPageProps) {
+}: PinnedPageProps & { pageId: CorePageId }) {
   switch (pageId) {
     case "settings":
       return (
@@ -533,14 +548,6 @@ function PinnedPage({
           onOpenPage={onOpenPage}
         />
       );
-    case "business-settings":
-      return (
-        <BusinessSettingsPage
-          repos={repos}
-          onBusinessesChanged={onBusinessesChanged}
-          onOpenPage={onOpenPage}
-        />
-      );
     case "dashboard":
       return (
         <DashboardPage
@@ -549,20 +556,6 @@ function PinnedPage({
           onOpenPage={onOpenPage}
         />
       );
-    case "invoices":
-      return <InvoicesPage repos={repos} onOpenPage={onOpenPage} focusInvoiceId={focusInvoiceId} />;
-    case "customers":
-      return <CustomersPage repos={repos} onOpenPage={onOpenPage} />;
-    case "deposit-matching":
-      return <DepositMatchingPage repos={repos} onOpenPage={onOpenPage} />;
-    case "receivables":
-      return <ReceivablesPage repos={repos} onOpenPage={onOpenPage} />;
-    case "estimates":
-      return <EstimatesPage repos={repos} onOpenPage={onOpenPage} />;
-    case "time-log":
-      return <TimeLogPage repos={repos} onOpenPage={onOpenPage} />;
-    case "business-reports":
-      return <BusinessReportsPage repos={repos} onOpenPage={onOpenPage} />;
     case "accounts":
       return (
         <AccountsPage repos={repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />
@@ -604,6 +597,17 @@ function PinnedPage({
   }
 }
 
+function PinnedPage(props: PinnedPageProps) {
+  const { pageId, repos, onOpenPage = () => {}, params = null, onModuleChanged = () => {} } = props;
+  if (isCorePageId(pageId)) return <CorePinnedPage {...props} pageId={pageId} />;
+  const modulePage = findModulePage(INSTALLED_MODULES, pageId);
+  if (modulePage === null) return <CorePinnedPage {...props} pageId="dashboard" />;
+  const Page = modulePage.component;
+  return (
+    <Page repos={repos} onOpenPage={onOpenPage} params={params} onModuleChanged={onModuleChanged} />
+  );
+}
+
 /** Renders the pinned page; keep-alive pages stay mounted (hidden) after first visit. Visited set resets when the book (repos) changes. */
 export function KeepAlivePinnedPages(props: PinnedPageProps) {
   const { pageId, repos } = props;
@@ -635,6 +639,7 @@ interface ReadyShellProps {
   db: Database;
   settings: AppSettings;
   sharedStatus: SharedBookStatus | null;
+  localReadOnlyReason: string | null;
   bookMode: BookMode;
   appBusy: boolean;
   onBusyChange: (busy: boolean) => void;
@@ -653,6 +658,7 @@ function ReadyShell({
   db,
   settings,
   sharedStatus,
+  localReadOnlyReason,
   bookMode,
   appBusy,
   onBusyChange,
@@ -745,40 +751,10 @@ function ReadyShell({
     dispatch({ type: "openReconcile", accountId });
   }, []);
   const [focusChangeSetId, setFocusChangeSetId] = useState<number | null>(null);
-  const [focusInvoiceId, setFocusInvoiceId] = useState<number | null>(null);
-  const [showBusiness, setShowBusiness] = useState(false);
-  // Fails closed: a missing repo (partial test stubs) or a thrown/rejected call hides the group.
-  // Only the latest call's result is applied, and results that arrive after `repos` changed are ignored.
-  const businessesRequestRef = useRef(0);
-  const currentReposRef = useRef(repos);
-  useLayoutEffect(() => {
-    currentReposRef.current = repos;
-  }, [repos]);
-  const refreshBusinesses = useCallback(() => {
-    businessesRequestRef.current += 1;
-    const requestId = businessesRequestRef.current;
-    const stale = () =>
-      requestId !== businessesRequestRef.current || currentReposRef.current !== repos;
-    void (async () => {
-      try {
-        if (repos.businesses === undefined) {
-          setShowBusiness(false);
-          return;
-        }
-        const count = await countActiveBusinesses(repos);
-        if (stale()) return;
-        setShowBusiness(count > 0);
-      } catch {
-        if (stale()) return;
-        setShowBusiness(false);
-      }
-    })();
-  }, [repos]);
-  useEffect(() => {
-    refreshBusinesses();
-  }, [refreshBusinesses]);
-  const openPage = useCallback((pageId: PageId, opts?: { invoiceId?: number }) => {
-    setFocusInvoiceId(opts?.invoiceId ?? null);
+  const [pageParams, setPageParams] = useState<PageParams | null>(null);
+  const { activeIds: activeModuleIds, refresh: refreshModules } = useActiveModules(repos);
+  const openPage = useCallback((pageId: PageId, params?: PageParams) => {
+    setPageParams(params ?? null);
     dispatch({ type: "selectPage", pageId });
   }, []);
   const handleOpenProposals = useCallback((changeSetId: number) => {
@@ -810,15 +786,32 @@ function ReadyShell({
         onSelectPage={(pageId) => openPage(pageId)}
         onToggleCollapsed={() => setCollapsed((c) => !c)}
         onOpenSearch={openPalette}
-        showBusiness={showBusiness}
+        activeModuleIds={activeModuleIds}
       />
       <main className="shell-main" id="main-content" tabIndex={-1}>
         {(sharedStatus?.mode === "shared" ||
+          localReadOnlyReason !== null ||
           backupNotice !== null ||
           updateNotice !== null ||
           archiveNotice !== null) && (
           <div className="shell-banners">
             {sharedStatus?.mode === "shared" && <SharedStatusBar initialStatus={sharedStatus} />}
+            {localReadOnlyReason !== null && (
+              <InlineAlert tone="warning">
+                <p>
+                  This book is read-only: {localReadOnlyReason}. Install the update in Settings to
+                  edit it.
+                </p>
+                <div className="shell-banner__actions">
+                  <Button
+                    size="sm"
+                    onClick={() => dispatch({ type: "selectPage", pageId: "settings" })}
+                  >
+                    Go to Settings
+                  </Button>
+                </div>
+              </InlineAlert>
+            )}
             {backupNotice !== null && (
               <InlineAlert tone="error">
                 <p>Automatic backup failed: {backupNotice}</p>
@@ -889,8 +882,8 @@ function ReadyShell({
                 onOpenProposals={handleOpenProposals}
                 focusChangeSetId={focusChangeSetId}
                 onOpenPage={openPage}
-                focusInvoiceId={focusInvoiceId}
-                onBusinessesChanged={refreshBusinesses}
+                params={pageParams}
+                onModuleChanged={refreshModules}
               />
             ) : tab.kind === "register" ? (
               <RegisterPage
@@ -925,7 +918,7 @@ function ReadyShell({
         onClose={closePalette}
         onSelectPage={(pageId) => openPage(pageId)}
         onOpenRegister={handleOpenRegister}
-        showBusiness={showBusiness}
+        activeModuleIds={activeModuleIds}
       />
     </div>
   );

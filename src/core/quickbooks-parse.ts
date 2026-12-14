@@ -7,7 +7,7 @@
  * are not imported are listed in `unparsed` (with a reason) or belong to a transaction in
  * `skipped_transactions` — nothing is dropped silently.
  */
-import type { TrackerSheet } from "./business-types";
+import type { RawSheet } from "./workbook-types";
 import { ValidationError } from "./errors";
 import type {
   QuickbooksAccount,
@@ -1085,7 +1085,7 @@ function prepareText(file: string, text: string): Prepared {
   return { kind: "table", file, sheet: null, rows, layout: detectLayout(rows) };
 }
 
-function prepareSheet(file: string, sheet: TrackerSheet): Prepared {
+function prepareSheet(file: string, sheet: RawSheet): Prepared {
   const byRow = new Map<number, Cell[]>();
   let width = 0;
   for (const c of sheet.cells) width = Math.max(width, c.col + 1);

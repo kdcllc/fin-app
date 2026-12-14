@@ -23,7 +23,6 @@ import { naturalBalance } from "./ledger";
 import { describeChangeItem, stageChangeSet } from "./change-sets";
 import { ProposalValidationError, type NewChangeItem, type SplitGuard } from "./change-set-types";
 import type { Transaction } from "./entities";
-import { createBusinessToolCatalog } from "./agent-business-tools";
 
 // ---------------------------------------------------------------------------
 // Errors, constants, small pure helpers
@@ -1892,8 +1891,8 @@ const proposeReconcileMarks = defineProposeTool(
 export function createAgentToolCatalog(options: {
   sqlToolEnabled: boolean;
   proposalsEnabled?: boolean;
-  /** Appends the business read and `prepare_*` tools last; default false (catalog unchanged). */
-  businessEnabled?: boolean;
+  /** Tools contributed by installed modules, appended last; default none (catalog unchanged). */
+  moduleTools?: readonly AgentTool[];
 }): AgentTool[] {
   const tools = [
     listAccounts,
@@ -1921,7 +1920,7 @@ export function createAgentToolCatalog(options: {
           proposeReconcileMarks,
         ]
       : base;
-  return options.businessEnabled === true
-    ? [...withProposals, ...createBusinessToolCatalog()]
-    : withProposals;
+  return options.moduleTools === undefined || options.moduleTools.length === 0
+    ? withProposals
+    : [...withProposals, ...options.moduleTools];
 }

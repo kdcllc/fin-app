@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { Tabs, type TabItem } from "../components";
 import type { LedgerAccount } from "../core";
-import { pageDef } from "./pages";
+import { pageDef } from "./page-registry";
 import { TAB_ID_PREFIX, tabLabel, type Tab, type TabState } from "./tab-model";
 
 const ACCOUNT_TYPE_ICONS = {
