@@ -10,6 +10,8 @@
  * - SQLite 0/1 flag columns surface as `boolean`; repositories convert at the row boundary.
  */
 
+import type { RawCell, RawSheet, RawWorkbook } from "./workbook-types";
+
 // ---------------------------------------------------------------- scalar unions
 
 export type InvoiceKind = "invoice" | "credit_note";
@@ -947,24 +949,9 @@ export interface TrackerCommitResult {
 
 // ---------------------------------------------------------------- IPC (camelCase)
 
-export interface TrackerCell {
-  row: number;
-  col: number;
-  kind: "number" | "date" | "string" | "bool" | "error";
-  text: string;
-  isoDate: string | null;
-  formula: string | null;
-}
-
-export interface TrackerSheet {
-  name: string;
-  cells: TrackerCell[];
-}
-
-export interface TrackerWorkbook {
-  fileSha256: string;
-  sheets: TrackerSheet[];
-}
+export type TrackerCell = RawCell;
+export type TrackerSheet = RawSheet;
+export type TrackerWorkbook = RawWorkbook;
 
 export interface InvoiceRenderSpec {
   title: "Invoice" | "Credit Note" | "Estimate";

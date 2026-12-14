@@ -187,7 +187,14 @@ pub(crate) fn status_impl(env: &Env) -> Result<SharedBookStatus, BackendError> {
     let guard = lock_session(env.session);
     Ok(match guard.as_ref() {
         Some(ctx) => status_of(env, ctx),
-        None => SharedBookStatus::local(),
+        None => {
+            // Lock order: session (held above) before book.
+            let mut status = SharedBookStatus::local();
+            if let Some((_, reason)) = db::book_kind(env.book)? {
+                status.read_only_reason = reason;
+            }
+            status
+        }
     })
 }
 
@@ -793,6 +800,9 @@ pub(crate) fn move_to_shared_impl(env: &Env, target_dir: &str) -> Result<String,
             return Err(BackendError::SharedConflict(
                 "the book is already shared".into(),
             ))
+        }
+        Some((BookKind::Local, Some(reason))) if reason == db::NEWER_BOOK_REASON => {
+            return Err(BackendError::ReadOnlyBook(reason))
         }
         Some((BookKind::Local, _)) => {}
     }
@@ -1889,6 +1899,52 @@ mod tests {
         // A second move finds the book at the target.
         let err = move_to_shared_impl(&a.env(T0), target.to_str().unwrap()).unwrap_err();
         assert!(matches!(err, BackendError::SharedTargetExists(_)));
+    }
+
+    fn make_newer_local(a: &Actor, local: &Path) {
+        db::open_book_impl(&a.book, local.to_str().unwrap()).unwrap();
+        db::close_book(&a.book).unwrap();
+        let conn = Connection::open(local).unwrap();
+        let v: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        conn.pragma_update(None, "user_version", v + 1).unwrap();
+        drop(conn);
+        db::open_book_impl(&a.book, local.to_str().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn local_status_reports_the_newer_book_reason() {
+        let fx = Fx::new();
+        let a = actor_a(&fx);
+        assert_eq!(a.status(T0), SharedBookStatus::local(), "no book open");
+        let local = fx.root.join("local-book").join("fin-app.db");
+        db::open_book_impl(&a.book, local.to_str().unwrap()).unwrap();
+        assert_eq!(a.status(T0), SharedBookStatus::local(), "writable book");
+        db::close_book(&a.book).unwrap();
+        make_newer_local(&a, &local);
+        let status = a.status(T0);
+        assert_eq!(
+            status.read_only_reason.as_deref(),
+            Some(db::NEWER_BOOK_REASON)
+        );
+        let expected = SharedBookStatus {
+            read_only_reason: status.read_only_reason.clone(),
+            ..SharedBookStatus::local()
+        };
+        assert_eq!(status, expected);
+    }
+
+    #[test]
+    fn move_to_shared_rejects_a_newer_local_book_before_copying() {
+        let fx = Fx::new();
+        let a = actor_a(&fx);
+        let local = fx.root.join("local-book").join("fin-app.db");
+        make_newer_local(&a, &local);
+        let target = fx.share_dir();
+        let err = move_to_shared_impl(&a.env(T0), target.to_str().unwrap()).unwrap_err();
+        assert!(matches!(&err, BackendError::ReadOnlyBook(r) if r == db::NEWER_BOOK_REASON));
+        assert!(!fx.book().exists(), "nothing was copied to the share");
     }
 
     #[test]

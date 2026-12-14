@@ -292,6 +292,7 @@ export * from "./change-set-types";
 export * from "./change-sets";
 export * from "./txf-types";
 export * from "./txf";
+export * from "./workbook-types";
 export * from "./business-types";
 export * from "./business-parse";
 export * from "./businesses";

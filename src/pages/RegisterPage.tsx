@@ -7,7 +7,6 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import {
   TransactionNotFoundError,
   deleteTransaction,
-  findDepositContexts,
   formatLocalIsoDate,
   getRegister,
   getRegisterSummary,
@@ -17,8 +16,6 @@ import {
   setCleared,
   unreconcile,
   updateTransaction,
-  type DepositCandidate,
-  type DepositContext,
   type LedgerAccount,
   type Payee,
   type RegisterRow,
@@ -28,7 +25,6 @@ import {
 import {
   Button,
   ConfirmDialog,
-  Dialog,
   EmptyState,
   DateInput,
   Field,
@@ -42,7 +38,9 @@ import {
   Money,
   type StatusBarItem,
 } from "../components";
-import { LinkDepositDialog } from "./business/LinkDepositDialog";
+import { ModuleSlot } from "../modules/ModuleSlot";
+import { INSTALLED_MODULES } from "../modules/installed";
+import { registerActions } from "../modules/registry";
 import { EntryRow } from "./register/EntryRow";
 import { RegisterGrid } from "./register/RegisterGrid";
 import {
@@ -93,18 +91,6 @@ interface EditState extends BlankState {
 
 type EntryTarget = "new" | "edit";
 
-/** The business deposit rows of one selected transaction, as found by `findDepositContexts`. */
-interface DepositLookup {
-  transactionId: number;
-  contexts: DepositContext[];
-}
-
-/** The open "Which business is this deposit for?" chooser. */
-interface BusinessChooser {
-  contexts: DepositContext[];
-  businessId: string;
-}
-
 export function RegisterPage({
   repos,
   initialAccountId,
@@ -142,12 +128,8 @@ export function RegisterPage({
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [unreconcileConfirm, setUnreconcileConfirm] = useState<UnreconcileConfirm | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
-  const [depositLookup, setDepositLookup] = useState<DepositLookup | null>(null);
-  const [businessChooser, setBusinessChooser] = useState<BusinessChooser | null>(null);
-  const [linkTarget, setLinkTarget] = useState<{
-    businessId: number;
-    deposit: DepositCandidate;
-  } | null>(null);
+  /** Open dialogs per register action id; any open one counts in `dialogOpen`. */
+  const [openActions, setOpenActions] = useState<Record<string, boolean>>({});
   const toggleInFlight = useRef(false);
   const saveInFlight = useRef(false);
   /** Keeps a not-found alert visible through the reload it triggers. */
@@ -165,8 +147,7 @@ export function RegisterPage({
     setSelectedTxId(null);
     setDeleteConfirmId(null);
     setUnreconcileConfirm(null);
-    setBusinessChooser(null);
-    setLinkTarget(null);
+    setOpenActions({});
   }
 
   const today = formatLocalIsoDate(new Date());
@@ -267,24 +248,6 @@ export function RegisterPage({
       cancelled = true;
     };
   }, [repos, selectedId, today, refresh]);
-
-  // The selected transaction's business deposit rows. A lookup that fails leaves the
-  // "Apply to invoices" button disabled; a result for an earlier selection is never used.
-  useEffect(() => {
-    if (selectedTxId === null) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const contexts = await findDepositContexts(repos, selectedTxId);
-        if (!cancelled) setDepositLookup({ transactionId: selectedTxId, contexts });
-      } catch {
-        // The button stays disabled; no alert for a failed lookup.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [repos, selectedTxId, refresh]);
 
   const rows = loaded !== null && loaded.accountId === selectedId ? loaded.rows : null;
   const selectedRow = rows?.find((row) => row.transaction_id === selectedTxId) ?? null;
@@ -726,48 +689,18 @@ export function RegisterPage({
     deleteConfirmId !== null ||
     unreconcileConfirm !== null ||
     discardPending !== null ||
-    businessChooser !== null ||
-    linkTarget !== null;
+    Object.values(openActions).some(Boolean);
 
-  /** Business deposit rows of the selected row (null while unknown), and those with money left. */
-  const depositContexts =
-    selectedRow !== null && depositLookup?.transactionId === selectedRow.transaction_id
-      ? depositLookup.contexts
-      : null;
-  const applicableContexts = (depositContexts ?? []).filter((c) => c.deposit.remaining_cents > 0);
-  const applyTitle =
-    depositContexts === null || depositContexts.length === 0
-      ? "Select a deposit into a business deposit account"
-      : applicableContexts.length === 0
-        ? "This deposit is fully applied to invoices"
-        : "Apply this deposit to business invoices";
-
-  function openApplyToInvoices() {
-    if (applicableContexts.length === 0) return;
-    clearMessages();
-    if (applicableContexts.length === 1) {
-      const [only] = applicableContexts;
-      setLinkTarget({ businessId: only.business_id, deposit: only.deposit });
-    } else {
-      setBusinessChooser({
-        contexts: applicableContexts,
-        businessId: String(applicableContexts[0].business_id),
-      });
-    }
+  function setActionDialog(actionId: string, open: boolean) {
+    setOpenActions((prev) => {
+      if ((prev[actionId] ?? false) === open) return prev;
+      return { ...prev, [actionId]: open };
+    });
   }
 
-  function continueWithBusiness(chooser: BusinessChooser) {
-    const picked = chooser.contexts.find((c) => String(c.business_id) === chooser.businessId);
-    setBusinessChooser(null);
-    if (picked !== undefined) {
-      setLinkTarget({ businessId: picked.business_id, deposit: picked.deposit });
-    }
-  }
-
-  function handleDepositLinked(count: number) {
-    setLinkTarget(null);
+  function handleActionDone(message: string) {
     clearMessages();
-    setStatus(`Deposit applied to ${count} invoice(s).`);
+    setStatus(message);
     setRefresh((n) => n + 1);
   }
 
@@ -928,12 +861,23 @@ export function RegisterPage({
                     if (reconcilable) onReconcile(selectedAccount.id);
                   }}
                 />
-                <ToolbarButton
-                  label="Apply to invoices"
-                  disabled={applicableContexts.length === 0}
-                  title={applyTitle}
-                  onClick={openApplyToInvoices}
-                />
+                {registerActions(INSTALLED_MODULES).map((action) => (
+                  <ModuleSlot
+                    key={`${selectedId}:${action.id}`}
+                    modules={INSTALLED_MODULES}
+                    slot={action}
+                    onError={() => setActionDialog(action.id, false)}
+                  >
+                    <action.component
+                      repos={repos}
+                      transactionId={selectedRow?.transaction_id ?? null}
+                      refreshKey={refresh}
+                      onStart={clearMessages}
+                      onDialogOpenChange={(open) => setActionDialog(action.id, open)}
+                      onDone={handleActionDone}
+                    />
+                  </ModuleSlot>
+                ))}
                 <ToolbarButton
                   label="Enter"
                   disabled={!enterEnabled}
@@ -1045,51 +989,6 @@ export function RegisterPage({
         }}
         onCancel={() => setDiscardPending(null)}
       />
-      <Dialog
-        open={businessChooser !== null}
-        title="Which business is this deposit for?"
-        onClose={() => setBusinessChooser(null)}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setBusinessChooser(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => businessChooser !== null && continueWithBusiness(businessChooser)}
-            >
-              Continue
-            </Button>
-          </>
-        }
-      >
-        {businessChooser !== null && (
-          <Field label="Business">
-            <Select
-              value={businessChooser.businessId}
-              onChange={(e) => {
-                const businessId = e.target.value;
-                setBusinessChooser((c) => (c === null ? c : { ...c, businessId }));
-              }}
-            >
-              {businessChooser.contexts.map((c) => (
-                <option key={c.business_id} value={String(c.business_id)}>
-                  {c.business_name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-      </Dialog>
-      {linkTarget !== null && (
-        <LinkDepositDialog
-          repos={repos}
-          businessId={linkTarget.businessId}
-          deposit={linkTarget.deposit}
-          onClose={() => setLinkTarget(null)}
-          onLinked={handleDepositLinked}
-        />
-      )}
     </section>
   );
 }

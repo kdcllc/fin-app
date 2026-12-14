@@ -4,7 +4,7 @@
  * through `src/core`.
  */
 import { PageHeader } from "../../components";
-import type { BusinessPageProps } from "../../shell/pages";
+import type { BusinessPageProps } from "../../modules/business/page-props";
 import { BusinessSettingsSection } from "../settings/BusinessSettingsSection";
 
 export interface BusinessSettingsPageProps extends Pick<BusinessPageProps, "repos" | "onOpenPage"> {

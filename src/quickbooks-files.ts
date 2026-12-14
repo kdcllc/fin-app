@@ -4,8 +4,8 @@
  * other file (IIF, CSV) is read as bytes and decoded to text.
  */
 import { decodeStatementBytes, type QuickbooksFileInput } from "./core";
-import { readTrackerWorkbook } from "./invoice-files";
 import { readStatementFile } from "./statement-file";
+import { readWorkbook } from "./workbook-reader";
 
 function baseName(path: string): string {
   const parts = path.split(/[\\/]/);
@@ -25,7 +25,7 @@ export async function readQuickbooksFile(path: string): Promise<QuickbooksFileIn
   const name = baseName(path);
   try {
     if (name.toLowerCase().endsWith(".xlsx")) {
-      return { name, kind: "workbook", workbook: await readTrackerWorkbook(path) };
+      return { name, kind: "workbook", workbook: await readWorkbook(path) };
     }
     const bytes = await readStatementFile(path);
     return { name, kind: "text", text: decodeStatementBytes(bytes) };

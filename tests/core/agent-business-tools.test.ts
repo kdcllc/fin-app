@@ -85,10 +85,9 @@ beforeEach(async () => {
   estId = est.id;
   estNumber = est.number ?? "";
   tools = new Map(
-    createAgentToolCatalog({ sqlToolEnabled: false, businessEnabled: true }).map((x) => [
-      x.spec.name,
-      x,
-    ]),
+    createAgentToolCatalog({ sqlToolEnabled: false, moduleTools: createBusinessToolCatalog() }).map(
+      (x) => [x.spec.name, x],
+    ),
   );
 });
 
@@ -114,11 +113,14 @@ describe("catalog", () => {
 
   it("is unchanged without the flag and appends exactly 8 + 18 tools with it", () => {
     const base = createAgentToolCatalog({ sqlToolEnabled: false });
-    expect(
-      names(createAgentToolCatalog({ sqlToolEnabled: false, businessEnabled: false })),
-    ).toEqual(names(base));
+    expect(names(createAgentToolCatalog({ sqlToolEnabled: false, moduleTools: [] }))).toEqual(
+      names(base),
+    );
     expect(base.some((x) => x.spec.name.startsWith(BUSINESS_TOOL_PREFIX))).toBe(false);
-    const withBiz = createAgentToolCatalog({ sqlToolEnabled: false, businessEnabled: true });
+    const withBiz = createAgentToolCatalog({
+      sqlToolEnabled: false,
+      moduleTools: createBusinessToolCatalog(),
+    });
     expect(withBiz.length - base.length).toBe(26);
     expect(names(withBiz).slice(0, base.length)).toEqual(names(base));
     expect(names(withBiz).slice(base.length, base.length + 8)).toEqual([

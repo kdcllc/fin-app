@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentToolCatalog } from "../../src/core/agent-tools";
 import {
   AGENT_SYSTEM_PROMPT,
-  BUSINESS_PROMPT,
   MAX_TOOL_ROUNDS,
   runAgentTurn,
   type AgentLoopDeps,
 } from "../../src/core/agent-loop";
+import {
+  BUSINESS_PROMPT,
+  BUSINESS_TOOL_PREFIX,
+  createBusinessToolCatalog,
+} from "../../src/core/agent-business-tools";
 import type { AgentTool } from "../../src/core/agent-tool-types";
 import type {
   LlmChatRequest,
@@ -60,9 +64,11 @@ function depsFor(provider: LlmProvider, catalog: AgentTool[]): AgentLoopDeps {
     toolContext: { repos: t.repos, today: TODAY, sqlTool: null },
     chat: t.repos.chat,
     newRequestId: () => `req-${(n += 1)}`,
+    actionTools: [{ prefix: BUSINESS_TOOL_PREFIX, prompt: BUSINESS_PROMPT }],
   };
 }
-const business = () => createAgentToolCatalog({ sqlToolEnabled: false, businessEnabled: true });
+const business = () =>
+  createAgentToolCatalog({ sqlToolEnabled: false, moduleTools: createBusinessToolCatalog() });
 const invoiceArgs = {
   customer: "Alpha",
   period_start: "2026-03-01",
@@ -149,7 +155,7 @@ describe("business agent loop", () => {
       createAgentToolCatalog({
         sqlToolEnabled: false,
         proposalsEnabled: true,
-        businessEnabled: true,
+        moduleTools: createBusinessToolCatalog(),
       });
     const lengthOf = (m: LlmMessage): number => m.content.length;
     const sentWith = async (

@@ -55,6 +55,17 @@ import { summarizeUnbilledTime } from "./time-log";
 /** Every action-preparing tool name starts with this prefix. */
 export const BUSINESS_TOOL_PREFIX = "prepare_";
 
+/** Appended to the system prompt only when `prepare_*` business tools are offered. */
+export const BUSINESS_PROMPT = [
+  "The prepare_* tools only prepare an action; nothing is written until the user presses Confirm on the card shown under your reply.",
+  'Never say an action was done, created, sent or recorded. Say "review and confirm the card" instead.',
+  "If required information is missing, ask for it in one short question at a time; never guess names, amounts, rates or dates.",
+  "For a new customer ask for the name (required), then company, billing email(s), address, default hourly rate, payment terms and customer code before preparing.",
+  "Invoice lines are hours times rate: use the rate the user gives, else the customer's default hourly rate; if neither exists, ask for the rate.",
+  'Dates are YYYY-MM-DD; resolve words like "last month" or "yesterday" against today\'s date.',
+  'Copy money values from the tool results\' "display" strings and the card summary; never compute them yourself.',
+].join("\n");
+
 /** The 18 `prepare_<kind>` tool names, one per `BusinessActionKind`. */
 export const BUSINESS_ACTION_KINDS: readonly BusinessActionKind[] = [
   "create_customer",

@@ -7,6 +7,7 @@ import type {
   StatementRenderSpec,
   TrackerWorkbook,
 } from "./core";
+import { readWorkbook } from "./workbook-reader";
 
 export interface ArchiveInvoiceDocumentsInput {
   spec: InvoiceRenderSpec;
@@ -100,5 +101,5 @@ export async function readLogoPng(path: string): Promise<string> {
 
 /** Read an invoice-tracker xlsx workbook into typed cells. */
 export async function readTrackerWorkbook(path: string): Promise<TrackerWorkbook> {
-  return invoke<TrackerWorkbook>("read_tracker_workbook", { path });
+  return readWorkbook(path);
 }

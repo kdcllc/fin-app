@@ -3,7 +3,7 @@
  * import plan, the user's decisions and the commit summary. Pure types and constants —
  * no SQL, no I/O. Money is integer cents everywhere.
  */
-import type { TrackerWorkbook } from "./business-types";
+import type { RawWorkbook } from "./workbook-types";
 import type { AccountSubtype, AccountType } from "./entities";
 
 // ---------------------------------------------------------------- parsed book
@@ -11,7 +11,7 @@ import type { AccountSubtype, AccountType } from "./entities";
 /**
  * Where a parsed item came from. `row` is 1-based: the line number for IIF text, the
  * 1-based index among non-blank rows for CSV (as returned by `parseCsvTable`), the
- * 1-based sheet row for xlsx (`TrackerCell.row + 1`).
+ * 1-based sheet row for xlsx (`RawCell.row + 1`).
  */
 export interface QuickbooksRowRef {
   file: string;
@@ -137,7 +137,7 @@ export interface QuickbooksBook {
 
 export type QuickbooksFileInput =
   | { name: string; kind: "text"; text: string }
-  | { name: string; kind: "workbook"; workbook: TrackerWorkbook };
+  | { name: string; kind: "workbook"; workbook: RawWorkbook };
 
 /** QuickBooks account type → fin-app ledger type/subtype; `null` = not importable as an account. */
 export const QUICKBOOKS_TYPE_MAP: Record<

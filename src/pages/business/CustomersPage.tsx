@@ -41,7 +41,7 @@ import {
   type NewCustomField,
   type NewCustomer,
 } from "../../core";
-import type { BusinessPageProps } from "../../shell/pages";
+import type { BusinessPageProps } from "../../modules/business/page-props";
 import { archiveStatementPdf } from "../../invoice-files";
 import { BusinessPicker } from "./BusinessPicker";
 import { CustomFieldsEditor } from "./CustomFieldsEditor";

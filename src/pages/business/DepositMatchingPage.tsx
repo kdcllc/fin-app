@@ -34,7 +34,7 @@ import {
   type MatchSuggestion,
   type UnlinkedPayment,
 } from "../../core";
-import type { BusinessPageProps } from "../../shell/pages";
+import type { BusinessPageProps } from "../../modules/business/page-props";
 import { BusinessPicker } from "./BusinessPicker";
 import { LinkDepositDialog } from "./LinkDepositDialog";
 

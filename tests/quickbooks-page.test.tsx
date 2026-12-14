@@ -12,14 +12,14 @@ import { Sidebar } from "../src/shell/Sidebar";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const readStatementFileMock = vi.fn<(path: string) => Promise<Uint8Array>>();
-const readTrackerWorkbookMock = vi.fn<(path: string) => Promise<unknown>>();
+const readWorkbookMock = vi.fn<(path: string) => Promise<unknown>>();
 
 vi.mock("../src/statement-file", () => ({
   readStatementFile: (path: string) => readStatementFileMock(path),
 }));
 
-vi.mock("../src/invoice-files", () => ({
-  readTrackerWorkbook: (path: string) => readTrackerWorkbookMock(path),
+vi.mock("../src/workbook-reader", () => ({
+  readWorkbook: (path: string) => readWorkbookMock(path),
 }));
 
 const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), "./fixtures/quickbooks");
@@ -424,18 +424,18 @@ describe("QuickBooksPage", () => {
 describe("readQuickbooksFile", () => {
   beforeEach(() => {
     readStatementFileMock.mockReset();
-    readTrackerWorkbookMock.mockReset();
+    readWorkbookMock.mockReset();
   });
 
   it("reads .xlsx (any case) through the workbook reader", async () => {
     const workbook = { sheets: [] };
-    readTrackerWorkbookMock.mockResolvedValue(workbook);
+    readWorkbookMock.mockResolvedValue(workbook);
     await expect(readQuickbooksFile("C:\\exports\\Journal.XLSX")).resolves.toEqual({
       name: "Journal.XLSX",
       kind: "workbook",
       workbook,
     });
-    expect(readTrackerWorkbookMock).toHaveBeenCalledWith("C:\\exports\\Journal.XLSX");
+    expect(readWorkbookMock).toHaveBeenCalledWith("C:\\exports\\Journal.XLSX");
     expect(readStatementFileMock).not.toHaveBeenCalled();
   });
 
@@ -446,7 +446,7 @@ describe("readQuickbooksFile", () => {
       kind: "text",
       text: "!ACCNT\tNAME\n",
     });
-    expect(readTrackerWorkbookMock).not.toHaveBeenCalled();
+    expect(readWorkbookMock).not.toHaveBeenCalled();
   });
 
   it("rethrows a read error with the file name", async () => {

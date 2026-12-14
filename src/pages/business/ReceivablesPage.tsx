@@ -38,7 +38,7 @@ import {
   type ReceivablesSummary,
 } from "../../core";
 import { archiveStatementPdf } from "../../invoice-files";
-import type { BusinessPageProps } from "../../shell/pages";
+import type { BusinessPageProps } from "../../modules/business/page-props";
 import { BusinessPicker } from "./BusinessPicker";
 
 const BUCKETS: AgingBucket[] = ["current", "1-30", "31-60", "61-90", "90+"];

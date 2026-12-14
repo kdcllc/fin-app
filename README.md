@@ -262,7 +262,9 @@ The rest of this section describes every page in detail.
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
   designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
-  computer sharing a book to the same version.
+  computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
+  protected the same way: it opens read-only, a banner says to install the update, and
+  backing up, restoring or moving the book is refused.
 - **Ask page** — a local chat over the open book. It uses only a local Ollama model over
   loopback; cloud models are refused. Answers cite the transactions they come from, and
   amounts are checked against the tool results (a figure check, plus one repair turn when
@@ -434,6 +436,7 @@ lookup error above and restart using the command in this section.
 ## Project layout
 
 - `src/` — React + TypeScript frontend
+- `src/modules/` — built-in modules (see its [README](src/modules/README.md)); the Business module's wiring is in `src/modules/business/`, its pages in `src/pages/business/`, and its logic and SQL in `src/core`
 - `src-tauri/` — Rust backend (Tauri commands, config in `src-tauri/tauri.conf.json`)
 - `scripts/` — the PDFium and OCR model fetch scripts
 - `scripts/release-notes.mjs` — reads a version's section from `CHANGELOG.md` for CI

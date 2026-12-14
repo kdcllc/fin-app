@@ -3,6 +3,14 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.14.1] - 2026-12-13
+
+### What's new
+- If a newer version of fin-app has upgraded your book, this version now opens it read-only and tells you to install the update in Settings. Your book is not changed. Versions before 0.14.1 do not protect books kept on this computer (books in a shared folder were already protected).
+
+### Improvements
+- Business is now a built-in module of fin-app. It works exactly as before.
+
 ## [0.14.0] - 2026-12-13
 
 ### What's new
