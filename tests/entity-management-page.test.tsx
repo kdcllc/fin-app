@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import React from "react";
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import React, { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   EntityInUseError,
@@ -14,6 +14,9 @@ import {
   type Repositories,
 } from "../src/core";
 import { EntityManagementPage } from "../src/pages/EntityManagementPage";
+import { BookReadOnlyContext } from "../src/book-access";
+import { AccountChangesContext } from "../src/account-changes";
+import { openTestDb, type TestDb } from "./support/test-db";
 
 interface MockConfig {
   blockedAccountDeleteIds?: number[];
@@ -352,43 +355,175 @@ describe("EntityManagementPage", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  it("supports create/edit flow for accounts in a dialog", async () => {
-    const user = userEvent.setup();
-    render(<EntityManagementPage repos={createMockRepos()} />);
-    await waitForEntitiesReady();
-    await openTab(user, "Accounts");
+  describe("account dialog (real book)", () => {
+    let t: TestDb;
+    beforeEach(() => {
+      t = openTestDb();
+    });
+    afterEach(() => {
+      t.close();
+    });
 
-    await user.click(screen.getByRole("button", { name: "New account" }));
-    const dialog = screen.getByRole("dialog", { name: "New account" });
-    await user.type(within(dialog).getByLabelText("Name"), "Travel Card");
-    await user.selectOptions(within(dialog).getByLabelText("Kind"), "credit");
-    await user.type(within(dialog).getByLabelText("Last 4 (optional)"), "1111");
-    await user.click(within(dialog).getByRole("button", { name: "Create account" }));
+    async function openNewAccountDialog(
+      repos: Repositories,
+      user: ReturnType<typeof userEvent.setup>,
+      readOnly = false,
+    ) {
+      render(
+        <BookReadOnlyContext.Provider value={readOnly}>
+          <EntityManagementPage repos={repos} />
+        </BookReadOnlyContext.Provider>,
+      );
+      await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
+      await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
+      await openTab(user, "Accounts");
+      // The toolbar button comes first; an empty list adds a second one in its empty state.
+      return screen.getAllByRole("button", { name: "New account" })[0];
+    }
 
-    await screen.findByText("Account created.");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    it("creates an account in add mode with the Assets root preselected and offers only asset/liability parents", async () => {
+      const user = userEvent.setup();
+      const root = await t.repos.ledger.getSystemAccount("root_asset");
+      const button = await openNewAccountDialog(t.repos, user);
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog", { name: "New account" });
+      const parent = (await within(dialog).findByLabelText("Parent")) as HTMLSelectElement;
+      expect(parent.value).toBe(String(root?.id));
+      const optionTexts = Array.from(parent.options).map((o) => o.textContent ?? "");
+      expect(optionTexts.some((text) => /Income|Expenses|Equity/.test(text))).toBe(false);
+      expect(within(dialog).queryByLabelText("Kind")).toBeNull();
 
-    const accountRow = await waitFor(() => rowFor("Accounts", "Travel Card"));
-    expect(within(accountRow).getByText("credit")).toBeTruthy();
+      await user.type(within(dialog).getByLabelText("Name"), "Travel Card");
+      await user.click(within(dialog).getByRole("button", { name: "Create account" }));
 
-    await user.click(within(accountRow).getByRole("button", { name: "Edit Travel Card" }));
-    const editDialog = screen.getByRole("dialog", { name: "Edit account" });
-    const last4Input = within(editDialog).getByLabelText("Last 4 (optional)") as HTMLInputElement;
-    expect(last4Input.value).toBe("1111");
-    await user.clear(last4Input);
-    await user.type(last4Input, "2222");
-    await user.click(within(editDialog).getByRole("button", { name: "Save account" }));
+      await screen.findByText('Added account "Travel Card".');
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(rowFor("Accounts", "Travel Card")).toBeTruthy());
+    });
 
-    await screen.findByText("Account updated.");
-    await user.click(
-      within(await waitFor(() => rowFor("Accounts", "Travel Card"))).getByRole("button", {
-        name: "Edit Travel Card",
-      }),
-    );
-    expect(
-      (within(screen.getByRole("dialog")).getByLabelText("Last 4 (optional)") as HTMLInputElement)
-        .value,
-    ).toBe("2222");
+    it("preselects no parent when the Assets root lookup fails", async () => {
+      const user = userEvent.setup();
+      const repos = {
+        ...t.repos,
+        ledger: {
+          ...t.repos.ledger,
+          getSystemAccount: async () => {
+            throw new Error("lookup failed");
+          },
+        },
+      } as unknown as Repositories;
+      const button = await openNewAccountDialog(repos, user);
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog", { name: "New account" });
+      const parent = (await within(dialog).findByLabelText("Parent")) as HTMLSelectElement;
+      expect(parent.value).toBe("");
+    });
+
+    it("opens edit mode from a row's Edit and reports Updated after saving", async () => {
+      const user = userEvent.setup();
+      const root = await t.repos.ledger.getSystemAccount("root_asset");
+      const saved = await t.repos.ledger.insertAccount({
+        name: "Savings",
+        type: "ASSET",
+        subtype: "bank",
+        parent_id: root?.id ?? null,
+      });
+      await openNewAccountDialog(t.repos, user);
+      const row = await waitFor(() => rowFor("Accounts", "Savings"));
+      await user.click(within(row).getByRole("button", { name: "Edit Savings" }));
+      const dialog = await screen.findByRole("dialog", { name: "Edit account" });
+      const name = (await within(dialog).findByLabelText("Name")) as HTMLInputElement;
+      expect(name.value).toBe("Savings");
+      await user.clear(name);
+      await user.type(name, "Rainy Day");
+      await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+      await screen.findByText('Updated account "Rainy Day".');
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(rowFor("Accounts", "Rainy Day")).toBeTruthy());
+      expect(saved.id).toBeGreaterThan(0);
+    });
+
+    it("shows a save warning as an error alert after closing the dialog", async () => {
+      const user = userEvent.setup();
+      const taxLines = await t.repos.taxLines.list();
+      expect(taxLines.length).toBeGreaterThan(0);
+      const repos = {
+        ...t.repos,
+        taxLines: {
+          ...t.repos.taxLines,
+          setAccountTaxLine: async () => {
+            throw new Error("tax boom");
+          },
+        },
+      } as unknown as Repositories;
+      const button = await openNewAccountDialog(repos, user);
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog", { name: "New account" });
+      await user.type(await within(dialog).findByLabelText("Name"), "Taxed");
+      await user.selectOptions(within(dialog).getByLabelText("Tax line"), String(taxLines[0].id));
+      await user.click(within(dialog).getByRole("button", { name: "Create account" }));
+
+      const alert = await screen.findByText(/Account saved, but the tax line was not saved/);
+      expect(alert.closest('[role="alert"]')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await screen.findByText('Added account "Taxed".');
+    });
+
+    it("disables the empty-state New account button when the book is read-only", async () => {
+      const user = userEvent.setup();
+      await openNewAccountDialog(t.repos, user, true);
+      await screen.findByText("No accounts yet.");
+      const buttons = screen.getAllByRole("button", { name: "New account" });
+      expect(buttons).toHaveLength(2);
+      for (const button of buttons) {
+        expect((button as HTMLButtonElement).disabled).toBe(true);
+        expect(button.getAttribute("title")).toBe("This book is read-only.");
+      }
+    });
+
+    it("closes the account dialog with Cancel and stores nothing", async () => {
+      const user = userEvent.setup();
+      const button = await openNewAccountDialog(t.repos, user);
+      const before = (await t.repos.ledger.listAccounts()).length;
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog", { name: "New account" });
+      await user.type(await within(dialog).findByLabelText("Name"), "Discarded");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      // The form is dirty, so Cancel asks before discarding.
+      await user.click(
+        within(await screen.findByRole("dialog", { name: "Discard changes?" })).getByRole(
+          "button",
+          { name: "Discard" },
+        ),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.queryByText(/account "Discarded"/)).toBeNull();
+      expect(await t.repos.ledger.listAccounts()).toHaveLength(before);
+    });
+
+    it("disables New account and account Edit when the book is read-only", async () => {
+      const user = userEvent.setup();
+      const root = await t.repos.ledger.getSystemAccount("root_asset");
+      await t.repos.ledger.insertAccount({
+        name: "Savings",
+        type: "ASSET",
+        subtype: "bank",
+        parent_id: root?.id ?? null,
+      });
+      const button = await openNewAccountDialog(t.repos, user, true);
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+      expect(button.getAttribute("title")).toBe("This book is read-only.");
+      const row = await waitFor(() => rowFor("Accounts", "Savings"));
+      const edit = within(row).getByRole("button", { name: "Edit Savings" }) as HTMLButtonElement;
+      expect(edit.disabled).toBe(true);
+      expect(edit.getAttribute("title")).toBe("This book is read-only.");
+      // Payee actions stay available.
+      await openTab(user, "Payees");
+      expect(
+        (screen.getAllByRole("button", { name: "New payee" })[0] as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
   });
 
   it("closes the dialog with Cancel without saving", async () => {
@@ -444,26 +579,6 @@ describe("EntityManagementPage", () => {
     expect(within(parentSelect).queryByRole("option", { name: "Fuel" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save category" }));
     await screen.findByText("Category updated.");
-  });
-
-  it("keeps the dialog open and shows the error when saving fails", async () => {
-    const user = userEvent.setup();
-    const repos = createMockRepos();
-    repos.accounts.insert = async () => {
-      throw new Error("Account name is required.");
-    };
-    render(<EntityManagementPage repos={repos} />);
-    await waitForEntitiesReady();
-    await openTab(user, "Accounts");
-
-    await user.click(screen.getByRole("button", { name: "New account" }));
-    const dialog = screen.getByRole("dialog", { name: "New account" });
-    await user.click(within(dialog).getByRole("button", { name: "Create account" }));
-
-    expect((await within(dialog).findByRole("alert")).textContent).toBe(
-      "Account name is required.",
-    );
-    expect(screen.getByRole("dialog", { name: "New account" })).toBeTruthy();
   });
 
   it("archives an account and hides it from the default account picker", async () => {
@@ -709,5 +824,138 @@ describe("EntityManagementPage", () => {
         ) as HTMLSelectElement
       ).value,
     ).toBe("2");
+  });
+});
+
+describe("EntityManagementPage accounts and account changes (real book)", () => {
+  let t: TestDb;
+  beforeEach(() => {
+    t = openTestDb();
+  });
+  afterEach(() => {
+    cleanup();
+    t.close();
+  });
+
+  async function seed(name: string, subtype: "bank" | "credit_card" | null) {
+    const liability = subtype === "credit_card";
+    const root = await t.repos.ledger.getSystemAccount(liability ? "root_liability" : "root_asset");
+    return t.repos.ledger.insertAccount({
+      name,
+      type: liability ? "LIABILITY" : "ASSET",
+      subtype,
+      parent_id: root?.id ?? null,
+    });
+  }
+
+  async function showAccounts(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
+    await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
+    await openTab(user, "Accounts");
+  }
+
+  function Host(props: {
+    onBump: (bump: () => void) => void;
+    notify?: () => void;
+    readOnly?: boolean;
+  }) {
+    const [version, setVersion] = useState(0);
+    props.onBump(() => setVersion((n) => n + 1));
+    return (
+      <BookReadOnlyContext.Provider value={props.readOnly ?? false}>
+        <AccountChangesContext.Provider
+          value={{ version, notify: props.notify ?? (() => setVersion((n) => n + 1)) }}
+        >
+          <EntityManagementPage repos={t.repos} />
+        </AccountChangesContext.Provider>
+      </BookReadOnlyContext.Provider>
+    );
+  }
+
+  // Fails if the column still says Kind or is derived from kind, which cannot tell a plain
+  // account from a bank one.
+  it("lists the subtype in words, with Not set when there is none", async () => {
+    const user = userEvent.setup();
+    await seed("Plain Asset", null);
+    await seed("Main Bank", "bank");
+    await seed("Main Card", "credit_card");
+    render(<EntityManagementPage repos={t.repos} />);
+    await showAccounts(user);
+    const table = screen.getByRole("table", { name: "Accounts" });
+    expect(within(table).getByRole("columnheader", { name: "Subtype" })).toBeTruthy();
+    expect(within(table).queryByRole("columnheader", { name: "Kind" })).toBeNull();
+    const cells = (name: string) =>
+      within(rowFor("Accounts", name))
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    expect(cells("Plain Asset")[1]).toBe("Not set");
+    expect(cells("Main Bank")[1]).toBe("Bank");
+    expect(cells("Main Card")[1]).toBe("Credit card");
+  });
+
+  // Fails if Archive or Delete stay enabled on a read-only book.
+  it("disables account Archive and Delete on a read-only book", async () => {
+    const user = userEvent.setup();
+    await seed("Read Only Bank", "bank");
+    render(<Host onBump={() => {}} readOnly />);
+    await showAccounts(user);
+    const row = await waitFor(() => rowFor("Accounts", "Read Only Bank"));
+    for (const name of ["Archive Read Only Bank", "Delete Read Only Bank"]) {
+      const button = within(row).getByRole("button", { name }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute("title")).toBe("This book is read-only.");
+    }
+  });
+
+  // Fails if archiving or deleting an account does not announce the change.
+  it("announces an account archive and delete", async () => {
+    const user = userEvent.setup();
+    await seed("Announce Bank", "bank");
+    await seed("Announce Card", "credit_card");
+    const notify = vi.fn();
+    render(<Host onBump={() => {}} notify={notify} />);
+    await showAccounts(user);
+    await user.click(
+      within(await waitFor(() => rowFor("Accounts", "Announce Bank"))).getByRole("button", {
+        name: "Archive Announce Bank",
+      }),
+    );
+    await screen.findByText("Account archived.");
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    await user.click(
+      within(rowFor("Accounts", "Announce Card")).getByRole("button", {
+        name: "Delete Announce Card",
+      }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Delete account?" })).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+    await screen.findByText("Account deleted.");
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+  });
+
+  // Fails if the mounted page ignores the account version, or if the reload clears the
+  // status message or the selected row.
+  it("reloads for a change made elsewhere and keeps its message and selection", async () => {
+    const user = userEvent.setup();
+    const bank = await seed("Before Rename", "bank");
+    await seed("Other Account", "bank");
+    let bump = () => {};
+    render(<Host onBump={(b) => (bump = b)} />);
+    await showAccounts(user);
+    await user.click(
+      within(await waitFor(() => rowFor("Accounts", "Other Account"))).getByRole("button", {
+        name: "Archive Other Account",
+      }),
+    );
+    await screen.findByText("Account archived.");
+    await user.click(rowFor("Accounts", "Before Rename"));
+    await t.repos.ledger.updateAccount(bank.id, { name: "After Rename" });
+    act(() => bump());
+    await waitFor(() => expect(rowFor("Accounts", "After Rename")).toBeTruthy());
+    expect(screen.getByText("Account archived.")).toBeTruthy();
+    expect(rowFor("Accounts", "After Rename").getAttribute("aria-selected")).toBe("true");
   });
 });

@@ -90,6 +90,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("../migrations/0020_business_extras.sql")),
     (21, include_str!("../migrations/0021_business_ux_ai.sql")),
     (22, include_str!("../migrations/0022_quickbooks_import.sql")),
+    (
+        23,
+        include_str!("../migrations/0023_account_bank_details.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1148,8 +1152,9 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0022).
+    /// Tables after all shipped migrations (0001–0023).
     const EXPECTED_TABLES: &[&str] = &[
+        "account_bank_details",
         "account_tax_lines",
         "account_view_state",
         "account_views",
@@ -1290,7 +1295,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 22, "latest migration should be version 22");
+        assert_eq!(LATEST_VERSION, 23, "latest migration should be version 23");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2202,7 +2207,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 22);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
         let tables = table_names(&conn);
         for name in [
             "quickbooks_import_accounts",
@@ -2244,6 +2249,88 @@ mod tests {
             count(&conn),
             0,
             "deleting a transaction should cascade to its quickbooks_import_txns row"
+        );
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_23_creates_account_bank_details() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..22]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 22);
+        conn.execute(
+            "INSERT INTO accounts (id, name, type, subtype, parent_id)
+             VALUES (900, 'Checking', 'ASSET', 'bank',
+                     (SELECT id FROM accounts WHERE system_role = 'root_asset'))",
+            [],
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn, &MIGRATIONS[22..23]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 23);
+        assert!(table_names(&conn)
+            .iter()
+            .any(|t| t == "account_bank_details"));
+        let kept: i64 = conn
+            .query_row("SELECT COUNT(*) FROM accounts WHERE id = 900", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, 1, "the upgrade should keep existing accounts");
+
+        conn.execute(
+            "INSERT INTO account_bank_details (account_id, routing_number, swift_code)
+             VALUES (900, '021000021', 'CHASUS33')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "DELETE FROM account_bank_details WHERE account_id = 900",
+            [],
+        )
+        .unwrap();
+
+        assert!(
+            conn.execute(
+                "INSERT INTO account_bank_details (account_id, routing_number) VALUES (900, '12345')",
+                [],
+            )
+            .is_err(),
+            "a short routing number should be rejected"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO account_bank_details (account_id, wire_routing_number) VALUES (900, '02100002A')",
+                [],
+            )
+            .is_err(),
+            "a non-digit wire routing number should be rejected"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO account_bank_details (account_id, swift_code) VALUES (900, 'ABC')",
+                [],
+            )
+            .is_err(),
+            "a SWIFT code of the wrong length should be rejected"
+        );
+
+        conn.execute(
+            "INSERT INTO account_bank_details (account_id, account_number) VALUES (900, '123456789')",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM accounts WHERE id = 900", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM account_bank_details", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            left, 0,
+            "deleting an account should cascade to its bank details"
         );
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
     }

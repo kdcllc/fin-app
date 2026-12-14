@@ -49,8 +49,17 @@ export function isProtected(account: LedgerAccount): boolean {
   return isRoot(account) || account.system_role !== null;
 }
 
+/** Reader-facing words for each subtype, shared by the tree, the details view and the form. */
+export const SUBTYPE_LABELS: Record<AccountSubtype, string> = {
+  bank: "Bank",
+  cash: "Cash",
+  savings: "Savings",
+  credit_card: "Credit card",
+  loan: "Loan",
+};
+
 export function describeSubtype(subtype: AccountSubtype | null): string {
-  return subtype === null ? "" : subtype.replace("_", " ");
+  return subtype === null ? "" : SUBTYPE_LABELS[subtype];
 }
 
 export const SUBTYPES_BY_TYPE: Partial<Record<AccountType, readonly AccountSubtype[]>> = {
@@ -71,11 +80,11 @@ export const TYPE_FILTERS: ReadonlyArray<{ value: AccountType; label: string }> 
 ).map((value) => ({ value, label: TYPE_LABELS[value] }));
 
 export const SUBTYPE_FILTERS: ReadonlyArray<{ value: AccountSubtype | "none"; label: string }> = [
-  { value: "bank", label: "Bank" },
-  { value: "cash", label: "Cash" },
-  { value: "savings", label: "Savings" },
-  { value: "credit_card", label: "Credit card" },
-  { value: "loan", label: "Loan" },
+  { value: "bank", label: SUBTYPE_LABELS.bank },
+  { value: "cash", label: SUBTYPE_LABELS.cash },
+  { value: "savings", label: SUBTYPE_LABELS.savings },
+  { value: "credit_card", label: SUBTYPE_LABELS.credit_card },
+  { value: "loan", label: SUBTYPE_LABELS.loan },
   { value: "none", label: "No subtype" },
 ];
 
@@ -194,19 +203,3 @@ export function flattenVisible<R extends { account: { id: number }; depth: numbe
   });
   return { visible, parents };
 }
-
-export interface AccountFormState {
-  name: string;
-  parentId: string;
-  subtype: string;
-  last4: string;
-  taxLineId: string;
-}
-
-export const EMPTY_FORM: AccountFormState = {
-  name: "",
-  parentId: "",
-  subtype: "",
-  last4: "",
-  taxLineId: "",
-};
