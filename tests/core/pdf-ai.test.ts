@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   PDF_RENDER_DPI,
   PdfAiError,
+  PdfCancelledError,
   extractPdfWithVision,
   layoutFingerprint,
   learnPdfLayout,
   parsePdfText,
   parsePdfWithLearnedLayout,
+  readPdfVisionRaw,
   type PdfLayout,
   type PdfPort,
   type PdfTextDocument,
@@ -406,17 +408,56 @@ describe("extractPdfWithVision", () => {
     expect(out.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(false);
   });
 
-  it("surfaces conflicting statement_kind across chunks without re-signing lines", async () => {
-    const out = await extractPdfWithVision(
+  it("treats conflicting statement_kind across chunks as a hint, using the majority kind", async () => {
+    // Tie (bank, card): the first chunk's label decides; the label adds no unparsed item.
+    const tie = await extractPdfWithVision(
       scripted([reply({}), reply({ statement_kind: "card", lines: [] })]),
       "m",
       fakePort(),
       scanned(4),
       "/x.pdf",
     );
-    expect(out.status).toBe("gate_failed");
-    expect(out.unparsed.map((u) => u.reason)).toContain("conflicting statement_kind across pages");
-    expect(out.unparsed[0].raw).toBe("card");
+    expect(tie.status).toBe("ok");
+    expect(tie.unparsed).toEqual([]);
+    expect(tie.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(true);
+    if (tie.status !== "ok") return;
+    expect(tie.layout.sign).toBe("bank");
+    expect(tie.statement.lines.map((l) => l.amount_cents)).toEqual([-450, 200000]);
+
+    // Majority (bank, card, card): card signs, even though the first chunk said bank.
+    const nulls = {
+      period_start: null,
+      period_end: null,
+      opening_balance: null,
+      closing_balance: null,
+    };
+    const majority = await extractPdfWithVision(
+      scripted([
+        reply({
+          ...nulls,
+          period_start: "2024-01-01",
+          opening_balance: "100.00",
+          lines: [{ date: "2024-01-05", description: "STORE", amount: "30.00" }],
+        }),
+        reply({ ...nulls, statement_kind: "card", lines: [] }),
+        reply({
+          ...nulls,
+          statement_kind: "card",
+          period_end: "2024-01-31",
+          closing_balance: "130.00",
+          lines: [],
+        }),
+      ]),
+      "m",
+      fakePort(),
+      scanned(7),
+      "/x.pdf",
+    );
+    expect(majority.status).toBe("ok");
+    expect(majority.unparsed).toEqual([]);
+    if (majority.status !== "ok") return;
+    expect(majority.layout.sign).toBe("card");
+    expect(majority.statement.lines[0].amount_cents).toBe(-3000);
   });
 
   it("builds the same line_key as the text parser (case/whitespace normalised)", async () => {
@@ -465,5 +506,119 @@ describe("extractPdfWithVision", () => {
     await expect(run("nope")).rejects.toBeInstanceOf(PdfAiError);
     await expect(run(JSON.stringify({ lines: [] }))).rejects.toThrow(/statement_kind/);
     await expect(run(reply({ lines: "x" }))).rejects.toThrow(/lines/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("readPdfVisionRaw", () => {
+  const body = (o: Record<string, unknown> = {}): string =>
+    JSON.stringify({
+      period_start: null,
+      period_end: null,
+      opening_balance: "1.00",
+      closing_balance: null,
+      statement_kind: "card",
+      lines: [{ date: "2024-01-05", description: "X", amount: "2.00", page: 2 }],
+      ...o,
+    });
+  const scanned = (pages: number): PdfTextDocument => ({
+    page_count: pages,
+    pages: [],
+    has_text_layer: false,
+    sha256: "ab".repeat(32),
+  });
+
+  it("returns the raw chunks with page ranges, fingerprint and content hash", async () => {
+    const provider = scripted([body(), body({ statement_kind: "bank", lines: [] })]);
+    const raw = await readPdfVisionRaw(provider, "m", fakePort(), scanned(5), "/x.pdf", {
+      requestId: "r",
+    });
+    expect(raw.page_count).toBe(5);
+    expect(raw.fingerprint).toBe("vision");
+    expect(raw.content_hash).toBe("ab".repeat(32));
+    expect(raw.chunks.map((c) => [c.first_page, c.last_page, c.statement_kind])).toEqual([
+      [1, 3, "card"],
+      [4, 5, "bank"],
+    ]);
+    expect(raw.chunks[0].opening_balance).toBe("1.00");
+    expect(raw.chunks[0].lines).toEqual([
+      { date: "2024-01-05", description: "X", amount: "2.00", page: 2 },
+    ]);
+    expect(provider.requests.map((r) => r.requestId)).toEqual(["r-1", "r-2"]);
+
+    const schema = provider.requests[0].format as {
+      properties: { lines: { items: { required: string[]; properties: Record<string, unknown> } } };
+    };
+    expect(schema.properties.lines.items.properties.page).toEqual({ type: "integer" });
+    expect(schema.properties.lines.items.required).not.toContain("page");
+    expect(provider.requests[1].messages[1].content).toMatch(/1-based page number/);
+    expect(provider.requests[1].messages[1].content).toContain("(4 to 5)");
+  });
+
+  it("throws PdfCancelledError before rendering when the signal is already aborted", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const port = fakePort();
+    const provider = scripted([body()]);
+    await expect(
+      readPdfVisionRaw(provider, "m", port, scanned(4), "/x.pdf", { signal: ac.signal }),
+    ).rejects.toBeInstanceOf(PdfCancelledError);
+    expect(port.rendered).toHaveLength(0);
+    expect(provider.requests).toHaveLength(0);
+  });
+
+  it("throws PdfCancelledError after a request returns once the signal is aborted", async () => {
+    const ac = new AbortController();
+    const port = fakePort();
+    const inner = scripted([body(), body()]);
+    const provider: LlmProvider = {
+      async chat(req, onEvent) {
+        const r = await inner.chat(req, onEvent);
+        ac.abort();
+        return r;
+      },
+      async cancel() {},
+    };
+    await expect(
+      readPdfVisionRaw(provider, "m", port, scanned(3), "/x.pdf", { signal: ac.signal }),
+    ).rejects.toBeInstanceOf(PdfCancelledError);
+    expect(inner.requests).toHaveLength(1);
+    expect(port.rendered.map((r) => r[1])).toEqual([0, 1, 2]);
+  });
+
+  it("maps a cancelled reply to PdfCancelledError only while the signal is aborted", async () => {
+    const inner = scripted([{ cancelled: true }]);
+    let calls = 0;
+    const port = fakePort();
+    // The signal is checked before rendering, so abort only once the request is in flight.
+    const live = new AbortController();
+    const provider: LlmProvider = {
+      async chat(req, onEvent) {
+        calls += 1;
+        live.abort();
+        return inner.chat(req, onEvent);
+      },
+      async cancel() {},
+    };
+    await expect(
+      readPdfVisionRaw(provider, "m", port, scanned(1), "/x.pdf", { signal: live.signal }),
+    ).rejects.toBeInstanceOf(PdfCancelledError);
+    expect(calls).toBe(1);
+
+    const notAborted = new AbortController();
+    await expect(
+      readPdfVisionRaw(scripted([{ cancelled: true }]), "m", fakePort(), scanned(1), "/x.pdf", {
+        signal: notAborted.signal,
+      }),
+    ).rejects.toMatchObject({ name: "PdfAiError", message: "Cancelled" });
+  });
+
+  it("learnPdfLayout ignores an aborted signal", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const layout = await learnPdfLayout(scripted([layoutJson()]), "m", headerlessDoc(), {
+      signal: ac.signal,
+    });
+    expect(layout).toEqual(GOOD_LAYOUT);
   });
 });
