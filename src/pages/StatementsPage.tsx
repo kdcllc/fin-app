@@ -12,13 +12,10 @@ import {
   archiveYear,
   commitStatementImport,
   decodeStatementBytes,
-  extractPdfStatement,
-  extractPdfWithVision,
-  learnPdfLayout,
   listStatementImports,
   parseCsvTable,
-  parsePdfWithLearnedLayout,
   parseStatementFile,
+  pdfImportAllowed,
   planStatementImport,
   savePdfLayout,
   statementArchiveFileName,
@@ -32,15 +29,13 @@ import {
   type CsvTable,
   type LedgerAccount,
   type LineDecision,
-  type LlmProvider,
   type ParsedStatementFile,
-  type PdfExtractionMethod,
-  type PdfParseOutcome,
+  type PdfImportRun,
   type PdfPort,
-  type PdfProgress,
-  type PdfTextDocument,
+  type PdfSetupProbeResult,
   type PlanLineStatus,
   type Repositories,
+  type StatementKind,
   type StatementImportPlan,
   type StatementImportSummary,
   type UnparsedLine,
@@ -63,10 +58,14 @@ import {
 } from "../components";
 import { readStatementFile } from "../statement-file";
 import { tauriPdfPort } from "../pdf-file";
-import { loadAiSettings, resolveStatementsModel } from "../ai-settings";
-import { createOllamaProvider, llmListModels } from "../llm-bridge";
 import { WizardSteps } from "./statements/WizardSteps";
-import { PdfStatementPanel } from "./statements/PdfStatementPanel";
+import { PdfImportPanel } from "./statements/pdf-import/PdfImportPanel";
+import { PdfSetupHelp } from "./statements/pdf-import/PdfSetupHelp";
+import {
+  PDF_METHOD_LABELS,
+  usePdfImport,
+  type LlmConfig,
+} from "./statements/pdf-import/usePdfImport";
 import { archiveFeedback, archiveSource } from "./import/archive-source";
 
 export interface StatementsPageProps {
@@ -79,30 +78,31 @@ export interface StatementsPageProps {
   /** PDF access (defaults to the Tauri `pdf_*` / `ocr_*` commands). */
   pdfPort?: PdfPort;
   /**
-   * The configured model for the AI retries. `undefined` builds it from the AI settings;
+   * The configured model for reading PDFs. `undefined` probes the AI settings and Ollama;
    * `null` means no model is configured. `capabilities` is the model's capability list when
-   * known (null/absent: unknown, no vision pre-check).
+   * known (null/absent: assumed to read images).
    */
   llm?: LlmConfig | null;
+  /** Probes the AI setup for a PDF; replaces the `llm` prop and the default probe. */
+  pdfSetupProbe?: () => Promise<PdfSetupProbeResult>;
+  /** Opens another page (e.g. `"settings"`); absent hides "Open AI settings". */
+  onOpenPage?: (pageId: string) => void;
   /**
    * False while the page is kept mounted but hidden. On false -> true the accounts, import
-   * history and AI settings are re-loaded (deferred while a PDF action runs).
+   * history and, while a PDF is open, the AI setup are re-loaded (deferred while a PDF runs).
    */
   active?: boolean;
 }
 
-export interface LlmConfig {
-  provider: LlmProvider;
-  model: string;
-  capabilities?: string[] | null;
-}
+export type { LlmConfig };
 
-const PDF_METHOD_LABELS: Record<PdfExtractionMethod, string> = {
-  text: "Text",
-  ocr: "OCR",
-  layout_ai: "AI layout",
-  vision: "Vision",
-};
+/** Bank or card sign for a target account: ASSET = bank, LIABILITY = card. */
+function kindForAccount(account: LedgerAccount | undefined): StatementKind | null {
+  if (account === undefined) return null;
+  if (account.type === "ASSET") return "bank";
+  if (account.type === "LIABILITY") return "card";
+  return null;
+}
 
 type Delimiter = "," | ";" | "\t";
 
@@ -235,7 +235,9 @@ export function StatementsPage({
   pickStatementPath,
   readFile,
   pdfPort = tauriPdfPort,
-  llm: llmProp,
+  llm,
+  pdfSetupProbe,
+  onOpenPage,
   active = true,
 }: StatementsPageProps) {
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
@@ -252,20 +254,9 @@ export function StatementsPage({
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [contentHash, setContentHash] = useState("");
   const [format, setFormat] = useState<"ofx" | "csv" | "pdf" | null>(null);
-  const [pdfPath, setPdfPath] = useState<string | null>(null);
-  const [pdfDoc, setPdfDoc] = useState<PdfTextDocument | null>(null);
-  const [outcome, setOutcome] = useState<PdfParseOutcome | null>(null);
-  const [pdfBusy, setPdfBusy] = useState(false);
-  const [pdfError, setPdfError] = useState<string | null>(null);
-  const [ocrInstalled, setOcrInstalled] = useState(false);
   const [saveLayout, setSaveLayout] = useState(false);
-  const [activeRequest, setActiveRequest] = useState<string | null>(null);
-  const [defaultLlm, setDefaultLlm] = useState<LlmConfig | null>(null);
-  const [noModelError, setNoModelError] = useState<string | null>(null);
-  const [pdfStep, setPdfStep] = useState<"ocr" | "layout" | "vision" | null>(null);
-  const [pdfProgress, setPdfProgress] = useState<PdfProgress | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const pdfSeq = useRef(0);
+  const accountsRef = useRef<LedgerAccount[]>([]);
 
   function showArchiveNote(note: typeof archiveNote): number {
     archiveNoteSeq.current += 1;
@@ -273,16 +264,8 @@ export function StatementsPage({
     return archiveNoteSeq.current;
   }
   const mounted = useRef(true);
-  const currentRun = useRef<{
-    controller: AbortController;
-    cancelled: boolean;
-    requestId: string | null;
-    provider: LlmProvider | null;
-  } | null>(null);
   const wasInactive = useRef(false);
   const refreshPending = useRef(false);
-  const requestCounter = useRef(0);
-  const llm = llmProp !== undefined ? llmProp : defaultLlm;
   const [parsed, setParsed] = useState<ParsedStatementFile | null>(null);
   const [statementIndex, setStatementIndex] = useState(0);
   const [table, setTable] = useState<CsvTable | null>(null);
@@ -301,6 +284,15 @@ export function StatementsPage({
   const [committed, setCommitted] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState<number | null>(null);
   const [reconcileOffer, setReconcileOffer] = useState<{ id: number; name: string } | null>(null);
+  const pdf = usePdfImport({
+    repos,
+    pdfPort,
+    llm,
+    ...(pdfSetupProbe !== undefined ? { probe: pdfSetupProbe } : {}),
+    onRunAdopted: adoptRun,
+  });
+  const pdfBusy = pdf.busy;
+  const outcome = pdf.run?.outcome ?? null;
 
   const reloadHistory = useCallback(async () => {
     try {
@@ -320,6 +312,7 @@ export function StatementsPage({
           listStatementImports(repos),
         ]);
         if (cancelled) return;
+        accountsRef.current = all;
         setAccounts(all);
         setHistory(hist);
         setHistoryLoaded(true);
@@ -336,14 +329,6 @@ export function StatementsPage({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      const run = currentRun.current;
-      if (run === null) return;
-      run.cancelled = true;
-      run.controller.abort();
-      const provider = run.provider;
-      if (run.requestId !== null && provider !== null && typeof provider.cancel === "function") {
-        void Promise.resolve(provider.cancel(run.requestId)).catch(() => undefined);
-      }
     };
   }, []);
 
@@ -362,38 +347,12 @@ export function StatementsPage({
     }
   }, [active, pdfBusy]);
 
+  // The refresh-on-reactivate path re-probes the AI setup, only while a PDF is open.
+  const { refreshSetup } = pdf;
   useEffect(() => {
-    if (llmProp !== undefined) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const settings = await loadAiSettings();
-        if (cancelled) return;
-        const model = resolveStatementsModel(settings);
-        if (model === null) {
-          setDefaultLlm(null);
-          setNoModelError("Choose a Statements model in Settings → AI.");
-          return;
-        }
-        setNoModelError(null);
-        let capabilities: string[] | null = null;
-        try {
-          const models = await llmListModels(settings.baseUrl);
-          const found = Array.isArray(models) ? models.find((m) => m.name === model) : undefined;
-          capabilities = found !== undefined ? found.capabilities : null;
-        } catch {
-          capabilities = null;
-        }
-        if (cancelled) return;
-        setDefaultLlm({ provider: createOllamaProvider(settings.baseUrl), model, capabilities });
-      } catch {
-        // no model configured: the AI retries stay hidden
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [llmProp, refreshKey]);
+    if (refreshKey === 0) return;
+    void refreshSetup();
+  }, [refreshKey, refreshSetup]);
 
   const openAccounts = accounts.filter((a) => !a.placeholder && !a.archived);
   const targetAccounts = openAccounts.filter((a) => a.type === "ASSET" || a.type === "LIABILITY");
@@ -405,9 +364,7 @@ export function StatementsPage({
       : format === "csv"
         ? (applied?.file.statements[0] ?? null)
         : format === "pdf"
-          ? outcome?.status === "ok"
-            ? outcome.statement
-            : null
+          ? (outcome?.statement ?? null)
           : null;
 
   function clearReview() {
@@ -416,48 +373,33 @@ export function StatementsPage({
   }
 
   function resetPdf() {
-    pdfSeq.current += 1;
-    setPdfPath(null);
-    setPdfDoc(null);
-    setOutcome(null);
-    setPdfBusy(false);
-    setPdfError(null);
-    setActiveRequest(null);
+    pdf.reset();
     setSaveLayout(false);
   }
 
-  function adoptOutcome(next: PdfParseOutcome, suggestAccount: boolean) {
-    setOutcome(next);
-    setSaveLayout(next.method === "layout_ai");
+  /** Sets the target account; for a PDF the account's kind re-assembles a vision result. */
+  function selectAccount(value: string, kindSource: LedgerAccount[] = accountsRef.current) {
+    setAccountId(value);
     clearReview();
-    if (suggestAccount && next.status === "ok") {
-      void suggestAccountForPdf(repos, next.fingerprint)
+    pdf.setKind(
+      value === "" ? null : kindForAccount(kindSource.find((a) => a.id === Number(value))),
+    );
+  }
+
+  function adoptRun(next: PdfImportRun) {
+    if (!mounted.current) return;
+    setSaveLayout(next.outcome.method === "layout_ai");
+    clearReview();
+    if (next.outcome.status === "ok") {
+      void suggestAccountForPdf(repos, next.outcome.fingerprint)
         .then((id) => {
-          if (id !== null) setAccountId(String(id));
+          if (id !== null && mounted.current) selectAccount(String(id));
         })
         .catch((e: unknown) => setError(errorMessage(e)));
     }
   }
 
   async function handleChoosePdf(path: string, name: string) {
-    resetPdf();
-    const seq = pdfSeq.current;
-    // One text extraction serves the document view and the retry calls.
-    const docPromise = pdfPort.extractText(path);
-    const doc = await docPromise;
-    const first = await extractPdfStatement(
-      repos,
-      { ...pdfPort, extractText: () => docPromise },
-      path,
-    );
-    if (seq !== pdfSeq.current) return;
-    let installed: boolean;
-    try {
-      installed = (await pdfPort.ocrStatus()).installed === true;
-    } catch {
-      installed = false;
-    }
-    if (seq !== pdfSeq.current) return;
     clearReview();
     setApplied(null);
     setParsed(null);
@@ -466,135 +408,11 @@ export function StatementsPage({
     setFormat("pdf");
     setFileName(name);
     setSourcePath(path);
-    setContentHash(first.content_hash);
+    setContentHash("");
     setStatementIndex(0);
-    setPdfPath(path);
-    setPdfDoc(doc);
-    setOcrInstalled(installed);
+    setSaveLayout(false);
     setAccountId("");
-    adoptOutcome(first, true);
-  }
-
-  async function runPdfAction(
-    step: "ocr" | "layout" | "vision",
-    work: (run: {
-      signal: AbortSignal;
-      onProgress: (p: PdfProgress) => void;
-    }) => Promise<PdfParseOutcome>,
-    requestId: string | null,
-  ) {
-    const seq = pdfSeq.current;
-    const run = {
-      controller: new AbortController(),
-      cancelled: false,
-      requestId,
-      provider: llm?.provider ?? null,
-    };
-    currentRun.current = run;
-    const live = () => mounted.current && seq === pdfSeq.current;
-    setPdfBusy(true);
-    setPdfError(null);
-    setPdfStep(step);
-    setPdfProgress(null);
-    try {
-      const next = await work({
-        signal: run.controller.signal,
-        onProgress: (p) => {
-          if (live()) setPdfProgress(p);
-        },
-      });
-      if (!live()) return;
-      // A result that arrives after Cancel (the last page / reply was already in flight) is dropped.
-      if (run.cancelled) setPdfError("Cancelled");
-      else adoptOutcome(next, true);
-    } catch (e) {
-      if (live()) setPdfError(run.cancelled ? "Cancelled" : errorMessage(e));
-    } finally {
-      if (currentRun.current === run) currentRun.current = null;
-      if (live()) {
-        setPdfBusy(false);
-        setActiveRequest(null);
-        setPdfStep(null);
-        setPdfProgress(null);
-      }
-    }
-  }
-
-  function newRequestId(): string {
-    requestCounter.current += 1;
-    return `statements-pdf-${requestCounter.current}`;
-  }
-
-  function handleTryOcr() {
-    if (pdfPath === null) return;
-    const path = pdfPath;
-    setActiveRequest(null);
-    void runPdfAction(
-      "ocr",
-      ({ signal, onProgress }) =>
-        extractPdfStatement(repos, pdfPort, path, { method: "ocr", signal, onProgress }),
-      null,
-    );
-  }
-
-  function handleLearnLayout() {
-    if (pdfDoc === null || llm === null) return;
-    const doc = pdfDoc;
-    const requestId = newRequestId();
-    setActiveRequest(requestId);
-    void runPdfAction(
-      "layout",
-      async () => {
-        const layout = await learnPdfLayout(llm.provider, llm.model, doc, {
-          requestId,
-          capabilities: llm.capabilities ?? null,
-        });
-        return parsePdfWithLearnedLayout(doc, layout);
-      },
-      requestId,
-    );
-  }
-
-  function handleTryVision() {
-    if (pdfDoc === null || pdfPath === null || llm === null) return;
-    const doc = pdfDoc;
-    const path = pdfPath;
-    const requestId = newRequestId();
-    setActiveRequest(requestId);
-    void runPdfAction(
-      "vision",
-      ({ onProgress }) =>
-        extractPdfWithVision(llm.provider, llm.model, pdfPort, doc, path, {
-          requestId,
-          capabilities: llm.capabilities ?? null,
-          onProgress,
-        }),
-      requestId,
-    );
-  }
-
-  function handleCancelPdf() {
-    const run = currentRun.current;
-    if (run === null) return;
-    run.cancelled = true;
-    run.controller.abort();
-    if (llm === null || activeRequest === null) return;
-    void Promise.resolve(llm.provider.cancel(activeRequest)).catch(() => undefined);
-  }
-
-  function pdfStatusText(): string {
-    const part = (done: number, total: number) => Math.min(done + 1, total);
-    if (pdfStep === "ocr") {
-      return pdfProgress === null
-        ? "Running OCR…"
-        : `Running OCR — page ${part(pdfProgress.done, pdfProgress.total)} of ${pdfProgress.total}`;
-    }
-    if (pdfStep === "vision") {
-      return pdfProgress === null
-        ? "Reading pages with the vision model…"
-        : `Reading pages with the vision model — part ${part(pdfProgress.done, pdfProgress.total)} of ${pdfProgress.total}`;
-    }
-    return "Learning layout with AI…";
+    await pdf.open(path);
   }
 
   async function handleChoose() {
@@ -674,8 +492,7 @@ export function StatementsPage({
   }
 
   async function handleAccountChange(value: string) {
-    setAccountId(value);
-    clearReview();
+    selectAccount(value, accounts);
     if (format !== "csv" || value === "" || bytes === null || table === null) return;
     try {
       const saved = await repos.statements.getCsvProfile(Number(value));
@@ -729,28 +546,24 @@ export function StatementsPage({
     setReconcileOffer(null);
     showArchiveNote(null);
     try {
-      let pdf: StatementImportPlan["pdf"];
+      let pdfMeta: StatementImportPlan["pdf"];
       if (format === "pdf") {
-        if (outcome?.status !== "ok") return;
-        const opening = outcome.statement.opening_balance;
-        if (opening === null || opening === undefined) {
-          setError("This PDF statement has no opening balance, so it cannot be imported.");
-          return;
-        }
-        pdf = {
+        if (outcome === null || pdf.readiness.level === "blocked") return;
+        const opening = outcome.statement?.opening_balance ?? null;
+        pdfMeta = {
           method: outcome.method,
-          opening_balance_cents: opening.amount_cents,
-          opening_balance_date: opening.date,
-          checks: outcome.gate,
+          opening_balance_cents: opening === null ? null : opening.amount_cents,
+          opening_balance_date: opening === null ? null : opening.date,
+          checks: outcome.gate ?? { ok: false, checks: [] },
         };
       }
       const next = await planStatementImport(repos, {
         account_id: targetId,
         format: format ?? "ofx",
         source_file: fileName,
-        content_hash: contentHash,
+        content_hash: format === "pdf" && outcome !== null ? outcome.content_hash : contentHash,
         statement,
-        ...(pdf !== undefined ? { pdf } : {}),
+        ...(pdfMeta !== undefined ? { pdf: pdfMeta } : {}),
         csv_profile:
           format === "csv" && applied !== null && table !== null
             ? {
@@ -803,7 +616,11 @@ export function StatementsPage({
     setError(null);
     setStatus(null);
     try {
-      const result = await commitStatementImport(repos, plan, { lines });
+      const committedPlan: StatementImportPlan =
+        plan.pdf !== undefined
+          ? { ...plan, pdf: { ...plan.pdf, confirmed_by_user: pdf.confirmed } }
+          : plan;
+      const result = await commitStatementImport(repos, committedPlan, { lines });
       setStatus(
         `Imported ${result.created_count}, linked ${result.linked_count}, skipped ${
           result.ignored_count + result.skipped_count
@@ -1126,6 +943,25 @@ export function StatementsPage({
 
   const undoTarget = history.find((h) => h.id === confirmUndo) ?? null;
 
+  const pdfReviewNotes =
+    format === "pdf" && pdf.readiness.level === "warnings" ? (
+      <InlineAlert tone="warning" title="Check these before importing">
+        <ul className="statements-review__warnings">
+          {pdf.readiness.warnings.map((w, i) => (
+            <li key={i}>{w}</li>
+          ))}
+        </ul>
+      </InlineAlert>
+    ) : format === "pdf" && pdf.readiness.level === "needs_confirmation" ? (
+      <InlineAlert tone="warning" title="The balances don't add up">
+        <ul className="statements-review__warnings">
+          {pdf.readiness.reasons.map((r, i) => (
+            <li key={i}>{r}</li>
+          ))}
+        </ul>
+      </InlineAlert>
+    ) : null;
+
   return (
     <section className="page statements-page">
       <PageHeader
@@ -1329,32 +1165,33 @@ export function StatementsPage({
         </Card>
       )}
 
-      {format === "pdf" && outcome !== null && llm === null && noModelError !== null && (
-        <InlineAlert tone="error">{noModelError}</InlineAlert>
-      )}
-      {format === "pdf" && outcome !== null && (
-        <PdfStatementPanel
-          outcome={outcome}
-          methodLabel={PDF_METHOD_LABELS[outcome.method]}
-          hasTextLayer={pdfDoc?.has_text_layer === true}
-          ocrInstalled={ocrInstalled}
-          llmAvailable={llm !== null}
+      {format === "pdf" && pdf.path !== null && (
+        <PdfImportPanel
+          run={pdf.run}
+          methodLabel={pdf.methodLabel}
+          readiness={pdf.readiness}
           busy={pdfBusy}
-          error={pdfError}
-          onTryOcr={handleTryOcr}
-          onLearnLayout={handleLearnLayout}
-          onTryVision={handleTryVision}
-          statusText={pdfStatusText()}
-          onCancel={
-            pdfStep === "ocr" ||
-            (activeRequest !== null && llm !== null && typeof llm.provider.cancel === "function")
-              ? handleCancelPdf
-              : undefined
-          }
-          saveLayout={
-            outcome.status === "ok" && outcome.method !== "vision"
-              ? { checked: saveLayout, onChange: setSaveLayout }
-              : undefined
+          statusText={pdf.statusText}
+          error={pdf.error}
+          canReadAgain={pdf.canReadAgain}
+          onReadAgain={() => void pdf.readAgain()}
+          {...(pdf.canCancel ? { onCancel: pdf.cancel } : {})}
+          {...(outcome !== null && outcome.status === "ok" && outcome.method !== "vision"
+            ? { saveLayout: { checked: saveLayout, onChange: setSaveLayout } }
+            : {})}
+          setupHelp={
+            pdf.setupMessage !== null &&
+            outcome?.status !== "ok" &&
+            !(pdfBusy && pdf.run === null) ? (
+              <PdfSetupHelp
+                message={pdf.setupMessage}
+                onCheckAgain={() => void pdf.checkAgain()}
+                {...(onOpenPage !== undefined
+                  ? { onOpenSettings: () => onOpenPage("settings") }
+                  : {})}
+                checking={pdf.checking || pdfBusy}
+              />
+            ) : undefined
           }
         />
       )}
@@ -1380,7 +1217,12 @@ export function StatementsPage({
             </Field>
             <Button
               variant="primary"
-              disabled={statement === null || targetId === null || busy}
+              disabled={
+                statement === null ||
+                targetId === null ||
+                busy ||
+                (format === "pdf" && (pdf.readiness.level === "blocked" || pdfBusy))
+              }
               onClick={() => void handleReview()}
             >
               Review
@@ -1405,6 +1247,7 @@ export function StatementsPage({
           <p className="statements-summary">
             {`${counts.new} new, ${counts.match} matching, ${counts.already_imported} already imported, ${counts.ignored_before} skipped before, ${plan.unparsed.length} not read`}
           </p>
+          {pdfReviewNotes}
           <DataTable
             aria-label="Statement lines"
             className="statements-lines"
@@ -1413,8 +1256,21 @@ export function StatementsPage({
             getRowId={(line) => line.line_key}
             zebra
           />
+          {format === "pdf" && pdf.readiness.level === "needs_confirmation" && (
+            <Checkbox
+              label="I checked these lines against my statement"
+              checked={pdf.confirmed}
+              onChange={(e) => pdf.setConfirmed(e.target.checked)}
+            />
+          )}
           <div className="statements-commit">
-            <Button variant="primary" disabled={busy} onClick={() => void handleCommit()}>
+            <Button
+              variant="primary"
+              disabled={
+                busy || (format === "pdf" && !pdfImportAllowed(pdf.readiness, pdf.confirmed))
+              }
+              onClick={() => void handleCommit()}
+            >
               {`Import ${importCount} lines`}
             </Button>
           </div>

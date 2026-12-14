@@ -11,8 +11,8 @@ import type {
   LlmChatRequest,
   LlmChatResult,
   LlmProvider,
-  PdfLayout,
   PdfPort,
+  PdfSetupProbeResult,
   PdfTextDocument,
   PdfTextRun,
 } from "../src/core";
@@ -73,24 +73,6 @@ const HEADERLESS: PdfTextDocument = {
   ],
   has_text_layer: true,
   sha256: "cd".repeat(32),
-};
-
-const GOOD_LAYOUT: PdfLayout = {
-  columns: {
-    date: [30, 100],
-    description: [110, 300],
-    amount: [380, 470],
-    debit: null,
-    credit: null,
-    balance: null,
-  },
-  date_format: "MM/DD/YYYY",
-  year_hint: "period_end",
-  sign: "bank",
-  opening_labels: ["Beginning Balance"],
-  closing_labels: ["Ending Balance"],
-  period_labels: ["Statement Period"],
-  skip_patterns: [],
 };
 
 const DOCS: Record<string, PdfTextDocument> = {
@@ -197,13 +179,19 @@ async function sys(role: "root_asset" | "root_liability" | "root_expense") {
   return account;
 }
 
-function renderPage(port: PdfPort, llm: LlmConfig | null) {
+function renderPage(
+  port: PdfPort,
+  llm: LlmConfig | null,
+  extra: { probe?: () => Promise<PdfSetupProbeResult>; onOpenPage?: (id: string) => void } = {},
+) {
   return render(
     <StatementsPage
       repos={t.repos}
       pickStatementPath={async () => nextPath}
       pdfPort={port}
       llm={llm}
+      {...(extra.probe !== undefined ? { pdfSetupProbe: extra.probe } : {})}
+      {...(extra.onOpenPage !== undefined ? { onOpenPage: extra.onOpenPage } : {})}
     />,
   );
 }
@@ -266,6 +254,61 @@ vi.mock("../src/import-archive", () => ({
   })),
 }));
 
+/** A six-page scan: the user's statement, read by vision in two chunks of three pages. */
+const SCAN6: PdfTextDocument = { ...loadRuns("bank-columns-scan"), page_count: 6 };
+DOCS["/fx/scan6.pdf"] = SCAN6;
+
+/** One vision chunk reply. */
+function chunkReply(fields: {
+  kind: "bank" | "card";
+  period_start?: string | null;
+  period_end?: string | null;
+  opening?: string | null;
+  closing?: string | null;
+  lines: { date: string; description: string; amount: string; page?: number }[];
+}): string {
+  return JSON.stringify({
+    period_start: fields.period_start ?? null,
+    period_end: fields.period_end ?? null,
+    opening_balance: fields.opening ?? null,
+    closing_balance: fields.closing ?? null,
+    statement_kind: fields.kind,
+    lines: fields.lines,
+  });
+}
+
+/** The user's case: pages 1-3 labelled bank, pages 4-6 labelled card; 2000.00 + 2080.00 = 4080.00. */
+const USER_CASE: string[] = [
+  chunkReply({
+    kind: "bank",
+    period_start: "2026-11-01",
+    opening: "2,000.00",
+    lines: [
+      { date: "2026-11-03", description: "PAYROLL", amount: "2,000.00", page: 1 },
+      { date: "2026-11-10", description: "REFUND", amount: "50.00", page: 2 },
+    ],
+  }),
+  chunkReply({
+    kind: "card",
+    period_end: "2026-11-30",
+    closing: "4,080.00",
+    lines: [{ date: "2026-11-20", description: "INTEREST", amount: "30.00", page: 5 }],
+  }),
+];
+
+async function insertCard(): Promise<LedgerAccount> {
+  return t.repos.ledger.insertAccount({
+    name: "Visa Q",
+    type: "LIABILITY",
+    subtype: "credit_card",
+    parent_id: (await sys("root_liability")).id,
+  });
+}
+
+function readAgainButton(): HTMLButtonElement {
+  return screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement;
+}
+
 describe("StatementsPage PDF path", () => {
   it("imports a gated PDF end to end and shows PDF / Text in the history", async () => {
     const user = userEvent.setup();
@@ -273,7 +316,7 @@ describe("StatementsPage PDF path", () => {
     renderPage(port, null);
     await choose(user, "/fx/bank-columns.pdf");
 
-    await screen.findByText("Extraction:");
+    await screen.findByText("All checks passed.");
     expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
     const checks = within(screen.getByLabelText("Balance checks")).getAllByRole("listitem");
     expect(checks.length).toBeGreaterThan(0);
@@ -282,9 +325,12 @@ describe("StatementsPage PDF path", () => {
     expect(screen.getByText("$1,234.56")).toBeTruthy();
     expect(screen.getByText("$5,757.35")).toBeTruthy();
     expect(screen.getByText("14")).toBeTruthy();
-    // gate passed: no retry actions and the PDF never goes through parseStatementFile
+    // read in one automatic run: no setup help, Read again available, no old retry buttons
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(readAgainButton().disabled).toBe(false);
     expect(buttonNames()).not.toContain("Try OCR");
     expect(parseSpy).not.toHaveBeenCalled();
+    expect(port.extractCalls).toEqual(["/fx/bank-columns.pdf"]);
 
     await importAll(user, 14);
     expect(await ledgerCount(checking.id)).toBe(14);
@@ -316,33 +362,45 @@ describe("StatementsPage PDF path", () => {
     await waitFor(async () => expect((await findAccountSelect()).value).toBe(String(checking.id)));
   });
 
-  it("blocks a gate-failed PDF: ✗ check, unparsed rows, retry actions and no Review", async () => {
+  it("opens Review for a PDF whose balances fail, and the tick gates Import", async () => {
     const user = userEvent.setup();
-    const provider = scripted([]);
-    renderPage(fakePort(false), { provider, model: "m", capabilities: ["vision"] });
+    renderPage(fakePort(false), null);
     await choose(user, "/fx/bank-columns-bad-total.pdf");
 
     const list = await screen.findByLabelText("Balance checks");
-    const items = within(list).getAllByRole("listitem");
     expect(
-      items.some(
-        (li) => li.textContent?.includes("✗") && /Balance equation/.test(li.textContent ?? ""),
-      ),
+      within(list)
+        .getAllByRole("listitem")
+        .some((li) => li.textContent?.includes("✗") && /Balance equation/.test(li.textContent)),
     ).toBe(true);
-    expect(screen.getByText("Try OCR")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Try OCR" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect(screen.getByText("Download OCR models in Settings → AI assistant")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Learn layout with AI" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Try vision model" })).toBeTruthy();
+    expect(screen.getByText(/The balances don't add up/)).toBeTruthy();
+    // no model: setup guidance with the pull command, and no gate-failed Review block
+    expect(await screen.findByText("No AI model installed")).toBeTruthy();
+    expect(screen.getByText("ollama pull qwen3.5:9b")).toBeTruthy();
+    expect(screen.queryByLabelText("Save this layout for future statements")).toBeNull();
 
     const review = screen.getByRole("button", { name: "Review" }) as HTMLButtonElement;
     expect(review.disabled).toBe(true);
     await user.selectOptions(await findAccountSelect(), "Checking Q");
-    expect(review.disabled).toBe(true);
-    expect(screen.queryByRole("table", { name: "Statement lines" })).toBeNull();
-    expect(screen.queryByLabelText("Save this layout for future statements")).toBeNull();
+    expect(review.disabled).toBe(false);
+    await user.click(review);
+
+    const tick = (await screen.findByLabelText(
+      "I checked these lines against my statement",
+    )) as HTMLInputElement;
+    const importButton = screen.getByRole("button", { name: /^Import \d+ lines$/ });
+    expect(tick.checked).toBe(false);
+    expect((importButton as HTMLButtonElement).disabled).toBe(true);
+    await user.click(tick);
+    expect((importButton as HTMLButtonElement).disabled).toBe(false);
+    await user.click(importButton);
+    await screen.findByText(/^Imported \d+, linked 0/);
+    const rows = await t.db.select<{ checks_json: string }>(
+      "SELECT checks_json FROM statement_imports",
+      [],
+    );
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].checks_json).confirmed_by_user).toBe(true);
   });
 
   it("lists unreadable rows of a gate-failed PDF instead of dropping them", async () => {
@@ -362,118 +420,55 @@ describe("StatementsPage PDF path", () => {
       const table = within(screen.getByRole("table", { name: "Lines that could not be read" }));
       expect(table.getAllByText("Not read").length).toBeGreaterThan(0);
       expect(table.getByText(/MYSTERY ROW/)).toBeTruthy();
-      expect((screen.getByRole("button", { name: "Review" }) as HTMLButtonElement).disabled).toBe(
-        true,
-      );
     } finally {
       delete DOCS["/fx/unreadable.pdf"];
     }
   });
 
-  it("shows the no-text message for a scan; OCR is disabled without models and retries when installed", async () => {
+  it("blocks a scan with no model and no OCR, then reads it by OCR automatically when installed", async () => {
     const user = userEvent.setup();
     const noModels = fakePort(false);
     const first = renderPage(noModels, null);
     await choose(user, "/fx/bank-columns-scan.pdf");
+    expect(await screen.findByText("This PDF has no text layer (it looks scanned).")).toBeTruthy();
     expect(
-      await screen.findByText("This PDF has no text layer (it is probably a scan)."),
+      screen.getByText(/This PDF is a scan: you can also download the OCR models/),
     ).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Try OCR" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect(screen.queryByRole("button", { name: "Learn layout with AI" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Try vision model" })).toBeNull();
+    expect(readAgainButton().disabled).toBe(true);
     expect(noModels.ocrCalls).toEqual([]);
     first.unmount();
 
     const port = fakePort(true);
     renderPage(port, null);
     await choose(user, "/fx/bank-columns-scan.pdf");
-    const ocr = (await screen.findByRole("button", { name: "Try OCR" })) as HTMLButtonElement;
-    expect(ocr.disabled).toBe(false);
-    expect(screen.queryByText("Download OCR models in Settings → AI assistant")).toBeNull();
-    await user.click(ocr);
     await waitFor(() =>
       expect(screen.getByText("OCR", { selector: ".statements-flag" })).toBeTruthy(),
     );
     expect(port.ocrCalls).toEqual([0]);
-    expect(screen.queryByText("This PDF has no text layer (it is probably a scan).")).toBeNull();
+    expect(screen.queryByText("This PDF has no text layer (it looks scanned).")).toBeNull();
+    expect(readAgainButton().disabled).toBe(false);
     await importAll(user, 14);
     expect(await ledgerCount(checking.id)).toBe(14);
     const history = within(await screen.findByRole("table", { name: "Import history" }));
     expect(history.getByText("PDF (OCR)")).toBeTruthy();
   });
 
-  it("learns a layout with AI, replaces the outcome and persists the saved layout", async () => {
-    const user = userEvent.setup();
-    const provider = scripted([JSON.stringify(GOOD_LAYOUT)]);
-    renderPage(fakePort(false), {
-      provider,
-      model: "qwen",
-      capabilities: ["completion", "vision"],
-    });
-    await choose(user, "/fx/headerless.pdf");
-    expect(await screen.findByText(/No transaction table header/)).toBeTruthy();
-    expect(buttonNames()).toContain("Learn layout with AI");
-    expect((screen.getByRole("button", { name: "Review" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-
-    await user.click(screen.getByRole("button", { name: "Learn layout with AI" }));
-    await waitFor(() =>
-      expect(screen.getByText("AI layout", { selector: ".statements-flag" })).toBeTruthy(),
-    );
-    expect(provider.requests).toHaveLength(1);
-    expect(provider.requests[0].requestId).toMatch(/^statements-pdf-/);
-    expect(provider.requests[0].model).toBe("qwen");
-    const box = screen.getByLabelText("Save this layout for future statements") as HTMLInputElement;
-    expect(box.checked).toBe(true);
-    // retry actions disappear once the gate passes
-    expect(buttonNames()).not.toContain("Learn layout with AI");
-
-    await importAll(user, 2);
-    const fingerprint = await t.db.select<{
-      fingerprint: string;
-      account_id: number;
-      source: string;
-    }>("SELECT fingerprint, account_id, source FROM pdf_layouts", []);
-    expect(fingerprint).toHaveLength(1);
-    expect(fingerprint[0].account_id).toBe(checking.id);
-    expect(fingerprint[0].source).toBe("layout_ai");
-    const saved = await t.repos.pdfLayouts.findByFingerprint(fingerprint[0].fingerprint);
-    expect(saved?.layout).toEqual(GOOD_LAYOUT);
-    const history = within(await screen.findByRole("table", { name: "Import history" }));
-    expect(history.getByText("PDF (AI layout)")).toBeTruthy();
-  });
-
-  it("does not save a layout when the user unticks it", async () => {
-    const user = userEvent.setup();
-    const provider = scripted([JSON.stringify(GOOD_LAYOUT)]);
-    renderPage(fakePort(false), { provider, model: "qwen" });
-    await choose(user, "/fx/headerless.pdf");
-    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
-    const box = (await screen.findByLabelText(
-      "Save this layout for future statements",
-    )) as HTMLInputElement;
-    await user.click(box);
-    await importAll(user, 2);
-    expect(await layoutCount()).toBe(0);
-  });
-
-  it("reads a scan with the vision model, offers no layout to save and saves none", async () => {
+  it("reads a scan with the vision model automatically, offers no layout to save and saves none", async () => {
     const user = userEvent.setup();
     const provider = scripted([visionReply("bank-columns")]);
-    const port = fakePort(false);
+    const port = fakePort(true);
     renderPage(port, { provider, model: "vis", capabilities: ["vision"] });
     await choose(user, "/fx/bank-columns-scan.pdf");
-    await screen.findByRole("button", { name: "Try vision model" });
-    expect(screen.queryByRole("button", { name: "Learn layout with AI" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Try vision model" }));
     await waitFor(() =>
       expect(screen.getByText("Vision", { selector: ".statements-flag" })).toBeTruthy(),
     );
+    // vision is ready, so OCR is not used
+    expect(port.ocrCalls).toEqual([]);
     expect(port.rendered).toEqual([0]);
+    expect(provider.requests).toHaveLength(1);
     expect(provider.requests[0].requestId).toMatch(/^statements-pdf-/);
+    expect(provider.requests[0].model).toBe("vis");
+    expect(screen.getByRole("table", { name: "Lines per page" })).toBeTruthy();
     expect(screen.queryByLabelText("Save this layout for future statements")).toBeNull();
 
     await importAll(user, 14);
@@ -483,53 +478,145 @@ describe("StatementsPage PDF path", () => {
     expect(history.getByText("PDF (Vision)")).toBeTruthy();
   });
 
-  it("shows the no-vision error as plain text and keeps the previous outcome", async () => {
+  it("the user's case: a bank/card label mismatch still opens Review with Import enabled, no tick", async () => {
+    const user = userEvent.setup();
+    const provider = scripted(USER_CASE);
+    renderPage(fakePort(false), { provider, model: "vis", capabilities: ["vision"] });
+    await choose(user, "/fx/scan6.pdf");
+
+    await screen.findByText("All checks passed.");
+    expect(provider.requests).toHaveLength(2);
+    expect(screen.queryByRole("table", { name: "Lines that could not be read" })).toBeNull();
+    const pages = within(screen.getByRole("table", { name: "Lines per page" }));
+    expect(pages.getAllByText("labelled card, read as bank")).toHaveLength(3);
+
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const importButton = (await screen.findByRole("button", {
+      name: "Import 3 lines",
+    })) as HTMLButtonElement;
+    expect(importButton.disabled).toBe(false);
+    expect(screen.queryByLabelText("I checked these lines against my statement")).toBeNull();
+    await user.click(importButton);
+    await screen.findByText(/^Imported 3, linked 0/);
+    expect(await ledgerCount(checking.id)).toBe(3);
+  });
+
+  it("re-assembles a vision result for a card account with no new model call", async () => {
+    const user = userEvent.setup();
+    await insertCard();
+    const provider = scripted(USER_CASE);
+    renderPage(fakePort(false), { provider, model: "vis", capabilities: ["vision"] });
+    await choose(user, "/fx/scan6.pdf");
+    const pages = () => within(screen.getByRole("table", { name: "Lines per page" }));
+    await waitFor(() =>
+      expect(pages().getAllByText("labelled card, read as bank")).toHaveLength(3),
+    );
+
+    await user.selectOptions(await findAccountSelect(), "Visa Q");
+    await waitFor(() =>
+      expect(pages().getAllByText("labelled bank, read as card")).toHaveLength(3),
+    );
+    expect(provider.requests).toHaveLength(2);
+
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await waitFor(() =>
+      expect(pages().getAllByText("labelled card, read as bank")).toHaveLength(3),
+    );
+    expect(provider.requests).toHaveLength(2);
+  });
+
+  it("shows the warnings above the review table when only another check fails", async () => {
+    const user = userEvent.setup();
+    const replies = [
+      chunkReply({
+        kind: "bank",
+        period_start: "2026-11-01",
+        period_end: "2026-11-30",
+        opening: "100.00",
+        closing: "150.00",
+        lines: [
+          { date: "2026-11-03", description: "DEPOSIT", amount: "50.00" },
+          { date: "not a date", description: "SMUDGED", amount: "1.00" },
+        ],
+      }),
+    ];
+    renderPage(fakePort(false), {
+      provider: scripted(replies),
+      model: "vis",
+      capabilities: ["vision"],
+    });
+    await choose(user, "/fx/bank-columns-scan.pdf");
+    await screen.findByText("You can review and import. Check these first:");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const reviewCard = (await screen.findByRole("table", { name: "Statement lines" })).closest(
+      ".statements-review",
+    ) as HTMLElement;
+    const warning = within(reviewCard).getByText("Check these before importing");
+    expect(within(reviewCard).getAllByText(/^Coverage: /).length).toBe(1);
+    // the warnings come before the lines table
+    expect(
+      warning.compareDocumentPosition(
+        within(reviewCard).getByRole("table", { name: "Statement lines" }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const importButton = screen.getByRole("button", {
+      name: "Import 1 lines",
+    }) as HTMLButtonElement;
+    expect(importButton.disabled).toBe(false);
+    expect(screen.queryByLabelText("I checked these lines against my statement")).toBeNull();
+  });
+
+  it("explains a model that cannot read images and makes no model call", async () => {
     const user = userEvent.setup();
     const provider = scripted([]);
     renderPage(fakePort(false), { provider, model: "plain", capabilities: ["completion"] });
     await choose(user, "/fx/bank-columns-scan.pdf");
-    await user.click(await screen.findByRole("button", { name: "Try vision model" }));
-    expect(
-      await screen.findByText(
-        "The selected model cannot read images. Choose a vision-capable model in Settings → AI assistant.",
-      ),
-    ).toBeTruthy();
-    expect(screen.getByText("This PDF has no text layer (it is probably a scan).")).toBeTruthy();
+    expect(await screen.findByText("plain can't read statement pages")).toBeTruthy();
+    expect(screen.getByText("This PDF has no text layer (it looks scanned).")).toBeTruthy();
     expect(provider.requests).toHaveLength(0);
-    expect(
-      (screen.getByRole("button", { name: "Try vision model" }) as HTMLButtonElement).disabled,
-    ).toBe(false);
   });
 
-  it("shows a model failure as text and keeps the previous outcome", async () => {
+  it("shows a model failure as text, keeps the text result, and Read again re-runs vision", async () => {
     const user = userEvent.setup();
-    const provider = scripted(["not json"]);
-    renderPage(fakePort(false), { provider, model: "m" });
+    const provider = scripted(["not json", visionReply("bank-columns")]);
+    renderPage(fakePort(false), { provider, model: "m", capabilities: ["vision"] });
     await choose(user, "/fx/headerless.pdf");
-    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
     expect(await screen.findByText("The model did not return valid JSON.")).toBeTruthy();
-    expect(screen.getByText(/No transaction table header/)).toBeTruthy();
+    expect(screen.getAllByText(/No transaction table header/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
+    expect(provider.requests).toHaveLength(1);
+
+    await user.click(readAgainButton());
+    await waitFor(() =>
+      expect(screen.getByText("Vision", { selector: ".statements-flag" })).toBeTruthy(),
+    );
+    expect(provider.requests).toHaveLength(2);
+    expect(provider.requests[1].requestId).not.toBe(provider.requests[0].requestId);
+    expect(screen.queryByText("The model did not return valid JSON.")).toBeNull();
     expect(await layoutCount()).toBe(0);
   });
 
-  it("disables all retry buttons while busy and Cancel calls the provider", async () => {
+  it("disables Read again while busy and Cancel calls the provider, keeping the previous result", async () => {
     const user = userEvent.setup();
-    const provider = scripted(["hang"]);
+    const provider = scripted(["not json", "hang"]);
     renderPage(fakePort(true), { provider, model: "m", capabilities: ["vision"] });
     await choose(user, "/fx/headerless.pdf");
-    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
-    await waitFor(() => expect(provider.requests).toHaveLength(1));
-    for (const name of ["Try OCR", "Learn layout with AI", "Try vision model"]) {
-      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
-    }
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(provider.cancelled).toEqual([provider.requests[0].requestId]);
+    await screen.findByText("The model did not return valid JSON.");
+    await user.click(readAgainButton());
+    await waitFor(() => expect(provider.requests).toHaveLength(2));
+    expect(readAgainButton().disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Review" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(provider.cancelled).toContain(provider.requests[1].requestId);
     expect(await screen.findByText("Cancelled")).toBeTruthy();
-    expect(screen.getByText(/No transaction table header/)).toBeTruthy();
+    expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
+    expect(screen.getAllByText(/No transaction table header/).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(
-      (screen.getByRole("button", { name: "Try vision model" }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    expect(readAgainButton().disabled).toBe(false);
   });
 
   it("offers no Cancel when the provider cannot cancel", async () => {
@@ -537,18 +624,71 @@ describe("StatementsPage PDF path", () => {
     const provider = scripted(["hang"], false);
     renderPage(fakePort(false), { provider, model: "m" });
     await choose(user, "/fx/headerless.pdf");
-    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
     await waitFor(() => expect(provider.requests).toHaveLength(1));
+    expect(screen.getByRole("status").textContent).toMatch(/vision model/);
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 
-  it("hides the LLM actions when no model is configured", async () => {
+  it("Check again re-probes and continues the read when a model is now ready", async () => {
     const user = userEvent.setup();
-    renderPage(fakePort(true), null);
-    await choose(user, "/fx/headerless.pdf");
-    await screen.findByText(/No transaction table header/);
-    expect(buttonNames()).toContain("Try OCR");
-    expect(buttonNames()).not.toContain("Learn layout with AI");
-    expect(buttonNames()).not.toContain("Try vision model");
+    const provider = scripted([visionReply("bank-columns")]);
+    const port = fakePort(false);
+    let ready = false;
+    const probe = vi.fn(async (): Promise<PdfSetupProbeResult> => ({
+      input: {
+        reachable: true,
+        reachable_detail: null,
+        models: ready
+          ? [
+              {
+                name: "vis",
+                digest: "",
+                sizeBytes: 1,
+                capabilities: ["vision"],
+                contextLength: null,
+                parameterSize: null,
+                quantization: null,
+                family: null,
+                license: null,
+                remote: false,
+              },
+            ]
+          : [],
+        chosen_model: ready ? "vis" : null,
+        hardware: null,
+      },
+      ocr_installed: false,
+      vision: ready ? { provider, model: "vis", capabilities: ["vision"] } : null,
+    }));
+    renderPage(port, null, { probe });
+    await choose(user, "/fx/bank-columns-scan.pdf");
+    expect(await screen.findByText("No AI model installed")).toBeTruthy();
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(provider.requests).toHaveLength(0);
+
+    ready = true;
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() =>
+      expect(screen.getByText("Vision", { selector: ".statements-flag" })).toBeTruthy(),
+    );
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(provider.requests).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("shows Open AI settings only when the page can open Settings", async () => {
+    const user = userEvent.setup();
+    const opened: string[] = [];
+    const plain = { provider: scripted([]), model: "plain", capabilities: ["completion"] };
+    const view = renderPage(fakePort(false), plain, { onOpenPage: (id) => opened.push(id) });
+    await choose(user, "/fx/bank-columns-scan.pdf");
+    await user.click(await screen.findByRole("button", { name: "Open AI settings" }));
+    expect(opened).toEqual(["settings"]);
+    view.unmount();
+
+    renderPage(fakePort(false), plain);
+    await choose(user, "/fx/bank-columns-scan.pdf");
+    await screen.findByText("plain can't read statement pages");
+    expect(screen.queryByRole("button", { name: "Open AI settings" })).toBeNull();
   });
 });

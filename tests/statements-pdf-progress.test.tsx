@@ -3,12 +3,13 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   LlmChatRequest,
   LlmChatResult,
+  LlmModelInfo,
   LlmProvider,
   PdfPort,
   PdfTextDocument,
@@ -24,12 +25,38 @@ vi.mock("../src/ai-settings", async () => {
   return { ...actual, loadAiSettings: aiSettings.load };
 });
 vi.mock("../src/llm-bridge", () => ({
+  llmStatus: vi.fn(async () => ({
+    reachable: true,
+    version: "0",
+    baseUrl: "http://x",
+    localOnly: "on",
+    error: null,
+  })),
   llmListModels: vi.fn(async () => []),
+  hardwareProfile: vi.fn(async () => {
+    throw new Error("no hardware probe in tests");
+  }),
   createOllamaProvider: vi.fn(() => ({
     chat: async () => ({ message: { role: "assistant", content: "" }, cancelled: false }),
     cancel: async () => undefined,
   })),
 }));
+
+/** An installed local model with the vision capability. */
+function visionModel(name: string): LlmModelInfo {
+  return {
+    name,
+    digest: name,
+    sizeBytes: 1,
+    capabilities: ["completion", "vision"],
+    contextLength: null,
+    parameterSize: null,
+    quantization: null,
+    family: null,
+    license: null,
+    remote: false,
+  };
+}
 
 const PDF_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures/statements/pdf");
 function loadRuns(name: string): PdfTextDocument {
@@ -62,7 +89,7 @@ interface FakePort extends PdfPort {
   ocrCalls: number[];
   pending: Deferred<PdfTextPage>[];
 }
-function fakePort(): FakePort {
+function fakePort(ocrInstalled = true): FakePort {
   const port: FakePort = {
     ocrCalls: [],
     pending: [],
@@ -81,7 +108,7 @@ function fakePort(): FakePort {
       return d.promise;
     },
     async ocrStatus() {
-      return { installed: true, dir: "/m", models: [] };
+      return { installed: ocrInstalled, dir: "/m", models: [] };
     },
   };
   return port;
@@ -142,12 +169,18 @@ async function flush() {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   t = openTestDb();
   nextPath = null;
   aiSettings.load.mockReset();
   aiSettings.load.mockResolvedValue({ primaryModel: "", baseUrl: "http://x" });
+  const llmBridge = await import("../src/llm-bridge");
+  vi.mocked(llmBridge.llmListModels).mockReset();
+  vi.mocked(llmBridge.llmListModels).mockImplementation(async () => []);
 });
+
+const NO_STATEMENT = "No statement could be read from this PDF.";
+const SCAN_REASON = "This PDF has no text layer (it looks scanned).";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -164,23 +197,17 @@ vi.mock("../src/import-archive", () => ({
 }));
 
 describe("Statements PDF progress, cancel and guidance", () => {
-  it("shows OCR page progress, and Cancel stops further ocrPage calls keeping the previous outcome", async () => {
+  it("shows OCR page progress of the automatic run, and Cancel stops further ocrPage calls", async () => {
     const user = userEvent.setup();
     const port = fakePort();
     renderPage(port, null);
     await choose(user, "/fx/scan3.pdf");
-    await screen.findByText("This PDF has no text layer (it is probably a scan).");
-    await user.click(screen.getByRole("button", { name: "Try OCR" }));
 
     await screen.findByText(/Running OCR — page 1 of 3/);
     expect(port.ocrCalls).toEqual([0]);
-    expect((screen.getByRole("button", { name: "Try OCR" }) as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
-    expect(
-      (screen.queryByRole("button", { name: "Learn layout with AI" }) as HTMLButtonElement | null)
-        ?.disabled ?? true,
-    ).toBe(true);
 
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
     await screen.findByText(/Running OCR — page 2 of 3/);
@@ -191,9 +218,30 @@ describe("Statements PDF progress, cancel and guidance", () => {
     expect(await screen.findByText("Cancelled")).toBeTruthy();
     expect(port.ocrCalls).toEqual([0, 1]);
     expect(screen.queryByText(/Running OCR/)).toBeNull();
-    // previous outcome kept: still the no-text-layer scan, extraction method unchanged
-    expect(screen.getByText("This PDF has no text layer (it is probably a scan).")).toBeTruthy();
-    expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
+    // nothing was read before this run, so there is still no statement
+    expect(screen.getByText(NO_STATEMENT)).toBeTruthy();
+    expect(screen.queryByText("OCR", { selector: ".statements-flag" })).toBeNull();
+  });
+
+  it("Cancel during Read again keeps the previous result", async () => {
+    const user = userEvent.setup();
+    const port = fakePort();
+    renderPage(port, null);
+    await choose(user, "/fx/scan1.pdf");
+    await screen.findByText(/Running OCR — page 1 of 1/);
+    await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
+    await screen.findByText("OCR", { selector: ".statements-flag" });
+    await screen.findByText("All checks passed.");
+
+    await user.click(screen.getByRole("button", { name: "Read again" }));
+    await screen.findByText(/Running OCR — page 1 of 1/);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => port.pending[1].resolve(OCR_PAGES[0]));
+    expect(await screen.findByText("Cancelled")).toBeTruthy();
+    expect(port.ocrCalls).toEqual([0, 0]);
+    expect(screen.getByText("OCR", { selector: ".statements-flag" })).toBeTruthy();
+    expect(screen.getByText("All checks passed.")).toBeTruthy();
+    expect(screen.getByText("2025-03-01 – 2025-03-31")).toBeTruthy();
   });
 
   it("treats an OCR run whose last page resolves after Cancel as cancelled", async () => {
@@ -201,14 +249,12 @@ describe("Statements PDF progress, cancel and guidance", () => {
     const port = fakePort();
     renderPage(port, null);
     await choose(user, "/fx/scan1.pdf");
-    await screen.findByText("This PDF has no text layer (it is probably a scan).");
-    await user.click(screen.getByRole("button", { name: "Try OCR" }));
     await screen.findByText(/Running OCR — page 1 of 1/);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
     expect(await screen.findByText("Cancelled")).toBeTruthy();
-    expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
     expect(screen.queryByText("OCR", { selector: ".statements-flag" })).toBeNull();
+    expect(screen.queryByText("All checks passed.")).toBeNull();
   });
 
   it("shows the elapsed time as m:ss while busy", async () => {
@@ -217,8 +263,6 @@ describe("Statements PDF progress, cancel and guidance", () => {
     const port = fakePort();
     renderPage(port, null);
     await choose(user, "/fx/scan3.pdf");
-    await screen.findByText("This PDF has no text layer (it is probably a scan).");
-    await user.click(screen.getByRole("button", { name: "Try OCR" }));
     const line = await screen.findByText(/Running OCR — page 1 of 3/);
     expect(line.getAttribute("role")).toBe("status");
     expect(line.textContent).not.toMatch(/\d:\d\d/);
@@ -233,16 +277,20 @@ describe("Statements PDF progress, cancel and guidance", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
-  it("shows 'Learning layout with AI…' while learnPdfLayout is pending", async () => {
+  it("shows 'Reading the text layer…' while the text parser runs", async () => {
     const user = userEvent.setup();
-    const provider = hangingProvider();
-    renderPage(fakePort(), { provider, model: "m", capabilities: null });
+    const gate = deferred<null>();
+    const pdfLayouts = Object.assign(Object.create(t.repos.pdfLayouts), {
+      findByFingerprint: () => gate.promise,
+    });
+    renderPage(fakePort(), null, { repos: { ...t.repos, pdfLayouts } });
     await choose(user, "/fx/bad-total.pdf");
-    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
-    const line = await screen.findByText(/Learning layout with AI…/);
+    const line = await screen.findByText("Reading the text layer…");
     expect(line.getAttribute("role")).toBe("status");
-    expect(provider.requests).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await act(async () => gate.resolve(null));
+    await screen.findByLabelText("Balance checks");
+    expect(screen.queryByText("Reading the text layer…")).toBeNull();
   });
 
   it("shows vision part N of M", async () => {
@@ -250,19 +298,57 @@ describe("Statements PDF progress, cancel and guidance", () => {
     const provider = hangingProvider();
     renderPage(fakePort(), { provider, model: "m", capabilities: ["vision"] });
     await choose(user, "/fx/scan4.pdf");
-    await user.click(await screen.findByRole("button", { name: "Try vision model" }));
     await screen.findByText(/Reading pages with the vision model — part 1 of 2/);
+    expect(provider.requests).toHaveLength(1);
+    expect(screen.getByText("Vision", { selector: ".statements-flag" })).toBeTruthy();
+  });
+
+  it("Cancel of a multi-chunk vision read cancels the base and every chunk request id", async () => {
+    const user = userEvent.setup();
+    const provider = hangingProvider();
+    renderPage(fakePort(), { provider, model: "m", capabilities: ["vision"] });
+    await choose(user, "/fx/scan4.pdf");
+    await screen.findByText(/part 1 of 2/);
+    const chunkId = provider.requests[0].requestId as string;
+    expect(chunkId).toMatch(/^statements-pdf-\d+-1$/);
+    const base = chunkId.slice(0, -"-1".length);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect([...provider.cancelled].sort()).toEqual([base, `${base}-1`, `${base}-2`].sort());
+    await act(async () =>
+      provider.replies[0].resolve({ message: { role: "assistant", content: "" }, cancelled: true }),
+    );
+    expect(await screen.findByText("Cancelled")).toBeTruthy();
     expect(provider.requests).toHaveLength(1);
   });
 
-  it("re-loads on false to true without resetting the chosen file or outcome", async () => {
+  it("ignores a stale run: a newer PDF wins over an older read still in flight", async () => {
     const user = userEvent.setup();
+    const port = fakePort();
+    renderPage(port, null);
+    await choose(user, "/fx/scan3.pdf");
+    await screen.findByText(/Running OCR — page 1 of 3/);
+    await choose(user, "/fx/bad-total.pdf");
+    await screen.findByLabelText("Balance checks");
+    expect(screen.getByText("bad-total.pdf")).toBeTruthy();
+    await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
+    await flush();
+    expect(port.ocrCalls).toEqual([0]);
+    expect(screen.queryByText(/Running OCR/)).toBeNull();
+    expect(screen.queryByText("OCR", { selector: ".statements-flag" })).toBeNull();
+    expect(screen.queryByText("Cancelled")).toBeNull();
+    expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
+  });
+
+  it("re-probes on false to true without resetting the chosen file or outcome", async () => {
+    const user = userEvent.setup();
+    const llmBridge = await import("../src/llm-bridge");
     const { rerenderActive } = renderPage(fakePort(), undefined, { active: true });
     rerenderActive(false);
     await choose(user, "/fx/bad-total.pdf");
     await screen.findByLabelText("Balance checks");
-    expect(screen.queryByRole("button", { name: "Learn layout with AI" })).toBeNull();
+    expect(await screen.findByText("No AI model installed")).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Savings R" })).toBeNull();
+    const loads = aiSettings.load.mock.calls.length;
 
     const root = await t.repos.ledger.getSystemAccount("root_asset");
     await t.repos.ledger.insertAccount({
@@ -272,12 +358,15 @@ describe("Statements PDF progress, cancel and guidance", () => {
       parent_id: (root as { id: number }).id,
     });
     aiSettings.load.mockResolvedValue({ primaryModel: "qwen", baseUrl: "http://x" });
+    vi.mocked(llmBridge.llmListModels).mockImplementation(async () => [visionModel("qwen")]);
     rerenderActive(true);
 
     expect(await screen.findByRole("option", { name: "Savings R" })).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Learn layout with AI" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("No AI model installed")).toBeNull());
+    expect(aiSettings.load.mock.calls.length).toBe(loads + 1);
     expect(screen.getByText("bad-total.pdf")).toBeTruthy();
     expect(screen.getByLabelText("Balance checks")).toBeTruthy();
+    expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
   });
 
   it("defers the active-refresh while a PDF run is busy, then runs it when the run ends", async () => {
@@ -285,8 +374,6 @@ describe("Statements PDF progress, cancel and guidance", () => {
     const port = fakePort();
     const { rerenderActive } = renderPage(port, undefined, { active: true });
     await choose(user, "/fx/scan1.pdf");
-    await screen.findByText("This PDF has no text layer (it is probably a scan).");
-    await user.click(screen.getByRole("button", { name: "Try OCR" }));
     await screen.findByText(/Running OCR — page 1 of 1/);
 
     const root = await t.repos.ledger.getSystemAccount("root_asset");
@@ -311,6 +398,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await screen.findByText("Cancelled");
     await screen.findByRole("option", { name: "Deferred Sav" });
     expect(listSpy).toHaveBeenCalled();
+    await waitFor(() => expect(aiSettings.load.mock.calls.length).toBe(loads + 1));
   });
 
   it("keeps OCR running while inactive and shows its progress when re-activated", async () => {
@@ -318,8 +406,6 @@ describe("Statements PDF progress, cancel and guidance", () => {
     const port = fakePort();
     const { rerenderActive } = renderPage(port, null, { active: true });
     await choose(user, "/fx/scan3.pdf");
-    await screen.findByText("This PDF has no text layer (it is probably a scan).");
-    await user.click(screen.getByRole("button", { name: "Try OCR" }));
     await screen.findByText(/Running OCR — page 1 of 3/);
     expect(port.ocrCalls).toEqual([0]);
 
@@ -341,40 +427,56 @@ describe("Statements PDF progress, cancel and guidance", () => {
     expect(await screen.findByText("OCR", { selector: ".statements-flag" })).toBeTruthy();
   });
 
-  it("does not load AI settings twice when mounted active", async () => {
+  it("does not load AI settings until a PDF is opened (CSV/OFX never probe)", async () => {
+    const user = userEvent.setup();
     renderPage(fakePort(), undefined, { active: true });
     await flush();
     await flush();
+    expect(aiSettings.load).not.toHaveBeenCalled();
+    await choose(user, "/fx/bad-total.pdf");
+    await screen.findByLabelText("Balance checks");
     expect(aiSettings.load).toHaveBeenCalledTimes(1);
   });
 
-  it("hints at Learn layout with AI for a text-layer failure when a model is configured", async () => {
+  it("guides to a vision model when the chosen model cannot read images", async () => {
     const user = userEvent.setup();
     const provider = hangingProvider();
-    renderPage(fakePort(), { provider, model: "m", capabilities: null });
+    renderPage(fakePort(), { provider, model: "m", capabilities: ["completion"] });
     await choose(user, "/fx/bad-total.pdf");
-    const hint = await screen.findByText(/Learn layout with AI is the recommended retry/);
-    expect(hint.textContent).toMatch(/Try OCR is for scanned PDFs/);
-    expect(screen.getByRole("button", { name: "Try OCR" }).getAttribute("title")).toBe(
-      "For scanned PDFs",
+    expect(await screen.findByText("m can't read statement pages")).toBeTruthy();
+    expect(screen.getByText(/PDF statements need a model that reads images/)).toBeTruthy();
+    expect(screen.getByText("ollama pull qwen3.5:9b")).toBeTruthy();
+    expect(provider.requests).toHaveLength(0);
+    // the text layer can still be read again
+    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(
+      false,
     );
   });
 
-  it("points to Settings when no model is configured and the PDF has a text layer", async () => {
+  it("explains that Ollama isn't running when it cannot be reached", async () => {
     const user = userEvent.setup();
-    renderPage(fakePort(), null);
+    const llmBridge = await import("../src/llm-bridge");
+    vi.mocked(llmBridge.llmStatus).mockImplementationOnce(async () => {
+      throw { kind: "unreachable", message: "connection refused" };
+    });
+    aiSettings.load.mockResolvedValue({ primaryModel: "qwen", baseUrl: "http://x" });
+    renderPage(fakePort(), undefined, { active: true });
     await choose(user, "/fx/bad-total.pdf");
-    const hint = await screen.findByText(/Settings → AI assistant to use Learn layout with AI/);
-    expect(hint.textContent).toMatch(/Try OCR is for scanned PDFs/);
-    expect(screen.queryByText(/Learn layout with AI is the recommended retry/)).toBeNull();
+    expect(await screen.findByText("Ollama isn't running")).toBeTruthy();
+    expect(screen.getByText(/\(connection refused\)/)).toBeTruthy();
   });
 
-  it("recommends OCR for a scan (no text layer)", async () => {
+  it("points a scan without OCR models to the OCR download", async () => {
     const user = userEvent.setup();
-    renderPage(fakePort(), null);
+    renderPage(fakePort(false), null);
     await choose(user, "/fx/scan1.pdf");
-    expect(await screen.findByText(/Try OCR is the recommended retry/)).toBeTruthy();
-    expect(screen.queryByText(/Learn layout with AI/)).toBeNull();
+    expect(await screen.findByText(SCAN_REASON)).toBeTruthy();
+    expect(
+      screen.getByText(/This PDF is a scan: you can also download the OCR models in Settings/),
+    ).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 
   it("aborts an OCR run on unmount: no further ocrPage calls, no console errors", async () => {
@@ -384,8 +486,6 @@ describe("Statements PDF progress, cancel and guidance", () => {
       const port = fakePort();
       const view = renderPage(port, null);
       await choose(user, "/fx/scan3.pdf");
-      await screen.findByText("This PDF has no text layer (it is probably a scan).");
-      await user.click(screen.getByRole("button", { name: "Try OCR" }));
       await screen.findByText(/Running OCR — page 1 of 3/);
       view.unmount();
       await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
@@ -397,18 +497,17 @@ describe("Statements PDF progress, cancel and guidance", () => {
     }
   });
 
-  it("calls provider.cancel on unmount during an LLM run", async () => {
+  it("calls provider.cancel on unmount during a vision run", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const user = userEvent.setup();
       const provider = hangingProvider();
       const view = renderPage(fakePort(), { provider, model: "m", capabilities: null });
       await choose(user, "/fx/bad-total.pdf");
-      await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
-      await screen.findByText(/Learning layout with AI…/);
+      await screen.findByText(/Reading pages with the vision model/);
       const id = provider.requests[0].requestId;
       view.unmount();
-      expect(provider.cancelled).toEqual([id]);
+      expect(provider.cancelled).toContain(id);
       await act(async () =>
         provider.replies[0].resolve({
           message: { role: "assistant", content: "" },
@@ -422,15 +521,13 @@ describe("Statements PDF progress, cancel and guidance", () => {
     }
   });
 
-  it("uses statementsModel when set, falls back to primaryModel, and errors when neither is set", async () => {
+  it("uses statementsModel when set, falls back to primaryModel, and guides when neither is set", async () => {
     const user = userEvent.setup();
     const llmBridge = await import("../src/llm-bridge");
-    const listModels = vi.mocked(llmBridge.llmListModels);
-    const asked: string[] = [];
-    listModels.mockImplementation(async () => {
-      asked.push("list");
-      return [];
-    });
+    vi.mocked(llmBridge.llmListModels).mockImplementation(async () => [
+      visionModel("ask-m"),
+      visionModel("stmt-m"),
+    ]);
     const seen: string[] = [];
     vi.mocked(llmBridge.createOllamaProvider).mockImplementation(
       () =>
@@ -443,13 +540,14 @@ describe("Statements PDF progress, cancel and guidance", () => {
         }) as unknown as LlmProvider,
     );
 
-    // neither set: the new error
+    // neither set: the setup guidance names the installed vision model
     renderPage(fakePort(), undefined, { active: true });
     await choose(user, "/fx/bad-total.pdf");
-    expect(await screen.findByText("Choose a Statements model in Settings → AI.")).toBeTruthy();
+    expect(await screen.findByText("Choose a Statements model")).toBeTruthy();
+    expect(seen).toEqual([]);
     cleanup();
 
-    // statementsModel wins over primaryModel
+    // statementsModel wins over primaryModel; vision runs automatically
     aiSettings.load.mockResolvedValue({
       primaryModel: "ask-m",
       statementsModel: "stmt-m",
@@ -457,7 +555,6 @@ describe("Statements PDF progress, cancel and guidance", () => {
     });
     renderPage(fakePort(), undefined, { active: true });
     await choose(user, "/fx/bad-total.pdf");
-    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
     await vi.waitFor(() => expect(seen).toContain("stmt-m"));
     expect(seen).not.toContain("ask-m");
     cleanup();
@@ -467,7 +564,6 @@ describe("Statements PDF progress, cancel and guidance", () => {
     aiSettings.load.mockResolvedValue({ primaryModel: "ask-m", baseUrl: "http://x" });
     renderPage(fakePort(), undefined, { active: true });
     await choose(user, "/fx/bad-total.pdf");
-    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
     await vi.waitFor(() => expect(seen).toContain("ask-m"));
   });
 });

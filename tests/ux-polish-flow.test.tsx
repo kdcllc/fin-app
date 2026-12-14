@@ -260,7 +260,8 @@ describe("ux-polish flows", () => {
     ask.unmount();
     const askCount = provider.requests.length;
 
-    // Statements PDF processing (text-layer PDF whose balance check fails)
+    // Statements PDF processing (text-layer PDF whose balance check fails; no model prop, so
+    // the AI settings and Ollama are probed)
     const doc = JSON.parse(
       readFileSync(
         resolve(
@@ -292,9 +293,14 @@ describe("ux-polish flows", () => {
         active
       />,
     );
+    // the text parser fails, so the automatic run reads the pages with the Statements model
     await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
-    await user.click(await screen.findByRole("button", { name: "Learn layout with AI" }));
     await waitFor(() => expect(provider.requests.length).toBeGreaterThan(askCount));
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
     const statementModels = provider.requests.slice(askCount).map((r) => r.model);
     expect(statementModels.length).toBeGreaterThan(0);
     expect(statementModels.every((m) => m === VISION)).toBe(true);
