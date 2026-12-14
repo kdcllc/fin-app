@@ -3,6 +3,17 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.15.0] - 2026-12-14
+
+### What's new
+- PDF statement import is rebuilt. Choosing a PDF starts one automatic read: fin-app reads the text layer first, then uses your local vision model if the text doesn't add up, and uses OCR for a scanned PDF when no vision model is ready and the OCR models are installed. **Read again** runs it again. The **Try OCR**, **Learn layout with AI** and **Try vision model** buttons are gone.
+- A statement that was read now always opens in Review, even when some checks fail. If the balances don't add up or a balance is missing, tick **I checked these lines against my statement** before importing.
+- When no suitable AI model is ready, the PDF panel says what's missing (Ollama isn't running, no model is installed, no Statements model is chosen, or the model can't read images) and shows the next step, including an `ollama pull` command to copy.
+- A **Lines per page** summary shows how many lines were read on each page and anything that wasn't read.
+
+### Fixes
+- Some PDF statements could never reach Review because parts of the statement were read as a bank statement and other parts as a card statement. fin-app now goes with the label most of the statement has.
+
 ## [0.14.2] - 2026-12-14
 
 ### Fixes
