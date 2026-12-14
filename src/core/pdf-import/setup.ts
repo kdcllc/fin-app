@@ -1,19 +1,115 @@
-/* eslint-disable @typescript-eslint/no-unused-vars -- stub with final signatures; task 04 replaces the bodies and removes this line. */
 /** AI setup diagnosis for reading a PDF, and the guidance shown for it. No SQL, no I/O. */
-import type { HardwareProfile } from "../llm-types";
-import type { PdfSetupInput, PdfSetupMessage, PdfSetupState } from "./types";
+import type { HardwareProfile, LlmModelInfo } from "../llm-types";
+import { recommendModel } from "../model-policy";
+import {
+  DEFAULT_VISION_PULL,
+  VISION_MODEL_CANDIDATES,
+  type PdfSetupInput,
+  type PdfSetupMessage,
+  type PdfSetupState,
+} from "./types";
+
+const OCR_HINT =
+  " This PDF is a scan: you can also download the OCR models in Settings → AI assistant.";
+
+/** A model name without a trailing `:latest` tag, for comparisons. */
+function stripLatest(name: string): string {
+  return name.endsWith(":latest") ? name.slice(0, -":latest".length) : name;
+}
+
+function hasVision(m: LlmModelInfo): boolean {
+  return m.capabilities.includes("vision");
+}
 
 /** Diagnoses whether a vision model is ready, and if not, why. */
-export function diagnosePdfSetup(_input: PdfSetupInput): PdfSetupState {
-  throw new Error("not implemented");
+export function diagnosePdfSetup(input: PdfSetupInput): PdfSetupState {
+  const ocr_hint = !input.has_text_layer && !input.ocr_installed;
+  if (!input.reachable || input.models === null) {
+    return { kind: "ollama_unreachable", detail: input.reachable_detail, ocr_hint };
+  }
+  const local = input.models.filter((m) => m.remote === false);
+  const pull = `ollama pull ${visionPullCandidate(input.hardware)}`;
+  if (local.length === 0) {
+    return { kind: "no_models", pull_command: pull, ocr_hint };
+  }
+  const visionModel = local.find(hasVision);
+  const vision_installed = visionModel ? visionModel.name : null;
+  const pull_command = vision_installed === null ? pull : null;
+  const chosen = input.chosen_model;
+  if (chosen === null) {
+    return { kind: "no_model_chosen", vision_installed, pull_command, ocr_hint };
+  }
+  const info = local.find((m) => stripLatest(m.name) === stripLatest(chosen));
+  if (!info) {
+    return { kind: "model_missing", model: chosen, vision_installed, pull_command, ocr_hint };
+  }
+  if (!hasVision(info)) {
+    return { kind: "no_vision", model: chosen, vision_installed, pull_command, ocr_hint };
+  }
+  return { kind: "ready", model: chosen };
+}
+
+/** Guidance for choosing a vision model: name the installed one, or the command to run first. */
+function chooseGuidance(vision_installed: string | null): string {
+  return vision_installed !== null
+    ? `Choose ${vision_installed} as the Statements model in Settings → AI assistant, then press Check again.`
+    : "Run this command in a terminal first, then choose the new model as the Statements model in Settings → AI assistant and press Check again.";
 }
 
 /** The plain-text guidance for a setup state; null when the state is `ready`. */
-export function pdfSetupMessage(_state: PdfSetupState): PdfSetupMessage | null {
-  throw new Error("not implemented");
+export function pdfSetupMessage(state: PdfSetupState): PdfSetupMessage | null {
+  let msg: PdfSetupMessage;
+  switch (state.kind) {
+    case "ready":
+      return null;
+    case "ollama_unreachable": {
+      let body =
+        "The vision model that reads PDF statements runs in Ollama on this computer. If Ollama isn't installed, install it from ollama.com. Start Ollama, then press Check again.";
+      if (state.detail !== null) body += ` (${state.detail})`;
+      msg = { title: "Ollama isn't running", body, command: null, open_settings: true };
+      break;
+    }
+    case "no_models":
+      msg = {
+        title: "No AI model installed",
+        body: "Ollama has no models yet. Run this command in a terminal, then press Check again.",
+        command: state.pull_command,
+        open_settings: false,
+      };
+      break;
+    case "no_model_chosen":
+      msg = {
+        title: "Choose a Statements model",
+        body: `No model is chosen for reading statements. ${chooseGuidance(state.vision_installed)}`,
+        command: state.pull_command,
+        open_settings: true,
+      };
+      break;
+    case "model_missing":
+      msg = {
+        title: `${state.model} isn't installed`,
+        body: `The Statements model you chose is not installed in Ollama. ${chooseGuidance(state.vision_installed)}`,
+        command: state.pull_command,
+        open_settings: true,
+      };
+      break;
+    case "no_vision":
+      msg = {
+        title: `${state.model} can't read statement pages`,
+        body: `PDF statements need a model that reads images. ${chooseGuidance(state.vision_installed)}`,
+        command: state.pull_command,
+        open_settings: true,
+      };
+      break;
+  }
+  if (state.ocr_hint) msg = { ...msg, body: msg.body + OCR_HINT };
+  return msg;
 }
 
 /** The vision model to suggest pulling for this hardware (fallback `DEFAULT_VISION_PULL`). */
-export function visionPullCandidate(_hardware: HardwareProfile | null): string {
-  throw new Error("not implemented");
+export function visionPullCandidate(hardware: HardwareProfile | null): string {
+  if (hardware === null) return DEFAULT_VISION_PULL;
+  const vision = new Set(VISION_MODEL_CANDIDATES.map(stripLatest));
+  const hit = recommendModel(hardware, []).candidates.find((c) => vision.has(stripLatest(c)));
+  return hit === undefined ? DEFAULT_VISION_PULL : stripLatest(hit);
 }
