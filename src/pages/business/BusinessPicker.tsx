@@ -6,7 +6,7 @@
  * `repos` is required in addition to the frozen `{ value, onChange }` pair: the picker reads the
  * business list through `src/core`.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Field, InlineAlert, Select } from "../../components";
 import { listBusinesses, type Business, type Repositories } from "../../core";
 
@@ -14,9 +14,11 @@ export interface BusinessPickerProps {
   repos: Repositories;
   value: number | null;
   onChange: (id: number) => void;
+  /** Rendered once the list has loaded without error and is empty; nothing when absent. */
+  emptyState?: ReactNode;
 }
 
-export function BusinessPicker({ repos, value, onChange }: BusinessPickerProps) {
+export function BusinessPicker({ repos, value, onChange, emptyState }: BusinessPickerProps) {
   const [businesses, setBusinesses] = useState<Business[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -51,7 +53,9 @@ export function BusinessPicker({ repos, value, onChange }: BusinessPickerProps) 
   if (loadError !== null) {
     return <InlineAlert tone="error">{`Could not load businesses: ${loadError}`}</InlineAlert>;
   }
-  if (businesses === null || businesses.length <= 1) return null;
+  if (businesses === null) return null;
+  if (businesses.length === 0) return <>{emptyState ?? null}</>;
+  if (businesses.length === 1) return null;
 
   return (
     <Field label="Business" className="business-picker">

@@ -172,22 +172,25 @@ export function SettingsPage({
   const [moveRelaunchError, setMoveRelaunchError] = useState<string | null>(null);
 
   const isShared = settings.bookMode === "shared";
-  const readOnly = sharedStatus?.state === "read_only" || sharedStatus?.state === "lock_lost";
+  // A local book (or a just-moved one before restart) reports state null with a readOnlyReason.
+  const readOnly =
+    sharedStatus?.state === "read_only" ||
+    sharedStatus?.state === "lock_lost" ||
+    (sharedStatus?.mode === "local" && sharedStatus.readOnlyReason != null);
+  // Moved but not restarted: the setting says shared while the open book is still the local one.
+  const waitingForRestart = isShared && sharedStatus?.mode === "local";
   const folderPath = backupsFolderPath(settings.bookPath);
 
   const refreshSharedStatus = useCallback(async () => {
-    if (!isShared) {
-      setSharedStatus(null);
-      return;
-    }
     try {
       const status = await sharedBookStatus();
-      setSharedStatus(status);
+      // A failed or empty status means writable; Rust still enforces read-only.
+      setSharedStatus(status ?? null);
       setSharedStatusAt(Date.now());
     } catch (e) {
-      console.warn("Could not read shared book status:", errorMessage(e));
+      console.warn("Could not read book status:", errorMessage(e));
     }
-  }, [isShared]);
+  }, []);
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
@@ -216,14 +219,20 @@ export function SettingsPage({
     }
     setMoveError(null);
     setMoveBusy(true);
+    let moved = false;
     try {
       const newPath = await moveBookToShared(moveTargetDir);
+      moved = true;
       await onUpdate({ bookPath: newPath, bookMode: "shared" });
       setMoveTargetDir(null);
       setMoveDone(true);
       await refreshSharedStatus();
     } catch (e) {
       setMoveError(errorMessage(e));
+      if (moved) {
+        // The copy exists and this book is now read-only even though saving the setting failed.
+        await refreshSharedStatus();
+      }
     } finally {
       setMoveBusy(false);
     }
@@ -477,14 +486,16 @@ export function SettingsPage({
           >
             <Card title="Backups">
               <div className="settings-stack">
-                <p>
-                  Folder:{" "}
-                  {folderPath !== null ? (
-                    <code>{folderPath}</code>
-                  ) : (
-                    <span className="settings-note">(set a book location first)</span>
-                  )}
-                </p>
+                {!waitingForRestart && (
+                  <p>
+                    Folder:{" "}
+                    {folderPath !== null ? (
+                      <code>{folderPath}</code>
+                    ) : (
+                      <span className="settings-note">(set a book location first)</span>
+                    )}
+                  </p>
+                )}
 
                 <Checkbox
                   label="Enable automatic backups"
@@ -559,12 +570,16 @@ export function SettingsPage({
                 )}
 
                 <h3 className="settings-subheading">Available backups</h3>
-                {backupsLoading ? (
+                {waitingForRestart ? (
+                  <p className="settings-note">
+                    Restart fin-app to see the shared book&apos;s backups.
+                  </p>
+                ) : backupsLoading ? (
                   <Spinner label="Loading backups…" />
                 ) : backups.length === 0 ? (
                   <EmptyState
                     title="No backups yet."
-                    description="Use Back up now to create the first one."
+                    description={readOnly ? undefined : "Use Back up now to create the first one."}
                   />
                 ) : (
                   <ul className="settings-backup-list">
@@ -695,10 +710,10 @@ export function SettingsPage({
                     <p>
                       Location: <code>{settings.bookPath ?? "(not set)"}</code>
                     </p>
-                    {sharedStatus !== null && (
+                    {sharedStatus !== null && statusLabel(sharedStatus, sharedStatusAt) !== "" && (
                       <p className="settings-note">{statusLabel(sharedStatus, sharedStatusAt)}</p>
                     )}
-                    {readOnly && sharedStatus?.readOnlyReason != null && (
+                    {readOnly && !moveDone && sharedStatus?.readOnlyReason != null && (
                       <p className="settings-note">{sharedStatus.readOnlyReason}</p>
                     )}
                   </div>
@@ -730,12 +745,17 @@ export function SettingsPage({
                     </p>
                     <div className="settings-actions">
                       <Button
-                        disabled={settings.bookPath === null || moveBusy || appBusy}
+                        disabled={settings.bookPath === null || moveBusy || appBusy || readOnly}
                         onClick={() => void handlePickSharedFolder()}
                       >
                         Move book to shared location…
                       </Button>
                     </div>
+                    {readOnly && (
+                      <p className="settings-note">
+                        You can&apos;t move the book while it is read-only.
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -743,13 +763,13 @@ export function SettingsPage({
                   <div className="settings-stack">
                     <p>
                       Move your book to <code>{joinPath(moveTargetDir, BOOK_FILE_NAME)}</code>? Your
-                      current book stays where it is as a fallback. fin-app restarts to open the
-                      shared book.
+                      current book stays where it is as a fallback. After the move, restart fin-app
+                      to open the shared book.
                     </p>
                     <div className="settings-actions">
                       <Button
                         variant="primary"
-                        disabled={moveBusy || appBusy}
+                        disabled={moveBusy || appBusy || readOnly}
                         onClick={() => void handleMoveConfirm()}
                       >
                         {moveBusy ? "Moving…" : "Move"}
@@ -764,6 +784,11 @@ export function SettingsPage({
                         Cancel
                       </Button>
                     </div>
+                    {readOnly && (
+                      <p className="settings-note">
+                        You can&apos;t move the book while it is read-only.
+                      </p>
+                    )}
                   </div>
                 )}
                 {moveError !== null && <InlineAlert tone="error">{moveError}</InlineAlert>}
@@ -843,7 +868,7 @@ export function SettingsPage({
             </Button>
             <Button
               variant="danger"
-              disabled={restoreBusy}
+              disabled={restoreBusy || readOnly}
               onClick={() => void handleRestoreConfirm()}
             >
               {restoreBusy ? "Restoring…" : "Confirm restore"}
@@ -857,6 +882,11 @@ export function SettingsPage({
               Restore <code>{restoreTarget.fileName}</code>? The current book will be replaced after
               a safety backup is taken first.
             </p>
+            {readOnly && (
+              <p className="settings-note">
+                You can&apos;t restore a backup while the book is read-only.
+              </p>
+            )}
             {restoreError !== null && <InlineAlert tone="error">{restoreError}</InlineAlert>}
           </div>
         )}
