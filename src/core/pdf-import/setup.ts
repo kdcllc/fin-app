@@ -4,6 +4,7 @@ import { recommendModel } from "../model-policy";
 import {
   DEFAULT_VISION_PULL,
   VISION_MODEL_CANDIDATES,
+  type PdfInstallKind,
   type PdfSetupInput,
   type PdfSetupMessage,
   type PdfSetupState,
@@ -104,6 +105,32 @@ export function pdfSetupMessage(state: PdfSetupState): PdfSetupMessage | null {
   }
   if (state.ocr_hint) msg = { ...msg, body: msg.body + OCR_HINT };
   return msg;
+}
+
+/** The prefix of the Rust error returned when the PDFium library cannot be loaded. */
+export const PDF_ENGINE_MISSING = "PDFium library not found";
+
+/** True when an error message says the PDFium library (the PDF reader) is missing. */
+export function isPdfEngineMissing(message: string): boolean {
+  return message.includes(PDF_ENGINE_MISSING);
+}
+
+/** The setup guidance shown when the PDFium library is missing, for a dev or installed copy. */
+export function pdfEngineMessage(install: PdfInstallKind): PdfSetupMessage {
+  if (install === "dev") {
+    return {
+      title: "The PDF reader isn't installed yet",
+      body: "fin-app reads PDFs with the PDFium library, which npm install and npm run tauri dev download automatically. That download didn't finish on this computer. Run this command in the fin-app folder, then press Check again.",
+      command: "node scripts/fetch-pdfium.mjs",
+      open_settings: false,
+    };
+  }
+  return {
+    title: "The PDF reader is missing",
+    body: "This copy of fin-app is missing the PDFium library it uses to read PDFs. Reinstall fin-app from the latest release, then press Check again.",
+    command: null,
+    open_settings: false,
+  };
 }
 
 /** The vision model to suggest pulling for this hardware (fallback `DEFAULT_VISION_PULL`). */

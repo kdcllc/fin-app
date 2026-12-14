@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_VISION_PULL,
+  PDF_ENGINE_MISSING,
   VISION_MODEL_CANDIDATES,
   assembleVisionStatement,
   diagnosePdfSetup,
+  isPdfEngineMissing,
   majorityKind,
+  pdfEngineMessage,
   pdfImportAllowed,
   pdfReviewReadiness,
   pdfSetupMessage,
@@ -14,6 +17,7 @@ import {
   visionPullCandidate,
   type PdfImportRun,
   type PdfImportStep,
+  type PdfInstallKind,
   type PdfPageSummaryRow,
   type PdfPipelineOptions,
   type PdfReviewReadiness,
@@ -44,6 +48,14 @@ describe("pdf-import contract (reachable from src/core)", () => {
     for (const [name, fn] of Object.entries(fns)) {
       expect(typeof fn, name).toBe("function");
     }
+  });
+
+  it("exports the PDF engine setup contract", () => {
+    expect(typeof isPdfEngineMissing).toBe("function");
+    expect(typeof pdfEngineMessage).toBe("function");
+    expect(PDF_ENGINE_MISSING).toBe("PDFium library not found");
+    const installs: PdfInstallKind[] = ["dev", "release"];
+    expect(installs).toHaveLength(2);
   });
 
   it("exports the vision model constants", () => {

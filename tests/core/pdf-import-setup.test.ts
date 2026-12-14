@@ -3,6 +3,8 @@ import type { GpuInfo, HardwareProfile, LlmModelInfo } from "../../src/core/llm-
 import { recommendModel } from "../../src/core/model-policy";
 import {
   diagnosePdfSetup,
+  isPdfEngineMissing,
+  pdfEngineMessage,
   pdfSetupMessage,
   visionPullCandidate,
 } from "../../src/core/pdf-import/setup";
@@ -464,5 +466,36 @@ describe("pdfSetupMessage", () => {
       expect(msg).not.toBeNull();
       expect(`${msg?.title}${msg?.body}`).not.toMatch(/[—–]/);
     }
+  });
+});
+
+describe("PDF engine (PDFium) missing", () => {
+  it("isPdfEngineMissing matches the Rust PDFium load error and nothing else", () => {
+    expect(
+      isPdfEngineMissing(
+        "PDFium library not found; tried: /a/libpdfium.so (LoadLibraryError(...))",
+      ),
+    ).toBe(true);
+    expect(isPdfEngineMissing("PDF file not found: /x.pdf")).toBe(false);
+    expect(isPdfEngineMissing("not a PDF")).toBe(false);
+    expect(isPdfEngineMissing("")).toBe(false);
+  });
+
+  it("pdfEngineMessage('dev') gives the fetch command to run", () => {
+    expect(pdfEngineMessage("dev")).toEqual({
+      title: "The PDF reader isn't installed yet",
+      body: "fin-app reads PDFs with the PDFium library, which npm install and npm run tauri dev download automatically. That download didn't finish on this computer. Run this command in the fin-app folder, then press Check again.",
+      command: "node scripts/fetch-pdfium.mjs",
+      open_settings: false,
+    });
+  });
+
+  it("pdfEngineMessage('release') says to reinstall, with no command", () => {
+    expect(pdfEngineMessage("release")).toEqual({
+      title: "The PDF reader is missing",
+      body: "This copy of fin-app is missing the PDFium library it uses to read PDFs. Reinstall fin-app from the latest release, then press Check again.",
+      command: null,
+      open_settings: false,
+    });
   });
 });

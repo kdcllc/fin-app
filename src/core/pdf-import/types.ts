@@ -112,6 +112,12 @@ export interface PdfSetupMessage {
   open_settings: boolean;
 }
 
+/**
+ * How this copy of fin-app was started, which decides the PDF-reader setup message:
+ * `dev` is a copy run with `npm run tauri dev`, `release` an installed build.
+ */
+export type PdfInstallKind = "dev" | "release";
+
 /** The vision model a pipeline run may use. */
 export interface PdfVisionModel {
   provider: LlmProvider;

@@ -3,6 +3,7 @@ export type {
   PdfImportRun,
   PdfImportStep,
   PdfPageSummaryRow,
+  PdfInstallKind,
   PdfPipelineOptions,
   PdfReviewReadiness,
   PdfSetupInput,
@@ -17,5 +18,12 @@ export type {
 export { DEFAULT_VISION_PULL, VISION_MODEL_CANDIDATES } from "./types";
 export { assembleVisionStatement, majorityKind } from "./vision";
 export { pdfImportAllowed, pdfReviewReadiness } from "./review";
-export { diagnosePdfSetup, pdfSetupMessage, visionPullCandidate } from "./setup";
+export {
+  PDF_ENGINE_MISSING,
+  diagnosePdfSetup,
+  isPdfEngineMissing,
+  pdfEngineMessage,
+  pdfSetupMessage,
+  visionPullCandidate,
+} from "./setup";
 export { readPdfAgain, reassembleRun, runPdfImport } from "./pipeline";
