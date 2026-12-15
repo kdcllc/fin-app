@@ -41,6 +41,9 @@ import {
 import { ModuleSlot } from "../modules/ModuleSlot";
 import { INSTALLED_MODULES } from "../modules/installed";
 import { registerActions } from "../modules/registry";
+import { useAccountChangeSync } from "../account-changes";
+import { AccountDetailsDialog } from "./accounts/AccountDetailsDialog";
+import { isProtected } from "./accounts/account-utils";
 import { EntryRow } from "./register/EntryRow";
 import { RegisterGrid } from "./register/RegisterGrid";
 import {
@@ -48,6 +51,7 @@ import {
   draftSignature,
   isDraftBlank,
   makeBlankDraft,
+  resolveAccount,
   splitTotals,
   toSimpleView,
   toSplitView,
@@ -91,6 +95,60 @@ interface EditState extends BlankState {
 
 type EntryTarget = "new" | "edit";
 
+/**
+ * A draft keeps its transfer and split accounts as text. When a reload renames or moves an
+ * account, this maps text that matched an account before to that same account's path after
+ * (the choice follows the account id). Text that matched nothing is left alone.
+ */
+function followAccountText(
+  before: AccountChoice[],
+  after: AccountChoice[],
+  ownIds: number[],
+): (text: string) => string {
+  /** What Enter can pick: selectable accounts, plus the transaction's own archived ones. */
+  const usable = (choices: AccountChoice[]) =>
+    choices.filter((c) => !c.archived || ownIds.includes(c.id));
+  return (text) => {
+    // The transaction's own accounts win over another account with the same path or name,
+    // then selectable ones over archived ones.
+    const was =
+      resolveAccount(
+        text,
+        before.filter((c) => ownIds.includes(c.id)),
+      ) ??
+      resolveAccount(
+        text,
+        before.filter((c) => !c.archived),
+      ) ??
+      resolveAccount(text, before);
+    if (was === null) return text;
+    // Text that still resolves to that account is left exactly as typed.
+    if (resolveAccount(text, usable(after))?.id === was.id) return text;
+    const now = after.find((c) => c.id === was.id);
+    return now === undefined ? text : now.path;
+  };
+}
+
+/** The draft with its account texts mapped; the same object when nothing changed. */
+function remapDraftAccounts(draft: Draft, map: (text: string) => string): Draft {
+  const transferText = map(draft.transferText);
+  const splits = draft.splits.map((s) => {
+    const accountText = map(s.accountText);
+    return accountText === s.accountText ? s : { ...s, accountText };
+  });
+  const splitsSame = splits.every((s, i) => s === draft.splits[i]);
+  if (transferText === draft.transferText && splitsSame) return draft;
+  return { ...draft, transferText, splits: splitsSame ? draft.splits : splits };
+}
+
+/** The same for an edit's first-opened signature, so a clean edit stays clean. */
+function remapSignatureAccounts(signature: string, map: (text: string) => string): string {
+  const parsed = JSON.parse(signature) as { transferText: string; splits: string[][] };
+  parsed.transferText = map(parsed.transferText);
+  parsed.splits = parsed.splits.map(([text, ...rest]) => [map(text), ...rest]);
+  return JSON.stringify(parsed);
+}
+
 export function RegisterPage({
   repos,
   initialAccountId,
@@ -128,18 +186,26 @@ export function RegisterPage({
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [unreconcileConfirm, setUnreconcileConfirm] = useState<UnreconcileConfirm | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   /** Open dialogs per register action id; any open one counts in `dialogOpen`. */
   const [openActions, setOpenActions] = useState<Record<string, boolean>>({});
   const toggleInFlight = useRef(false);
   const saveInFlight = useRef(false);
   /** Keeps a not-found alert visible through the reload it triggers. */
   const keepErrorOnReload = useRef(false);
+  /** True while the shown error came from a failed register load. */
+  const loadFailed = useRef(false);
   const mounted = useRef(true);
   /** Set after an un-reconcile rebuilds the edit; moves focus to its now-enabled date. */
   const focusEditDate = useRef(false);
   const selectedIdRef = useRef<number | null>(null);
   const blankDateRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLElement>(null);
+  const notifyAccountChange = useAccountChangeSync(() => {
+    // A warning already on screen survives the reload another page caused.
+    if (selectedIdRef.current !== null) keepErrorOnReload.current = true;
+    setRefresh((n) => n + 1);
+  });
 
   if (prevInitial !== initialAccountId) {
     setPrevInitial(initialAccountId);
@@ -148,6 +214,7 @@ export function RegisterPage({
     setDeleteConfirmId(null);
     setUnreconcileConfirm(null);
     setOpenActions({});
+    setDetailsOpen(false);
   }
 
   const today = formatLocalIsoDate(new Date());
@@ -164,7 +231,10 @@ export function RegisterPage({
         setAccounts(nextAccounts);
         setPayees(nextPayees);
       } catch (e) {
-        if (!cancelled) setError(toUiErrorMessage(e));
+        if (!cancelled) {
+          loadFailed.current = true;
+          setError(toUiErrorMessage(e));
+        }
       } finally {
         if (!cancelled) setAccountsLoaded(true);
       }
@@ -220,10 +290,18 @@ export function RegisterPage({
         });
         if (cancelled) return;
         setLoaded({ accountId: selectedId, rows: next });
-        if (keepErrorOnReload.current) keepErrorOnReload.current = false;
-        else setError(null);
+        // A "could not load" error ends with a successful load; other messages may stay.
+        if (keepErrorOnReload.current && !loadFailed.current) keepErrorOnReload.current = false;
+        else {
+          keepErrorOnReload.current = false;
+          setError(null);
+        }
+        loadFailed.current = false;
       } catch (e) {
-        if (!cancelled) setError(toUiErrorMessage(e));
+        if (!cancelled) {
+          loadFailed.current = true;
+          setError(toUiErrorMessage(e));
+        }
       }
     })();
     return () => {
@@ -306,6 +384,24 @@ export function RegisterPage({
       })),
     [postable, accountsById],
   );
+  // New choices (a reload after a rename or move): drafts follow their accounts by id.
+  const [prevChoices, setPrevChoices] = useState(choices);
+  if (prevChoices !== choices) {
+    setPrevChoices(choices);
+    setBlank((current) => {
+      const map = followAccountText(prevChoices, choices, current.draft.allowIds);
+      const draft = remapDraftAccounts(current.draft, map);
+      return draft === current.draft ? current : { ...current, draft };
+    });
+    setEdit((current) => {
+      if (current === null) return current;
+      const map = followAccountText(prevChoices, choices, current.draft.allowIds);
+      const draft = remapDraftAccounts(current.draft, map);
+      const original = remapSignatureAccounts(current.original, map);
+      if (draft === current.draft && original === current.original) return current;
+      return { ...current, draft, original };
+    });
+  }
   const splitOptions = useMemo(
     () => choices.filter((c) => !c.archived).map((c) => ({ id: c.id, label: c.path })),
     [choices],
@@ -689,6 +785,7 @@ export function RegisterPage({
     deleteConfirmId !== null ||
     unreconcileConfirm !== null ||
     discardPending !== null ||
+    detailsOpen ||
     Object.values(openActions).some(Boolean);
 
   function setActionDialog(actionId: string, open: boolean) {
@@ -702,6 +799,20 @@ export function RegisterPage({
     clearMessages();
     setStatus(message);
     setRefresh((n) => n + 1);
+  }
+
+  function handleDetailsSaved(result: {
+    account: LedgerAccount;
+    created: boolean;
+    warning: string | null;
+  }) {
+    setDetailsOpen(false);
+    keepErrorOnReload.current = result.warning !== null;
+    loadFailed.current = false;
+    setError(result.warning);
+    setStatus(`Updated account "${result.account.name}".`);
+    setRefresh((n) => n + 1);
+    notifyAccountChange();
   }
 
   function onPageKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -770,7 +881,22 @@ export function RegisterPage({
 
   return (
     <section ref={rootRef} className="page register-page" onKeyDown={onPageKeyDown}>
-      <PageHeader title={headerTitle} subtitle={headerSubtitle} />
+      <PageHeader
+        title={headerTitle}
+        subtitle={headerSubtitle}
+        actions={
+          selectedAccount !== null && !isProtected(selectedAccount) ? (
+            <Button
+              onClick={() => {
+                clearMessages();
+                setDetailsOpen(true);
+              }}
+            >
+              Account details
+            </Button>
+          ) : undefined
+        }
+      />
 
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
@@ -951,6 +1077,15 @@ export function RegisterPage({
         </>
       )}
 
+      {detailsOpen && selectedAccount !== null && (
+        <AccountDetailsDialog
+          key={selectedAccount.id}
+          repos={repos}
+          target={{ mode: "view", accountId: selectedAccount.id }}
+          onClose={() => setDetailsOpen(false)}
+          onSaved={handleDetailsSaved}
+        />
+      )}
       <ConfirmDialog
         open={deleteConfirmId !== null}
         title="Delete transaction"

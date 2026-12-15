@@ -1,0 +1,221 @@
+/* Account details dialog: view and form. Tokens only. */
+.account-details-dialog {
+  width: min(44rem, calc(100vw - var(--space-6)));
+  max-width: min(44rem, calc(100vw - var(--space-6)));
+  max-height: calc(100vh - var(--space-6));
+  overflow: hidden;
+}
+
+.account-details-dialog .ui-dialog__surface {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - var(--space-6));
+  box-sizing: border-box;
+}
+
+.account-details-dialog .ui-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Containing block for the visually hidden Notes label, so it cannot make the dialog scroll. */
+  position: relative;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* Right padding keeps an overlay scrollbar (widened under the pointer) off the borders. */
+  padding: var(--space-1) var(--space-4) var(--space-1) var(--space-1);
+}
+
+.account-details-dialog .ui-dialog__footer {
+  flex: none;
+}
+
+.account-details,
+.account-details-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.account-details__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.account-details__heading {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.account-details__list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.account-details__row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.account-details__row--wide {
+  grid-column: 1 / -1;
+}
+
+.account-details__row dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.account-details__row dd {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-details__value,
+.account-details__secret {
+  display: flex;
+  min-height: var(--control-height);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.account-details__code,
+.account-details-form__code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-details__unset {
+  color: var(--color-text-muted);
+  font-family: inherit;
+}
+
+.account-details__multiline {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.account-details__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.account-details__link:hover {
+  color: var(--color-accent-hover);
+}
+
+.account-details__link:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.account-details__note {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.account-details__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+/*
+ * The legend is taken out of flow: WebKit counts an in-flow legend twice on the first layout,
+ * which left about 23 px too much space under the last field. The border still holds it.
+ */
+.account-details-form__section {
+  position: relative;
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-5) var(--space-3) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.account-details-form__section legend {
+  position: absolute;
+  top: 0;
+  left: var(--space-3);
+  transform: translateY(-50%);
+  padding: 0 var(--space-1);
+  background: var(--color-surface-raised);
+  font-weight: var(--font-weight-semibold);
+}
+
+.account-details-form__grid {
+  display: grid;
+  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.account-details-form__wide {
+  grid-column: 1 / -1;
+}
+
+.account-details-form__static {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height);
+}
+
+.account-details-form__derived {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+}
+
+/* The section legend already says "Notes"; the label stays for assistive technology. */
+.account-details-form__notes .ui-field__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.account-details-form__secret {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-details-form__secret .ui-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.account-details-form__textarea {
+  min-height: 4rem;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+  font: inherit;
+}
+
+@media (max-width: 40rem) {
+  .account-details__list,
+  .account-details-form__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

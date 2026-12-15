@@ -4,8 +4,8 @@
  * summaries, saved views and register navigation. Data access goes through `repos` and the
  * core public entry only.
  */
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Archive, BookOpen, CheckCheck, FileText, Pencil, Plus, Scale } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Archive, BookOpen, CheckCheck, FileText, Info, Pencil, Plus, Scale } from "lucide-react";
 import {
   ColumnChooser,
   ConfirmDialog,
@@ -36,21 +36,21 @@ import {
   resolveEffectiveTaxLines,
   setOpeningBalance,
   validateAccountViewCriteria,
-  type AccountSubtype,
   type AccountViewCriteria,
   type AccountViewRef,
   type AccountViewSort,
   type SavedAccountView,
   type AccountTaxLineMapping,
   type AccountTreeNode,
-  type AccountType,
   type LedgerAccount,
   type ReconcileSummary,
   type Repositories,
   type TaxLine,
 } from "../core";
 import { formatCents, parseCurrencyToCents } from "../ui-format";
-import { AccountFormDialog } from "./accounts/AccountFormDialog";
+import { useBookReadOnly } from "../book-access";
+import { useAccountChangeSync } from "../account-changes";
+import { AccountDetailsDialog, type AccountDetailsTarget } from "./accounts/AccountDetailsDialog";
 import { AccountTreeGrid, type TaxTag } from "./accounts/AccountTreeGrid";
 import { OpeningBalanceDialog } from "./accounts/OpeningBalanceDialog";
 import { TaxLinesDialog, type TaxLineRow } from "./accounts/TaxLinesDialog";
@@ -58,14 +58,10 @@ import { ViewsBar } from "./accounts/ViewsBar";
 import {
   cloneCriteria,
   definitionOf,
-  EMPTY_FORM,
-  type AccountFormState,
-  descendantIds,
   flattenVisible,
   isProtected,
   isRoot,
   PRESET_ALL_REF,
-  SUBTYPES_BY_TYPE,
   taxLineShortLabel,
   toUiErrorMessage,
   TOTAL_LABELS,
@@ -79,8 +75,6 @@ export interface AccountsPageProps {
   /** Opens the Reconcile page for an account; the Reconcile button renders only when given. */
   onReconcile?: (accountId: number) => void;
 }
-
-type FormMode = { kind: "add" } | { kind: "edit"; accountId: number } | null;
 
 const NAME_ONLY_COLUMNS = TOGGLEABLE_COLUMNS.map((c) => ({ id: c.id as string, label: c.label }));
 
@@ -109,14 +103,20 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
   const [status, setStatus] = useState<string | null>(null);
   const [taxLines, setTaxLines] = useState<TaxLine[]>([]);
   const [taxMappings, setTaxMappings] = useState<AccountTaxLineMapping[]>([]);
-  const [taxLoaded, setTaxLoaded] = useState(false);
   const [taxError, setTaxError] = useState<string | null>(null);
   const [taxSaveError, setTaxSaveError] = useState<string | null>(null);
   const [taxDialogOpen, setTaxDialogOpen] = useState(false);
 
-  const [formMode, setFormMode] = useState<FormMode>(null);
-  const [form, setForm] = useState<AccountFormState>(EMPTY_FORM);
-  const [formError, setFormError] = useState<string | null>(null);
+  const readOnly = useBookReadOnly();
+  /** Keeps a visible error through the reload another page caused. */
+  const keepErrorOnReload = useRef(false);
+  /** Text of the last "could not load" error, which a successful load clears. */
+  const loadError = useRef<string | null>(null);
+  const notifyAccountChange = useAccountChangeSync(() => {
+    keepErrorOnReload.current = true;
+    setRefresh((n) => n + 1);
+  });
+  const [dialogTarget, setDialogTarget] = useState<AccountDetailsTarget | null>(null);
   const [archiveConfirmId, setArchiveConfirmId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -143,9 +143,16 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         setTree(nextTree);
         setAccounts(nextAccounts);
         setSummaries(nextSummaries);
-        setError(null);
+        const keep = keepErrorOnReload.current;
+        const failedLoad = loadError.current;
+        keepErrorOnReload.current = false;
+        loadError.current = null;
+        setError((shown) => (keep && shown !== failedLoad ? shown : null));
       } catch (e) {
-        if (!cancelled) setError(toUiErrorMessage(e));
+        if (!cancelled) {
+          loadError.current = toUiErrorMessage(e);
+          setError(loadError.current);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -167,13 +174,11 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         if (cancelled) return;
         setTaxLines(lines);
         setTaxMappings(mappings);
-        setTaxLoaded(true);
         setTaxError(null);
       } catch (e) {
         if (cancelled) return;
         setTaxLines([]);
         setTaxMappings([]);
-        setTaxLoaded(false);
         setTaxError(toUiErrorMessage(e));
       }
     })();
@@ -226,16 +231,6 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
       ),
     [accounts, taxMappings],
   );
-  const taxLineGroups = useMemo(() => {
-    const groups = new Map<string, TaxLine[]>();
-    for (const line of taxLines) {
-      const group = groups.get(line.form);
-      if (group === undefined) groups.set(line.form, [line]);
-      else group.push(line);
-    }
-    return Array.from(groups, ([formName, lines]) => ({ form: formName, lines }));
-  }, [taxLines]);
-
   // Tag shown beside each account with an own or inherited tax line, plus the dialog rows.
   const { taxTags, taxRows } = useMemo(() => {
     const tags = new Map<number, TaxTag>();
@@ -455,28 +450,6 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     }
   }
 
-  const editingAccount =
-    formMode?.kind === "edit" ? (accountsById.get(formMode.accountId) ?? null) : null;
-
-  /** Valid parents: non-placeholder accounts, or a root; never archived. */
-  const parentOptions = useMemo(() => {
-    const excluded =
-      editingAccount === null ? new Set<number>() : descendantIds(accounts, editingAccount.id);
-    return accounts.filter(
-      (account) =>
-        !excluded.has(account.id) &&
-        (editingAccount === null || account.type === editingAccount.type) &&
-        // The current parent always stays selectable so the picker never hides it.
-        ((!account.archived && (!account.placeholder || isRoot(account))) ||
-          account.id === editingAccount?.parent_id),
-    );
-  }, [accounts, editingAccount]);
-
-  const selectedParent = accountsById.get(Number(form.parentId)) ?? null;
-  const formType: AccountType | null =
-    editingAccount !== null ? editingAccount.type : (selectedParent?.type ?? null);
-  const subtypeChoices = formType === null ? undefined : SUBTYPES_BY_TYPE[formType];
-
   const openingChoices = useMemo(
     () =>
       accounts.filter(
@@ -489,111 +462,30 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     [accounts],
   );
 
-  function openAddForm() {
+  function openDialog(target: AccountDetailsTarget) {
     setError(null);
     setTaxSaveError(null);
     setStatus(null);
-    setFormError(null);
+    setDialogTarget(target);
+  }
+
+  function openAddForm() {
     const parentOk =
       selected !== null && !selected.archived && (!selected.placeholder || isRoot(selected));
-    setForm({ ...EMPTY_FORM, parentId: parentOk ? String(selected.id) : "" });
-    setFormMode({ kind: "add" });
+    openDialog({ mode: "add", parentId: parentOk ? selected.id : null });
   }
 
-  function openEditForm(account: LedgerAccount) {
-    setError(null);
-    setTaxSaveError(null);
-    setStatus(null);
-    setFormError(null);
-    setForm({
-      name: account.name,
-      parentId: account.parent_id === null ? "" : String(account.parent_id),
-      subtype: account.subtype ?? "",
-      last4: account.last4 ?? "",
-      taxLineId: String(ownTaxLineByAccount.get(account.id) ?? ""),
-    });
-    setFormMode({ kind: "edit", accountId: account.id });
-  }
-
-  function closeForm() {
-    setFormMode(null);
-    setForm(EMPTY_FORM);
-    setFormError(null);
-  }
-
-  async function handleSubmitAccount(event: FormEvent) {
-    event.preventDefault();
-    if (formMode === null || busy) return;
-    setFormError(null);
-    setTaxSaveError(null);
-    setStatus(null);
-
-    const name = form.name.trim();
-    if (name.length === 0) {
-      setFormError("Account name is required.");
-      return;
-    }
-    const last4 = form.last4.trim();
-    if (last4.length > 0 && !/^\d{4}$/.test(last4)) {
-      setFormError("Last 4 must be exactly four digits.");
-      return;
-    }
-    if (formType === null || form.parentId === "") {
-      setFormError("Choose a parent account.");
-      return;
-    }
-    const subtype = (
-      subtypeChoices !== undefined && form.subtype !== "" ? form.subtype : null
-    ) as AccountSubtype | null;
-
-    setBusy(true);
-    try {
-      let savedAccountId: number;
-      let previousTaxLineId: number | null = null;
-      try {
-        if (formMode.kind === "add") {
-          const created = await repos.ledger.insertAccount({
-            name,
-            type: formType,
-            subtype,
-            parent_id: Number(form.parentId),
-            last4: last4.length > 0 ? last4 : null,
-          });
-          savedAccountId = created.id;
-          setSelectedId(created.id);
-          setStatus(`Added account "${name}".`);
-        } else {
-          savedAccountId = formMode.accountId;
-          previousTaxLineId = ownTaxLineByAccount.get(formMode.accountId) ?? null;
-          await repos.ledger.updateAccount(formMode.accountId, {
-            name,
-            parent_id: Number(form.parentId),
-            ...(subtypeChoices !== undefined ? { subtype } : {}),
-            last4: last4.length > 0 ? last4 : null,
-          });
-          setStatus(`Updated account "${name}".`);
-        }
-      } catch (e) {
-        setStatus(null);
-        setFormError(toUiErrorMessage(e));
-        return;
-      }
-
-      // The account change is committed; a tax-line failure must not undo it. When tax lines
-      // failed to load the picker is disabled and empty, so the value never differs from "none".
-      const wanted = form.taxLineId === "" ? null : Number(form.taxLineId);
-      if (wanted !== previousTaxLineId) {
-        try {
-          await repos.taxLines.setAccountTaxLine(savedAccountId, wanted);
-        } catch (e) {
-          setTaxSaveError(`Account saved, but the tax line was not saved: ${toUiErrorMessage(e)}`);
-        }
-      }
-      closeForm();
-      setRefresh((n) => n + 1);
-    } finally {
-      setBusy(false);
-    }
+  function handleAccountSaved(result: {
+    account: LedgerAccount;
+    created: boolean;
+    warning: string | null;
+  }) {
+    if (result.created) setSelectedId(result.account.id);
+    setStatus(`${result.created ? "Added" : "Updated"} account "${result.account.name}".`);
+    setTaxSaveError(result.warning);
+    setDialogTarget(null);
+    setRefresh((n) => n + 1);
+    notifyAccountChange();
   }
 
   async function handleConfirmArchive(account: LedgerAccount) {
@@ -604,6 +496,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
       setArchiveConfirmId(null);
       setStatus(`Archived account "${account.name}".`);
       setRefresh((n) => n + 1);
+      notifyAccountChange();
     } catch (e) {
       setArchiveConfirmId(null);
       setError(toUiErrorMessage(e));
@@ -672,6 +565,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
 
   const protectedSelected = selected !== null && isProtected(selected);
   const needsSelection = "Select an account first.";
+  const readOnlyTitle = "This book is read-only.";
 
   return (
     <section className="page accounts-page">
@@ -703,36 +597,58 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
           onClick={() => selected !== null && onOpenRegister(selected.id)}
         />
         <ToolbarButton
-          label="Edit"
-          icon={<Pencil size={16} />}
+          label="Details"
+          icon={<Info size={16} />}
           disabled={selected === null || protectedSelected}
           title={
             selected === null
               ? needsSelection
               : protectedSelected
-                ? "Root and system accounts cannot be edited."
-                : `Edit ${selected.name}`
+                ? "Root and system accounts have no details."
+                : `Show details for ${selected.name}`
           }
-          onClick={() => selected !== null && openEditForm(selected)}
+          onClick={() => selected !== null && openDialog({ mode: "view", accountId: selected.id })}
+        />
+        <ToolbarButton
+          label="Edit"
+          icon={<Pencil size={16} />}
+          disabled={readOnly || selected === null || protectedSelected}
+          title={
+            readOnly
+              ? readOnlyTitle
+              : selected === null
+                ? needsSelection
+                : protectedSelected
+                  ? "Root and system accounts cannot be edited."
+                  : `Edit ${selected.name}`
+          }
+          onClick={() => selected !== null && openDialog({ mode: "edit", accountId: selected.id })}
         />
         <ToolbarButton
           label="New"
           icon={<Plus size={16} />}
-          title="Add an account (the selected account is preselected as the parent)"
+          disabled={readOnly}
+          title={
+            readOnly
+              ? readOnlyTitle
+              : "Add an account (the selected account is preselected as the parent)"
+          }
           onClick={openAddForm}
         />
         <ToolbarButton
           label="Archive"
           icon={<Archive size={16} />}
-          disabled={selected === null || protectedSelected || selected.archived}
+          disabled={readOnly || selected === null || protectedSelected || selected.archived}
           title={
-            selected === null
-              ? needsSelection
-              : protectedSelected
-                ? "Root and system accounts cannot be archived."
-                : selected.archived
-                  ? "This account is already archived."
-                  : `Archive ${selected.name}`
+            readOnly
+              ? readOnlyTitle
+              : selected === null
+                ? needsSelection
+                : protectedSelected
+                  ? "Root and system accounts cannot be archived."
+                  : selected.archived
+                    ? "This account is already archived."
+                    : `Archive ${selected.name}`
           }
           onClick={() => selected !== null && setArchiveConfirmId(selected.id)}
         />
@@ -754,7 +670,8 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         <ToolbarButton
           label="Opening balance"
           icon={<Scale size={16} />}
-          title="Set an opening balance"
+          disabled={readOnly}
+          title={readOnly ? readOnlyTitle : "Set an opening balance"}
           onClick={openOpeningDialog}
         />
         <ToolbarButton
@@ -823,22 +740,12 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         </div>
       ) : null}
 
-      {formMode !== null ? (
-        <AccountFormDialog
-          mode={formMode.kind}
-          form={form}
-          onChange={setForm}
-          accountsById={accountsById}
-          parentOptions={parentOptions}
-          editingAccount={editingAccount}
-          formType={formType}
-          subtypeChoices={subtypeChoices}
-          taxLineGroups={taxLineGroups}
-          taxLoaded={taxLoaded}
-          error={formError}
-          busy={busy}
-          onSubmit={(e) => void handleSubmitAccount(e)}
-          onCancel={closeForm}
+      {dialogTarget !== null ? (
+        <AccountDetailsDialog
+          repos={repos}
+          target={dialogTarget}
+          onClose={() => setDialogTarget(null)}
+          onSaved={handleAccountSaved}
         />
       ) : null}
 

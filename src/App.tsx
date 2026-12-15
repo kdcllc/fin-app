@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useReducer,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -37,6 +38,8 @@ import { startStatementArchiveRenames } from "./statement-archive-renames";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
 import { SharedBookGate } from "./SharedBookGate";
 import { SharedStatusBar } from "./SharedStatusBar";
+import { BookReadOnlyContext } from "./book-access";
+import { AccountChangesContext } from "./account-changes";
 import {
   closeSharedBook,
   sharedBookStatus,
@@ -676,24 +679,33 @@ function ReadyShell({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [accounts, setAccounts] = useState<Map<number, LedgerAccount>>(new Map());
 
+  const [accountVersion, setAccountVersion] = useState(0);
+  const accountChanges = useMemo(
+    () => ({ version: accountVersion, notify: () => setAccountVersion((n) => n + 1) }),
+    [accountVersion],
+  );
+  const labelsVersion = useRef(0);
+
   const missingAccount = tabState.tabs.some(
     (t) => t.accountId !== undefined && !accounts.has(t.accountId),
   );
   useEffect(() => {
-    if (!missingAccount) return;
+    if (!missingAccount && labelsVersion.current === accountVersion) return;
     let cancelled = false;
     void (async () => {
       try {
         const list = await repos.ledger.listAccounts();
         if (!cancelled) setAccounts(new Map(list.map((a) => [a.id, a])));
       } catch {
-        // Tab labels fall back to "Account <id>".
+        // Tab labels keep what they show (or fall back to "Account <id>").
+      } finally {
+        if (!cancelled) labelsVersion.current = accountVersion;
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [missingAccount, repos, tabState.tabs]);
+  }, [missingAccount, repos, tabState.tabs, accountVersion]);
 
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
@@ -753,6 +765,12 @@ function ReadyShell({
   }, []);
   const [focusChangeSetId, setFocusChangeSetId] = useState<number | null>(null);
   const [pageParams, setPageParams] = useState<PageParams | null>(null);
+  const [liveSharedState, setLiveSharedState] = useState<SharedBookStatus["state"] | undefined>(
+    undefined,
+  );
+  const sharedState = liveSharedState !== undefined ? liveSharedState : sharedStatus?.state;
+  const bookReadOnly =
+    localReadOnlyReason !== null || sharedState === "read_only" || sharedState === "lock_lost";
   const { activeIds: activeModuleIds, refresh: refreshModules } = useActiveModules(repos);
   const openPage = useCallback((pageId: PageId, params?: PageParams) => {
     setPageParams(params ?? null);
@@ -796,7 +814,12 @@ function ReadyShell({
           updateNotice !== null ||
           archiveNotice !== null) && (
           <div className="shell-banners">
-            {sharedStatus?.mode === "shared" && <SharedStatusBar initialStatus={sharedStatus} />}
+            {sharedStatus?.mode === "shared" && (
+              <SharedStatusBar
+                initialStatus={sharedStatus}
+                onStatusChange={(next) => setLiveSharedState(next.state)}
+              />
+            )}
             {localReadOnlyReason !== null && (
               <InlineAlert tone="warning">
                 <p>
@@ -860,49 +883,53 @@ function ReadyShell({
           onSelect={(id) => dispatch({ type: "select", id })}
           onClose={requestClose}
         />
-        {tabState.tabs.map((tab) => (
-          <div
-            key={tab.id}
-            role="tabpanel"
-            id={tabPanelId(TAB_ID_PREFIX, tab.id)}
-            aria-labelledby={tabId(TAB_ID_PREFIX, tab.id)}
-            hidden={tab.id !== tabState.activeId}
-            className="content shell-panel"
-          >
-            {tab.kind === "page" ? (
-              <KeepAlivePinnedPages
-                pageId={tab.pageId ?? "dashboard"}
-                repos={repos}
-                db={db}
-                settings={settings}
-                appBusy={appBusy}
-                onBusyChange={onBusyChange}
-                onSettingsUpdate={onSettingsUpdate}
-                onOpenRegister={handleOpenRegister}
-                onReconcile={handleReconcile}
-                onOpenProposals={handleOpenProposals}
-                focusChangeSetId={focusChangeSetId}
-                onOpenPage={openPage}
-                params={pageParams}
-                onModuleChanged={refreshModules}
-              />
-            ) : tab.kind === "register" ? (
-              <RegisterPage
-                repos={repos}
-                initialAccountId={tab.accountId}
-                onReconcile={handleReconcile}
-                onOpenRegister={handleOpenRegister}
-                onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
-              />
-            ) : (
-              <ReconcilePage
-                repos={repos}
-                accountId={tab.accountId ?? 0}
-                onClose={handleReconcileClose}
-              />
-            )}
-          </div>
-        ))}
+        <BookReadOnlyContext.Provider value={bookReadOnly}>
+          <AccountChangesContext.Provider value={accountChanges}>
+            {tabState.tabs.map((tab) => (
+              <div
+                key={tab.id}
+                role="tabpanel"
+                id={tabPanelId(TAB_ID_PREFIX, tab.id)}
+                aria-labelledby={tabId(TAB_ID_PREFIX, tab.id)}
+                hidden={tab.id !== tabState.activeId}
+                className="content shell-panel"
+              >
+                {tab.kind === "page" ? (
+                  <KeepAlivePinnedPages
+                    pageId={tab.pageId ?? "dashboard"}
+                    repos={repos}
+                    db={db}
+                    settings={settings}
+                    appBusy={appBusy}
+                    onBusyChange={onBusyChange}
+                    onSettingsUpdate={onSettingsUpdate}
+                    onOpenRegister={handleOpenRegister}
+                    onReconcile={handleReconcile}
+                    onOpenProposals={handleOpenProposals}
+                    focusChangeSetId={focusChangeSetId}
+                    onOpenPage={openPage}
+                    params={pageParams}
+                    onModuleChanged={refreshModules}
+                  />
+                ) : tab.kind === "register" ? (
+                  <RegisterPage
+                    repos={repos}
+                    initialAccountId={tab.accountId}
+                    onReconcile={handleReconcile}
+                    onOpenRegister={handleOpenRegister}
+                    onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+                  />
+                ) : (
+                  <ReconcilePage
+                    repos={repos}
+                    accountId={tab.accountId ?? 0}
+                    onClose={handleReconcileClose}
+                  />
+                )}
+              </div>
+            ))}
+          </AccountChangesContext.Provider>
+        </BookReadOnlyContext.Provider>
       </main>
       <ConfirmDialog
         open={pendingTab !== undefined}

@@ -5,6 +5,7 @@
 @import "./styles/shell.css";
 @import "./styles/screens.css";
 @import "./styles/pages/accounts.css";
+@import "./styles/pages/account-details.css";
 @import "./styles/pages/bills.css";
 @import "./styles/pages/business.css";
 @import "./styles/pages/chat.css";

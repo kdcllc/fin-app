@@ -11,6 +11,7 @@ import {
   startOrResume,
   type LedgerAccount,
 } from "../src/core";
+import { BookReadOnlyContext } from "../src/book-access";
 import { AccountsPage } from "../src/pages/AccountsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -80,9 +81,11 @@ const COLUMNS_KEY = "finapp.accounts.columns";
 const ALL_COLUMNS = ["type", "subtype", "last4", "own", "total", "reconciled"];
 type User = ReturnType<typeof userEvent.setup>;
 
-function renderPage(onReconcile?: (accountId: number) => void) {
+function renderPage(onReconcile?: (accountId: number) => void, readOnly = false) {
   return render(
-    <AccountsPage repos={t.repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />,
+    <BookReadOnlyContext.Provider value={readOnly}>
+      <AccountsPage repos={t.repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />
+    </BookReadOnlyContext.Provider>,
   );
 }
 
@@ -147,12 +150,12 @@ describe("AccountsPage treegrid", () => {
     expect(checkingRow.hasAttribute("aria-expanded")).toBe(false);
 
     // type, subtype, last 4, own, total, reconciled
-    expect(cells(checkingRow).slice(1, 6)).toEqual(["Asset", "bank", "", "$500.00", "$500.00"]);
+    expect(cells(checkingRow).slice(1, 6)).toEqual(["Asset", "Bank", "", "$500.00", "$500.00"]);
     expect(cells(bankRow).slice(4, 6)).toEqual(["$0.00", "$500.00"]); // parent rolls up its child
     const cardCells = cells(await rowFor("Card X"));
     expect(cardCells.slice(1, 6)).toEqual([
       "Liability",
-      "credit card",
+      "Credit card",
       "4321",
       "$120.50",
       "$120.50",
@@ -426,13 +429,13 @@ async function newAsset(name: string, parentId?: number, extra: object = {}) {
 
 async function openNew(user: User) {
   await user.click(toolbarButton("New"));
-  return screen.getByRole("form", { name: "Account form" });
+  return screen.findByRole("form", { name: "Account form" });
 }
 
 async function openEdit(user: User, name: string) {
   await selectRow(user, name);
   await user.click(toolbarButton("Edit"));
-  return screen.getByRole("form", { name: "Account form" });
+  return screen.findByRole("form", { name: "Account form" });
 }
 
 describe("AccountsPage account dialogs", () => {
@@ -636,6 +639,93 @@ describe("AccountsPage account dialogs", () => {
       const saved = await t.repos.ledger.getAccount(checking.id);
       expect(saved).toMatchObject({ parent_id: other.id, subtype: "bank" });
     });
+  });
+});
+
+describe("AccountsPage details dialog", () => {
+  it("Details sits between Open and Edit and explains why it is disabled", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    const labels = within(screen.getByRole("toolbar", { name: "Account actions" }))
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(labels.indexOf("Details")).toBe(labels.indexOf("Open") + 1);
+    expect(labels.indexOf("Edit")).toBe(labels.indexOf("Details") + 1);
+    expect(toolbarButton("Details").disabled).toBe(true);
+    expect(toolbarButton("Details").title).toBe("Select an account first.");
+    await selectRow(user, "Assets");
+    expect(toolbarButton("Details").disabled).toBe(true);
+    expect(toolbarButton("Details").title).toBe("Root and system accounts have no details.");
+    await selectRow(user, "Opening Balances");
+    expect(toolbarButton("Details").disabled).toBe(true);
+    await selectRow(user, "Groceries");
+    expect(toolbarButton("Details").disabled).toBe(false);
+  });
+
+  it("Details opens view mode, Edit opens edit mode and New opens add mode", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await selectRow(user, "Groceries");
+    await user.click(toolbarButton("Details"));
+    expect(await screen.findByRole("heading", { name: "Account details" })).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Account form" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("heading", { name: "Account details" })).toBeNull();
+
+    await user.click(toolbarButton("Edit"));
+    await screen.findByRole("form", { name: "Account form" });
+    expect(screen.getByRole("heading", { name: "Edit account" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await user.click(toolbarButton("New"));
+    await screen.findByRole("form", { name: "Account form" });
+    expect(screen.getByRole("heading", { name: "New account" })).toBeTruthy();
+  });
+
+  it("Edit from the details dialog saves, closes and reports the update", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await selectRow(user, "Groceries");
+    await user.click(toolbarButton("Details"));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Edit" }));
+    const name = await screen.findByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Food Stuff");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("button", { name: "Food Stuff" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("status").textContent).toBe('Updated account "Food Stuff".');
+  });
+
+  it("selects a newly created account and closes the dialog", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForTree();
+    await openNew(user);
+    await user.type(screen.getByLabelText("Name"), "Rainy Day");
+    await user.selectOptions(screen.getByLabelText("Parent"), String(bank.id));
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    const row = await rowFor("Rainy Day");
+    await waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
+    expect(screen.queryByRole("form", { name: "Account form" })).toBeNull();
+  });
+
+  it("read-only book: Edit, New, Archive and Opening balance are disabled with a reason, Details still opens", async () => {
+    const user = userEvent.setup();
+    renderPage(vi.fn(), true);
+    await selectRow(user, "Groceries");
+    for (const name of ["Edit", "New", "Archive", "Opening balance"]) {
+      expect(toolbarButton(name).disabled).toBe(true);
+      expect(toolbarButton(name).title).toBe("This book is read-only.");
+    }
+    expect(toolbarButton("Details").disabled).toBe(false);
+    expect(toolbarButton("Open").disabled).toBe(false);
+    expect(toolbarButton("Open").title).not.toBe("This book is read-only.");
+    expect(toolbarButton("Reconcile").title).not.toBe("This book is read-only.");
+    await user.click(toolbarButton("Details"));
+    expect(await screen.findByRole("heading", { name: "Account details" })).toBeTruthy();
   });
 });
 
@@ -1325,7 +1415,7 @@ describe("AccountsPage tax lines", () => {
     const select = within(form).getByLabelText("Tax line") as HTMLSelectElement;
     expect(select.value).toBe(String(taxIds.get("SCH_C_SUPPLIES")));
     await user.selectOptions(select, String(taxIds.get("F1099_INT")));
-    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(screen.getByTestId(`tax-tag-${groceries.id}`).textContent).toBe("Form 1099-INT"),
     );
@@ -1333,7 +1423,7 @@ describe("AccountsPage tax lines", () => {
 
     form = await openEdit(user, "Groceries");
     await user.selectOptions(within(form).getByLabelText("Tax line"), "");
-    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(screen.queryByTestId(`tax-tag-${groceries.id}`)).toBeNull());
     expect(await t.repos.taxLines.getAccountTaxLine(groceries.id)).toBeNull();
   });
@@ -1347,7 +1437,7 @@ describe("AccountsPage tax lines", () => {
     const form = await openEdit(user, "Groceries");
     await user.clear(within(form).getByLabelText("Name"));
     await user.type(within(form).getByLabelText("Name"), "Food Stuff");
-    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByRole("button", { name: "Food Stuff" })).toBeTruthy();
     expect(spy).not.toHaveBeenCalled();
   });
@@ -1428,7 +1518,7 @@ describe("AccountsPage tax lines", () => {
     expect((within(form).getByLabelText("Tax line") as HTMLSelectElement).disabled).toBe(true);
     await user.clear(within(form).getByLabelText("Name"));
     await user.type(within(form).getByLabelText("Name"), "Food Stuff");
-    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByRole("button", { name: "Food Stuff" })).toBeTruthy();
     expect(await t.repos.taxLines.getAccountTaxLine(groceries.id)).toBe(
       taxIds.get("SCH_C_SUPPLIES"),
@@ -1450,7 +1540,7 @@ describe("AccountsPage tax lines", () => {
       within(form).getByLabelText("Tax line"),
       String(taxIds.get("W2_WAGES")),
     );
-    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(await screen.findByRole("button", { name: "Food Stuff" })).toBeTruthy();
     const alert = await screen.findByRole("alert");

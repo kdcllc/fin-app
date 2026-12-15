@@ -19,6 +19,7 @@ import {
   resolveEffectiveTaxLines,
   type TaxLinesRepo,
 } from "./repositories/tax-lines";
+import { createBankDetailsRepo, type BankDetailsRepo } from "./repositories/bank-details";
 import { createAccountViewsRepo } from "./repositories/account-views";
 import type { AccountViewsRepo } from "./account-view-types";
 import {
@@ -315,6 +316,9 @@ export * from "./business-action-types";
 export * from "./agent-business-tools";
 export * from "./business-actions";
 export * from "./statement-archive-names";
+export * from "./bank-details";
+export { createBankDetailsRepo };
+export type { BankDetailsRepo };
 export { createTaxLinesRepo, resolveEffectiveTaxLines };
 export type { TaxLinesRepo };
 export type {
@@ -558,6 +562,7 @@ export type {
 /** Every repository, wired to one database connection. */
 export interface Repositories {
   accounts: AccountsRepo;
+  bankDetails: BankDetailsRepo;
   businesses: ReturnType<typeof createBusinessesRepo>;
   invoices: ReturnType<typeof createInvoicesRepo>;
   invoicePayments: ReturnType<typeof createInvoicePaymentsRepo>;
@@ -598,6 +603,7 @@ export function createRepositories(db: Database): Repositories {
     const ledger = createLedgerRepo(database);
     const repos: Repositories = {
       accounts: createAccountsRepo(database, ledger),
+      bankDetails: createBankDetailsRepo(database),
       businesses: createBusinessesRepo(database),
       invoices: createInvoicesRepo(database),
       invoicePayments: createInvoicePaymentsRepo(database),

@@ -3,7 +3,7 @@
  * Polls the backend status every 15 s. All backend calls go through the
  * `shared-book.ts` wrappers.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, CircleDot, CloudOff, Lock, TriangleAlert } from "lucide-react";
 import { Button, InlineAlert } from "./components";
 import {
@@ -26,9 +26,11 @@ export const STATUS_POLL_MS = 15_000;
 
 export type SharedStatusBarProps = {
   initialStatus: SharedBookStatus;
+  /** Called whenever a new polled or saved status is stored. */
+  onStatusChange?: (status: SharedBookStatus) => void;
 };
 
-export function SharedStatusBar({ initialStatus }: SharedStatusBarProps) {
+export function SharedStatusBar({ initialStatus, onStatusChange }: SharedStatusBarProps) {
   const [status, setStatus] = useState<SharedBookStatus>(initialStatus);
   const [now, setNow] = useState(() => Date.now());
   const [saving, setSaving] = useState(false);
@@ -39,6 +41,11 @@ export function SharedStatusBar({ initialStatus }: SharedStatusBarProps) {
     return () => clearInterval(tick);
   }, []);
 
+  const onStatusChangeRef = useRef(onStatusChange);
+  useEffect(() => {
+    onStatusChangeRef.current = onStatusChange;
+  });
+
   useEffect(() => {
     let cancelled = false;
     const timer = setInterval(() => {
@@ -46,6 +53,7 @@ export function SharedStatusBar({ initialStatus }: SharedStatusBarProps) {
         .then((next) => {
           if (cancelled) return;
           setStatus(next);
+          onStatusChangeRef.current?.(next);
           setNow(Date.now());
         })
         .catch(() => {
@@ -64,6 +72,7 @@ export function SharedStatusBar({ initialStatus }: SharedStatusBarProps) {
     try {
       const next = await saveSharedBook();
       setStatus(next);
+      onStatusChange?.(next);
       setNow(Date.now());
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));

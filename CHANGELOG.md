@@ -3,6 +3,32 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.16.0] - 2026-12-14
+
+### What's new
+
+#### Account details
+- A new **Account details** dialog keeps each account's bank details in one place. Open it from the Accounts page or from an account's register (**Account details** at the top). The Entities page opens the edit form, not the details view.
+- The fields depend on the account type:
+  - Bank and savings accounts: bank name, account holder, routing number, wire routing number, SWIFT code, account number, phone, website, address and notes.
+  - Credit card and loan accounts: the same, without the routing, wire routing and SWIFT numbers. The bank name is called **Lender**.
+  - Cash accounts and placeholder accounts have no bank details.
+  - If an account has no subtype, choose one first to add bank details.
+- Account numbers are hidden except for the last four digits. Use **Show** to see the whole number. **Copy** buttons copy the routing number, wire routing number, SWIFT code or account number. You can copy the account number while it is hidden.
+- The numbers are stored unencrypted in your book and in its backups. Keep your book and backups somewhere only you can reach.
+- If you imported an OFX or QFX statement for the account, fin-app can suggest its account number and, for bank and savings accounts, its routing number. Nothing is saved until you choose **Use these numbers** and then save.
+- fin-app checks routing numbers for typos and won't save one that isn't valid.
+- Bank details are never sent to the AI assistant.
+
+### Improvements
+- The Entities page now asks for a parent account and a subtype when you add or edit an account, instead of a Kind, and its accounts list shows the subtype instead of a Kind. Because of this, an existing account can no longer be switched between asset and liability on that page.
+- When you rename an account, open register tabs, the Accounts page and the Entities page show the new name right away. A transaction you are still typing keeps its account.
+- On a read-only book, adding, editing and archiving accounts and setting an opening balance are turned off, with the reason shown when you point at the button.
+
+### Upgrade note
+- This version upgrades a book to schema version 23, which adds the account details table. Your existing data is unchanged.
+- A book opened by 0.16.0 opens read-only in 0.14.1, 0.14.2 and 0.15.0, which then ask you to install the update. Update every computer that shares a book.
+
 ## [0.15.0] - 2026-12-14
 
 ### What's new

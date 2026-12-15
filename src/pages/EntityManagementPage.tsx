@@ -8,11 +8,11 @@ import {
   PayeeMergeError,
   ValidationError,
   type Account,
-  type AccountKind,
   type Category,
   type EntityActivity,
   type EntityActivitySummary,
   type EntityPeriod,
+  type LedgerAccount,
   type Payee,
   type Repositories,
 } from "../core";
@@ -42,6 +42,13 @@ import { formatPeriodLabel, matchesSearch } from "./entities/entity-search";
 import { EntitySearchBox } from "./entities/EntitySearchBox";
 import { EntityPeriodControl } from "./entities/EntityPeriodControl";
 import { EntityTransactionsPane } from "./entities/EntityTransactionsPane";
+import { AccountDetailsDialog, type AccountDetailsTarget } from "./accounts/AccountDetailsDialog";
+import { useBookReadOnly } from "../book-access";
+import { useAccountChangeSync } from "../account-changes";
+import { describeSubtype } from "./accounts/account-utils";
+
+const READ_ONLY_TITLE = "This book is read-only.";
+const ACCOUNT_PARENT_TYPES = ["ASSET", "LIABILITY"] as const;
 
 interface EntityManagementPageProps {
   repos: Repositories;
@@ -97,13 +104,6 @@ interface PayeeFormState {
   notes: string;
 }
 
-interface AccountFormState {
-  editingId: number | null;
-  name: string;
-  kind: AccountKind;
-  last4: string;
-}
-
 interface CategoryFormState {
   editingId: number | null;
   name: string;
@@ -137,13 +137,6 @@ const EMPTY_PAYEE_FORM: PayeeFormState = {
   notes: "",
 };
 
-const EMPTY_ACCOUNT_FORM: AccountFormState = {
-  editingId: null,
-  name: "",
-  kind: "checking",
-  last4: "",
-};
-
 const EMPTY_CATEGORY_FORM: CategoryFormState = {
   editingId: null,
   name: "",
@@ -155,7 +148,9 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<EntityKind>("payee");
-  const [formDialog, setFormDialog] = useState<EntityKind | null>(null);
+  const readOnly = useBookReadOnly();
+  const [formDialog, setFormDialog] = useState<Exclude<EntityKind, "account"> | null>(null);
+  const [accountTarget, setAccountTarget] = useState<AccountDetailsTarget | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
 
   const [payees, setPayees] = useState<Payee[]>([]);
@@ -163,7 +158,6 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   const [categories, setCategories] = useState<Category[]>([]);
 
   const [payeeForm, setPayeeForm] = useState<PayeeFormState>(EMPTY_PAYEE_FORM);
-  const [accountForm, setAccountForm] = useState<AccountFormState>(EMPTY_ACCOUNT_FORM);
   const [categoryForm, setCategoryForm] = useState<CategoryFormState>(EMPTY_CATEGORY_FORM);
 
   const [queries, setQueries] = useState<Record<EntityKind, string>>({
@@ -278,9 +272,12 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     setSelectedIds((current) => ({ ...current, [kind]: null }));
   }
 
-  async function reloadEntities() {
-    setLoadState("loading");
-    setError(null);
+  /** `quiet` reloads for a change made elsewhere: no spinner, and any message stays. */
+  async function reloadEntities(quiet = false) {
+    if (!quiet) {
+      setLoadState("loading");
+      setError(null);
+    }
     try {
       const [nextPayees, nextAccounts, nextCategories] = await Promise.all([
         repos.payees.list({ includeArchived: true }),
@@ -292,11 +289,13 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       setCategories(nextCategories);
       setActivityVersion((n) => n + 1);
     } catch (e) {
-      setError(toUiErrorMessage(e));
+      if (!quiet) setError(toUiErrorMessage(e));
     } finally {
       setLoadState("idle");
     }
   }
+
+  const notifyAccountChange = useAccountChangeSync(() => void reloadEntities(true));
 
   useEffect(() => {
     let cancelled = false;
@@ -403,27 +402,26 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     if (ok) setFormDialog(null);
   }
 
-  async function submitAccountForm() {
-    const ok = await run(async () => {
-      const last4 = accountForm.last4.trim();
-      if (accountForm.editingId === null) {
-        await repos.accounts.insert({
-          name: accountForm.name,
-          kind: accountForm.kind,
-          last4: last4 === "" ? null : last4,
-        });
-        setStatus("Account created.");
-      } else {
-        await repos.accounts.update(accountForm.editingId, {
-          name: accountForm.name,
-          kind: accountForm.kind,
-          last4: last4 === "" ? null : last4,
-        });
-        setStatus("Account updated.");
-      }
-      setAccountForm(EMPTY_ACCOUNT_FORM);
-    });
-    if (ok) setFormDialog(null);
+  async function openNewAccount() {
+    setError(null);
+    const parentId = await repos.ledger.getSystemAccount("root_asset").then(
+      (root) => root?.id ?? null,
+      () => null,
+    );
+    setAccountTarget({ mode: "add", parentId });
+  }
+
+  async function handleAccountSaved(result: {
+    account: LedgerAccount;
+    created: boolean;
+    warning: string | null;
+  }) {
+    setAccountTarget(null);
+    setError(null);
+    await reloadEntities();
+    notifyAccountChange();
+    setStatus(`${result.created ? "Added" : "Updated"} account "${result.account.name}".`);
+    if (result.warning !== null) setError(result.warning);
   }
 
   async function submitCategoryForm() {
@@ -462,10 +460,9 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     });
   }
 
-  function openNew(kind: EntityKind) {
+  function openNew(kind: Exclude<EntityKind, "account">) {
     setError(null);
     if (kind === "payee") setPayeeForm(EMPTY_PAYEE_FORM);
-    else if (kind === "account") setAccountForm(EMPTY_ACCOUNT_FORM);
     else setCategoryForm(EMPTY_CATEGORY_FORM);
     setFormDialog(kind);
   }
@@ -481,17 +478,6 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       notes: payee.notes ?? "",
     });
     setFormDialog("payee");
-  }
-
-  function startAccountEdit(account: Account) {
-    setError(null);
-    setAccountForm({
-      editingId: account.id,
-      name: account.name,
-      kind: account.kind,
-      last4: account.last4 ?? "",
-    });
-    setFormDialog("account");
   }
 
   function startCategoryEdit(category: Category) {
@@ -516,6 +502,8 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         if (!(await repos.categories.archive(id))) throw new Error("Category not found.");
         setStatus("Category archived.");
       }
+    }).then((ok) => {
+      if (ok && kind === "account") notifyAccountChange();
     });
   }
 
@@ -523,7 +511,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     const target = pendingDelete;
     if (!target) return;
     setPendingDelete(null);
-    await run(async () => {
+    const ok = await run(async () => {
       if (target.kind === "payee") {
         if (!(await repos.payees.delete(target.id))) throw new Error("Payee not found.");
         setStatus("Payee deleted.");
@@ -535,6 +523,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         setStatus("Category deleted.");
       }
     });
+    if (ok && target.kind === "account") notifyAccountChange();
   }
 
   function rowActions(
@@ -543,14 +532,27 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     name: string,
     archived: boolean,
     onEdit: () => void,
+    editDisabled = false,
   ) {
     return (
       <div className="entity-row-actions">
-        <Button size="sm" aria-label={`Edit ${name}`} onClick={onEdit}>
+        <Button
+          size="sm"
+          aria-label={`Edit ${name}`}
+          onClick={onEdit}
+          disabled={editDisabled}
+          title={editDisabled ? READ_ONLY_TITLE : undefined}
+        >
           Edit
         </Button>
         {!archived && (
-          <Button size="sm" aria-label={`Archive ${name}`} onClick={() => archiveEntity(kind, id)}>
+          <Button
+            size="sm"
+            aria-label={`Archive ${name}`}
+            onClick={() => archiveEntity(kind, id)}
+            disabled={editDisabled}
+            title={editDisabled ? READ_ONLY_TITLE : undefined}
+          >
             Archive
           </Button>
         )}
@@ -559,6 +561,8 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
           variant="danger"
           aria-label={`Delete ${name}`}
           onClick={() => setPendingDelete({ kind, id, name })}
+          disabled={editDisabled}
+          title={editDisabled ? READ_ONLY_TITLE : undefined}
         >
           Delete
         </Button>
@@ -609,15 +613,28 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
 
   const accountColumns: Array<DataTableColumn<Account>> = [
     { id: "name", header: "Name", cell: (account) => account.name },
-    { id: "kind", header: "Kind", width: "sm", cell: (account) => account.kind },
+    {
+      id: "subtype",
+      header: "Subtype",
+      width: "sm",
+      cell: (account) => (account.subtype === null ? "Not set" : describeSubtype(account.subtype)),
+    },
     { id: "status", header: "Status", width: "sm", cell: (a) => statusText(a.archived) },
     {
       id: "actions",
       header: "Actions",
       width: "lg",
       cell: (account) =>
-        rowActions("account", account.id, account.name, account.archived, () =>
-          startAccountEdit(account),
+        rowActions(
+          "account",
+          account.id,
+          account.name,
+          account.archived,
+          () => {
+            setError(null);
+            setAccountTarget({ mode: "edit", accountId: account.id });
+          },
+          readOnly,
         ),
     },
   ];
@@ -646,7 +663,12 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   function newButton(kind: EntityKind) {
     return (
       <Toolbar aria-label={`${KIND_LABEL[kind]} actions`}>
-        <ToolbarButton label={`New ${KIND_LABEL[kind]}`} onClick={() => openNew(kind)} />
+        <ToolbarButton
+          label={`New ${KIND_LABEL[kind]}`}
+          onClick={() => (kind === "account" ? void openNewAccount() : openNew(kind))}
+          disabled={kind === "account" && readOnly}
+          title={kind === "account" && readOnly ? READ_ONLY_TITLE : undefined}
+        />
       </Toolbar>
     );
   }
@@ -657,7 +679,12 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         title={`No ${KIND_PLURAL[kind]} yet.`}
         description={`Create your first ${KIND_LABEL[kind]} to get started.`}
         action={
-          <Button variant="primary" onClick={() => openNew(kind)}>
+          <Button
+            variant="primary"
+            onClick={() => (kind === "account" ? void openNewAccount() : openNew(kind))}
+            disabled={kind === "account" && readOnly}
+            title={kind === "account" && readOnly ? READ_ONLY_TITLE : undefined}
+          >
             {`New ${KIND_LABEL[kind]}`}
           </Button>
         }
@@ -956,59 +983,15 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         </form>
       </Dialog>
 
-      <Dialog
-        open={formDialog === "account"}
-        title={accountForm.editingId === null ? "New account" : "Edit account"}
-        onClose={() => setFormDialog(null)}
-        footer={formFooter(
-          "account-form",
-          accountForm.editingId === null ? "Create account" : "Save account",
-        )}
-      >
-        <form
-          id="account-form"
-          className="entity-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submitAccountForm();
-          }}
-        >
-          {dialogError && <InlineAlert tone="error">{dialogError}</InlineAlert>}
-          <Field label="Name">
-            <TextInput
-              autoComplete="off"
-              value={accountForm.name}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setAccountForm((current) => ({ ...current, name: value }));
-              }}
-            />
-          </Field>
-          <Field label="Kind">
-            <Select
-              value={accountForm.kind}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setAccountForm((current) => ({ ...current, kind: value as AccountKind }));
-              }}
-            >
-              <option value="checking">Checking</option>
-              <option value="credit">Credit</option>
-              <option value="cash">Cash</option>
-            </Select>
-          </Field>
-          <Field label="Last 4 (optional)">
-            <TextInput
-              autoComplete="off"
-              value={accountForm.last4}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setAccountForm((current) => ({ ...current, last4: value }));
-              }}
-            />
-          </Field>
-        </form>
-      </Dialog>
+      {accountTarget !== null && (
+        <AccountDetailsDialog
+          repos={repos}
+          target={accountTarget}
+          allowedTypes={ACCOUNT_PARENT_TYPES}
+          onClose={() => setAccountTarget(null)}
+          onSaved={(result) => void handleAccountSaved(result)}
+        />
+      )}
 
       <Dialog
         open={formDialog === "category"}

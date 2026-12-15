@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from "react";
+import React, { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -15,6 +15,7 @@ import {
 } from "../src/core";
 import { formatCents } from "../src/ui-format";
 import { RegisterPage } from "../src/pages/RegisterPage";
+import { AccountChangesContext } from "../src/account-changes";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 let t: TestDb;
@@ -896,5 +897,639 @@ describe("RegisterPage reconcile column polish", () => {
     await waitFor(() =>
       expect(document.querySelector(`tr[data-transaction-id="${shop2.id}"]`)).toBeNull(),
     );
+  });
+});
+
+describe("RegisterPage account details", () => {
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+  function detailsButton(): HTMLButtonElement | null {
+    return screen.queryByRole("button", { name: "Account details" });
+  }
+
+  async function dialogEdit() {
+    const dialog = await screen.findByRole("dialog");
+    return within(dialog).findByRole("button", { name: "Edit" });
+  }
+
+  async function renameInDialog(user: User, name: string) {
+    await user.click(await dialogEdit());
+    await user.clear(await screen.findByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), name);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+  }
+
+  it("shows the header button only with an account and opens its details in view mode", async () => {
+    const user = userEvent.setup();
+    render(<RegisterPage repos={t.repos} />);
+    await screen.findByLabelText("Register account");
+    expect(detailsButton()).toBeNull();
+    await user.selectOptions(selector(), String(checking.id));
+    await waitForRow(opening);
+    const header = document.querySelector("header.ui-page-header") as HTMLElement;
+    const open = within(header).getByRole("button", { name: "Account details" });
+    expect(document.querySelector('[aria-label="Register actions"]')?.contains(open)).toBe(false);
+    await user.click(open);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Account details" })).toBeTruthy();
+    expect(await within(dialog).findByRole("button", { name: "Edit" })).toBeTruthy();
+  });
+
+  it("hides the button for a system account", async () => {
+    const user = userEvent.setup();
+    const equity = await sys("opening_balances");
+    expect(equity.system_role).not.toBeNull();
+    expect(equity.placeholder).toBe(false);
+    renderPage(checking.id);
+    await waitForRow(opening);
+    expect(detailsButton()).not.toBeNull();
+    cleanup();
+    await renderPicked(user, equity);
+    expect(await screen.findByRole("heading", { name: equity.name })).toBeTruthy();
+    expect(detailsButton()).toBeNull();
+  });
+
+  it("hides the button for a root account", async () => {
+    const root = await sys("root_asset");
+    renderPage(root.id);
+    await screen.findByLabelText("Register account");
+    expect(detailsButton()).toBeNull();
+  });
+
+  it("keeps register shortcuts and the Enter toolbar button inert while the dialog is open", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await selectRow(user, shop1);
+    await user.type(screen.getByLabelText("New memo"), "draft");
+    expect(button("Enter").disabled).toBe(false);
+    await user.click(detailsButton() as HTMLButtonElement);
+    await screen.findByRole("dialog");
+    await user.keyboard("{Control>}d{/Control}");
+    expect((screen.getByLabelText("New memo") as HTMLInputElement).value).toBe("draft");
+    expect(button("Enter").disabled).toBe(true);
+    expect(button("Cancel").disabled).toBe(true);
+  });
+
+  it("saves, closes, shows the new name and status, and keeps the unsaved blank-row draft", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await user.type(screen.getByLabelText("New memo"), "keep me");
+    await user.click(detailsButton() as HTMLButtonElement);
+    await renameInDialog(user, "Checking Renamed");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Checking Renamed" })).toBeTruthy(),
+    );
+    expect(screen.getByText('Updated account "Checking Renamed".')).toBeTruthy();
+    expect((await t.repos.ledger.getAccount(checking.id))?.name).toBe("Checking Renamed");
+    await waitFor(() =>
+      expect((screen.getByLabelText("New memo") as HTMLInputElement).value).toBe("keep me"),
+    );
+  });
+
+  it("keeps an unsaved inline edit across a details save", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await selectRow(user, shop1);
+    await user.click(button("Edit"));
+    const memo = (await screen.findByLabelText("Edit memo")) as HTMLInputElement;
+    await user.clear(memo);
+    await user.type(memo, "edited memo");
+    await user.click(detailsButton() as HTMLButtonElement);
+    await renameInDialog(user, "Checking Two");
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Checking Two" })).toBeTruthy());
+    await waitFor(() =>
+      expect((screen.getByLabelText("Edit memo") as HTMLInputElement).value).toBe("edited memo"),
+    );
+  });
+
+  it("shows a save warning as an error alert", async () => {
+    const user = userEvent.setup();
+    const lines = await t.repos.taxLines.list();
+    const taxLines = new Proxy(t.repos.taxLines, {
+      get(target, prop, receiver) {
+        if (prop === "setAccountTaxLine") return async () => Promise.reject(new Error("tax down"));
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    });
+    render(<RegisterPage repos={{ ...t.repos, taxLines }} initialAccountId={checking.id} />);
+    await waitForRow(shop1);
+    await user.click(detailsButton() as HTMLButtonElement);
+    await user.click(await dialogEdit());
+    await user.selectOptions(await screen.findByLabelText("Tax line"), String(lines[0].id));
+    const added = await postTransaction(t.repos.ledger, {
+      date: "2020-04-01",
+      memo: "Added meanwhile",
+      splits: [
+        { account_id: groceries.id, amount_cents: 100 },
+        { account_id: checking.id, amount_cents: -100 },
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    // This row appears only once the reload has landed; the warning must outlive it.
+    await waitForRow(added);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const alert = screen.getByText("Account saved, but the tax line was not saved: tax down");
+    expect(alert.closest('[role="alert"]')).not.toBeNull();
+  });
+
+  it("returns focus to the header button after Close and after a save", async () => {
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await user.click(detailsButton() as HTMLButtonElement);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Close" }));
+    await waitFor(() => expect(document.activeElement).toBe(detailsButton()));
+    await user.click(detailsButton() as HTMLButtonElement);
+    await renameInDialog(user, "Checking Focus");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(detailsButton()));
+  });
+});
+
+describe("RegisterPage account changes from elsewhere", () => {
+  /** Stands in for the app shell: `bump` is a change made on another page; saves here notify. */
+  function renderWithChanges(node: ReactNode) {
+    let bump!: () => void;
+    function Host() {
+      const [version, setVersion] = useState(0);
+      bump = () => setVersion((n) => n + 1);
+      return (
+        <AccountChangesContext.Provider value={{ version, notify: () => setVersion((n) => n + 1) }}>
+          {node}
+        </AccountChangesContext.Provider>
+      );
+    }
+    render(<Host />);
+    return () => act(() => bump());
+  }
+
+  // Fails if the register ignores the account version: the heading keeps the old name; or if
+  // the reload drops the unsaved blank-row draft or a selected row.
+  it("reloads the account name and keeps the draft and the selected row", async () => {
+    const user = userEvent.setup();
+    const changeElsewhere = renderWithChanges(
+      <RegisterPage repos={t.repos} initialAccountId={checking.id} />,
+    );
+    await waitForRow(shop1);
+    await selectRow(user, shop1);
+    await user.type(screen.getByLabelText("New memo"), "keep me");
+    await t.repos.ledger.updateAccount(checking.id, { name: "Changed Elsewhere" });
+    changeElsewhere();
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Changed Elsewhere" })).toBeTruthy(),
+    );
+    expect((screen.getByLabelText("New memo") as HTMLInputElement).value).toBe("keep me");
+    const row = screen.getByText(shop1.memo ?? "", { selector: "td, td *" }).closest("tr");
+    expect(row?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  // Fails if the reload caused by another page clears a warning already on screen.
+  it("keeps a save warning through a reload caused by another page", async () => {
+    const user = userEvent.setup();
+    const lines = await t.repos.taxLines.list();
+    const taxLines = new Proxy(t.repos.taxLines, {
+      get(target, prop, receiver) {
+        if (prop === "setAccountTaxLine") return async () => Promise.reject(new Error("tax down"));
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    });
+    const changeElsewhere = renderWithChanges(
+      <RegisterPage repos={{ ...t.repos, taxLines }} initialAccountId={checking.id} />,
+    );
+    await waitForRow(shop1);
+    await user.click(screen.getByRole("button", { name: "Account details" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Edit" }));
+    await user.selectOptions(await screen.findByLabelText("Tax line"), String(lines[0].id));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const warning = "Account saved, but the tax line was not saved: tax down";
+    await screen.findByText(warning);
+    await t.repos.ledger.updateAccount(checking.id, { name: "Changed After Warning" });
+    changeElsewhere();
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Changed After Warning" })).toBeTruthy(),
+    );
+    expect(screen.getByText(warning)).toBeTruthy();
+  });
+
+  // Fails if a "could not load" error outlives the successful reload another page causes.
+  it("clears a load error after a successful reload", async () => {
+    let failing = false;
+    const ledger = new Proxy(t.repos.ledger, {
+      get(target, prop, receiver) {
+        if (prop === "listSplitsForAccount") {
+          return (...args: unknown[]) =>
+            failing
+              ? Promise.reject(new Error("load boom"))
+              : (target.listSplitsForAccount as (...a: unknown[]) => Promise<unknown>)(...args);
+        }
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    });
+    const changeElsewhere = renderWithChanges(
+      <RegisterPage repos={{ ...t.repos, ledger }} initialAccountId={checking.id} />,
+    );
+    await waitForRow(shop1);
+    failing = true;
+    changeElsewhere();
+    await screen.findAllByText(/load boom/);
+    failing = false;
+    changeElsewhere();
+    await waitFor(() => expect(screen.queryAllByText(/load boom/)).toHaveLength(0));
+    await waitForRow(shop1);
+  });
+
+  // Fails if the saving register also reloads for the version change it caused (two loads).
+  it("loads once, not twice, after its own details save", async () => {
+    const user = userEvent.setup();
+    let loadCalls = 0;
+    const payees = new Proxy(t.repos.payees, {
+      get(target, prop, receiver) {
+        if (prop === "list") {
+          return (...args: unknown[]) => {
+            loadCalls += 1;
+            return (target.list as (...a: unknown[]) => Promise<unknown>)(...args);
+          };
+        }
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    });
+    renderWithChanges(
+      <RegisterPage repos={{ ...t.repos, payees }} initialAccountId={checking.id} />,
+    );
+    await waitForRow(shop1);
+    await user.click(screen.getByRole("button", { name: "Account details" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Edit" }));
+    await user.clear(await screen.findByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "Saved Here");
+    const before = loadCalls;
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Saved Here" })).toBeTruthy());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(loadCalls - before).toBe(1);
+  });
+});
+
+describe("RegisterPage drafts follow renamed accounts", () => {
+  function renderHost(onDirtyChange?: (dirty: boolean) => void) {
+    let bump!: () => void;
+    function Host() {
+      const [version, setVersion] = useState(0);
+      bump = () => setVersion((n) => n + 1);
+      return (
+        <AccountChangesContext.Provider value={{ version, notify: () => setVersion((n) => n + 1) }}>
+          <RegisterPage
+            repos={t.repos}
+            initialAccountId={checking.id}
+            onDirtyChange={onDirtyChange}
+          />
+        </AccountChangesContext.Provider>
+      );
+    }
+    render(<Host />);
+    return () => act(() => bump());
+  }
+
+  const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+  const splitsOf = async (account: LedgerAccount) =>
+    (await t.repos.ledger.listSplitsForAccount(account.id)).length;
+
+  // Fails if a blank-row transfer typed as text is not carried to the renamed account: Enter
+  // then reports "Choose a transfer account from the list." and posts nothing.
+  it("posts a blank-row transfer to the same account after it is renamed elsewhere", async () => {
+    const user = userEvent.setup();
+    const changeElsewhere = renderHost();
+    await waitForRow(shop1);
+    await typeInto(user, "New date", "2020-04-02");
+    await user.type(field("New transfer"), "Savings R");
+    await user.type(field("New withdrawal"), "10.00");
+    await t.repos.ledger.updateAccount(savings.id, { name: "Savings Renamed" });
+    changeElsewhere();
+    await waitFor(() => expect(field("New transfer").value).toBe("Assets : Savings Renamed"));
+    await user.click(field("New withdrawal"));
+    await user.keyboard("{Enter}");
+    await waitFor(async () => expect(await splitsOf(savings)).toBe(1));
+  });
+
+  // Fails if only the account's own name is followed: a renamed parent changes every path below.
+  it("follows a renamed parent folder", async () => {
+    const user = userEvent.setup();
+    const folder = await t.repos.ledger.insertAccount({
+      name: "Folder R",
+      type: "ASSET",
+      placeholder: true,
+      parent_id: (await sys("root_asset")).id,
+    });
+    const kid = await t.repos.ledger.insertAccount({
+      name: "Kid R",
+      type: "ASSET",
+      subtype: "bank",
+      parent_id: folder.id,
+    });
+    const changeElsewhere = renderHost();
+    await waitForRow(shop1);
+    await typeInto(user, "New date", "2020-04-02");
+    await user.type(field("New transfer"), "Assets : Folder R : Kid R");
+    await user.type(field("New withdrawal"), "5.00");
+    await t.repos.ledger.updateAccount(folder.id, { name: "Folder Renamed" });
+    changeElsewhere();
+    await waitFor(() =>
+      expect(field("New transfer").value).toBe("Assets : Folder Renamed : Kid R"),
+    );
+    await user.click(field("New withdrawal"));
+    await user.keyboard("{Enter}");
+    await waitFor(async () => expect(await splitsOf(kid)).toBe(1));
+  });
+
+  // Fails if text that matches no account is rewritten or cleared by a reload.
+  it("leaves text that matches no account alone", async () => {
+    const user = userEvent.setup();
+    const changeElsewhere = renderHost();
+    await waitForRow(shop1);
+    await user.type(field("New transfer"), "Nowhere Account");
+    await t.repos.ledger.updateAccount(savings.id, { name: "Savings Renamed" });
+    changeElsewhere();
+    await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(field("New transfer").value).toBe("Nowhere Account");
+  });
+
+  // Fails if an inline edit is not carried along, or its first-opened signature is not, which
+  // would turn a clean edit dirty (the page would then ask before closing the tab).
+  it("keeps an inline edit clean and savable after its transfer account is renamed", async () => {
+    const user = userEvent.setup();
+    const dirty = vi.fn();
+    const changeElsewhere = renderHost(dirty);
+    await waitForRow(shop1);
+    await selectRow(user, shop1);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(field("Edit transfer").value).toBe("Expenses : Groceries R"));
+    await t.repos.ledger.updateAccount(groceries.id, { name: "Groceries Renamed" });
+    changeElsewhere();
+    await waitFor(() => expect(field("Edit transfer").value).toBe("Expenses : Groceries Renamed"));
+    expect(dirty).not.toHaveBeenCalledWith(true);
+    await user.clear(field("Edit memo"));
+    await user.type(field("Edit memo"), "Food again");
+    await user.keyboard("{Enter}");
+    await waitFor(async () => {
+      const stored = await t.repos.ledger.getTransaction(shop1.id);
+      expect(stored?.memo).toBe("Food again");
+      expect(stored?.splits.map((s) => s.account_id).sort()).toEqual(
+        [groceries.id, checking.id].sort(),
+      );
+    });
+  });
+
+  // Fails if split lines of an edit keep the old text, so saving cannot find the account.
+  it("carries the split lines of an edit to a renamed account", async () => {
+    const user = userEvent.setup();
+    const multi = await postTransaction(t.repos.ledger, {
+      date: "2020-04-20",
+      memo: "Three way",
+      splits: [
+        { account_id: checking.id, amount_cents: -1000 },
+        { account_id: groceries.id, amount_cents: 600 },
+        { account_id: fuel.id, amount_cents: 400 },
+      ],
+    });
+    const changeElsewhere = renderHost();
+    await waitForRow(multi);
+    await selectRow(user, multi);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(field("Edit split 3 account").value).toBe("Expenses : Fuel R"));
+    await t.repos.ledger.updateAccount(fuel.id, { name: "Fuel Renamed" });
+    changeElsewhere();
+    await waitFor(() =>
+      expect(field("Edit split 3 account").value).toBe("Expenses : Fuel Renamed"),
+    );
+    await user.clear(field("Edit memo"));
+    await user.type(field("Edit memo"), "Three way again");
+    await user.keyboard("{Enter}");
+    await waitFor(async () => {
+      const stored = await t.repos.ledger.getTransaction(multi.id);
+      expect(stored?.memo).toBe("Three way again");
+      expect(stored?.splits.map((s) => s.account_id).sort()).toEqual(
+        [checking.id, groceries.id, fuel.id].sort(),
+      );
+    });
+  });
+
+  // Fails if a reload without a rename rewrites what was typed (a bare name expanded to a path).
+  it("leaves a typed bare name exactly as typed when nothing was renamed", async () => {
+    const user = userEvent.setup();
+    const changeElsewhere = renderHost();
+    await waitForRow(shop1);
+    await user.type(field("New transfer"), "Savings R");
+    changeElsewhere();
+    await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(field("New transfer").value).toBe("Savings R");
+  });
+
+  // Fails if an archived account sharing the bare name stops the remap for the selectable one.
+  it("follows a rename although an archived account shares the typed name", async () => {
+    const user = userEvent.setup();
+    const old = await t.repos.ledger.insertAccount({
+      name: "Savings R",
+      type: "ASSET",
+      subtype: "savings",
+      parent_id: (await sys("root_asset")).id,
+    });
+    await t.repos.ledger.archiveAccount(old.id);
+    const changeElsewhere = renderHost();
+    await waitForRow(shop1);
+    await user.type(field("New transfer"), "Savings R");
+    await t.repos.ledger.updateAccount(savings.id, { name: "Savings Renamed" });
+    changeElsewhere();
+    await waitFor(() => expect(field("New transfer").value).toBe("Assets : Savings Renamed"));
+  });
+
+  /** An archived "Twin" carrying a posted transaction, and a new active "Twin" beside it. */
+  async function seedTwins(threeWay: boolean) {
+    const parent = (await sys("root_asset")).id;
+    const archivedTwin = await t.repos.ledger.insertAccount({
+      name: "Twin",
+      type: "ASSET",
+      subtype: "savings",
+      parent_id: parent,
+    });
+    const tx = await postTransaction(t.repos.ledger, {
+      date: "2020-05-01",
+      memo: "On the old twin",
+      splits: threeWay
+        ? [
+            { account_id: checking.id, amount_cents: -1000 },
+            { account_id: archivedTwin.id, amount_cents: 600 },
+            { account_id: fuel.id, amount_cents: 400 },
+          ]
+        : [
+            { account_id: checking.id, amount_cents: -1000 },
+            { account_id: archivedTwin.id, amount_cents: 1000 },
+          ],
+    });
+    await t.repos.ledger.archiveAccount(archivedTwin.id);
+    const activeTwin = await t.repos.ledger.insertAccount({
+      name: "Twin",
+      type: "ASSET",
+      subtype: "savings",
+      parent_id: parent,
+    });
+    return { tx, archivedTwin, activeTwin };
+  }
+
+  async function editMemoOnly(user: User, tx: Transaction, memo: string) {
+    await user.clear(field("Edit memo"));
+    await user.type(field("Edit memo"), memo);
+    await user.keyboard("{Enter}");
+    await waitFor(async () =>
+      expect((await t.repos.ledger.getTransaction(tx.id))?.memo).toBe(memo),
+    );
+    return (await t.repos.ledger.getTransaction(tx.id))!.splits.map((x) => x.account_id).sort();
+  }
+
+  describe.each([
+    { shape: "transfer", threeWay: false },
+    { shape: "split line", threeWay: true },
+  ])("an open edit with a $shape on an archived twin", ({ threeWay }) => {
+    // Fails if the edit follows the active twin that shares the path instead of the
+    // transaction's own archived account: the stored split would move to the active one.
+    it("keeps its account when the active twin is renamed", async () => {
+      const user = userEvent.setup();
+      const dirty = vi.fn();
+      const { tx, archivedTwin, activeTwin } = await seedTwins(threeWay);
+      const changeElsewhere = renderHost(dirty);
+      await waitForRow(tx);
+      await selectRow(user, tx);
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      await waitFor(() => expect(screen.getAllByDisplayValue("Assets : Twin").length).toBe(1));
+      await t.repos.ledger.updateAccount(activeTwin.id, { name: "Twin Active" });
+      changeElsewhere();
+      await waitFor(() => expect(screen.queryByDisplayValue("Assets : Twin Active")).toBeNull());
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(screen.getAllByDisplayValue("Assets : Twin").length).toBe(1);
+      expect(dirty).not.toHaveBeenCalledWith(true);
+      const ids = await editMemoOnly(user, tx, "Still the old twin");
+      expect(ids).toContain(archivedTwin.id);
+      expect(ids).not.toContain(activeTwin.id);
+    });
+
+    // Fails if renaming the archived twin leaves the edit on the old text, which then means the
+    // active twin, or sends the text to the active twin's path.
+    it("keeps its account when the archived twin is renamed", async () => {
+      const user = userEvent.setup();
+      const dirty = vi.fn();
+      const { tx, archivedTwin, activeTwin } = await seedTwins(threeWay);
+      const changeElsewhere = renderHost(dirty);
+      await waitForRow(tx);
+      await selectRow(user, tx);
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      await waitFor(() => expect(screen.getAllByDisplayValue("Assets : Twin").length).toBe(1));
+      await t.repos.ledger.updateAccount(archivedTwin.id, { name: "Twin Old" });
+      changeElsewhere();
+      await waitFor(() => expect(screen.getAllByDisplayValue("Assets : Twin Old").length).toBe(1));
+      expect(dirty).not.toHaveBeenCalledWith(true);
+      const ids = await editMemoOnly(user, tx, "Still the old twin");
+      expect(ids).toContain(archivedTwin.id);
+      expect(ids).not.toContain(activeTwin.id);
+    });
+  });
+
+  // Fails if text of an archived account (not part of an edit) stops following its rename, i.e.
+  // if the lookup no longer falls back to all accounts.
+  it("still follows an archived account's rename in a blank row", async () => {
+    const user = userEvent.setup();
+    const old = await t.repos.ledger.insertAccount({
+      name: "Old Fund",
+      type: "ASSET",
+      subtype: "savings",
+      parent_id: (await sys("root_asset")).id,
+    });
+    await t.repos.ledger.archiveAccount(old.id);
+    const changeElsewhere = renderHost();
+    await waitForRow(shop1);
+    await user.type(field("New transfer"), "Assets : Old Fund");
+    await t.repos.ledger.updateAccount(old.id, { name: "Old Fund Renamed" });
+    changeElsewhere();
+    await waitFor(() => expect(field("New transfer").value).toBe("Assets : Old Fund Renamed"));
+  });
+
+  // Fails if two accounts that swap names make the typed path silently mean the other one.
+  it("keeps following the same account when two accounts swap names", async () => {
+    const user = userEvent.setup();
+    const other = await t.repos.ledger.insertAccount({
+      name: "Cash R",
+      type: "ASSET",
+      subtype: "cash",
+      parent_id: (await sys("root_asset")).id,
+    });
+    const changeElsewhere = renderHost();
+    await waitForRow(shop1);
+    await user.type(field("New transfer"), "Assets : Savings R");
+    await t.repos.ledger.updateAccount(savings.id, { name: "Temp" });
+    await t.repos.ledger.updateAccount(other.id, { name: "Savings R" });
+    await t.repos.ledger.updateAccount(savings.id, { name: "Cash R" });
+    changeElsewhere();
+    await waitFor(() => expect(field("New transfer").value).toBe("Assets : Cash R"));
+  });
+
+  // Fails if a kept error flag is never reset: a later reload that is not an account change
+  // (a date filter) would then keep an error the user already had a chance to read.
+  it("clears a warning on the next ordinary reload after one reload kept it", async () => {
+    const user = userEvent.setup();
+    const lines = await t.repos.taxLines.list();
+    const taxLines = new Proxy(t.repos.taxLines, {
+      get(target, prop, receiver) {
+        if (prop === "setAccountTaxLine") return async () => Promise.reject(new Error("tax down"));
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    });
+    let bump!: () => void;
+    function Host() {
+      const [version, setVersion] = useState(0);
+      bump = () => setVersion((n) => n + 1);
+      return (
+        <AccountChangesContext.Provider value={{ version, notify: () => setVersion((n) => n + 1) }}>
+          <RegisterPage repos={{ ...t.repos, taxLines }} initialAccountId={checking.id} />
+        </AccountChangesContext.Provider>
+      );
+    }
+    render(<Host />);
+    await waitForRow(shop1);
+    await user.click(screen.getByRole("button", { name: "Account details" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Edit" }));
+    await user.selectOptions(await screen.findByLabelText("Tax line"), String(lines[0].id));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const warning = "Account saved, but the tax line was not saved: tax down";
+    await screen.findByText(warning);
+    await t.repos.ledger.updateAccount(savings.id, { name: "Savings Moved" });
+    act(() => bump());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByText(warning)).toBeTruthy();
+    await typeInto(user, "From date", "2020-01-01");
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
+  // Fails if the register's own rename through Account details leaves its split line text
+  // (this account) pointing at the old name.
+  it("follows the register's own rename through Account details", async () => {
+    const user = userEvent.setup();
+    renderHost();
+    await waitForRow(shop1);
+    await user.click(screen.getByRole("button", { name: "Split" }));
+    await waitFor(() => expect(field("New split 1 account").value).toBe("Assets : Checking R"));
+    await user.click(screen.getByRole("button", { name: "Account details" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Edit" }));
+    await user.clear(await screen.findByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "Checking Own");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(field("New split 1 account").value).toBe("Assets : Checking Own"));
   });
 });

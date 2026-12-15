@@ -134,10 +134,23 @@ The rest of this section describes every page in detail.
   the active tab (on macOS ⌘W stays Close Window); Ctrl+Tab and Ctrl+Shift+Tab cycle
   tabs. The theme follows the OS, with a light/dark override under Appearance in
   Settings, plus a comfortable or compact density.
-- **Accounts page** — the account tree as a table with a toolbar (Open, Edit, New,
+- **Accounts page** — the account tree as a table with a toolbar (Open, Details, Edit, New,
   Archive, Reconcile, Opening balance, Tax lines), keyboard navigation, and a column
   chooser, with balances rolled up to a date; add, edit, and archive accounts, and set
-  opening balances. Asset and liability accounts (not
+  opening balances. Details opens the shared **Account details** dialog, which shows the account's bank
+  details (bank name, account holder, routing number, wire routing number, SWIFT code,
+  account number, phone, website, address, notes) and has an Edit button. The account
+  number is hidden except for its last four digits until you click Show; Copy buttons copy
+  the routing number, wire routing number, SWIFT code or account number, even while the
+  account number is hidden. Which fields appear depends on the subtype: credit card and
+  loan accounts call the bank "Lender" and have no routing, wire routing or SWIFT numbers;
+  an asset or liability account with no subtype needs one first; cash, placeholder,
+  income, expense and equity accounts have no bank details. If you imported an OFX or QFX
+  statement for the account and its account number is empty, the form can suggest the
+  account number and, for bank and savings accounts, the routing number; nothing is saved
+  until you choose "Use these numbers" and save. Routing numbers are checked and an
+  invalid one is not saved. The details are stored unencrypted in the book and its
+  backups. In a read-only book you can view and copy them but not change them. Asset and liability accounts (not
   placeholders) also show the reconciled balance in a Reconciled column (hovering it shows the
   last reconciled statement date, or "Never reconciled"), and the toolbar's Reconcile button opens them. An "Account view" selector offers presets (All
   accounts, Bank & cash, Credit cards, Loans, Income, Expenses) and saved views you can
@@ -151,7 +164,8 @@ The rest of this section describes every page in detail.
   accounts in the view limit funding accounts and expense accounts limit categories, on
   top of the existing filters; year-sheet exports stay unscoped.
 - **Register page** — one account's transactions in a GnuCash-style grid with a running
-  balance (negative balances in red) and a toolbar (Add transaction, Edit, Delete,
+  balance (negative balances in red), an "Account details" button in the header that opens
+  the same dialog (a rename there also updates the tab labels, open registers, and the Accounts and Manage Entities lists), and a toolbar (Add transaction, Edit, Delete,
   Duplicate, Jump, Reconcile, Enter, Cancel, Split). A blank entry row at the bottom adds
   a transaction inline: Enter posts it, Esc cancels, and Ctrl/Cmd+D duplicates the
   selected transaction into it. Existing rows edit inline; the entry row's inputs use a fixed column layout, and the
@@ -234,7 +248,9 @@ The rest of this section describes every page in detail.
   switch to another page and back; a running OCR continues meanwhile, and Statements
   refreshes its accounts and history on return.
 - **Manage Entities** — manage payees, accounts, and categories on tabs, each with a
-  search box (case- and accent-insensitive, shows "N of M", Esc clears). Selecting a row
+  search box (case- and accent-insensitive, shows "N of M", Esc clears). Adding or editing
+  an account uses the same form as the Accounts page, with a parent and a subtype, and the
+  accounts list shows each account's subtype. Selecting a row
   opens a transactions pane (date, account, payee, category, memo, amount; sortable, with
   count and total, and a notice when the list is truncated). The page opens on
   This year; a period control (This year, Year, Custom range, All time) scopes the payee
@@ -280,7 +296,7 @@ The rest of this section describes every page in detail.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and
@@ -298,7 +314,8 @@ The rest of this section describes every page in detail.
   Confirm/Cancel card in the chat and is written only when you click Confirm. The outcome
   is kept with the chat and the assistant remembers it. The chat, and any request in flight, survive switching
   to other pages; reopening restores the last conversation, and an "interrupted" notice
-  appears if a request could not finish.
+  appears if a request could not finish. Account bank details (routing and account
+  numbers included) are never available to the assistant or its SQL tool.
 - **Proposals page** — a Staged view and a History view of change sets. Accept or reject
   each item, or use Accept all and Reject all; Commit and Undo ask for confirmation. If
   the book changed since a proposal was made, the commit is refused as stale, and
