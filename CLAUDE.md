@@ -9,7 +9,8 @@ fin-app is a Tauri 2.x cross-platform desktop personal-finance app: React and Ty
 3. **GnuCash access** — any GnuCash file access follows `.claude/skills/gnucash-data-model/SKILL.md` (read-only connections for reads; lock/version/backup discipline for writes; never touch `slots`/`versions`).
 4. **Fixtures and temp dirs only** — tests use fixtures and temporary directories; never the user's real book, real GnuCash file, or real xlsx for writes.
 5. **Importers never silently drop cells** — every input cell is parsed or surfaced as unparsed; importers must not silently discard data.
-6. **Changelog with every version bump** — a PR that bumps the version adds its `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` in the same format as the existing sections, because that section becomes the GitHub release notes and the in-app update notice.
+6. **Real financial data never leaks (permanent user rule, 2026-12-15)** — nothing from a real statement, book, GnuCash file, xlsx or screenshot of one may reach an agent, a spawn package, code, tests, fixtures, docs, commits, PRs, `_memory/` or any outside service. That covers names, addresses, institutions with account digits, file names, amounts, balances, dates and payees, and any mix of them, even "just the numbers". Do not open or print the content of a real file, the orchestrator included; ask the user first, and if they agree, run a script that prints only pass/fail and counts. Invent every test value from scratch: never copy, round or shift a real one. Subagent packages repeat this rule. If real data is found where it should not be, stop, tell the user, and remove it, from unpushed commits too.
+7. **Changelog with every version bump** — a PR that bumps the version adds its `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` in the same format as the existing sections, because that section becomes the GitHub release notes and the in-app update notice.
 
 ## Orchestration
 
