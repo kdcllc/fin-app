@@ -216,8 +216,10 @@ The rest of this section describes every page in detail.
   account is chosen; choosing the account opens the import list where categories are picked
   and the import is started, with no separate Review step. A saved CSV column mapping is
   applied by itself only when it fits the file (a saved header signature that equals the
-  file's, or, for a file without a header row, columns that exist and parse); otherwise the
-  column mapping card stays open with a notice and the mapping is not applied. Once a
+  file's, or, for a file without a header row, columns that exist and parse);
+  otherwise the column mapping card stays open with a notice and the mapping is not
+  applied (an already applied mapping is kept when the chosen account's saved mapping
+  does not fit). Once a
   mapping is applied the card folds away.
   PDF statements are read automatically when you choose the file. fin-app reads the PDF's
   text layer first and stops there when the checks pass, or when the balance equation and
@@ -227,9 +229,9 @@ The rest of this section describes every page in detail.
   with thinking turned off for the request; a scanned PDF with no such model is read with
   OCR instead (when the OCR models aren't installed, fin-app downloads them first, about
   12 MB; they can also be downloaded from Settings). The best result is kept and its checks
-  are shown. Page text that is not a transaction (notes under the table, headings) is
+  are shown. Page text that is not a transaction (notes under the table) is
   folded away under a closed section; only lines that may be missed transactions (a row-like
-  line outside the table, or other text that holds an amount or a date) are listed in the
+  line outside the table, or an unread line in the table that holds an amount or a date) are listed in the
   warning "These lines may be missed transactions", and every line of a vision read is
   listed there. A vision
   read also shows "Lines per page" (lines and items not read on each page, and the bank
@@ -242,15 +244,13 @@ The rest of this section describes every page in detail.
   balances don't match, the overview says "Balances don't match" and what the
   transactions add up to against what the statement says, and when a balance is missing
   it says so; in both cases Import needs "I checked these lines against my statement"
-  ticked first, and the tick is stored with the import. When no vision model is ready
-  and the PDF did not pass the checks, the setup help (inside the PDF details when rows
+  ticked first, and the tick is stored with the import. When no vision model is ready and nothing was read, the balances don't match or a balance is missing, the setup help (inside the PDF details when rows
   were read) says why (Ollama isn't running, no model installed, no Statements model
   chosen, or the chosen model isn't installed or can't read images), shows the
   `ollama pull` command to copy when no vision model is installed, and offers "Check
   again" (and "Open AI settings", except when Ollama has no models yet), which reads the
-  PDF with the model once it is ready. If the OCR model download fails, the panel shows
-  the error and "Check again" downloads them again. When the PDF reader (the PDFium
-  library) is missing, the panel says so instead of showing an error: a development
+  PDF with the model once it is ready. If the OCR model download fails, the page shows the error and "Check again" downloads them again. When the PDF reader (the PDFium
+  library) is missing, the setup help says so instead of showing the raw error: a development
   copy shows the `node scripts/fetch-pdfium.mjs` command to copy, an installed copy says
   to reinstall fin-app, and "Check again" opens the PDF again. While a PDF
   is being read, a status line shows the current step ("Downloading the OCR models
