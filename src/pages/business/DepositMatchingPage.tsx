@@ -3,8 +3,9 @@
  * by hand, ignore deposits that are not invoice payments, and attach deposits to payments that
  * were recorded without one. All persistence goes through `src/core`; money is integer cents.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  ActionReason,
   Button,
   Checkbox,
   DataTable,
@@ -87,6 +88,7 @@ type Dialogs =
   | { kind: "payment"; payment: UnlinkedPayment };
 
 export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
+  const paymentReasonId = useId();
   const [businessId, setBusinessId] = useState<number | null>(null);
   const [data, setData] = useState<LedgerData | null>(null);
   const [showIgnored, setShowIgnored] = useState(false);
@@ -307,7 +309,7 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
         <span className="ui-toolbar-inline">
           <Button
             size="sm"
-            variant="primary"
+            variant="secondary"
             disabled={busy}
             onClick={() => void run(() => confirmMatch(repos, s), "Match confirmed.")}
           >
@@ -358,7 +360,7 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
           <span className="ui-toolbar-inline">
             <Button
               size="sm"
-              variant="primary"
+              variant="secondary"
               onClick={() => setDialog({ kind: "link", deposit: d })}
             >
               Link to invoices
@@ -532,6 +534,7 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
               <Button
                 variant="primary"
                 disabled={paymentDeposit === ""}
+                aria-describedby={paymentDeposit === "" ? paymentReasonId : undefined}
                 loading={busy}
                 onClick={() => void submitPaymentLink(dialog.payment)}
               >
@@ -553,6 +556,9 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
                   ))}
               </Select>
             </Field>
+            <ActionReason id={paymentReasonId}>
+              {paymentDeposit === "" ? "Choose a deposit to link." : null}
+            </ActionReason>
             {dialogError !== null && <InlineAlert tone="error">{dialogError}</InlineAlert>}
           </div>
         </Dialog>

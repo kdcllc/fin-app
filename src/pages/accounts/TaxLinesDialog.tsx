@@ -38,10 +38,10 @@ export function TaxLinesDialog({
       onClose={onClose}
       footer={
         <>
+          <Button onClick={onClose}>Close</Button>
           {repos !== undefined ? (
             <Button onClick={() => setExportOpen(true)}>Export TXF…</Button>
           ) : null}
-          <Button onClick={onClose}>Close</Button>
         </>
       }
     >

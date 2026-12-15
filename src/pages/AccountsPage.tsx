@@ -627,6 +627,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         <ToolbarButton
           label="New"
           icon={<Plus size={16} />}
+          variant="primary"
           disabled={readOnly}
           title={
             readOnly

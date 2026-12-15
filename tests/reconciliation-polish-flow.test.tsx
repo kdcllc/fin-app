@@ -337,7 +337,7 @@ describe("backend write failures on the Reconcile page (B15)", () => {
     render(<ReconcilePage repos={readOnlyRepos()} accountId={checking.id} onClose={() => {}} />);
     await user.click(await screen.findByLabelText(/Clear 2020-01-02/));
     expect((await screen.findByRole("alert")).textContent).toBe("The book is read-only.");
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/^Reconciled/)).toBeNull();
     expect((screen.getByLabelText(/Clear 2020-01-02/) as HTMLInputElement).checked).toBe(false);
     expect(await ownStates(opening, checking.id)).toEqual(["n"]);
   });

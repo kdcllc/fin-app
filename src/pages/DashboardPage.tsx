@@ -749,7 +749,7 @@ export function DashboardPage({
                         <ExpectedAmount cents={suggestion.expected_amount_cents} />
                       </span>
                       <Button
-                        variant="primary"
+                        variant="secondary"
                         aria-describedby={summaryId}
                         onClick={() => void handleAcceptSuggestion(suggestion)}
                       >

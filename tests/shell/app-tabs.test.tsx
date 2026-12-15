@@ -158,6 +158,9 @@ vi.mock("../../src/pages/ReconcilePage", () => ({
         <button type="button" onClick={() => (props.onClose as (id: number) => void)(3)}>
           Finish
         </button>
+        <button type="button" onClick={() => (props.onDirtyChange as (d: boolean) => void)(true)}>
+          {`Mark reconcile dirty ${String(props.accountId)}`}
+        </button>
       </section>
     );
   },
@@ -442,7 +445,7 @@ describe("tab strip", () => {
       await openDirtySavings(user);
       await user.click(screen.getByRole("button", { name: "Close Savings Z" }));
       const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
-      expect(within(dialog).getByText(/Savings Z/)).toBeTruthy();
+      expect(within(dialog).getByText(/Savings Z register has unsaved changes/)).toBeTruthy();
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.getByRole("tab", { name: "Savings Z" })).toBeTruthy();
@@ -486,6 +489,48 @@ describe("tab strip", () => {
       await user.click(screen.getByRole("button", { name: "Close Savings Z" }));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.queryByRole("tab", { name: "Savings Z" })).toBeNull();
+    });
+  });
+
+  describe("closing a Reconcile tab with unapplied edits", () => {
+    async function openReconcile(user: ReturnType<typeof userEvent.setup>) {
+      await ready();
+      await openAccounts(user);
+      await user.click(screen.getByRole("button", { name: "Reconcile Savings" }));
+      await screen.findByRole("heading", { level: 1, name: "Reconcile page 3" });
+    }
+
+    it("asks first with the reconciliation message; Cancel keeps the tab, Discard closes it", async () => {
+      const user = userEvent.setup();
+      await openReconcile(user);
+      await user.click(screen.getByRole("button", { name: "Mark reconcile dirty 3" }));
+      await user.click(screen.getByRole("button", { name: "Close Reconcile · Savings Z" }));
+      const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+      expect(within(dialog).getByText(/Savings Z reconciliation has unsaved changes/)).toBeTruthy();
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.getByRole("tab", { name: "Reconcile · Savings Z" })).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Close Reconcile · Savings Z" }));
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard" }),
+      );
+      expect(screen.queryByRole("tab", { name: "Reconcile · Savings Z" })).toBeNull();
+    });
+
+    it("a clean Reconcile tab closes at once", async () => {
+      const user = userEvent.setup();
+      await openReconcile(user);
+      await user.click(screen.getByRole("button", { name: "Close Reconcile · Savings Z" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("tab", { name: "Reconcile · Savings Z" })).toBeNull();
+    });
+
+    it("Save and close (the page's own onClose) never opens the dialog", async () => {
+      const user = userEvent.setup();
+      await openReconcile(user);
+      await user.click(screen.getByRole("button", { name: "Mark reconcile dirty 3" }));
+      await user.click(screen.getByRole("button", { name: "Finish" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("tab", { name: "Reconcile · Savings Z" })).toBeNull();
     });
   });
 

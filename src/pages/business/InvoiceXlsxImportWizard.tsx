@@ -4,6 +4,7 @@
  * "Import"; planning and commit logic live in core, this page only drives them.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeft } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { Button, Dialog, Field, InlineAlert, Money, Select, Spinner } from "../../components";
 import {
@@ -306,6 +307,7 @@ function WizardBody({
       <>
         <Button onClick={close}>Cancel</Button>
         <Button
+          icon={<ArrowLeft size={16} />}
           disabled={busy}
           onClick={() => {
             setError(null);
@@ -321,7 +323,7 @@ function WizardBody({
     );
   } else {
     footer = (
-      <Button variant="primary" onClick={onClose}>
+      <Button variant="secondary" onClick={onClose}>
         Close
       </Button>
     );

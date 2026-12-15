@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { ArrowLeft } from "lucide-react";
 import type { GnucashAccount, GnucashImportFieldDiff, GnucashImportPlan } from "../../core";
 import {
   Button,
@@ -354,7 +355,11 @@ function ImportReview({ imp, plan }: { imp: ImportState; plan: GnucashImportPlan
       )}
 
       <div className="gnucash-actions">
-        <Button disabled={importCommitting} onClick={() => imp.setImportStep("setup")}>
+        <Button
+          icon={<ArrowLeft size={16} />}
+          disabled={importCommitting}
+          onClick={() => imp.setImportStep("setup")}
+        >
           Back
         </Button>
         <Button

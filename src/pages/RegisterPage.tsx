@@ -3,7 +3,18 @@
  * a toolbar, a footer summary, a GnuCash-style blank entry row, inline edit and split
  * expansion. Data access goes through `repos` and the core barrel only.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  ArrowRightLeft,
+  Check,
+  CheckCheck,
+  Copy,
+  Pencil,
+  Plus,
+  Split,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   TransactionNotFoundError,
   deleteTransaction,
@@ -156,6 +167,8 @@ export function RegisterPage({
   onOpenRegister,
   onDirtyChange,
 }: RegisterPageProps) {
+  const newImbalanceId = useId();
+  const editImbalanceId = useId();
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
   const [payees, setPayees] = useState<Payee[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
@@ -842,6 +855,13 @@ export function RegisterPage({
     (!activeTotals.invalid && activeTotals.total === 0 && activeDraft.splits.length >= 2);
   const enterEnabled = (activeEdit !== null || blankDirty) && splitReady && !dialogOpen;
   const cancelEnabled = (activeEdit !== null || blankDirty) && !dialogOpen;
+  const hasSomethingToSave = activeEdit !== null || blankDirty;
+  const enterDescribedBy =
+    hasSomethingToSave && activeDraft.splitView && !splitReady
+      ? activeEdit !== null
+        ? editImbalanceId
+        : newImbalanceId
+      : undefined;
   const enterTitle = !(activeEdit !== null || blankDirty)
     ? "Nothing to save"
     : !splitReady
@@ -867,6 +887,7 @@ export function RegisterPage({
         placement={target === "new" ? "up" : "down"}
         imbalanceCents={totals.total}
         imbalanceInvalid={totals.invalid}
+        imbalanceId={target === "new" ? newImbalanceId : editImbalanceId}
         dateRef={target === "new" ? blankDateRef : undefined}
         autoFocus={target === "edit"}
         onChange={(patch) => updateDraft(target, (d) => ({ ...d, ...patch }))}
@@ -945,14 +966,21 @@ export function RegisterPage({
               </div>
 
               <Toolbar aria-label="Register actions">
-                <ToolbarButton label="Add transaction" onClick={focusBlank} />
+                <ToolbarButton
+                  label="Add transaction"
+                  icon={<Plus size={16} />}
+                  onClick={focusBlank}
+                />
                 <ToolbarButton
                   label="Edit"
+                  icon={<Pencil size={16} />}
                   disabled={selectedRow === null}
                   onClick={() => selectedRow !== null && requestEdit(selectedRow)}
                 />
                 <ToolbarButton
                   label="Delete"
+                  icon={<Trash2 size={16} />}
+                  variant="danger"
                   disabled={selectedRow === null}
                   onClick={() => {
                     if (selectedRow === null) return;
@@ -962,12 +990,14 @@ export function RegisterPage({
                 />
                 <ToolbarButton
                   label="Duplicate"
+                  icon={<Copy size={16} />}
                   shortcut="Ctrl+D"
                   disabled={selectedRow === null}
                   onClick={() => selectedRow !== null && duplicateIntoBlank(selectedRow)}
                 />
                 <ToolbarButton
                   label="Jump"
+                  icon={<ArrowRightLeft size={16} />}
                   disabled={jumpTarget === null || onOpenRegister === undefined}
                   title={
                     jumpTarget === null
@@ -982,6 +1012,7 @@ export function RegisterPage({
                 />
                 <ToolbarButton
                   label="Reconcile"
+                  icon={<CheckCheck size={16} />}
                   disabled={!reconcilable}
                   onClick={() => {
                     if (reconcilable) onReconcile(selectedAccount.id);
@@ -1006,18 +1037,23 @@ export function RegisterPage({
                 ))}
                 <ToolbarButton
                   label="Enter"
+                  icon={<Check size={16} />}
+                  variant="primary"
                   disabled={!enterEnabled}
+                  aria-describedby={enterDescribedBy}
                   title={enterTitle}
                   onClick={() => void save(activeEdit !== null ? "edit" : "new")}
                 />
                 <ToolbarButton
                   label="Cancel"
+                  icon={<X size={16} />}
                   disabled={!cancelEnabled}
                   title={cancelEnabled ? "Discard the entry" : "Nothing to cancel"}
                   onClick={requestCancel}
                 />
                 <ToolbarButton
                   label="Split"
+                  icon={<Split size={16} />}
                   disabled={dialogOpen}
                   title="Split the selected, edited or new transaction across accounts"
                   onClick={toggleSplit}

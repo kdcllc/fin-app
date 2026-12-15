@@ -18,8 +18,17 @@ export { DateInput } from "./DateInput";
 export type { DateInputProps } from "./DateInput";
 export { Money } from "./Money";
 export type { MoneyProps } from "./Money";
-export { StatusBar, EmptyState, Spinner, Skeleton, InlineAlert, PageHeader } from "./Feedback";
+export {
+  ActionReason,
+  StatusBar,
+  EmptyState,
+  Spinner,
+  Skeleton,
+  InlineAlert,
+  PageHeader,
+} from "./Feedback";
 export type {
+  ActionReasonProps,
   AlertTone,
   EmptyStateProps,
   InlineAlertProps,

@@ -5,6 +5,7 @@
  * `src/invoice-files.ts` bridge.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
@@ -726,7 +727,9 @@ export function InvoiceDetail({
             ))}
           </ul>
         </InlineAlert>
-        <Button onClick={onBack}>Back to invoices</Button>
+        <Button icon={<ArrowLeft size={16} />} onClick={onBack}>
+          Back to invoices
+        </Button>
       </section>
     );
   }
@@ -735,7 +738,7 @@ export function InvoiceDetail({
     <section aria-label="Invoice detail" className="invoice-detail">
       <header className="invoice-detail__header">
         <div className="invoice-detail__heading">
-          <Button variant="ghost" onClick={onBack}>
+          <Button variant="secondary" icon={<ArrowLeft size={16} />} onClick={onBack}>
             Back to invoices
           </Button>
           <h1 className="invoice-detail__title">

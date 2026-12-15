@@ -1042,7 +1042,11 @@ export function StatementsPage({
     );
   }
   const chooseButton = (
-    <Button variant="primary" disabled={busy} onClick={() => void handleChoose()}>
+    <Button
+      variant={reconcileOffer !== null && onReconcile ? "secondary" : "primary"}
+      disabled={busy}
+      onClick={() => void handleChoose()}
+    >
       Choose statement file…
     </Button>
   );

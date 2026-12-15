@@ -43,6 +43,21 @@ export function EmptyState({ title, description, icon, action }: EmptyStateProps
   );
 }
 
+export interface ActionReasonProps {
+  id: string;
+  children?: string | null;
+  className?: string;
+}
+
+/** Live region that says why an action is disabled; stays mounted, empty it takes no room. */
+export function ActionReason({ id, children, className }: ActionReasonProps) {
+  return (
+    <span id={id} role="status" className={cx("ui-action-reason", className)}>
+      {children}
+    </span>
+  );
+}
+
 export function Spinner({ label = "Loading…" }: { label?: string }) {
   return (
     <span role="status" className="ui-spinner">

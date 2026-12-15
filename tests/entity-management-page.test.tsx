@@ -336,7 +336,12 @@ describe("EntityManagementPage", () => {
       throw new Error("payees unavailable");
     };
     render(<EntityManagementPage repos={repos} />);
-    expect(screen.getByRole("status").textContent).toContain("Refreshing entities");
+    expect(
+      screen
+        .getAllByRole("status")
+        .map((el) => el.textContent)
+        .join(" "),
+    ).toContain("Refreshing entities");
     expect(screen.queryByText("No payees yet.")).toBeNull();
     expect((await screen.findByRole("alert")).textContent).toBe("payees unavailable");
     expect(screen.queryByText("No payees yet.")).toBeNull();

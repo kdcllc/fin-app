@@ -967,7 +967,7 @@ export function ChatPage({
                   {c.title}
                 </button>
                 <Button
-                  variant="ghost"
+                  variant="danger"
                   size="sm"
                   aria-label={`Delete ${c.title}`}
                   disabled={busy}

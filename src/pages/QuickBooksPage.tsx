@@ -1,6 +1,16 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useId, useRef, type RefObject } from "react";
+import { ArrowLeft } from "lucide-react";
 import type { QuickbooksFileInput, QuickbooksSourceFile, Repositories } from "../core";
-import { Button, Card, DateInput, Field, InlineAlert, PageHeader, Spinner } from "../components";
+import {
+  ActionReason,
+  Button,
+  Card,
+  DateInput,
+  Field,
+  InlineAlert,
+  PageHeader,
+  Spinner,
+} from "../components";
 import { AccountsReview } from "./quickbooks/AccountsReview";
 import { TransactionsReview } from "./quickbooks/TransactionsReview";
 import {
@@ -84,7 +94,7 @@ function PickStep({ qb, headingRef }: StepProps) {
                 <span className="quickbooks-files__name">{file.name}</span>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="secondary"
                   aria-label={`Remove ${file.name}`}
                   disabled={reading}
                   onClick={() => qb.removeFile(file.path)}
@@ -170,6 +180,7 @@ function PickStep({ qb, headingRef }: StepProps) {
 }
 
 function ReviewStep({ qb, headingRef }: StepProps) {
+  const reasonId = useId();
   const review = qb.review;
   if (review === null) return null;
   const { book, plan, existingTotals } = review;
@@ -243,23 +254,21 @@ function ReviewStep({ qb, headingRef }: StepProps) {
       {importing && <Spinner label="Backing up and importing…" />}
 
       <div className="quickbooks-actions">
-        <Button disabled={importing} onClick={qb.backToPick}>
+        <Button icon={<ArrowLeft size={16} />} disabled={importing} onClick={qb.backToPick}>
           Back to files
         </Button>
         <Button
           variant="primary"
           disabled={importing || reason !== null}
-          aria-describedby={reason !== null ? "quickbooks-import-blocked" : undefined}
+          aria-describedby={reason !== null ? reasonId : undefined}
           onClick={() => void qb.runImport()}
         >
           {`Back up and import ${plural(importCount, "transaction")}`}
         </Button>
       </div>
-      {reason !== null && (
-        <p id="quickbooks-import-blocked" className="quickbooks-note">
-          {reason}
-        </p>
-      )}
+      <ActionReason id={reasonId} className="quickbooks-note">
+        {reason}
+      </ActionReason>
     </div>
   );
 }

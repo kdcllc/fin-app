@@ -1,5 +1,6 @@
 /** Register toolbar action: apply the selected business deposit to invoices. */
 import { useEffect, useRef, useState } from "react";
+import { FileCheck } from "lucide-react";
 import { Button, Dialog, Field, Select, ToolbarButton } from "../../components";
 import { findDepositContexts, type DepositCandidate, type DepositContext } from "../../core";
 import { LinkDepositDialog } from "../../pages/business/LinkDepositDialog";
@@ -106,6 +107,7 @@ export function ApplyToInvoicesAction({
     <>
       <ToolbarButton
         label="Apply to invoices"
+        icon={<FileCheck size={16} />}
         disabled={applicableContexts.length === 0}
         title={applyTitle}
         onClick={openApplyToInvoices}
