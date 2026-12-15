@@ -77,7 +77,26 @@ All text pairs are at or above 4.5:1; `--color-border-strong` (form control bord
 
 ## Component inventory (`src/components/`, exported from `src/components/index.ts`)
 
-Button and IconButton, Toolbar and ToolbarButton, Tabs and TabPanel (a tab item takes an optional decorative `icon`, hidden from assistive tech), Card and StatCard (KPI tile), Field (its `error` renders with `role="alert"` so it is announced), TextInput, Select and Checkbox (form controls are `box-sizing: border-box`, so `width: 100%` never overflows a cell), DateInput (the shared date field: type or pick from a calendar popover; use it for every date field. The calendar button is not a tab stop — Alt+ArrowDown opens the calendar from the field — and the field is marked invalid only once the typed text can no longer become a valid date), Dialog (optional `describedBy` sets `aria-describedby`) and ConfirmDialog, OverflowMenu (a trigger button that opens an action menu: `label` is the trigger text and accessible name, `items` take `onSelect`, `tone: "danger"`, `separatorBefore` and `disabled`; ArrowDown/ArrowUp, Home/End, Escape (returns focus to the trigger) and Tab are handled), DataTable (opt-in header sorting: a column with `sortValue` is sortable, `sort` / `onSortChange` control it, header clicks cycle ascending, descending, off, and the header carries `aria-sort`), Money, ColumnChooser, and the feedback set StatusBar, EmptyState, Spinner (default label "Loading…"), Skeleton, InlineAlert and PageHeader.
+Button and IconButton, Toolbar and ToolbarButton, Tabs and TabPanel (a tab item takes an optional decorative `icon`, hidden from assistive tech), Card and StatCard (KPI tile), Field (its `error` renders with `role="alert"` so it is announced), TextInput, Select and Checkbox (form controls are `box-sizing: border-box`, so `width: 100%` never overflows a cell), DateInput (the shared date field: type or pick from a calendar popover; use it for every date field. The calendar button is not a tab stop — Alt+ArrowDown opens the calendar from the field — and the field is marked invalid only once the typed text can no longer become a valid date), Dialog (optional `describedBy` sets `aria-describedby`) and ConfirmDialog, OverflowMenu (a trigger button that opens an action menu: `label` is the trigger text and accessible name, `items` take `onSelect`, `tone: "danger"`, `separatorBefore` and `disabled`; ArrowDown/ArrowUp, Home/End, Escape (returns focus to the trigger) and Tab are handled), DataTable (opt-in header sorting: a column with `sortValue` is sortable, `sort` / `onSortChange` control it, header clicks cycle ascending, descending, off, and the header carries `aria-sort`), Money, ColumnChooser, and the feedback set StatusBar, EmptyState, Spinner (default label "Loading…"), Skeleton, InlineAlert, ActionReason and PageHeader.
+
+## Buttons and action bars
+
+Every action button is a `Button` or a `ToolbarButton`. Tabs, menu items, filter chips and names that open a record keep their own styles. `ToolbarButton` is a `Button` with roving focus, so both look the same: border, fill, `--control-height`, optional icon to the left of the text.
+
+| Variant | Use it for |
+|---------|------------|
+| `primary` | The one main action of a toolbar, section or dialog (Enter, Finish, Save, Import). Never on an action repeated on every row of a table; a toggle (`aria-pressed`) may use it to show the selected choice. When a later step has its own main action, the earlier button drops to `secondary`. |
+| `secondary` (default) | Every other action, including Cancel, Close and "Back to …". |
+| `danger` | Deleting, voiding, rejecting or discarding something, or replacing the book from a backup. Confirm it first, unless it only sets a choice that can be changed before saving. Not for Cancel. It stays red on hover. |
+| `ghost` (not on `ToolbarButton`) | Icon-only buttons and low-key actions inside a row. Never for a standalone action: it looks like plain text. |
+
+- Every `ToolbarButton` has an icon (lucide-react, `size={16}`).
+- "Back" and "Back to …" buttons that leave a page or view have an `ArrowLeft` icon, including the Back step button inside an import wizard.
+- Dialog footers put Cancel or Close first and the main action last.
+- Never put two buttons that do the same thing in one toolbar or action bar. Show the one that fits the current state. An empty list may repeat the page's create button.
+- A main action that is disabled for a reason the user can fix says why in visible text next to it, in a `role="status"` element that stays mounted. Link it with `aria-describedby`, using an id from `useId()` because several tabs can be open at once. Use the `ActionReason` component for this on new and changed screens. Register's Enter is linked to the imbalance text in the split view instead. Some older screens do not say why yet, for example Link deposit, Plan import (GnuCash), Commit accepted (Proposals) and Confirm billing (Time Log).
+
+A page whose main action must stay reachable while a long list scrolls puts its `Toolbar` in a bar that is the last element of the page, `position: sticky` at the bottom, with an opaque background and a top border. Set `padding-bottom: 0` and a `scroll-padding-block-end` on that page's `.content`, so the bar sits on the bottom edge and never covers a focused row. The Reconcile page is the example (`src/styles/pages/reconcile.css`).
 
 ## Layout rules
 

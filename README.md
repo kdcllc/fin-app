@@ -129,7 +129,7 @@ The rest of this section describes every page in detail.
 - **App shell** — a sidebar of icon-labelled pages in groups, and a tab strip: a pinned
   page tab plus closable per-account register tabs and "Reconcile · <account>" tabs that
   stay open in the background (there is no Register sidebar entry; open a register from
-  the Accounts page, from the command palette, or with Jump in a register). Closing a register tab with unsaved changes asks "Discard unsaved
+  the Accounts page, from the command palette, or with Jump in a register). Closing a register or reconcile tab with unsaved changes asks "Discard unsaved
   changes?". A command palette (Ctrl/Cmd+K) searches pages and accounts. Ctrl+W closes
   the active tab (on macOS ⌘W stays Close Window); Ctrl+Tab and Ctrl+Shift+Tab cycle
   tabs. The theme follows the OS, with a light/dark override under Appearance in
@@ -189,8 +189,11 @@ The rest of this section describes every page in detail.
   statement period with no cleared transactions; when the difference is $0.00, "Record
   empty statement" records it after a confirmation. After Finish the form resets and reads
   "Reconciled 1 transaction" or "Reconciled N transactions"; the history counts transactions (older rows show splits).
-  Balances and amounts are shown as `$` currency. Save and close keeps the session for
-  later. There are no adjustment entries.
+  Balances and amounts are shown as `$` currency. The actions sit in a bar that stays
+  visible at the bottom of the page; while Finish is unavailable during a reconciliation
+  the bar says why. Save and close also saves a changed statement date or ending balance
+  and keeps the session for later. Closing the tab with a changed statement date or ending balance asks first. Back shows only when no reconciliation is in progress.
+  There are no adjustment entries.
 - **Statements page** — import bank and card statements (OFX 1.x/2.x, QFX, CSV, PDF) into an
   asset or liability account. The account is suggested and remembered (OFX bank/account
   id; for CSV, a per-account column profile). Check the lines before importing: lines
