@@ -3,6 +3,22 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.17.0] - 2026-12-15
+
+### What's new
+- Importing a statement is now one screen. Transactions show as soon as a file is read (for a CSV file with no saved column mapping, once you map its columns). Choose an account and you can pick categories and import right there. There is no separate Review step.
+- Page text that isn't a transaction is folded away. Only lines that might be missed transactions are flagged for you to look at.
+
+### Improvements
+- Notes under the transactions table no longer make a good PDF read look failed.
+- The AI model is no longer started when the text in the PDF was read and the balances add up. When it does run, it runs with thinking off, so it answers faster.
+- The category picker now fits in narrow windows.
+- An account suggested late never replaces the account you already picked.
+- A saved CSV column mapping is applied by itself only when it fits the file, and the mapping folds away once it is applied. When a PDF's balances don't match, the overview says what the transactions add up to and what to do.
+
+### Upgrade note
+- There is no schema change in this version. Your existing data is unchanged.
+
 ## [0.16.0] - 2026-12-14
 
 ### What's new
