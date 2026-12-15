@@ -172,7 +172,7 @@ describe("StatementsPage PDF: missing PDF reader", () => {
 
     port.next = TEXT_DOC;
     await user.click(screen.getByRole("button", { name: "Check again" }));
-    await screen.findByText("All checks passed.");
+    await screen.findByText(/Balances match/);
     expect(port.extractCalls).toEqual(["/fx/statement.pdf", "/fx/statement.pdf"]);
     expect(screen.queryByText("The PDF reader isn't installed yet")).toBeNull();
     expect(methodLabel()).toBe("Text");
@@ -216,16 +216,15 @@ describe("StatementsPage PDF: automatic OCR models", () => {
 
     expect(await screen.findByText(DOWNLOAD_STATUS)).toBeTruthy();
     expect(download.fn).toHaveBeenCalledTimes(1);
-    expect(methodLabel()).toBe("OCR");
-    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    // while the models download nothing is read yet: no Details and no Read again
+    expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
+    expect(screen.queryByText("Details")).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(port.ocrCalls).toEqual([]);
 
     download.settle(null);
     await waitFor(() => expect(port.ocrCalls).toEqual([0]));
-    await screen.findByText("All checks passed.");
+    await screen.findByText(/Balances match/);
     expect(methodLabel()).toBe("OCR");
     // probed once on open and once after the download
     expect(probe).toHaveBeenCalledTimes(2);
@@ -253,7 +252,7 @@ describe("StatementsPage PDF: automatic OCR models", () => {
     expect(download.fn).toHaveBeenCalledTimes(2);
     download.settle(null);
     await waitFor(() => expect(port.ocrCalls).toEqual([0]));
-    await screen.findByText("All checks passed.");
+    await screen.findByText(/Balances match/);
     expect(methodLabel()).toBe("OCR");
     expect(screen.queryByText(FAILED_DOWNLOAD)).toBeNull();
   });
@@ -273,7 +272,7 @@ describe("StatementsPage PDF: automatic OCR models", () => {
     ocr.installed = true;
     await user.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(port.ocrCalls).toEqual([0]));
-    await screen.findByText("All checks passed.");
+    await screen.findByText(/Balances match/);
     expect(methodLabel()).toBe("OCR");
     expect(download.fn).toHaveBeenCalledTimes(1);
   });

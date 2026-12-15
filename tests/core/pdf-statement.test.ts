@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   PDF_RENDER_DPI,
   extractPdfStatement,
+  isPossibleMissedLine,
   layoutFingerprint,
+  pdfBalanceState,
   parsePdfText,
   parseStatementMoney,
   runPdfGate,
@@ -1038,5 +1040,198 @@ describe("extractPdfStatement", () => {
     expect(await suggestAccountForPdf(t.repos, first.fingerprint)).toBe(acct.id);
     await t.repos.ledger.updateAccount(acct.id, { archived: true });
     expect(await suggestAccountForPdf(t.repos, first.fingerprint)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Footnote below a closed table (single amount column, synthetic A4 layout)
+
+/** The synthetic footnote layout is an A4 page. */
+function a4Page(runs: PdfTextRun[]): PdfTextPage {
+  return { ...page(0, runs), width: 595, height: 842 };
+}
+
+function wrun(text: string, x: number, y: number, width: number): PdfTextRun {
+  return { text, x, y, width, height: 10, font_size: 10 };
+}
+
+function footnoteDoc(tail: PdfTextRun[]): PdfTextDocument {
+  const runs: PdfTextRun[] = [
+    wrun("Example Checking Statement", 52, 56, 156),
+    wrun("April 8, 2025 through May 7, 2025", 52, 90, 198),
+    wrun("DATE", 52, 180, 24),
+    wrun("DESCRIPTION", 112, 180, 66),
+    wrun("AMOUNT", 364, 180, 36),
+    wrun("BALANCE", 458, 180, 42),
+    wrun("Beginning Balance", 112, 208, 102),
+    wrun("$1,640.25", 446, 208, 54),
+    wrun("04/17", 52, 236, 30),
+    wrun("Branch Cash Deposit", 112, 236, 114),
+    wrun("1,275.40", 352, 236, 48),
+    wrun("2,915.65", 452, 236, 48),
+    wrun("Ending Balance", 112, 264, 84),
+    wrun("$2,915.65", 446, 264, 54),
+    ...tail,
+  ];
+  return doc([a4Page(runs)]);
+}
+
+const FOOTNOTE_TEXT = "$2,750.00+ minimum monthly deposits waive the fee for the whole cycle";
+
+describe("footnote below a closed table", () => {
+  it("is listed as outside text and passes the gate", () => {
+    const out = parsePdfText(
+      footnoteDoc([wrun("•", 52, 320, 6), wrun(FOOTNOTE_TEXT, 70, 320, 414)]),
+      {},
+    );
+    expect(out.status).toBe("ok");
+    expect(out.statement?.lines).toHaveLength(1);
+    expect(out.statement?.lines[0].amount_cents).toBe(127540);
+    expect(out.statement?.lines[0].date).toBe("2025-04-17");
+    const foot = out.statement?.unparsed.find((u) => u.raw.includes("minimum monthly"));
+    expect(foot?.reason).toBe("text outside the table (not a transaction row)");
+    expect(out.gate?.checks.find((c) => c.id === "coverage")).toEqual({
+      id: "coverage",
+      ok: true,
+      detail: "1 other line(s) are not transactions",
+    });
+  });
+
+  it.each([
+    ["merged run with a date", "04/18 Branch Cash Deposit 1,275.40 4,191.05"],
+    ["merged run without a date", "Branch Cash Deposit 1,275.40 4,191.05"],
+  ])("still fails coverage for a %s", (_n, text) => {
+    const out = parsePdfText(footnoteDoc([wrun(text, 52, 306, 452)]), {});
+    const cov = out.gate?.checks.find((c) => c.id === "coverage");
+    expect(cov?.ok).toBe(false);
+    expect(cov?.detail).toMatch(/^1 line may be a missed transaction \(first: page 1, line \d+\)$/);
+    expect(out.statement?.unparsed.some((u) => isPossibleMissedLine(u))).toBe(true);
+  });
+
+  it("still fails coverage for a digit-bearing unreadable date with an amount", () => {
+    const out = parsePdfText(
+      footnoteDoc([wrun("99/99", 52, 306, 30), wrun("1,275.40", 352, 306, 48)]),
+      {},
+    );
+    expect(out.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(false);
+  });
+
+  it("passes the gate for a footnote without a bullet run", () => {
+    const out = parsePdfText(footnoteDoc([wrun(FOOTNOTE_TEXT, 70, 320, 414)]), {});
+    expect(out.status).toBe("ok");
+    const foot = out.statement?.unparsed.find((u) => u.raw.includes("minimum monthly"));
+    expect(foot?.reason).toBe("text outside the table (not a transaction row)");
+  });
+
+  it("fails coverage for a merged run with a date and trailing words", () => {
+    const out = parsePdfText(
+      footnoteDoc([wrun("04/18 Branch Cash Deposit 1,275.40 pending", 52, 306, 456)]),
+      {},
+    );
+    expect(out.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(false);
+  });
+
+  it("fails coverage for a digit-bearing date band that is not date-like, with words around an amount", () => {
+    const out = parsePdfText(
+      footnoteDoc([
+        wrun("1027", 52, 306, 24),
+        wrun("Transfer fee 1,275.40 pending review", 112, 306, 392),
+      ]),
+      {},
+    );
+    expect(out.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(false);
+  });
+
+  it("reports several missed lines in the plural", () => {
+    const out = parsePdfText(footnoteDoc([wrun("35", 352, 306, 12), wrun("36", 352, 334, 12)]), {});
+    const cov = out.gate?.checks.find((c) => c.id === "coverage");
+    expect(cov?.ok).toBe(false);
+    expect(cov?.detail).toMatch(/^2 lines may be missed transactions \(first: page 1, line \d+\)$/);
+  });
+
+  it("says every line was read when nothing is unparsed", () => {
+    const out = parsePdfText(footnoteDoc([]), {});
+    expect(out.gate?.checks.find((c) => c.id === "coverage")).toEqual({
+      id: "coverage",
+      ok: true,
+      detail: "every line was read",
+    });
+  });
+
+  it("fails coverage when the credit column is left of the debit column and the line ends in an amount", () => {
+    const d = doc([
+      a4Page([
+        wrun("Example Checking Statement", 52, 56, 156),
+        wrun("April 8, 2025 through May 7, 2025", 52, 90, 198),
+        wrun("DATE", 52, 180, 24),
+        wrun("DESCRIPTION", 112, 180, 66),
+        wrun("CREDITS", 290, 180, 42),
+        wrun("DEBITS", 380, 180, 36),
+        wrun("BALANCE", 470, 180, 42),
+        wrun("Beginning Balance", 112, 208, 102),
+        wrun("$1,640.25", 458, 208, 54),
+        wrun("04/17", 52, 236, 30),
+        wrun("Branch Cash Deposit", 112, 236, 114),
+        wrun("1,275.40", 290, 236, 48),
+        wrun("2,915.65", 464, 236, 48),
+        wrun("Ending Balance", 112, 264, 84),
+        wrun("$2,915.65", 458, 264, 54),
+        wrun("Online transfer to savings account for the household repair fund", 112, 306, 384),
+        wrun("1,275.40", 380, 306, 48),
+      ]),
+    ]);
+    const out = parsePdfText(d, {});
+    expect(out.statement?.lines).toHaveLength(1);
+    expect(out.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(false);
+  });
+
+  it("does not pass the gate for a readable dated line with an amount", () => {
+    const out = parsePdfText(
+      footnoteDoc([wrun("04/18", 52, 306, 30), wrun("1,275.40", 352, 306, 48)]),
+      {},
+    );
+    expect(out.gate?.ok).toBe(false);
+  });
+
+  it.each(["35", "35.00"])("still fails coverage for a lone amount-like token %s", (tok) => {
+    const out = parsePdfText(footnoteDoc([wrun(tok, 352, 306, 6 * tok.length)]), {});
+    expect(out.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(false);
+  });
+
+  it("isPossibleMissedLine matches the coverage predicate", () => {
+    expect(
+      isPossibleMissedLine({
+        raw: "x",
+        reason: "text outside the table (not a transaction row)",
+        location: "l",
+      }),
+    ).toBe(false);
+    expect(isPossibleMissedLine({ raw: "5 apples", reason: "other", location: "l" })).toBe(false);
+    expect(isPossibleMissedLine({ raw: "on 04/18 pay", reason: "other", location: "l" })).toBe(
+      true,
+    );
+    expect(
+      isPossibleMissedLine({
+        raw: "x",
+        reason:
+          "row-like line outside the table (amount, debit, credit or balance column filled after the table closed)",
+        location: "l",
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("pdfBalanceState on a parsed document", () => {
+  it("is mismatch when both balances were read, the equation fails and the period is missing", () => {
+    const out = parsePdfText(
+      bankDoc({ period: "none", opening: "1,000.00", closing: "500.00" }),
+      {},
+    );
+    expect(out.statement?.period_start).toBeNull();
+    expect(out.gate?.checks.find((c) => c.id === "balance_equation")?.ok).toBe(false);
+    expect(pdfBalanceState(out)).toBe("mismatch");
+  });
+  it("is match for a consistent document", () => {
+    expect(pdfBalanceState(parseOk(bankDoc()))).toBe("match");
   });
 });

@@ -116,6 +116,20 @@ const MONEY_LIKE_RE = /\d[\d,]*\.\d{2}(?!\d)/;
 const DATE_LIKE_RE =
   /(?<![\d/])\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?![\d/])|\b\d{4}-\d{2}-\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/i;
 
+const ENDS_WITH_MONEY_RE = /\(?-?\$?-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}\)?-?(?:\s?(?:CR|DR))?\s*$/i;
+
+/**
+ * Prose after a table closed (a footnote): the date band has no digit, the whole line has no date,
+ * the money bands hold at least 3 words of 2+ letters and do not end in a money token.
+ */
+function isProseLine(dateBand: string, moneyBands: string, wholeLine: string): boolean {
+  if (/\d/.test(dateBand) || DATE_LIKE_RE.test(wholeLine)) return false;
+  const words = moneyBands.split(/\s+/).filter((w) => /[A-Za-z]{2,}/.test(w));
+  return (
+    words.length >= 3 && ![moneyBands, wholeLine].some((t) => ENDS_WITH_MONEY_RE.test(t.trim()))
+  );
+}
+
 function isRiskyText(text: string): boolean {
   return MONEY_LIKE_RE.test(text) || DATE_LIKE_RE.test(text);
 }
@@ -750,6 +764,14 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
       (attempt.reason === "date without an amount" || !seenHeader);
     if (attempt.kind === "bad" && !outsideDateOnly) {
       prev = null;
+      if (!tableOpen && attempt.reason.startsWith("unreadable date")) {
+        const bb = bandTexts(line, layout.columns);
+        const money = [bb.amount, bb.debit, bb.credit, bb.balance].join(" ").trim();
+        if (isProseLine(bb.date, money, line.text)) {
+          addUnparsed(line.text, OUTSIDE_TEXT_REASON, loc(line));
+          return "unparsed";
+        }
+      }
       addUnparsed(line.text, attempt.reason, loc(line));
       return "unparsed";
     }
@@ -784,7 +806,12 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
       (isRiskyText(bandText) ||
         /^[($-]*\$?[\d,]+(?:\.\d{1,2})?\)?-?(?:\s?(?:CR|DR))?$/i.test(bandText))
     ) {
-      addUnparsed(line.text, seenHeader ? OUTSIDE_ROW_REASON : OUTSIDE_TEXT_REASON, loc(line));
+      const prose = isProseLine(b.date, bandText, line.text);
+      addUnparsed(
+        line.text,
+        seenHeader && !prose ? OUTSIDE_ROW_REASON : OUTSIDE_TEXT_REASON,
+        loc(line),
+      );
       return "unparsed";
     }
     if (isRiskyText(line.text)) {
@@ -865,6 +892,13 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
 // ---------------------------------------------------------------------------
 // Gate
 
+/** An unparsed line that may be a missed transaction (the coverage check fails on it). */
+export function isPossibleMissedLine(u: UnparsedLine): boolean {
+  return (
+    u.reason === OUTSIDE_ROW_REASON || (isRiskyText(u.raw) && u.reason !== OUTSIDE_TEXT_REASON)
+  );
+}
+
 /**
  * Math gate over a parsed statement. `balances` are as the statement states them: bank as
  * written, card as the amount owed (positive). `runningBalances` align with `statement.lines`.
@@ -926,10 +960,7 @@ export function runPdfGate(
   }
 
   // coverage
-  const risky = statement.unparsed.filter(
-    (u) =>
-      u.reason === OUTSIDE_ROW_REASON || (isRiskyText(u.raw) && u.reason !== OUTSIDE_TEXT_REASON),
-  );
+  const risky = statement.unparsed.filter(isPossibleMissedLine);
   const unaccounted = coverage.total_runs - coverage.classified_runs;
   if (unaccounted !== 0) {
     checks.push({
@@ -941,7 +972,7 @@ export function runPdfGate(
     checks.push({
       id: "coverage",
       ok: false,
-      detail: `${risky.length} unparsed line(s) inside or after a table hold a date or amount and may be missed transactions, e.g. "${risky[0].raw}" (${risky[0].location}: ${risky[0].reason})`,
+      detail: `${risky.length === 1 ? "1 line may be a missed transaction" : `${risky.length} lines may be missed transactions`} (first: ${risky[0].location})`,
     });
   } else {
     checks.push({
@@ -949,8 +980,8 @@ export function runPdfGate(
       ok: true,
       detail:
         statement.unparsed.length === 0
-          ? "every text run was read"
-          : `${statement.unparsed.length} unparsed line(s) hold no date or amount and are shown for review`,
+          ? "every line was read"
+          : `${statement.unparsed.length} other line(s) are not transactions`,
     });
   }
 

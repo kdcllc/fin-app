@@ -1,5 +1,7 @@
 /** Review rules for a read PDF: when Review opens and when Import is allowed. No SQL, no I/O. */
-import type { PdfGateCheck, PdfParseOutcome } from "../pdf-types";
+import { isPossibleMissedLine } from "../pdf-statement";
+import type { PdfExtractionMethod, PdfGateCheck, PdfParseOutcome } from "../pdf-types";
+import type { UnparsedLine } from "../statement-types";
 import type { PdfReviewReadiness } from "./types";
 
 const NO_STATEMENT = "No statement could be read from this PDF.";
@@ -58,4 +60,47 @@ export function pdfImportAllowed(readiness: PdfReviewReadiness, confirmed: boole
     case "blocked":
       return false;
   }
+}
+
+/**
+ * Splits unparsed lines into those that need attention (may be missed transactions; every line of
+ * a vision read) and the rest. Order is kept; nothing is dropped.
+ */
+export function splitPdfUnparsed(
+  method: PdfExtractionMethod,
+  unparsed: readonly UnparsedLine[],
+): { attention: UnparsedLine[]; other: UnparsedLine[] } {
+  const attention: UnparsedLine[] = [];
+  const other: UnparsedLine[] = [];
+  for (const u of unparsed) {
+    if (method === "vision" || isPossibleMissedLine(u)) attention.push(u);
+    else other.push(u);
+  }
+  return { attention, other };
+}
+
+/** Whether the opening plus transactions equals the closing balance: match, mismatch or unknown. */
+export function pdfBalanceState(outcome: PdfParseOutcome | null): "match" | "mismatch" | "unknown" {
+  if (outcome === null || outcome.statement === null || outcome.gate === null) return "unknown";
+  const check = outcome.gate.checks.find((c) => c.id === "balance_equation");
+  if (check === undefined) return "mismatch";
+  if (check.ok) return "match";
+  return check.detail.endsWith("balance not found") ? "unknown" : "mismatch";
+}
+
+/**
+ * Opening plus the lines against the closing balance, as stored on the statement. Null unless the
+ * balances do not match and both are on the statement.
+ */
+export function pdfBalanceGap(
+  outcome: PdfParseOutcome | null,
+): { expected_cents: number; stated_cents: number } | null {
+  if (pdfBalanceState(outcome) !== "mismatch") return null;
+  const statement = outcome?.statement;
+  if (statement == null) return null;
+  const opening = statement.opening_balance?.amount_cents ?? null;
+  const closing = statement.ledger_balance?.amount_cents ?? null;
+  if (opening === null || closing === null) return null;
+  const sum = statement.lines.reduce((total, l) => total + l.amount_cents, 0);
+  return { expected_cents: opening + sum, stated_cents: closing };
 }

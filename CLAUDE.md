@@ -9,7 +9,8 @@ fin-app is a Tauri 2.x cross-platform desktop personal-finance app: React and Ty
 3. **GnuCash access** — any GnuCash file access follows `.claude/skills/gnucash-data-model/SKILL.md` (read-only connections for reads; lock/version/backup discipline for writes; never touch `slots`/`versions`).
 4. **Fixtures and temp dirs only** — tests use fixtures and temporary directories; never the user's real book, real GnuCash file, or real xlsx for writes.
 5. **Importers never silently drop cells** — every input cell is parsed or surfaced as unparsed; importers must not silently discard data.
-6. **Changelog with every version bump** — a PR that bumps the version adds its `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` in the same format as the existing sections, because that section becomes the GitHub release notes and the in-app update notice.
+6. **Real financial data never leaks (permanent user rule, 2026-12-15)** — nothing from a real statement, book, GnuCash file, xlsx or screenshot of one may reach an agent, a spawn package, code, tests, fixtures, docs, commits, PRs, `_memory/` or any outside service. That covers names, addresses, institutions with account digits, file names, amounts, balances, dates and payees, and any mix of them, even "just the numbers". Do not open or print the content of a real file, the orchestrator included; ask the user first, and if they agree, run a script that prints only pass/fail and counts. Invent every test value from scratch: never copy, round or shift a real one. Subagent packages repeat this rule. If real data is found where it should not be, stop, tell the user, and remove it, from unpushed commits too.
+7. **Changelog with every version bump** — a PR that bumps the version adds its `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` in the same format as the existing sections, because that section becomes the GitHub release notes and the in-app update notice.
 
 ## Orchestration
 
@@ -18,13 +19,13 @@ Feature work runs through the orchestrator/worker/evaluator system — see
 research-first topics with `/research`; distill session transcripts with `/memory-capture`.
 <!-- orchestration-kit:pointer -->
 
-The orchestration kit (`agent-kit` v2.4.1, compiler at `.claude/skills/agent-kit/`, manifest:
+The orchestration kit (`agent-kit` v2.6.0, compiler at `.claude/skills/agent-kit/`, manifest:
 `orchestration-kit.manifest.json`) is installed for **Claude Code only**:
 
 - `.claude/agents/` (`evaluator`, `qa-evaluator`, `diagnostician`,
   `implementer`, `test-writer`, `evidence-collector`, `terminal`), the orchestration skills
   under `.claude/skills/` (`feature`, `research`, `memory-capture`, `goal-criteria`,
-  `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`, `ship-pr`, `auto-loop`), and
+  `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`, `ship-pr`, `auto-loop`), and
   `.claude/ORCHESTRATION.md`.
 - Path-scoped rules in `.claude/rules/` (`rust-backend.md`, `typescript-ui.md`, `tests.md`)
   load when a touched file matches their `paths:` globs.
@@ -51,7 +52,7 @@ The orchestration kit (`agent-kit` v2.4.1, compiler at `.claude/skills/agent-kit
 
 Re-run `/agent-kit` to upgrade the kit or re-pin models when providers rotate names.
 
-**No `fable` for subagents (permanent user rule, 2026-12-08)**: never spawn a subagent on `fable` — pass `model: opus` for frontier-tier subagents (and for fix-cycle 3, which the kit map pins to `fable`) and log `opus` as the requested model. Kit files (`agent-kit-models.map.md`, `.claude/agents/*.md`) still pin `fable` until `/agent-kit` is re-run to re-pin frontier → `opus`; the explicit spawn argument overrides them meanwhile. Resuming an agent that was started on `fable` counts as using `fable` — spawn a fresh `opus` agent instead.
+**No `fable` for subagents (permanent user rule, 2026-12-08)**: never spawn a subagent on `fable` — pass `model: opus` for frontier-tier subagents and log `opus` as the requested model. The kit map and agents pin frontier (and fix-cycle 3) to `opus`; keep it that way on every `/agent-kit` re-run. Resuming an agent that was started on `fable` counts as using `fable` — spawn a fresh `opus` agent instead.
 
 **Kit guard**: kit-owned files are read-only for agents (`_kit/kit-guard.sh` hook);
 `bash .claude/skills/agent-kit/bin/emit.sh --check` reports edited kit files.

@@ -129,7 +129,7 @@ describe("StatementsPage PDF: default OCR model download", () => {
     await chooseScan(user);
 
     await waitFor(() => expect(port.ocrCalls).toEqual([0]));
-    await screen.findByText("All checks passed.");
+    await screen.findByText(/Balances match/);
     expect(mocks.download).toHaveBeenCalledTimes(1);
     expect(probe).toHaveBeenCalledTimes(2);
     expect(screen.getByText("OCR", { selector: ".statements-flag" })).toBeTruthy();

@@ -85,6 +85,8 @@ async function askJson(
     images?: string[];
     schema: JsonSchema;
     numCtx: number;
+    /** Known model capabilities; `think: false` is sent unless known and lacking "thinking". */
+    capabilities?: string[] | null;
     /** A cancelled reply while this is aborted throws `PdfCancelledError`. */
     signal?: AbortSignal;
   },
@@ -101,6 +103,9 @@ async function askJson(
     format: req.schema,
     options: { numCtx: req.numCtx, temperature: 0 },
   };
+  if (!Array.isArray(req.capabilities) || req.capabilities.includes("thinking")) {
+    request.think = false;
+  }
   let streamed = "";
   let streamError: string | null = null;
   let result: LlmChatResult;
@@ -118,7 +123,10 @@ async function askJson(
   }
   if (streamError !== null) throw new PdfAiError(streamError);
   const text = (result.message.content !== "" ? result.message.content : streamed).trim();
-  if (text === "") throw new PdfAiError("The model returned an empty reply.");
+  if (text === "")
+    throw new PdfAiError(
+      "The model gave no answer. Try Read again, or choose another Statements model in Settings → AI assistant.",
+    );
   const unfenced = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   try {
     return JSON.parse(unfenced) as unknown;
@@ -312,6 +320,7 @@ export async function learnPdfLayout(
     user: text,
     schema: LAYOUT_SCHEMA,
     numCtx: LAYOUT_NUM_CTX,
+    capabilities: options?.capabilities,
   });
   try {
     return validateLayout(reply, width);
@@ -462,6 +471,7 @@ export async function readPdfVisionRaw(
       images,
       schema: VISION_SCHEMA,
       numCtx: VISION_NUM_CTX,
+      capabilities: options?.capabilities,
       signal,
     });
     checkAborted();

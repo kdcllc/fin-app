@@ -528,6 +528,36 @@ describe("readPdfVisionRaw", () => {
     sha256: "ab".repeat(32),
   });
 
+  it.each<[string, string[] | null | undefined, boolean]>([
+    ["with thinking", ["completion", "vision", "thinking"], true],
+    ["null", null, true],
+    ["absent", undefined, true],
+    ["without thinking", ["completion", "vision"], false],
+  ])("vision requests: think for capabilities %s", async (_n, capabilities, sent) => {
+    const provider = scripted([body()]);
+    await readPdfVisionRaw(provider, "m", fakePort(), scanned(1), "/x.pdf", { capabilities });
+    const req = provider.requests[0];
+    if (sent) expect(req.think).toBe(false);
+    else expect("think" in req).toBe(false);
+  });
+
+  it("layout requests send think false unless capabilities lack thinking", async () => {
+    const a = scripted([layoutJson()]);
+    await learnPdfLayout(a, "m", headerlessDoc());
+    expect(a.requests[0].think).toBe(false);
+    const b = scripted([layoutJson()]);
+    await learnPdfLayout(b, "m", headerlessDoc(), { capabilities: ["completion"] });
+    expect("think" in b.requests[0]).toBe(false);
+  });
+
+  it("an empty reply gives the new message as a PdfAiError", async () => {
+    const err = await learnPdfLayout(scripted(["  "]), "m", headerlessDoc()).catch((e) => e);
+    expect(err).toBeInstanceOf(PdfAiError);
+    expect(err.message).toBe(
+      "The model gave no answer. Try Read again, or choose another Statements model in Settings → AI assistant.",
+    );
+  });
+
   it("returns the raw chunks with page ranges, fingerprint and content hash", async () => {
     const provider = scripted([body(), body({ statement_kind: "bank", lines: [] })]);
     const raw = await readPdfVisionRaw(provider, "m", fakePort(), scanned(5), "/x.pdf", {

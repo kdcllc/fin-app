@@ -227,13 +227,14 @@ workflow, so workers use them on the right layers.
 | `skills/memory-capture` | Turns finished chat sessions into searchable session summaries |
 | `skills/{goal,task,qa}-criteria` | Evaluation checklists (goal evaluation includes devil's advocate) |
 | `skills/test-ladder` | New → impacted tests mid-cycle; full suites at cycle end; regression proof for guarding tests |
+| `skills/dispatch-budget` | Per-spawn token budget, context cap and context contract, with scaffolding that scales by tier |
 | `skills/align-docs` | Phase 6: evaluator-gated sync of all docs to shipped code |
 | `skills/ship-pr` | Phase 7: approval-gated delivery to GitHub, Azure DevOps, GitLab, or a hand-over |
 | `skills/auto-loop` + `_loop/` + `_memory/loop/backlog.md` | The autonomous loop (optional) |
 | `skills/agent-kit-models.map.md` | The model map, the only place model IDs live |
 | `_kit/log-spawn.sh`, `_kit/memory.sh`, `_kit/trace-lint.sh` (+ `.cmd` launchers) | Orchestration-log writer, memory store CLI, and consumer-trace lint |
 | `_kit/kit-guard.sh` (+ `.cmd`) | Optional guard that stops agents from editing kit-owned files, with Claude Code and Cursor hook configs |
-| `_kit/hook-log.sh` (+ `.cmd`) | Optional stop, subagent-stop and (Claude Code only) `StopFailure` telemetry for Claude Code and Cursor, logged to `_memory/work/hooks/events.jsonl` |
+| `_kit/hook-log.sh` (+ `.cmd`) | Optional stop, subagent-stop and (Claude Code only) `StopFailure` telemetry for Claude Code and Cursor, logged to `_memory/work/hooks/events.jsonl`, with token usage by agent type (Claude Code, needs `jq`) |
 | `_memory/` | Tracked memory records plus gitignored scratch space |
 | `ORCHESTRATION.md` | The architecture doc, filled in for your project |
 | `orchestration-kit.manifest.json` | File hashes and your embedded answers, for clean upgrades |
@@ -258,6 +259,13 @@ that never fall back *up* to a pricier tier, the fix-cycle rotation table, and a
 policy. When providers rename models, re-run `/agent-kit` and you're current. The research
 behind the split is in
 [multi-harness-upgrade.md](https://github.com/kdcllc/skills/blob/master/_memory/research/multi-harness-upgrade.md).
+
+**Dispatch budgets.** Each spawn carries a token budget, a context cap and a context contract
+(inputs and outputs), and the prompt gets denser as the tier gets cheaper: frontier roles get
+thin prompts, light and fast workers get full scaffolding. The idea comes from the FreeHand paper
+([arXiv 2612.02442v2](https://arxiv.org/abs/2612.02442v2), project
+[microsoft/FreeHand](https://github.com/microsoft/FreeHand)); see
+[reference/freehand.md](reference/freehand.md) for what the kit took and left.
 
 ## Upgrading an installed project
 

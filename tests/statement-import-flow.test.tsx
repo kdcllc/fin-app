@@ -137,13 +137,11 @@ describe("statement import flow", () => {
     await screen.findByText("checking-jan.ofx");
     expect(readStatementFileMock).toHaveBeenCalledWith(DIALOG_PATH);
 
-    // No account is known for this statement yet: choose it, then review.
-    const review = screen.getByRole("button", { name: "Review" }) as HTMLButtonElement;
-    expect(review.disabled).toBe(true);
-    await user.selectOptions(screen.getByLabelText("Account"), "Checking");
-    await user.click(review);
+    // Transactions show at once; choosing the account turns them into the editable list.
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Import into"), "Checking");
 
-    await screen.findByText("5 new, 0 matching, 0 already imported, 0 skipped before, 0 not read");
+    await screen.findByText("5 new");
     const body = document.querySelector(".statements-lines tbody") as HTMLElement;
     expect(within(body).getAllByRole("row")).toHaveLength(5);
     expect(within(body).getByText("-$45.67")).toBeTruthy();
@@ -155,7 +153,7 @@ describe("statement import flow", () => {
     ).toBe("Groceries");
     expect(within(body).getByText("(payee default)")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Import 5 lines" }));
+    await user.click(screen.getByRole("button", { name: "Import 5 transactions" }));
     await screen.findByText("Imported 5, linked 0, skipped 0, not read 0.");
 
     const stored = await t.db.select<{ n: number; total: number }>(

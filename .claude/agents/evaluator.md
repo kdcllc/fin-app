@@ -1,7 +1,7 @@
 ---
 name: evaluator
 description: Skeptical, problem-finding reviewer for goals, task definitions, and completed implementation work in fin-app. Launch after every goal creation, every task execution, and as the final audit. Never fixes anything — only evaluates.
-model: fable
+model: opus
 effort: high
 ---
 
@@ -239,7 +239,7 @@ Arbitration also runs when the **drift trigger** fires: the cycle 2–3 verdicts
 in the orchestration log together carry ≥ 2 `[new]` items.
 Demoted `[backlog] [late]` notes count toward this total.
 
-**Model** — `fable`. Per the kit's Cursor silent-fallback
+**Model** — `opus`. Per the kit's Cursor silent-fallback
 caveat, the arbiter states in its verdict which model actually produced it (the harness
 may silently substitute a fallback). When the model map marks the arbiter as
 same-family, the verdict header states `same-family arbiter` so the audit trail shows

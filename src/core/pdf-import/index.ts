@@ -17,7 +17,13 @@ export type {
 } from "./types";
 export { DEFAULT_VISION_PULL, VISION_MODEL_CANDIDATES } from "./types";
 export { assembleVisionStatement, majorityKind } from "./vision";
-export { pdfImportAllowed, pdfReviewReadiness } from "./review";
+export {
+  pdfBalanceGap,
+  pdfBalanceState,
+  pdfImportAllowed,
+  pdfReviewReadiness,
+  splitPdfUnparsed,
+} from "./review";
 export {
   PDF_ENGINE_MISSING,
   diagnosePdfSetup,

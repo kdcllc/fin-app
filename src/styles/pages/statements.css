@@ -1,5 +1,4 @@
 /* Statements page (fintech card layout). */
-
 .statements-page {
   display: flex;
   flex-direction: column;
@@ -51,10 +50,6 @@
   gap: var(--space-3);
 }
 
-.statements-file-name {
-  overflow-wrap: anywhere;
-}
-
 .statements-field {
   margin-top: var(--space-3);
   max-width: 24rem;
@@ -88,10 +83,6 @@
   align-items: end;
 }
 
-.statements-unparsed {
-  border-left: 4px solid var(--color-warning);
-}
-
 .statements-flag {
   display: inline-block;
   padding: 0 var(--space-2);
@@ -116,17 +107,7 @@
   color: var(--color-text-muted);
 }
 
-/* PDF statement panel */
-.statements-pdf__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.statements-pdf__notice {
-  margin: var(--space-3) 0 0;
-}
+/* PDF read: balance checks and actions */
 
 .statements-pdf__checks {
   margin: var(--space-3) 0 0;
@@ -146,21 +127,6 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.statements-pdf__facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--space-1) var(--space-4);
-  margin: var(--space-3) 0 0;
-}
-
-.statements-pdf__facts dt {
-  color: var(--color-text-muted);
-}
-
-.statements-pdf__facts dd {
-  margin: 0;
-}
-
 .statements-pdf__actions {
   display: flex;
   flex-wrap: wrap;
@@ -169,21 +135,8 @@
   margin-top: var(--space-3);
 }
 
-.statements-pdf__hint {
-  color: var(--color-accent);
-  font-size: var(--text-sm);
-  text-decoration: underline;
-}
-
-.statements-pdf__status,
-.statements-pdf__retry-hint {
-  margin: var(--space-3) 0 0;
-  font-size: var(--text-sm);
-}
-
 /* Prose stays readable at full page width. */
-.statements-hint,
-.statements-pdf__status {
+.statements-hint {
   max-inline-size: 70ch;
 }
 
@@ -192,36 +145,7 @@
   max-inline-size: 70ch;
 }
 
-/* PDF import module: readiness, setup help and page summary */
-.statements-pdf__readiness {
-  margin: var(--space-3) 0 0;
-  max-inline-size: 70ch;
-}
-
-.statements-pdf__readiness p {
-  margin: 0;
-}
-
-.statements-pdf__readiness ul {
-  margin: var(--space-1) 0 0;
-  padding-inline-start: var(--space-4);
-}
-
-.statements-pdf__readiness--ready {
-  color: var(--color-positive);
-  font-weight: var(--font-weight-semibold);
-}
-
-.statements-pdf__readiness--warnings {
-  border-left: 4px solid var(--color-warning);
-  padding-inline-start: var(--space-3);
-}
-
-.statements-pdf__readiness--confirm,
-.statements-pdf__readiness--blocked {
-  border-left: 4px solid var(--color-negative);
-  padding-inline-start: var(--space-3);
-}
+/* PDF import module: setup help and page summary */
 
 .statements-pdf-setup {
   margin-top: var(--space-3);
@@ -282,4 +206,239 @@
 .statements-pdf-pages__empty {
   color: var(--color-warning);
   font-weight: var(--font-weight-semibold);
+}
+
+/* One-screen import: overview, unread lines, lines table, details */
+.statements-overview .ui-card__title {
+  min-width: 0;
+}
+
+.statements-overview__name {
+  display: block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statements-overview__headline {
+  margin: 0;
+  font-weight: var(--font-weight-semibold);
+}
+
+.statements-overview__headline--ok {
+  color: var(--color-positive);
+}
+
+.statements-overview__headline--neutral {
+  color: var(--color-text);
+}
+
+.statements-overview__headline--warn {
+  color: var(--color-warning);
+}
+
+.statements-overview__busy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.statements-overview__elapsed {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.statements-overview__warnings {
+  margin-top: var(--space-2);
+  padding-inline-start: var(--space-3);
+  border-left: 4px solid var(--color-warning);
+  max-inline-size: 70ch;
+}
+
+.statements-overview__warnings-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.statements-overview__warnings ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+}
+
+.statements-overview__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.statements-unread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  min-width: 0;
+}
+
+.statements-unread__attention {
+  padding-inline-start: var(--space-3);
+  border-left: 4px solid var(--color-warning);
+}
+
+.statements-unread__title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.statements-unread__list {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.statements-unread__list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.statements-unread__location {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.statements-unread__raw,
+.statements-unread__reason {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.statements-unread__reason {
+  color: var(--color-text-muted);
+}
+
+.statements-unread__other p {
+  margin: var(--space-1) 0 0;
+  max-inline-size: 70ch;
+  color: var(--color-text-muted);
+}
+
+.statements-unread__other summary,
+.statements-details summary {
+  width: fit-content;
+  min-height: 1.5rem;
+  min-width: 1.5rem;
+  cursor: pointer;
+  color: var(--color-accent);
+}
+
+.statements-unread__other summary:focus-visible,
+.statements-details summary:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.statements-details {
+  margin-top: var(--space-3);
+}
+
+.statements-details__body {
+  margin-top: var(--space-2);
+  min-width: 0;
+}
+
+.statements-details__method {
+  margin: 0;
+}
+
+.statements-overview .ui-card__actions {
+  flex-shrink: 0;
+}
+
+/* Lines table fits the narrowest window: Date, Amount and Action shrink to their content,
+   Category has a fixed share and Payee takes the rest. */
+.statements-lines .ui-table {
+  table-layout: auto;
+}
+
+.statements-lines .ui-table th,
+.statements-lines .ui-table td {
+  overflow-wrap: normal;
+}
+
+.statements-lines:not(.statements-lines--wide) .ui-table td:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+
+.statements-lines .ui-table td:first-child {
+  white-space: nowrap;
+}
+
+.statements-lines .ui-col--sm {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.statements-lines .ui-col--xs {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.statements-lines .ui-col--md {
+  width: 9rem;
+}
+
+.statements-lines .ui-col--lg {
+  width: 11rem;
+  max-width: 11rem;
+}
+
+.statements-lines .ui-col--fill {
+  width: auto;
+  min-width: 7rem;
+}
+
+.statements-lines .ui-input,
+.statements-lines td:last-child .ui-select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+/* The Action select keeps the width of its longest option. */
+.statements-lines td:not(:last-child) .ui-select {
+  width: auto;
+}
+
+.statements-lines--wide .ui-table {
+  min-width: 62rem;
+}
+
+.statements-target .statements-hint {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: var(--control-height);
+  margin: 0;
+}
+
+.statements-csv__fold {
+  margin-top: 0;
+}
+
+.statements-csv__mismatch,
+.statements-overview__note {
+  margin: var(--space-2) 0;
 }

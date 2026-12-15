@@ -193,7 +193,7 @@ The rest of this section describes every page in detail.
   later. There are no adjustment entries.
 - **Statements page** — import bank and card statements (OFX 1.x/2.x, QFX, CSV, PDF) into an
   asset or liability account. The account is suggested and remembered (OFX bank/account
-  id; for CSV, a per-account column profile). Review every line before committing: lines
+  id; for CSV, a per-account column profile). Check the lines before importing: lines
   already imported or skipped before are flagged, and a line with the same amount within
   ±3 days of an existing transaction can be linked to it instead of imported again. The
   counterpart account is suggested (payee default, then last used, then Uncategorized).
@@ -211,30 +211,46 @@ The rest of this section describes every page in detail.
   imported, OFX/QFX/CSV files over 10 MiB are refused, PDFs over 25 MiB or 60 pages are
   refused, and investment (INVSTMTRS) statements are not
   imported.
-  PDF statements are read into the same review, automatically when you choose the file.
-  fin-app reads the PDF's text layer first and stops there when the checks (balance
-  equation, running balance, statement period, and coverage) pass. Otherwise it reads
-  the pages with the Statements model when that is a local Ollama model that reads
-  images; a scanned PDF with no such model is read with OCR instead (when the OCR models
-  aren't installed, fin-app downloads them first, about 12 MB; they can also be
-  downloaded from Settings). The best result is kept and its checks are shown. A vision
+  Every format opens on one screen: the transactions appear as soon as the file is read
+  (for a CSV file with no saved column mapping, once its columns are mapped), before an
+  account is chosen; choosing the account opens the import list where categories are picked
+  and the import is started, with no separate Review step. A saved CSV column mapping is
+  applied by itself only when it fits the file (a saved header signature that equals the
+  file's, or, for a file without a header row, columns that exist and parse);
+  otherwise the column mapping card stays open with a notice and the mapping is not
+  applied (an already applied mapping is kept when the chosen account's saved mapping
+  does not fit). Once a
+  mapping is applied the card folds away.
+  PDF statements are read automatically when you choose the file. fin-app reads the PDF's
+  text layer first and stops there when the checks pass, or when the balance equation and
+  running balance pass and at least one transaction was read (only coverage or the
+  statement period failed); the vision model is not started then. Otherwise it reads the
+  pages with the Statements model when that is a local Ollama model that reads images,
+  with thinking turned off for the request; a scanned PDF with no such model is read with
+  OCR instead (when the OCR models aren't installed, fin-app downloads them first, about
+  12 MB; they can also be downloaded from Settings). The best result is kept and its checks
+  are shown. Page text that is not a transaction (notes under the table) is
+  folded away under a closed section; only lines that may be missed transactions (a row-like
+  line outside the table, or an unread line in the table that holds an amount or a date) are listed in the
+  warning "These lines may be missed transactions", and every line of a vision read is
+  listed there. A vision
   read also shows "Lines per page" (lines and items not read on each page, and the bank
   or card label the model gave it); the statement is assembled as bank or card by the
   majority of those labels, and choosing an asset or liability target account
   re-assembles it as bank or card without a new model call. "Read again" reads the
   pages with the vision model again and keeps the better result (with no model ready
-  it repeats the whole read). Review opens for any PDF a statement was read from: when
-  only checks other than the balance equation fail, Review lists them and the import
-  goes ahead; when the balance equation fails or a balance is missing, Import needs
-  "I checked these lines against my statement" ticked first, and the tick is stored
-  with the import. When no vision model is ready and the PDF did not pass the checks,
-  the panel says why (Ollama isn't running, no model installed, no Statements model
+  it repeats the whole read). A PDF a statement was read from always shows its rows: when
+  only checks other than the balance equation fail, the import goes ahead; when the
+  balances don't match, the overview says "Balances don't match" and what the
+  transactions add up to against what the statement says, and when a balance is missing
+  it says so; in both cases Import needs "I checked these lines against my statement"
+  ticked first, and the tick is stored with the import. When no vision model is ready and nothing was read, the balances don't match or a balance is missing, the setup help (inside the PDF details when rows
+  were read) says why (Ollama isn't running, no model installed, no Statements model
   chosen, or the chosen model isn't installed or can't read images), shows the
   `ollama pull` command to copy when no vision model is installed, and offers "Check
   again" (and "Open AI settings", except when Ollama has no models yet), which reads the
-  PDF with the model once it is ready. If the OCR model download fails, the panel shows
-  the error and "Check again" downloads them again. When the PDF reader (the PDFium
-  library) is missing, the panel says so instead of showing an error: a development
+  PDF with the model once it is ready. If the OCR model download fails, the page shows the error and "Check again" downloads them again. When the PDF reader (the PDFium
+  library) is missing, the setup help says so instead of showing the raw error: a development
   copy shows the `node scripts/fetch-pdfium.mjs` command to copy, an installed copy says
   to reinstall fin-app, and "Check again" opens the PDF again. While a PDF
   is being read, a status line shows the current step ("Downloading the OCR models

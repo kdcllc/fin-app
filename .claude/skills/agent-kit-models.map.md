@@ -17,7 +17,7 @@ Resolved 2026-11-27 for Claude Code (the only targeted harness): aliases `fable`
 
 | Tier | Claude Code |
 |------|-------------|
-| `frontier` | fable |
+| `frontier` | opus |
 | `light` | sonnet |
 | `fast` | haiku |
 
@@ -26,11 +26,21 @@ repeats the light ID).
 
 Reasoning-effort pins: evaluators (`evaluator`, `qa-evaluator`) `high`, `diagnostician` `xhigh`, `implementer`/`test-writer`/`evidence-collector` `medium`, `terminal` `low` — Claude Code `effort:` frontmatter. Never quote the YAML `model:` value — a quoted or unresolvable value silently falls back to the parent model.
 
+## Dispatch budgets
+
+| Tier | scaffold | budget_tokens | context_cap (bytes) |
+|------|----------|---------------|---------------------|
+| `frontier` | thin | 40000 | 12000 |
+| `light` | full | 20000 | 10000 |
+| `fast` | full | 4000 | 2000 |
+
+The numbers are provisional defaults derived from logged spawns (method in the agent-kit `reference/freehand.md`). `log-spawn.sh` only warns when a spawn exceeds them; it never blocks. `scaffold` comes from the optional answers key `scaffold: {frontier, light, fast}` (`thin|full`; default thin/full/full).
+
 ## Fallback chains
 
 | Tier | Chain (first available wins) |
 |------|------------------------------|
-| `frontier` | fable → opus → sonnet → (omit pin — harness default) |
+| `frontier` | opus → sonnet → (omit pin — harness default) |
 | `light` | sonnet → haiku → (omit pin — harness default) |
 | `fast` | haiku → sonnet → (omit pin — harness default) |
 
@@ -76,7 +86,7 @@ A model blind to its own class of mistake rarely fixes it on retry. Rotate:
 |-----------|-------------------|
 | 1 | `sonnet` (normal) |
 | 2 | `opus` — same-family rotation (reduced diversity); Claude Code runs Anthropic models only |
-| 3 | `fable` |
+| 3 | `opus` — same as cycle 2 (project rule: no `fable` for subagents) |
 
 **Same-family rotation.** When no different-family model at comparable tier is reachable
 on a harness, fix cycle 2 may pin a different same-family model (see the table above) and
@@ -90,8 +100,8 @@ When fix cycles are exhausted (cycle 3, or earlier on early ladder entry), the c
 
 | Ladder step | Model pin |
 |-------------|-----------|
-| Diagnosis-driven implementation attempt (rung 4) | `fable` |
-| Evaluator arbitration mode (rung 5) | `fable` — same-family arbiter (reduced independence) |
+| Diagnosis-driven implementation attempt (rung 4) | `opus` |
+| Evaluator arbitration mode (rung 5) | `opus` — same-family arbiter (reduced independence) |
 
 **Same-family arbiter.** When no different-family frontier model is reachable on a
 harness, `frontier_alt_family` may equal `frontier` with `arbiter_same_family: true`

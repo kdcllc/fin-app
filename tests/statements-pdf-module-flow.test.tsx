@@ -77,7 +77,7 @@ const HEADERLESS: PdfTextDocument = {
         run("-4.50", 400, 160),
         run("01/10/2024", 40, 180),
         run("PAYROLL", 120, 180),
-        run("2,000.00", 400, 180),
+        run("1,640.25", 400, 180),
         run("Ending Balance", 120, 220),
         run("2,995.50", 400, 220),
       ],
@@ -87,10 +87,46 @@ const HEADERLESS: PdfTextDocument = {
   sha256: "ef".repeat(32),
 };
 
+/** The synthetic bank-columns document with its closing balance changed, so the totals differ. */
+function withClosing(text: string): PdfTextDocument {
+  const doc = loadRuns("bank-columns");
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => ({
+      ...p,
+      runs: p.runs.map((r) => (r.text === "$5,757.35" ? { ...r, text } : r)),
+    })),
+  };
+}
+
+/** The off-by-ten document without its period line: the statement then stores no balances. */
+function withoutPeriod(): PdfTextDocument {
+  const doc = withClosing("$5,767.35");
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => ({
+      ...p,
+      runs: p.runs.filter((r) => !r.text.startsWith("Statement Period")),
+    })),
+  };
+}
+
+/** The same document without its closing balance amount. */
+function withoutClosing(): PdfTextDocument {
+  const doc = loadRuns("bank-columns");
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => ({ ...p, runs: p.runs.filter((r) => r.text !== "$5,757.35") })),
+  };
+}
+
 const DOCS: Record<string, PdfTextDocument> = {
+  "/fx/no-period.pdf": withoutPeriod(),
+  "/fx/no-closing.pdf": withoutClosing(),
+  "/fx/off-by-ten.pdf": withClosing("$5,767.35"),
   "/fx/bank-columns.pdf": loadRuns("bank-columns"),
   "/fx/bank-columns-scan.pdf": loadRuns("bank-columns-scan"),
-  /** The user's six-page scan: vision reads it in two requests of three pages. */
+  /** A synthetic six-page scan: vision reads it in two requests of three pages. */
   "/fx/scan6.pdf": { ...loadRuns("bank-columns-scan"), page_count: 6 },
   "/fx/headerless.pdf": HEADERLESS,
 };
@@ -187,16 +223,16 @@ function visionReply(name: string): string {
 }
 
 /**
- * The user's case: pages 1-3 labelled bank, pages 4-6 labelled card; opening 2000.00, one line
- * of 2080.00 (on page 5, inside the card-labelled chunk), closing 4080.00.
+ * Mixed labels: pages 1-3 labelled bank, pages 4-6 labelled card; opening 1640.25, one line
+ * of 1275.40 (on page 5, inside the card-labelled chunk), closing 2915.65.
  */
-const USER_CASE: string[] = [
-  chunkReply({ kind: "bank", period_start: "2026-11-01", opening: "2,000.00", lines: [] }),
+const SYNTHETIC_SCAN: string[] = [
+  chunkReply({ kind: "bank", period_start: "2026-11-01", opening: "1,640.25", lines: [] }),
   chunkReply({
     kind: "card",
     period_end: "2026-11-30",
-    closing: "4,080.00",
-    lines: [{ date: "2026-11-20", description: "PAYROLL DEPOSIT", amount: "2,080.00", page: 5 }],
+    closing: "2,915.65",
+    lines: [{ date: "2026-11-20", description: "PAYROLL DEPOSIT", amount: "1,275.40", page: 5 }],
   }),
 ];
 
@@ -298,7 +334,7 @@ async function choose(user: ReturnType<typeof userEvent.setup>, path: string) {
 }
 
 async function accountSelect(): Promise<HTMLSelectElement> {
-  return (await screen.findByLabelText("Account")) as HTMLSelectElement;
+  return (await screen.findByLabelText("Import into")) as HTMLSelectElement;
 }
 
 function button(name: string | RegExp): HTMLButtonElement {
@@ -306,25 +342,30 @@ function button(name: string | RegExp): HTMLButtonElement {
 }
 
 function methodFlag(): string {
-  const flag = document.querySelector(".statements-pdf .statements-flag");
+  const flag = document.querySelector(".statements-details .statements-flag");
   return flag?.textContent ?? "";
 }
 
-/** The check lines of the panel, e.g. "✓Passed Balance equation: …". */
+/** The check lines inside Details, e.g. "✓Passed Balance equation: …". */
 function checkLines(): string[] {
   return within(screen.getByLabelText("Balance checks"))
     .getAllByRole("listitem")
     .map((li) => li.textContent ?? "");
 }
 
-/** The panel's Period / Opening balance / Closing balance / Parsed lines facts. */
+/** The overview card's Period / Opening balance / Closing balance / Parsed lines. */
 function facts(): Record<string, string> {
-  const dl = document.querySelector(".statements-pdf__facts");
-  if (dl === null) return {};
+  const headline = document.querySelector(".statements-overview__headline")?.textContent ?? "";
+  const facts = document.querySelector(".statements-overview__facts")?.textContent ?? "";
   const out: Record<string, string> = {};
-  const dts = Array.from(dl.querySelectorAll("dt"));
-  const dds = Array.from(dl.querySelectorAll("dd"));
-  dts.forEach((dt, i) => (out[dt.textContent ?? ""] = dds[i]?.textContent ?? ""));
+  const lines = /(\d+) transactions?/.exec(headline);
+  if (lines !== null) out["Parsed lines"] = lines[1];
+  const period = /(\d{4}-\d{2}-\d{2} – \d{4}-\d{2}-\d{2})/.exec(facts);
+  if (period !== null) out.Period = period[1];
+  const opening = /Opening balance (-?\$[\d,.]+)/.exec(facts);
+  if (opening !== null) out["Opening balance"] = opening[1];
+  const closing = /Closing balance (-?\$[\d,.]+)/.exec(facts);
+  if (closing !== null) out["Closing balance"] = closing[1];
   return out;
 }
 
@@ -356,8 +397,11 @@ async function splitsOf(accountId: number) {
   );
 }
 
-/** Reads the user's six-page scan with vision and waits for the result. */
-async function readUserCase(user: ReturnType<typeof userEvent.setup>, provider: ScriptedProvider) {
+/** Reads the synthetic six-page scan with vision and waits for the result. */
+async function readSyntheticScan(
+  user: ReturnType<typeof userEvent.setup>,
+  provider: ScriptedProvider,
+) {
   renderPage(fakePort(), { llm: visionLlm(provider) });
   await choose(user, "/fx/scan6.pdf");
   await waitFor(() => expect(methodFlag()).toBe("Vision"));
@@ -381,10 +425,10 @@ afterEach(() => {
 });
 
 describe("PDF statement module flow", () => {
-  it("A: the user's bank/card scan is read by vision on open and imports one 2080.00 line", async () => {
+  it("A: a bank/card scan is read by vision on open and imports one 1275.40 line", async () => {
     const user = userEvent.setup();
-    const provider = scripted(USER_CASE);
-    await readUserCase(user, provider);
+    const provider = scripted(SYNTHETIC_SCAN);
+    await readSyntheticScan(user, provider);
 
     // vision ran by itself: two requests (pages 1-3, 4-6), no button was pressed
     expect(provider.requests).toHaveLength(2);
@@ -393,33 +437,31 @@ describe("PDF statement module flow", () => {
     const checks = checkLines();
     expect(checks.length).toBeGreaterThan(0);
     expect(checks.every((c) => c.includes("✓") && !c.includes("✗"))).toBe(true);
-    expect(screen.queryByRole("table", { name: "Lines that could not be read" })).toBeNull();
+    expect(screen.queryByText("These lines may be missed transactions")).toBeNull();
     expect(facts()).toMatchObject({
       Period: "2026-11-01 – 2026-11-30",
-      "Opening balance": "$2,000.00",
-      "Closing balance": "$4,080.00",
+      "Opening balance": "$1,640.25",
+      "Closing balance": "$2,915.65",
       "Parsed lines": "1",
     });
 
-    const review = button("Review");
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
     await user.selectOptions(await accountSelect(), "Checking Q");
-    expect(review.disabled).toBe(false);
-    await user.click(review);
     const importButton = (await screen.findByRole("button", {
-      name: "Import 1 lines",
+      name: "Import 1 transaction",
     })) as HTMLButtonElement;
     expect(importButton.disabled).toBe(false);
     expect(screen.queryByLabelText("I checked these lines against my statement")).toBeNull();
 
     await user.click(importButton);
     await screen.findByText(/^Imported 1, linked 0/);
-    expect(await splitsOf(checking.id)).toEqual([{ amount_cents: 208000 }]);
+    expect(await splitsOf(checking.id)).toEqual([{ amount_cents: 127540 }]);
     const txns = await t.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM transactions", []);
     expect(txns[0].n).toBe(1);
     expect(provider.requests).toHaveLength(2);
   });
 
-  it("B: unbalanced vision lines open Review, and Import needs the tick, which is stored", async () => {
+  it("B: unbalanced vision lines show the transactions, and Import needs the tick, which is stored", async () => {
     const user = userEvent.setup();
     const provider = scripted([UNBALANCED]);
     renderPage(fakePort(), { llm: visionLlm(provider) });
@@ -428,13 +470,12 @@ describe("PDF statement module flow", () => {
     expect(checkLines().some((c) => c.includes("✗") && c.includes("Balance equation"))).toBe(true);
 
     await user.selectOptions(await accountSelect(), "Checking Q");
-    const review = button("Review");
-    expect(review.disabled).toBe(false);
-    await user.click(review);
     const tick = (await screen.findByLabelText(
       "I checked these lines against my statement",
     )) as HTMLInputElement;
-    const importButton = button("Import 1 lines");
+    const importButton = (await screen.findByRole("button", {
+      name: "Import 1 transaction",
+    })) as HTMLButtonElement;
     expect(tick.checked).toBe(false);
     expect(importButton.disabled).toBe(true);
 
@@ -449,6 +490,70 @@ describe("PDF statement module flow", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0].checks_json).toContain('"confirmed_by_user":true');
+  });
+
+  it("B2: unbalanced lines say what the transactions add up to, before and after an account is chosen", async () => {
+    const user = userEvent.setup();
+    const provider = scripted([UNBALANCED]);
+    renderPage(fakePort(), { llm: visionLlm(provider) });
+    await choose(user, "/fx/bank-columns-scan.pdf");
+    await waitFor(() => expect(methodFlag()).toBe("Vision"));
+    const note = () => document.querySelector(".statements-overview__note")?.textContent ?? "";
+    const gap =
+      /^With the opening balance, the transactions add up to \$[\d,.]+, but the statement says \$[\d,.]+\. Check the rows, then tick the box above Import\.$/;
+    expect(note()).toMatch(gap);
+    await user.selectOptions(await accountSelect(), "Checking Q");
+    await screen.findByLabelText("I checked these lines against my statement");
+    expect(note()).toMatch(gap);
+  });
+
+  it("B3: with rows read and an AI model missing, the setup help sits inside Details", async () => {
+    const user = userEvent.setup();
+    const probe = vi.fn(async (): Promise<PdfSetupProbeResult> => ({
+      input: {
+        reachable: false,
+        reachable_detail: null,
+        models: null,
+        chosen_model: null,
+        hardware: null,
+      },
+      ocr_installed: false,
+      vision: null,
+    }));
+    renderPage(fakePort(), { probe });
+    await choose(user, "/fx/off-by-ten.pdf");
+    const help = await screen.findByText("Ollama isn't running");
+    const details = document.querySelector(".statements-details") as HTMLElement;
+    expect(details.contains(help)).toBe(true);
+    expect(within(details).getByText("An AI model can try reading this file again.")).toBeTruthy();
+    expect(document.querySelector(".statements-overview__note")?.textContent).toBe(
+      "With the opening balance, the transactions add up to $5,757.35, but the statement says $5,767.35. Check the rows, then tick the box above Import.",
+    );
+  });
+
+  it("B4: a missing closing balance says so, before and after an account is chosen", async () => {
+    const user = userEvent.setup();
+    renderPage(fakePort(), {});
+    await choose(user, "/fx/no-closing.pdf");
+    const note = () => document.querySelector(".statements-overview__note")?.textContent ?? "";
+    const text =
+      "The opening or closing balance was not found. Check the rows, then tick the box above Import.";
+    await waitFor(() => expect(note()).toBe(text));
+    await user.selectOptions(await accountSelect(), "Checking Q");
+    await screen.findByLabelText("I checked these lines against my statement");
+    expect(note()).toBe(text);
+  });
+
+  it("B5: a mismatch without stored balances asks to check the rows against the statement", async () => {
+    const user = userEvent.setup();
+    renderPage(fakePort(), {});
+    await choose(user, "/fx/no-period.pdf");
+    const note = () => document.querySelector(".statements-overview__note")?.textContent ?? "";
+    const text = "Check the rows against your statement, then tick the box above Import.";
+    await waitFor(() => expect(note()).toBe(text));
+    await user.selectOptions(await accountSelect(), "Checking Q");
+    await screen.findByRole("button", { name: /^Import/ });
+    expect(note()).toBe(text);
   });
 
   it("C: Ollama unreachable shows setup help; Check again then reads with vision by itself", async () => {
@@ -486,8 +591,9 @@ describe("PDF statement module flow", () => {
 
     expect(await screen.findByText("Ollama isn't running")).toBeTruthy();
     expect(methodFlag()).toBe("Text");
+    expect(document.querySelector(".statements-details")?.textContent).not.toContain("running");
+    expect(document.querySelector(".statements-overview__note")).toBeNull();
     expect(provider.requests).toHaveLength(0);
-    expect(button("Review").disabled).toBe(true);
     await user.click(button("Open AI settings"));
     expect(opened).toEqual(["settings"]);
 
@@ -547,9 +653,9 @@ describe("PDF statement module flow", () => {
   it("F: choosing a card account re-assembles the read as card with no new model call", async () => {
     const user = userEvent.setup();
     await insertCard();
-    const provider = scripted(USER_CASE);
-    await readUserCase(user, provider);
-    expect(facts()["Opening balance"]).toBe("$2,000.00");
+    const provider = scripted(SYNTHETIC_SCAN);
+    await readSyntheticScan(user, provider);
+    expect(facts()["Opening balance"]).toBe("$1,640.25");
 
     await user.selectOptions(await accountSelect(), "Visa Q");
     await waitFor(() =>
@@ -564,15 +670,14 @@ describe("PDF statement module flow", () => {
     );
     expect(provider.requests).toHaveLength(2);
     expect(facts()).toMatchObject({
-      "Opening balance": "-$2,000.00",
-      "Closing balance": "-$4,080.00",
+      "Opening balance": "-$1,640.25",
+      "Closing balance": "-$2,915.65",
       "Parsed lines": "1",
     });
 
-    await user.click(button("Review"));
     const lines = within(await screen.findByRole("table", { name: "Statement lines" }));
-    expect(lines.getByText("-$2,080.00")).toBeTruthy();
-    expect(lines.queryByText("$2,080.00")).toBeNull();
+    expect(lines.getByText("-$1,275.40")).toBeTruthy();
+    expect(lines.queryByText("$1,275.40")).toBeNull();
     expect(provider.requests).toHaveLength(2);
   });
 
@@ -606,26 +711,25 @@ describe("PDF statement module flow", () => {
     expect(checkLines().every((c) => c.includes("✓"))).toBe(true);
   });
 
-  it("H: choosing no account returns to the majority kind with no model call and closes Review", async () => {
+  it("H: choosing no account returns to the majority kind with no model call and returns to the preview", async () => {
     const user = userEvent.setup();
     await insertCard();
-    const provider = scripted(USER_CASE);
-    await readUserCase(user, provider);
+    const provider = scripted(SYNTHETIC_SCAN);
+    await readSyntheticScan(user, provider);
 
     await user.selectOptions(await accountSelect(), "Visa Q");
     await waitFor(() => expect(pageLabels()[1]).toBe("labelled bank, read as card"));
-    await user.click(button("Review"));
-    expect(await screen.findByRole("table", { name: "Statement lines" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Import 1 transaction" })).toBeTruthy();
 
     await user.selectOptions(await accountSelect(), "");
     await waitFor(() => expect(pageLabels()).toEqual(BANK_READ_LABELS));
     expect(facts()).toMatchObject({
-      "Opening balance": "$2,000.00",
-      "Closing balance": "$4,080.00",
+      "Opening balance": "$1,640.25",
+      "Closing balance": "$2,915.65",
     });
     expect(provider.requests).toHaveLength(2);
-    expect(screen.queryByRole("table", { name: "Statement lines" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Import \d+ lines$/ })).toBeNull();
-    expect(button("Review").disabled).toBe(true);
+    // no account: the same table is the read-only preview, with no Import button
+    expect(screen.getByText("Choose an account to pick categories and import.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Import \d+ transactions?$/ })).toBeNull();
   });
 });

@@ -30,22 +30,22 @@ function read(pageCount: number, chunks: VisionChunkRaw[]): VisionRawRead {
   return { page_count: pageCount, chunks, fingerprint: "vision", content_hash: "ab".repeat(32) };
 }
 
-/** The user's statement: pages 1-3 labelled bank, pages 4-6 labelled card. */
-function usersCase(): VisionRawRead {
+/** A synthetic statement: pages 1-3 labelled bank, pages 4-6 labelled card. */
+function syntheticMixedRead(): VisionRawRead {
   return read(6, [
-    chunk(1, 3, "bank", { period_start: "2026-11-01", opening_balance: "2,000.00" }),
+    chunk(1, 3, "bank", { period_start: "2026-11-01", opening_balance: "1,640.25" }),
     chunk(4, 6, "card", {
       period_end: "2026-11-30",
-      closing_balance: "4,080.00",
-      lines: [{ date: "2026-11-15", description: "DEPOSIT", amount: "2,080.00", page: 5 }],
+      closing_balance: "2,915.65",
+      lines: [{ date: "2026-11-15", description: "DEPOSIT", amount: "1,275.40", page: 5 }],
     }),
   ]);
 }
 
 // ---------------------------------------------------------------------------
 describe("assembleVisionStatement", () => {
-  it("assembles the user's bank/card-labelled statement to ok with nothing unparsed", () => {
-    const raw = usersCase();
+  it("assembles a bank/card-labelled statement to ok with nothing unparsed", () => {
+    const raw = syntheticMixedRead();
     const { outcome, page_summary } = assembleVisionStatement(raw, majorityKind(raw));
     expect(majorityKind(raw)).toBe("bank");
     expect(outcome.status).toBe("ok");
@@ -56,7 +56,7 @@ describe("assembleVisionStatement", () => {
     expect(outcome.gate?.ok).toBe(true);
     expect(outcome.gate?.checks.find((c) => c.id === "balance_equation")).toMatchObject({
       ok: true,
-      detail: "opening 2000.00 + transactions 2080.00 = closing 4080.00",
+      detail: "opening 1640.25 + transactions 1275.40 = closing 2915.65",
     });
     expect(outcome.gate?.checks.find((c) => c.id === "coverage")).toMatchObject({
       ok: true,
@@ -71,15 +71,15 @@ describe("assembleVisionStatement", () => {
     expect(outcome.statement.lines).toHaveLength(1);
     expect(outcome.statement.lines[0]).toMatchObject({
       date: "2026-11-15",
-      amount_cents: 208000,
+      amount_cents: 127540,
       payee: "DEPOSIT",
     });
-    expect(outcome.statement.lines[0].line_key).toMatch(/^pdf:2026-11-15:208000:[0-9a-f]{8}:0$/);
+    expect(outcome.statement.lines[0].line_key).toMatch(/^pdf:2026-11-15:127540:[0-9a-f]{8}:0$/);
     expect(outcome.statement.opening_balance).toEqual({
-      amount_cents: 200000,
+      amount_cents: 164025,
       date: "2026-11-01",
     });
-    expect(outcome.statement.ledger_balance).toEqual({ amount_cents: 408000, date: "2026-11-30" });
+    expect(outcome.statement.ledger_balance).toEqual({ amount_cents: 291565, date: "2026-11-30" });
     expect(page_summary.map((r) => [r.page, r.kind_label, r.kind_mismatch])).toEqual([
       [1, "bank", false],
       [2, "bank", false],
@@ -92,7 +92,7 @@ describe("assembleVisionStatement", () => {
 
   it("never turns a label mismatch into an unparsed item, for either kind", () => {
     for (const kind of ["bank", "card"] as const) {
-      const { outcome, page_summary } = assembleVisionStatement(usersCase(), kind);
+      const { outcome, page_summary } = assembleVisionStatement(syntheticMixedRead(), kind);
       expect(outcome.unparsed).toEqual([]);
       expect(outcome.statement?.unparsed).toEqual([]);
       expect(outcome.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(true);
@@ -101,22 +101,22 @@ describe("assembleVisionStatement", () => {
   });
 
   it("follows the kind argument: card flips line signs and balances", () => {
-    const bank = assembleVisionStatement(usersCase(), "bank").outcome;
-    const card = assembleVisionStatement(usersCase(), "card").outcome;
+    const bank = assembleVisionStatement(syntheticMixedRead(), "bank").outcome;
+    const card = assembleVisionStatement(syntheticMixedRead(), "card").outcome;
     expect(bank.status).toBe("ok");
     expect(card.status).toBe("ok");
     if (bank.status !== "ok" || card.status !== "ok") return;
     expect(bank.layout.sign).toBe("bank");
     expect(card.layout.sign).toBe("card");
-    expect(bank.statement.lines[0].amount_cents).toBe(208000);
-    expect(card.statement.lines[0].amount_cents).toBe(-208000);
-    expect(card.statement.lines[0].line_key).toMatch(/^pdf:2026-11-15:-208000:[0-9a-f]{8}:0$/);
-    expect(bank.statement.opening_balance?.amount_cents).toBe(200000);
-    expect(card.statement.opening_balance?.amount_cents).toBe(-200000);
-    expect(bank.statement.ledger_balance?.amount_cents).toBe(408000);
-    expect(card.statement.ledger_balance?.amount_cents).toBe(-408000);
+    expect(bank.statement.lines[0].amount_cents).toBe(127540);
+    expect(card.statement.lines[0].amount_cents).toBe(-127540);
+    expect(card.statement.lines[0].line_key).toMatch(/^pdf:2026-11-15:-127540:[0-9a-f]{8}:0$/);
+    expect(bank.statement.opening_balance?.amount_cents).toBe(164025);
+    expect(card.statement.opening_balance?.amount_cents).toBe(-164025);
+    expect(bank.statement.ledger_balance?.amount_cents).toBe(291565);
+    expect(card.statement.ledger_balance?.amount_cents).toBe(-291565);
     expect(card.gate.checks.find((c) => c.id === "balance_equation")?.detail).toBe(
-      "opening 2000.00 - transactions -2080.00 = closing 4080.00",
+      "opening 1640.25 - transactions -1275.40 = closing 2915.65",
     );
   });
 
@@ -154,10 +154,10 @@ describe("assembleVisionStatement", () => {
   });
 
   it("is deterministic: the same input gives deep-equal results", () => {
-    const a = assembleVisionStatement(usersCase(), "bank");
-    const b = assembleVisionStatement(usersCase(), "bank");
+    const a = assembleVisionStatement(syntheticMixedRead(), "bank");
+    const b = assembleVisionStatement(syntheticMixedRead(), "bank");
     expect(b).toEqual(a);
-    const raw = usersCase();
+    const raw = syntheticMixedRead();
     const snapshot = JSON.stringify(raw);
     assembleVisionStatement(raw, "card");
     expect(JSON.stringify(raw)).toBe(snapshot);
