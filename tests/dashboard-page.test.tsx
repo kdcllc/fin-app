@@ -23,6 +23,12 @@ vi.mock("../src/core", async (importOriginal) => {
 import { DashboardPage } from "../src/pages/DashboardPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
+/** Pins only Date so user-event timers keep running; afterEach restores real timers. */
+function pinClock(): void {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-05-15T12:00:00"));
+}
+
 const NO_DEFINITIONS = "No recurring definitions yet. Add one above or accept a suggestion below.";
 const NO_SUGGESTIONS =
   "No suggestions right now. Import more history or add recurring bills manually.";
@@ -55,6 +61,7 @@ describe("DashboardPage", () => {
   afterEach(() => {
     fixtureDb?.close();
     fixtureDb = null;
+    vi.useRealTimers();
     cleanup();
   });
 
@@ -351,6 +358,7 @@ describe("DashboardPage", () => {
   });
 
   it("dismisses a suggestion", async () => {
+    pinClock();
     const t = db();
     const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
     const power = await t.repos.payees.insert({
@@ -380,6 +388,7 @@ describe("DashboardPage", () => {
   });
 
   it("persists accepted and edited suggestions deterministically across remount", async () => {
+    pinClock();
     const t = db();
     const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
     const power = await t.repos.payees.insert({
@@ -471,6 +480,7 @@ describe("DashboardPage", () => {
   });
 
   it("rejects an invalid suggestion edit with an alert", async () => {
+    pinClock();
     const t = db();
     const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
     const power = await t.repos.payees.insert({
