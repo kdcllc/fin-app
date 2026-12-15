@@ -82,6 +82,12 @@ const TEXT_UNBALANCED = () => textDoc(bankRuns({ closing: "2,875.26" }));
 /** gate_failed, only running_balance fails: a statement with a passing balance equation. */
 const TEXT_BALANCED_FAIL = () =>
   textDoc(bankRuns({ rows: BANK_ROWS.map((r, i) => (i === 1 ? { ...r, bal: "2,995.51" } : r)) }));
+/** gate_failed, only coverage fails: a row-like stray amount after the table. */
+const TEXT_COVERAGE_ONLY = () =>
+  textDoc([...bankRuns(), run("35", X.debit, 400), run("Thank you", X.date, 420)]);
+/** gate_failed with no lines: a table header and no rows, closing equals opening. */
+const TEXT_ZERO_LINES = () =>
+  textDoc([...bankRuns({ rows: [], closing: "1,000.00" }), run("35", X.debit, 400)]);
 /** unknown_layout: text but no table header. */
 const TEXT_NO_TABLE = () => textDoc([run("Just a letter, no table here.", 40, 40)]);
 
@@ -211,6 +217,36 @@ describe("runPdfImport: text step", () => {
     expect(out.vision).toBeNull();
     expect(out.kind).toBeNull();
     expect(out.page_summary).toBeNull();
+  });
+
+  it("keeps a coverage-only text failure with balances that add up, with no model call", async () => {
+    const port = fakePort(TEXT_COVERAGE_ONLY());
+    const provider = fakeProvider([{ content: visionJson() }]);
+    const out = await runPdfImport(t.repos, port, "a.pdf", { vision: vision(provider) });
+    expect(out.outcome.status).toBe("gate_failed");
+    const checks = out.outcome.gate?.checks ?? [];
+    expect(checks.filter((c) => !c.ok).map((c) => c.id)).toEqual(["coverage"]);
+    expect(provider.requests).toHaveLength(0);
+    expect(statuses(out)).toEqual(["text:gate_failed"]);
+  });
+
+  it("the zero-line fixture is a gate-failed statement with no lines", async () => {
+    const out = await runPdfImport(t.repos, fakePort(TEXT_ZERO_LINES()), "a.pdf");
+    expect(out.outcome.status).toBe("gate_failed");
+    expect(out.outcome.statement?.lines).toHaveLength(0);
+  });
+
+  it.each([
+    ["a failed balance equation", TEXT_UNBALANCED],
+    ["a failed running balance", TEXT_BALANCED_FAIL],
+    ["a gate-failed statement with zero lines", TEXT_ZERO_LINES],
+  ])("still runs vision for %s", async (_n, doc) => {
+    const provider = fakeProvider([{ content: visionJson() }]);
+    const out = await runPdfImport(t.repos, fakePort(doc()), "a.pdf", {
+      vision: vision(provider),
+    });
+    expect(provider.requests).toHaveLength(1);
+    expect(out.steps.map((s) => s.step)).toEqual(["text", "vision"]);
   });
 
   it("without vision, returns the text failure and never runs OCR on a text PDF", async () => {

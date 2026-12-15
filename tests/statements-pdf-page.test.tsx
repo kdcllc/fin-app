@@ -65,7 +65,7 @@ const HEADERLESS: PdfTextDocument = {
         run("-4.50", 400, 160),
         run("01/10/2024", 40, 180),
         run("PAYROLL", 120, 180),
-        run("2,000.00", 400, 180),
+        run("1,640.25", 400, 180),
         run("Ending Balance", 120, 220),
         run("2,995.50", 400, 220),
       ],
@@ -202,7 +202,7 @@ async function choose(user: ReturnType<typeof userEvent.setup>, path: string) {
 }
 
 async function findAccountSelect(): Promise<HTMLSelectElement> {
-  return (await screen.findByLabelText("Account")) as HTMLSelectElement;
+  return (await screen.findByLabelText("Import into")) as HTMLSelectElement;
 }
 
 function buttonNames(): string[] {
@@ -211,8 +211,11 @@ function buttonNames(): string[] {
 
 async function importAll(user: ReturnType<typeof userEvent.setup>, count: number) {
   await user.selectOptions(await findAccountSelect(), "Checking Q");
-  await user.click(screen.getByRole("button", { name: "Review" }));
-  await user.click(await screen.findByRole("button", { name: `Import ${count} lines` }));
+  await user.click(
+    await screen.findByRole("button", {
+      name: `Import ${count} ${count === 1 ? "transaction" : "transactions"}`,
+    }),
+  );
   await screen.findByText(new RegExp(`^Imported ${count}, linked 0`));
 }
 
@@ -254,7 +257,7 @@ vi.mock("../src/import-archive", () => ({
   })),
 }));
 
-/** A six-page scan: the user's statement, read by vision in two chunks of three pages. */
+/** A synthetic six-page scan: read by vision in two chunks of three pages. */
 const SCAN6: PdfTextDocument = { ...loadRuns("bank-columns-scan"), page_count: 6 };
 DOCS["/fx/scan6.pdf"] = SCAN6;
 
@@ -277,21 +280,21 @@ function chunkReply(fields: {
   });
 }
 
-/** The user's case: pages 1-3 labelled bank, pages 4-6 labelled card; 2000.00 + 2080.00 = 4080.00. */
-const USER_CASE: string[] = [
+/** Mixed labels: pages 1-3 labelled bank, pages 4-6 labelled card; 1640.25 + 1275.40 = 2915.65. */
+const SYNTHETIC_SCAN: string[] = [
   chunkReply({
     kind: "bank",
     period_start: "2026-11-01",
-    opening: "2,000.00",
+    opening: "1,640.25",
     lines: [
-      { date: "2026-11-03", description: "PAYROLL", amount: "2,000.00", page: 1 },
+      { date: "2026-11-03", description: "PAYROLL", amount: "1,195.40", page: 1 },
       { date: "2026-11-10", description: "REFUND", amount: "50.00", page: 2 },
     ],
   }),
   chunkReply({
     kind: "card",
     period_end: "2026-11-30",
-    closing: "4,080.00",
+    closing: "2,915.65",
     lines: [{ date: "2026-11-20", description: "INTEREST", amount: "30.00", page: 5 }],
   }),
 ];
@@ -305,8 +308,16 @@ async function insertCard(): Promise<LedgerAccount> {
   });
 }
 
+/** The Read again buttons: one outside the closed Details (blocked read), one inside it. */
+function readAgainButtons(): HTMLButtonElement[] {
+  return screen.getAllByRole("button", { name: "Read again" }) as HTMLButtonElement[];
+}
 function readAgainButton(): HTMLButtonElement {
-  return screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement;
+  const all = readAgainButtons();
+  return all.find((b) => b.closest("details") === null) ?? all[0];
+}
+function detailsReadAgain(): HTMLButtonElement {
+  return readAgainButtons().find((b) => b.closest("details") !== null) as HTMLButtonElement;
 }
 
 describe("StatementsPage PDF path", () => {
@@ -316,7 +327,7 @@ describe("StatementsPage PDF path", () => {
     renderPage(port, null);
     await choose(user, "/fx/bank-columns.pdf");
 
-    await screen.findByText("All checks passed.");
+    await screen.findByText("14 transactions · Balances match");
     expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
     const checks = within(screen.getByLabelText("Balance checks")).getAllByRole("listitem");
     expect(checks.length).toBeGreaterThan(0);
@@ -324,7 +335,6 @@ describe("StatementsPage PDF path", () => {
     expect(screen.getByText("2025-03-01 – 2025-03-31")).toBeTruthy();
     expect(screen.getByText("$1,234.56")).toBeTruthy();
     expect(screen.getByText("$5,757.35")).toBeTruthy();
-    expect(screen.getByText("14")).toBeTruthy();
     // read in one automatic run: no setup help, Read again available, no old retry buttons
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
     expect(readAgainButton().disabled).toBe(false);
@@ -373,22 +383,19 @@ describe("StatementsPage PDF path", () => {
         .getAllByRole("listitem")
         .some((li) => li.textContent?.includes("✗") && /Balance equation/.test(li.textContent)),
     ).toBe(true);
-    expect(screen.getByText(/Some checks failed or a balance is missing/)).toBeTruthy();
+    expect(screen.getByText(/Balances don't match/)).toBeTruthy();
     // no model: setup guidance with the pull command, and no gate-failed Review block
     expect(await screen.findByText("No AI model installed")).toBeTruthy();
     expect(screen.getByText("ollama pull qwen3.5:9b")).toBeTruthy();
     expect(screen.queryByLabelText("Save this layout for future statements")).toBeNull();
 
-    const review = screen.getByRole("button", { name: "Review" }) as HTMLButtonElement;
-    expect(review.disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
     await user.selectOptions(await findAccountSelect(), "Checking Q");
-    expect(review.disabled).toBe(false);
-    await user.click(review);
 
     const tick = (await screen.findByLabelText(
       "I checked these lines against my statement",
     )) as HTMLInputElement;
-    const importButton = screen.getByRole("button", { name: /^Import \d+ lines$/ });
+    const importButton = screen.getByRole("button", { name: /^Import \d+ transactions$/ });
     expect(tick.checked).toBe(false);
     expect((importButton as HTMLButtonElement).disabled).toBe(true);
     await user.click(tick);
@@ -417,9 +424,10 @@ describe("StatementsPage PDF path", () => {
       renderPage(fakePort(false), null);
       await choose(user, "/fx/unreadable.pdf");
       await screen.findByLabelText("Balance checks");
-      const table = within(screen.getByRole("table", { name: "Lines that could not be read" }));
-      expect(table.getAllByText("Not read").length).toBeGreaterThan(0);
-      expect(table.getByText(/MYSTERY ROW/)).toBeTruthy();
+      const block = (await screen.findByText("These lines may be missed transactions")).closest(
+        "section",
+      ) as HTMLElement;
+      expect(within(block).getByText(/MYSTERY ROW/)).toBeTruthy();
     } finally {
       delete DOCS["/fx/unreadable.pdf"];
     }
@@ -434,7 +442,8 @@ describe("StatementsPage PDF path", () => {
     expect(
       screen.getByText(/This PDF is a scan: you can also download the OCR models/),
     ).toBeTruthy();
-    expect(readAgainButton().disabled).toBe(true);
+    // nothing can be read again without a model or OCR: no Read again button at all
+    expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
     expect(noModels.ocrCalls).toEqual([]);
     first.unmount();
 
@@ -478,22 +487,21 @@ describe("StatementsPage PDF path", () => {
     expect(history.getByText("PDF (Vision)")).toBeTruthy();
   });
 
-  it("the user's case: a bank/card label mismatch still opens Review with Import enabled, no tick", async () => {
+  it("mixed labels: a bank/card label mismatch still opens Review with Import enabled, no tick", async () => {
     const user = userEvent.setup();
-    const provider = scripted(USER_CASE);
+    const provider = scripted(SYNTHETIC_SCAN);
     renderPage(fakePort(false), { provider, model: "vis", capabilities: ["vision"] });
     await choose(user, "/fx/scan6.pdf");
 
-    await screen.findByText("All checks passed.");
+    await screen.findByText("3 transactions · Balances match");
     expect(provider.requests).toHaveLength(2);
-    expect(screen.queryByRole("table", { name: "Lines that could not be read" })).toBeNull();
+    expect(screen.queryByText("These lines may be missed transactions")).toBeNull();
     const pages = within(screen.getByRole("table", { name: "Lines per page" }));
     expect(pages.getAllByText("labelled card, read as bank")).toHaveLength(3);
 
     await user.selectOptions(await findAccountSelect(), "Checking Q");
-    await user.click(screen.getByRole("button", { name: "Review" }));
     const importButton = (await screen.findByRole("button", {
-      name: "Import 3 lines",
+      name: "Import 3 transactions",
     })) as HTMLButtonElement;
     expect(importButton.disabled).toBe(false);
     expect(screen.queryByLabelText("I checked these lines against my statement")).toBeNull();
@@ -505,7 +513,7 @@ describe("StatementsPage PDF path", () => {
   it("re-assembles a vision result for a card account with no new model call", async () => {
     const user = userEvent.setup();
     await insertCard();
-    const provider = scripted(USER_CASE);
+    const provider = scripted(SYNTHETIC_SCAN);
     renderPage(fakePort(false), { provider, model: "vis", capabilities: ["vision"] });
     await choose(user, "/fx/scan6.pdf");
     const pages = () => within(screen.getByRole("table", { name: "Lines per page" }));
@@ -547,23 +555,20 @@ describe("StatementsPage PDF path", () => {
       capabilities: ["vision"],
     });
     await choose(user, "/fx/bank-columns-scan.pdf");
-    await screen.findByText("You can review and import. Check these first:");
-    await user.selectOptions(await findAccountSelect(), "Checking Q");
-    await user.click(screen.getByRole("button", { name: "Review" }));
-    const reviewCard = (await screen.findByRole("table", { name: "Statement lines" })).closest(
-      ".statements-review",
+    const attention = (await screen.findByText("These lines may be missed transactions")).closest(
+      "section",
     ) as HTMLElement;
-    const warning = within(reviewCard).getByText("Check these before importing");
-    expect(within(reviewCard).getAllByText(/^Coverage: /).length).toBe(1);
-    // the warnings come before the lines table
+    expect(within(attention).getByText(/SMUDGED/)).toBeTruthy();
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    const lines = await screen.findByRole("table", { name: "Statement lines" });
+    // the attention block comes before the lines table, and Coverage is not repeated as a warning
     expect(
-      warning.compareDocumentPosition(
-        within(reviewCard).getByRole("table", { name: "Statement lines" }),
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      attention.compareDocumentPosition(lines) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    const importButton = screen.getByRole("button", {
-      name: "Import 1 lines",
-    }) as HTMLButtonElement;
+    expect(screen.queryByText("Check these before importing")).toBeNull();
+    const importButton = (await screen.findByRole("button", {
+      name: "Import 1 transaction",
+    })) as HTMLButtonElement;
     expect(importButton.disabled).toBe(false);
     expect(screen.queryByLabelText("I checked these lines against my statement")).toBeNull();
   });
@@ -584,7 +589,9 @@ describe("StatementsPage PDF path", () => {
     renderPage(fakePort(false), { provider, model: "m", capabilities: ["vision"] });
     await choose(user, "/fx/headerless.pdf");
     expect(await screen.findByText("The model did not return valid JSON.")).toBeTruthy();
-    expect(screen.getAllByText(/No transaction table header/).length).toBeGreaterThan(0);
+    // nothing was read: one error (the model's), and two Read again buttons, one inside Details
+    expect(readAgainButtons()).toHaveLength(2);
+    expect(detailsReadAgain().closest("details")?.open).toBe(false);
     expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
     expect(provider.requests).toHaveLength(1);
 
@@ -606,15 +613,13 @@ describe("StatementsPage PDF path", () => {
     await screen.findByText("The model did not return valid JSON.");
     await user.click(readAgainButton());
     await waitFor(() => expect(provider.requests).toHaveLength(2));
-    expect(readAgainButton().disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Review" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    // while reading, the details, transactions and account picker are hidden
+    expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
+    expect(screen.queryByLabelText("Import into")).toBeNull();
     await user.click(await screen.findByRole("button", { name: "Cancel" }));
     expect(provider.cancelled).toContain(provider.requests[1].requestId);
-    expect(await screen.findByText("Cancelled")).toBeTruthy();
+    expect(await screen.findByText("Reading was cancelled.")).toBeTruthy();
     expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
-    expect(screen.getAllByText(/No transaction table header/).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(readAgainButton().disabled).toBe(false);
   });

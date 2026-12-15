@@ -58,9 +58,8 @@ function renderStatements(pdfPort?: PdfPort) {
 async function importOfx(user: ReturnType<typeof userEvent.setup>) {
   nextPath = join(FIXTURES, "ofx/checking-v1.ofx");
   await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
-  await user.selectOptions(await screen.findByLabelText("Account"), "Checking Q");
-  await user.click(screen.getByRole("button", { name: "Review" }));
-  await user.click(await screen.findByRole("button", { name: "Import 5 lines" }));
+  await user.selectOptions(await screen.findByLabelText("Import into"), "Checking Q");
+  await user.click(await screen.findByRole("button", { name: "Import 5 transactions" }));
 }
 
 beforeEach(async () => {
@@ -151,9 +150,8 @@ describe("statement import archiving", () => {
     const user = userEvent.setup();
     renderStatements(port);
     await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
-    await user.selectOptions(await screen.findByLabelText("Account"), "Checking Q");
-    await user.click(screen.getByRole("button", { name: "Review" }));
-    await user.click(await screen.findByRole("button", { name: "Import 14 lines" }));
+    await user.selectOptions(await screen.findByLabelText("Import into"), "Checking Q");
+    await user.click(await screen.findByRole("button", { name: "Import 14 transactions" }));
 
     await screen.findByText(`Archived to ${ARCHIVED}`);
     expect(archiveMock).toHaveBeenCalledWith({

@@ -244,6 +244,36 @@ function parseAmountCents(cell: string): number | null {
   return negative ? -cents : cents;
 }
 
+/**
+ * Whether a saved mapping fits a table. With a header row the saved signature must be non-empty
+ * and equal the table's; without one, every used column must exist in the first row and that
+ * row's date and amount cells must parse.
+ */
+export function csvMappingFitsTable(
+  table: CsvTable,
+  mapping: CsvMapping,
+  headerSignature: string,
+): boolean {
+  if (mapping.has_header) {
+    return headerSignature !== "" && headerSignature === table.header_signature;
+  }
+  const first = table.rows[0];
+  if (first === undefined) return false;
+  const columns = [mapping.date_column, mapping.description_column];
+  if (mapping.memo_column !== null) columns.push(mapping.memo_column);
+  if (mapping.amount.kind === "signed") columns.push(mapping.amount.column);
+  else columns.push(mapping.amount.debit_column, mapping.amount.credit_column);
+  if (columns.some((c) => !Number.isInteger(c) || c < 0 || c >= first.length)) return false;
+  if (parseDate(first[mapping.date_column], mapping.date_format) === null) return false;
+  if (mapping.amount.kind === "signed") {
+    return parseAmountCents(first[mapping.amount.column]) !== null;
+  }
+  return (
+    parseAmountCents(first[mapping.amount.debit_column]) !== null ||
+    parseAmountCents(first[mapping.amount.credit_column]) !== null
+  );
+}
+
 /** Apply a column mapping to a parsed table; unmappable rows are surfaced as unparsed. */
 export function applyCsvMapping(table: CsvTable, mapping: CsvMapping): ParsedStatementFile {
   const referenced = validateMapping(table, mapping);

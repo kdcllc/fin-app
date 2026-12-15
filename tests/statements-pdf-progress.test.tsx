@@ -160,7 +160,9 @@ function renderPage(
 
 async function choose(user: ReturnType<typeof userEvent.setup>, path: string) {
   nextPath = path;
-  await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+  // Once a file is open, the overview card's Change file… replaces the first-file card.
+  const first = screen.queryByRole("button", { name: "Choose statement file…" });
+  await user.click(first ?? screen.getByRole("button", { name: "Change file…" }));
 }
 
 async function flush() {
@@ -179,7 +181,6 @@ beforeEach(async () => {
   vi.mocked(llmBridge.llmListModels).mockImplementation(async () => []);
 });
 
-const NO_STATEMENT = "No statement could be read from this PDF.";
 const SCAN_REASON = "This PDF has no text layer (it looks scanned).";
 
 afterEach(() => {
@@ -205,9 +206,9 @@ describe("Statements PDF progress, cancel and guidance", () => {
 
     await screen.findByText(/Running OCR — page 1 of 3/);
     expect(port.ocrCalls).toEqual([0]);
-    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    // while reading, Read again, the details and the account picker are hidden
+    expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
+    expect(screen.queryByLabelText("Import into")).toBeNull();
 
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
     await screen.findByText(/Running OCR — page 2 of 3/);
@@ -215,11 +216,13 @@ describe("Statements PDF progress, cancel and guidance", () => {
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await act(async () => port.pending[1].resolve(OCR_PAGES[0]));
-    expect(await screen.findByText("Cancelled")).toBeTruthy();
+    expect(await screen.findByText("Reading was cancelled.")).toBeTruthy();
     expect(port.ocrCalls).toEqual([0, 1]);
     expect(screen.queryByText(/Running OCR/)).toBeNull();
     // nothing was read before this run, so there is still no statement
-    expect(screen.getByText(NO_STATEMENT)).toBeTruthy();
+    expect(screen.queryByText("No statement could be read from this PDF.")).toBeNull();
+    expect(screen.queryByLabelText("Import into")).toBeNull();
+    expect(screen.getByRole("button", { name: "Read again" })).toBeTruthy();
     expect(screen.queryByText("OCR", { selector: ".statements-flag" })).toBeNull();
   });
 
@@ -231,16 +234,18 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await screen.findByText(/Running OCR — page 1 of 1/);
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
     await screen.findByText("OCR", { selector: ".statements-flag" });
-    await screen.findByText("All checks passed.");
+    await screen.findByText(/14 transactions · Balances match/);
 
     await user.click(screen.getByRole("button", { name: "Read again" }));
     await screen.findByText(/Running OCR — page 1 of 1/);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await act(async () => port.pending[1].resolve(OCR_PAGES[0]));
-    expect(await screen.findByText("Cancelled")).toBeTruthy();
+    expect(
+      await screen.findByText("Reading was cancelled. The earlier result was kept."),
+    ).toBeTruthy();
     expect(port.ocrCalls).toEqual([0, 0]);
     expect(screen.getByText("OCR", { selector: ".statements-flag" })).toBeTruthy();
-    expect(screen.getByText("All checks passed.")).toBeTruthy();
+    expect(screen.getByText(/14 transactions · Balances match/)).toBeTruthy();
     expect(screen.getByText("2025-03-01 – 2025-03-31")).toBeTruthy();
   });
 
@@ -252,9 +257,9 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await screen.findByText(/Running OCR — page 1 of 1/);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
-    expect(await screen.findByText("Cancelled")).toBeTruthy();
+    expect(await screen.findByText("Reading was cancelled.")).toBeTruthy();
     expect(screen.queryByText("OCR", { selector: ".statements-flag" })).toBeNull();
-    expect(screen.queryByText("All checks passed.")).toBeNull();
+    expect(screen.queryByText(/Balances match/)).toBeNull();
   });
 
   it("shows the elapsed time as m:ss while busy", async () => {
@@ -266,13 +271,13 @@ describe("Statements PDF progress, cancel and guidance", () => {
     const line = await screen.findByText(/Running OCR — page 1 of 3/);
     expect(line.getAttribute("role")).toBe("status");
     expect(line.textContent).not.toMatch(/\d:\d\d/);
-    expect(line.parentElement?.textContent).toMatch(/0:0[01]$/);
+    expect(line.parentElement?.textContent).toMatch(/0:0[01]Cancel$/);
     expect(screen.getAllByRole("status")).toHaveLength(1);
     await act(async () => {
       vi.advanceTimersByTime(65_000);
     });
     expect(screen.getByText(/Running OCR — page 1 of 3/).parentElement?.textContent).toMatch(
-      /1:0[4-9]$/,
+      /1:0[4-9]Cancel$/,
     );
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
@@ -300,7 +305,8 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await choose(user, "/fx/scan4.pdf");
     await screen.findByText(/Reading pages with the vision model — part 1 of 2/);
     expect(provider.requests).toHaveLength(1);
-    expect(screen.getByText("Vision", { selector: ".statements-flag" })).toBeTruthy();
+    // still reading: the details with the method are not shown yet
+    expect(screen.queryByText("Details")).toBeNull();
   });
 
   it("Cancel of a multi-chunk vision read cancels the base and every chunk request id", async () => {
@@ -317,7 +323,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await act(async () =>
       provider.replies[0].resolve({ message: { role: "assistant", content: "" }, cancelled: true }),
     );
-    expect(await screen.findByText("Cancelled")).toBeTruthy();
+    expect(await screen.findByText("Reading was cancelled.")).toBeTruthy();
     expect(provider.requests).toHaveLength(1);
   });
 
@@ -335,7 +341,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     expect(port.ocrCalls).toEqual([0]);
     expect(screen.queryByText(/Running OCR/)).toBeNull();
     expect(screen.queryByText("OCR", { selector: ".statements-flag" })).toBeNull();
-    expect(screen.queryByText("Cancelled")).toBeNull();
+    expect(screen.queryByText(/Reading was cancelled/)).toBeNull();
     expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
   });
 
@@ -395,9 +401,9 @@ describe("Statements PDF progress, cancel and guidance", () => {
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
-    await screen.findByText("Cancelled");
-    await screen.findByRole("option", { name: "Deferred Sav" });
-    expect(listSpy).toHaveBeenCalled();
+    await screen.findByText("Reading was cancelled.");
+    // no statement is open, so the picker is not shown; the reload itself is the outcome
+    await waitFor(() => expect(listSpy).toHaveBeenCalled());
     await waitFor(() => expect(aiSettings.load.mock.calls.length).toBe(loads + 1));
   });
 
@@ -423,7 +429,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await act(async () => port.pending[2].resolve(OCR_PAGES[0]));
     await flush();
     expect(port.ocrCalls).toEqual([0, 1, 2]);
-    expect(screen.queryByText("Cancelled")).toBeNull();
+    expect(screen.queryByText(/Reading was cancelled/)).toBeNull();
     expect(await screen.findByText("OCR", { selector: ".statements-flag" })).toBeTruthy();
   });
 
@@ -474,9 +480,8 @@ describe("Statements PDF progress, cancel and guidance", () => {
     expect(
       screen.getByText(/This PDF is a scan: you can also download the OCR models in Settings/),
     ).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    // nothing can be read again until the models are installed
+    expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
   });
 
   it("aborts an OCR run on unmount: no further ocrPage calls, no console errors", async () => {

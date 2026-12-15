@@ -415,7 +415,12 @@ export type {
 } from "./statement-types";
 export { archiveAccountLabel, archiveYear, validateImportArchive } from "./import-archive";
 export type { ImportArchive } from "./import-archive";
-export { applyCsvMapping, csvHeaderSignature, parseCsvTable } from "./statement-csv";
+export {
+  applyCsvMapping,
+  csvHeaderSignature,
+  csvMappingFitsTable,
+  parseCsvTable,
+} from "./statement-csv";
 export { isOfx, parseOfx } from "./statement-ofx";
 export { decodeStatementBytes, sha256Hex } from "./statement-text";
 export {

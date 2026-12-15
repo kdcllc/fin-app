@@ -49,6 +49,18 @@ function better(earlier: Candidate | null, later: Candidate): Candidate {
   return rank(later.outcome) >= rank(earlier.outcome) ? later : earlier;
 }
 
+/**
+ * A text outcome that can stand without vision: `ok`, or a statement whose balance equation and
+ * running balance both pass and that has at least one line (only coverage or period failed).
+ */
+function textIsTrustworthy(outcome: PdfParseOutcome): boolean {
+  if (outcome.status === "ok") return true;
+  if (outcome.statement === null || outcome.statement.lines.length === 0) return false;
+  const checks = outcome.gate?.checks ?? [];
+  const passes = (id: string) => checks.some((c) => c.id === id && c.ok);
+  return passes("balance_equation") && passes("running_balance");
+}
+
 /** A cancel: any error while the signal is aborted, a PdfCancelledError, or a "Cancelled" reply. */
 function isCancel(e: unknown, signal: AbortSignal | undefined): boolean {
   return (
@@ -154,7 +166,7 @@ export async function runPdfImport(
     const text = await attempt("text", steps, options, async () =>
       plain(await extractPdfStatement(repos, shared, path)),
     );
-    if ("candidate" in text && text.candidate.outcome.status === "ok") {
+    if ("candidate" in text && textIsTrustworthy(text.candidate.outcome)) {
       return { ...text.candidate, steps };
     }
     take(text);

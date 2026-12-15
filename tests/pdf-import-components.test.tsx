@@ -7,12 +7,11 @@ import type {
   PdfGateResult,
   PdfImportRun,
   PdfPageSummaryRow,
-  PdfReviewReadiness,
   PdfSetupMessage,
 } from "../src/core";
-import { PdfImportPanel } from "../src/pages/statements/pdf-import/PdfImportPanel";
 import { PdfPageSummary } from "../src/pages/statements/pdf-import/PdfPageSummary";
 import { PdfSetupHelp } from "../src/pages/statements/pdf-import/PdfSetupHelp";
+import { PdfReadDetails } from "../src/pages/statements/pdf-import/PdfReadDetails";
 
 afterEach(() => {
   cleanup();
@@ -25,17 +24,17 @@ const STATEMENT: AccountStatement = {
   currency: "USD",
   period_start: "2026-11-01",
   period_end: "2026-11-30",
-  opening_balance: { amount_cents: 200000, date: "2026-11-01" },
-  ledger_balance: { amount_cents: 408000, date: "2026-11-30" },
+  opening_balance: { amount_cents: 164025, date: "2026-11-01" },
+  ledger_balance: { amount_cents: 291565, date: "2026-11-30" },
   lines: [
     {
       line_key: "a",
       date: "2026-11-02",
-      amount_cents: 208000,
+      amount_cents: 127540,
       payee: "Deposit",
       memo: null,
       check_number: null,
-      raw: "Deposit 2080.00",
+      raw: "Deposit 1275.40",
     },
   ],
   unparsed: [],
@@ -44,7 +43,7 @@ const STATEMENT: AccountStatement = {
 const GATE: PdfGateResult = {
   ok: false,
   checks: [
-    { id: "balance_equation", ok: true, detail: "2000.00 + 2080.00 = 4080.00" },
+    { id: "balance_equation", ok: true, detail: "1640.25 + 1275.40 = 2915.65" },
     { id: "coverage", ok: false, detail: "1 item not read" },
   ],
 };
@@ -76,19 +75,17 @@ function makeRun(overrides: Partial<PdfImportRun> = {}): PdfImportRun {
   };
 }
 
-type PanelProps = React.ComponentProps<typeof PdfImportPanel>;
+type DetailsProps = React.ComponentProps<typeof PdfReadDetails>;
 
-function renderPanel(props: Partial<PanelProps> = {}) {
+function renderDetails(props: Partial<DetailsProps> = {}) {
   const onReadAgain = vi.fn();
   const view = render(
-    <PdfImportPanel
+    <PdfReadDetails
       run={makeRun()}
       methodLabel="Vision"
-      readiness={{ level: "ready" }}
-      busy={false}
-      error={null}
       canReadAgain
       onReadAgain={onReadAgain}
+      busy={false}
       {...props}
     />,
   );
@@ -99,49 +96,58 @@ function button(name: string): HTMLButtonElement {
   return screen.getByRole("button", { name }) as HTMLButtonElement;
 }
 
-describe("PdfImportPanel readiness line", () => {
-  it("says all checks passed when ready", () => {
-    renderPanel({ readiness: { level: "ready" } });
-    expect(screen.getByText("All checks passed.")).toBeTruthy();
+describe("PdfReadDetails content", () => {
+  it("is a closed Details block", () => {
+    const { container } = renderDetails();
+    const details = container.querySelector("details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(within(details).getByText("Details")).toBeTruthy();
   });
 
-  it("lists warnings under the review-and-import line", () => {
-    renderPanel({
-      readiness: { level: "warnings", warnings: ["Coverage: 1 item not read", "Period unknown"] },
+  it("shows the method and the checks with hidden Passed/Failed", () => {
+    renderDetails();
+    expect(screen.getByText("Vision")).toBeTruthy();
+    const checks = screen.getByRole("list", { name: "Balance checks" });
+    const items = within(checks).getAllByRole("listitem");
+    expect(items[0].textContent).toBe("✓Passed Balance equation: 1640.25 + 1275.40 = 2915.65");
+    expect(items[1].textContent).toBe("✗Failed Coverage: 1 item not read");
+  });
+
+  it("no longer repeats the period, balances or line count (the overview shows them)", () => {
+    renderDetails();
+    expect(screen.queryByText("2026-11-01 – 2026-11-30")).toBeNull();
+    expect(screen.queryByText("Opening balance")).toBeNull();
+    expect(screen.queryByText("Parsed lines")).toBeNull();
+  });
+
+  it("omits the checks list when the run has no gate", () => {
+    renderDetails({
+      run: makeRun({ outcome: { ...makeRun().outcome, gate: null } as PdfImportRun["outcome"] }),
     });
-    const line = screen.getByText("You can review and import. Check these first:");
-    const block = line.parentElement as HTMLElement;
-    expect(within(block).getByText("Coverage: 1 item not read")).toBeTruthy();
-    expect(within(block).getByText("Period unknown")).toBeTruthy();
-    expect(screen.queryByText("All checks passed.")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Balance checks" })).toBeNull();
   });
 
-  it("asks for a line-by-line check when confirmation is needed", () => {
-    renderPanel({
-      readiness: { level: "needs_confirmation", reasons: ["The balance equation failed"] },
-    });
-    const line = screen.getByText(
-      "Some checks failed or a balance is missing, so check each line against your statement before importing.",
-    );
-    expect(
-      within(line.parentElement as HTMLElement).getByText("The balance equation failed"),
-    ).toBeTruthy();
+  it("shows the page summary only when the run has one", () => {
+    renderDetails();
+    expect(screen.queryByRole("table", { name: "Lines per page" })).toBeNull();
+    cleanup();
+    renderDetails({ run: makeRun({ page_summary: PAGES }) });
+    expect(screen.getByRole("table", { name: "Lines per page" })).toBeTruthy();
   });
 
-  it("shows the reason when blocked", () => {
-    renderPanel({ run: null, readiness: { level: "blocked", reason: "No statement was read." } });
-    expect(screen.getByText("No statement was read.")).toBeTruthy();
-    expect(screen.queryByText("All checks passed.")).toBeNull();
+  it("shows the save-layout checkbox only when given, and reports a change", () => {
+    renderDetails();
+    expect(screen.queryByLabelText("Save this layout for future statements")).toBeNull();
+    cleanup();
+    const onChange = vi.fn();
+    renderDetails({ saveLayout: { checked: false, onChange } });
+    fireEvent.click(screen.getByLabelText("Save this layout for future statements"));
+    expect(onChange).toHaveBeenCalledWith(true);
   });
 
   it("renders model text as plain text, never HTML", () => {
-    const readiness: PdfReviewReadiness = {
-      level: "warnings",
-      warnings: ["<b>bold</b> <img src=x onerror=alert(1)>"],
-    };
-    const { container } = renderPanel({
-      readiness,
-      error: "<i>bad</i>",
+    const { container } = renderDetails({
+      methodLabel: "<b>Vision</b>",
       run: makeRun({
         outcome: {
           ...makeRun().outcome,
@@ -150,103 +156,38 @@ describe("PdfImportPanel readiness line", () => {
       }),
     });
     expect(container.querySelector("b, img, i, em")).toBeNull();
-    expect(screen.getByText("<b>bold</b> <img src=x onerror=alert(1)>")).toBeTruthy();
-    expect(screen.getByText("<i>bad</i>")).toBeTruthy();
+    expect(screen.getByText("<b>Vision</b>")).toBeTruthy();
+    expect(screen.getByText(/<em>x<\/em>/)).toBeTruthy();
   });
 });
 
-describe("PdfImportPanel content", () => {
-  it("shows method, checks with hidden Passed/Failed, period, balances and lines", () => {
-    renderPanel();
-    expect(screen.getByText("Vision")).toBeTruthy();
-    const checks = screen.getByRole("list", { name: "Balance checks" });
-    const items = within(checks).getAllByRole("listitem");
-    expect(items[0].textContent).toBe("✓Passed Balance equation: 2000.00 + 2080.00 = 4080.00");
-    expect(items[1].textContent).toBe("✗Failed Coverage: 1 item not read");
-    expect(screen.getByText("2026-11-01 – 2026-11-30")).toBeTruthy();
-    expect(screen.getByText("Opening balance").nextElementSibling?.textContent).toMatch(
-      /2,000\.00/,
-    );
-    expect(screen.getByText("Closing balance").nextElementSibling?.textContent).toMatch(
-      /4,080\.00/,
-    );
-    expect(screen.getByText("Parsed lines").nextElementSibling?.textContent).toBe("1");
-  });
-
-  it("shows the page summary only when the run has one", () => {
-    renderPanel();
-    expect(screen.queryByRole("table", { name: "Lines per page" })).toBeNull();
-    cleanup();
-    renderPanel({ run: makeRun({ page_summary: PAGES }) });
-    expect(screen.getByRole("table", { name: "Lines per page" })).toBeTruthy();
-  });
-
-  it("renders setup help, the error alert and the save-layout checkbox when given", () => {
-    const onChange = vi.fn();
-    renderPanel({
-      setupHelp: <p>Setup help here</p>,
-      error: "Reading failed",
-      saveLayout: { checked: false, onChange },
-    });
-    expect(screen.getByText("Setup help here")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toBe("Reading failed");
-    fireEvent.click(screen.getByLabelText("Save this layout for future statements"));
-    expect(onChange).toHaveBeenCalledWith(true);
-  });
-
-  it("shows spinner status and elapsed time while busy", () => {
-    vi.useFakeTimers();
-    renderPanel({ busy: true, statusText: "Reading page 2 of 5" });
-    expect(screen.getByRole("status").textContent).toBe("Reading page 2 of 5");
-    expect(screen.getByText(/· 0:00/)).toBeTruthy();
-    act(() => {
-      vi.advanceTimersByTime(65_000);
-    });
-    expect(screen.getByText(/· 1:05/)).toBeTruthy();
-  });
-});
-
-describe("PdfImportPanel actions", () => {
+describe("PdfReadDetails Read again", () => {
   it("enables Read again when idle and allowed, and calls onReadAgain", () => {
-    const { onReadAgain } = renderPanel();
+    const { onReadAgain } = renderDetails();
     expect(button("Read again").disabled).toBe(false);
     fireEvent.click(button("Read again"));
     expect(onReadAgain).toHaveBeenCalledTimes(1);
   });
 
   it("disables Read again while busy", () => {
-    renderPanel({ busy: true });
+    renderDetails({ busy: true });
     expect(button("Read again").disabled).toBe(true);
   });
 
-  it("disables Read again when it cannot read again", () => {
-    renderPanel({ canReadAgain: false });
-    expect(button("Read again").disabled).toBe(true);
-  });
-
-  it("shows Cancel only while busy and only when onCancel is given", () => {
-    const onCancel = vi.fn();
-    renderPanel({ busy: false, onCancel });
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    cleanup();
-    renderPanel({ busy: true });
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    cleanup();
-    renderPanel({ busy: true, onCancel });
-    fireEvent.click(button("Cancel"));
-    expect(onCancel).toHaveBeenCalledTimes(1);
+  it("shows no Read again when it cannot read again", () => {
+    renderDetails({ canReadAgain: false });
+    expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
   });
 
   it("never shows the old retry labels", () => {
-    const states: Array<Partial<PanelProps>> = [
+    const states: Array<Partial<DetailsProps>> = [
       {},
-      { busy: true, onCancel: () => undefined },
-      { run: null, readiness: { level: "blocked", reason: "Nothing read." } },
-      { readiness: { level: "needs_confirmation", reasons: ["Balance missing"] } },
-      { run: makeRun({ page_summary: PAGES }), error: "Failed" },
+      { busy: true },
+      { run: null },
+      { run: makeRun({ page_summary: PAGES }), canReadAgain: false },
     ];
     for (const state of states) {
-      renderPanel(state);
+      renderDetails(state);
       expect(document.body.textContent).not.toMatch(
         /Try OCR|Learn layout with AI|Try vision model/,
       );

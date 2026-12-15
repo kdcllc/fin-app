@@ -150,7 +150,7 @@ describe("keep-alive Statements and Import pages", () => {
     const user = await ready();
     await go(user, "Statements");
     await user.click(await screen.findByRole("button", { name: "Choose statement file…" }));
-    const select = (await screen.findByLabelText("Account")) as HTMLSelectElement;
+    const select = (await screen.findByLabelText("Import into")) as HTMLSelectElement;
     await user.selectOptions(select, "Checking Z");
     expect(select.selectedOptions[0]?.textContent).toBe("Checking Z");
     await waitFor(() => expect(mounts.Statements).toBe(1));
@@ -163,7 +163,7 @@ describe("keep-alive Statements and Import pages", () => {
     const hiddenSelect = document.querySelector("[hidden] select") as HTMLSelectElement | null;
     expect(hiddenSelect).not.toBeNull();
     expect(hiddenSelect?.closest("[hidden]")).not.toBeNull();
-    expect(screen.queryByRole("combobox", { name: "Account" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Import into" })).toBeNull();
     expect(screen.queryByRole("heading", { level: 1, name: "Statements" })).toBeNull();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
@@ -172,7 +172,7 @@ describe("keep-alive Statements and Import pages", () => {
     expect(pageProps.Statements?.active).toBe(true);
     await waitFor(() => expect(mounts.Statements).toBe(1));
     expect(
-      (screen.getByLabelText("Account") as HTMLSelectElement).selectedOptions[0]?.textContent,
+      (screen.getByLabelText("Import into") as HTMLSelectElement).selectedOptions[0]?.textContent,
     ).toBe("Checking Z");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });

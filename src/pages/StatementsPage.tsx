@@ -1,7 +1,8 @@
 /**
- * Statements page: choose an OFX / QFX / CSV bank statement, map CSV columns, confirm the
- * target account, review every line, commit, and browse import history with undo.
- * Data access goes through `repos` and the core public entry only; money is integer cents.
+ * Statements page: choose an OFX / QFX / CSV / PDF bank statement, see its transactions at once,
+ * pick the account to turn the same table into the editable import list, commit, and browse
+ * import history with undo. Data access goes through `repos` and the core public entry only;
+ * money is integer cents.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -11,20 +12,24 @@ import {
   archiveAccountLabel,
   archiveYear,
   commitStatementImport,
+  csvMappingFitsTable,
   decodeStatementBytes,
+  formatMoney,
   listStatementImports,
   parseCsvTable,
   parseStatementFile,
+  pdfBalanceGap,
+  pdfBalanceState,
   pdfImportAllowed,
   planStatementImport,
   savePdfLayout,
+  splitPdfUnparsed,
   statementArchiveFileName,
   suggestAccountForPdf,
   suggestAccountForStatement,
   suggestCsvProfile,
   undoStatementImport,
   type AccountStatement,
-  type CsvDateFormat,
   type CsvMapping,
   type CsvTable,
   type LedgerAccount,
@@ -34,7 +39,6 @@ import {
   type PdfInstallKind,
   type PdfPort,
   type PdfSetupProbeResult,
-  type PlanLineStatus,
   type Repositories,
   type StatementKind,
   type StatementImportPlan,
@@ -50,19 +54,28 @@ import {
   EmptyState,
   Field,
   InlineAlert,
-  Money,
   PageHeader,
   Select,
   Spinner,
-  TextInput,
   type DataTableColumn,
 } from "../components";
 import { readStatementFile } from "../statement-file";
 import { downloadOcrModels, tauriPdfPort } from "../pdf-file";
-import { WizardSteps } from "./statements/WizardSteps";
-import { PdfImportPanel } from "./statements/pdf-import/PdfImportPanel";
+import { CsvMappingCard } from "./statements/CsvMappingCard";
+import { StatementLinesTable, type LineChoice } from "./statements/StatementLinesTable";
+import { StatementOverview } from "./statements/StatementOverview";
+import { UnreadLines } from "./statements/UnreadLines";
+import {
+  emptyForm,
+  formFromMapping,
+  mappingFromForm,
+  type CsvForm,
+  type Delimiter,
+} from "./statements/csv-form";
+import { PdfReadDetails } from "./statements/pdf-import/PdfReadDetails";
 import { PdfSetupHelp } from "./statements/pdf-import/PdfSetupHelp";
 import {
+  PDF_CHECK_LABELS,
   PDF_METHOD_LABELS,
   usePdfImport,
   type LlmConfig,
@@ -113,49 +126,6 @@ function kindForAccount(account: LedgerAccount | undefined): StatementKind | nul
   return null;
 }
 
-type Delimiter = "," | ";" | "\t";
-
-interface CsvForm {
-  delimiter: Delimiter;
-  hasHeader: boolean;
-  dateColumn: string;
-  dateFormat: string;
-  descriptionColumn: string;
-  memoColumn: string;
-  amountMode: "signed" | "debit_credit";
-  signedColumn: string;
-  debitColumn: string;
-  creditColumn: string;
-  invertSign: boolean;
-}
-
-interface LineChoice {
-  action: "import" | "link" | "ignore";
-  counterpart: string;
-  payee: string;
-}
-
-const DATE_FORMATS: CsvDateFormat[] = [
-  "YYYY-MM-DD",
-  "MM/DD/YYYY",
-  "DD/MM/YYYY",
-  "M/D/YY",
-  "D/M/YY",
-];
-
-const STATUS_LABELS: Record<PlanLineStatus, string> = {
-  new: "New",
-  match: "Matches existing",
-  already_imported: "Already imported",
-  ignored_before: "Skipped before",
-};
-
-const HINTS = {
-  payee_default: "(payee default)",
-  payee_history: "(last used)",
-  uncategorized: "(uncategorized)",
-} as const;
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -164,77 +134,73 @@ function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-function emptyForm(delimiter: Delimiter): CsvForm {
-  return {
-    delimiter,
-    hasHeader: true,
-    dateColumn: "",
-    dateFormat: "",
-    descriptionColumn: "",
-    memoColumn: "",
-    amountMode: "signed",
-    signedColumn: "",
-    debitColumn: "",
-    creditColumn: "",
-    invertSign: false,
-  };
-}
-
-function formFromMapping(m: CsvMapping): CsvForm {
-  return {
-    delimiter: m.delimiter,
-    hasHeader: m.has_header,
-    dateColumn: String(m.date_column),
-    dateFormat: m.date_format,
-    descriptionColumn: String(m.description_column),
-    memoColumn: m.memo_column === null ? "" : String(m.memo_column),
-    amountMode: m.amount.kind,
-    signedColumn: m.amount.kind === "signed" ? String(m.amount.column) : "",
-    debitColumn: m.amount.kind === "debit_credit" ? String(m.amount.debit_column) : "",
-    creditColumn: m.amount.kind === "debit_credit" ? String(m.amount.credit_column) : "",
-    invertSign: m.invert_sign,
-  };
-}
-
-function mappingFromForm(f: CsvForm): CsvMapping | null {
-  if (f.dateColumn === "" || f.dateFormat === "" || f.descriptionColumn === "") return null;
-  let amount: CsvMapping["amount"];
-  if (f.amountMode === "signed") {
-    if (f.signedColumn === "") return null;
-    amount = { kind: "signed", column: Number(f.signedColumn) };
-  } else {
-    if (f.debitColumn === "" || f.creditColumn === "") return null;
-    amount = {
-      kind: "debit_credit",
-      debit_column: Number(f.debitColumn),
-      credit_column: Number(f.creditColumn),
-    };
-  }
-  return {
-    delimiter: f.delimiter,
-    has_header: f.hasHeader,
-    date_column: Number(f.dateColumn),
-    date_format: f.dateFormat as CsvDateFormat,
-    description_column: Number(f.descriptionColumn),
-    memo_column: f.memoColumn === "" ? null : Number(f.memoColumn),
-    amount,
-    invert_sign: f.invertSign,
-  };
-}
-
 function statementLabel(s: AccountStatement): string {
   const key = s.key;
   const tail = key === null ? "" : key.acct_id.slice(-4);
   return `${key?.acct_type ?? "STATEMENT"} …${tail} (${s.lines.length} lines)`;
 }
 
-type UnparsedRow = UnparsedLine & { id: string };
-type PlannedLine = StatementImportPlan["lines"][number];
+/** A plan together with the statement and account it was made for. */
+interface PlanState {
+  statement: AccountStatement;
+  accountId: number;
+  plan: StatementImportPlan;
+}
 
-type StatementsPhase = "choose" | "account" | "review" | "result";
+interface PlanFailure {
+  statement: AccountStatement;
+  accountId: number;
+  message: string;
+}
 
-function lineNumber(plan: StatementImportPlan, line: PlannedLine): number {
-  return plan.lines.indexOf(line) + 1;
+/** Applies a mapping to a table; a throwing mapping comes back as a message, not an exception. */
+function tryApplyMapping(
+  table: CsvTable,
+  form: CsvForm,
+): { applied: { file: ParsedStatementFile; mapping: CsvMapping } | null; error: string | null } {
+  const mapping = mappingFromForm(form);
+  if (mapping === null) return { applied: null, error: null };
+  try {
+    return { applied: { file: applyCsvMapping(table, mapping), mapping }, error: null };
+  } catch (e) {
+    return { applied: null, error: errorMessage(e) };
+  }
+}
+
+/** Every column index a mapping reads. */
+function mappingColumns(m: CsvMapping): number[] {
+  const cols = [m.date_column, m.description_column];
+  if (m.memo_column !== null) cols.push(m.memo_column);
+  if (m.amount.kind === "signed") cols.push(m.amount.column);
+  else cols.push(m.amount.debit_column, m.amount.credit_column);
+  return cols;
+}
+
+/**
+ * The table split with a saved mapping's delimiter, and whether the mapping fits it. A mapping
+ * that does not fit is still usable to prefill the form when the first row has every column it
+ * reads; otherwise the table keeps its detected delimiter. One that fits is always usable: a
+ * header row may be shorter than the rows below it.
+ */
+function savedLayoutTable(
+  table: CsvTable,
+  mapping: CsvMapping,
+  headerSignature: string,
+  bytes: Uint8Array,
+): { table: CsvTable; fits: boolean; usable: boolean } {
+  const resplit =
+    mapping.delimiter !== table.delimiter
+      ? parseCsvTable(decodeStatementBytes(bytes), mapping.delimiter)
+      : table;
+  const fits = csvMappingFitsTable(resplit, mapping, headerSignature);
+  const first = resplit.rows[0];
+  const usable =
+    fits || (first !== undefined && mappingColumns(mapping).every((c) => c < first.length));
+  return { table: usable ? resplit : table, fits, usable };
+}
+
+function plural(n: number, one: string, many: string): string {
+  return n === 1 ? one : many;
 }
 
 export function StatementsPage({
@@ -277,6 +243,14 @@ export function StatementsPage({
   const mounted = useRef(true);
   const wasInactive = useRef(false);
   const refreshPending = useRef(false);
+  // Bumped when another file is opened or another OFX statement is chosen, so a slow
+  // suggestion or mapping reply for the earlier file is dropped.
+  const fileSeq = useRef(0);
+  // The chosen account as a ref too, so a late reply can tell it was replaced.
+  const accountIdRef = useRef("");
+  // True once the user picked an account since the file or OFX statement last changed: a late
+  // suggestion then never replaces the pick.
+  const accountPickedRef = useRef(false);
   const [parsed, setParsed] = useState<ParsedStatementFile | null>(null);
   const [statementIndex, setStatementIndex] = useState(0);
   const [table, setTable] = useState<CsvTable | null>(null);
@@ -284,8 +258,15 @@ export function StatementsPage({
   const [applied, setApplied] = useState<{ file: ParsedStatementFile; mapping: CsvMapping } | null>(
     null,
   );
+  // The applied mapping as a ref too, so a late account reply sees the current one.
+  const appliedRef = useRef<typeof applied>(null);
+  // True once the user edited the mapping form since the file was opened.
+  const formEditedRef = useRef(false);
+  // A saved mapping was prefilled but does not fit this file.
+  const [mappingMismatch, setMappingMismatch] = useState(false);
   const [accountId, setAccountId] = useState("");
-  const [plan, setPlan] = useState<StatementImportPlan | null>(null);
+  const [planState, setPlanState] = useState<PlanState | null>(null);
+  const [planFailure, setPlanFailure] = useState<PlanFailure | null>(null);
   const [choices, setChoices] = useState<Record<string, LineChoice>>({});
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -308,6 +289,9 @@ export function StatementsPage({
     ...(pdfInstall !== undefined ? { install: pdfInstall } : {}),
     onRunAdopted: adoptRun,
   });
+  useEffect(() => {
+    appliedRef.current = applied;
+  }, [applied]);
   const pdfBusy = pdf.busy;
   const outcome = pdf.run?.outcome ?? null;
 
@@ -384,8 +368,122 @@ export function StatementsPage({
           ? (outcome?.statement ?? null)
           : null;
 
-  function clearReview() {
-    setPlan(null);
+  // A plan or its failure only counts for the statement and account it was made for.
+  const activePlanState =
+    planState !== null && planState.statement === statement && planState.accountId === targetId
+      ? planState
+      : null;
+  const plan = activePlanState?.plan ?? null;
+  const activeFailure =
+    planFailure !== null &&
+    planFailure.statement === statement &&
+    planFailure.accountId === targetId
+      ? planFailure
+      : null;
+  const planning =
+    statement !== null &&
+    targetId !== null &&
+    !committed &&
+    plan === null &&
+    activeFailure === null;
+
+  // The latest values for the planning effect, which must run only when the statement or the
+  // account changes (reloading accounts or history never re-plans or loses edits).
+  const latest = useRef({
+    repos,
+    format,
+    fileName,
+    contentHash,
+    outcome,
+    applied,
+    table,
+    committed,
+    planState,
+  });
+  useEffect(() => {
+    latest.current = {
+      repos,
+      format,
+      fileName,
+      contentHash,
+      outcome,
+      applied,
+      table,
+      committed,
+      planState,
+    };
+  });
+
+  useEffect(() => {
+    if (statement === null || targetId === null) return;
+    const cur = latest.current;
+    if (cur.committed || cur.fileName === null) return;
+    if (
+      cur.planState !== null &&
+      cur.planState.statement === statement &&
+      cur.planState.accountId === targetId
+    ) {
+      return;
+    }
+    let pdfMeta: StatementImportPlan["pdf"];
+    if (cur.format === "pdf") {
+      if (cur.outcome === null) return;
+      const opening = cur.outcome.statement?.opening_balance ?? null;
+      pdfMeta = {
+        method: cur.outcome.method,
+        opening_balance_cents: opening === null ? null : opening.amount_cents,
+        opening_balance_date: opening === null ? null : opening.date,
+        checks: cur.outcome.gate ?? { ok: false, checks: [] },
+      };
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const next = await planStatementImport(cur.repos, {
+          account_id: targetId,
+          format: cur.format ?? "ofx",
+          source_file: cur.fileName as string,
+          content_hash:
+            cur.format === "pdf" && cur.outcome !== null
+              ? cur.outcome.content_hash
+              : cur.contentHash,
+          statement,
+          ...(pdfMeta !== undefined ? { pdf: pdfMeta } : {}),
+          csv_profile:
+            cur.format === "csv" && cur.applied !== null && cur.table !== null
+              ? {
+                  header_signature: cur.applied.mapping.has_header
+                    ? cur.table.header_signature
+                    : "",
+                  mapping: cur.applied.mapping,
+                }
+              : null,
+        });
+        if (cancelled || !mounted.current) return;
+        const initial: Record<string, LineChoice> = {};
+        for (const line of next.lines) {
+          initial[line.line_key] = {
+            action: line.status === "match" ? "link" : "import",
+            counterpart: String(line.suggestion.account_id),
+            payee: line.payee ?? "",
+          };
+        }
+        setChoices(initial);
+        setPlanFailure(null);
+        setPlanState({ statement, accountId: targetId, plan: next });
+      } catch (e) {
+        if (cancelled || !mounted.current) return;
+        setPlanFailure({ statement, accountId: targetId, message: errorMessage(e) });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [statement, targetId, repos]);
+
+  function clearPlan() {
+    setPlanState(null);
+    setPlanFailure(null);
     setChoices({});
   }
 
@@ -394,45 +492,58 @@ export function StatementsPage({
     setSaveLayout(false);
   }
 
+  /** Sets the account (state and ref together). */
+  function applyAccountId(value: string) {
+    accountIdRef.current = value;
+    setAccountId(value);
+  }
+
   /** Sets the target account; for a PDF the account's kind re-assembles a vision result. */
   function selectAccount(value: string, kindSource: LedgerAccount[] = accountsRef.current) {
-    setAccountId(value);
-    clearReview();
+    applyAccountId(value);
     pdf.setKind(
       value === "" ? null : kindForAccount(kindSource.find((a) => a.id === Number(value))),
     );
   }
 
+  // A kept earlier result keeps the plan and the edits: nothing is cleared here, and the
+  // planning effect plans again only when the statement object really changed.
   function adoptRun(next: PdfImportRun) {
     if (!mounted.current) return;
     setSaveLayout(next.outcome.method === "layout_ai");
-    clearReview();
-    if (next.outcome.status === "ok") {
-      void suggestAccountForPdf(repos, next.outcome.fingerprint)
-        .then((id) => {
-          if (id !== null && mounted.current) selectAccount(String(id));
-        })
-        .catch((e: unknown) => setError(errorMessage(e)));
-    }
+    if (next.outcome.statement === null || accountIdRef.current !== "") return;
+    const seq = fileSeq.current;
+    void suggestAccountForPdf(repos, next.outcome.fingerprint)
+      .then((id) => {
+        if (id === null || !mounted.current) return;
+        if (seq !== fileSeq.current || accountIdRef.current !== "") return;
+        selectAccount(String(id));
+      })
+      .catch((e: unknown) => {
+        if (mounted.current) setError(errorMessage(e));
+      });
   }
 
   async function handleChoosePdf(path: string, name: string) {
-    clearReview();
+    clearPlan();
     setApplied(null);
     setParsed(null);
     setTable(null);
     setBytes(null);
     setFormat("pdf");
+    setMappingMismatch(false);
     setFileName(name);
     setSourcePath(path);
     setContentHash("");
     setStatementIndex(0);
     setSaveLayout(false);
-    setAccountId("");
+    setCommitted(false);
+    applyAccountId("");
     await pdf.open(path);
   }
 
   async function handleChoose() {
+    let seq: number | null = null;
     try {
       const path = await (pickStatementPath
         ? pickStatementPath()
@@ -447,7 +558,8 @@ export function StatementsPage({
       setStatus(null);
       showArchiveNote(null);
       setReconcileOffer(null);
-      setCommitted(false);
+      fileSeq.current += 1;
+      seq = fileSeq.current;
       const name = basename(path);
       if (name.toLowerCase().endsWith(".pdf")) {
         await handleChoosePdf(path, name);
@@ -455,79 +567,150 @@ export function StatementsPage({
       }
       const data = await (readFile ?? readStatementFile)(path);
       const result = await parseStatementFile(name, data);
-      clearReview();
-      resetPdf();
-      setApplied(null);
-      setFileName(name);
-      setSourcePath(path);
-      setBytes(data);
-      setContentHash(result.content_hash);
-      setStatementIndex(0);
+      if (!mounted.current || seq !== fileSeq.current) return;
       if (result.kind === "ofx") {
+        fileSeq.current += 1;
+        seq = fileSeq.current;
+        clearPlan();
+        resetPdf();
+        setApplied(null);
+        setFileName(name);
+        setSourcePath(path);
+        setBytes(data);
+        setContentHash(result.content_hash);
+        setStatementIndex(0);
+        setCommitted(false);
+        applyAccountId("");
+        setMappingMismatch(false);
+        accountPickedRef.current = false;
         setFormat("ofx");
         setParsed(result.parsed);
         setTable(null);
         const first = result.parsed.statements[0];
         if (first === undefined) {
-          setAccountId("");
           setError("This file contains no statements.");
           return;
         }
         const suggested = await suggestAccountForStatement(repos, first);
-        setAccountId(suggested === null ? "" : String(suggested));
+        if (!mounted.current || seq !== fileSeq.current) return;
+        if (accountPickedRef.current) return;
+        applyAccountId(suggested === null ? "" : String(suggested));
       } else {
-        setFormat("csv");
-        setParsed(null);
         let next = result.table;
         let nextForm = emptyForm(result.table.delimiter);
         let nextAccount = "";
+        let nextApplied: { file: ParsedStatementFile; mapping: CsvMapping } | null = null;
+        let applyError: string | null = null;
         const profile = await suggestCsvProfile(repos, result.table);
+        if (!mounted.current || seq !== fileSeq.current) return;
+        let nextMismatch = false;
         if (profile !== null) {
-          nextForm = formFromMapping(profile.mapping);
-          nextAccount = String(profile.account_id);
-          if (profile.mapping.delimiter !== next.delimiter) {
-            next = parseCsvTable(decodeStatementBytes(data), profile.mapping.delimiter);
+          const saved = savedLayoutTable(
+            result.table,
+            profile.mapping,
+            result.table.header_signature,
+            data,
+          );
+          next = saved.table;
+          if (saved.usable) nextForm = formFromMapping(profile.mapping);
+          // A saved mapping that fits is applied at once; one that throws leaves the card open.
+          // One that does not fit only prefills the form: nothing applied, no account chosen.
+          if (saved.fits) {
+            nextAccount = String(profile.account_id);
+            ({ applied: nextApplied, error: applyError } = tryApplyMapping(next, nextForm));
+          } else {
+            nextMismatch = true;
           }
         }
+        // The new file is about to be shown: replies that belong to the earlier one are dropped.
+        fileSeq.current += 1;
+        seq = fileSeq.current;
+        clearPlan();
+        resetPdf();
+        setFileName(name);
+        setSourcePath(path);
+        setBytes(data);
+        setContentHash(result.content_hash);
+        setStatementIndex(0);
+        setCommitted(false);
+        setFormat("csv");
+        setParsed(null);
         setTable(next);
         setForm(nextForm);
-        setAccountId(nextAccount);
+        setApplied(nextApplied);
+        setMappingMismatch(nextMismatch);
+        formEditedRef.current = false;
+        applyAccountId(nextAccount);
+        if (applyError !== null) setError(applyError);
       }
     } catch (e) {
-      setError(errorMessage(e));
+      if (mounted.current && (seq === null || seq === fileSeq.current)) setError(errorMessage(e));
     }
   }
 
   function handleStatementChange(index: number) {
     setStatementIndex(index);
-    clearReview();
+    accountPickedRef.current = false;
+    fileSeq.current += 1;
+    const seq = fileSeq.current;
     const s = parsed?.statements[index];
     if (s === undefined) return;
     void suggestAccountForStatement(repos, s)
-      .then((id) => setAccountId(id === null ? "" : String(id)))
-      .catch((e: unknown) => setError(errorMessage(e)));
+      .then((id) => {
+        if (!mounted.current || seq !== fileSeq.current || accountPickedRef.current) return;
+        applyAccountId(id === null ? "" : String(id));
+      })
+      .catch((e: unknown) => {
+        if (mounted.current) setError(errorMessage(e));
+      });
   }
 
   async function handleAccountChange(value: string) {
+    accountPickedRef.current = true;
     selectAccount(value, accounts);
     if (format !== "csv" || value === "" || bytes === null || table === null) return;
+    const seq = fileSeq.current;
+    let saved: Awaited<ReturnType<Repositories["statements"]["getCsvProfile"]>>;
     try {
-      const saved = await repos.statements.getCsvProfile(Number(value));
-      if (saved === null) return;
-      if (saved.mapping.delimiter !== table.delimiter) {
-        setTable(parseCsvTable(decodeStatementBytes(bytes), saved.mapping.delimiter));
+      saved = await repos.statements.getCsvProfile(Number(value));
+    } catch (e) {
+      if (mounted.current && seq === fileSeq.current && accountIdRef.current === value) {
+        setError(errorMessage(e));
       }
-      setForm(formFromMapping(saved.mapping));
-      setApplied(null);
+      return;
+    }
+    // No saved mapping keeps an applied one; a reply for another account or file is dropped.
+    if (saved === null || !mounted.current) return;
+    if (seq !== fileSeq.current || accountIdRef.current !== value) return;
+    try {
+      const layout = savedLayoutTable(table, saved.mapping, saved.header_signature, bytes);
+      const nextTable = layout.table;
+      const nextForm = formFromMapping(saved.mapping);
+      if (layout.fits) {
+        const result = tryApplyMapping(nextTable, nextForm);
+        setTable(nextTable);
+        setForm(nextForm);
+        setApplied(result.applied);
+        setMappingMismatch(false);
+        setError(result.error);
+      } else if (appliedRef.current === null && !formEditedRef.current) {
+        // Nothing applied and the form untouched: only prefill it and say it may not fit.
+        // A mapping whose columns the file lacks leaves the table and the form as they are.
+        if (layout.usable) {
+          setTable(nextTable);
+          setForm(nextForm);
+        }
+        setMappingMismatch(true);
+      }
     } catch (e) {
       setError(errorMessage(e));
     }
   }
 
   function editForm(patch: Partial<CsvForm>) {
+    formEditedRef.current = true;
     setForm((f) => ({ ...f, ...patch }));
     setApplied(null);
-    clearReview();
   }
 
   function handleDelimiterChange(delimiter: Delimiter) {
@@ -543,6 +726,7 @@ export function StatementsPage({
 
   function handleApplyMapping() {
     setError(null);
+    setMappingMismatch(false);
     const mapping = mappingFromForm(form);
     if (mapping === null || table === null) {
       setError("Choose the date, date format, description and amount columns.");
@@ -550,57 +734,7 @@ export function StatementsPage({
     }
     try {
       setApplied({ file: applyCsvMapping(table, mapping), mapping });
-      clearReview();
     } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  async function handleReview() {
-    if (statement === null || targetId === null || fileName === null) return;
-    setError(null);
-    setStatus(null);
-    setReconcileOffer(null);
-    showArchiveNote(null);
-    try {
-      let pdfMeta: StatementImportPlan["pdf"];
-      if (format === "pdf") {
-        if (outcome === null || pdf.readiness.level === "blocked") return;
-        const opening = outcome.statement?.opening_balance ?? null;
-        pdfMeta = {
-          method: outcome.method,
-          opening_balance_cents: opening === null ? null : opening.amount_cents,
-          opening_balance_date: opening === null ? null : opening.date,
-          checks: outcome.gate ?? { ok: false, checks: [] },
-        };
-      }
-      const next = await planStatementImport(repos, {
-        account_id: targetId,
-        format: format ?? "ofx",
-        source_file: fileName,
-        content_hash: format === "pdf" && outcome !== null ? outcome.content_hash : contentHash,
-        statement,
-        ...(pdfMeta !== undefined ? { pdf: pdfMeta } : {}),
-        csv_profile:
-          format === "csv" && applied !== null && table !== null
-            ? {
-                header_signature: applied.mapping.has_header ? table.header_signature : "",
-                mapping: applied.mapping,
-              }
-            : null,
-      });
-      const initial: Record<string, LineChoice> = {};
-      for (const line of next.lines) {
-        initial[line.line_key] = {
-          action: line.status === "match" ? "link" : "import",
-          counterpart: String(line.suggestion.account_id),
-          payee: line.payee ?? "",
-        };
-      }
-      setChoices(initial);
-      setPlan(next);
-    } catch (e) {
-      clearReview();
       setError(errorMessage(e));
     }
   }
@@ -690,8 +824,9 @@ export function StatementsPage({
           if (outcome.kind === "archived") await reloadHistory();
         });
       }
-      clearReview();
+      // Committed first, so the cleared plan is never planned again.
       setCommitted(true);
+      clearPlan();
       await reloadHistory();
     } catch (e) {
       setError(errorMessage(e));
@@ -724,165 +859,42 @@ export function StatementsPage({
     }
   }
 
-  const columnCount = table === null ? 0 : Math.max(0, ...table.rows.map((r) => r.length));
-  const columnLabel = (i: number): string =>
-    form.hasHeader && table !== null && (table.rows[0]?.[i] ?? "").trim() !== ""
-      ? table.rows[0][i]
-      : `Column ${i + 1}`;
-  const columnOptions = (optionalLabel?: string) => (
-    <>
-      <option value="">{optionalLabel ?? "Choose…"}</option>
-      {Array.from({ length: columnCount }, (_, i) => (
-        <option key={i} value={String(i)}>
-          {columnLabel(i)}
-        </option>
-      ))}
-    </>
-  );
-
+  // Unread text: the plan's rows once it exists (planning moves zero-amount and duplicate lines
+  // there), the parsed statement's rows before that, plus the file-level rows of OFX and QFX.
   const unparsedRows: UnparsedLine[] =
     format === "pdf"
       ? plan !== null
         ? plan.unparsed
         : (outcome?.unparsed ?? [])
-      : plan !== null
-        ? [...(parsed?.file_unparsed ?? []), ...plan.unparsed]
-        : [...(parsed?.file_unparsed ?? []), ...(statement?.unparsed ?? [])];
+      : [
+          ...(parsed?.file_unparsed ?? []),
+          ...(plan !== null ? plan.unparsed : (statement?.unparsed ?? [])),
+        ];
+  const unreadSplit =
+    format === "pdf" && outcome !== null
+      ? splitPdfUnparsed(outcome.method, unparsedRows)
+      : format === "pdf"
+        ? { attention: [] as UnparsedLine[], other: unparsedRows }
+        : { attention: unparsedRows, other: [] as UnparsedLine[] };
+  const attentionTitle =
+    format === "pdf" ? "These lines may be missed transactions" : "These rows could not be read";
 
   const counts = { new: 0, match: 0, already_imported: 0, ignored_before: 0 };
   for (const l of plan?.lines ?? []) counts[l.status] += 1;
+  const countParts = [
+    counts.new > 0 ? `${counts.new} new` : null,
+    counts.match > 0 ? `${counts.match} matching` : null,
+    counts.already_imported > 0 ? `${counts.already_imported} already imported` : null,
+    counts.ignored_before > 0 ? `${counts.ignored_before} skipped before` : null,
+  ].filter((part): part is string => part !== null);
 
-  const phase: StatementsPhase =
-    plan !== null ? "review" : committed ? "result" : format !== null ? "account" : "choose";
-
-  const unparsedTableRows: UnparsedRow[] = unparsedRows.map((u, i) => ({ ...u, id: String(i) }));
-
-  const previewColumns: Array<DataTableColumn<string[]>> = Array.from(
-    { length: columnCount },
-    (_, c) => ({
-      id: String(c),
-      header: `Column ${c + 1}`,
-      cell: (row: string[]) => row[c] ?? "",
-    }),
-  );
-  const previewRows = table?.rows.slice(0, 5) ?? [];
-
-  const unparsedColumns: Array<DataTableColumn<UnparsedRow>> = [
-    { id: "location", header: "Location", cell: (u) => u.location, width: "md" },
-    {
-      id: "reason",
-      header: "Reason",
-      width: "lg",
-      cell: (u) => (
-        <>
-          <span className="statements-flag">Not read</span> {u.reason}
-        </>
-      ),
-    },
-    { id: "raw", header: "Raw", cell: (u) => u.raw, width: "lg" },
-  ];
-
-  const lineColumns: Array<DataTableColumn<PlannedLine>> = plan
-    ? [
-        { id: "date", header: "Date", width: "sm", cell: (line) => line.date },
-        { id: "check", header: "Check", width: "xs", cell: (line) => line.check_number ?? "" },
-        {
-          id: "payee",
-          header: "Payee",
-          width: "lg",
-          cell: (line) => {
-            const choice = choices[line.line_key];
-            const readOnly = line.status === "already_imported" || line.status === "ignored_before";
-            if (!readOnly && choice?.action === "import") {
-              return (
-                <TextInput
-                  aria-label={`Payee for line ${lineNumber(plan, line)}`}
-                  value={choice.payee}
-                  onChange={(e) => setChoice(line.line_key, { payee: e.target.value })}
-                />
-              );
-            }
-            return line.payee ?? "";
-          },
-        },
-        { id: "memo", header: "Memo", width: "md", cell: (line) => line.memo ?? "" },
-        {
-          id: "amount",
-          header: "Amount",
-          width: "sm",
-          align: "end",
-          cell: (line) => <Money cents={line.amount_cents} />,
-        },
-        {
-          id: "status",
-          header: "Status",
-          width: "md",
-          cell: (line) => (
-            <>
-              {STATUS_LABELS[line.status]}
-              {line.status === "match" && line.match !== null && (
-                <span className="statements-match">
-                  {` ${line.match.date} ${line.match.payee_name ?? ""}`}
-                </span>
-              )}
-            </>
-          ),
-        },
-        {
-          id: "action",
-          header: "Action",
-          width: "md",
-          cell: (line) => {
-            const choice = choices[line.line_key];
-            const readOnly = line.status === "already_imported" || line.status === "ignored_before";
-            if (readOnly || choice === undefined) return null;
-            return (
-              <Select
-                aria-label={`Action for line ${lineNumber(plan, line)}`}
-                value={choice.action}
-                onChange={(e) =>
-                  setChoice(line.line_key, { action: e.target.value as LineChoice["action"] })
-                }
-              >
-                <option value="import">Import</option>
-                {line.status === "match" && <option value="link">Link to existing</option>}
-                <option value="ignore">Skip</option>
-              </Select>
-            );
-          },
-        },
-        {
-          id: "account",
-          header: "Account",
-          width: "lg",
-          cell: (line) => {
-            const choice = choices[line.line_key];
-            const readOnly = line.status === "already_imported" || line.status === "ignored_before";
-            if (readOnly || choice?.action !== "import") return null;
-            return (
-              <>
-                <Select
-                  aria-label={`Counterpart for line ${lineNumber(plan, line)}`}
-                  value={choice.counterpart}
-                  onChange={(e) => setChoice(line.line_key, { counterpart: e.target.value })}
-                >
-                  {openAccounts
-                    .filter((a) => a.id !== plan.account_id)
-                    .map((a) => (
-                      <option key={a.id} value={String(a.id)}>
-                        {a.name}
-                      </option>
-                    ))}
-                </Select>
-                {choice.counterpart === String(line.suggestion.account_id) && (
-                  <span className="statements-hint">{` ${HINTS[line.suggestion.source]}`}</span>
-                )}
-              </>
-            );
-          },
-        },
-      ]
-    : [];
+  /** `<check label>: <detail>` for every failed check the headline and attention block do not show. */
+  const overviewWarnings =
+    format === "pdf" && outcome?.gate != null
+      ? outcome.gate.checks
+          .filter((c) => !c.ok && c.id !== "balance_equation" && c.id !== "coverage")
+          .map((c) => `${PDF_CHECK_LABELS[c.id]}: ${c.detail}`)
+      : [];
 
   const historyColumns: Array<DataTableColumn<StatementImportSummary>> = [
     { id: "imported", header: "Imported", width: "sm", cell: (h) => h.imported_at.slice(0, 10) },
@@ -960,43 +972,92 @@ export function StatementsPage({
 
   const undoTarget = history.find((h) => h.id === confirmUndo) ?? null;
 
-  const pdfReviewNotes =
-    format === "pdf" && pdf.readiness.level === "warnings" ? (
-      <InlineAlert tone="warning" title="Check these before importing">
-        <ul className="statements-review__warnings">
-          {pdf.readiness.warnings.map((w, i) => (
-            <li key={i}>{w}</li>
-          ))}
-        </ul>
-      </InlineAlert>
-    ) : format === "pdf" && pdf.readiness.level === "needs_confirmation" ? (
-      <InlineAlert tone="warning" title="Check these lines before importing">
-        <ul className="statements-review__warnings">
-          {pdf.readiness.reasons.map((r, i) => (
-            <li key={i}>{r}</li>
-          ))}
-        </ul>
-      </InlineAlert>
+  const readiness = pdf.readiness;
+  const pdfBalance = format === "pdf" ? pdfBalanceState(outcome) : null;
+  const pdfBlocked = format === "pdf" && readiness.level === "blocked";
+  const balanceGap = format === "pdf" ? pdfBalanceGap(outcome) : null;
+  const checkNote =
+    format === "pdf" && statement !== null && pdfBalance !== null && pdfBalance !== "match"
+      ? pdfBalance === "unknown"
+        ? "The opening or closing balance was not found. Check the rows, then tick the box above Import."
+        : balanceGap !== null
+          ? `With the opening balance, the transactions add up to ${formatMoney(balanceGap.expected_cents).display}, but the statement says ${formatMoney(balanceGap.stated_cents).display}. Check the rows, then tick the box above Import.`
+          : "Check the rows against your statement, then tick the box above Import."
+      : null;
+  const pdfCancelled = pdf.error === "Cancelled";
+  const showPicker =
+    !committed &&
+    !pdfBusy &&
+    ((format === "csv" && table !== null) ||
+      ((format === "ofx" || format === "pdf") && statement !== null));
+  const showOverview = fileName !== null && !committed;
+
+  /** The AI setup help; with rows read it sits inside Details, otherwise on the page. */
+  const aiSetupHelp =
+    pdf.setupMessage !== null && (pdfBlocked || pdfBalance !== "match") ? (
+      <PdfSetupHelp
+        message={pdf.setupMessage}
+        onCheckAgain={() => void pdf.checkAgain()}
+        {...(onOpenPage !== undefined ? { onOpenSettings: () => onOpenPage("settings") } : {})}
+        checking={pdf.checking}
+      />
     ) : null;
+
+  /** What the PDF read left behind: a failure, a cancel, setup help, Read again. */
+  function pdfNotice() {
+    if (format !== "pdf" || pdfBusy) return null;
+    const keptMethod = outcome?.method ?? "text";
+    const setupHelp = aiSetupHelp;
+    if (pdfBlocked) {
+      return (
+        <>
+          {pdfCancelled ? (
+            <InlineAlert tone="warning">Reading was cancelled.</InlineAlert>
+          ) : (
+            <InlineAlert tone="error">{pdf.error ?? readiness.reason}</InlineAlert>
+          )}
+          {setupHelp}
+          {pdf.canReadAgain && (
+            <div className="statements-pdf__actions">
+              <Button onClick={() => void pdf.readAgain()}>Read again</Button>
+            </div>
+          )}
+        </>
+      );
+    }
+    return (
+      <>
+        {pdf.error !== null && (
+          <InlineAlert tone="warning">
+            {pdfCancelled
+              ? "Reading was cancelled. The earlier result was kept."
+              : `${
+                  keptMethod === "text"
+                    ? "The AI model could not read this PDF, so the text in the file was used."
+                    : "Reading again did not work, so the earlier result was kept."
+                } ${pdf.error}`}
+          </InlineAlert>
+        )}
+      </>
+    );
+  }
+  const chooseButton = (
+    <Button variant="primary" disabled={busy} onClick={() => void handleChoose()}>
+      Choose statement file…
+    </Button>
+  );
 
   return (
     <section className="page statements-page">
       <PageHeader
         title="Statements"
-        subtitle="Choose a bank statement, pick the account, review every line, then import."
-      />
-
-      <WizardSteps
-        current={phase}
-        steps={[
-          { id: "choose", label: "Choose file" },
-          { id: "account", label: "Account" },
-          { id: "review", label: "Review and match" },
-          { id: "result", label: "Result" },
-        ]}
+        subtitle="Choose a bank statement, pick the account, then import."
       />
 
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {activeFailure !== null && !committed && (
+        <InlineAlert tone="error">{activeFailure.message}</InlineAlert>
+      )}
       {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
       {archiveNote !== null && (
         <InlineAlert tone={archiveNote.tone}>{archiveNote.text}</InlineAlert>
@@ -1010,288 +1071,175 @@ export function StatementsPage({
         </div>
       )}
 
-      <Card title="Statement file">
-        <div className="statements-file">
-          <Button variant="primary" disabled={busy} onClick={() => void handleChoose()}>
-            Choose statement file…
-          </Button>
-          {fileName !== null && <span className="statements-file-name"> {fileName}</span>}
-          {busy && <Spinner label="Importing statement" />}
-        </div>
-        {format === "ofx" && parsed !== null && parsed.statements.length > 1 && (
-          <Field label="Statement" className="statements-field">
+      {!showOverview && (
+        <Card title="Statement file">
+          <div className="statements-file">
+            {chooseButton}
+            <span>PDF, OFX, QFX or CSV. Files are read on this computer.</span>
+          </div>
+        </Card>
+      )}
+
+      {showOverview && (
+        <StatementOverview
+          fileName={fileName}
+          onChangeFile={() => void handleChoose()}
+          changeDisabled={busy}
+          lineCount={statement === null ? null : statement.lines.length}
+          period={
+            statement !== null && statement.period_start !== null && statement.period_end !== null
+              ? { start: statement.period_start, end: statement.period_end }
+              : null
+          }
+          openingCents={statement?.opening_balance?.amount_cents ?? null}
+          closingCents={statement?.ledger_balance?.amount_cents ?? null}
+          balance={pdfBalance}
+          checkNote={checkNote}
+          attentionCount={unreadSplit.attention.length}
+          warnings={overviewWarnings}
+          busy={
+            format === "pdf" && pdfBusy
+              ? {
+                  text: pdf.statusText,
+                  elapsedSeconds: pdf.elapsedSeconds,
+                  ...(pdf.canCancel ? { onCancel: pdf.cancel } : {}),
+                }
+              : null
+          }
+        >
+          {format === "ofx" && parsed !== null && parsed.statements.length > 1 && (
+            <Field label="Statement" className="statements-field">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={String(statementIndex)}
+                  onChange={(e) => handleStatementChange(Number(e.target.value))}
+                >
+                  {parsed.statements.map((s, i) => (
+                    <option key={i} value={String(i)}>
+                      {statementLabel(s)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
+          {pdfNotice()}
+        </StatementOverview>
+      )}
+
+      {!committed && format === "csv" && table !== null && (
+        <CsvMappingCard
+          key={contentHash}
+          table={table}
+          form={form}
+          onEdit={editForm}
+          onDelimiterChange={handleDelimiterChange}
+          onApply={handleApplyMapping}
+          applied={applied !== null}
+          mismatch={mappingMismatch}
+        />
+      )}
+
+      {showPicker && (
+        <div className="statements-target">
+          <Field label="Import into">
             {(props) => (
               <Select
                 {...props}
-                value={String(statementIndex)}
-                onChange={(e) => handleStatementChange(Number(e.target.value))}
+                value={accountId}
+                disabled={busy}
+                onChange={(e) => void handleAccountChange(e.target.value)}
               >
-                {parsed.statements.map((s, i) => (
-                  <option key={i} value={String(i)}>
-                    {statementLabel(s)}
+                <option value="">Choose an account…</option>
+                {targetAccounts.map((a) => (
+                  <option key={a.id} value={String(a.id)}>
+                    {a.name}
                   </option>
                 ))}
               </Select>
             )}
           </Field>
-        )}
-      </Card>
-
-      {format === "csv" && table !== null && (
-        <Card title="Map CSV columns" className="statements-csv">
-          <DataTable
-            aria-label="CSV preview"
-            className="statements-preview"
-            columns={previewColumns}
-            rows={previewRows}
-            getRowId={(row) => String(previewRows.indexOf(row))}
-          />
-          <div className="statements-mapping">
-            <Field label="Delimiter">
-              {(props) => (
-                <Select
-                  {...props}
-                  value={form.delimiter}
-                  onChange={(e) => handleDelimiterChange(e.target.value as Delimiter)}
-                >
-                  <option value=",">Comma</option>
-                  <option value=";">Semicolon</option>
-                  <option value={"\t"}>Tab</option>
-                </Select>
-              )}
-            </Field>
-            <Checkbox
-              label="First row is a header"
-              checked={form.hasHeader}
-              onChange={(e) => editForm({ hasHeader: e.target.checked })}
-            />
-            <Field label="Date column">
-              {(props) => (
-                <Select
-                  {...props}
-                  value={form.dateColumn}
-                  onChange={(e) => editForm({ dateColumn: e.target.value })}
-                >
-                  {columnOptions()}
-                </Select>
-              )}
-            </Field>
-            <Field label="Date format">
-              {(props) => (
-                <Select
-                  {...props}
-                  value={form.dateFormat}
-                  onChange={(e) => editForm({ dateFormat: e.target.value })}
-                >
-                  <option value="">Choose…</option>
-                  {DATE_FORMATS.map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            <Field label="Description column">
-              {(props) => (
-                <Select
-                  {...props}
-                  value={form.descriptionColumn}
-                  onChange={(e) => editForm({ descriptionColumn: e.target.value })}
-                >
-                  {columnOptions()}
-                </Select>
-              )}
-            </Field>
-            <Field label="Memo column">
-              {(props) => (
-                <Select
-                  {...props}
-                  value={form.memoColumn}
-                  onChange={(e) => editForm({ memoColumn: e.target.value })}
-                >
-                  {columnOptions("(none)")}
-                </Select>
-              )}
-            </Field>
-            <div role="radiogroup" aria-label="Amount layout" className="statements-radio-group">
-              <label className="statements-radio">
-                <input
-                  type="radio"
-                  name="statements-amount-mode"
-                  checked={form.amountMode === "signed"}
-                  onChange={() => editForm({ amountMode: "signed" })}
-                />
-                One signed amount column
-              </label>
-              <label className="statements-radio">
-                <input
-                  type="radio"
-                  name="statements-amount-mode"
-                  checked={form.amountMode === "debit_credit"}
-                  onChange={() => editForm({ amountMode: "debit_credit" })}
-                />
-                Separate debit and credit columns
-              </label>
-            </div>
-            {form.amountMode === "signed" ? (
-              <Field label="Amount column">
-                {(props) => (
-                  <Select
-                    {...props}
-                    value={form.signedColumn}
-                    onChange={(e) => editForm({ signedColumn: e.target.value })}
-                  >
-                    {columnOptions()}
-                  </Select>
-                )}
-              </Field>
-            ) : (
-              <>
-                <Field label="Debit column">
-                  {(props) => (
-                    <Select
-                      {...props}
-                      value={form.debitColumn}
-                      onChange={(e) => editForm({ debitColumn: e.target.value })}
-                    >
-                      {columnOptions()}
-                    </Select>
-                  )}
-                </Field>
-                <Field label="Credit column">
-                  {(props) => (
-                    <Select
-                      {...props}
-                      value={form.creditColumn}
-                      onChange={(e) => editForm({ creditColumn: e.target.value })}
-                    >
-                      {columnOptions()}
-                    </Select>
-                  )}
-                </Field>
-              </>
-            )}
-            <Checkbox
-              label="Invert sign"
-              checked={form.invertSign}
-              onChange={(e) => editForm({ invertSign: e.target.checked })}
-            />
-            <Button onClick={handleApplyMapping}>Apply mapping</Button>
-          </div>
-        </Card>
+          {targetId === null && statement !== null && (
+            <p className="statements-hint">Choose an account to pick categories and import.</p>
+          )}
+        </div>
       )}
 
-      {format === "pdf" && pdf.path !== null && (
-        <PdfImportPanel
-          run={pdf.run}
-          methodLabel={pdf.methodLabel}
-          readiness={pdf.readiness}
-          busy={pdfBusy}
-          statusText={pdf.statusText}
-          error={pdf.error}
-          canReadAgain={pdf.canReadAgain}
-          onReadAgain={() => void pdf.readAgain()}
-          {...(pdf.canCancel ? { onCancel: pdf.cancel } : {})}
-          {...(outcome !== null && outcome.status === "ok" && outcome.method !== "vision"
-            ? { saveLayout: { checked: saveLayout, onChange: setSaveLayout } }
-            : {})}
-          setupHelp={
-            pdf.setupMessage !== null &&
-            outcome?.status !== "ok" &&
-            !(pdfBusy && pdf.run === null) ? (
-              <PdfSetupHelp
-                message={pdf.setupMessage}
-                onCheckAgain={() => void pdf.checkAgain()}
-                {...(onOpenPage !== undefined
-                  ? { onOpenSettings: () => onOpenPage("settings") }
-                  : {})}
-                checking={pdf.checking || pdfBusy}
-              />
-            ) : undefined
-          }
+      {!committed && !pdfBusy && (
+        <UnreadLines
+          attention={unreadSplit.attention}
+          other={[]}
+          attentionTitle={attentionTitle}
+          showReason={format !== "pdf"}
         />
       )}
 
-      {format !== null && (
-        <Card title="Target account">
-          <div className="statements-target">
-            <Field label="Account">
-              {(props) => (
-                <Select
-                  {...props}
-                  value={accountId}
-                  onChange={(e) => void handleAccountChange(e.target.value)}
-                >
-                  <option value="">Choose an account…</option>
-                  {targetAccounts.map((a) => (
-                    <option key={a.id} value={String(a.id)}>
-                      {a.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            <Button
-              variant="primary"
-              disabled={
-                statement === null ||
-                targetId === null ||
-                busy ||
-                (format === "pdf" && (pdf.readiness.level === "blocked" || pdfBusy))
-              }
-              onClick={() => void handleReview()}
-            >
-              Review
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {unparsedTableRows.length > 0 && (
-        <Card title="Lines that could not be read" className="statements-unparsed">
-          <DataTable
-            aria-label="Lines that could not be read"
-            columns={unparsedColumns}
-            rows={unparsedTableRows}
-            getRowId={(u) => u.id}
-          />
-        </Card>
-      )}
-
-      {plan !== null && (
-        <Card title="Review lines" className="statements-review">
-          <p className="statements-summary">
-            {`${counts.new} new, ${counts.match} matching, ${counts.already_imported} already imported, ${counts.ignored_before} skipped before, ${plan.unparsed.length} not read`}
-          </p>
-          {pdfReviewNotes}
-          <DataTable
-            aria-label="Statement lines"
-            className="statements-lines"
-            columns={lineColumns}
-            rows={plan.lines}
-            getRowId={(line) => line.line_key}
-            zebra
-          />
-          {format === "pdf" && pdf.readiness.level === "needs_confirmation" && (
-            <Checkbox
-              label="I checked these lines against my statement"
-              checked={pdf.confirmed}
-              onChange={(e) => pdf.setConfirmed(e.target.checked)}
-            />
+      {!committed && !pdfBusy && statement !== null && (
+        <Card title="Transactions" className="statements-review">
+          {plan !== null && countParts.length > 0 && (
+            <p className="statements-summary">{countParts.join(", ")}</p>
           )}
-          <div className="statements-commit">
-            <Button
-              variant="primary"
-              disabled={
-                busy || (format === "pdf" && !pdfImportAllowed(pdf.readiness, pdf.confirmed))
-              }
-              onClick={() => void handleCommit()}
-            >
-              {`Import ${importCount} lines`}
-            </Button>
-          </div>
+          <StatementLinesTable
+            statementLines={statement.lines}
+            plan={plan}
+            choices={choices}
+            onChoice={setChoice}
+            accounts={openAccounts}
+            disabled={busy}
+          />
+          {targetId !== null && (
+            <>
+              {format === "pdf" && plan !== null && readiness.level === "needs_confirmation" && (
+                <Checkbox
+                  label="I checked these lines against my statement"
+                  checked={pdf.confirmed}
+                  onChange={(e) => pdf.setConfirmed(e.target.checked)}
+                />
+              )}
+              <div className="statements-commit">
+                <Button
+                  variant="primary"
+                  disabled={
+                    busy ||
+                    plan === null ||
+                    planning ||
+                    (format === "pdf" && !pdfImportAllowed(readiness, pdf.confirmed))
+                  }
+                  onClick={() => void handleCommit()}
+                >
+                  {plan === null
+                    ? "Import"
+                    : `Import ${importCount} ${plural(importCount, "transaction", "transactions")}`}
+                </Button>
+                {busy && <Spinner label="Importing statement" />}
+              </div>
+            </>
+          )}
         </Card>
+      )}
+
+      {!committed && !pdfBusy && (
+        <UnreadLines
+          attention={[]}
+          other={unreadSplit.other}
+          attentionTitle={attentionTitle}
+          showReason={format !== "pdf"}
+        />
+      )}
+
+      {!committed && !pdfBusy && format === "pdf" && pdf.run !== null && (
+        <PdfReadDetails
+          run={pdf.run}
+          methodLabel={pdf.methodLabel}
+          canReadAgain={pdf.canReadAgain}
+          onReadAgain={() => void pdf.readAgain()}
+          busy={pdfBusy}
+          {...(aiSetupHelp !== null && !pdfBlocked ? { setupHelp: aiSetupHelp } : {})}
+          {...(outcome !== null && outcome.status === "ok" && outcome.method !== "vision"
+            ? { saveLayout: { checked: saveLayout, onChange: setSaveLayout } }
+            : {})}
+        />
       )}
 
       <Card title="Import history">

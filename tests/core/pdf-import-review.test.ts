@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { pdfImportAllowed, pdfReviewReadiness } from "../../src/core/pdf-import/review";
+import {
+  pdfBalanceGap,
+  pdfBalanceState,
+  pdfImportAllowed,
+  pdfReviewReadiness,
+  splitPdfUnparsed,
+} from "../../src/core/pdf-import/review";
 import type { PdfReviewReadiness } from "../../src/core/pdf-import/types";
 import type { PdfGateCheck, PdfGateResult, PdfParseOutcome } from "../../src/core/pdf-types";
 import type { AccountStatement } from "../../src/core/statement-types";
@@ -22,8 +28,8 @@ function statement(overrides: Partial<AccountStatement> = {}): AccountStatement 
     currency: "USD",
     period_start: "2024-01-01",
     period_end: "2024-01-31",
-    ledger_balance: { amount_cents: 408000, date: "2024-01-31" },
-    opening_balance: { amount_cents: 200000, date: "2024-01-01" },
+    ledger_balance: { amount_cents: 291565, date: "2024-01-31" },
+    opening_balance: { amount_cents: 164025, date: "2024-01-01" },
     lines: [],
     unparsed: [],
     ...overrides,
@@ -167,5 +173,86 @@ describe("pdfImportAllowed", () => {
   ];
   it.each(cases)("%o with confirmed=%s → %s", (readiness, confirmed, expected) => {
     expect(pdfImportAllowed(readiness, confirmed)).toBe(expected);
+  });
+});
+
+describe("splitPdfUnparsed", () => {
+  const items = [
+    { raw: "plain words", reason: "text outside the table (not a transaction row)", location: "a" },
+    { raw: "paid 04/18", reason: "other", location: "b" },
+    { raw: "words only", reason: "other", location: "c" },
+  ];
+  it("sends every item to attention for vision", () => {
+    const r = splitPdfUnparsed("vision", items);
+    expect(r.attention).toEqual(items);
+    expect(r.other).toEqual([]);
+  });
+  it.each(["text", "ocr", "layout_ai"] as const)("splits by missed-line risk for %s", (m) => {
+    const r = splitPdfUnparsed(m, items);
+    expect(r.attention.map((u) => u.location)).toEqual(["b"]);
+    expect(r.other.map((u) => u.location)).toEqual(["a", "c"]);
+    expect(r.attention.length + r.other.length).toBe(items.length);
+  });
+  it("handles an empty list", () => {
+    expect(splitPdfUnparsed("text", [])).toEqual({ attention: [], other: [] });
+  });
+});
+
+describe("pdfBalanceState", () => {
+  it("is unknown without an outcome, statement or gate", () => {
+    expect(pdfBalanceState(null)).toBe("unknown");
+    expect(pdfBalanceState(failedOutcome(null, null))).toBe("unknown");
+    expect(pdfBalanceState(failedOutcome(statement(), null))).toBe("unknown");
+  });
+  it("is match when the balance equation is ok", () => {
+    expect(pdfBalanceState(okOutcome(gate()))).toBe("match");
+  });
+  it("is mismatch when the equation fails", () => {
+    expect(
+      pdfBalanceState(failedOutcome(statement(), gate({ balance_equation: "off by 1.00" }))),
+    ).toBe("mismatch");
+  });
+  it("is unknown when a balance was not found", () => {
+    expect(
+      pdfBalanceState(
+        failedOutcome(statement(), gate({ balance_equation: "opening balance not found" })),
+      ),
+    ).toBe("unknown");
+    expect(
+      pdfBalanceState(
+        failedOutcome(statement(), gate({ balance_equation: "closing balance not found" })),
+      ),
+    ).toBe("unknown");
+  });
+});
+
+describe("pdfBalanceGap", () => {
+  const line = (cents: number) => ({
+    line_key: `k${cents}`,
+    date: "2024-01-05",
+    amount_cents: cents,
+    payee: null,
+    memo: null,
+    check_number: null,
+    raw: "",
+  });
+
+  it("gives the expected and stated closing for a mismatch", () => {
+    const stmt = statement({ lines: [line(1000), line(-250)] });
+    expect(pdfBalanceGap(failedOutcome(stmt, gate({ balance_equation: "off by 1.00" })))).toEqual({
+      expected_cents: 164025 + 750,
+      stated_cents: 291565,
+    });
+  });
+
+  it("is null for a match, unknown balances, a missing balance or no outcome", () => {
+    expect(pdfBalanceGap(okOutcome(gate()))).toBeNull();
+    expect(pdfBalanceGap(null)).toBeNull();
+    const notFound = gate({ balance_equation: "opening balance not found" });
+    expect(pdfBalanceGap(failedOutcome(statement(), notFound))).toBeNull();
+    const noOpening = statement({ opening_balance: null });
+    expect(
+      pdfBalanceGap(failedOutcome(noOpening, gate({ balance_equation: "off by 1.00" }))),
+    ).toBeNull();
   });
 });

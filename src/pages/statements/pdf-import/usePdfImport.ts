@@ -18,6 +18,7 @@ import {
   type LlmProvider,
   type OcrModelStatus,
   type PdfExtractionMethod,
+  type PdfGateCheck,
   type PdfImportRun,
   type PdfImportStep,
   type PdfInstallKind,
@@ -57,6 +58,31 @@ export const PDF_METHOD_LABELS: Record<PdfExtractionMethod, string> = {
   layout_ai: "AI layout",
   vision: "Vision",
 };
+
+/** Display names of the balance checks (`<label>: <detail>` is how a failed check is listed). */
+export const PDF_CHECK_LABELS: Record<PdfGateCheck["id"], string> = {
+  balance_equation: "Balance equation",
+  running_balance: "Running balance",
+  coverage: "Coverage",
+  period: "Statement period",
+};
+
+/** Whole seconds since `busy` became true, ticking twice per second; reset on idle/unmount. */
+function useElapsedSeconds(busy: boolean): number {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!busy) return;
+    const started = Date.now();
+    const id = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return () => {
+      clearInterval(id);
+      setElapsed(0);
+    };
+  }, [busy]);
+  return elapsed;
+}
 
 /** One progress event of the OCR model download (bytes of the named file). */
 export interface OcrDownloadProgress {
@@ -121,6 +147,8 @@ export interface PdfImportState {
   setupMessage: PdfSetupMessage | null;
   methodLabel: string;
   statusText: string;
+  /** Whole seconds the current read has been running (0 while idle). */
+  elapsedSeconds: number;
   canReadAgain: boolean;
   /** A step is running that Cancel can stop. */
   canCancel: boolean;
@@ -354,6 +382,7 @@ export function usePdfImport({
   const [downloadingOcr, setDownloadingOcr] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<OcrDownloadProgress | null>(null);
 
+  const elapsedSeconds = useElapsedSeconds(busy);
   const seq = useRef(0);
   const mounted = useRef(true);
   const current = useRef<ActiveRun | null>(null);
@@ -764,6 +793,7 @@ export function usePdfImport({
     statusText: downloadingOcr
       ? downloadStatusText(downloadProgress)
       : statusTextFor(step, progress),
+    elapsedSeconds,
     canReadAgain,
     canCancel,
     open,

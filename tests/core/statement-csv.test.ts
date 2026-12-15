@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { applyCsvMapping, csvHeaderSignature, parseCsvTable } from "../../src/core/statement-csv";
+import {
+  applyCsvMapping,
+  csvHeaderSignature,
+  csvMappingFitsTable,
+  parseCsvTable,
+} from "../../src/core/statement-csv";
 import { StatementParseError, type CsvMapping } from "../../src/core/statement-types";
 
 function fixture(name: string): string {
@@ -342,5 +347,56 @@ describe("applyCsvMapping validation", () => {
 
   it("accepts a valid mapping", () => {
     expect(err(mapping())).toBe("no error");
+  });
+});
+
+describe("csvMappingFitsTable", () => {
+  const headed = parseCsvTable("Date,Memo,Amount\n01/05/2024,Coffee,-3.50\n");
+  const bare = parseCsvTable("01/05/2024,Coffee,-3.50\n");
+
+  it("with a header needs a non-empty equal signature", () => {
+    const m = mapping({ amount: { kind: "signed", column: 2 } });
+    expect(csvMappingFitsTable(headed, m, headed.header_signature)).toBe(true);
+    expect(csvMappingFitsTable(headed, m, "date|memo|total")).toBe(false);
+    expect(csvMappingFitsTable(headed, m, "")).toBe(false);
+  });
+
+  it("without a header needs the columns and a parsable date and amount in the first row", () => {
+    const m = mapping({ has_header: false, amount: { kind: "signed", column: 2 } });
+    expect(csvMappingFitsTable(bare, m, "")).toBe(true);
+    // the first row of a headed file is its header: the date does not parse
+    expect(csvMappingFitsTable(headed, m, "")).toBe(false);
+  });
+
+  it("without a header rejects a missing column and a wrong date format", () => {
+    const base = { has_header: false } as const;
+    expect(
+      csvMappingFitsTable(bare, mapping({ ...base, amount: { kind: "signed", column: 3 } }), ""),
+    ).toBe(false);
+    expect(
+      csvMappingFitsTable(
+        bare,
+        mapping({ ...base, memo_column: 5, amount: { kind: "signed", column: 2 } }),
+        "",
+      ),
+    ).toBe(false);
+    expect(
+      csvMappingFitsTable(
+        bare,
+        mapping({ ...base, date_format: "YYYY-MM-DD", amount: { kind: "signed", column: 2 } }),
+        "",
+      ),
+    ).toBe(false);
+  });
+
+  it("without a header accepts debit and credit when at least one cell is money", () => {
+    const table = parseCsvTable("01/05/2024,Coffee,,3.50\n");
+    const m = mapping({
+      has_header: false,
+      amount: { kind: "debit_credit", debit_column: 2, credit_column: 3 },
+    });
+    expect(csvMappingFitsTable(table, m, "")).toBe(true);
+    const none = parseCsvTable("01/05/2024,Coffee,x,y\n");
+    expect(csvMappingFitsTable(none, m, "")).toBe(false);
   });
 });
