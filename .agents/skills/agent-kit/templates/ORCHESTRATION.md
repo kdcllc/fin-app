@@ -202,6 +202,7 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 | `task-criteria` | Reference | Criteria for task evaluation |
 | `qa-criteria` | Reference | Criteria for user-facing QA evaluation |
 | `test-ladder` | Supporting | New tests → impacted tests mid-cycle; full suites (rung 3) only at cycle end |
+| `dispatch-budget` | Reference | Read before every spawn: tier/scaffold, `## Budget`, `## Context contract` |
 | `align-docs` | Coordinator | Phase 6: evaluator-gated sync of all docs to shipped code (docs-only) |
 | `ship-pr` | Delivery | Phase 7: draft + create the PR/MR on the project's forge, or hand over (approval-gated) |
 <!-- BOOTSTRAP[domain-skill-rows]: append one row per project domain skill (the canonical knowledge base
@@ -211,13 +212,13 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 <!-- IF research -->
 <!-- IF loop -->
 <!-- IF !opt_in -->
-> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, and `auto-loop` set `disable-model-invocation: true` — they load via
 > `/name` or a cited path, not session-start auto-discovery. `feature`,
 > `research`, and `memory-capture` remain auto-invocable.
 <!-- ENDIF !opt_in -->
 <!-- IF opt_in -->
-> Every kit skill (`goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> Every kit skill (`goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, `auto-loop`, and `feature`, `research` and `memory-capture` too) sets
 > `disable-model-invocation: true` — they load via `/name` or a cited path, never by
 > auto-discovery. The kit is **opt-in**: ordinary work in this repo follows the project's own
@@ -227,13 +228,13 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 <!-- ENDIF loop -->
 <!-- IF !loop -->
 <!-- IF !opt_in -->
-> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > and `ship-pr` set `disable-model-invocation: true` — they load via
 > `/name` or a cited path, not session-start auto-discovery. `feature`,
 > `research`, and `memory-capture` remain auto-invocable.
 <!-- ENDIF !opt_in -->
 <!-- IF opt_in -->
-> Every kit skill (`goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> Every kit skill (`goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, and `feature`, `research` and `memory-capture` too) sets
 > `disable-model-invocation: true` — they load via `/name` or a cited path, never by
 > auto-discovery. The kit is **opt-in**: ordinary work in this repo follows the project's own
@@ -245,13 +246,13 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 <!-- IF !research -->
 <!-- IF loop -->
 <!-- IF !opt_in -->
-> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, and `auto-loop` set `disable-model-invocation: true` — they load via
 > `/name` or a cited path, not session-start auto-discovery. `feature` and
 > `memory-capture` remain auto-invocable.
 <!-- ENDIF !opt_in -->
 <!-- IF opt_in -->
-> Every kit skill (`goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> Every kit skill (`goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, `auto-loop`, and `feature` and `memory-capture` too) sets
 > `disable-model-invocation: true` — they load via `/name` or a cited path, never by
 > auto-discovery. The kit is **opt-in**: ordinary work in this repo follows the project's own
@@ -261,13 +262,13 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 <!-- ENDIF loop -->
 <!-- IF !loop -->
 <!-- IF !opt_in -->
-> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > and `ship-pr` set `disable-model-invocation: true` — they load via
 > `/name` or a cited path, not session-start auto-discovery. `feature` and
 > `memory-capture` remain auto-invocable.
 <!-- ENDIF !opt_in -->
 <!-- IF opt_in -->
-> Every kit skill (`goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> Every kit skill (`goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, and `feature` and `memory-capture` too) sets
 > `disable-model-invocation: true` — they load via `/name` or a cited path, never by
 > auto-discovery. The kit is **opt-in**: ordinary work in this repo follows the project's own
@@ -758,6 +759,8 @@ Every subagent invocation requires a complete context package:
 │  SECTION 4: CONSTRAINTS                                           │
 │  "## Write fence" (the task's `writes` block copied verbatim)     │
 │  "## Model" (requested ID · tier · rotation)                      │
+│  "## Budget" (tokens · context_cap · usd · wall_clock)            │
+│  "## Context contract" (cap · refs · return ≤ 2 KB)               │
 │  "## Rules" or "## Critical Requirements"                         │
 │  - Must do X (e.g. reuse shared core modules)                     │
 │  - Must NOT do Y (e.g. re-implement auth, hit live services)      │
@@ -767,6 +770,17 @@ Every subagent invocation requires a complete context package:
 │  "[Exact structure expected in response]"                         │
 └───────────────────────────────────────────────────────────────────┘
 ```
+
+`## Budget` and `## Context contract` are required in every package. `## Budget` carries `tokens`,
+`context_cap` (bytes), `usd`, `wall_clock` and `remaining_story_budget` (`unknown` / `n/a` if unknown).
+Tiers: frontier (`{{SCAFFOLD_FRONTIER}}`) 40000 tokens / 12000 bytes; light (`{{SCAFFOLD_LIGHT}}`)
+20000 / 10000; fast (`{{SCAFFOLD_FAST}}`) 4000 / 2000; the Claude Code and Cursor model map repeats
+them in `## Dispatch budgets`. `## Context contract`: body ≤ `context_cap`; `path:line-range`
+references with ≤ 40 quoted lines; no pasted logs or whole files; only matching rule files; return
+≤ 2 KB plus paths to full outputs under `_memory/work/goals/<goal>/evidence/`. Frontier roles get a
+thin `## Rules` section, light and fast roles full step lists. Long jobs: name the expected duration;
+detach anything past the tool maximum. Outside Codex, read `{{IDE_DIR}}/skills/dispatch-budget/SKILL.md`
+before each spawn. Checks warn and never block.
 
 ### Orchestration log (spawn ledger)
 
@@ -778,6 +792,18 @@ work_est_tokens totals are "see latest entry" — the script never rewrites a li
 `io_est_tokens` and `work_est_tokens` measure dispatch volume only — they do not count
 cache reads or main-session growth. At every phase boundary, append a `note` in this
 format: `Phase N complete: spawns=K · running io=X · running work=Y · main session=<harness-reported %|unknown>`.
+<!-- IF hook_telemetry -->
+With hook telemetry on, every phase note also ends with ` · at=<UTC ts>`, where the ts comes
+from `date -u +%Y-%m-%dT%H:%M:%SZ` when the note is written. Before writing a note, run
+`_kit/hook-log.sh summary --since <ts>` with the previous phase note's `at=` value (for the
+first phase note: the `at=` of a `Goal created · at=<UTC ts>` note you write when the goal
+folder is created in Phase 2, whose ts is the `date -u` value you captured at the start of
+Phase 1, so Phase 1 alignment and the Phase 2 prune and recall fall inside the first window).
+Append its `total` usage line as ` · real in=<N> cw=<N> cr=<N> out=<N> hit=<P>%` (or `hit=-`
+with no percent sign), copied as the summary prints it. When the summary prints no usage
+section (Cursor, no jq, unreadable or Windows drive-letter transcripts), append ` · real unknown`.
+`main` counts completed turns only, so a long turn's usage lands in the phase where that turn ends.
+<!-- ENDIF hook_telemetry -->
 At Phase 4 task or ready-group boundaries, when the harness shows the main session past
 ~60% of its context window, recommend compaction or a fresh session to the user (never
 compact automatically) and log that recommendation in a `note`.
@@ -794,6 +820,13 @@ Four subcommands (`--help` lists every flag):
   appends `### <ts> — SPAWN A (P) [#NN]` plus bullet lines for agent · model requested,
   why, writes claim, expected output, and `context: <path> · context_chars: <N>` (N =
   measured file bytes).
+  The optional `--budget-tokens N` and
+  `--context-cap B` flags add one `- budget: budget_tokens: N ·
+  context_cap: B · over_cap: <yes|no|n/a> · contract: <present|missing-budget|missing-contract|missing-both>`
+  line after the context line. Stderr warns
+  `CONTRACT-MISSING` on every spawn whose context file
+  lacks a section (flags or not) and `CONTEXT-OVER-CAP` when the file exceeds B; exit stays 0, never a
+  block. Entries without the flags are unchanged.
 - **After return** — `outcome --goal G --spawn NN --report _memory/work/goals/G/spawns/NN-report.md --verdict "V" --model-reported "M" [--note …] [--work-chars C]`
   appends `- OUTCOME [#NN]: V · model reported: M · model_check: <match|MISMATCH|unverified> · report: <path> · report_chars: <R> · io_est_tokens: <T> · work_read_chars: <C|n/a> · work_est_tokens: <W|n/a> · running io: <X> · running work: <Y>`
   where `model_check` compares provider **families** (not exact IDs) for the SPAWN
@@ -806,6 +839,8 @@ Four subcommands (`--help` lists every flag):
   that agent once with the model restated; a second `MISMATCH` on the same verdict →
   escalate (do not accept the verdict). Worker spawns (`implementer`, `test-writer`,
   `evidence-collector`, `terminal`): log and continue. `unverified`: logged only.
+  When the spawn has a numeric budget, the outcome ends with `· over_budget: <yes|no|n/a>`
+  (`work_est_tokens` against N; a warning, never a block).
   `io_est_tokens` T = (`context_chars` + `report_chars`) / 4 — orchestrator I/O proxy
   (chars/4), not the subagent's spend — and `work_est_tokens` W comes from the Footprint
   `files_read` line (W = C/4; `n/a` if missing/malformed — flag to the evaluator;
@@ -831,7 +866,9 @@ respawns are new entries with new NNs, never in-place edits.
 With hook telemetry on, the Claude Code and Cursor stop hooks append one metadata line per
 subagent or agent stop to `_memory/work/hooks/events.jsonl` (gitignored), and
 `_kit/hook-log.sh summary` prints the counts and the error and aborted runs (Windows outside
-Git Bash: `_kit\hook-log.cmd`). It is telemetry only: never a gate, never cited in a verdict,
+Git Bash: `_kit\hook-log.cmd`). Claude Code event lines also carry token usage read from the
+event's transcript (no path or text logged), and the summary ends with a usage section by agent
+type. It is telemetry only: never a gate, never cited in a verdict,
 and not a replacement for the orchestration log. On a fresh clone `_kit/` is missing until
 `emit.sh --upgrade` runs, so no events are logged. The Claude Code hook command is guarded
 (`test -f … || true`) and stays silent; the Cursor command is guarded the same way
@@ -1148,6 +1185,7 @@ installs have no kit skills tree (no protocol copy on disk).
 │   ├── task-criteria/SKILL.md         # Task evaluation criteria
 │   ├── qa-criteria/SKILL.md           # User-facing QA evaluation criteria
 │   ├── test-ladder/SKILL.md    # Rungs 1–2 mid-cycle, rung 3 at cycle end
+│   ├── dispatch-budget/SKILL.md # Tier scaffold, ## Budget and ## Context contract per spawn
 │   ├── align-docs/SKILL.md            # Phase 6: evaluator-gated doc sync
 │   ├── ship-pr/SKILL.md       # Phase 7: approval-gated PR creation
 │   └── auto-loop/SKILL.md             # One autonomous iteration (if loop enabled)
@@ -1210,6 +1248,7 @@ _loop/{loop.sh,loop.cmd,breaker.sh,PROMPT.md}  # Headless loop driver (if enable
 │   ├── task-criteria/SKILL.md         # Task evaluation criteria
 │   ├── qa-criteria/SKILL.md           # User-facing QA evaluation criteria
 │   ├── test-ladder/SKILL.md    # Rungs 1–2 mid-cycle, rung 3 at cycle end
+│   ├── dispatch-budget/SKILL.md # Tier scaffold, ## Budget and ## Context contract per spawn
 │   ├── align-docs/SKILL.md            # Phase 6: evaluator-gated doc sync
 │   └── ship-pr/SKILL.md       # Phase 7: approval-gated PR creation
 │
@@ -1263,6 +1302,7 @@ _memory/.index/ · _memory/raw/  # Derived index; capture output, ledgers and dr
 │   ├── task-criteria/SKILL.md         # Task evaluation criteria
 │   ├── qa-criteria/SKILL.md           # User-facing QA evaluation criteria
 │   ├── test-ladder/SKILL.md    # Rungs 1–2 mid-cycle, rung 3 at cycle end
+│   ├── dispatch-budget/SKILL.md # Tier scaffold, ## Budget and ## Context contract per spawn
 │   ├── align-docs/SKILL.md            # Phase 6: evaluator-gated doc sync
 │   ├── ship-pr/SKILL.md       # Phase 7: approval-gated PR creation
 │   └── auto-loop/SKILL.md             # One autonomous iteration (if loop enabled)
@@ -1320,6 +1360,7 @@ _loop/{loop.sh,loop.cmd,breaker.sh,PROMPT.md}  # Headless loop driver (if enable
 │   ├── task-criteria/SKILL.md         # Task evaluation criteria
 │   ├── qa-criteria/SKILL.md           # User-facing QA evaluation criteria
 │   ├── test-ladder/SKILL.md    # Rungs 1–2 mid-cycle, rung 3 at cycle end
+│   ├── dispatch-budget/SKILL.md # Tier scaffold, ## Budget and ## Context contract per spawn
 │   ├── align-docs/SKILL.md            # Phase 6: evaluator-gated doc sync
 │   └── ship-pr/SKILL.md       # Phase 7: approval-gated PR creation
 │

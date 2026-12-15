@@ -18,6 +18,7 @@ research report's legend.
 **Degraded-spawn row 2026-10-16** — marks follow the top legend; 🔎 = live page spot-checked that day.
 **Path-scoped guidance row 2026-10-19** — Claude Code `.claude/rules/` `paths:` added; D = code.claude.com/docs/en/memory § Path-specific rules, spot-checked that day.
 **Path-scoped subagent delivery observation 2026-10-20** — field report from a downstream install (Claude Code VS Code extension 2.1.241; probed 2026-08-25); IDE-extension-scoped, not CLI-probed and not 3-vote adversarial; re-probe after a Claude Code upgrade before relying on it.
+**FreeHand row 2026-12-14** — microsoft/FreeHand README spot-checked that day; non-target harness.
 
 ## The interchange finding
 
@@ -92,6 +93,7 @@ Telemetry only: the hooks observe stops and never steer. Hook events and config 
 - **Cursor:** ✅ per vendor hook docs: `stop` + `subagentStop` with `loop_limit: 1` in `.cursor/hooks.json` (cursor.com/docs/agent/hooks), each with the guarded command `test -f _kit/hook-log.sh && bash _kit/hook-log.sh hook cursor || echo '{}'`, so a fresh clone without `_kit/` answers `{}` instead of failing the hook. 🔎 Cursor's hook shell on Windows is unverified: the guard assumes a POSIX shell (`test`, `&&`, `||`). Cursor also loads Claude Code hooks from `.claude/settings.json` ✅ per vendor hook docs, so on a dual install the claude hook skips a Cursor caller and Cursor logs only through its native hook.
 - **Copilot:** 🔎 partial, no hook. Copilot may run repository `.claude/settings.json` hooks when its agent hooks are enabled (**documented**: code.visualstudio.com/docs/copilot/customization/hooks; numbered fact 8 under "Addendum 2026-10-27 — Cursor hook behavior"), and those runs log under harness `claude` only when `$CLAUDE_PROJECT_DIR` is set under Copilot 🔎 (unconfirmed, numbered fact 9 under the same addendum); if it is unset, the guarded command's `test -f` fails and nothing is logged. 🔎 That assumes Copilot runs the hook command in a POSIX shell (`test`, `&&`, `||`); its hook shell, notably on Windows, is unverified. Emit warns.
 - **Codex:** 🔎 partial, no hook. Emit warns.
+- **Claude Code transcript facts the usage read relies on** — observed on local Claude Code runs, not documented (the vendor docs were unreachable): the `Stop` payload carries `transcript_path`; the `SubagentStop` payload carries `agent_transcript_path`; sub-agent transcripts are separate files; transcript assistant lines have `type` `assistant`, a `message.id` and `message.usage.{input_tokens,cache_creation_input_tokens,cache_read_input_tokens,output_tokens}`, and a repeated `message.id` appears on several lines (streaming copies). Marks follow the unconfirmed observation level of the numbered-fact addendum legend (a single field observation), not ✅.
 
 Windows note: per-harness CLI availability on Windows is unverified — the loop
 drivers assume the harness CLI runs natively where invoked. **Kit tools** (`bin/emit.*`,
@@ -227,6 +229,14 @@ evidence (an active `Read,Grep,Glob,Bash` deny list during the probe). Cursor st
 contributes zero — its cells are gated on model availability, not auth, so the
 Copilot re-authorization does not touch them.
 
+## Non-target harnesses
+
+Harnesses agent-kit does not emit for. Marks follow the top legend.
+
+| Harness | Reads | Tools | Isolation | agent-kit status |
+|---|---|---|---|---|
+| FreeHand ([details](freehand.md)) | loads `AGENTS.md` and project skills in trusted folders ⚠️ | single `bash` tool, no spawn tool | no sandbox (🔎 README) | no emitter; if run there, follows degraded mode (the orchestrator self-performs roles and discloses self-evaluated gates) |
+
 ## Sources
 
 code.claude.com/docs/en/{sub-agents,model-config,settings,skills} ·
@@ -236,6 +246,7 @@ developers.openai.com/codex/{config-reference,guides/agents-md} (redirects to
 learn.chatgpt.com) · full citations in `_memory/research/multi-harness-upgrade.md` ·
 2026-08-20 context/invocation addendum:
 `_memory/research/token-efficient-skills.md`.
+2026-12-14 FreeHand row: github.com/microsoft/FreeHand (README) · arxiv.org/abs/2612.02442v2.
 
 ## Addendum 2026-10-08 — native memory, transcripts, hooks
 

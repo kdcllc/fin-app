@@ -1,12 +1,12 @@
 ---
 name: agent-kit
-description: "Install the orchestrator/worker/evaluator multi-agent system into the current project, compiled for its AI coding harness(es) — Claude Code, Cursor, GitHub Copilot (VS Code), and/or OpenAI Codex. Generates the seven subagents (evaluator, qa-evaluator, implementer, test-writer, evidence-collector, terminal, diagnostician) with tiered model pins — evidence-collector gathers optional-gate QA evidence — terminal is fast-tier (light when an install omits `fast`): it runs the Bash or PowerShell command in its spawn prompt and returns only the result the caller asked for — plus the orchestrator skills (feature, research, memory-capture), the criteria skills, an optional autonomous feature loop, and a project-specific ORCHESTRATION.md. On empty or near-empty (greenfield) directories it first asks whether to scaffold a project tree and creates nothing until the user confirms. After inspect, suggests skills.sh skills from inspection signals. Run once per project; re-run to upgrade or re-target."
+description: "Install the orchestrator/worker/evaluator multi-agent system into the current project for Claude Code, Cursor, GitHub Copilot (VS Code), and/or OpenAI Codex: seven subagents (evaluator, qa-evaluator, implementer, test-writer, evidence-collector, terminal, diagnostician) with tiered model pins, orchestrator and criteria skills, an optional autonomous feature loop, and a project-specific ORCHESTRATION.md, plus skills.sh suggestions from the repo's signals. Use when adding, upgrading or re-targeting multi-agent orchestration in a repository. On an empty or near-empty directory it first asks whether to scaffold a project tree and creates nothing until the user confirms."
 license: MIT
 metadata:
-  version: "2.4.1"
+  version: "2.6.0"
 ---
 
-# Setup (Orchestration Kit Compiler)
+# Agent Kit (Orchestration Kit Compiler)
 
 You are installing a multi-agent orchestration system (orchestrator coordinates,
 worker subagents execute with fresh context, skeptical evaluators verify) into the
@@ -286,7 +286,7 @@ Ask (multiple-choice where possible) only what you could not infer:
 9. **Log subagent and session stops?** (default no.) `flags.hook_telemetry: true` emits
    `_kit/hook-log.sh`, Claude Code (`Stop`, `SubagentStop`, `StopFailure`) and Cursor
    (`stop`, `subagentStop`) hooks when `.claude/settings.json` / `.cursor/hooks.json` are
-   absent (else emit prints a merge snippet), and metadata-only lines in
+   absent (else emit prints a merge snippet), and metadata-only lines (plus token usage) in
    `_memory/work/hooks/events.jsonl`. Copilot and Codex get none. Record `flags.hook_telemetry`.
 10. **Delivery forge (Phase 7)** — present the detected forge and the chosen remote.
     Confirm or override with any of `github` / `azuredevops` / `gitlab` / `none`
@@ -313,6 +313,7 @@ Write `orchestration-kit.answers.json` at the repo root (`schema: 1`). Id table:
              "models_pinned": true, "opt_in": false, "kit_guard": true,
              "hook_telemetry": false },
   "forge": { "kind": "github", "host": "" },
+  "scaffold": { "frontier": "thin", "light": "full", "fast": "full" },
   "tokens": { "PROJECT_NAME": "…", "STACK_SUMMARY": "…", "EXECUTION_LAYERS": "…" },
   "models": { "claude-code": { "frontier": "opus", "light": "sonnet", "fast": "haiku",
                                "alt_family": "…", "frontier_alt_family": "…",
@@ -337,9 +338,9 @@ Each detected path-scoped rule file (Step 2) gets one
 existing-agents finding to `bootstrap.existing-agents` (which project agent covers
 which role and which agent the orchestrator uses for kit work), or `""` when no project
 agents exist. In `flags`, `loop_worktree` is optional (absent ⇒ false).
-`opt_in` is optional (absent ⇒ false; non-boolean ⇒ exit 3). `kit_guard` is
-optional (absent ⇒ false; non-boolean ⇒ exit 3). `hook_telemetry` is optional
-(absent ⇒ false; non-boolean ⇒ exit 3).
+`opt_in`, `kit_guard` and `hook_telemetry` are each optional (absent ⇒ false;
+non-boolean ⇒ exit 3).
+`scaffold` is optional: per-tier `thin|full` (defaults thin/full/full for frontier/light/fast; other values ⇒ exit 3; frontier `full` warns).
 In any table cell the kit writes, bootstrap rows included, escape a literal `|` as `\|`; never emit a bare `|` inside a cell.
 
 Do **not** put derived keys in `tokens` (marked "derived — do not set" below).
@@ -375,6 +376,7 @@ rung-5 arbiter — the emitter warns if the IDs match without this flag).
 | `{{MODEL_FRONTIER_ALT_FAMILY}}` | derived — do not set. Different-family model at frontier tier, used by evaluator arbitration mode after fix-cycle exhaustion (model map) |
 | `{{LOOP_MODEL_CHAIN}}` | derived — do not set. Comma-separated loop fallback chain, first = preferred (from the model map's "Loop fallback chain" row); empty ⇒ the breaker still tracks state but never passes a model flag |
 | `{{LOOP_WORKTREE_DEFAULT}}` | derived — do not set. `1` when `flags.loop_worktree` is true, else `0`; default for `LOOP_WORKTREE` in `_loop/*` when the env var is unset |
+| `{{SCAFFOLD_FRONTIER}}` / `{{SCAFFOLD_LIGHT}}` / `{{SCAFFOLD_FAST}}` | derived — do not set; `thin\|full` per tier from the optional `scaffold` answers key (dispatch-budget skill, ORCHESTRATION.md and model map) |
 | `{{OPT_IN_AGENT_PREFIX}}` | derived — do not set. When `flags.opt_in` is true, the orchestration-kit agent description prefix (`Orchestration-kit agent — spawn only from the /feature, /research or /align-docs workflow, never for ordinary work. `); empty when false |
 | `{{OPT_IN_FEATURE_SENTENCE}}` | derived — do not set. When `flags.opt_in` is true, `Opt-in — runs only when the user types /feature, including /feature resume with a goal name.`; when false, `Invoke for any non-trivial feature, or when the user asks to resume a goal.` |
 | `{{OPT_IN_RESEARCH_SUFFIX}}` | derived — do not set. When `flags.opt_in` is true, ` Opt-in — runs only when the user types /research.` appended to the research skill description; empty when false |
@@ -400,7 +402,7 @@ apply:
 
 Every install also emits the single-copy `_kit/memory.sh`, `_kit/log-spawn.sh` and `_kit/trace-lint.sh`, each with a `.cmd` launcher for Windows.
 
-This kit repo's own dogfood uses `scripts/agent-kit/self-install.sh`. If `orchestration-kit.manifest.json` already exists, run with `--dry-run` first.
+If `orchestration-kit.manifest.json` already exists, run with `--dry-run` first.
 
 | Exit | Meaning | Action |
 |------|---------|--------|

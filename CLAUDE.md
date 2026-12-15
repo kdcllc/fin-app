@@ -18,13 +18,13 @@ Feature work runs through the orchestrator/worker/evaluator system — see
 research-first topics with `/research`; distill session transcripts with `/memory-capture`.
 <!-- orchestration-kit:pointer -->
 
-The orchestration kit (`agent-kit` v2.4.1, compiler at `.claude/skills/agent-kit/`, manifest:
+The orchestration kit (`agent-kit` v2.6.0, compiler at `.claude/skills/agent-kit/`, manifest:
 `orchestration-kit.manifest.json`) is installed for **Claude Code only**:
 
 - `.claude/agents/` (`evaluator`, `qa-evaluator`, `diagnostician`,
   `implementer`, `test-writer`, `evidence-collector`, `terminal`), the orchestration skills
   under `.claude/skills/` (`feature`, `research`, `memory-capture`, `goal-criteria`,
-  `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`, `ship-pr`, `auto-loop`), and
+  `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`, `ship-pr`, `auto-loop`), and
   `.claude/ORCHESTRATION.md`.
 - Path-scoped rules in `.claude/rules/` (`rust-backend.md`, `typescript-ui.md`, `tests.md`)
   load when a touched file matches their `paths:` globs.
@@ -51,7 +51,7 @@ The orchestration kit (`agent-kit` v2.4.1, compiler at `.claude/skills/agent-kit
 
 Re-run `/agent-kit` to upgrade the kit or re-pin models when providers rotate names.
 
-**No `fable` for subagents (permanent user rule, 2026-12-08)**: never spawn a subagent on `fable` — pass `model: opus` for frontier-tier subagents (and for fix-cycle 3, which the kit map pins to `fable`) and log `opus` as the requested model. Kit files (`agent-kit-models.map.md`, `.claude/agents/*.md`) still pin `fable` until `/agent-kit` is re-run to re-pin frontier → `opus`; the explicit spawn argument overrides them meanwhile. Resuming an agent that was started on `fable` counts as using `fable` — spawn a fresh `opus` agent instead.
+**No `fable` for subagents (permanent user rule, 2026-12-08)**: never spawn a subagent on `fable` — pass `model: opus` for frontier-tier subagents and log `opus` as the requested model. The kit map and agents pin frontier (and fix-cycle 3) to `opus`; keep it that way on every `/agent-kit` re-run. Resuming an agent that was started on `fable` counts as using `fable` — spawn a fresh `opus` agent instead.
 
 **Kit guard**: kit-owned files are read-only for agents (`_kit/kit-guard.sh` hook);
 `bash .claude/skills/agent-kit/bin/emit.sh --check` reports edited kit files.
