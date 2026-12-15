@@ -4,6 +4,7 @@
  * through `src/core`; file work goes through the `src/invoice-files.ts` bridge.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft } from "lucide-react";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button, ConfirmDialog, InlineAlert, Money } from "../../components";
 import {
@@ -234,7 +235,9 @@ export function EstimateDetail({
   return (
     <section aria-label="Estimate detail">
       <div className="toolbar-row">
-        <Button onClick={onBack}>Back to estimates</Button>
+        <Button icon={<ArrowLeft size={16} />} onClick={onBack}>
+          Back to estimates
+        </Button>
         <h2>
           {d.number ?? "Draft"} <EstimateStatusBadge status={d.display_status} />
         </h2>

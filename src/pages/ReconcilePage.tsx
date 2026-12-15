@@ -3,8 +3,10 @@
  * transactions, watch the difference reach zero, finish, and browse history.
  * Data access goes through `repos` and the core public entry only.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, CircleSlash, Save } from "lucide-react";
 import {
+  ActionReason,
   Button,
   Card,
   Checkbox,
@@ -53,6 +55,8 @@ export interface ReconcilePageProps {
   accountId: number;
   /** Returns to the Register of the given account. */
   onClose: (accountId: number) => void;
+  /** Reports whether unapplied statement edits exist; on change only. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 function errorMessage(error: unknown): string {
@@ -60,6 +64,10 @@ function errorMessage(error: unknown): string {
     return error.message;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+function isDirtyNow(session: Reconciliation, dateText: string, enteredCents: number | null) {
+  return dateText !== session.statement_date || enteredCents !== session.ending_balance_cents;
 }
 
 function plural(n: number, one: string, many: string): string {
@@ -85,7 +93,7 @@ const HISTORY_COLUMNS: Array<DataTableColumn<Reconciliation>> = [
   { id: "count", header: "Transactions", width: "md", cell: (h) => historyCount(h) },
 ];
 
-export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps) {
+export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: ReconcilePageProps) {
   const ledger = repos.ledger;
   const [account, setAccount] = useState<LedgerAccount | null>(null);
   const [payees, setPayees] = useState<Map<number, Payee>>(new Map());
@@ -106,7 +114,36 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
   const [confirmEmpty, setConfirmEmpty] = useState(false);
   const [emptyRecorded, setEmptyRecorded] = useState<string | null>(null);
 
+  const finishReasonId = useId();
+  /** True only while an action started from the bar is running. */
+  const barAction = useRef(false);
+  /** Bumped for every error a bar action raises, even a repeated message. */
+  const [barErrorTick, setBarErrorTick] = useState(0);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const focusBack = useRef(false);
+
   const enteredCents = parseCurrencyToCents(balanceText);
+
+  // An error raised by a bar action renders at the top of the page: bring it into view.
+  useEffect(() => {
+    if (barErrorTick === 0) return;
+    const el = errorRef.current;
+    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
+  }, [barErrorTick]);
+
+  /** Shows an error; when a bar action raised it, also scrolls it into view. */
+  const raiseError = useCallback((message: string) => {
+    setError(message);
+    if (barAction.current) setBarErrorTick((n) => n + 1);
+  }, []);
+
+  // The Finish button unmounts after a successful finish: keep keyboard focus in the bar.
+  useEffect(() => {
+    if (!focusBack.current || session !== null) return;
+    focusBack.current = false;
+    backRef.current?.focus();
+  }, [session]);
 
   // Initial load: account, payees, in-progress row, history.
   useEffect(() => {
@@ -196,14 +233,15 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
     };
   }, [ledger, accountId, hasSession, sessionDate, previewCents, refresh]);
 
-  const handleStart = useCallback(async () => {
+  /** Validates and saves the statement date and ending balance; true when saved. */
+  const saveStatement = useCallback(async (): Promise<boolean> => {
     if (enteredCents === null) {
-      setError("Enter the statement ending balance, for example 1234.56.");
-      return;
+      raiseError("Enter the statement ending balance, for example 1234.56.");
+      return false;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
-      setError("Enter the statement date.");
-      return;
+      raiseError("Enter the statement date.");
+      return false;
     }
     setBusy(true);
     setError(null);
@@ -214,12 +252,33 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
       const row = await startOrResume(ledger, accountId, dateText, enteredCents);
       setSession(row);
       setRefresh((n) => n + 1);
+      return true;
     } catch (e) {
-      setError(errorMessage(e));
+      raiseError(errorMessage(e));
+      return false;
     } finally {
       setBusy(false);
     }
-  }, [ledger, accountId, dateText, enteredCents]);
+  }, [ledger, accountId, dateText, enteredCents, raiseError]);
+
+  const handleStart = useCallback(async () => {
+    await saveStatement();
+  }, [saveStatement]);
+
+  const handleSaveAndClose = useCallback(async () => {
+    if (session !== null && !isDirtyNow(session, dateText, enteredCents)) {
+      onClose(accountId);
+      return;
+    }
+    barAction.current = true;
+    let saved: boolean;
+    try {
+      saved = await saveStatement();
+    } finally {
+      barAction.current = false;
+    }
+    if (saved) onClose(accountId);
+  }, [session, dateText, enteredCents, saveStatement, onClose, accountId]);
 
   const handleToggle = useCallback(
     async (candidate: ReconcileCandidate) => {
@@ -240,6 +299,7 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
   );
 
   async function handleFinish(allowEmpty = false) {
+    barAction.current = true;
     setBusy(true);
     setError(null);
     setEmptyRecorded(null);
@@ -251,6 +311,7 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
       const count = finished.transaction_count ?? finished.split_count;
       if (allowEmpty && count === 0) setEmptyRecorded(finished.statement_date);
       else setFinishedCount(count);
+      focusBack.current = true;
       setSession(null);
       setDateText(formatLocalIsoDate(new Date()));
       setBalanceText("");
@@ -258,15 +319,35 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
       setCandidates(null);
       setHistory(await listHistory(ledger, accountId));
     } catch (e) {
-      setError(errorMessage(e));
+      raiseError(errorMessage(e));
     } finally {
+      barAction.current = false;
       setBusy(false);
     }
   }
 
-  const isDirty =
-    session !== null &&
-    (dateText !== session.statement_date || enteredCents !== session.ending_balance_cents);
+  const isDirty = session !== null && isDirtyNow(session, dateText, enteredCents);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  const reportedDirtyRef = useRef(false);
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  });
+  useEffect(() => {
+    if (reportedDirtyRef.current === isDirty) return;
+    reportedDirtyRef.current = isDirty;
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+  useEffect(
+    () => () => {
+      if (reportedDirtyRef.current) {
+        reportedDirtyRef.current = false;
+        onDirtyChangeRef.current?.(false);
+      }
+    },
+    [],
+  );
+
   const canFinish =
     session !== null && !isDirty && balances !== null && balances.differenceCents === 0 && !busy;
 
@@ -342,11 +423,23 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
   }
 
   const difference = balances?.differenceCents ?? null;
+  let finishReason: string | null = null;
+  if (session !== null && !canFinish && !busy) {
+    if (isDirty) finishReason = "Select Update to apply your statement changes before you finish.";
+    else if (balances === null && error === null) finishReason = "Calculating the difference…";
+    else if (balances !== null && balances.differenceCents !== 0) {
+      finishReason = "Difference must be 0.00 to finish.";
+    }
+  }
 
   return (
     <section className="reconcile-page">
       <PageHeader title="Reconcile" subtitle={account?.name ?? `Account ${accountId}`} />
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {error !== null && (
+        <div ref={errorRef}>
+          <InlineAlert tone="error">{error}</InlineAlert>
+        </div>
+      )}
       {finishedCount !== null && (
         <InlineAlert tone="success">
           {`Reconciled ${plural(finishedCount, "transaction", "transactions")}`}
@@ -382,7 +475,11 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
               }}
             />
           </Field>
-          <Button variant="primary" disabled={busy} onClick={() => void handleStart()}>
+          <Button
+            variant={session === null ? "primary" : "secondary"}
+            disabled={busy}
+            onClick={() => void handleStart()}
+          >
             {session === null ? "Start" : "Update"}
           </Button>
         </div>
@@ -468,16 +565,6 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
         </Card>
       )}
 
-      <Toolbar aria-label="Reconcile actions">
-        <ToolbarButton label="Finish" disabled={!canFinish} onClick={() => void handleFinish()} />
-        {canRecordEmpty && (
-          <ToolbarButton label="Record empty statement" onClick={() => setConfirmEmpty(true)} />
-        )}
-        {session !== null && (
-          <ToolbarButton label="Save and close" onClick={() => onClose(accountId)} />
-        )}
-        <ToolbarButton label="Back" onClick={() => onClose(accountId)} />
-      </Toolbar>
       <ConfirmDialog
         open={canRecordEmpty && confirmEmpty && session !== null}
         title="Confirm empty statement"
@@ -505,6 +592,49 @@ export function ReconcilePage({ repos, accountId, onClose }: ReconcilePageProps)
           }
         />
       </Card>
+
+      <div className="reconcile-actions">
+        <Toolbar aria-label="Reconcile actions">
+          {session === null ? (
+            <ToolbarButton
+              key="back"
+              ref={backRef}
+              label="Back"
+              icon={<ArrowLeft size={16} />}
+              onClick={() => onClose(accountId)}
+            />
+          ) : (
+            <>
+              <ToolbarButton
+                key="save-close"
+                label="Save and close"
+                icon={<Save size={16} />}
+                disabled={busy}
+                onClick={() => void handleSaveAndClose()}
+              />
+              {canRecordEmpty && (
+                <ToolbarButton
+                  label="Record empty statement"
+                  icon={<CircleSlash size={16} />}
+                  onClick={() => setConfirmEmpty(true)}
+                />
+              )}
+              <ActionReason id={finishReasonId} className="reconcile-actions__reason">
+                {finishReason}
+              </ActionReason>
+              <ToolbarButton
+                label="Finish"
+                variant="primary"
+                icon={<Check size={16} />}
+                className="reconcile-actions__finish"
+                disabled={!canFinish}
+                aria-describedby={finishReason !== null ? finishReasonId : undefined}
+                onClick={() => void handleFinish()}
+              />
+            </>
+          )}
+        </Toolbar>
+      </div>
     </section>
   );
 }

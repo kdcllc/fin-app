@@ -70,8 +70,16 @@
   color: var(--color-negative);
 }
 
-.ui-button__icon {
+.ui-button--danger:hover:not(:disabled) {
+  background: var(--color-negative);
+  border-color: var(--color-negative);
+  color: var(--color-surface);
+}
+
+.ui-button__icon,
+.ui-toolbar-button__icon {
   display: inline-flex;
+  flex-shrink: 0;
 }
 
 .ui-icon-button {
@@ -82,42 +90,8 @@
 .ui-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-sunken);
-}
-
-.ui-toolbar-button {
-  display: inline-flex;
-  flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
-  min-height: var(--control-height);
-  min-width: var(--control-height);
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-
-.ui-toolbar-button:hover:not(:disabled) {
-  background: var(--color-hover);
-}
-
-.ui-toolbar-button:disabled {
-  color: var(--color-text-muted);
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.ui-toolbar-button__icon {
-  display: inline-flex;
+  gap: var(--space-2);
 }
 
 /* Tabs */
@@ -617,6 +591,16 @@ textarea {
 }
 
 /* Empty state, spinner, skeleton, alerts */
+.ui-action-reason {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The live region stays mounted; empty, it takes no room. */
+.ui-action-reason:empty {
+  position: absolute;
+}
+
 .ui-empty-state {
   display: flex;
   flex-direction: column;
@@ -778,10 +762,6 @@ textarea {
 
 [data-density="compact"] .ui-button {
   padding: 0 var(--space-3);
-}
-
-[data-density="compact"] .ui-toolbar-button {
-  padding: var(--space-1) var(--space-2);
 }
 
 /* Multi-select combobox (chips + filtered listbox) */

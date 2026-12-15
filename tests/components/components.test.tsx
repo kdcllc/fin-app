@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  ActionReason,
   Button,
   ColumnChooser,
   ConfirmDialog,
@@ -22,6 +23,21 @@ import {
 } from "../../src/components";
 
 afterEach(cleanup);
+
+describe("ActionReason", () => {
+  it("renders an empty status element without text and the text with it", () => {
+    const { rerender } = render(<ActionReason id="why" className="extra" />);
+    const el = screen.getByRole("status");
+    expect(el.id).toBe("why");
+    expect(el.textContent).toBe("");
+    expect(el.className).toMatch(/ui-action-reason/);
+    expect(el.className).toMatch(/extra/);
+    rerender(<ActionReason id="why">Pick an account first.</ActionReason>);
+    expect(screen.getByRole("status").textContent).toBe("Pick an account first.");
+    rerender(<ActionReason id="why">{null}</ActionReason>);
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+});
 
 describe("IconButton", () => {
   it("exposes label as aria-label and title", () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { useEffect, useState } from "react";
+import { createRef, useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Toolbar, ToolbarButton } from "../../src/components";
 
@@ -133,5 +133,68 @@ describe("Toolbar tab stop without toolbar re-render", () => {
     unmount();
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
+  });
+});
+
+describe("ToolbarButton variant", () => {
+  it.each([
+    [undefined, "ui-button--secondary"],
+    ["primary" as const, "ui-button--primary"],
+    ["danger" as const, "ui-button--danger"],
+  ])("variant %s renders %s and no variant attribute", (variant, cls) => {
+    render(
+      <Toolbar aria-label="V">
+        <ToolbarButton label="Go" variant={variant} className="extra" />
+      </Toolbar>,
+    );
+    const button = screen.getByRole("button", { name: "Go" });
+    expect(button.classList.contains("ui-button")).toBe(true);
+    expect(button.classList.contains(cls)).toBe(true);
+    expect(button.classList.contains("ui-button--md")).toBe(true);
+    expect(button.classList.contains("ui-toolbar-button")).toBe(true);
+    expect(button.classList.contains("extra")).toBe(true);
+    expect(button.hasAttribute("variant")).toBe(false);
+    expect(button.getAttribute("type")).toBe("button");
+  });
+});
+
+describe("ToolbarButton markup", () => {
+  it("forwards its ref to the button element", () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(
+      <Toolbar aria-label="R">
+        <ToolbarButton ref={ref} label="Go" />
+      </Toolbar>,
+    );
+    expect(ref.current).toBe(screen.getByRole("button", { name: "Go" }));
+    expect(ref.current?.tagName).toBe("BUTTON");
+  });
+
+  it("titles the button with the label, or label (shortcut)", () => {
+    render(
+      <Toolbar aria-label="T2">
+        <ToolbarButton label="Plain" />
+        <ToolbarButton label="Save" shortcut="Ctrl+S" />
+      </Toolbar>,
+    );
+    expect(screen.getByRole("button", { name: "Plain" }).getAttribute("title")).toBe("Plain");
+    expect(screen.getByRole("button", { name: "Save" }).getAttribute("title")).toBe(
+      "Save (Ctrl+S)",
+    );
+  });
+
+  it("puts the icon in an aria-hidden span before the label", () => {
+    render(
+      <Toolbar aria-label="I">
+        <ToolbarButton label="Go" icon={<svg data-testid="ico" />} />
+      </Toolbar>,
+    );
+    const button = screen.getByRole("button", { name: "Go" });
+    const icon = button.querySelector(".ui-toolbar-button__icon");
+    const label = button.querySelector(".ui-toolbar-button__label");
+    expect(icon?.getAttribute("aria-hidden")).toBe("true");
+    expect(icon?.querySelector("[data-testid=ico]")).not.toBeNull();
+    expect(label?.textContent).toBe("Go");
+    expect(icon?.compareDocumentPosition(label as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 });

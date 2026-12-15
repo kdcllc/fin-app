@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button, DateInput, Field, IconButton, Select, TextInput } from "../../components";
 import { formatMonthYear } from "../../components/date-utils";
 import { shiftMonth } from "../../core";
@@ -101,7 +101,11 @@ export function PaymentsToolbar({
             <Field label="To">
               <DateInput value={period.to} onChange={(to) => onPeriodChange({ ...period, to })} />
             </Field>
-            <Button size="sm" onClick={() => onPeriodChange({ kind: "month", ...today })}>
+            <Button
+              size="sm"
+              icon={<ArrowLeft size={16} />}
+              onClick={() => onPeriodChange({ kind: "month", ...today })}
+            >
               Back to months
             </Button>
           </div>

@@ -249,9 +249,8 @@ describe("ReconcilePage", () => {
       formatLocalIsoDate(new Date()),
     );
     expect((screen.getByLabelText("Ending balance") as HTMLInputElement).value).toBe("");
-    expect((screen.getByRole("button", { name: "Finish" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(screen.queryByRole("button", { name: "Finish" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
     const cells = within(document.querySelector(".reconcile-history") as HTMLElement)
       .getAllByRole("cell")

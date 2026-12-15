@@ -162,7 +162,11 @@ export function FullImportTab({ full, bookPath, onOpenLink }: FullImportTabProps
       <Card
         title="Full import"
         actions={
-          <Button variant="primary" disabled={busy} onClick={() => void full.loadFullBook()}>
+          <Button
+            variant={plan === null ? "primary" : "secondary"}
+            disabled={busy}
+            onClick={() => void full.loadFullBook()}
+          >
             {fullLoading && plan === null ? "Loading book…" : "Load book"}
           </Button>
         }

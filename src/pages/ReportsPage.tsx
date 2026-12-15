@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "echarts";
+import { FileDown, FileSpreadsheet, FileText } from "lucide-react";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   ACCOUNT_VIEW_PRESETS,
@@ -686,12 +687,15 @@ export function ReportsPage({
           <Toolbar aria-label="Export" className="reports-export-actions">
             <ToolbarButton
               label={exportBusy ? "Exporting…" : "Export PDF"}
+              icon={<FileDown size={16} />}
+              variant="primary"
               aria-label="Export PDF"
               disabled={reportTableExportDisabled}
               onClick={() => void handleExportPdf()}
             />
             <ToolbarButton
               label="Report table (.xlsx)"
+              icon={<FileSpreadsheet size={16} />}
               data-testid="export-report-table-xlsx"
               aria-label="Export report table as Excel"
               disabled={reportTableExportDisabled}
@@ -699,6 +703,7 @@ export function ReportsPage({
             />
             <ToolbarButton
               label="Report table (.csv)"
+              icon={<FileText size={16} />}
               data-testid="export-report-table-csv"
               aria-label="Export report table as CSV"
               disabled={reportTableExportDisabled}
@@ -706,6 +711,7 @@ export function ReportsPage({
             />
             <ToolbarButton
               label="Raw payments (.xlsx)"
+              icon={<FileSpreadsheet size={16} />}
               data-testid="export-payments-xlsx"
               aria-label="Export raw payments as Excel"
               disabled={tabularExportDisabled}
@@ -713,6 +719,7 @@ export function ReportsPage({
             />
             <ToolbarButton
               label="Raw payments (.csv)"
+              icon={<FileText size={16} />}
               data-testid="export-payments-csv"
               aria-label="Export raw payments as CSV"
               disabled={tabularExportDisabled}
@@ -720,6 +727,7 @@ export function ReportsPage({
             />
             <ToolbarButton
               label="Year sheet (.xlsx)"
+              icon={<FileSpreadsheet size={16} />}
               title="Full year, ignores account and category filters"
               data-testid="export-year-sheet-xlsx"
               aria-label="Year sheet (full year, ignores account/category filters) as Excel"
@@ -728,6 +736,7 @@ export function ReportsPage({
             />
             <ToolbarButton
               label="Year sheet (.csv)"
+              icon={<FileText size={16} />}
               title="Full year, ignores account and category filters"
               data-testid="export-year-sheet-csv"
               aria-label="Year sheet (full year, ignores account/category filters) as CSV"
@@ -890,7 +899,7 @@ export function ReportsPage({
             title="No payments match the current filters for this period."
             description="Widen the window or clear the account, category and view filters."
             action={
-              <Button variant="primary" onClick={resetFilters}>
+              <Button variant="secondary" onClick={resetFilters}>
                 Reset filters
               </Button>
             }

@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { Button } from "./Button";
 import { cx } from "./cx";
 
 const ITEM_SELECTOR = "[data-toolbar-item]:not(:disabled)";
@@ -106,16 +107,20 @@ export interface ToolbarButtonProps extends Omit<
   icon?: ReactNode;
   /** Shown in the tooltip, e.g. "Ctrl+N". */
   shortcut?: string;
+  variant?: "primary" | "secondary" | "danger";
 }
 
 export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
-  function ToolbarButton({ label, icon, shortcut, className, ...rest }, ref) {
+  function ToolbarButton(
+    { label, icon, shortcut, variant = "secondary", className, ...rest },
+    ref,
+  ) {
     return (
-      <button
-        type="button"
+      <Button
         title={shortcut ? `${label} (${shortcut})` : label}
         {...rest}
         ref={ref}
+        variant={variant}
         data-toolbar-item=""
         className={cx("ui-toolbar-button", className)}
       >
@@ -125,7 +130,7 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
           </span>
         ) : null}
         <span className="ui-toolbar-button__label">{label}</span>
-      </button>
+      </Button>
     );
   },
 );

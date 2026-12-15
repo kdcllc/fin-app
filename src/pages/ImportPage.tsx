@@ -639,7 +639,11 @@ export function ImportPage({
 
       <Card title="Workbook">
         <div className="import-actions">
-          <Button variant="primary" disabled={busy} onClick={() => void chooseWorkbook()}>
+          <Button
+            variant={step === "review" ? "secondary" : "primary"}
+            disabled={busy}
+            onClick={() => void chooseWorkbook()}
+          >
             {loading ? "Loading workbook…" : "Choose workbook"}
           </Button>
           {step === "review" && (

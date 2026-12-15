@@ -22,6 +22,8 @@ export interface EntryRowProps {
   placement: "up" | "down";
   imbalanceCents: number;
   imbalanceInvalid: boolean;
+  /** Id put on the imbalance status so the Enter button can point at it. */
+  imbalanceId?: string;
   dateRef?: Ref<HTMLInputElement>;
   autoFocus?: boolean;
   onChange: (patch: Partial<Draft>) => void;
@@ -51,6 +53,7 @@ export function EntryRow({
   placement,
   imbalanceCents,
   imbalanceInvalid,
+  imbalanceId,
   dateRef,
   autoFocus,
   onChange,
@@ -299,7 +302,7 @@ export function EntryRow({
       {draft.splitView && (
         <tr role="row" className="register-entry register-entry--imbalance">
           <td role="gridcell" colSpan={8}>
-            <div role="status" data-testid={`imbalance-${prefix.toLowerCase()}`}>
+            <div id={imbalanceId} role="status" data-testid={`imbalance-${prefix.toLowerCase()}`}>
               {imbalanceInvalid ? (
                 "Imbalance cannot be computed: enter every amount as a dollar amount such as 12.34, in one column per split."
               ) : (

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Plus } from "lucide-react";
 import {
   DatabaseLockedError,
   listActivityYears,
@@ -17,6 +18,7 @@ import {
   type Repositories,
 } from "../core";
 import {
+  ActionReason,
   Button,
   Card,
   Checkbox,
@@ -195,6 +197,13 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
 
   const [mergeSurvivorId, setMergeSurvivorId] = useState<string>("");
   const [mergeSourceId, setMergeSourceId] = useState<string>("");
+  const mergeReasonId = useId();
+  const mergeReason =
+    mergeSurvivorId === "" || mergeSourceId === ""
+      ? "Choose the payee to keep and the one to merge into it."
+      : mergeSurvivorId === mergeSourceId
+        ? "Choose two different payees."
+        : null;
 
   const activeAccounts = useMemo(() => accounts.filter((account) => !account.archived), [accounts]);
   const activeCategories = useMemo(
@@ -665,6 +674,8 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       <Toolbar aria-label={`${KIND_LABEL[kind]} actions`}>
         <ToolbarButton
           label={`New ${KIND_LABEL[kind]}`}
+          icon={<Plus size={16} />}
+          variant="primary"
           onClick={() => (kind === "account" ? void openNewAccount() : openNew(kind))}
           disabled={kind === "account" && readOnly}
           title={kind === "account" && readOnly ? READ_ONLY_TITLE : undefined}
@@ -893,10 +904,12 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
                   mergeSourceId === "" ||
                   mergeSurvivorId === mergeSourceId
                 }
+                aria-describedby={mergeReason !== null ? mergeReasonId : undefined}
                 onClick={() => void runPayeeMerge()}
               >
                 Merge payees
               </Button>
+              <ActionReason id={mergeReasonId}>{mergeReason}</ActionReason>
             </div>
           </Card>,
         )}

@@ -518,3 +518,274 @@ describe("page parts and fallbacks", () => {
     );
   });
 });
+
+describe("onDirtyChange", () => {
+  it("reports true on an unapplied edit, false after Update, and nothing when never dirty", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    const onDirtyChange = vi.fn();
+    const view = render(
+      <ReconcilePage
+        repos={t.repos}
+        accountId={checking.id}
+        onClose={vi.fn()}
+        onDirtyChange={onDirtyChange}
+      />,
+    );
+    const input = await screen.findByLabelText("Ending balance");
+    expect(onDirtyChange).not.toHaveBeenCalled();
+    await user.type(input, "1");
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+    await user.clear(input);
+    await user.type(input, "0.00");
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+    expect(onDirtyChange.mock.calls.map((c) => c[0])).toEqual([true, false]);
+    view.unmount();
+    expect(onDirtyChange).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports false on unmount while dirty, and nothing on unmount when clean", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    const onDirtyChange = vi.fn();
+    const view = render(
+      <ReconcilePage
+        repos={t.repos}
+        accountId={checking.id}
+        onClose={vi.fn()}
+        onDirtyChange={onDirtyChange}
+      />,
+    );
+    await user.type(await screen.findByLabelText("Ending balance"), "1");
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+    view.unmount();
+    expect(onDirtyChange.mock.calls.map((c) => c[0])).toEqual([true, false]);
+
+    const clean = vi.fn();
+    const second = render(
+      <ReconcilePage
+        repos={t.repos}
+        accountId={checking.id}
+        onClose={vi.fn()}
+        onDirtyChange={clean}
+      />,
+    );
+    await screen.findByLabelText("Ending balance");
+    second.unmount();
+    expect(clean).not.toHaveBeenCalled();
+  });
+});
+
+describe("action bar", () => {
+  const names = () =>
+    within(screen.getByRole("toolbar", { name: "Reconcile actions" }))
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+
+  it("holds only Back without a session", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "Start" });
+    expect(names()).toEqual(["Back"]);
+    expect(screen.getByRole("button", { name: "Start" }).className).toMatch(/primary/);
+  });
+
+  it("orders the session buttons and makes Finish primary and Update secondary", async () => {
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 0);
+    renderPage();
+    await screen.findByText("Balanced");
+    await waitFor(() => expect(names()).toContain("Record empty statement"));
+    expect(names()).toEqual(["Save and close", "Record empty statement", "Finish"]);
+    expect(screen.getByRole("button", { name: "Finish" }).className).toMatch(/primary/);
+    expect(screen.getByRole("button", { name: "Update" }).className).not.toMatch(/primary/);
+  });
+
+  it("explains why Finish is unavailable, then clears the text", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    renderPage();
+    const finish = await screen.findByRole("button", { name: "Finish" });
+    const reason = await screen.findByText("Difference must be 0.00 to finish.");
+    expect(reason.getAttribute("role")).toBe("status");
+    expect(finish.getAttribute("aria-describedby")).toBe(reason.id);
+    await user.type(screen.getByLabelText("Ending balance"), "1");
+    expect(
+      await screen.findByText("Select Update to apply your statement changes before you finish."),
+    ).toBeTruthy();
+    const input = screen.getByLabelText("Ending balance");
+    await user.clear(input);
+    await user.type(input, "0.00");
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect((finish as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(finish.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("describes each page's Finish with its own reason element when two pages are open", async () => {
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    const dirty = render(
+      <ReconcilePage repos={t.repos} accountId={checking.id} onClose={vi.fn()} />,
+    );
+    await within(dirty.container).findByText("Difference must be 0.00 to finish.");
+    const user = userEvent.setup();
+    await user.type(within(dirty.container).getByLabelText("Ending balance"), "1");
+    await within(dirty.container).findByText(/Select Update to apply/);
+    const second = render(
+      <ReconcilePage repos={t.repos} accountId={checking.id} onClose={vi.fn()} />,
+    );
+    await within(second.container).findByText("Difference must be 0.00 to finish.");
+    for (const [view, text] of [
+      [dirty, /Select Update to apply/],
+      [second, "Difference must be 0.00 to finish."],
+    ] as const) {
+      const finish = within(view.container).getByRole("button", { name: "Finish" });
+      const id = finish.getAttribute("aria-describedby");
+      expect(id).toBeTruthy();
+      const reason = view.container.querySelector(`[id="${id}"]`);
+      expect(reason?.textContent).toMatch(text);
+    }
+    const idOf = (view: typeof dirty) =>
+      within(view.container)
+        .getByRole("button", { name: "Finish" })
+        .getAttribute("aria-describedby");
+    expect(idOf(dirty)).not.toBe(idOf(second));
+  });
+
+  it("Save and close with no change closes without writing", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    const onClose = vi.fn();
+    const update = vi.fn(t.repos.ledger.updateInProgressReconciliation);
+    const insert = vi.fn(t.repos.ledger.insertInProgressReconciliation);
+    const spied = {
+      ...t.repos,
+      ledger: {
+        ...t.repos.ledger,
+        updateInProgressReconciliation: update,
+        insertInProgressReconciliation: insert,
+      },
+    } as unknown as Repositories;
+    render(<ReconcilePage repos={spied} accountId={checking.id} onClose={onClose} />);
+    await user.click(await screen.findByRole("button", { name: "Save and close" }));
+    expect(onClose).toHaveBeenCalledWith(checking.id);
+    expect(update).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("Save and close saves a changed balance, then closes", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    const onClose = vi.fn();
+    render(<ReconcilePage repos={t.repos} accountId={checking.id} onClose={onClose} />);
+    const input = await screen.findByLabelText("Ending balance");
+    await user.clear(input);
+    await user.type(input, "7.50");
+    await user.click(screen.getByRole("button", { name: "Save and close" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(checking.id));
+    const row = await t.repos.ledger.getInProgressReconciliation(checking.id);
+    expect(row?.ending_balance_cents).toBe(750);
+  });
+
+  it("Save and close with a blank balance shows the error and stays open", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    const onClose = vi.fn();
+    render(<ReconcilePage repos={t.repos} accountId={checking.id} onClose={onClose} />);
+    await user.clear(await screen.findByLabelText("Ending balance"));
+    await user.click(screen.getByRole("button", { name: "Save and close" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Enter the statement ending/);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("Save and close with a rejected save shows the error and stays open", async () => {
+    const user = userEvent.setup();
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+    const failing = {
+      ...t.repos,
+      ledger: Object.create(t.repos.ledger, {
+        updateInProgressReconciliation: {
+          value: async () => {
+            throw new Error("The book is read-only.");
+          },
+        },
+      }),
+    } as unknown as Repositories;
+    const onClose = vi.fn();
+    render(<ReconcilePage repos={failing} accountId={checking.id} onClose={onClose} />);
+    const input = await screen.findByLabelText("Ending balance");
+    await user.clear(input);
+    await user.type(input, "9.00");
+    await user.click(screen.getByRole("button", { name: "Save and close" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The book is read-only.");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shows Calculating the difference while the balances load, then clears it", async () => {
+    await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 0);
+    const gates: Array<() => void> = [];
+    const slow = {
+      ...t.repos,
+      ledger: {
+        ...t.repos.ledger,
+        sumClearedRaw: (...args: Parameters<typeof t.repos.ledger.sumClearedRaw>) =>
+          new Promise<void>((resolve) => gates.push(resolve)).then(() =>
+            t.repos.ledger.sumClearedRaw(...args),
+          ),
+      },
+    } as unknown as Repositories;
+    renderPage(slow);
+    expect(await screen.findByText("Calculating the difference…")).toBeTruthy();
+    await waitFor(() => expect(gates.length).toBeGreaterThan(0));
+    for (const release of gates) release();
+    await waitFor(() => expect(screen.queryByText("Calculating the difference…")).toBeNull());
+  });
+
+  describe("scrolling bar errors into view", () => {
+    let scroll: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      scroll = vi.fn();
+      Element.prototype.scrollIntoView =
+        scroll as unknown as typeof Element.prototype.scrollIntoView;
+    });
+    afterEach(() => {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+
+    it("scrolls on every failed Save and close, even with the same message", async () => {
+      const user = userEvent.setup();
+      await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+      renderPage();
+      await user.clear(await screen.findByLabelText("Ending balance"));
+      await user.click(screen.getByRole("button", { name: "Save and close" }));
+      await screen.findByRole("alert");
+      expect(scroll).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole("button", { name: "Save and close" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    });
+
+    it("does not stay armed: a later Update error does not scroll", async () => {
+      const user = userEvent.setup();
+      await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+      renderPage();
+      await user.clear(await screen.findByLabelText("Ending balance"));
+      await user.click(screen.getByRole("button", { name: "Save and close" }));
+      await screen.findByRole("alert");
+      expect(scroll).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole("button", { name: "Update" }));
+      await screen.findByRole("alert");
+      expect(scroll).toHaveBeenCalledTimes(1);
+    });
+
+    it("scrolls Save and close even when Update raised the same message first", async () => {
+      const user = userEvent.setup();
+      await startOrResume(t.repos.ledger, checking.id, "2021-01-31", 100);
+      renderPage();
+      await user.clear(await screen.findByLabelText("Ending balance"));
+      await user.click(screen.getByRole("button", { name: "Update" }));
+      await screen.findByRole("alert");
+      expect(scroll).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Save and close" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    });
+  });
+});

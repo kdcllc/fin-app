@@ -710,7 +710,7 @@ function ReadyShell({
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
 
-  // Register tabs with unsaved entry, by tab id; every close path goes through requestClose.
+  // Register and Reconcile tabs with unsaved entry, by tab id; every close path goes through requestClose.
   const activeId = tabState.activeId;
   const dirtyTabsRef = useRef(new Set<string>());
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -924,6 +924,7 @@ function ReadyShell({
                     repos={repos}
                     accountId={tab.accountId ?? 0}
                     onClose={handleReconcileClose}
+                    onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
                   />
                 )}
               </div>
@@ -934,7 +935,7 @@ function ReadyShell({
       <ConfirmDialog
         open={pendingTab !== undefined}
         title="Discard unsaved changes?"
-        message={`The ${pendingTab === undefined ? "" : accountLabel(accounts, pendingTab.accountId ?? 0)} register has unsaved changes. Close it and discard them?`}
+        message={`The ${pendingTab === undefined ? "" : accountLabel(accounts, pendingTab.accountId ?? 0)} ${pendingTab?.kind === "reconcile" ? "reconciliation" : "register"} has unsaved changes. Close it and discard them?`}
         confirmLabel="Discard"
         tone="danger"
         onConfirm={confirmDiscard}

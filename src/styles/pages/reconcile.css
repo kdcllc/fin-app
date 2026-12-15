@@ -46,3 +46,43 @@
   color: var(--color-text-muted);
   font-style: italic;
 }
+
+/* Action bar: sticks to the bottom of the .content scroll area. */
+.reconcile-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-dropdown);
+  padding: var(--space-2) 0;
+  background-color: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+}
+
+.reconcile-actions .ui-toolbar {
+  flex-wrap: nowrap;
+}
+
+.reconcile-actions__reason {
+  margin-inline-start: auto;
+}
+
+.reconcile-actions__finish {
+  margin-inline-start: auto;
+}
+
+.reconcile-actions__reason:not(:empty) + .reconcile-actions__finish {
+  margin-inline-start: 0;
+}
+
+.reconcile-actions .ui-button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* The bar sits flush with the bottom of the scroll area, and focus scrolling clears it. */
+.content:has(.reconcile-page) {
+  padding-bottom: 0;
+  /* Tallest bar: padding both sides + three reason lines (text-sm x leading-normal) + border, plus room. */
+  scroll-padding-block-end: calc(
+    var(--space-2) * 2 + var(--text-sm) * var(--leading-normal) * 3 + 1px + var(--space-3)
+  );
+}
