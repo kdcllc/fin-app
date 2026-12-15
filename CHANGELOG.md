@@ -3,6 +3,23 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.17.1] - 2026-12-15
+
+### Improvements
+- The buttons on the Reconcile screen now stand out and stay in view while you scroll. **Finish** is the main button, and while you reconcile, the bar says why if you can't finish yet.
+- The toolbar buttons on the Register, Reports, Accounts and Entities pages look like every other button in the app, with a border and an icon. Each toolbar's main action is highlighted and Delete is red.
+- **Back** and **Save and close** on the Reconcile screen did the same thing. You now see only the one that applies.
+- Buttons are more consistent on other screens: "Back to…" buttons have a border and an arrow, and buttons repeated on every row no longer compete with the page's main button.
+- The app now says why **Merge payees** or **Link payment** is unavailable, as it already did for QuickBooks import.
+
+### Fixes
+- **Save and close** now saves a statement date or ending balance you changed but had not applied with **Update**. Before, those changes were lost.
+- Red buttons stay red when you point at them.
+- Closing a Reconcile tab with unapplied changes now asks before discarding them.
+
+### Upgrade note
+- There is no schema change in this version. Your existing data is unchanged.
+
 ## [0.17.0] - 2026-12-15
 
 ### What's new
