@@ -3,6 +3,31 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.18.0] - 2026-12-15
+
+### What's new
+- **Payees are matched on import.** Statement and spreadsheet imports look for the payee you already have. A clear match is filled in and marked **Matched**, others are suggested, and the statement's own text stays visible. When you choose a payee yourself, the app remembers it for the next import.
+- **One searchable list for categories, payees and transfers.** It opens when you enter the field, finds any part of a name or path, and groups accounts by type, income included. The Register shows full account names with their parent below.
+- **Every statement line shows Money in or Money out,** and you can switch a wrong one before importing.
+- **Ask can read files.** Attach PDF, Excel, CSV, OFX, QFX, text or image files to a question. They are read on your computer, and only their names are saved with the chat. An answer that quotes a file is saved like any other answer.
+- **Ask can clarify a question.** Choose a small **Clarify model** in Settings and it tidies up unclear questions, or asks you which meaning you intended. It is off until you choose one.
+
+### Improvements
+- Choosing another account for an import keeps the payees, categories, skipped lines and directions you set.
+- **Apply to similar** copies a payee or category to other lines with the same statement name.
+- Success messages now appear in a corner and go away by themselves. Most errors stay until you close them.
+- Ask tries again when the model returns nothing, and offers **Try again** instead of ending without an answer.
+- Merging two payees also remembers the old name for later imports.
+
+### Fixes
+- Cash withdrawals and other money-out lines in PDF statements that print amounts without a minus sign were imported as deposits. The app now follows the statement's section headings.
+- A checking statement that mentions a credit card is no longer read as a card statement, which reversed its amounts.
+- Reading a spreadsheet again no longer adds old rows twice without asking when you had changed their payee by hand.
+
+### Upgrade note
+- **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
+- If an earlier import recorded withdrawals as deposits, undo that import on the Statements page and import the file again. If you already reconciled that account, check it before you undo.
+
 ## [0.17.1] - 2026-12-15
 
 ### Improvements

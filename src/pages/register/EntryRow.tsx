@@ -4,9 +4,16 @@
  * imbalance indicator and an inline error row when the split view or an error is active.
  */
 import { useId, type FocusEvent, type KeyboardEvent, type Ref } from "react";
-import { Button, DateInput, InlineAlert, Money, TextInput } from "../../components";
+import {
+  Button,
+  Combobox,
+  DateInput,
+  InlineAlert,
+  Money,
+  TextInput,
+  type ComboboxOption,
+} from "../../components";
 import { SPLIT_COUNTERPART_LABEL } from "../../core";
-import { Combobox, type ComboboxOption } from "./Combobox";
 import { newKey, type Draft, type EntryError, type SplitDraft } from "./draft";
 import type { AmountColumns } from "./helpers";
 
@@ -19,6 +26,8 @@ export interface EntryRowProps {
   payeeOptions: ComboboxOption[];
   transferOptions: ComboboxOption[];
   splitOptions: ComboboxOption[];
+  /** Full path of the account a field's text stands for, shown as the field's title. */
+  pathOfText?: (text: string) => string | undefined;
   placement: "up" | "down";
   imbalanceCents: number;
   imbalanceInvalid: boolean;
@@ -50,6 +59,7 @@ export function EntryRow({
   payeeOptions,
   transferOptions,
   splitOptions,
+  pathOfText,
   placement,
   imbalanceCents,
   imbalanceInvalid,
@@ -143,6 +153,7 @@ export function EntryRow({
               label={`${prefix} transfer`}
               value={draft.transferText}
               options={transferOptions}
+              title={pathOfText?.(draft.transferText)}
               placement={placement}
               invalid={invalid("transfer")}
               describedBy={describedBy("transfer")}
@@ -237,6 +248,7 @@ export function EntryRow({
                     label={`${label} account`}
                     value={split.accountText}
                     options={splitOptions}
+                    title={pathOfText?.(split.accountText)}
                     placement={placement}
                     invalid={accountBad}
                     describedBy={accountBad ? errorId : undefined}

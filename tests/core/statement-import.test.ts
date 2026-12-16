@@ -777,3 +777,89 @@ describe("evaluator probes", () => {
     ]);
   });
 });
+
+describe("lines known under a previous key", () => {
+  const OLD = "pdf:2031-03-04:700:abcdabcd:0";
+  const NEW = "pdf:2031-03-04:-700:abcdabcd:0";
+  const now = () => stmt([ln(NEW, "2031-03-04", -700, "Invented", { previous_line_key: OLD })]);
+
+  it("looks up the previous key only when the new one misses", async () => {
+    const fresh = await plan(now());
+    expect(fresh.lines[0].status).toBe("new");
+    expect(fresh.opposite_direction_count).toBeUndefined();
+
+    await commitStatementImport(t.repos, fresh, { lines: {} });
+    await commitStatementImport(t.repos, await plan(stmt([ln(OLD, "2031-03-04", 700)])), {
+      lines: {},
+    });
+    const again = await plan(now());
+    expect(again.lines[0].status).toBe("already_imported");
+    expect(again.opposite_direction_count).toBeUndefined();
+  });
+
+  it("counts an earlier import only when its sign differs", async () => {
+    await commitStatementImport(t.repos, await plan(stmt([ln(OLD, "2031-03-04", 700)])), {
+      lines: {},
+    });
+    expect(await plan(now())).toMatchObject({
+      opposite_direction_count: 1,
+      lines: [{ status: "already_imported" }],
+    });
+    const sameSign = await plan(
+      stmt([
+        ln("pdf:2031-03-04:700:eeeeeeee:0", "2031-03-04", 700, "Invented", {
+          previous_line_key: OLD,
+        }),
+      ]),
+    );
+    expect(sameSign.lines[0].status).toBe("already_imported");
+    expect(sameSign.opposite_direction_count).toBeUndefined();
+  });
+
+  it("does not take another line's record for an earlier import of this one", async () => {
+    // A statement read after the fix held only the deposit. A later one also holds an equal
+    // withdrawal above it, whose old key is the deposit's key.
+    const both = () =>
+      stmt([
+        ln(NEW, "2031-03-04", -700, "Invented", { previous_line_key: OLD }),
+        ln(OLD, "2031-03-04", 700, "Invented", {
+          previous_line_key: "pdf:2031-03-04:700:abcdabcd:1",
+        }),
+      ]);
+    await commitStatementImport(
+      t.repos,
+      await plan(stmt([ln(OLD, "2031-03-04", 700, "Invented")])),
+      { lines: {} },
+    );
+    const p = await plan(both());
+    expect(p.lines.map((l) => l.status)).toEqual(["new", "already_imported"]);
+    expect(p.opposite_direction_count).toBeUndefined();
+    expect((await commitStatementImport(t.repos, p, { lines: {} })).created_count).toBe(1);
+    const again = await plan(both());
+    expect(again.lines.map((l) => l.status)).toEqual(["already_imported", "already_imported"]);
+  });
+
+  it("keeps a line ignored before as ignored", async () => {
+    await commitStatementImport(t.repos, await plan(stmt([ln(OLD, "2031-03-04", 700)])), {
+      lines: { [OLD]: { action: "ignore" } },
+    });
+    const again = await plan(now());
+    expect(again.lines[0].status).toBe("ignored_before");
+    expect(again.opposite_direction_count).toBeUndefined();
+  });
+});
+
+describe("a matched payee that is no longer live", () => {
+  it("is not used by a plan made before it was archived", async () => {
+    const id = await addPayee("Invented Bakery");
+    const p = await plan(stmt([ln("k1", "2031-03-04", -700, "Invented Bakery")]));
+    expect(p.lines[0].payee_id).toBe(id);
+    await t.repos.payees.archive(id);
+    await commitStatementImport(t.repos, p, { lines: {} });
+    const [txn] = await t.db.select<{ payee_id: number | null }>(
+      "SELECT payee_id FROM transactions",
+    );
+    expect(txn.payee_id).not.toBeNull();
+    expect(txn.payee_id).not.toBe(id);
+  });
+});

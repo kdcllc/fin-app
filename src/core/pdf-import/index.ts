@@ -16,7 +16,7 @@ export type {
   VisionRawRead,
 } from "./types";
 export { DEFAULT_VISION_PULL, VISION_MODEL_CANDIDATES } from "./types";
-export { assembleVisionStatement, majorityKind } from "./vision";
+export { assembleVisionStatement, majorityKind, recheckPdfBalance } from "./vision";
 export {
   pdfBalanceGap,
   pdfBalanceState,

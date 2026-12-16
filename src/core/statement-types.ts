@@ -3,6 +3,7 @@
  * Pure types and error classes only; no SQL and no I/O.
  */
 import type { PdfExtractionMethod, PdfGateResult } from "./pdf-types";
+import type { PayeeMatch } from "./payee-match";
 
 export type StatementFormat = "ofx" | "csv" | "pdf";
 export interface StatementLine {
@@ -13,6 +14,13 @@ export interface StatementLine {
   memo: string | null;
   check_number: string | null;
   raw: string;
+  /** The file does not say clearly whether money came in or went out. Absent = false. */
+  direction_uncertain?: boolean;
+  /**
+   * The key this line had before section headings decided directions, when it differs from
+   * `line_key`. Planning uses it to recognise lines imported under the old key.
+   */
+  previous_line_key?: string;
 }
 export interface UnparsedLine {
   raw: string;
@@ -76,6 +84,8 @@ export interface StatementPlanLine extends StatementLine {
   status: PlanLineStatus;
   match: PlanMatch | null;
   payee_id: number | null;
+  /** How the statement text matched an existing payee; `payee` keeps the cleaned text. */
+  payee_match: PayeeMatch;
   suggestion: PlanSuggestion;
 }
 export interface StatementImportPlan {
@@ -90,6 +100,8 @@ export interface StatementImportPlan {
   ledger_balance: { amount_cents: number; date: string } | null;
   lines: StatementPlanLine[];
   unparsed: UnparsedLine[];
+  /** Already imported lines that were imported with the opposite sign. Absent = 0. */
+  opposite_direction_count?: number;
   /** Absent for OFX/CSV. */
   pdf?: PdfImportMeta;
 }
@@ -107,7 +119,13 @@ export interface PdfImportMeta {
   confirmed_by_user?: boolean;
 }
 export type LineDecision =
-  | { action: "import"; counterpart_account_id: number; payee_name: string | null }
+  | {
+      action: "import";
+      counterpart_account_id: number;
+      payee_name: string | null;
+      /** The user chose this line's payee; only then is the statement name remembered. Absent = false. */
+      payee_set_by_user?: boolean;
+    }
   | { action: "link" }
   | { action: "ignore" };
 export interface StatementImportDecisions {

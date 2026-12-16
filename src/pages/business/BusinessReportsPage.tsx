@@ -20,6 +20,8 @@ import {
   TextInput,
   type DataTableColumn,
   type TabItem,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
   formatYearEndIncomeCsv,
@@ -513,10 +515,26 @@ export function BusinessReportsPage({
           setTab(id as TabKey);
         }}
       />
-      {error !== null ? <InlineAlert tone="error">{error}</InlineAlert> : null}
-      {exportError !== null ? <InlineAlert tone="error">{exportError}</InlineAlert> : null}
-      {notice !== null ? <InlineAlert tone="success">{notice}</InlineAlert> : null}
-      {exportNotice !== null ? <InlineAlert tone="success">{exportNotice}</InlineAlert> : null}
+      {error !== null ? (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      ) : null}
+      {exportError !== null ? (
+        <InlineAlert tone="error" onDismiss={() => setExportError(null)}>
+          {exportError}
+        </InlineAlert>
+      ) : null}
+      <Toast
+        message={notice}
+        durationMs={/\d/.test(notice ?? "") ? TOAST_LONG_DURATION_MS : undefined}
+        onDismiss={() => setNotice(null)}
+      />
+      <Toast
+        message={exportNotice}
+        durationMs={TOAST_LONG_DURATION_MS}
+        onDismiss={() => setExportNotice(null)}
+      />
       {TABS.map((t) => (
         <TabPanel key={t.id} idPrefix={ID_PREFIX} id={t.id} selected={t.id === tab}>
           {t.id === "revenue" ? (

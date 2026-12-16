@@ -368,6 +368,7 @@ const VISION_SCHEMA: JsonSchema = {
           description: { type: "string" },
           amount: { type: "string" },
           page: { type: "integer" },
+          section: { type: ["string", "null"] },
         },
       },
     },
@@ -459,10 +460,14 @@ export async function readPdfVisionRaw(
       '{"period_start": "YYYY-MM-DD" or null, "period_end": "YYYY-MM-DD" or null, ' +
       '"opening_balance": string or null, "closing_balance": string or null, ' +
       '"statement_kind": "bank" or "card", "lines": [{"date": "YYYY-MM-DD", ' +
-      '"description": string, "amount": string, "page": integer}]}. Write money as strings ' +
+      '"description": string, "amount": string, "page": integer, ' +
+      '"section": string or null}]}. Write money as strings ' +
       "exactly as printed (keep signs, commas, parentheses and CR/DR). List every transaction " +
       "on these pages in order; do not invent or skip any. Set each line's page to the 1-based " +
-      `page number of the PDF it is printed on (${first + 1} to ${last}). Use null for a value ` +
+      `page number of the PDF it is printed on (${first + 1} to ${last}). Set each line's section ` +
+      "to the heading of the part of the transaction list it is under, exactly as printed (for " +
+      'example "Deposits and Additions"), also when that heading is on an earlier page; use null ' +
+      "when the list has no such heading. Use null for a value " +
       "that is not on these pages.";
     const reply = await askJson(provider, {
       requestId: chunkCount > 1 ? `${baseId}-${c + 1}` : baseId,

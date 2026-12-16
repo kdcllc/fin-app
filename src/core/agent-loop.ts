@@ -9,6 +9,15 @@ import type {
   LlmToolSpec,
 } from "./llm-types";
 import type { ChatRepo } from "./repositories/chat";
+import {
+  ATTACHMENT_PROMPT,
+  attachedLine,
+  buildAttachments,
+  canonicalFigure,
+  escapeAngles,
+  escapeAttr,
+  type AskAttachment,
+} from "./ask-attachments";
 
 export const MAX_TOOL_ROUNDS = 8;
 const MAX_HISTORY_MESSAGES = 12;
@@ -37,15 +46,41 @@ export const TAX_DISCLAIMER =
   "This summarizes your records. It is not tax advice; tax rules and limits change. Confirm with a tax professional or IRS instructions.";
 
 const STEP_LIMIT_TEXT = "I couldn't finish within the step limit; try a narrower question.";
-const NO_ANSWER_TEXT = "No answer was produced.";
+const NO_ANSWER_TEXT =
+  "No answer was produced. Try asking again, or choose another model in Settings.";
+/** The text before the advice was added; older chats still hold it. */
+const OLD_NO_ANSWER_TEXT = "No answer was produced.";
+const MAX_EMPTY_RETRIES = 2;
+const LAST_REQUEST_TEXT =
+  "You have reached the limit for tool calls. Using only the tool results above, answer the question as far as you can and say what is missing. Do not call tools.";
 export const FIGURE_REPAIR_PREFIX = "Your answer states figures that are not in any tool result: ";
 const FIGURE_REPAIR_SUFFIX =
   ". Rewrite the answer without those figures, keeping everything else, and use only figures that appear in the tool results. Do not call tools.";
 const NUDGE_TEXT = "Answer the question using the tool results above.";
+const NUDGE_NO_TOOLS_TEXT = "Answer the question.";
+const NUDGE_FILES_TEXT = "Answer the question using the tool results and the attached files above.";
+const NUDGE_FILES_NO_TOOLS_TEXT = "Answer the question using the attached files above.";
+
+/**
+ * True for the stored text of a turn without an answer, also with paragraphs added after it.
+ * The stored row has no other mark, so the text itself identifies it.
+ */
+export function isNoAnswerText(text: string): boolean {
+  return [NO_ANSWER_TEXT, OLD_NO_ANSWER_TEXT].some(
+    (t) => text === t || text.startsWith(`${t}\n\n`),
+  );
+}
+const LAST_REQUEST_FILES_TEXT =
+  "You have reached the limit for tool calls. Using only the tool results and the attached files above, answer the question as far as you can and say what is missing. Do not call tools.";
+const FIGURE_REPAIR_PREFIX_FILES =
+  "Your answer states figures that are not in any tool result or attached file: ";
+const FIGURE_REPAIR_SUFFIX_FILES =
+  ". Rewrite the answer without those figures, keeping everything else, and use only figures that appear in the tool results or the attached files. Do not call tools.";
 const PERSIST_WARNING = "Chat history could not be saved (book is read-only or unavailable).";
 const TAX_TOOLS: ReadonlySet<string> = new Set(["tax_line_summary", "list_tax_lines"]);
 const TAX_TEXT = /\b(tax|deduct|irs|schedule [ac]|1099|1098|w-?2|itemi[sz])/i;
 const NAME_KEYS: ReadonlySet<string> = new Set(["payee", "name", "path", "account", "label"]);
+const INTERPRETATION_PREFIX = "Interpretation of the question: ";
 const MONEY = /(?:(?<!\w)[-−+])?\$\s?(?:[-−+]\s?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g;
 
 export interface AgentTurnInput {
@@ -54,6 +89,14 @@ export interface AgentTurnInput {
   model: string;
   numCtx: number;
   persist: boolean;
+  /** Known model capabilities (absent = unknown); retries send `think: false` only with "thinking". */
+  capabilities?: string[];
+  /** Files attached to the question (absent or empty = exactly the plain messages). */
+  attachments?: AskAttachment[];
+  /** True when the caller already stored the user message; only the answer is stored. */
+  userMessageStored?: boolean;
+  /** A clarified restatement of the question (absent or null = exactly the plain messages). */
+  interpretation?: string | null;
 }
 
 export interface AgentLoopDeps {
@@ -86,6 +129,9 @@ export interface AgentAnswer {
   persisted: boolean;
   disclaimerShown: boolean;
   cancelled: boolean;
+  outcome: "answered" | "partial" | "empty" | "failed" | "cancelled";
+  /** Names of attached files whose text was cut to fit. */
+  attachmentsTruncated: string[];
 }
 
 /** Request ids cancelled per deps object (a turn checks the ids it issued). */
@@ -105,16 +151,12 @@ export async function cancelAgentTurn(deps: AgentLoopDeps, requestId: string): P
   }
 }
 
-function escapeAngles(s: string): string {
-  return s.replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
-}
-
 /**
  * Single shared builder of `tool` messages: escapes `<`/`>` in the result JSON, and `<`/`>`/`"`
  * in the tool name used as the tag attribute, so data can never close or open a tag.
  */
 export function toolResultMessage(name: string, resultJson: string): LlmMessage {
-  const safeName = escapeAngles(name).replace(/"/g, "\\u0022");
+  const safeName = escapeAttr(name);
   return {
     role: "tool",
     content: `<tool_result name="${safeName}">${escapeAngles(resultJson)}</tool_result>`,
@@ -345,6 +387,9 @@ export async function runAgentTurn(
 
   const allowed = new Set<string>();
   for (const m of history) if (m.role === "tool") addToolMessageDisplays(m.content, allowed);
+  const attachments = input.attachments ?? [];
+  const hasAttachments = attachments.length > 0;
+  const hasImages = attachments.some((a) => a.images.length > 0);
 
   const specs = deps.tools.map((t) => t.spec);
   const proposalsOn = deps.tools.some((t) => t.spec.name.startsWith("propose_"));
@@ -357,10 +402,34 @@ export async function runAgentTurn(
     role: "system",
     content: `${AGENT_SYSTEM_PROMPT}\nToday's date is ${deps.toolContext.today}.${
       proposalsOn ? `\n${PROPOSAL_PROMPT}` : ""
-    }${actionPrompts}`,
+    }${actionPrompts}${hasAttachments ? `\n${ATTACHMENT_PROMPT}` : ""}`,
   };
-  const kept = trimHistory(history, system, input.userText, specs, input.numCtx);
-  const messages: LlmMessage[] = [system, ...kept, { role: "user", content: input.userText }];
+  const interpretation = escapeAngles(
+    (input.interpretation ?? "").replace(/[\p{Cc}\s]+/gu, " ").trim(),
+  );
+  const questionText =
+    interpretation === ""
+      ? input.userText
+      : `${input.userText}\n${INTERPRETATION_PREFIX}${interpretation}`;
+  const specsChars = JSON.stringify(specs).length;
+  const built = hasAttachments
+    ? buildAttachments(
+        attachments,
+        input.numCtx,
+        system.content.length + specsChars + questionText.length,
+      )
+    : null;
+  const fileFigures = new Set<string>(built ? built.figures : []);
+  const userContent = built ? `${questionText}\n\n${built.content}` : questionText;
+  const kept = trimHistory(history, system, userContent, specs, input.numCtx);
+  const userMessage: LlmMessage =
+    built && built.images.length > 0
+      ? { role: "user", content: userContent, images: built.images }
+      : { role: "user", content: userContent };
+  const messages: LlmMessage[] = [system, ...kept, userMessage];
+  const storedUserText = hasAttachments
+    ? `${input.userText}\n${attachedLine(attachments)}`
+    : input.userText;
 
   // --- persistence (user message first, so a cancelled/failed turn keeps the question) ---
   const chat = input.persist ? deps.chat : null;
@@ -376,7 +445,9 @@ export async function runAgentTurn(
         conversationId = (await chat.createConversation(input.userText.slice(0, 60), input.model))
           .id;
       }
-      await chat.appendMessage({ conversationId, role: "user", content: input.userText });
+      if (!(input.userMessageStored && input.conversationId !== null)) {
+        await chat.appendMessage({ conversationId, role: "user", content: storedUserText });
+      }
     } catch {
       warnPersist();
     }
@@ -402,7 +473,8 @@ export async function runAgentTurn(
     const unmatched: string[] = [];
     const matched: string[] = [];
     for (const f of extractFigures(text)) {
-      if (tool.has(f.fig)) {
+      const canon = fileFigures.size > 0 ? canonicalFigure(f.fig) : null;
+      if (tool.has(f.fig) || (canon !== null && fileFigures.has(canon))) {
         if (!matched.includes(f.fig)) matched.push(f.fig);
         continue;
       }
@@ -412,20 +484,10 @@ export async function runAgentTurn(
     }
     return { unmatched, matched };
   };
-  /** One non-streamed rewrite request; returns usable text or null (silent failure). */
-  const repair = async (
-    draft: string,
-    unmatched: string[],
-    matched: string[],
+  /** One non-streamed request with no tools; returns usable text or null (silent failure). */
+  const plainChat = async (
+    msgs: LlmMessage[],
   ): Promise<{ text: string } | { cancelled: true } | null> => {
-    const msgs: LlmMessage[] = [
-      ...messages,
-      { role: "assistant", content: draft },
-      {
-        role: "user",
-        content: `${FIGURE_REPAIR_PREFIX}${unmatched.join(", ")}${FIGURE_REPAIR_SUFFIX}`,
-      },
-    ];
     let r: LlmChatResult;
     let streamErr = false;
     const calls: LlmToolCall[] = [];
@@ -451,14 +513,33 @@ export async function runAgentTurn(
     if (isCancelled() || r.cancelled) return { cancelled: true };
     if (streamErr || calls.length > 0 || (r.message.toolCalls?.length ?? 0) > 0) return null;
     const text = (r.message.content !== "" ? r.message.content : streamed).trim();
-    if (text === "") return null;
-    const kept = new Set(extractFigures(text).map((f) => normalizeFigure(f.fig)));
+    return text === "" ? null : { text };
+  };
+  /** One non-streamed rewrite request; returns usable text or null (silent failure). */
+  const repair = async (
+    draft: string,
+    unmatched: string[],
+    matched: string[],
+  ): Promise<{ text: string } | { cancelled: true } | null> => {
+    const r = await plainChat([
+      ...messages,
+      { role: "assistant", content: draft },
+      {
+        role: "user",
+        content: hasAttachments
+          ? `${FIGURE_REPAIR_PREFIX_FILES}${unmatched.join(", ")}${FIGURE_REPAIR_SUFFIX_FILES}`
+          : `${FIGURE_REPAIR_PREFIX}${unmatched.join(", ")}${FIGURE_REPAIR_SUFFIX}`,
+      },
+    ]);
+    if (r === null || "cancelled" in r) return r;
+    const kept = new Set(extractFigures(r.text).map((f) => normalizeFigure(f.fig)));
     if (matched.some((f) => !kept.has(normalizeFigure(f)))) return null;
-    return { text };
+    return r;
   };
   const finish = async (
     rawText: string,
     mode: "normal" | "cancelled" | "failed",
+    normalOutcome: "answered" | "partial" | "empty" = "answered",
   ): Promise<AgentAnswer> => {
     let text = rawText;
     let unmatched: string[] = [];
@@ -505,13 +586,29 @@ export async function runAgentTurn(
       persisted: chat !== null && !persistFailed,
       disclaimerShown,
       cancelled: mode === "cancelled",
+      outcome: mode === "normal" ? normalOutcome : mode,
+      attachmentsTruncated: built ? built.truncated : [],
     };
     onEvent({ kind: "final", answer });
     return answer;
   };
 
+  /** Figure check and one repair request, then finish; images skip the repair. */
+  const finishChecked = async (
+    text: string,
+    outcome: "answered" | "partial",
+  ): Promise<AgentAnswer> => {
+    const draft = checkFigures(text);
+    if (draft.unmatched.length === 0 || hasImages) return finish(text, "normal", outcome);
+    const fixed = await repair(text, draft.unmatched, draft.matched);
+    if (fixed === null) return finish(text, "normal", outcome);
+    if ("cancelled" in fixed) return finish(text, "cancelled");
+    return finish(fixed.text, "normal", outcome);
+  };
+
   let toolRounds = 0;
-  let nudged = false;
+  let retries = 0;
+  const thinkOff = input.capabilities?.includes("thinking") === true;
   for (;;) {
     // --- one provider round ---
     const requestId = nextRequestId();
@@ -528,6 +625,7 @@ export async function runAgentTurn(
           messages: [...messages],
           tools: specs,
           options: { numCtx: input.numCtx, temperature: TEMPERATURE },
+          ...(retries > 0 && thinkOff ? { think: false } : {}),
         },
         (e: LlmStreamEvent) => {
           if (e.kind === "token") {
@@ -558,24 +656,33 @@ export async function runAgentTurn(
     const calls = result.message.toolCalls?.length ? result.message.toolCalls : streamCalls;
     if (calls.length === 0) {
       const text = content.trim();
-      if (text !== "") {
-        const draft = checkFigures(text);
-        if (draft.unmatched.length === 0) return finish(text, "normal");
-        const fixed = await repair(text, draft.unmatched, draft.matched);
-        if (fixed === null) return finish(text, "normal");
-        if ("cancelled" in fixed) return finish(text, "cancelled");
-        return finish(fixed.text, "normal");
-      }
-      if (toolRounds > 0 && !nudged) {
-        nudged = true;
+      if (text !== "") return finishChecked(text, "answered");
+      if (retries < MAX_EMPTY_RETRIES) {
+        retries += 1;
         messages.push({ role: "assistant", content: "" });
-        messages.push({ role: "user", content: NUDGE_TEXT });
+        const anyTool = toolRounds > 0;
+        const nudge = hasAttachments
+          ? anyTool
+            ? NUDGE_FILES_TEXT
+            : NUDGE_FILES_NO_TOOLS_TEXT
+          : anyTool
+            ? NUDGE_TEXT
+            : NUDGE_NO_TOOLS_TEXT;
+        messages.push({ role: "user", content: nudge });
         continue;
       }
-      return finish(NO_ANSWER_TEXT, "normal");
+      return finish(NO_ANSWER_TEXT, "normal", "empty");
     }
 
-    if (toolRounds >= MAX_TOOL_ROUNDS) return finish(STEP_LIMIT_TEXT, "normal");
+    if (toolRounds >= MAX_TOOL_ROUNDS) {
+      const last = await plainChat([
+        ...messages,
+        { role: "user", content: hasAttachments ? LAST_REQUEST_FILES_TEXT : LAST_REQUEST_TEXT },
+      ]);
+      if (last === null) return finish(STEP_LIMIT_TEXT, "normal", "partial");
+      if ("cancelled" in last) return finish("", "cancelled");
+      return finishChecked(last.text, "partial");
+    }
     toolRounds += 1;
     messages.push({ role: "assistant", content, toolCalls: calls });
 

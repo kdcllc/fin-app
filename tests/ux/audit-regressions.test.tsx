@@ -10,7 +10,14 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../../src/settings";
 import { stageChangeSet } from "../../src/core";
-import { ConfirmDialog, DataTable, Field, Spinner, TextInput } from "../../src/components";
+import {
+  ConfirmDialog,
+  DataTable,
+  Field,
+  Spinner,
+  TextInput,
+  ToastRegion,
+} from "../../src/components";
 import type { DataTableColumn } from "../../src/components";
 import { AccountsPage } from "../../src/pages/AccountsPage";
 import { EntityManagementPage } from "../../src/pages/EntityManagementPage";
@@ -294,18 +301,31 @@ describe("page fix classes", () => {
       ],
     });
     const user = userEvent.setup();
-    const view = render(<ProposalsPage repos={t.repos} focusChangeSetId={null} />);
+    const view = render(
+      <ToastRegion>
+        <ProposalsPage repos={t.repos} focusChangeSetId={null} />
+      </ToastRegion>,
+    );
     // the live region exists in the very first render, before any content loads
-    const status = view.container.querySelector("[role=status]");
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toBe("");
+    const regions = () => [...view.container.querySelectorAll('[aria-live="polite"]')];
+    expect(regions()).toHaveLength(1);
+    const [live] = regions();
+    expect(live.textContent).toBe("");
     await screen.findByRole("heading", { name: "Staged" });
-    expect(view.container.querySelector("[role=status]")).toBe(status);
+    expect(regions()).toHaveLength(1);
+    expect(regions()[0]).toBe(live);
+    expect(live.textContent).toBe("");
 
     await user.click(within(view.container).getByRole("button", { name: "Reject set" }));
     expect(await screen.findByText("Reject this set?")).toBeTruthy();
     // nothing rejected yet: the set is still staged
     expect(within(view.container).getByText("Tidy memos")).toBeTruthy();
+    expect(unnamedButtons(view.container)).toEqual([]);
+
+    // the message is announced by the element that was there from the start
+    await user.click(screen.getByRole("button", { name: "Confirm reject" }));
+    await within(live as HTMLElement).findByText('Rejected "Tidy memos"');
+    expect(live.isConnected).toBe(true);
     expect(unnamedButtons(view.container)).toEqual([]);
   });
 

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import React from "react";
+import React, { StrictMode } from "react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   GnucashBook,
@@ -33,6 +33,21 @@ const gnucashListTransactionsMock = vi.fn();
 const gnucashReadBookMock = vi.fn();
 const backupNowMock = vi.fn();
 const loadSettingsMock = vi.fn();
+
+const commitHook = vi.hoisted(() => ({
+  override: null as null | ((...args: unknown[]) => Promise<unknown>),
+}));
+
+vi.mock("../src/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/core")>();
+  return {
+    ...actual,
+    commitGnucashImport: (...args: Parameters<typeof actual.commitGnucashImport>) =>
+      commitHook.override !== null
+        ? commitHook.override(...args)
+        : actual.commitGnucashImport(...args),
+  };
+});
 
 vi.mock("../src/backup", () => ({
   backupNow: (retention: number) => backupNowMock(retention),
@@ -1188,33 +1203,20 @@ describe("GnuCashPage Full import tab", () => {
     expect(screen.getByText("Book: /tmp/fixture-book.gnucash")).toBeTruthy();
   });
 
-  it("asks in a modal dialog with the unchanged wording and scrolls the result line into view", async () => {
-    const scrolled: Element[] = [];
-    const scrollSpy = vi.fn(function (this: Element) {
-      scrolled.push(this);
-    });
-    Element.prototype.scrollIntoView = scrollSpy;
-    try {
-      await openFullImport(await richScenario());
-      await loadBook();
-      expect(screen.queryByRole("dialog")).toBeNull();
-      await userEventInstance.click(screen.getByRole("button", { name: "Back up and import" }));
-      const dialog = screen.getByRole("dialog", { name: "Back up and import" });
-      expect(
-        within(dialog).getByText(
-          "This backs up your fin-app book, then imports the reviewed items. Continue?",
-        ),
-      ).toBeTruthy();
-      scrollSpy.mockClear();
-      scrolled.length = 0;
-      await userEventInstance.click(within(dialog).getByRole("button", { name: "Confirm" }));
-      await screen.findByText(/^Imported /);
-      expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
-      expect(scrolled[scrolled.length - 1].textContent).toMatch(/^Imported /);
-      expect(screen.queryByRole("dialog")).toBeNull();
-    } finally {
-      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-    }
+  it("asks in a modal dialog with the unchanged wording", async () => {
+    await openFullImport(await richScenario());
+    await loadBook();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEventInstance.click(screen.getByRole("button", { name: "Back up and import" }));
+    const dialog = screen.getByRole("dialog", { name: "Back up and import" });
+    expect(
+      within(dialog).getByText(
+        "This backs up your fin-app book, then imports the reviewed items. Continue?",
+      ),
+    ).toBeTruthy();
+    await userEventInstance.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await screen.findByText(/^Imported /);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows the Go to Link book action when nothing is linked and it returns to the Link tab", async () => {
@@ -1796,5 +1798,182 @@ describe("GnuCashPage link, mapping and import review", () => {
     expect(
       (screen.getByRole("button", { name: "Commit import" }) as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+});
+
+describe("GnuCashPage messages and dismissable errors", () => {
+  let t: TestDb;
+  let fixture: ReaderFixture;
+  const user = () => userEvent.setup();
+
+  function deferred<T>() {
+    let resolve: (value: T) => void = () => {};
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  const settle = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+  beforeEach(() => {
+    fixture = loadFixture();
+    t = openTestDb();
+    for (const m of [
+      loadGnucashBookStateMock,
+      updateGnucashBookStateMock,
+      gnucashProbeBookMock,
+      gnucashListAccountsMock,
+      gnucashListTransactionsMock,
+      gnucashReadBookMock,
+      backupNowMock,
+      loadSettingsMock,
+    ]) {
+      m.mockReset();
+    }
+    commitHook.override = null;
+    loadGnucashBookStateMock.mockResolvedValue(linkedBookState());
+    updateGnucashBookStateMock.mockImplementation(async (patch) => ({
+      ...linkedBookState(),
+      ...patch,
+    }));
+    gnucashProbeBookMock.mockResolvedValue(fixture.probe);
+    gnucashListAccountsMock.mockResolvedValue(fixture.accounts);
+    gnucashListTransactionsMock.mockResolvedValue(fixture.transactionList);
+    gnucashReadBookMock.mockResolvedValue(makeBook([bookAcct("Savings", "BANK")]));
+    backupNowMock.mockResolvedValue({ fileName: "b", path: "/b", createdAt: "x", sizeBytes: 1 });
+    loadSettingsMock.mockResolvedValue({
+      bookPath: null,
+      defaultYear: null,
+      backups: { enabled: true, retention: 7, intervalDays: 7, lastBackupAt: null },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    commitHook.override = null;
+    t.close();
+  });
+
+  async function renderStrict(props: Partial<React.ComponentProps<typeof GnuCashPage>> = {}) {
+    render(
+      <StrictMode>
+        <GnuCashPage db={t.db} repos={t.repos} {...props} />
+      </StrictMode>,
+    );
+    await screen.findByRole("heading", { name: "GnuCash" });
+  }
+
+  it("closes the Link book error with its Dismiss button", async () => {
+    const u = user();
+    loadGnucashBookStateMock.mockRejectedValue(new Error("Book state unreadable."));
+    await renderStrict();
+    await screen.findByText("Book state unreadable.");
+    await u.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Book state unreadable.")).toBeNull();
+    expect(screen.queryByText("Loading linked book…")).toBeNull();
+  });
+
+  it("closes the Full import error with its Dismiss button", async () => {
+    const u = user();
+    gnucashReadBookMock.mockRejectedValue(new Error("Book read failed."));
+    await renderStrict();
+    await clickTab(u, "Full import");
+    await u.click(screen.getByRole("button", { name: "Load book" }));
+    await screen.findByText("Book read failed.");
+    await u.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Book read failed.")).toBeNull();
+  });
+
+  it("closes the Import error with its Dismiss button", async () => {
+    const u = user();
+    gnucashListTransactionsMock.mockRejectedValue(new Error("Listing failed."));
+    await renderStrict();
+    await clickTab(u, "Import");
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    await screen.findByText("Listing failed.");
+    await u.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Listing failed.")).toBeNull();
+  });
+
+  it("shows a Link message set while the tab is hidden once, under StrictMode", async () => {
+    const u = user();
+    const pick = deferred<string | null>();
+    await renderStrict({ pickBookPath: () => pick.promise });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Choose / re-link book" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+    await clickTab(u, "Import");
+    expect(screen.queryByText("GnuCash book linked successfully.")).toBeNull();
+    pick.resolve("/tmp/other-book.gnucash");
+    await waitFor(() =>
+      expect(gnucashListAccountsMock).toHaveBeenCalledWith("/tmp/other-book.gnucash"),
+    );
+    await settle();
+    await clickTab(u, "Link book");
+    expect(screen.getByText("GnuCash book linked successfully.")).toBeTruthy();
+    await clickTab(u, "Import");
+    await clickTab(u, "Link book");
+    expect(screen.queryByText("GnuCash book linked successfully.")).toBeNull();
+  });
+
+  it("keeps a shown Link message when its own tab is chosen again", async () => {
+    const u = user();
+    await renderStrict({ pickBookPath: async () => "/tmp/other-book.gnucash" });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Choose / re-link book" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+    await screen.findByText("GnuCash book linked successfully.");
+    await clickTab(u, "Link book");
+    expect(screen.getByText("GnuCash book linked successfully.")).toBeTruthy();
+  });
+
+  it("shows a Full import result set while the tab is hidden once, under StrictMode", async () => {
+    const u = user();
+    const backup = deferred<unknown>();
+    backupNowMock.mockReturnValue(backup.promise);
+    await renderStrict();
+    await clickTab(u, "Full import");
+    await u.click(screen.getByRole("button", { name: "Load book" }));
+    await screen.findByRole("heading", { name: "Preview" });
+    await u.click(screen.getByRole("button", { name: "Back up and import" }));
+    await u.click(screen.getByRole("button", { name: "Confirm" }));
+    await clickTab(u, "Link book");
+    backup.resolve({ fileName: "b", path: "/b", createdAt: "x", sizeBytes: 1 });
+    await settle();
+    await clickTab(u, "Full import");
+    expect(screen.getByText(/^Imported /)).toBeTruthy();
+    await clickTab(u, "Link book");
+    await clickTab(u, "Full import");
+    expect(screen.queryByText(/^Imported /)).toBeNull();
+  });
+
+  it("shows an Import status set while the tab is hidden once, under StrictMode", async () => {
+    const u = user();
+    const commit = deferred<unknown>();
+    commitHook.override = () => commit.promise;
+    await renderStrict();
+    await clickTab(u, "Import");
+    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    await u.click(await screen.findByRole("button", { name: "Commit import" }));
+    await clickTab(u, "Link book");
+    commit.resolve({ inserted: 1, merged: 0, skipped: 0 });
+    await settle();
+    await clickTab(u, "Import");
+    expect(screen.getByText(/^Import complete:/)).toBeTruthy();
+    await clickTab(u, "Link book");
+    await clickTab(u, "Import");
+    expect(screen.queryByText(/^Import complete:/)).toBeNull();
   });
 });

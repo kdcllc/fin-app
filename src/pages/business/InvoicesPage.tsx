@@ -18,6 +18,8 @@ import {
   TextInput,
   type OverflowMenuItem,
   type DataTableColumn,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
   canDeleteInvoice,
@@ -616,8 +618,16 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
         }
       />
       <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
-      {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
-      {pageError !== null && <InlineAlert tone="error">{pageError}</InlineAlert>}
+      <Toast
+        message={notice}
+        durationMs={/\d/.test(notice ?? "") ? TOAST_LONG_DURATION_MS : undefined}
+        onDismiss={() => setNotice(null)}
+      />
+      {pageError !== null && (
+        <InlineAlert tone="error" onDismiss={() => setPageError(null)}>
+          {pageError}
+        </InlineAlert>
+      )}
       {generationIssues.length > 0 && (
         <InlineAlert tone="warning">
           {generationIssues.map((issue) => (

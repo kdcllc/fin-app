@@ -848,13 +848,18 @@ describe("Ollama output normalisation in the Node provider", () => {
   });
 
   it("content: null and no tool calls ends with the no-answer text instead of throwing", async () => {
-    const { impl } = fakeFetch([{ role: "assistant", content: null }]);
+    const { impl } = fakeFetch([
+      { role: "assistant", content: null },
+      { role: "assistant", content: null },
+      { role: "assistant", content: null },
+    ]);
     const provider = createNodeOllamaProvider({
       baseUrl: "http://127.0.0.1:11434",
       fetchImpl: impl,
     });
     const answer = await runAgentTurn(turn("Anything?"), depsFor(provider), () => {});
-    expect(answer.text).toBe("No answer was produced.");
+    expect(answer.text).toMatch(/^No answer was produced\. .*another model in Settings\.$/);
+    expect(answer.outcome).toBe("empty");
     expect(answer.toolCalls).toEqual([]);
   });
 

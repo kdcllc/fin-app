@@ -260,23 +260,6 @@ describe("lookups", () => {
     ]);
   });
 
-  it("findPayeesByName is case-insensitive, skips archived, returns the lowest id per name", async () => {
-    const first = await addPayee("Acme Co");
-    await addPayee("ACME CO");
-    await addPayee("Gone Inc", "archived");
-    const other = await addPayee("Beta");
-    const rows = await repo.findPayeesByName(["acme co", "GONE INC", "beta", "missing"]);
-    expect(rows).toEqual([
-      { id: first, name: "Acme Co", default_category_id: null },
-      { id: other, name: "Beta", default_category_id: null },
-    ]);
-    const accented = await addPayee("CAFÉ ZOË");
-    expect(await repo.findPayeesByName(["CAFÉ ZOË"])).toEqual([
-      { id: accented, name: "CAFÉ ZOË", default_category_id: null },
-    ]);
-    expect(await repo.findPayeesByName([])).toEqual([]);
-  });
-
   it("lastCounterparts uses the expense/income split, else the other split, and skips bad counterparts", async () => {
     // Path 1: INCOME/EXPENSE split wins (newest transaction).
     const p1 = await addPayee("P1");

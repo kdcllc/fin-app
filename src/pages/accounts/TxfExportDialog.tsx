@@ -1,6 +1,16 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useId, useMemo, useState } from "react";
-import { Button, DataTable, Dialog, Field, InlineAlert, Money, Select } from "../../components";
+import {
+  Button,
+  DataTable,
+  Dialog,
+  Field,
+  InlineAlert,
+  Money,
+  Select,
+  Toast,
+  TOAST_LONG_DURATION_MS,
+} from "../../components";
 import {
   buildTxfExport,
   listTxfTaxYears,
@@ -202,7 +212,11 @@ export function TxfExportDialog({
         </fieldset>
 
         {error !== null ? <InlineAlert tone="error">{error}</InlineAlert> : null}
-        {saved !== null ? <InlineAlert tone="success">Saved {saved}</InlineAlert> : null}
+        <Toast
+          message={saved !== null ? `Saved ${saved}` : null}
+          durationMs={TOAST_LONG_DURATION_MS}
+          onDismiss={() => setSaved(null)}
+        />
 
         {years !== null && year === null ? (
           <p>Nothing to export: no transactions in accounts with a tax line.</p>

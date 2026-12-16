@@ -212,6 +212,110 @@
   color: var(--color-text-muted);
 }
 
+/* Attached files: a full row above the question. */
+.chat-attach {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.chat-attach-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat-attach-note {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.chat-files {
+  list-style: none;
+  padding: var(--space-1); /* room for the focus ring inside the scroll container */
+  margin: 0;
+  max-height: 9rem;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chat-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding-inline-start: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  font-size: var(--text-sm);
+}
+
+.chat-file-icon {
+  flex: none;
+}
+
+.chat-file-name {
+  min-width: 0;
+  max-width: 20rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-file-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-file-failed {
+  color: var(--color-negative);
+  border-color: var(--color-negative);
+}
+
+.chat-send-reason {
+  order: 3;
+  flex: 1 0 100%;
+}
+
+/* One question before the answer. */
+.chat-clarify {
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  padding: var(--space-3) var(--space-4);
+}
+
+.chat-clarify-prompt {
+  margin: 0 0 var(--space-2);
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.chat-clarify-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chat-clarify-choices .ui-button {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-height);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
 .chat-sql-text,
 .chat-table-wrap {
   max-width: 100%;

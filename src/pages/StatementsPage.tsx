@@ -4,7 +4,7 @@
  * import history with undo. Data access goes through `repos` and the core public entry only;
  * money is integer cents.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
@@ -21,12 +21,16 @@ import {
   pdfBalanceGap,
   pdfBalanceState,
   pdfImportAllowed,
+  pdfReviewReadiness,
   planStatementImport,
+  recheckPdfBalance,
   savePdfLayout,
   splitPdfUnparsed,
   statementArchiveFileName,
+  statementNameKey,
   suggestAccountForPdf,
   suggestAccountForStatement,
+  suggestCounterpart,
   suggestCsvProfile,
   undoStatementImport,
   type AccountStatement,
@@ -35,10 +39,12 @@ import {
   type LedgerAccount,
   type LineDecision,
   type ParsedStatementFile,
+  type Payee,
   type PdfImportRun,
   type PdfInstallKind,
   type PdfPort,
   type PdfSetupProbeResult,
+  type PlanSuggestion,
   type Repositories,
   type StatementKind,
   type StatementImportPlan,
@@ -46,6 +52,7 @@ import {
   type UnparsedLine,
 } from "../core";
 import {
+  ActionReason,
   Button,
   Card,
   Checkbox,
@@ -57,12 +64,15 @@ import {
   PageHeader,
   Select,
   Spinner,
+  Toast,
+  TOAST_DURATION_MS,
+  TOAST_LONG_DURATION_MS,
   type DataTableColumn,
 } from "../components";
 import { readStatementFile } from "../statement-file";
 import { downloadOcrModels, tauriPdfPort } from "../pdf-file";
 import { CsvMappingCard } from "./statements/CsvMappingCard";
-import { StatementLinesTable, type LineChoice } from "./statements/StatementLinesTable";
+import { StatementLinesTable } from "./statements/StatementLinesTable";
 import { StatementOverview } from "./statements/StatementOverview";
 import { UnreadLines } from "./statements/UnreadLines";
 import {
@@ -72,6 +82,21 @@ import {
   type CsvForm,
   type Delimiter,
 } from "./statements/csv-form";
+import {
+  applyDirections,
+  applyToSimilar,
+  carryOver,
+  directionsFor,
+  isImportable,
+  payeeNameKey,
+  setByUser,
+  similarLines,
+  type LineAction,
+  type LineChoice,
+  type LineDirection,
+  type NamedLine,
+  type UserDirections,
+} from "./statements/line-choices";
 import { PdfReadDetails } from "./statements/pdf-import/PdfReadDetails";
 import { PdfSetupHelp } from "./statements/pdf-import/PdfSetupHelp";
 import {
@@ -140,17 +165,74 @@ function statementLabel(s: AccountStatement): string {
   return `${key?.acct_type ?? "STATEMENT"} …${tail} (${s.lines.length} lines)`;
 }
 
-/** A plan together with the statement and account it was made for. */
-interface PlanState {
+/**
+ * A plan with the user's choices. It stays after the account or the statement changes, so the
+ * next plan can carry the choices over.
+ */
+interface Review {
+  /** The statement as read, before the user's directions. */
+  base: AccountStatement;
+  /** The statement the plan was made for. */
   statement: AccountStatement;
   accountId: number;
+  /** The planning round the plan belongs to (see `planRound`). */
+  round: number;
   plan: StatementImportPlan;
+  choices: Record<string, LineChoice>;
+  /** User-set categories cleared because they are the statement account now. */
+  clearedCategories: number;
 }
 
 interface PlanFailure {
   statement: AccountStatement;
   accountId: number;
   message: string;
+  dismissed: boolean;
+}
+
+/** The choices a plan suggests before the user sets anything. */
+function suggestedChoices(plan: StatementImportPlan): Record<string, LineChoice> {
+  const choices: Record<string, LineChoice> = {};
+  for (const line of plan.lines) {
+    choices[line.line_key] = {
+      action: line.status === "match" ? "link" : "import",
+      counterpart: String(line.suggestion.account_id),
+      payee: line.payee_match.name ?? line.payee ?? "",
+    };
+  }
+  return choices;
+}
+
+/** The review for a new plan, keeping what the user set on the earlier one. */
+function nextReview(
+  prev: Review | null,
+  next: Pick<Review, "base" | "statement" | "accountId" | "round" | "plan">,
+  suggestFor: (payee: string) => PlanSuggestion | null,
+): Review {
+  const fresh = suggestedChoices(next.plan);
+  if (prev === null) return { ...next, choices: fresh, clearedCategories: 0 };
+  const sameAccount = prev.accountId === next.accountId;
+  const carried = carryOver({
+    oldLines: prev.plan.lines,
+    oldChoices: prev.choices,
+    newLines: next.plan.lines,
+    fresh,
+    newAccountId: next.accountId,
+    suggestFor: sameAccount && prev.base === next.base ? "keep" : suggestFor,
+  });
+  return {
+    ...next,
+    choices: carried.choices,
+    clearedCategories: (sameAccount ? prev.clearedCategories : 0) + carried.clearedCategories,
+  };
+}
+
+function namedLines(plan: StatementImportPlan): NamedLine[] {
+  return plan.lines.map((l) => ({
+    line_key: l.line_key,
+    status: l.status,
+    nameKey: statementNameKey(l.payee),
+  }));
 }
 
 /** Applies a mapping to a table; a throwing mapping comes back as a message, not an exception. */
@@ -265,9 +347,18 @@ export function StatementsPage({
   // A saved mapping was prefilled but does not fit this file.
   const [mappingMismatch, setMappingMismatch] = useState(false);
   const [accountId, setAccountId] = useState("");
-  const [planState, setPlanState] = useState<PlanState | null>(null);
+  const [review, setReview] = useState<Review | null>(null);
+  const [userDirections, setUserDirections] = useState<UserDirections | null>(null);
   const [planFailure, setPlanFailure] = useState<PlanFailure | null>(null);
-  const [choices, setChoices] = useState<Record<string, LineChoice>>({});
+  const [payees, setPayees] = useState<Payee[] | null>(null);
+  // The newest category lookup per line; a reply for an older payee choice is dropped.
+  const categoryLookups = useRef(new Map<string, number>());
+  const categoryLookupSeq = useRef(0);
+  // Lines waiting for a category lookup, with the account it was asked for.
+  const [openLookups, setOpenLookups] = useState<ReadonlyMap<string, number>>(new Map());
+  // Bumped when the book's imports changed (an undo), so an open file is planned again.
+  const [planRound, setPlanRound] = useState(0);
+  const importReasonId = useId();
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -293,7 +384,8 @@ export function StatementsPage({
     appliedRef.current = applied;
   }, [applied]);
   const pdfBusy = pdf.busy;
-  const outcome = pdf.run?.outcome ?? null;
+  const { setConfirmed } = pdf;
+  const readOutcome = pdf.run?.outcome ?? null;
 
   const reloadHistory = useCallback(async () => {
     try {
@@ -317,6 +409,22 @@ export function StatementsPage({
         setAccounts(all);
         setHistory(hist);
         setHistoryLoaded(true);
+      } catch (e) {
+        if (!cancelled) setError(errorMessage(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, refreshKey]);
+
+  // Loaded on its own: the page works without the payee list.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const rows = await repos.payees.list();
+        if (!cancelled) setPayees(rows);
       } catch (e) {
         if (!cancelled) setError(errorMessage(e));
       }
@@ -355,73 +463,92 @@ export function StatementsPage({
     void refreshSetup();
   }, [refreshKey, refreshSetup]);
 
-  const openAccounts = accounts.filter((a) => !a.placeholder && !a.archived);
-  const targetAccounts = openAccounts.filter((a) => a.type === "ASSET" || a.type === "LIABILITY");
+  const targetAccounts = accounts.filter(
+    (a) => !a.placeholder && !a.archived && (a.type === "ASSET" || a.type === "LIABILITY"),
+  );
   const targetId = accountId === "" ? null : Number(accountId);
+  const payeeIds = useMemo(() => {
+    const ids = new Map<string, number>();
+    for (const p of payees ?? []) {
+      const key = payeeNameKey(p.name);
+      if (!ids.has(key)) ids.set(key, p.id);
+    }
+    return ids;
+  }, [payees]);
 
-  const statement: AccountStatement | null =
+  /** The statement as read. */
+  const base: AccountStatement | null =
     format === "ofx"
       ? (parsed?.statements[statementIndex] ?? null)
       : format === "csv"
         ? (applied?.file.statements[0] ?? null)
         : format === "pdf"
-          ? (outcome?.statement ?? null)
+          ? (readOutcome?.statement ?? null)
           : null;
+  // The directions the user set are applied again whenever the statement is rebuilt.
+  const directions = useMemo(
+    () => (base === null ? {} : directionsFor(base, userDirections)),
+    [base, userDirections],
+  );
+  const statement = useMemo(
+    () => (base === null ? null : applyDirections(base, directions)),
+    [base, directions],
+  );
+  const outcome = useMemo(
+    () =>
+      readOutcome !== null && statement !== null && statement !== base
+        ? recheckPdfBalance(readOutcome, statement)
+        : readOutcome,
+    [readOutcome, base, statement],
+  );
 
-  // A plan or its failure only counts for the statement and account it was made for.
-  const activePlanState =
-    planState !== null && planState.statement === statement && planState.accountId === targetId
-      ? planState
-      : null;
-  const plan = activePlanState?.plan ?? null;
+  // A review counts for its account and the statement as read. It stays on screen while the plan
+  // is made again for a switched line, but only a current plan can be imported.
+  const activeReview =
+    review !== null && review.base === base && review.accountId === targetId ? review : null;
+  const plan = activeReview?.plan ?? null;
+  const planCurrent =
+    activeReview !== null &&
+    activeReview.statement === statement &&
+    activeReview.round === planRound;
   const activeFailure =
     planFailure !== null &&
     planFailure.statement === statement &&
     planFailure.accountId === targetId
       ? planFailure
       : null;
-  const planning =
-    statement !== null &&
-    targetId !== null &&
-    !committed &&
-    plan === null &&
-    activeFailure === null;
 
-  // The latest values for the planning effect, which must run only when the statement or the
-  // account changes (reloading accounts or history never re-plans or loses edits).
-  const latest = useRef({
+  // The latest values for the planning effect and the line handlers. Planning must run only when
+  // the statement or the account changes (reloading accounts or history never re-plans).
+  const current = {
     repos,
     format,
     fileName,
     contentHash,
+    base,
+    directions,
     outcome,
     applied,
     table,
     committed,
-    planState,
-  });
+    review,
+    payeeIds,
+  };
+  const latest = useRef(current);
   useEffect(() => {
-    latest.current = {
-      repos,
-      format,
-      fileName,
-      contentHash,
-      outcome,
-      applied,
-      table,
-      committed,
-      planState,
-    };
+    latest.current = current;
   });
 
   useEffect(() => {
     if (statement === null || targetId === null) return;
     const cur = latest.current;
-    if (cur.committed || cur.fileName === null) return;
+    const planBase = cur.base;
+    if (cur.committed || cur.fileName === null || planBase === null) return;
     if (
-      cur.planState !== null &&
-      cur.planState.statement === statement &&
-      cur.planState.accountId === targetId
+      cur.review !== null &&
+      cur.review.statement === statement &&
+      cur.review.accountId === targetId &&
+      cur.review.round === planRound
     ) {
       return;
     }
@@ -459,32 +586,54 @@ export function StatementsPage({
                 }
               : null,
         });
-        if (cancelled || !mounted.current) return;
-        const initial: Record<string, LineChoice> = {};
-        for (const line of next.lines) {
-          initial[line.line_key] = {
-            action: line.status === "match" ? "link" : "import",
-            counterpart: String(line.suggestion.account_id),
-            payee: line.payee ?? "",
-          };
+        // A payee the user set keeps its own category suggestion on the new account.
+        const before = latest.current.review;
+        const suggestions = new Map<number | null, PlanSuggestion>();
+        if (before !== null && (before.accountId !== targetId || before.base !== planBase)) {
+          const ids = new Set<number | null>();
+          for (const choice of Object.values(before.choices)) {
+            if (choice.set?.payee !== true) continue;
+            ids.add(latest.current.payeeIds.get(payeeNameKey(choice.payee)) ?? null);
+          }
+          await Promise.all(
+            [...ids].map(async (id) => {
+              suggestions.set(id, await suggestCounterpart(cur.repos, id, targetId));
+            }),
+          );
         }
-        setChoices(initial);
+        if (cancelled || !mounted.current) return;
+        const ids = latest.current.payeeIds;
+        const suggestFor = (payee: string) =>
+          suggestions.get(ids.get(payeeNameKey(payee)) ?? null) ?? null;
         setPlanFailure(null);
-        setPlanState({ statement, accountId: targetId, plan: next });
+        setReview((prev) =>
+          nextReview(
+            prev,
+            { base: planBase, statement, accountId: targetId, round: planRound, plan: next },
+            suggestFor,
+          ),
+        );
       } catch (e) {
         if (cancelled || !mounted.current) return;
-        setPlanFailure({ statement, accountId: targetId, message: errorMessage(e) });
+        setPlanFailure({
+          statement,
+          accountId: targetId,
+          message: errorMessage(e),
+          dismissed: false,
+        });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [statement, targetId, repos]);
+  }, [statement, targetId, repos, planRound]);
 
   function clearPlan() {
-    setPlanState(null);
+    setReview(null);
     setPlanFailure(null);
-    setChoices({});
+    setUserDirections(null);
+    categoryLookups.current.clear();
+    setOpenLookups(new Map());
   }
 
   function resetPdf() {
@@ -649,6 +798,7 @@ export function StatementsPage({
   }
 
   function handleStatementChange(index: number) {
+    clearPlan();
     setStatementIndex(index);
     accountPickedRef.current = false;
     fileSeq.current += 1;
@@ -739,15 +889,129 @@ export function StatementsPage({
     }
   }
 
-  function setChoice(key: string, patch: Partial<LineChoice>) {
-    setChoices((c) => ({ ...c, [key]: { ...c[key], ...patch } }));
-  }
+  /** Changes the choice of one line of the review on screen. */
+  const editChoice = useCallback((key: string, edit: (choice: LineChoice) => LineChoice) => {
+    setReview((r) => {
+      const choice = r?.choices[key];
+      if (r === null || choice === undefined) return r;
+      return { ...r, choices: { ...r.choices, [key]: edit(choice) } };
+    });
+  }, []);
 
-  const reviewable = plan?.lines.filter((l) => l.status === "new" || l.status === "match") ?? [];
+  /**
+   * Suggests the category of a chosen payee on lines whose category the user did not set. Text
+   * that names no existing payee gets Uncategorized, never the category of another payee.
+   */
+  const refreshCategories = useCallback(async (keys: string[], payee: string) => {
+    const { repos: r, payeeIds: ids, review: shown } = latest.current;
+    const id = ids.get(payeeNameKey(payee)) ?? null;
+    const token = (categoryLookupSeq.current += 1);
+    const lookups = categoryLookups.current;
+    for (const key of keys) lookups.set(key, token);
+    const closeLookups = (done: string[]) =>
+      setOpenLookups((open) => {
+        if (!done.some((key) => open.has(key))) return open;
+        const next = new Map(open);
+        for (const key of done) next.delete(key);
+        return next;
+      });
+    if (shown === null) return;
+    const account = shown.accountId;
+    setOpenLookups((open) => new Map([...open, ...keys.map((key) => [key, account] as const)]));
+    try {
+      const suggestion = await suggestCounterpart(r, id, account);
+      const live = keys.filter((key) => lookups.get(key) === token);
+      if (!mounted.current || live.length === 0) return;
+      setReview((prev) => {
+        if (prev === null || prev.accountId !== account) return prev;
+        const choices = { ...prev.choices };
+        for (const key of live) {
+          const choice = choices[key];
+          if (choice === undefined || choice.set?.category === true) continue;
+          choices[key] = { ...choice, counterpart: String(suggestion.account_id), suggestion };
+        }
+        return { ...prev, choices };
+      });
+    } catch (e) {
+      if (mounted.current && keys.some((key) => lookups.get(key) === token)) {
+        setError(errorMessage(e));
+      }
+    } finally {
+      // A newer lookup of the line stays open.
+      if (mounted.current) closeLookups(keys.filter((key) => lookups.get(key) === token));
+    }
+  }, []);
+
+  const handlePayee = useCallback(
+    (key: string, text: string) => {
+      editChoice(key, (c) => setByUser(c, "payee", { payee: text }));
+      void refreshCategories([key], text);
+    },
+    [editChoice, refreshCategories],
+  );
+  const handleCategory = useCallback(
+    (key: string, id: number) =>
+      editChoice(key, (c) => setByUser(c, "category", { counterpart: String(id) })),
+    [editChoice],
+  );
+  const handleAction = useCallback(
+    (key: string, action: LineAction) => {
+      const line = latest.current.review?.plan.lines.find((l) => l.line_key === key);
+      const importedOver = line?.match?.transaction_id ?? null;
+      editChoice(key, (c) => setByUser(c, "action", { action, importedOver }));
+    },
+    [editChoice],
+  );
+  const handleDirection = useCallback(
+    (key: string, direction: LineDirection) => {
+      const { base: lines, directions: set } = latest.current;
+      if (lines === null) return;
+      setUserDirections({ lines: lines.lines, byKey: { ...set, [key]: direction } });
+      // The lines changed, so the user has to check them again.
+      setConfirmed(false);
+    },
+    [setConfirmed],
+  );
+  const handleApplySimilar = useCallback(
+    (key: string) => {
+      const shown = latest.current.review;
+      if (shown === null) return;
+      const lines = namedLines(shown.plan);
+      const source = shown.choices[key];
+      const withNewPayee =
+        source?.set?.payee === true
+          ? similarLines(lines, shown.choices, key).filter(
+              (k) => shown.choices[k]?.set?.payee !== true,
+            )
+          : [];
+      setReview((r) => (r === null ? r : { ...r, choices: applyToSimilar(lines, r.choices, key) }));
+      if (withNewPayee.length > 0) void refreshCategories(withNewPayee, source.payee);
+    },
+    [refreshCategories],
+  );
+
+  const choices = activeReview?.choices ?? {};
+  const reviewable = plan?.lines.filter(isImportable) ?? [];
   const importCount = reviewable.filter((l) => choices[l.line_key]?.action !== "ignore").length;
+  const lookingUpCategory = [...openLookups.values()].some((id) => id === targetId);
+  // A statement balance alone is worth recording: it starts a reconcile.
+  const nothingToImport =
+    plan === null || !planCurrent || reviewable.length > 0 || plan.ledger_balance !== null
+      ? null
+      : plan.lines.length === 0
+        ? "This statement has no transactions to import."
+        : "Every line was imported or skipped before.";
+  const commitLabel =
+    plan === null
+      ? "Import"
+      : importCount > 0 || (reviewable.length === 0 && plan.ledger_balance === null)
+        ? `Import ${importCount} ${plural(importCount, "transaction", "transactions")}`
+        : reviewable.length > 0
+          ? `Save ${reviewable.length} skipped ${plural(reviewable.length, "line", "lines")}`
+          : "Record statement balance";
 
   async function handleCommit() {
-    if (plan === null) return;
+    if (plan === null || !planCurrent || lookingUpCategory || nothingToImport !== null) return;
     const lines: Record<string, LineDecision> = {};
     for (const line of reviewable) {
       const c = choices[line.line_key];
@@ -759,6 +1023,7 @@ export function StatementsPage({
           action: "import",
           counterpart_account_id: Number(c.counterpart),
           payee_name: c.payee.trim() === "" ? null : c.payee,
+          ...(c.set?.payee === true ? { payee_set_by_user: true } : {}),
         };
       }
     }
@@ -784,16 +1049,16 @@ export function StatementsPage({
       if (
         format === "pdf" &&
         saveLayout &&
-        outcome?.status === "ok" &&
-        outcome.method !== "vision"
+        readOutcome?.status === "ok" &&
+        readOutcome.method !== "vision"
       ) {
         try {
           await savePdfLayout(repos, {
-            fingerprint: outcome.fingerprint,
+            fingerprint: readOutcome.fingerprint,
             account_id: plan.account_id,
             name: fileName ?? "PDF statement",
-            layout: outcome.layout,
-            source: outcome.method === "layout_ai" ? "layout_ai" : "heuristic",
+            layout: readOutcome.layout,
+            source: readOutcome.method === "layout_ai" ? "layout_ai" : "heuristic",
           });
         } catch (e) {
           setError(`Imported, but the layout could not be saved: ${errorMessage(e)}`);
@@ -828,6 +1093,8 @@ export function StatementsPage({
       setCommitted(true);
       clearPlan();
       await reloadHistory();
+      // The import may have created payees.
+      setPayees(await repos.payees.list());
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -844,6 +1111,7 @@ export function StatementsPage({
     try {
       await undoStatementImport(repos, id);
       setStatus("Import undone.");
+      setPlanRound((n) => n + 1);
       await reloadHistory();
     } catch (e) {
       setError(errorMessage(e));
@@ -887,6 +1155,12 @@ export function StatementsPage({
     counts.already_imported > 0 ? `${counts.already_imported} already imported` : null,
     counts.ignored_before > 0 ? `${counts.ignored_before} skipped before` : null,
   ].filter((part): part is string => part !== null);
+
+  const oppositeCount = plan?.opposite_direction_count ?? 0;
+  // Lines that can still be switched; before planning that is every line.
+  const uncertainCount = (plan !== null ? reviewable : (statement?.lines ?? [])).filter(
+    (l) => l.direction_uncertain === true && directions[l.line_key] === undefined,
+  ).length;
 
   /** `<check label>: <detail>` for every failed check the headline and attention block do not show. */
   const overviewWarnings =
@@ -972,7 +1246,7 @@ export function StatementsPage({
 
   const undoTarget = history.find((h) => h.id === confirmUndo) ?? null;
 
-  const readiness = pdf.readiness;
+  const readiness = pdfReviewReadiness(outcome);
   const pdfBalance = format === "pdf" ? pdfBalanceState(outcome) : null;
   const pdfBlocked = format === "pdf" && readiness.level === "blocked";
   const balanceGap = format === "pdf" ? pdfBalanceGap(outcome) : null;
@@ -1058,15 +1332,42 @@ export function StatementsPage({
         subtitle="Choose a bank statement, pick the account, then import."
       />
 
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-      {activeFailure !== null && !committed && (
-        <InlineAlert tone="error">{activeFailure.message}</InlineAlert>
+      {error !== null && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
       )}
-      {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
-      {archiveNote !== null && (
-        <InlineAlert tone={archiveNote.tone}>{archiveNote.text}</InlineAlert>
+      {activeFailure !== null && !activeFailure.dismissed && !committed && (
+        <InlineAlert
+          tone="error"
+          onDismiss={() => setPlanFailure({ ...activeFailure, dismissed: true })}
+        >
+          {activeFailure.message}
+        </InlineAlert>
       )}
-      {revealError !== null && <InlineAlert tone="error">{revealError}</InlineAlert>}
+      <Toast
+        message={status}
+        durationMs={/\d/.test(status ?? "") ? TOAST_LONG_DURATION_MS : TOAST_DURATION_MS}
+        onDismiss={() => setStatus(null)}
+      />
+      <Toast
+        message={archiveNote?.tone === "success" ? archiveNote.text : null}
+        durationMs={TOAST_LONG_DURATION_MS}
+        onDismiss={() => showArchiveNote(null)}
+      />
+      {archiveNote !== null && archiveNote.tone !== "success" && (
+        <InlineAlert
+          tone={archiveNote.tone}
+          {...(archiveNote.tone === "warning" ? { onDismiss: () => showArchiveNote(null) } : {})}
+        >
+          {archiveNote.text}
+        </InlineAlert>
+      )}
+      {revealError !== null && (
+        <InlineAlert tone="error" onDismiss={() => setRevealError(null)}>
+          {revealError}
+        </InlineAlert>
+      )}
       {reconcileOffer !== null && onReconcile && (
         <div>
           <Button variant="primary" onClick={() => onReconcile(reconcileOffer.id)}>
@@ -1184,13 +1485,39 @@ export function StatementsPage({
           {plan !== null && countParts.length > 0 && (
             <p className="statements-summary">{countParts.join(", ")}</p>
           )}
+          <div className="statements-notices">
+            {oppositeCount > 0 && (
+              <InlineAlert tone="warning">
+                {`${oppositeCount} ${plural(oppositeCount, "line was", "lines were")} imported earlier with the opposite direction. Undo that import in the import history below, then import this file again.`}
+              </InlineAlert>
+            )}
+            {uncertainCount > 0 && (
+              <InlineAlert tone="warning">
+                {`The file does not say clearly whether money came in or went out on ${uncertainCount} ${plural(uncertainCount, "line", "lines")}. Check the direction of the marked ${plural(uncertainCount, "line", "lines")}.`}
+              </InlineAlert>
+            )}
+            {activeReview !== null && activeReview.clearedCategories > 0 && (
+              <InlineAlert
+                tone="info"
+                onDismiss={() => setReview({ ...activeReview, clearedCategories: 0 })}
+              >
+                {`${activeReview.clearedCategories} ${plural(activeReview.clearedCategories, "category was", "categories were")} cleared, because a line cannot use the statement's own account.`}
+              </InlineAlert>
+            )}
+          </div>
           <StatementLinesTable
             statementLines={statement.lines}
             plan={plan}
             choices={choices}
-            onChoice={setChoice}
-            accounts={openAccounts}
+            directions={directions}
+            accounts={accounts}
+            payees={payees}
             disabled={busy}
+            onPayee={handlePayee}
+            onCategory={handleCategory}
+            onAction={handleAction}
+            onDirection={handleDirection}
+            onApplySimilar={handleApplySimilar}
           />
           {targetId !== null && (
             <>
@@ -1206,16 +1533,17 @@ export function StatementsPage({
                   variant="primary"
                   disabled={
                     busy ||
-                    plan === null ||
-                    planning ||
+                    !planCurrent ||
+                    lookingUpCategory ||
+                    nothingToImport !== null ||
                     (format === "pdf" && !pdfImportAllowed(readiness, pdf.confirmed))
                   }
+                  aria-describedby={nothingToImport !== null ? importReasonId : undefined}
                   onClick={() => void handleCommit()}
                 >
-                  {plan === null
-                    ? "Import"
-                    : `Import ${importCount} ${plural(importCount, "transaction", "transactions")}`}
+                  {commitLabel}
                 </Button>
+                <ActionReason id={importReasonId}>{nothingToImport}</ActionReason>
                 {busy && <Spinner label="Importing statement" />}
               </div>
             </>
@@ -1234,13 +1562,13 @@ export function StatementsPage({
 
       {!committed && !pdfBusy && format === "pdf" && pdf.run !== null && (
         <PdfReadDetails
-          run={pdf.run}
+          run={outcome === null ? pdf.run : { ...pdf.run, outcome }}
           methodLabel={pdf.methodLabel}
           canReadAgain={pdf.canReadAgain}
           onReadAgain={() => void pdf.readAgain()}
           busy={pdfBusy}
           {...(aiSetupHelp !== null && !pdfBlocked ? { setupHelp: aiSetupHelp } : {})}
-          {...(outcome !== null && outcome.status === "ok" && outcome.method !== "vision"
+          {...(readOutcome?.status === "ok" && readOutcome.method !== "vision"
             ? { saveLayout: { checked: saveLayout, onChange: setSaveLayout } }
             : {})}
         />

@@ -11,6 +11,8 @@ import {
   InlineAlert,
   Money,
   Select,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import type { DataTableColumn } from "../../components";
 import { AccountTree } from "./AccountTree";
@@ -67,7 +69,11 @@ function ImportSetup({
       <p className="gnucash-note">
         Select GnuCash accounts and a date window, then plan the import.
       </p>
-      {imp.importError !== null && <InlineAlert tone="error">{imp.importError}</InlineAlert>}
+      {imp.importError !== null && (
+        <InlineAlert tone="error" onDismiss={imp.clearImportError}>
+          {imp.importError}
+        </InlineAlert>
+      )}
       <Card title="Date window">
         <div className="gnucash-dates">
           <Field label="From">
@@ -288,8 +294,16 @@ function ImportReview({ imp, plan }: { imp: ImportState; plan: GnucashImportPlan
 
   return (
     <div className="gnucash-stack">
-      {imp.importError !== null && <InlineAlert tone="error">{imp.importError}</InlineAlert>}
-      {imp.importStatus !== null && <InlineAlert tone="success">{imp.importStatus}</InlineAlert>}
+      {imp.importError !== null && (
+        <InlineAlert tone="error" onDismiss={imp.clearImportError}>
+          {imp.importError}
+        </InlineAlert>
+      )}
+      <Toast
+        message={imp.importStatus}
+        durationMs={TOAST_LONG_DURATION_MS}
+        onDismiss={imp.clearImportStatus}
+      />
       {empty && (
         <EmptyState
           title="Nothing to review"

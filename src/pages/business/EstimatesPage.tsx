@@ -15,6 +15,8 @@ import {
   Select,
   TextInput,
   type DataTableColumn,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
   formatLocalIsoDate,
@@ -258,10 +260,16 @@ export function EstimatesPage({ repos, onOpenPage }: BusinessPageProps) {
         }
       />
       <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
-      {notice !== null && view.kind === "list" && (
-        <InlineAlert tone="success">{notice}</InlineAlert>
+      <Toast
+        message={view.kind === "list" ? notice : null}
+        durationMs={/\d/.test(notice ?? "") ? TOAST_LONG_DURATION_MS : undefined}
+        onDismiss={() => setNotice(null)}
+      />
+      {pageError !== null && (
+        <InlineAlert tone="error" onDismiss={() => setPageError(null)}>
+          {pageError}
+        </InlineAlert>
       )}
-      {pageError !== null && <InlineAlert tone="error">{pageError}</InlineAlert>}
       {body}
     </section>
   );

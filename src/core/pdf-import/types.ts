@@ -21,6 +21,7 @@ export interface VisionChunkRaw {
   period_end: unknown;
   opening_balance: unknown;
   closing_balance: unknown;
+  /** Each line may carry `section`, the heading it is printed under (text or null). */
   lines: unknown[];
 }
 

@@ -22,6 +22,8 @@ import {
   Toolbar,
   ToolbarButton,
   type StatusBarItem,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../components";
 import {
   ValidationError,
@@ -581,9 +583,27 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         }
       />
 
-      {pageError !== null ? <InlineAlert tone="error">{pageError}</InlineAlert> : null}
-      {status !== null ? <InlineAlert tone="success">{status}</InlineAlert> : null}
-      {taxSaveError !== null ? <InlineAlert tone="error">{taxSaveError}</InlineAlert> : null}
+      {pageError !== null ? (
+        <InlineAlert
+          tone="error"
+          onDismiss={() => {
+            setError(null);
+            setViewsError(null);
+          }}
+        >
+          {pageError}
+        </InlineAlert>
+      ) : null}
+      <Toast
+        message={status}
+        durationMs={/\d/.test(status ?? "") ? TOAST_LONG_DURATION_MS : undefined}
+        onDismiss={() => setStatus(null)}
+      />
+      {taxSaveError !== null ? (
+        <InlineAlert tone="error" onDismiss={() => setTaxSaveError(null)}>
+          {taxSaveError}
+        </InlineAlert>
+      ) : null}
       {taxError !== null ? (
         <InlineAlert tone="error">Tax lines are unavailable: {taxError}</InlineAlert>
       ) : null}

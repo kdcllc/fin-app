@@ -26,6 +26,8 @@ import {
   Dialog,
   Spinner,
   TextInput,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../components";
 import { AiSettingsSection } from "./AiSettingsSection";
 import type { Repositories } from "../core";
@@ -565,9 +567,11 @@ export function SettingsPage({
                     Backups are unavailable while the book is read-only.
                   </p>
                 )}
-                {backupMessage !== null && (
-                  <InlineAlert tone="success">{backupMessage}</InlineAlert>
-                )}
+                <Toast
+                  message={backupMessage}
+                  durationMs={TOAST_LONG_DURATION_MS}
+                  onDismiss={() => setBackupMessage(null)}
+                />
 
                 <h3 className="settings-subheading">Available backups</h3>
                 {waitingForRestart ? (
@@ -605,7 +609,11 @@ export function SettingsPage({
                   </ul>
                 )}
 
-                {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+                {error !== null && (
+                  <InlineAlert tone="error" onDismiss={() => setError(null)}>
+                    {error}
+                  </InlineAlert>
+                )}
               </div>
             </Card>
           </section>
@@ -631,6 +639,7 @@ export function SettingsPage({
                   </Button>
                 </div>
 
+                {/* Stays inline: it describes the current state, not a finished action. */}
                 {updateCheckResult?.status === "up-to-date" && (
                   <InlineAlert tone="success">You&apos;re up to date.</InlineAlert>
                 )}
@@ -673,6 +682,7 @@ export function SettingsPage({
 
                 {updateInstalled && (
                   <div className="settings-stack">
+                    {/* Stays inline: it stays true until the app restarts. */}
                     <InlineAlert tone="success">
                       Update installed. Restart the app to finish.
                     </InlineAlert>
@@ -691,7 +701,9 @@ export function SettingsPage({
                 )}
 
                 {updateActionError !== null && (
-                  <InlineAlert tone="error">{updateActionError}</InlineAlert>
+                  <InlineAlert tone="error" onDismiss={() => setUpdateActionError(null)}>
+                    {updateActionError}
+                  </InlineAlert>
                 )}
               </div>
             </Card>
@@ -791,7 +803,11 @@ export function SettingsPage({
                     )}
                   </div>
                 )}
-                {moveError !== null && <InlineAlert tone="error">{moveError}</InlineAlert>}
+                {moveError !== null && (
+                  <InlineAlert tone="error" onDismiss={() => setMoveError(null)}>
+                    {moveError}
+                  </InlineAlert>
+                )}
                 {moveDone && (
                   <div className="settings-stack">
                     <p className="settings-note">
@@ -807,7 +823,9 @@ export function SettingsPage({
                       </Button>
                     </div>
                     {moveRelaunchError !== null && (
-                      <InlineAlert tone="error">{moveRelaunchError}</InlineAlert>
+                      <InlineAlert tone="error" onDismiss={() => setMoveRelaunchError(null)}>
+                        {moveRelaunchError}
+                      </InlineAlert>
                     )}
                   </div>
                 )}
@@ -887,7 +905,11 @@ export function SettingsPage({
                 You can&apos;t restore a backup while the book is read-only.
               </p>
             )}
-            {restoreError !== null && <InlineAlert tone="error">{restoreError}</InlineAlert>}
+            {restoreError !== null && (
+              <InlineAlert tone="error" onDismiss={() => setRestoreError(null)}>
+                {restoreError}
+              </InlineAlert>
+            )}
           </div>
         )}
       </Dialog>

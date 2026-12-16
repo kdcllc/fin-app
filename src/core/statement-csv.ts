@@ -281,6 +281,7 @@ export function applyCsvMapping(table: CsvTable, mapping: CsvMapping): ParsedSta
   const lines: StatementLine[] = [];
   const unparsed: UnparsedLine[] = [];
   const seen = new Map<string, number>();
+  let negativeSeen = false;
 
   table.rows.forEach((cells, index) => {
     if (mapping.has_header && index === 0) return;
@@ -292,6 +293,11 @@ export function applyCsvMapping(table: CsvTable, mapping: CsvMapping): ParsedSta
     if (cells.length < needed) {
       bad(`row has ${cells.length} columns; the mapping needs ${needed}`);
       return;
+    }
+    if (mapping.amount.kind === "signed") {
+      // Read before the date check: a row with a bad date still shows that the column has signs.
+      const signed = parseAmountCents(cells[mapping.amount.column]) ?? 0;
+      if (mapping.invert_sign ? signed > 0 : signed < 0) negativeSeen = true;
     }
     const date = parseDate(cells[mapping.date_column], mapping.date_format);
     if (date === null) {
@@ -344,6 +350,11 @@ export function applyCsvMapping(table: CsvTable, mapping: CsvMapping): ParsedSta
       raw,
     });
   });
+
+  // Two or more lines and not one negative amount: the file may leave out the direction.
+  if (mapping.amount.kind === "signed" && lines.length >= 2 && !negativeSeen) {
+    for (const line of lines) line.direction_uncertain = true;
+  }
 
   const dates = lines.map((l) => l.date).sort();
   const stmt: AccountStatement = {

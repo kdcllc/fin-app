@@ -171,6 +171,20 @@ export function parseOfxDate(input: string): string | null {
   return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
 }
 
+/** TRNTYPE values that name money going out; a positive amount contradicts them. */
+const MONEY_OUT_TYPES = new Set([
+  "ATM",
+  "CASH",
+  "CHECK",
+  "DEBIT",
+  "FEE",
+  "SRVCHG",
+  "POS",
+  "PAYMENT",
+  "DIRECTDEBIT",
+  "REPEATPMT",
+]);
+
 function parseStatement(
   text: string,
   node: OfxNode,
@@ -260,6 +274,9 @@ function parseStatement(
       hashCounts.set(base, c + 1);
       line_key = `ofxh:${base}|${c}`;
     }
+    const trnType = (leaf(trn, "TRNTYPE") ?? "").trim().toUpperCase();
+    const uncertain =
+      amt.cents > 0 && MONEY_OUT_TYPES.has(trnType) && !(isCard && trnType === "PAYMENT");
     lines.push({
       line_key,
       date,
@@ -268,6 +285,7 @@ function parseStatement(
       memo,
       check_number: leaf(trn, "CHECKNUM"),
       raw,
+      ...(uncertain ? { direction_uncertain: true } : {}),
     });
   });
 

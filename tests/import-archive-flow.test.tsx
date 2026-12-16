@@ -251,7 +251,8 @@ describe("spreadsheet import archiving", () => {
 
   it("archives the workbook with the single target account and records it in import_log", async () => {
     await runImport();
-    await screen.findByText(`Archived to ${ARCHIVED}`);
+    const note = await screen.findByText(`Archived to ${ARCHIVED}`);
+    expect(note.closest(".ui-toast")).toBeTruthy();
     expect(archiveMock).toHaveBeenCalledWith({
       sourcePath: "/tmp/fixture.xlsx",
       accountLabel: "Checking",
@@ -310,9 +311,11 @@ describe("spreadsheet import archiving", () => {
   it("keeps the import and warns when archiving the workbook fails", async () => {
     archiveMock.mockRejectedValue(new Error("read-only volume"));
     await runImport();
-    await screen.findByText(
+    const note = await screen.findByText(
       "Imported, but the source file could not be archived: read-only volume",
     );
+    expect(note.closest(".ui-alert--warning")).toBeTruthy();
+    expect(note.closest(".ui-toast")).toBeNull();
     expect(screen.getByText(/^Imported 1 rows/)).toBeTruthy();
     const log = await t.repos.importLog.list();
     expect(log).toHaveLength(1);

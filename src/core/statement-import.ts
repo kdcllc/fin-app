@@ -3,8 +3,10 @@
  * suggestions), commit, history, undo and account/profile suggestions.
  * No SQL here; everything goes through `repos.statements` / `repos.ledger`. Money is integer cents.
  */
-import type { LedgerAccount } from "./entities";
+import type { LedgerAccount, Payee } from "./entities";
 import type { Repositories } from "./index";
+import { loadPayeeMatchContext, matchMany, type PayeeMatch } from "./payee-match";
+import { statementNameKey } from "./payee-key";
 import { parseCsvTable } from "./statement-csv";
 import { isOfx, parseOfx } from "./statement-ofx";
 import { decodeStatementBytes, sha256Hex } from "./statement-text";
@@ -15,6 +17,7 @@ import {
   type AccountStatement,
   type CsvMapping,
   type CsvTable,
+  type LineDecision,
   type ParsedStatementFile,
   type PdfImportMeta,
   type PlanMatch,
@@ -51,6 +54,44 @@ function cleanPayee(payee: string | null): string | null {
   if (payee === null) return null;
   const cleaned = payee.replace(/\s+/g, " ").trim();
   return cleaned === "" ? null : cleaned;
+}
+
+/**
+ * Find the live payee a final name means. Order: the matched payee under its own name, an exact
+ * name, the matched payee apart from spacing, then the name ignoring case, then ignoring case and
+ * irregular spacing. The lowest id wins within a step.
+ */
+function livePayeeFinder(
+  payees: Payee[],
+): (given: string, cleaned: string, match: PayeeMatch) => number | null {
+  const exact = new Map<string, number>();
+  const lower = new Map<string, number>();
+  const spaced = new Map<string, number>();
+  const add = (map: Map<string, number>, key: string, id: number) => {
+    if (!map.has(key)) map.set(key, id);
+  };
+  for (const p of [...payees].sort((a, b) => a.id - b.id)) {
+    add(exact, p.name, p.id);
+    add(lower, p.name.toLowerCase(), p.id);
+    add(spaced, (cleanPayee(p.name) ?? "").toLowerCase(), p.id);
+  }
+  const live = new Set(payees.map((p) => p.id));
+  return (given, cleaned, match) => {
+    // The matched payee may have been archived or deleted since the plan was made.
+    const matched = match.payee_id !== null && live.has(match.payee_id) ? match.payee_id : null;
+    if (matched !== null && given === match.name) return matched;
+    const id = exact.get(given) ?? exact.get(cleaned);
+    if (id !== undefined) return id;
+    if (matched !== null && cleaned === cleanPayee(match.name)) return matched;
+    const key = cleaned.toLowerCase();
+    return lower.get(key) ?? spaced.get(key) ?? null;
+  };
+}
+
+/** The signed amount inside a PDF line key (`pdf:<date>:<cents>:<hash>:<n>`). */
+function pdfKeyCents(key: string): number | null {
+  const m = /^pdf:[^:]*:(-?\d+):/.exec(key);
+  return m === null ? null : Number(m[1]);
 }
 
 function lineLabel(line: { date: string; payee: string | null }): string {
@@ -95,6 +136,62 @@ export async function parseStatementFile(
   throw new StatementParseError(
     `Unsupported file: ${fileName} is not an OFX, QFX or CSV statement.`,
   );
+}
+
+/**
+ * The one suggestion rule: payee default category, then last used counterpart, then Uncategorized.
+ * Payee defaults and history for `payeeIds` are loaded once.
+ */
+async function createSuggester(
+  repos: Repositories,
+  statementAccountId: number,
+  payees: { id: number; default_category_id: number | null }[],
+  payeeIds: number[],
+): Promise<(payeeId: number | null) => Promise<PlanSuggestion>> {
+  const byId = new Map(payees.map((p) => [p.id, p]));
+  const accountCache = new Map<number, LedgerAccount | null>();
+  async function usableCounterpart(id: number | null): Promise<boolean> {
+    if (id === null || id === statementAccountId) return false;
+    if (!accountCache.has(id)) accountCache.set(id, await repos.ledger.getAccount(id));
+    const account = accountCache.get(id) ?? null;
+    return account !== null && !account.placeholder && !account.archived;
+  }
+  const history = new Map<number, number>();
+  if (payeeIds.length > 0) {
+    for (const h of await repos.statements.lastCounterparts(payeeIds, statementAccountId)) {
+      if (!history.has(h.payee_id)) history.set(h.payee_id, h.account_id);
+    }
+  }
+  const uncategorized = await repos.ledger.getSystemAccount("uncategorized");
+  return async (payeeId) => {
+    const payee = payeeId === null ? null : (byId.get(payeeId) ?? null);
+    if (payee !== null && (await usableCounterpart(payee.default_category_id))) {
+      return { account_id: payee.default_category_id as number, source: "payee_default" };
+    }
+    if (payee !== null) {
+      const last = history.get(payee.id);
+      if (last !== undefined) return { account_id: last, source: "payee_history" };
+    }
+    if (uncategorized === null)
+      throw new StatementImportError("The Uncategorized account is missing.");
+    return { account_id: uncategorized.id, source: "uncategorized" };
+  };
+}
+
+/** The category suggestion for one payee on one statement account (the plan's rule, for a changed payee). */
+export async function suggestCounterpart(
+  repos: Repositories,
+  payeeId: number | null,
+  statementAccountId: number,
+): Promise<PlanSuggestion> {
+  const payees = payeeId === null ? [] : await repos.payees.list();
+  const suggest = await createSuggester(
+    repos,
+    statementAccountId,
+    payees,
+    payeeId === null ? [] : [payeeId],
+  );
+  return suggest(payeeId);
 }
 
 /** Build the review plan for one statement against one account. */
@@ -160,10 +257,13 @@ export async function planStatementImport(
 
   const records = new Map<string, "created" | "linked" | "ignored">();
   if (kept.length > 0) {
-    for (const r of await repos.statements.listLineRecords(
-      input.account_id,
-      kept.map((l) => l.line_key),
-    )) {
+    for (const r of await repos.statements.listLineRecords(input.account_id, [
+      ...new Set(
+        kept.flatMap((l) =>
+          l.previous_line_key === undefined ? [l.line_key] : [l.line_key, l.previous_line_key],
+        ),
+      ),
+    ])) {
       records.set(r.line_key, r.action);
     }
   }
@@ -172,8 +272,29 @@ export async function planStatementImport(
   const status = new Map<string, "new" | "match" | "already_imported" | "ignored_before">();
   const matches = new Map<string, PlanMatch>();
   const toMatch: StatementLine[] = [];
+  const keptByKey = new Map(kept.map((l) => [l.line_key, l]));
+  // A record under a line's previous key may belong to another line of this statement that has
+  // that key now. Had both been imported before, the other line's own previous key is recorded too.
+  const previousRecord = (key: string) => {
+    const owner = keptByKey.get(key);
+    const ownerKey = owner?.previous_line_key;
+    const taken = owner !== undefined && (ownerKey === undefined || !records.has(ownerKey));
+    return taken ? undefined : records.get(key);
+  };
+  let oppositeCount = 0;
   for (const line of kept) {
-    const rec = records.get(line.line_key);
+    let rec = records.get(line.line_key);
+    if (rec === undefined && line.previous_line_key !== undefined) {
+      rec = previousRecord(line.previous_line_key);
+      const before = pdfKeyCents(line.previous_line_key);
+      if (
+        (rec === "created" || rec === "linked") &&
+        before !== null &&
+        before < 0 !== line.amount_cents < 0
+      ) {
+        oppositeCount += 1;
+      }
+    }
     if (rec === "created" || rec === "linked") status.set(line.line_key, "already_imported");
     else if (rec === "ignored") status.set(line.line_key, "ignored_before");
     else toMatch.push(line);
@@ -222,57 +343,27 @@ export async function planStatementImport(
     }
   }
 
-  // Payees and counterpart suggestions.
-  const cleanedNames = [
-    ...new Set(kept.map((l) => cleanPayee(l.payee)).filter((n): n is string => n !== null)),
+  // Payee matches (payees and aliases loaded once) and counterpart suggestions.
+  const cleanedPayees = kept.map((l) => cleanPayee(l.payee));
+  const { payees, aliasByKey } = await loadPayeeMatchContext(repos, cleanedPayees);
+  const matchesByLine = matchMany(cleanedPayees, payees, aliasByKey);
+  const matchedIds = [
+    ...new Set(matchesByLine.map((m) => m.payee_id).filter((id): id is number => id !== null)),
   ];
-  const payeeByName = new Map<string, { id: number; default_category_id: number | null }>();
-  if (cleanedNames.length > 0) {
-    for (const p of await repos.statements.findPayeesByName(cleanedNames)) {
-      const key = p.name.toLowerCase();
-      if (!payeeByName.has(key)) payeeByName.set(key, p);
-    }
-  }
-  const accountCache = new Map<number, LedgerAccount | null>();
-  async function usableCounterpart(id: number | null): Promise<boolean> {
-    if (id === null || id === input.account_id) return false;
-    if (!accountCache.has(id)) accountCache.set(id, await repos.ledger.getAccount(id));
-    const account = accountCache.get(id) ?? null;
-    return account !== null && !account.placeholder && !account.archived;
-  }
-  const payeeIds = [...new Set([...payeeByName.values()].map((p) => p.id))];
-  const history = new Map<number, number>();
-  if (payeeIds.length > 0) {
-    for (const h of await repos.statements.lastCounterparts(payeeIds, input.account_id)) {
-      if (!history.has(h.payee_id)) history.set(h.payee_id, h.account_id);
-    }
-  }
-  const uncategorized = await repos.ledger.getSystemAccount("uncategorized");
+  const suggester = await createSuggester(repos, input.account_id, payees, matchedIds);
 
   const lines: StatementPlanLine[] = [];
-  for (const line of kept) {
-    const cleaned = cleanPayee(line.payee);
-    const payee = cleaned === null ? null : (payeeByName.get(cleaned.toLowerCase()) ?? null);
-    let suggestion: PlanSuggestion | null = null;
-    if (payee !== null && (await usableCounterpart(payee.default_category_id))) {
-      suggestion = { account_id: payee.default_category_id as number, source: "payee_default" };
-    } else if (payee !== null) {
-      const last = history.get(payee.id);
-      if (last !== undefined) suggestion = { account_id: last, source: "payee_history" };
-    }
-    if (suggestion === null) {
-      if (uncategorized === null) {
-        throw new StatementImportError("The Uncategorized account is missing.");
-      }
-      suggestion = { account_id: uncategorized.id, source: "uncategorized" };
-    }
+  for (let i = 0; i < kept.length; i += 1) {
+    const line = kept[i];
+    const payee_match = matchesByLine[i];
     lines.push({
       ...line,
-      payee: cleaned,
+      payee: cleanedPayees[i],
       status: status.get(line.line_key) ?? "new",
       match: matches.get(line.line_key) ?? null,
-      payee_id: payee?.id ?? null,
-      suggestion,
+      payee_id: payee_match.payee_id,
+      payee_match,
+      suggestion: await suggester(payee_match.payee_id),
     });
   }
 
@@ -295,6 +386,7 @@ export async function planStatementImport(
     ledger_balance: statement.ledger_balance,
     lines,
     unparsed,
+    ...(oppositeCount > 0 ? { opposite_direction_count: oppositeCount } : {}),
     ...(input.pdf !== undefined ? { pdf: input.pdf } : {}),
   };
 }
@@ -328,6 +420,9 @@ export async function commitStatementImport(
     line: StatementPlanLine;
     counterpart: number;
     payeeName: string | null;
+    userSetPayee: boolean;
+    /** The final name as given, before whitespace is collapsed. */
+    givenName: string | null;
   };
   const created: Created[] = [];
   const linked: { line_key: string; transaction_id: number }[] = [];
@@ -348,14 +443,14 @@ export async function commitStatementImport(
       skipped += 1;
       continue;
     }
-    const decision =
+    const decision: LineDecision =
       explicit ??
       (line.status === "match"
         ? ({ action: "link" } as const)
         : ({
             action: "import",
             counterpart_account_id: line.suggestion.account_id,
-            payee_name: line.payee,
+            payee_name: line.payee_match.name ?? line.payee,
           } as const));
     if (decision.action === "ignore") {
       ignored.push({ line_key: line.line_key });
@@ -375,26 +470,54 @@ export async function commitStatementImport(
           `Line ${lineLabel(line)}: choose an open category or account other than the statement account.`,
         );
       }
-      created.push({ line, counterpart: id, payeeName: cleanPayee(decision.payee_name) });
+      created.push({
+        line,
+        counterpart: id,
+        payeeName: cleanPayee(decision.payee_name),
+        userSetPayee: decision.payee_set_by_user === true,
+        givenName: decision.payee_name,
+      });
     }
   }
 
-  // Resolve payees: reuse existing, create the rest once per case-insensitive name.
-  const names = [
-    ...new Set(created.map((c) => c.payeeName).filter((n): n is string => n !== null)),
-  ];
-  const existing = new Map<string, number>();
-  if (names.length > 0) {
-    for (const p of await repos.statements.findPayeesByName(names)) {
-      const key = p.name.toLowerCase();
-      if (!existing.has(key)) existing.set(key, p.id);
-    }
-  }
+  // Resolve payees: reuse a live one, create the rest once per case-insensitive name.
+  const findPayee = created.some((c) => c.payeeName !== null)
+    ? livePayeeFinder(await repos.payees.list())
+    : () => null;
+  type PayeeRef = { payee_id: number } | { name: string };
   const toCreate = new Map<string, string>(); // lower-case -> first-seen spelling
+  const payeeRefs = new Map<Created, PayeeRef>();
   for (const c of created) {
-    if (c.payeeName === null) continue;
+    if (c.givenName === null || c.payeeName === null) continue;
+    const id = findPayee(c.givenName, c.payeeName, c.line.payee_match);
+    if (id !== null) {
+      payeeRefs.set(c, { payee_id: id });
+      continue;
+    }
     const key = c.payeeName.toLowerCase();
-    if (!existing.has(key) && !toCreate.has(key)) toCreate.set(key, c.payeeName);
+    const name = toCreate.get(key) ?? c.payeeName;
+    toCreate.set(key, name);
+    payeeRefs.set(c, { name });
+  }
+  const refOf = (c: Created): PayeeRef | null => payeeRefs.get(c) ?? null;
+  const refKey = (r: PayeeRef) => ("payee_id" in r ? `id:${r.payee_id}` : `name:${r.name}`);
+
+  // Remember statement names only where the user set the payee; conflicting lines write nothing.
+  const aliasPayees = new Map<string, Map<string, PayeeRef>>();
+  for (const c of created) {
+    const ref = refOf(c);
+    if (!c.userSetPayee || ref === null) continue;
+    const key = statementNameKey(c.line.payee);
+    if (key === null) continue;
+    const refs = aliasPayees.get(key) ?? new Map<string, PayeeRef>();
+    refs.set(refKey(ref), ref);
+    aliasPayees.set(key, refs);
+  }
+  const aliases: NonNullable<Parameters<typeof repos.statements.commitImport>[0]["aliases"]> = [];
+  for (const [alias_key, refs] of aliasPayees) {
+    if (refs.size !== 1) continue;
+    const [payee] = refs.values();
+    aliases.push({ alias_key, payee });
   }
 
   const result = await repos.statements.commitImport({
@@ -426,15 +549,9 @@ export async function commitStatementImport(
         }
       : {}),
     payees_to_create: [...toCreate.values()],
+    aliases,
     created: created.map((c) => {
-      const key = c.payeeName?.toLowerCase() ?? null;
-      const payeeId = key === null ? undefined : existing.get(key);
-      const payee =
-        c.payeeName === null
-          ? null
-          : payeeId !== undefined
-            ? { payee_id: payeeId }
-            : { name: toCreate.get(key as string) as string };
+      const payee = refOf(c);
       const { check_number: check, memo } = c.line;
       return {
         line_key: c.line.line_key,

@@ -54,6 +54,19 @@ export interface XlsxIdentityRow {
   occurrence_index: number;
 }
 
+/** One cell of a workbook on one import account and day, whatever the payee. */
+export interface XlsxCellKey {
+  account_id: number;
+  /** ISO date `YYYY-MM-DD`. */
+  date: string;
+  /** Integer cents — never a float. */
+  amount_cents: number;
+  source_sheet: string;
+  source_row: number;
+  source_col: number;
+  occurrence_index: number;
+}
+
 /** A transaction located by its `external_ref`, with whether it is payment-shaped. */
 export interface TransactionRefRow {
   id: number;
@@ -192,6 +205,12 @@ export interface LedgerRepo {
    * 100 distinct keys.
    */
   listXlsxIdentities(keys: XlsxBusinessKey[]): Promise<XlsxIdentityRow[]>;
+  /**
+   * Additive, read-only: every `source = 'xlsx'` transaction on the same import account, date,
+   * amount and source cell (sheet, row, column, occurrence) as one of `keys`, whatever its payee,
+   * ordered by id. One SELECT per chunk of 100 distinct keys.
+   */
+  listXlsxIdentitiesByCell(keys: XlsxCellKey[]): Promise<XlsxIdentityRow[]>;
   /**
    * Additive, read-only: every transaction of `source` whose `external_ref` is in
    * `refs`, ordered by id, with its payment-shaped flag. One SELECT per chunk of
@@ -789,6 +808,56 @@ export function createLedgerRepo(db: Database): LedgerRepo {
            FROM transactions t
            WHERE t.source = 'xlsx'
              AND (t.payee_id, t.import_account_id, t.date, t.import_amount_cents) IN (VALUES ${tuples})
+           ORDER BY t.id`,
+          params,
+        );
+        matches.push(...rows);
+      }
+      return matches;
+    },
+
+    async listXlsxIdentitiesByCell(keys) {
+      const unique: XlsxCellKey[] = [];
+      const seen = new Set<string>();
+      for (const key of keys) {
+        const id = JSON.stringify([
+          key.account_id,
+          key.date,
+          key.amount_cents,
+          key.source_sheet,
+          key.source_row,
+          key.source_col,
+          key.occurrence_index,
+        ]);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        unique.push(key);
+      }
+      const matches: XlsxIdentityRow[] = [];
+      for (let offset = 0; offset < unique.length; offset += IDENTITY_KEY_CHUNK_SIZE) {
+        const chunk = unique.slice(offset, offset + IDENTITY_KEY_CHUNK_SIZE);
+        const tuples = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ");
+        const params: SqlValue[] = [];
+        for (const key of chunk) {
+          params.push(
+            key.account_id,
+            key.date,
+            key.amount_cents,
+            key.source_sheet,
+            key.source_row,
+            key.source_col,
+            key.occurrence_index,
+          );
+        }
+        const rows = await db.select<XlsxIdentityRow>(
+          `SELECT t.id AS id, t.payee_id AS payee_id, t.import_account_id AS import_account_id,
+                  t.date AS date, t.import_amount_cents AS import_amount_cents,
+                  t.source_sheet AS source_sheet, t.source_row AS source_row,
+                  t.source_col AS source_col, t.occurrence_index AS occurrence_index
+           FROM transactions t
+           WHERE t.source = 'xlsx'
+             AND (t.import_account_id, t.date, t.import_amount_cents, t.source_sheet,
+                  t.source_row, t.source_col, t.occurrence_index) IN (VALUES ${tuples})
            ORDER BY t.id`,
           params,
         );

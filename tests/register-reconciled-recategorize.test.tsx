@@ -105,7 +105,7 @@ describe("Register: recategorize a reconciled entry in place", () => {
     await user.click(toolbarButton("Split"));
     const first = (await screen.findByLabelText("Edit split 1 account")) as HTMLInputElement;
     const second = screen.getByLabelText("Edit split 2 account") as HTMLInputElement;
-    expect(first.value).toBe("Assets : Checking R");
+    expect(first.value).toBe("Checking R");
     expect(first.disabled).toBe(true);
     expect(second.value).toContain("Groceries R");
     expect(second.disabled).toBe(false);

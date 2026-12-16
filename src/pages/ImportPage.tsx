@@ -1,25 +1,34 @@
-import { useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { X } from "lucide-react";
 import {
   annotateImportRowsWithDedup,
   archiveYear,
   buildPayeeProposals,
   commitReviewedImport,
   DatabaseLockedError,
+  matchImportPayees,
+  matchPayee,
   normalizePayeeLabel,
   parsePaymentCells,
   type ImportCommitProgress,
   type ImportCommitStage,
   type ImportLogEntry,
   type ImportReviewRow,
+  type LedgerAccount,
+  type Payee,
+  type PayeeMatch,
   type Repositories,
 } from "../core";
 import {
+  ActionReason,
   Button,
   Card,
+  Combobox,
   DataTable,
   DateInput,
   EmptyState,
+  IconButton,
   InlineAlert,
   PageHeader,
   Money,
@@ -27,9 +36,13 @@ import {
   Spinner,
   StatusBar,
   TextInput,
+  Toast,
+  TOAST_LONG_DURATION_MS,
+  type ComboboxOption,
   type DataTableColumn,
 } from "../components";
 import { formatCents, parseCurrencyToCents } from "../ui-format";
+import { accountOptions } from "./account-options";
 import { WizardSteps } from "./import/WizardSteps";
 import { archiveFeedback, archiveSource } from "./import/archive-source";
 import { readXlsxWorkbookRaw, type RawWorkbookPayload } from "../xlsx-reader";
@@ -116,6 +129,216 @@ async function hashWorkbookSemanticPayload(payload: RawWorkbookPayload): Promise
   return source;
 }
 
+function nameKey(name: string): string {
+  return name.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** A payee name as typed: the existing payee it means (a live one first), else tidied spacing. */
+function resolvePayeeName(text: string, payees: Payee[]): string {
+  const name = text.trim();
+  if (payees.some((p) => !p.archived && p.name.trim() === name)) return name;
+  const key = nameKey(text);
+  const same = payees.filter((p) => nameKey(p.name) === key);
+  return (same.find((p) => !p.archived) ?? same[0])?.name ?? text.replace(/\s+/g, " ").trim();
+}
+
+const DEDUP_RANK = { new: 0, potential_duplicate: 1, exact_duplicate: 2 } as const;
+
+/**
+ * Duplicate check that also looks under the payee the workbook name matches without the remembered
+ * aliases: an alias learned after an earlier import must not hide what that import posted.
+ */
+async function annotateMatchedRows(
+  repos: Repositories,
+  rows: ImportReviewRow[],
+  payees: Payee[],
+  matches: ReadonlyMap<string, PayeeMatch>,
+): Promise<ImportReviewRow[]> {
+  const annotated = await annotateImportRowsWithDedup(repos, rows);
+  const plainNames = new Map<string, string | null>();
+  for (const { source_payee_label: label } of rows) {
+    if (label == null || plainNames.has(label)) continue;
+    const match = matches.get(label);
+    plainNames.set(
+      label,
+      match?.kind === "remembered"
+        ? matchPayee(label, payees, new Map()).name
+        : (match?.name ?? null),
+    );
+  }
+  const alternates = rows.flatMap((row) => {
+    const name = plainNames.get(row.source_payee_label ?? "") ?? null;
+    return name === null || name === row.payee_name ? [] : [{ ...row, payee_name: name }];
+  });
+  if (alternates.length === 0) return annotated;
+  const other = new Map(
+    (await annotateImportRowsWithDedup(repos, alternates)).map((row) => [row.id, row.dedup]),
+  );
+  // Where both results are possible duplicates with different counts, one can come from the source
+  // cell alone. The same row without any name gives the cell's count; the payee match's count wins.
+  const unclear = annotated.filter((row) => {
+    const dedup = other.get(row.id);
+    return (
+      row.dedup.kind === "potential_duplicate" &&
+      dedup?.kind === "potential_duplicate" &&
+      dedup.match_count !== row.dedup.match_count
+    );
+  });
+  const byCell = new Map(
+    unclear.length === 0
+      ? []
+      : (
+          await annotateImportRowsWithDedup(
+            repos,
+            unclear.map((row) => ({ ...row, payee_name: "", source_payee_label: null })),
+          )
+        ).map((row) => [row.id, row.dedup]),
+  );
+  return annotated.map((row) => {
+    const dedup = other.get(row.id);
+    const cell = byCell.get(row.id);
+    if (
+      dedup !== undefined &&
+      cell?.kind === "potential_duplicate" &&
+      row.dedup.kind === "potential_duplicate" &&
+      row.dedup.match_count === cell.match_count
+    ) {
+      return { ...row, dedup };
+    }
+    return dedup !== undefined && DEDUP_RANK[dedup.kind] > DEDUP_RANK[row.dedup.kind]
+      ? { ...row, dedup }
+      : row;
+  });
+}
+
+/** The funding account the commit resolves a row's account name to. */
+function ownAccountId(accountName: string, accounts: LedgerAccount[]): number | undefined {
+  const key = accountName.trim().toLowerCase();
+  return accounts
+    .filter(
+      (a) =>
+        (a.type === "ASSET" || a.type === "LIABILITY") &&
+        !a.placeholder &&
+        a.system_role === null &&
+        a.name.trim().toLowerCase() === key,
+    )
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id))[0]?.id;
+}
+
+/** Expense categories with this name; `open` ones can be posted to. */
+function categoriesNamed(
+  name: string,
+  accounts: LedgerAccount[],
+): { all: LedgerAccount[]; open: LedgerAccount[] } {
+  const key = name.trim().toLowerCase();
+  const all = accounts.filter(
+    (a) => a.type === "EXPENSE" && a.system_role === null && a.name.trim().toLowerCase() === key,
+  );
+  return { all, open: all.filter((a) => !a.archived && !a.placeholder) };
+}
+
+type CategoryState = "ok" | "new" | "ambiguous" | "own-account";
+
+function categoryStatesOf(
+  rows: ImportReviewRow[],
+  accounts: LedgerAccount[],
+): Map<string, CategoryState> {
+  const ownIds = new Map<string, number | undefined>();
+  const byName = new Map<string, CategoryState>();
+  const states = new Map<string, CategoryState>();
+  for (const row of rows) {
+    const name = row.category_name;
+    let state: CategoryState = "ok";
+    if (row.category_id != null) {
+      if (!ownIds.has(row.account_name)) {
+        ownIds.set(row.account_name, ownAccountId(row.account_name, accounts));
+      }
+      if (row.category_id === ownIds.get(row.account_name)) state = "own-account";
+    } else if (name !== null) {
+      const known = byName.get(name);
+      if (known !== undefined) state = known;
+      else {
+        const { all, open: usable } = categoriesNamed(name, accounts);
+        if (all.length === 0) state = "new";
+        else if (usable.length > 1) state = "ambiguous";
+        byName.set(name, state);
+      }
+    }
+    states.set(row.id, state);
+  }
+  return states;
+}
+
+/** The commit will not import this row, so it needs no category. */
+function willBeSkipped({ dedup }: ImportReviewRow): boolean {
+  return (
+    dedup.kind === "exact_duplicate" ||
+    (dedup.kind === "potential_duplicate" && dedup.decision === "skip")
+  );
+}
+
+/** Why these rows cannot be committed yet, one sentence per reason. */
+function openReasons(
+  rows: ImportReviewRow[],
+  categoryStates: ReadonlyMap<string, CategoryState>,
+  unparsedCells: UnparsedReviewCell[],
+  filePath: string | null,
+): string[] {
+  const reasons: string[] = [];
+  const unparsed = unparsedCells.filter((cell) => cell.state === "pending").length;
+  if (unparsed > 0) {
+    reasons.push(`${unparsed} unparsed cell(s) must be fixed or skipped before commit.`);
+  } else if (rows.length === 0) {
+    reasons.push(
+      filePath === null ? "Choose a workbook first." : "There are no payment rows to import.",
+    );
+  }
+  const undecided = rows.filter(
+    (row) => row.dedup.kind === "potential_duplicate" && row.dedup.decision === null,
+  ).length;
+  if (undecided > 0) {
+    reasons.push(`${undecided} potential duplicate row(s) require keep/skip decisions.`);
+  }
+  const invalid = rows.filter(
+    (row) =>
+      row.payee_name.trim().length === 0 ||
+      row.account_name.trim().length === 0 ||
+      row.date.trim().length === 0 ||
+      !Number.isInteger(row.amount_cents),
+  ).length;
+  if (invalid > 0) reasons.push(`${invalid} row(s) have invalid required fields.`);
+  const needCategory = rows.filter((row) => {
+    const state = categoryStates.get(row.id);
+    return !willBeSkipped(row) && (state === "ambiguous" || state === "own-account");
+  }).length;
+  if (needCategory > 0) {
+    reasons.push(`${needCategory} row(s) need a category choice before commit.`);
+  }
+  return reasons;
+}
+
+/** What the duplicate check of a row depends on. */
+function dedupKey(row: ImportReviewRow): string {
+  return JSON.stringify([
+    row.source_payee_label ?? null,
+    row.payee_name,
+    row.account_name,
+    row.date,
+    row.amount_cents,
+  ]);
+}
+
+/** Core errors name a row by its id; the page names it by its cell. */
+function withCellNames(message: string, rows: ImportReviewRow[]): string {
+  if (rows.length === 0) return message;
+  const labels = new Map(rows.map((row) => [row.id, rowCoordLabel(row)]));
+  // Longest first: one id can be the start of another.
+  const ids = [...labels.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return message.replace(new RegExp(ids.join("|"), "g"), (id) => labels.get(id) ?? id);
+}
+
 export function ImportPage({
   repos,
   pickWorkbookPath,
@@ -126,6 +349,18 @@ export function ImportPage({
   const [filePath, setFilePath] = useState<string | null>(null);
   const [contentHash, setContentHash] = useState<string>("");
   const [rows, setRows] = useState<ImportReviewRow[]>([]);
+  /** The newest rows, also between renders; change them with `updateRows` only. */
+  const rowsRef = useRef<ImportReviewRow[]>([]);
+  /** `dedupKey` of each row when its duplicate state was last worked out, by row id. */
+  const checkedKeys = useRef(new Map<string, string>());
+  /** The running duplicate check; `again` asks it for one more pass over the newest rows. */
+  const runningCheck = useRef<{ again: boolean; result: Promise<boolean> } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  /** True from the click on Commit until that commit is written or blocked. */
+  const commitWaits = useRef(false);
+  /** A clicked commit that waits for the duplicate check. */
+  const [commitWaiting, setCommitWaiting] = useState(false);
   const [unparsedCells, setUnparsedCells] = useState<UnparsedReviewCell[]>([]);
   const [loading, setLoading] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -138,40 +373,226 @@ export function ImportPage({
     tone: "success" | "warning";
     text: string;
   } | null>(null);
+  const [payees, setPayees] = useState<Payee[]>([]);
+  const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
+  /** How each workbook name was matched. */
+  const [payeeMatches, setPayeeMatches] = useState<ReadonlyMap<string, PayeeMatch>>(new Map());
+  /** The newest payees and matches, for checks that started in an earlier render. */
+  const matching = useRef<{ payees: Payee[]; matches: ReadonlyMap<string, PayeeMatch> }>({
+    payees: [],
+    matches: new Map(),
+  });
+  /** Rows whose category the user set. */
+  const [categorySetIds, setCategorySetIds] = useState<ReadonlySet<string>>(new Set());
+  /** Search text in one category field while the user types. */
+  const [categoryDraft, setCategoryDraft] = useState<{ id: string; text: string } | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const hintId = useId();
+  const commitReasonId = useId();
 
-  const unresolvedUnparsedCount = useMemo(
-    () => unparsedCells.filter((cell) => cell.state === "pending").length,
-    [unparsedCells],
+  const payeeKeys = useMemo(() => new Set(payees.map((p) => nameKey(p.name))), [payees]);
+
+  /** Payee options per workbook name: its candidates first, then every other payee. */
+  const payeeOptions = useMemo(() => {
+    const all: ComboboxOption[] = payees
+      .filter((p) => !p.archived)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((p) => ({ id: p.id, label: p.name, group: "All payees" }));
+    const byLabel = new Map<string, ComboboxOption[]>();
+    for (const [label, match] of payeeMatches) {
+      const suggested = new Map<number, ComboboxOption>();
+      const suggest = (id: number, name: string) => {
+        if (!suggested.has(id)) suggested.set(id, { id, label: name, group: "Suggested" });
+      };
+      if (match.payee_id !== null && match.name !== null) suggest(match.payee_id, match.name);
+      for (const candidate of match.candidates) suggest(candidate.payee_id, candidate.name);
+      byLabel.set(label, [...suggested.values(), ...all.filter((o) => !suggested.has(o.id))]);
+    }
+    return { all, byLabel };
+  }, [payees, payeeMatches]);
+
+  const allCategoryOptions = useMemo(() => accountOptions(accounts), [accounts]);
+  const categoryOptionById = useMemo(
+    () => new Map(allCategoryOptions.map((o) => [o.id, o])),
+    [allCategoryOptions],
   );
 
-  const unresolvedPotentialDuplicates = useMemo(
-    () =>
-      rows.filter((row) => row.dedup.kind === "potential_duplicate" && row.dedup.decision === null)
-        .length,
-    [rows],
-  );
+  /** Per account name: the category options without the account itself. */
+  const categoryOptionsFor = useMemo(() => {
+    const result = new Map<string, ComboboxOption[]>();
+    for (const { account_name } of rows) {
+      if (result.has(account_name)) continue;
+      const ownId = ownAccountId(account_name, accounts);
+      result.set(
+        account_name,
+        ownId === undefined ? allCategoryOptions : allCategoryOptions.filter((o) => o.id !== ownId),
+      );
+    }
+    return result;
+  }, [rows, accounts, allCategoryOptions]);
 
-  const rowValidationErrors = useMemo(
-    () =>
-      rows.filter(
-        (row) =>
-          row.payee_name.trim().length === 0 ||
-          row.account_name.trim().length === 0 ||
-          row.date.trim().length === 0 ||
-          !Number.isInteger(row.amount_cents),
-      ).length,
-    [rows],
-  );
+  const categoryStates = useMemo(() => categoryStatesOf(rows, accounts), [rows, accounts]);
 
-  const commitDisabled =
-    committing ||
-    rows.length === 0 ||
-    unresolvedUnparsedCount > 0 ||
-    unresolvedPotentialDuplicates > 0 ||
-    rowValidationErrors > 0;
+  /** How many rows `Apply to N similar rows` at each row would change. */
+  const similarCounts = useMemo(() => {
+    const bySource = new Map<string, ImportReviewRow[]>();
+    for (const row of rows) {
+      if (row.source_payee_label == null) continue;
+      const group = bySource.get(row.source_payee_label);
+      if (group) group.push(row);
+      else bySource.set(row.source_payee_label, [row]);
+    }
+    const counts = new Map<string, number>();
+    for (const group of bySource.values()) {
+      const total = group.length;
+      const payeeUnset = group.filter((r) => r.payee_set_by_user !== true).length;
+      const categoryUnset = group.filter((r) => !categorySetIds.has(r.id)).length;
+      const bothSet = group.filter(
+        (r) => r.payee_set_by_user === true && categorySetIds.has(r.id),
+      ).length;
+      for (const row of group) {
+        const payee = row.payee_set_by_user === true && row.payee_name.trim() !== "";
+        const category = categorySetIds.has(row.id);
+        if (payee && category) counts.set(row.id, total - bothSet);
+        else if (payee) counts.set(row.id, payeeUnset);
+        else if (category) counts.set(row.id, categoryUnset);
+      }
+    }
+    return counts;
+  }, [rows, categorySetIds]);
+
+  const commitReasons = useMemo(
+    () => openReasons(rows, categoryStates, unparsedCells, filePath),
+    [rows, categoryStates, unparsedCells, filePath],
+  );
+  const commitDisabled = loading || committing || commitReasons.length > 0;
+
+  function updateRows(change: (current: ImportReviewRow[]) => ImportReviewRow[]) {
+    rowsRef.current = change(rowsRef.current);
+    setRows(rowsRef.current);
+  }
+
+  function markChecked(checked: ImportReviewRow[]) {
+    for (const row of checked) checkedKeys.current.set(row.id, dedupKey(row));
+  }
+
+  function setMatching(nextPayees: Payee[], matches: ReadonlyMap<string, PayeeMatch>) {
+    matching.current = { payees: nextPayees, matches };
+    setPayees(nextPayees);
+    setPayeeMatches(matches);
+  }
+
+  async function loadLists(): Promise<{ payees: Payee[]; accounts: LedgerAccount[] }> {
+    const [payeeList, accountList] = await Promise.all([
+      repos.payees.list({ includeArchived: true }),
+      repos.ledger.listAccounts(),
+    ]);
+    return { payees: payeeList, accounts: accountList };
+  }
+
+  /** Put the matched payee and the one category of that name on freshly parsed rows. */
+  async function matchParsedRows(parsedRows: ImportReviewRow[]) {
+    const names = [...new Set(parsedRows.map((row) => row.payee_name))];
+    const [found, lists] = await Promise.all([matchImportPayees(repos, names), loadLists()]);
+    const matches = new Map(names.map((name, i) => [name, found[i]]));
+    const matched = parsedRows.map((row): ImportReviewRow => {
+      const usable =
+        row.category_name === null ? [] : categoriesNamed(row.category_name, lists.accounts).open;
+      return {
+        ...row,
+        payee_name: matches.get(row.payee_name)?.name ?? row.payee_name,
+        source_payee_label: row.payee_name,
+        ...(usable.length === 1
+          ? { category_id: usable[0].id, category_name: usable[0].name }
+          : undefined),
+      };
+    });
+    return { ...lists, matches, rows: matched };
+  }
+
+  /**
+   * Take new duplicate states only for rows whose checked fields are still the same. Everything
+   * else, the decision included, stays as it is in the newest row.
+   */
+  function takeDedup(checked: ImportReviewRow[], annotated: ImportReviewRow[]) {
+    const results = new Map(
+      checked.map((row, i) => [row.id, { key: dedupKey(row), dedup: annotated[i].dedup }]),
+    );
+    updateRows((current) =>
+      current.map((row) => {
+        const result = results.get(row.id);
+        if (result === undefined || result.key !== dedupKey(row)) return row;
+        checkedKeys.current.set(row.id, result.key);
+        const { dedup } = result;
+        if (dedup.kind !== "potential_duplicate") return { ...row, dedup };
+        const decision = row.dedup.kind === "potential_duplicate" ? row.dedup.decision : null;
+        return { ...row, dedup: { ...dedup, decision } };
+      }),
+    );
+  }
+
+  const hasUncheckedRows = () =>
+    rowsRef.current.some((row) => checkedKeys.current.get(row.id) !== dedupKey(row));
+
+  async function runCheck(run: { again: boolean }): Promise<boolean> {
+    let failure: string | null;
+    setChecking(true);
+    do {
+      run.again = false;
+      failure = null;
+      const checked = rowsRef.current;
+      const { payees: known, matches } = matching.current;
+      try {
+        // A typed name means the payee the commit will send it to.
+        const named = checked.map((row) => ({
+          ...row,
+          payee_name: resolvePayeeName(row.payee_name, known),
+        }));
+        takeDedup(checked, await annotateMatchedRows(repos, named, known, matches));
+      } catch (e) {
+        failure = toUiErrorMessage(e);
+      }
+    } while (run.again);
+    runningCheck.current = null;
+    setChecking(false);
+    setCheckError(failure);
+    return failure === null;
+  }
+
+  /** Check every row again; one check runs at a time. Resolves to false when it failed. */
+  function checkDuplicates(): Promise<boolean> {
+    if (runningCheck.current !== null) {
+      runningCheck.current.again = true;
+      return runningCheck.current.result;
+    }
+    const run = { again: false, result: Promise.resolve(true) };
+    runningCheck.current = run;
+    run.result = runCheck(run);
+    return run.result;
+  }
+
+  /** An edit is finished: check again if it changed what the check depends on. */
+  function finishEdit() {
+    if (hasUncheckedRows()) void checkDuplicates();
+  }
+
+  /** Wait until the newest rows are checked; false when the check failed. */
+  async function settleDuplicates(): Promise<boolean> {
+    while (runningCheck.current !== null || hasUncheckedRows()) {
+      if (!(await (runningCheck.current?.result ?? checkDuplicates()))) return false;
+    }
+    return true;
+  }
 
   async function chooseWorkbook() {
     setError(null);
+    setCheckError(null);
     setStatusMessage(null);
     setArchiveNote(null);
     setWorkbookWarnings([]);
@@ -273,7 +694,13 @@ export function ImportPage({
         }
       }
 
-      const dedupedRows = await annotateImportRowsWithDedup(repos, nextRows);
+      const matched = await matchParsedRows(nextRows);
+      const dedupedRows = await annotateMatchedRows(
+        repos,
+        matched.rows,
+        matched.payees,
+        matched.matches,
+      );
 
       const nextWorkbookWarnings = payload.warnings.map((warning) => {
         if (warning.kind === "skipped_non_year_sheet") {
@@ -282,7 +709,13 @@ export function ImportPage({
         return "Workbook warning detected during read.";
       });
 
-      setRows(dedupedRows);
+      setMatching(matched.payees, matched.matches);
+      setAccounts(matched.accounts);
+      setCategorySetIds(new Set());
+      setCategoryDraft(null);
+      checkedKeys.current = new Map();
+      markChecked(dedupedRows);
+      updateRows(() => dedupedRows);
       setUnparsedCells(nextUnparsed);
       setFilePath(chosenPath);
       setContentHash(nextContentHash);
@@ -297,7 +730,8 @@ export function ImportPage({
   }
 
   function patchRow(id: string, patch: Partial<ImportReviewRow>) {
-    setRows((current) =>
+    if (commitWaits.current) return;
+    updateRows((current) =>
       current.map((row) => {
         if (row.id !== id) return row;
         return { ...row, ...patch };
@@ -305,10 +739,55 @@ export function ImportPage({
     );
   }
 
-  async function refreshDedup() {
-    setRows((current) => current.map((row) => ({ ...row, dedup: { kind: "new" } })));
-    const annotated = await annotateImportRowsWithDedup(repos, rows);
-    setRows(annotated);
+  function setPayee(id: string, name: string) {
+    patchRow(id, { payee_name: name, payee_set_by_user: true });
+  }
+
+  function leavePayee(id: string) {
+    updateRows((current) =>
+      current.map((row) => {
+        if (row.id !== id || row.payee_set_by_user !== true) return row;
+        const name = resolvePayeeName(row.payee_name, payees);
+        return name === row.payee_name ? row : { ...row, payee_name: name };
+      }),
+    );
+    finishEdit();
+  }
+
+  function setCategory(id: string, option: ComboboxOption | null) {
+    patchRow(id, { category_id: option?.id ?? null, category_name: option?.label ?? null });
+    setCategorySetIds((current) => new Set(current).add(id));
+    setCategoryDraft(null);
+  }
+
+  /** Copy the fields the user set on this row to rows of the same workbook name where they are not set. */
+  function applyToSimilar(id: string) {
+    const source = rows.find((row) => row.id === id);
+    if (source?.source_payee_label == null) return;
+    const withPayee = source.payee_set_by_user === true && source.payee_name.trim() !== "";
+    const withCategory = categorySetIds.has(id);
+    const similar = (row: ImportReviewRow) => row.source_payee_label === source.source_payee_label;
+    updateRows((current) =>
+      current.map((row) => {
+        if (row.id === id || !similar(row)) return row;
+        const next = { ...row };
+        if (withPayee && row.payee_set_by_user !== true) {
+          next.payee_name = source.payee_name;
+          next.payee_set_by_user = true;
+        }
+        if (withCategory && !categorySetIds.has(row.id)) {
+          next.category_id = source.category_id;
+          next.category_name = source.category_name;
+        }
+        return next;
+      }),
+    );
+    finishEdit();
+    if (withCategory) {
+      setCategorySetIds(
+        (current) => new Set([...current, ...rows.filter(similar).map((row) => row.id)]),
+      );
+    }
   }
 
   function markSkipUnparsed(id: string) {
@@ -381,8 +860,28 @@ export function ImportPage({
       dedup: { kind: "new" },
     }));
 
-    const deduped = await annotateImportRowsWithDedup(repos, [...rows, ...insertedRows]);
-    setRows(deduped);
+    setError(null);
+    try {
+      const matched = await matchParsedRows(insertedRows);
+      const before = rowsRef.current;
+      const annotated = await annotateMatchedRows(
+        repos,
+        [...before, ...matched.rows],
+        matched.payees,
+        new Map([...matching.current.matches, ...matched.matches]),
+      );
+      setMatching(matched.payees, new Map([...matching.current.matches, ...matched.matches]));
+      setAccounts(matched.accounts);
+      takeDedup(before, annotated.slice(0, before.length));
+      const added = annotated
+        .slice(before.length)
+        .filter((row) => !rowsRef.current.some((existing) => existing.id === row.id));
+      markChecked(added);
+      updateRows((current) => [...current, ...added]);
+    } catch (e) {
+      setError(toUiErrorMessage(e));
+      return;
+    }
 
     setUnparsedCells((current) =>
       current.map((cell) =>
@@ -398,26 +897,56 @@ export function ImportPage({
   }
 
   async function commitImport() {
-    if (!filePath) return;
+    if (!filePath || commitWaits.current) return;
 
     setError(null);
     setStatusMessage(null);
     setArchiveNote(null);
+    commitWaits.current = true;
+    setCommitWaiting(true);
+    onBusyChange?.(true);
+    const checked = await settleDuplicates();
+    setCommitWaiting(false);
+    // The check can have opened a reason; the page shows it next to the button. Nobody sees a
+    // result after the page was left, so nothing is written then.
+    const rows = rowsRef.current;
+    const states = categoryStatesOf(rows, accounts);
+    if (
+      !mounted.current ||
+      !checked ||
+      openReasons(rows, states, unparsedCells, filePath).length > 0
+    ) {
+      commitWaits.current = false;
+      onBusyChange?.(false);
+      return;
+    }
+
     setCommitting(true);
     setCommitProgress(null);
     try {
-      onBusyChange?.(true);
+      // Typed names go to the payee they mean, also when the field was never left.
+      const currentPayees = await repos.payees.list({ includeArchived: true });
       const result = await commitReviewedImport(repos, {
         source_file: filePath,
         content_hash: contentHash,
-        rows,
+        rows: rows.map((row) => ({
+          ...row,
+          payee_name: resolvePayeeName(row.payee_name, currentPayees),
+        })),
         on_progress: setCommitProgress,
       });
 
       setStatusMessage(
         `Imported ${result.inserted_count} rows (${result.skipped_exact_duplicates} exact duplicates skipped, ${result.skipped_potential_duplicates} potential duplicates skipped).`,
       );
+      setCheckError(null);
       setStep("done");
+      // The "New" labels follow the book. The import is done, so a failed reload changes nothing.
+      const lists = await loadLists().catch(() => null);
+      if (lists !== null) {
+        setMatching(lists.payees, matching.current.matches);
+        setAccounts(lists.accounts);
+      }
 
       const accountNames = Array.from(new Set(rows.map((row) => row.account_name.trim())));
       const outcome = await archiveSource({
@@ -428,8 +957,9 @@ export function ImportPage({
       });
       setArchiveNote(archiveFeedback(outcome));
     } catch (e) {
-      setError(toUiErrorMessage(e));
+      setError(withCellNames(toUiErrorMessage(e), rows));
     } finally {
+      commitWaits.current = false;
       onBusyChange?.(false);
       setCommitting(false);
       setCommitProgress(null);
@@ -442,6 +972,9 @@ export function ImportPage({
   );
   const totalCents = useMemo(() => rows.reduce((sum, row) => sum + row.amount_cents, 0), [rows]);
   const busy = loading || committing;
+  const busyOrWaiting = busy || commitWaiting;
+  /** The commit works on the rows as shown, so they cannot change until it is done. */
+  const rowsLocked = committing || commitWaiting;
 
   function editUnparsed(id: string, value: string) {
     setUnparsedCells((current) =>
@@ -490,6 +1023,7 @@ export function ImportPage({
           <Button
             size="sm"
             disabled={cell.state !== "pending"}
+            aria-label={`Reparse ${unparsedCoordLabel(cell)}`}
             onClick={() => void reparseUnparsed(cell.id)}
           >
             Reparse
@@ -497,6 +1031,7 @@ export function ImportPage({
           <Button
             size="sm"
             disabled={cell.state !== "pending"}
+            aria-label={`Skip cell ${unparsedCoordLabel(cell)}`}
             onClick={() => markSkipUnparsed(cell.id)}
           >
             Skip cell
@@ -506,19 +1041,65 @@ export function ImportPage({
     },
   ];
 
+  /** How the payee was set; an exact match says nothing. */
+  function payeeStatus(row: ImportReviewRow): string | null {
+    if (row.payee_name.trim() === "") return null;
+    if (!payeeKeys.has(nameKey(row.payee_name))) return "New payee";
+    if (row.payee_set_by_user === true || row.source_payee_label == null) return null;
+    const kind = payeeMatches.get(row.source_payee_label)?.kind;
+    return kind === "strong" ? "Matched" : kind === "remembered" ? "Remembered" : null;
+  }
+
   const rowColumns: Array<DataTableColumn<ImportReviewRow>> = [
     { id: "source", header: "Source", cell: (row) => rowCoordLabel(row), width: "md" },
     {
       id: "payee",
       header: "Payee",
       width: "lg",
-      cell: (row) => (
-        <TextInput
-          aria-label={`Payee for ${rowCoordLabel(row)}`}
-          value={row.payee_name}
-          onChange={(e) => patchRow(row.id, { payee_name: e.currentTarget.value })}
-        />
-      ),
+      cell: (row) => {
+        const source = row.source_payee_label ?? null;
+        const describedBy = `${hintId}-payee-${row.id}`;
+        const similar = similarCounts.get(row.id) ?? 0;
+        const status = payeeStatus(row);
+        const applyText = `Apply to ${similar} similar ${similar === 1 ? "row" : "rows"}`;
+        return (
+          <div className="import-picker" onBlur={() => leavePayee(row.id)}>
+            <Combobox
+              label={`Payee for ${rowCoordLabel(row)}`}
+              value={row.payee_name}
+              onChange={(text) => setPayee(row.id, text)}
+              onSelect={finishEdit}
+              onCreate={(text) => {
+                setPayee(row.id, resolvePayeeName(text, payees));
+                finishEdit();
+              }}
+              searchGroups={false}
+              disabled={rowsLocked}
+              options={
+                (source === null ? undefined : payeeOptions.byLabel.get(source)) ?? payeeOptions.all
+              }
+              describedBy={describedBy}
+              title={row.payee_name}
+            />
+            <div id={describedBy} className="import-hint">
+              {status !== null && <span className="import-tag">{status}</span>}
+              {source !== null && source !== row.payee_name && (
+                <span>{`From workbook: ${source}`}</span>
+              )}
+            </div>
+            {similar > 0 && (
+              <Button
+                size="sm"
+                disabled={rowsLocked}
+                aria-label={`${applyText} for ${rowCoordLabel(row)}`}
+                onClick={() => applyToSimilar(row.id)}
+              >
+                {applyText}
+              </Button>
+            )}
+          </div>
+        );
+      },
     },
     {
       id: "account",
@@ -528,35 +1109,92 @@ export function ImportPage({
         <TextInput
           aria-label={`Account for ${rowCoordLabel(row)}`}
           value={row.account_name}
+          disabled={rowsLocked}
           onChange={(e) => patchRow(row.id, { account_name: e.currentTarget.value })}
+          onBlur={finishEdit}
         />
       ),
     },
     {
       id: "category",
       header: "Category",
-      width: "md",
-      cell: (row) => (
-        <TextInput
-          aria-label={`Category for ${rowCoordLabel(row)}`}
-          value={row.category_name ?? ""}
-          onChange={(e) => {
-            const value = e.currentTarget.value;
-            patchRow(row.id, { category_name: value.trim().length > 0 ? value : null });
-          }}
-        />
-      ),
+      width: "lg",
+      cell: (row) => {
+        const committed = row.category_name ?? "";
+        const describedBy = `${hintId}-category-${row.id}`;
+        const state = categoryStates.get(row.id) ?? "ok";
+        const problem =
+          (state === "ambiguous" || state === "own-account") && !willBeSkipped(row) ? state : null;
+        const chosen =
+          row.category_id == null ? undefined : categoryOptionById.get(row.category_id);
+        return (
+          <div className="import-picker">
+            <div className="import-picker__row">
+              <Combobox
+                mode="select"
+                disabled={rowsLocked}
+                label={`Category for ${rowCoordLabel(row)}`}
+                value={categoryDraft?.id === row.id ? categoryDraft.text : committed}
+                onChange={(text) =>
+                  setCategoryDraft(text === committed ? null : { id: row.id, text })
+                }
+                onSelect={(option) => setCategory(row.id, option)}
+                options={categoryOptionsFor.get(row.account_name) ?? allCategoryOptions}
+                selectedId={row.category_id ?? null}
+                invalid={problem !== null}
+                describedBy={describedBy}
+                emptyText="No matching category"
+                title={committed}
+              />
+              {row.category_name !== null && (
+                <IconButton
+                  size="sm"
+                  label={`Clear category for ${rowCoordLabel(row)}`}
+                  icon={<X size={14} />}
+                  disabled={rowsLocked}
+                  onClick={(e) => {
+                    // The button goes away, so keep the focus in this cell.
+                    e.currentTarget.parentElement?.querySelector("input")?.focus();
+                    setCategory(row.id, null);
+                  }}
+                />
+              )}
+            </div>
+            <div id={describedBy} className="import-hint">
+              {state === "new" && <span className="import-tag">New category</span>}
+              {problem === "ambiguous" && (
+                <span className="import-cell-error">
+                  Several categories have this name. Choose one.
+                </span>
+              )}
+              {problem === "own-account" && (
+                <span className="import-cell-error">
+                  This is the row’s own account. Choose another.
+                </span>
+              )}
+              {chosen !== undefined && state === "ok" && <span>{chosen.hint ?? chosen.group}</span>}
+            </div>
+          </div>
+        );
+      },
     },
     {
       id: "date",
       header: "Date",
       width: "md",
       cell: (row) => (
-        <DateInput
-          aria-label={`Date for ${rowCoordLabel(row)}`}
-          value={row.date}
-          onChange={(iso) => patchRow(row.id, { date: iso })}
-        />
+        <div onBlur={finishEdit}>
+          <DateInput
+            aria-label={`Date for ${rowCoordLabel(row)}`}
+            value={row.date}
+            disabled={rowsLocked}
+            onChange={(iso) => {
+              patchRow(row.id, { date: iso });
+              // A date from the calendar is a finished edit; an emptied field is not.
+              if (iso !== "") finishEdit();
+            }}
+          />
+        </div>
       ),
     },
     {
@@ -570,12 +1208,14 @@ export function ImportPage({
           inputMode="decimal"
           aria-label={`Amount for ${rowCoordLabel(row)}`}
           value={formatCents(row.amount_cents, { currency: false })}
+          disabled={rowsLocked}
           onChange={(e) => {
             const parsed = parseCurrencyToCents(e.currentTarget.value.trim().replace(/^\+/, ""));
             if (parsed !== null) {
               patchRow(row.id, { amount_cents: parsed });
             }
           }}
+          onBlur={finishEdit}
         />
       ),
     },
@@ -594,6 +1234,7 @@ export function ImportPage({
             <Select
               aria-label={`Duplicate decision for ${rowCoordLabel(row)}`}
               value={row.dedup.decision ?? ""}
+              disabled={rowsLocked}
               onChange={(e) => {
                 const decision = e.currentTarget.value;
                 patchRow(row.id, {
@@ -631,9 +1272,27 @@ export function ImportPage({
         ]}
       />
 
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-      {statusMessage !== null && <InlineAlert tone="success">{statusMessage}</InlineAlert>}
-      {archiveNote !== null && (
+      {error !== null && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      )}
+      {checkError !== null && (
+        <InlineAlert tone="error" onDismiss={() => setCheckError(null)}>
+          {checkError}
+        </InlineAlert>
+      )}
+      <Toast
+        message={statusMessage}
+        durationMs={TOAST_LONG_DURATION_MS}
+        onDismiss={() => setStatusMessage(null)}
+      />
+      <Toast
+        message={archiveNote?.tone === "success" ? archiveNote.text : null}
+        durationMs={TOAST_LONG_DURATION_MS}
+        onDismiss={() => setArchiveNote(null)}
+      />
+      {archiveNote !== null && archiveNote.tone !== "success" && (
         <InlineAlert tone={archiveNote.tone}>{archiveNote.text}</InlineAlert>
       )}
 
@@ -641,19 +1300,28 @@ export function ImportPage({
         <div className="import-actions">
           <Button
             variant={step === "review" ? "secondary" : "primary"}
-            disabled={busy}
+            disabled={busyOrWaiting}
             onClick={() => void chooseWorkbook()}
           >
             {loading ? "Loading workbook…" : "Choose workbook"}
           </Button>
           {step === "review" && (
-            <Button disabled={busy} onClick={() => void refreshDedup()}>
+            <Button disabled={busyOrWaiting} onClick={() => void checkDuplicates()}>
               Refresh duplicate check
             </Button>
           )}
-          <Button variant="primary" disabled={commitDisabled} onClick={() => void commitImport()}>
+          <Button
+            variant="primary"
+            disabled={commitDisabled}
+            aria-describedby={commitReasonId}
+            onClick={() => void commitImport()}
+          >
             {committing ? "Committing…" : "Commit import"}
           </Button>
+          <ActionReason id={commitReasonId} className="import-reason">
+            {commitReasons.join(" ")}
+          </ActionReason>
+          {checking && <span role="status">Checking for duplicates…</span>}
           {busy && <Spinner label={loading ? "Loading workbook" : "Committing import"} />}
         </div>
 
@@ -692,22 +1360,6 @@ export function ImportPage({
           Workbook warning: {warning}
         </InlineAlert>
       ))}
-
-      {unresolvedUnparsedCount > 0 && (
-        <InlineAlert tone="warning">
-          {unresolvedUnparsedCount} unparsed cell(s) must be fixed or skipped before commit.
-        </InlineAlert>
-      )}
-      {unresolvedPotentialDuplicates > 0 && (
-        <InlineAlert tone="warning">
-          {unresolvedPotentialDuplicates} potential duplicate row(s) require keep/skip decisions.
-        </InlineAlert>
-      )}
-      {rowValidationErrors > 0 && (
-        <InlineAlert tone="warning">
-          {rowValidationErrors} row(s) have invalid required fields.
-        </InlineAlert>
-      )}
 
       {unparsedCells.length > 0 && (
         <Card title="Unparsed cells" className="import-unparsed">

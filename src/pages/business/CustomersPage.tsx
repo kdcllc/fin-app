@@ -19,6 +19,8 @@ import {
   Checkbox,
   TextInput,
   type DataTableColumn,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
   archiveCustomer,
@@ -634,19 +636,21 @@ export function CustomersPage({ repos }: BusinessPageProps) {
         }
       />
       <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
-      {notice !== null && (
-        <InlineAlert tone="success">
-          <span className="collections-notice">
-            {notice}
-            {notePath !== null && (
-              <Button size="sm" onClick={() => void reveal(notePath)}>
-                Reveal in folder
-              </Button>
-            )}
-          </span>
+      <Toast
+        message={notice}
+        durationMs={TOAST_LONG_DURATION_MS}
+        action={
+          notePath !== null
+            ? { label: "Reveal in folder", onClick: () => void reveal(notePath) }
+            : undefined
+        }
+        onDismiss={() => setNotice(null)}
+      />
+      {pageError !== null && (
+        <InlineAlert tone="error" onDismiss={() => setPageError(null)}>
+          {pageError}
         </InlineAlert>
       )}
-      {pageError !== null && <InlineAlert tone="error">{pageError}</InlineAlert>}
       <div className="toolbar-row">
         <Field label="Filter customers">
           <TextInput value={filter} onChange={(e) => setFilter(e.target.value)} />

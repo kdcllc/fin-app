@@ -42,7 +42,13 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
   const blocked = isTabBlocked(tab, bookPath, probe, probing);
   const blockingReason = tabBlockingReason(bookPath, probe, probing);
 
-  function handleTabChange(nextTab: GnuCashTab) {
+  /** The one way to change tab: leaving a tab clears the message it showed. */
+  function switchTab(nextTab: GnuCashTab) {
+    if (nextTab !== tab) {
+      if (tab === "link") link.clearLinkNotice();
+      else if (tab === "import") imp.clearImportStatus();
+      else if (tab === "full-import") full.clearFullResult();
+    }
     setTab(nextTab);
     if (nextTab === "mapping" && !isTabBlocked(nextTab, bookPath, probe, probing)) {
       void mapping.loadMappingData();
@@ -54,7 +60,7 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
   }
 
   function handleRelink() {
-    setTab("link");
+    switchTab("link");
     void handleChooseBook();
   }
 
@@ -66,7 +72,7 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
         idPrefix={ID_PREFIX}
         tabs={TABS}
         selectedId={tab}
-        onSelect={(id) => handleTabChange(id as GnuCashTab)}
+        onSelect={(id) => switchTab(id as GnuCashTab)}
       />
       <TabPanel idPrefix={ID_PREFIX} id="link" selected={tab === "link"}>
         <LinkTab link={link} onChoose={() => void handleChooseBook()} />
@@ -90,7 +96,7 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
         />
       </TabPanel>
       <TabPanel idPrefix={ID_PREFIX} id="full-import" selected={tab === "full-import"}>
-        <FullImportTab full={full} bookPath={bookPath} onOpenLink={() => setTab("link")} />
+        <FullImportTab full={full} bookPath={bookPath} onOpenLink={() => switchTab("link")} />
       </TabPanel>
     </section>
   );

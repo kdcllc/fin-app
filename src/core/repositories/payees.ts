@@ -6,8 +6,10 @@ import {
   PayeeMergeError,
   ValidationError,
 } from "../errors";
+import { statementNameKey } from "../payee-key";
 import { buildUpdate } from "./helpers";
 import { createLedgerRepo, type LedgerRepo } from "./ledger";
+import { aliasInsertIfAbsentStatement } from "./payee-aliases";
 
 interface PayeeRow {
   id: number;
@@ -38,7 +40,9 @@ export interface PayeesRepo {
   delete(id: number): Promise<boolean>;
   /**
    * Reassign all payments from source payee to survivor payee, then archive
-   * the source payee.
+   * the source payee. The survivor also takes the source's aliases and its own
+   * name as an alias (unless another live payee's name has the same key),
+   * so a later import does not create the source again.
    */
   merge(survivorId: number, sourceId: number): Promise<{ reassignedPayments: number }>;
 }
@@ -215,6 +219,22 @@ export function createPayeesRepo(
           survivorId,
           sourceId,
         ]);
+
+        await txDb.execute("UPDATE payee_aliases SET payee_id = ? WHERE payee_id = ?", [
+          survivorId,
+          sourceId,
+        ]);
+
+        const nameKey = statementNameKey(source.name);
+        const others = await txDb.select<{ name: string }>(
+          "SELECT name FROM payees WHERE archived = 0 AND id NOT IN (?, ?)",
+          [survivorId, sourceId],
+        );
+        // A key another live payee shares ("Loan 1111", "Loan 3333") does not mean the survivor.
+        if (nameKey !== null && !others.some((p) => statementNameKey(p.name) === nameKey)) {
+          const remember = aliasInsertIfAbsentStatement(nameKey, survivorId);
+          await txDb.execute(remember.sql, remember.params);
+        }
 
         await txDb.execute("UPDATE payees SET archived = 1 WHERE id = ?", [sourceId]);
 

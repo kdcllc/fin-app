@@ -14,6 +14,7 @@ import {
   StatCard,
   TextInput,
   type DataTableColumn,
+  Toast,
 } from "../components";
 import { parseCurrencyToCents } from "../ui-format";
 import {
@@ -463,8 +464,12 @@ export function DashboardPage({
         }
       />
 
-      {status && <InlineAlert tone="success">{status}</InlineAlert>}
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      <Toast message={status} onDismiss={() => setStatus(null)} />
+      {error && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      )}
       {dashboardCards(INSTALLED_MODULES).map((card) => (
         <ModuleSlot key={card.id} modules={INSTALLED_MODULES} slot={card}>
           <card.component repos={repos} onOpenPage={onOpenPage} />

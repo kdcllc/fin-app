@@ -130,6 +130,6 @@ describe("register layout", () => {
   it("does not clip combobox lists in entry rows", () => {
     expect(rule(".register-grid td").overflow).toBeUndefined();
     expect(rule(".register-row:not(.register-entry) td").overflow).toBe("hidden");
-    expect(rule(".register-combobox__list")["z-index"]).toBe("var(--z-dropdown)");
+    expect(css).not.toContain("register-combobox");
   });
 });

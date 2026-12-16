@@ -882,7 +882,11 @@ export function ReportsPage({
       )}
       {viewError && <InlineAlert tone="error">{viewError}</InlineAlert>}
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
-      {exportError && <InlineAlert tone="error">{exportError}</InlineAlert>}
+      {exportError && (
+        <InlineAlert tone="error" onDismiss={() => setExportError(null)}>
+          {exportError}
+        </InlineAlert>
+      )}
 
       {loadState === "loading" && (
         <div className="reports-loading">

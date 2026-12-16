@@ -71,6 +71,7 @@ import { createLedgerRepo, type LedgerRepo } from "./repositories/ledger";
 import { createImportLogRepo, type ImportLogRepo } from "./repositories/import-log";
 import { createPaymentsRepo, type PaymentsRepo } from "./repositories/payments";
 import { createPayeesRepo, type PayeesRepo } from "./repositories/payees";
+import { createPayeeAliasesRepo, type PayeeAliasesRepo } from "./repositories/payee-aliases";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
 import { createInvoicesRepo } from "./repositories/invoices";
@@ -217,6 +218,11 @@ export type { CategoriesRepo } from "./repositories/categories";
 export type { ImportLogRepo } from "./repositories/import-log";
 export type { PaymentFilter, PaymentsRepo } from "./repositories/payments";
 export type { PayeesRepo } from "./repositories/payees";
+export { statementNameKey } from "./payee-key";
+export { matchImportPayees, matchPayee } from "./payee-match";
+export type { PayeeMatch, PayeeMatchCandidate } from "./payee-match";
+export { aliasUpsertStatement } from "./repositories/payee-aliases";
+export type { PayeeAliasMatch, PayeeAliasesRepo } from "./repositories/payee-aliases";
 export type { RecurringBillsRepo } from "./repositories/recurring-bills";
 export {
   ACCOUNT_VIEW_PRESETS,
@@ -382,10 +388,15 @@ export {
   MAX_TOOL_ROUNDS,
   TAX_DISCLAIMER,
   cancelAgentTurn,
+  isNoAnswerText,
   runAgentTurn,
   toolResultMessage,
 } from "./agent-loop";
 export type { AgentAnswer, AgentEvent, AgentLoopDeps, AgentTurnInput } from "./agent-loop";
+export { clarifyQuestion } from "./ask-clarify";
+export type { ClarifyInput, ClarifyRecentMessage, ClarifyResult } from "./ask-clarify";
+export type { AskAttachment } from "./ask-attachments";
+export { attachedLine, buildAttachments } from "./ask-attachments";
 export type { StatementCommitInput, StatementsRepo } from "./repositories/statements";
 export {
   DEFAULT_MATCH_WINDOW_DAYS,
@@ -421,6 +432,8 @@ export {
   csvMappingFitsTable,
   parseCsvTable,
 } from "./statement-csv";
+export { flipStatementLines, sectionDirection } from "./statement-direction";
+export type { SectionDirection } from "./statement-direction";
 export { isOfx, parseOfx } from "./statement-ofx";
 export { decodeStatementBytes, sha256Hex } from "./statement-text";
 export {
@@ -429,6 +442,7 @@ export {
   parseStatementFile,
   planStatementImport,
   suggestAccountForStatement,
+  suggestCounterpart,
   suggestCsvProfile,
   undoStatementImport,
 } from "./statement-import";
@@ -588,6 +602,7 @@ export interface Repositories {
   importLog: ImportLogRepo;
   ledger: LedgerRepo;
   payees: PayeesRepo;
+  payeeAliases: PayeeAliasesRepo;
   payments: PaymentsRepo;
   quickbooks: QuickbooksRepo;
   recurringBills: RecurringBillsRepo;
@@ -629,6 +644,7 @@ export function createRepositories(db: Database): Repositories {
       importLog: createImportLogRepo(database),
       ledger,
       payees: createPayeesRepo(database, ledger),
+      payeeAliases: createPayeeAliasesRepo(database),
       payments: createPaymentsRepo(database, ledger),
       quickbooks: createQuickbooksRepo(database),
       recurringBills: createRecurringBillsRepo(database),
