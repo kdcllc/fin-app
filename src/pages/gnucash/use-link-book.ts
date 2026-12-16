@@ -65,6 +65,9 @@ export function useLinkBook(pickBookPath?: () => Promise<string | null>) {
     };
   }, [refreshProbe]);
 
+  const clearLinkNotice = useCallback(() => setLinkNotice(null), []);
+  const clearLinkError = useCallback(() => setLinkError(null), []);
+
   /** Resolves true when a new book (sqlite3 or XML) was linked. */
   async function chooseBook(): Promise<boolean> {
     setLinkError(null);
@@ -136,6 +139,8 @@ export function useLinkBook(pickBookPath?: () => Promise<string | null>) {
     linkLoading,
     linkError,
     linkNotice,
+    clearLinkNotice,
+    clearLinkError,
     probing,
     chooseBook,
   };

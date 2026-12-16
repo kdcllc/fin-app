@@ -1,7 +1,9 @@
 import type { BatchStatement, SqlValue } from "./db";
 import type { Account, AccountKind, Category, Payee, XlsxBusinessKey } from "./entities";
-import type { XlsxIdentityRow } from "./repositories/ledger";
+import type { XlsxCellKey, XlsxIdentityRow } from "./repositories/ledger";
 import type { Repositories } from "./index";
+import { statementNameKey } from "./payee-key";
+import { aliasUpsertStatement } from "./repositories/payee-aliases";
 
 export type DuplicateDecision = "keep" | "skip";
 
@@ -24,6 +26,12 @@ export interface ImportReviewRow {
   occurrence_index: number;
   memo: string | null;
   dedup: ImportDedupState;
+  /** An exact category account; absent or null = resolve `category_name` by name. */
+  category_id?: number | null;
+  /** The label as written in the workbook; absent or null = no alias is remembered. */
+  source_payee_label?: string | null;
+  /** The user chose this row's payee; only then is `source_payee_label` remembered. Absent = false. */
+  payee_set_by_user?: boolean;
 }
 
 /**
@@ -74,6 +82,10 @@ function addUniqueByName<T extends { name: string }>(map: Map<string, T>, items:
 
 interface EntityMaps {
   payeesByName: Map<string, Payee>;
+  /** Live payees by their exact name, so a case twin never takes a row meant for the other. */
+  livePayeesByExactName: Map<string, Payee>;
+  /** Every payee id (live and archived) per name key, for duplicate detection. */
+  payeeIdsByName: Map<string, number[]>;
   accountsByName: Map<string, Account>;
   categoriesByName: Map<string, Category>;
 }
@@ -93,11 +105,47 @@ async function loadEntityMaps(repos: Repositories): Promise<EntityMaps> {
   const accountsByName = new Map<string, Account>();
   const categoriesByName = new Map<string, Category>();
 
-  addUniqueByName(payeesByName, payees);
+  // A live payee wins over an archived namesake (after a merge, the survivor is the live one).
+  addUniqueByName(payeesByName, [
+    ...payees.filter((p) => !p.archived),
+    ...payees.filter((p) => p.archived),
+  ]);
+  const livePayeesByExactName = new Map<string, Payee>();
+  const payeeIdsByName = new Map<string, number[]>();
+  for (const payee of payees) {
+    const exact = payee.name.trim();
+    if (!payee.archived && !livePayeesByExactName.has(exact)) {
+      livePayeesByExactName.set(exact, payee);
+    }
+    const key = keyOf(payee.name);
+    const ids = payeeIdsByName.get(key);
+    if (ids) ids.push(payee.id);
+    else payeeIdsByName.set(key, [payee.id]);
+  }
   addUniqueByName(accountsByName, accounts);
   addUniqueByName(categoriesByName, categories);
 
-  return { payeesByName, accountsByName, categoriesByName };
+  return {
+    payeesByName,
+    livePayeesByExactName,
+    payeeIdsByName,
+    accountsByName,
+    categoriesByName,
+  };
+}
+
+/**
+ * The payees a row may already be recorded under: every payee, live or archived, named like its
+ * payee or its workbook label.
+ */
+function payeeIdsOf(row: ImportReviewRow, maps: EntityMaps): number[] {
+  const ids = new Set<number>();
+  const names = [row.payee_name, row.source_payee_label ?? null];
+  for (const name of names) {
+    if (name === null || name.trim() === "") continue;
+    for (const id of maps.payeeIdsByName.get(keyOf(name)) ?? []) ids.add(id);
+  }
+  return [...ids];
 }
 
 function businessKeyOf(
@@ -124,18 +172,19 @@ async function loadExistingXlsxMatches(
   const keys: XlsxBusinessKey[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    const payee = maps.payeesByName.get(keyOf(row.payee_name));
     const account = maps.accountsByName.get(keyOf(row.account_name));
-    if (!payee || !account) continue;
-    const key = businessKeyOf(payee.id, account.id, row.date, row.amount_cents);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    keys.push({
-      payee_id: payee.id,
-      account_id: account.id,
-      date: row.date,
-      amount_cents: row.amount_cents,
-    });
+    if (!account) continue;
+    for (const payeeId of payeeIdsOf(row, maps)) {
+      const key = businessKeyOf(payeeId, account.id, row.date, row.amount_cents);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      keys.push({
+        payee_id: payeeId,
+        account_id: account.id,
+        date: row.date,
+        amount_cents: row.amount_cents,
+      });
+    }
   }
 
   const matches = await repos.ledger.listXlsxIdentities(keys);
@@ -167,12 +216,14 @@ function classifyAgainstExisting(
   maps: EntityMaps,
   existingByKey: Map<string, XlsxIdentityRow[]>,
 ): ComputedDedupState {
-  const payee = maps.payeesByName.get(keyOf(row.payee_name));
   const account = maps.accountsByName.get(keyOf(row.account_name));
-  if (!payee || !account) return { kind: "new" };
+  const payeeIds = payeeIdsOf(row, maps);
+  if (payeeIds.length === 0 || !account) return { kind: "new" };
 
-  const matches =
-    existingByKey.get(businessKeyOf(payee.id, account.id, row.date, row.amount_cents)) ?? [];
+  const matches = payeeIds.flatMap(
+    (payeeId) =>
+      existingByKey.get(businessKeyOf(payeeId, account.id, row.date, row.amount_cents)) ?? [],
+  );
   if (matches.length === 0) return { kind: "new" };
 
   const hasExactMatch = matches.some(
@@ -187,15 +238,97 @@ function classifyAgainstExisting(
   return { kind: "potential_duplicate", match_count: matches.length };
 }
 
+function cellKeyOf(row: ImportReviewRow, maps: EntityMaps): string {
+  const account = maps.accountsByName.get(keyOf(row.account_name));
+  return JSON.stringify([
+    account?.id ?? null,
+    row.date,
+    row.amount_cents,
+    row.source_sheet,
+    row.source_row,
+    row.source_col,
+    row.occurrence_index,
+  ]);
+}
+
+/**
+ * For rows the payee lookup found nothing for: one batched query for xlsx transactions on the same
+ * account, date, amount and source cell, whatever their payee. The answer is only ever
+ * `potential_duplicate` — a row inserted above an old one can land on the old cell with the same
+ * date and amount, so a cell match never proves an exact duplicate. Skipped when no row needs it.
+ */
+async function loadCellMatches(
+  repos: Repositories,
+  rows: ImportReviewRow[],
+  payeeStates: ComputedDedupState[],
+  maps: EntityMaps,
+): Promise<Map<string, ComputedDedupState>> {
+  const keys: XlsxCellKey[] = [];
+  rows.forEach((row, index) => {
+    if (payeeStates[index].kind !== "new") return;
+    const account = maps.accountsByName.get(keyOf(row.account_name));
+    if (!account) return;
+    keys.push({
+      account_id: account.id,
+      date: row.date,
+      amount_cents: row.amount_cents,
+      source_sheet: row.source_sheet,
+      source_row: row.source_row,
+      source_col: row.source_col,
+      occurrence_index: row.occurrence_index,
+    });
+  });
+  const result = new Map<string, ComputedDedupState>();
+  if (keys.length === 0) return result;
+
+  const counts = new Map<string, number>();
+  for (const identity of await repos.ledger.listXlsxIdentitiesByCell(keys)) {
+    const key = JSON.stringify([
+      identity.import_account_id,
+      identity.date,
+      identity.import_amount_cents,
+      identity.source_sheet,
+      identity.source_row,
+      identity.source_col,
+      identity.occurrence_index,
+    ]);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const [key, matchCount] of counts) {
+    result.set(key, { kind: "potential_duplicate", match_count: matchCount });
+  }
+  return result;
+}
+
+/**
+ * The one duplicate classification the review and the commit share: the payee lookup first, then
+ * the source-cell lookup for the rows it found nothing for.
+ */
+async function computeDedupStates(
+  repos: Repositories,
+  rows: ImportReviewRow[],
+  maps: EntityMaps,
+): Promise<ComputedDedupState[]> {
+  const existingByKey = await loadExistingXlsxMatches(repos, rows, maps);
+  const payeeStates = rows.map((row) => classifyAgainstExisting(row, maps, existingByKey));
+  const cellMatches = await loadCellMatches(repos, rows, payeeStates, maps);
+  // A payee match keeps its result and wins; the cell lookup only answers rows it found nothing for.
+  return rows.map((row, index) =>
+    payeeStates[index].kind === "new"
+      ? (cellMatches.get(cellKeyOf(row, maps)) ?? payeeStates[index])
+      : payeeStates[index],
+  );
+}
+
 export async function annotateImportRowsWithDedup(
   repos: Repositories,
   rows: ImportReviewRow[],
 ): Promise<ImportReviewRow[]> {
   const maps = await loadEntityMaps(repos);
-  const existingByKey = await loadExistingXlsxMatches(repos, rows, maps);
+  const states = await computeDedupStates(repos, rows, maps);
 
-  return rows.map((row) => {
-    const state = classifyAgainstExisting(row, maps, existingByKey);
+  return rows.map((row, index) => {
+    const state = states[index];
     if (state.kind === "potential_duplicate") {
       const priorDecision = row.dedup.kind === "potential_duplicate" ? row.dedup.decision : null;
       return {
@@ -231,7 +364,8 @@ function assertCommitable(rows: ImportReviewRow[]): void {
 /**
  * How a statement binds an entity id: a known integer id for entities that
  * already exist, or the exact name this batch inserts, resolved by a
- * deterministic scalar subquery (`SELECT MIN(id) ... WHERE name = ?`) that is
+ * deterministic scalar subquery (`SELECT MAX(id) ... WHERE name = ?` for payees, so the row this batch
+ * just inserted wins over any namesake, matching the alias writer; `MIN(id)` for accounts) that is
  * restricted to the entity's own account type, so a category and a funding
  * account sharing a name never resolve to each other. The tables have no
  * UNIQUE name constraint, so `INSERT OR IGNORE` is not a dedup mechanism here
@@ -242,7 +376,7 @@ type EntityRef = { id: number } | { pendingName: string };
 type EntityTable = "payees" | "funding" | "category";
 
 const ENTITY_LOOKUP_SQL: Record<EntityTable, string> = {
-  payees: "SELECT MIN(id) FROM payees WHERE name = ?",
+  payees: "SELECT MAX(id) FROM payees WHERE name = ?",
   funding:
     "SELECT MIN(id) FROM accounts WHERE name = ? AND type IN ('ASSET', 'LIABILITY') AND placeholder = 0 AND system_role IS NULL",
   category:
@@ -255,7 +389,7 @@ function entityRefSql(
 ): { expr: string; param: SqlValue } {
   if (ref === null) return { expr: "?", param: null };
   if ("id" in ref) return { expr: "?", param: ref.id };
-  // MIN(id) as a determinism guard should duplicate names ever exist.
+  // MAX(id) for payees / MIN(id) for accounts as a determinism guard should duplicate names exist.
   return { expr: `(${ENTITY_LOOKUP_SQL[table]})`, param: ref.pendingName };
 }
 
@@ -288,7 +422,9 @@ function buildCommitStatements(
   const pendingCategories = new Map<string, string>();
 
   function payeeRef(row: ImportReviewRow): EntityRef {
-    const existing = maps.payeesByName.get(keyOf(row.payee_name));
+    const existing =
+      maps.livePayeesByExactName.get(row.payee_name.trim()) ??
+      maps.payeesByName.get(keyOf(row.payee_name));
     if (existing) return { id: existing.id };
     const key = keyOf(row.payee_name);
     let pendingName = pendingPayees.get(key);
@@ -319,6 +455,7 @@ function buildCommitStatements(
   }
 
   function categoryRef(row: ImportReviewRow): EntityRef | null {
+    if (row.category_id !== undefined && row.category_id !== null) return { id: row.category_id };
     if (row.category_name === null || row.category_name.trim().length === 0) return null;
     const existing = maps.categoriesByName.get(keyOf(row.category_name));
     if (existing) return { id: existing.id };
@@ -336,9 +473,12 @@ function buildCommitStatements(
     return { pendingName };
   }
 
+  const payeeRefByRow = new Map<string, EntityRef>();
   let paymentInsertCount = 0;
   for (const row of rowsToInsert) {
-    const payee = entityRefSql(payeeRef(row), "payees");
+    const payeeEntity = payeeRef(row);
+    const payee = entityRefSql(payeeEntity, "payees");
+    payeeRefByRow.set(row.id, payeeEntity);
     const account = entityRefSql(accountRef(row), "funding");
     const category = entityRefSql(categoryRef(row), "category");
     // A row without a category lands on the Uncategorized account.
@@ -398,6 +538,29 @@ function buildCommitStatements(
     }
   }
 
+  // Remember workbook labels only where the user set the payee; conflicting rows write nothing.
+  const finals = new Map<string, Map<string, EntityRef>>();
+  for (const row of rowsToInsert) {
+    if (row.payee_set_by_user !== true) continue;
+    const key = statementNameKey(row.source_payee_label ?? null);
+    const ref = payeeRefByRow.get(row.id);
+    if (key === null || ref === undefined) continue;
+    const refKey = "id" in ref ? `id:${ref.id}` : `name:${ref.pendingName}`;
+    const byRef = finals.get(key) ?? new Map<string, EntityRef>();
+    byRef.set(refKey, ref);
+    finals.set(key, byRef);
+  }
+  for (const [aliasKey, byRef] of finals) {
+    if (byRef.size !== 1) continue;
+    const [ref] = byRef.values();
+    statements.push(
+      aliasUpsertStatement(
+        aliasKey,
+        "id" in ref ? { payee_id: ref.id } : { name: ref.pendingName },
+      ),
+    );
+  }
+
   statements.push({
     sql: "INSERT INTO import_log (source_file, content_hash, row_count) VALUES (?, ?, ?)",
     params: [input.source_file, input.content_hash, input.rows.length],
@@ -428,13 +591,13 @@ export async function commitReviewedImport(
   const maps = await loadEntityMaps(repos);
 
   reportProgress("annotating");
-  const existingByKey = await loadExistingXlsxMatches(repos, input.rows, maps);
+  const commitTimeStates = await computeDedupStates(repos, input.rows, maps);
 
   let skippedExactDuplicates = 0;
   let skippedPotentialDuplicates = 0;
   const rowsToInsert: ImportReviewRow[] = [];
 
-  for (const row of input.rows) {
+  for (const [index, row] of input.rows.entries()) {
     if (row.dedup.kind === "exact_duplicate") {
       skippedExactDuplicates += 1;
       continue;
@@ -445,7 +608,7 @@ export async function commitReviewedImport(
     }
 
     // Re-classify against current DB state: review annotations can be stale.
-    const commitTimeState = classifyAgainstExisting(row, maps, existingByKey);
+    const commitTimeState = commitTimeStates[index];
     if (commitTimeState.kind === "exact_duplicate") {
       skippedExactDuplicates += 1;
       continue;
@@ -460,6 +623,23 @@ export async function commitReviewedImport(
     }
 
     rowsToInsert.push(row);
+  }
+
+  // Explicit category accounts are checked before anything is written.
+  for (const row of rowsToInsert) {
+    if (row.category_id === undefined || row.category_id === null) continue;
+    const category = await repos.ledger.getAccount(row.category_id);
+    const own = maps.accountsByName.get(keyOf(row.account_name));
+    if (
+      category === null ||
+      category.archived ||
+      category.placeholder ||
+      (own !== undefined && own.id === row.category_id)
+    ) {
+      throw new Error(
+        `import commit blocked: row ${row.id} category_id does not name an open category account`,
+      );
+    }
   }
 
   reportProgress("building");

@@ -581,6 +581,9 @@ describe("readPdfVisionRaw", () => {
     };
     expect(schema.properties.lines.items.properties.page).toEqual({ type: "integer" });
     expect(schema.properties.lines.items.required).not.toContain("page");
+    expect(schema.properties.lines.items.properties.section).toEqual({ type: ["string", "null"] });
+    expect(schema.properties.lines.items.required).not.toContain("section");
+    expect(provider.requests[0].messages[1].content).toContain('"section": string or null');
     expect(provider.requests[1].messages[1].content).toMatch(/1-based page number/);
     expect(provider.requests[1].messages[1].content).toContain("(4 to 5)");
   });

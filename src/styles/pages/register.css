@@ -176,44 +176,6 @@
   padding: var(--space-1) var(--cell-padding-x);
 }
 
-.register-combobox {
-  position: relative;
-}
-
-.register-combobox__list {
-  position: absolute;
-  inset-inline: 0;
-  z-index: var(--z-dropdown);
-  max-height: 14rem;
-  margin: 0;
-  padding: var(--space-1) 0;
-  overflow-y: auto;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-md);
-  list-style: none;
-}
-
-.register-combobox__list--down {
-  top: 100%;
-}
-
-.register-combobox__list--up {
-  bottom: 100%;
-}
-
-.register-combobox__option {
-  padding: var(--space-1) var(--space-2);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.register-combobox__option:hover,
-.register-combobox__option[aria-selected="true"] {
-  background: var(--color-row-selected);
-}
-
 .register-entry--hint td {
   padding: var(--space-1) var(--cell-padding-x);
 }

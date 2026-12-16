@@ -257,3 +257,59 @@ describe("whole-file refusals and edge cases", () => {
     expect(f.statements[0].unparsed).toEqual([]);
   });
 });
+
+describe("uncertain direction", () => {
+  const parse = (card: boolean, rows: [string, string][]) => {
+    const trns = rows.map(
+      ([type, amt], i) =>
+        `<STMTTRN><TRNTYPE>${type}<DTPOSTED>20310304<TRNAMT>${amt}<FITID>Z${i}<NAME>Invented</STMTTRN>`,
+    );
+    const from = card
+      ? "<CCACCTFROM><ACCTID>INVENTED</CCACCTFROM>"
+      : "<BANKACCTFROM><BANKID>INV<ACCTID>INVENTED<ACCTTYPE>CHECKING</BANKACCTFROM>";
+    const tag = card ? "CCSTMTRS" : "STMTRS";
+    return parseOfx(
+      `<OFX><${tag}><CURDEF>USD${from}<BANKTRANLIST>${trns.join("")}</BANKTRANLIST></${tag}></OFX>`,
+    ).statements[0].lines.map((l) => [l.amount_cents, l.direction_uncertain]);
+  };
+
+  it("marks a positive amount of every money-out type and leaves it unchanged", () => {
+    const types = "ATM CASH CHECK DEBIT FEE SRVCHG POS PAYMENT DIRECTDEBIT REPEATPMT cash".split(
+      " ",
+    );
+    expect(
+      parse(
+        false,
+        types.map((t) => [t, "41.00"]),
+      ),
+    ).toEqual(types.map(() => [4100, true]));
+  });
+
+  it("does not mark a negative amount, a zero or a money-in type", () => {
+    expect(
+      parse(false, [
+        ["CASH", "-41.00"],
+        ["CASH", "0.00"],
+        ["CREDIT", "41.00"],
+        ["DEP", "41.00"],
+      ]),
+    ).toEqual([
+      [-4100, undefined],
+      [0, undefined],
+      [4100, undefined],
+      [4100, undefined],
+    ]);
+  });
+
+  it("treats PAYMENT as normal on a card statement only", () => {
+    expect(
+      parse(true, [
+        ["PAYMENT", "41.00"],
+        ["FEE", "41.00"],
+      ]),
+    ).toEqual([
+      [4100, undefined],
+      [4100, true],
+    ]);
+  });
+});

@@ -14,6 +14,8 @@ import {
   PageHeader,
   StatCard,
   type DataTableColumn,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
   agingReport,
@@ -376,19 +378,21 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
           />
         }
       />
-      {notice !== null && (
-        <InlineAlert tone="success">
-          <span className="collections-notice">
-            {notice.text}
-            {notice.path !== undefined && (
-              <Button size="sm" onClick={() => void reveal(notice.path as string)}>
-                Reveal in folder
-              </Button>
-            )}
-          </span>
+      <Toast
+        message={notice?.text ?? null}
+        durationMs={TOAST_LONG_DURATION_MS}
+        action={
+          notice?.path !== undefined
+            ? { label: "Reveal in folder", onClick: () => void reveal(notice.path as string) }
+            : undefined
+        }
+        onDismiss={() => setNotice(null)}
+      />
+      {error !== null && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
         </InlineAlert>
       )}
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {data !== null && s !== undefined && (
         <>
           <section className="dashboard-kpis" aria-label="Receivables summary">

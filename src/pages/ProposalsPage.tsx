@@ -14,7 +14,16 @@ import {
   type ChangeSet,
   type Repositories,
 } from "../core";
-import { Button, ConfirmDialog, EmptyState, InlineAlert, PageHeader, Spinner } from "../components";
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  InlineAlert,
+  PageHeader,
+  Spinner,
+  TOAST_LONG_DURATION_MS,
+  Toast,
+} from "../components";
 import { ItemTable } from "./proposals/ItemTable";
 import { loadChangeNames, describe, type ChangeNames } from "./proposals/names";
 
@@ -191,9 +200,11 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
     <section className="page proposals-page" ref={rootRef}>
       <PageHeader title="Proposals" />
       {loadError !== null && <InlineAlert tone="error">{loadError}</InlineAlert>}
-      <p className="proposal-status" role="status">
-        {status}
-      </p>
+      <Toast
+        message={status}
+        durationMs={TOAST_LONG_DURATION_MS}
+        onDismiss={() => setStatus(null)}
+      />
       {!ready ? (
         loadError === null && <Spinner label="Loading proposals…" />
       ) : (

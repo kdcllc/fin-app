@@ -25,6 +25,8 @@ import {
   Toolbar,
   ToolbarButton,
   type DataTableColumn,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../components";
 import {
   ReconciliationError,
@@ -437,17 +439,26 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
       <PageHeader title="Reconcile" subtitle={account?.name ?? `Account ${accountId}`} />
       {error !== null && (
         <div ref={errorRef}>
-          <InlineAlert tone="error">{error}</InlineAlert>
+          <InlineAlert tone="error" onDismiss={() => setError(null)}>
+            {error}
+          </InlineAlert>
         </div>
       )}
-      {finishedCount !== null && (
-        <InlineAlert tone="success">
-          {`Reconciled ${plural(finishedCount, "transaction", "transactions")}`}
-        </InlineAlert>
-      )}
-      {emptyRecorded !== null && (
-        <InlineAlert tone="success">{`Recorded an empty statement for ${emptyRecorded}.`}</InlineAlert>
-      )}
+      <Toast
+        message={
+          finishedCount !== null
+            ? `Reconciled ${plural(finishedCount, "transaction", "transactions")}`
+            : null
+        }
+        durationMs={TOAST_LONG_DURATION_MS}
+        onDismiss={() => setFinishedCount(null)}
+      />
+      <Toast
+        message={
+          emptyRecorded !== null ? `Recorded an empty statement for ${emptyRecorded}.` : null
+        }
+        onDismiss={() => setEmptyRecorded(null)}
+      />
       {prefillNote !== null && <InlineAlert tone="info">{prefillNote}</InlineAlert>}
 
       <Card title="Statement">

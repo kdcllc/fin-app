@@ -17,6 +17,8 @@ import {
   Select,
   TextInput,
   type DataTableColumn,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
   billUnbilledTime,
@@ -395,20 +397,24 @@ export function TimeLogPage({ repos, onOpenPage }: BusinessPageProps) {
         }
       />
       <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-      {notice !== null && (
-        <InlineAlert tone="success">
-          <span className="time-log-notice">
-            {notice.text}
-            <Button
-              size="sm"
-              onClick={() => onOpenPage("invoices", { invoiceId: notice.invoiceId })}
-            >
-              Open invoice
-            </Button>
-          </span>
+      {error !== null && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
         </InlineAlert>
       )}
+      <Toast
+        message={notice?.text ?? null}
+        durationMs={TOAST_LONG_DURATION_MS}
+        action={
+          notice !== null
+            ? {
+                label: "Open invoice",
+                onClick: () => onOpenPage("invoices", { invoiceId: notice.invoiceId }),
+              }
+            : undefined
+        }
+        onDismiss={() => setNotice(null)}
+      />
 
       <div className="time-log-form">
         <Field label="Customer" required>

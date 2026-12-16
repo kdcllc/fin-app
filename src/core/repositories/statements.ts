@@ -8,6 +8,7 @@ import { ImportRecordNotFoundError, mapSqliteError } from "../errors";
 import { validateImportArchive, type ImportArchive } from "../import-archive";
 import type { ArchivedStatementRow } from "../statement-archive-names";
 import type { PdfExtractionMethod } from "../pdf-types";
+import { aliasUpsertStatement } from "./payee-aliases";
 import {
   StatementImportError,
   type CsvMapping,
@@ -49,10 +50,6 @@ export interface StatementsRepo {
       reconcile_state: "n" | "c";
     }[]
   >;
-  /** Case-insensitive. */
-  findPayeesByName(
-    names: string[],
-  ): Promise<{ id: number; name: string; default_category_id: number | null }[]>;
   /** Latest 2-split transaction per payee, the other split's account, non-placeholder non-archived. */
   lastCounterparts(
     payeeIds: number[],
@@ -101,6 +98,8 @@ export interface StatementCommitInput {
   ignored: { line_key: string }[];
   skipped_count: number;
   unparsed_count: number;
+  /** Statement names to remember, written in the same batch. Absent = none. */
+  aliases?: { alias_key: string; payee: { payee_id: number } | { name: string } }[];
   /** Test-only atomicity hook; absent = no injected failure. */
   fail_after_statement_count?: number;
 }
@@ -214,36 +213,6 @@ export function createStatementsRepo(db: Database): StatementsRepo {
          ORDER BY t.date, t.id`,
         [accountId, fromDate, toDate, accountId, accountId],
       );
-    },
-
-    async findPayeesByName(names) {
-      const distinct = [...new Set(names)];
-      const best = new Map<
-        string,
-        { id: number; name: string; default_category_id: number | null }
-      >();
-      for (const chunk of chunks(distinct)) {
-        const rows = await db.select<{
-          id: number;
-          name: string;
-          default_category_id: number | null;
-          key: string;
-        }>(
-          `SELECT id, name, default_category_id, lower(name) AS key FROM payees
-           WHERE archived = 0 AND lower(name) IN (${chunk.map(() => "lower(?)").join(", ")}) ORDER BY id`,
-          chunk,
-        );
-        for (const row of rows) {
-          if (!best.has(row.key)) {
-            best.set(row.key, {
-              id: row.id,
-              name: row.name,
-              default_category_id: row.default_category_id,
-            });
-          }
-        }
-      }
-      return [...best.values()].sort((a, b) => a.id - b.id);
     },
 
     async lastCounterparts(payeeIds, excludeAccountId) {
@@ -414,6 +383,9 @@ export function createStatementsRepo(db: Database): StatementsRepo {
             JSON.stringify(input.csv_profile.mapping),
           ],
         );
+      }
+      for (const alias of input.aliases ?? []) {
+        stmts.push(aliasUpsertStatement(alias.alias_key, alias.payee));
       }
       if (input.fail_after_statement_count !== undefined) {
         const failing: BatchStatement = {

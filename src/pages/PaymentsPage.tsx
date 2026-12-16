@@ -15,6 +15,7 @@ import {
   TextInput,
   type DataTableColumn,
   type DataTableSort,
+  Toast,
 } from "../components";
 import { formatMonthYear } from "../components/date-utils";
 import { parseCurrencyToCents } from "../ui-format";
@@ -571,8 +572,12 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
         }
       />
 
-      {status && <InlineAlert tone="success">{status}</InlineAlert>}
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      <Toast message={status} onDismiss={() => setStatus(null)} />
+      {error && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      )}
       {loadFailed && loadState === "idle" && (
         <div>
           <Button onClick={() => void reloadAll()}>Retry</Button>

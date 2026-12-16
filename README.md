@@ -36,11 +36,11 @@ bring your history with you.
 | Area | Highlights |
 | --- | --- |
 | **Ledger** | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks |
-| **Statements** | Import OFX, QFX, CSV and PDF statements (with OCR for scans), review every line, skip duplicates |
+| **Statements** | Import OFX, QFX, CSV and PDF statements (with OCR for scans), match payees you already have, review every line, skip duplicates |
 | **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
 | **Reports** | Spending by category, payee, account and year, plus trends over time |
 | **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables and 1099 reports |
-| **Ask** | Chat with a local AI model about your book; any change it proposes waits for your approval |
+| **Ask** | Chat with a local AI model about your book and files you attach; any change it proposes waits for your approval |
 | **Safety** | Automatic timestamped backups, restore, and an optional shared book on a network drive |
 
 ## Download and install

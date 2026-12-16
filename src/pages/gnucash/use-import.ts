@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   commitGnucashImport,
   planGnucashImport,
@@ -42,6 +42,9 @@ export function useGnuCashImport({ db, repos, bookPath, bookState, setBookState 
   const [approvedMerges, setApprovedMerges] = useState<Set<string>>(() => new Set());
   const [confirmedPayeeIds, setConfirmedPayeeIds] = useState<Record<string, number>>({});
   const [payees, setPayees] = useState<Payee[]>([]);
+
+  const clearImportStatus = useCallback(() => setImportStatus(null), []);
+  const clearImportError = useCallback(() => setImportError(null), []);
 
   async function persistImportSelection(nextGuids: string[]) {
     setSelection(nextGuids);
@@ -155,6 +158,8 @@ export function useGnuCashImport({ db, repos, bookPath, bookState, setBookState 
     importCommitting,
     importError,
     importStatus,
+    clearImportStatus,
+    clearImportError,
     importPlan,
     approvedNew,
     setApprovedNew,

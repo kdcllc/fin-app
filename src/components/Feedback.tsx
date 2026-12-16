@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { X } from "lucide-react";
+import { IconButton } from "./Button";
 import { cx } from "./cx";
 
 export interface StatusBarItem {
@@ -78,16 +80,38 @@ export interface InlineAlertProps {
   title?: string;
   children: ReactNode;
   className?: string;
+  /** Shows an icon-only close button; absent = no button. */
+  onDismiss?: () => void;
 }
 
-export function InlineAlert({ tone = "info", title, children, className }: InlineAlertProps) {
+export function InlineAlert({
+  tone = "info",
+  title,
+  children,
+  className,
+  onDismiss,
+}: InlineAlertProps) {
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
-      className={cx("ui-alert", `ui-alert--${tone}`, className)}
+      className={cx(
+        "ui-alert",
+        `ui-alert--${tone}`,
+        onDismiss && "ui-alert--dismissible",
+        className,
+      )}
     >
       {title ? <strong className="ui-alert__title">{title}</strong> : null}
       <div className="ui-alert__body">{children}</div>
+      {onDismiss ? (
+        <IconButton
+          size="sm"
+          label="Dismiss"
+          icon={<X size={14} />}
+          className="ui-alert__dismiss"
+          onClick={onDismiss}
+        />
+      ) : null}
     </div>
   );
 }

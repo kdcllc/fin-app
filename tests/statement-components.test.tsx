@@ -2,7 +2,10 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type {
+  LedgerAccount,
+  Payee,
   StatementImportPlan,
   StatementLine,
   StatementPlanLine,
@@ -33,6 +36,7 @@ function planLine(key: string, patch: Partial<StatementPlanLine> = {}): Statemen
     status: "new",
     match: null,
     payee_id: null,
+    payee_match: { kind: "none", payee_id: null, name: null, candidates: [] },
     suggestion: { account_id: 9, source: "uncategorized" },
     ...patch,
   };
@@ -250,6 +254,26 @@ describe("UnreadLines", () => {
 
 describe("StatementLinesTable", () => {
   const noop = () => {};
+  const rest = {
+    directions: {},
+    payees: [],
+    disabled: false,
+    onPayee: noop,
+    onCategory: noop,
+    onAction: noop,
+    onDirection: noop,
+    onApplySimilar: noop,
+  };
+  const account = (id: number, name: string, patch: Partial<LedgerAccount> = {}) =>
+    ({
+      id,
+      name,
+      type: "EXPENSE",
+      parent_id: null,
+      placeholder: false,
+      archived: false,
+      ...patch,
+    }) as unknown as LedgerAccount;
 
   it("previews Date, Payee and Amount only, one row per line", () => {
     render(
@@ -257,9 +281,8 @@ describe("StatementLinesTable", () => {
         statementLines={[line("a"), line("b", { payee: null, amount_cents: 250000 })]}
         plan={null}
         choices={{}}
-        onChoice={noop}
         accounts={[]}
-        disabled={false}
+        {...rest}
       />,
     );
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
@@ -271,7 +294,7 @@ describe("StatementLinesTable", () => {
 
   it("previews duplicate FITIDs as separate rows without key warnings, then switches statement", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const props = { plan: null, choices: {}, onChoice: noop, accounts: [], disabled: false };
+    const props = { ...rest, plan: null, choices: {}, accounts: [] };
     const { rerender } = render(
       <StatementLinesTable
         {...props}
@@ -291,7 +314,7 @@ describe("StatementLinesTable", () => {
   });
 
   it("shows Check and Memo columns only when some line has them", () => {
-    const common = { choices: {}, onChoice: noop, accounts: [], disabled: false };
+    const common = { ...rest, choices: {}, accounts: [] };
     const plain = plan([planLine("a")]);
     const { rerender } = render(
       <StatementLinesTable {...common} statementLines={plain.lines} plan={plain} />,
@@ -309,17 +332,17 @@ describe("StatementLinesTable", () => {
     expect(screen.getByText("Lunch")).toBeTruthy();
   });
 
-  it("makes already-imported lines read-only and hands edits of new lines to onChoice", () => {
-    const onChoice = vi.fn();
+  it("makes already-imported lines read-only and hands edits of new lines to onPayee", () => {
+    const onPayee = vi.fn();
     const p = plan([planLine("n"), planLine("old", { status: "already_imported" })]);
     render(
       <StatementLinesTable
         statementLines={p.lines}
         plan={p}
         choices={{ n: { action: "import", counterpart: "9", payee: "Corner" } }}
-        onChoice={onChoice}
         accounts={[]}
-        disabled={false}
+        {...rest}
+        onPayee={onPayee}
       />,
     );
     expect(screen.getByText("Already imported")).toBeTruthy();
@@ -328,11 +351,12 @@ describe("StatementLinesTable", () => {
     const payee = screen.getByLabelText("Payee for line 1") as HTMLInputElement;
     expect(payee.value).toBe("Corner");
     fireEvent.change(payee, { target: { value: "Edited" } });
-    expect(onChoice).toHaveBeenCalledWith("n", { payee: "Edited" });
+    expect(onPayee).toHaveBeenCalledWith("n", "Edited");
+    expect(screen.getAllByRole("button", { name: /^Switch line/ })).toHaveLength(1);
   });
 
   describe("plan columns", () => {
-    const common = { onChoice: noop, disabled: false };
+    const common = rest;
     const headersOf = () => screen.getAllByRole("columnheader").map((h) => h.textContent);
 
     it("shows Status only when some line is not new, and names the last column Category", () => {
@@ -347,7 +371,7 @@ describe("StatementLinesTable", () => {
         />,
       );
       expect(headersOf()).toEqual(["Date", "Payee", "Amount", "Action", "Category"]);
-      expect(screen.getByLabelText("Counterpart for line 1")).toBeTruthy();
+      expect(screen.getByLabelText("Category for line 1")).toBeTruthy();
 
       const mixed = plan([planLine("a"), planLine("b", { status: "match" })]);
       rerender(
@@ -364,10 +388,10 @@ describe("StatementLinesTable", () => {
     });
 
     const accountsList = [
-      { id: 9, name: "UNCATEGORIZED Expense" },
-      { id: 10, name: "Uncategorized" },
-      { id: 11, name: "Groceries" },
-    ] as unknown as Array<import("../src/core").LedgerAccount>;
+      account(9, "UNCATEGORIZED Expense"),
+      account(10, "Uncategorized"),
+      account(11, "Groceries"),
+    ];
 
     function renderHint(source: "uncategorized" | "payee_default", counterpart: string) {
       const p = plan([planLine("a", { suggestion: { account_id: Number(counterpart), source } })]);
@@ -417,11 +441,158 @@ describe("StatementLinesTable", () => {
       );
     });
 
+    it("tells two categories with the same name apart and marks only the chosen one", async () => {
+      const user = userEvent.setup();
+      const onCategory = vi.fn();
+      const p = plan([planLine("a", { suggestion: { account_id: 99, source: "uncategorized" } })]);
+      render(
+        <StatementLinesTable
+          {...common}
+          statementLines={p.lines}
+          plan={p}
+          onCategory={onCategory}
+          choices={{ a: { action: "import", counterpart: "23", payee: "x" } }}
+          accounts={[
+            account(20, "Costs", { placeholder: true }),
+            account(21, "Boat", { parent_id: 20 }),
+            account(22, "Cabin", { parent_id: 20 }),
+            account(23, "Repairs", { parent_id: 21 }),
+            account(24, "Repairs", { parent_id: 22 }),
+          ]}
+        />,
+      );
+      const field = screen.getByLabelText("Category for line 1") as HTMLInputElement;
+      expect(field.value).toBe("Repairs");
+      expect(field.title).toBe("Costs : Boat : Repairs");
+      expect(screen.getByText("Costs : Boat")).toBeTruthy();
+      await user.click(field);
+      const options = screen.getAllByRole("option", { name: /^Repairs/ });
+      expect(options.map((o) => o.textContent)).toEqual([
+        "RepairsCosts : Boat",
+        "RepairsCosts : Cabin",
+      ]);
+      expect(options.map((o) => o.getAttribute("data-current"))).toEqual(["true", null]);
+      // The shared name typed in full does not pick one.
+      await user.clear(field);
+      await user.type(field, "Repairs");
+      await user.tab();
+      expect(onCategory).not.toHaveBeenCalled();
+      await user.click(field);
+      await user.click(screen.getAllByRole("option", { name: /^Repairs/ })[1]);
+      expect(onCategory).toHaveBeenCalledWith("a", 24);
+    });
+
+    it("labels how the payee was found and keeps the statement text visible", () => {
+      const match = (kind: "strong" | "remembered" | "exact", name: string) => ({
+        payee_match: { kind, payee_id: 1, name, candidates: [] },
+      });
+      const p = plan([
+        planLine("a", { payee: "MAPLE DELI 77", ...match("strong", "Maple Deli") }),
+        planLine("b", { payee: "MPL 4", ...match("remembered", "Maple Deli") }),
+        planLine("c", { payee: "Maple Deli", ...match("exact", "Maple Deli") }),
+        planLine("d", { payee: "Unknown Kiosk" }),
+      ]);
+      const payee = (name: string) => ({
+        action: "import" as const,
+        counterpart: "9",
+        payee: name,
+      });
+      render(
+        <StatementLinesTable
+          {...common}
+          statementLines={p.lines}
+          plan={p}
+          payees={[{ id: 1, name: "Maple Deli" } as Payee]}
+          accounts={accountsList}
+          choices={{
+            a: payee("Maple Deli"),
+            b: payee("Maple Deli"),
+            c: payee("Maple Deli"),
+            d: payee("Unknown Kiosk"),
+          }}
+        />,
+      );
+      const notes = [1, 2, 3, 4].map((n) => {
+        const id = screen.getByLabelText(`Payee for line ${n}`).getAttribute("aria-describedby");
+        return id === null ? null : document.getElementById(id)?.textContent;
+      });
+      expect(notes).toEqual([
+        "MatchedStatement: MAPLE DELI 77",
+        "RememberedStatement: MPL 4",
+        null,
+        "New payee",
+      ]);
+    });
+
+    it("searches payees by name only", async () => {
+      const user = userEvent.setup();
+      const p = plan([
+        planLine("a", {
+          payee_match: {
+            kind: "none",
+            payee_id: null,
+            name: null,
+            candidates: [{ payee_id: 3, name: "Gusto Grill", score: 0.5 }],
+          },
+        }),
+      ]);
+      function Harness() {
+        const [payee, setPayee] = React.useState("");
+        return (
+          <StatementLinesTable
+            {...common}
+            statementLines={p.lines}
+            plan={p}
+            payees={["Maple Deli", "Paysley Florist", "Gusto Grill"].map(
+              (name, i) => ({ id: i + 1, name }) as Payee,
+            )}
+            accounts={accountsList}
+            choices={{ a: { action: "import", counterpart: "9", payee } }}
+            onPayee={(_key, text) => setPayee(text)}
+          />
+        );
+      }
+      render(<Harness />);
+      const field = screen.getByLabelText("Payee for line 1");
+      const options = () =>
+        within(screen.getByRole("listbox"))
+          .queryAllByRole("option")
+          .map((o) => o.textContent);
+      await user.type(field, "pay");
+      expect(options()).toEqual(["Paysley Florist", "Create “pay”"]);
+      await user.clear(field);
+      await user.type(field, "suggest");
+      expect(options()).toEqual(["Create “suggest”"]);
+    });
+
+    it("builds the category list once, not once per line", () => {
+      const list = [...accountsList];
+      const filter = vi.spyOn(list, "filter");
+      const p = plan(Array.from({ length: 200 }, (_, i) => planLine(`k${i}`)));
+      const choices = Object.fromEntries(
+        p.lines.map((l) => [
+          l.line_key,
+          { action: "import" as const, counterpart: "9", payee: "x" },
+        ]),
+      );
+      const props = { ...common, statementLines: p.lines, plan: p, accounts: list };
+      const { rerender } = render(<StatementLinesTable {...props} choices={choices} />);
+      expect(screen.getAllByLabelText(/^Category for line/)).toHaveLength(200);
+      const calls = filter.mock.calls.length;
+      // One pass per account type.
+      expect(calls).toBeLessThanOrEqual(5);
+      rerender(
+        <StatementLinesTable
+          {...props}
+          choices={{ ...choices, k0: { ...choices.k0, payee: "y" } }}
+        />,
+      );
+      expect(filter.mock.calls.length).toBe(calls);
+    });
+
     it("puts the full account name in the select title", () => {
       renderHint("uncategorized", "11");
-      expect(screen.getByLabelText("Counterpart for line 1").getAttribute("title")).toBe(
-        "Groceries",
-      );
+      expect(screen.getByLabelText("Category for line 1").getAttribute("title")).toBe("Groceries");
     });
   });
 });

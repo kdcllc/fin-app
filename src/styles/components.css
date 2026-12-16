@@ -958,3 +958,187 @@ textarea {
   margin: var(--space-1) 0;
   background: var(--color-border);
 }
+
+/* Dismissible alert */
+.ui-alert--dismissible {
+  position: relative;
+  padding-right: calc(var(--space-4) + 2rem);
+}
+
+.ui-alert__dismiss {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+}
+
+/* Shared combobox */
+.ui-combobox {
+  position: relative;
+}
+
+.ui-combobox__popup {
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.ui-combobox__list,
+.ui-combobox__group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ui-combobox__list {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.ui-combobox__group-item {
+  list-style: none;
+}
+
+.ui-combobox__group-title {
+  padding: var(--space-1) var(--space-3);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  background: var(--color-surface-sunken);
+}
+
+.ui-combobox__option {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+  color: var(--color-text);
+  transition: background var(--duration-fast);
+}
+
+.ui-combobox__option:hover,
+.ui-combobox__option.is-active {
+  background: var(--color-hover);
+}
+
+.ui-combobox__option.is-active {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.ui-combobox__option[data-current="true"] .ui-combobox__label {
+  font-weight: 600;
+}
+
+.ui-combobox__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ui-combobox__label,
+.ui-combobox__hint {
+  overflow-wrap: anywhere;
+}
+
+.ui-combobox__hint {
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.ui-combobox__create {
+  border-top: 1px solid var(--color-border);
+  font-style: italic;
+}
+
+.ui-combobox__empty,
+.ui-combobox__more {
+  padding: var(--space-2) var(--space-3);
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+
+/* Toasts */
+.ui-toast-region {
+  position: fixed;
+  right: var(--space-4);
+  bottom: 4.5rem;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: min(26rem, calc(100vw - 2 * var(--space-4)));
+  pointer-events: none;
+}
+
+.ui-toast-region > * {
+  pointer-events: auto;
+}
+
+.ui-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-strong);
+  border-left-width: 4px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  animation: ui-toast-in var(--duration-normal) ease-out;
+}
+
+.ui-toast--success {
+  border-left-color: var(--color-positive);
+}
+
+.ui-toast--info {
+  border-left-color: var(--color-info);
+}
+
+.ui-toast--warning {
+  border-left-color: var(--color-warning);
+}
+
+.ui-toast--error {
+  border-left-color: var(--color-negative);
+}
+
+.ui-toast__icon {
+  flex: none;
+  margin-top: 0.2rem;
+}
+
+.ui-toast__message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ui-toast__action {
+  flex: none;
+  min-height: var(--control-height);
+}
+
+.ui-toast__close {
+  flex: none;
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+}
+
+@keyframes ui-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}

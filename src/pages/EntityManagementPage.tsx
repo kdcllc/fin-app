@@ -39,6 +39,8 @@ import {
   ToolbarButton,
   type DataTableColumn,
   type TabItem,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../components";
 import { formatPeriodLabel, matchesSearch } from "./entities/entity-search";
 import { EntitySearchBox } from "./entities/EntitySearchBox";
@@ -841,8 +843,16 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         subtitle="Create, edit, archive, delete, and merge your payees/accounts/categories."
       />
 
-      {status && <InlineAlert tone="success">{status}</InlineAlert>}
-      {pageError && <InlineAlert tone="error">{pageError}</InlineAlert>}
+      <Toast
+        message={status}
+        durationMs={/\d/.test(status ?? "") ? TOAST_LONG_DURATION_MS : undefined}
+        onDismiss={() => setStatus(null)}
+      />
+      {pageError && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {pageError}
+        </InlineAlert>
+      )}
       {loadState === "loading" && <Spinner label="Refreshing entities…" />}
 
       {/* Stays mounted (hidden on Accounts) so the chosen period survives tab switches. */}

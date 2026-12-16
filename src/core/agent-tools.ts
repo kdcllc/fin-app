@@ -23,6 +23,9 @@ import { naturalBalance } from "./ledger";
 import { describeChangeItem, stageChangeSet } from "./change-sets";
 import { ProposalValidationError, type NewChangeItem, type SplitGuard } from "./change-set-types";
 import type { Transaction } from "./entities";
+import { matchScore, normalizeText } from "./text-match";
+
+export { matchScore, normalizeText };
 
 // ---------------------------------------------------------------------------
 // Errors, constants, small pure helpers
@@ -445,38 +448,6 @@ function percentChange(a: number, b: number): string | null {
 // ---------------------------------------------------------------------------
 // Fuzzy matching (resolve_payee / resolve_account)
 // ---------------------------------------------------------------------------
-
-export const normalizeText = (value: string): string =>
-  value
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-
-function trigrams(value: string): Set<string> {
-  const padded = `  ${value} `;
-  const out = new Set<string>();
-  for (let i = 0; i + 3 <= padded.length; i += 1) out.add(padded.slice(i, i + 3));
-  return out;
-}
-
-function jaccard(a: string, b: string): number {
-  const left = trigrams(a);
-  const right = trigrams(b);
-  let shared = 0;
-  for (const gram of left) if (right.has(gram)) shared += 1;
-  const union = left.size + right.size - shared;
-  return union === 0 ? 0 : shared / union;
-}
-
-/** exact 1 > prefix 0.9 > substring 0.75 > trigram Jaccard (>= 0.3) scaled to <= 0.7; else null. */
-export function matchScore(query: string, candidate: string): number | null {
-  if (query === "" || candidate === "") return null;
-  if (candidate === query) return 1;
-  if (candidate.startsWith(query)) return 0.9;
-  if (candidate.includes(query)) return 0.75;
-  const similarity = jaccard(query, candidate);
-  return similarity >= 0.3 ? Math.round(similarity * 0.7 * 1000) / 1000 : null;
-}
 
 function rankCandidates<T extends { id: number; score: number; name: string }>(items: T[]): T[] {
   return items

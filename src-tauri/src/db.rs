@@ -94,6 +94,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         23,
         include_str!("../migrations/0023_account_bank_details.sql"),
     ),
+    (24, include_str!("../migrations/0024_payee_aliases.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1152,7 +1153,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0023).
+    /// Tables after all shipped migrations (0001–0024).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1183,6 +1184,7 @@ mod tests {
         "invoice_reminders",
         "invoices",
         "legacy_category_map",
+        "payee_aliases",
         "payees",
         "pdf_layouts",
         "quickbooks_import_accounts",
@@ -1295,7 +1297,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 23, "latest migration should be version 23");
+        assert_eq!(LATEST_VERSION, 24, "latest migration should be version 24");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2251,6 +2253,46 @@ mod tests {
             "deleting a transaction should cascade to its quickbooks_import_txns row"
         );
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_24_creates_payee_aliases() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..23]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 23);
+        conn.execute("INSERT INTO payees (id, name) VALUES (900, 'Acme')", [])
+            .unwrap();
+
+        apply_migrations(&mut conn, &MIGRATIONS[23..24]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 24);
+        assert!(table_names(&conn).iter().any(|t| t == "payee_aliases"));
+        let kept: i64 = conn
+            .query_row("SELECT COUNT(*) FROM payees WHERE id = 900", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, 1, "the upgrade should keep existing payees");
+
+        conn.execute(
+            "INSERT INTO payee_aliases (alias_key, payee_id) VALUES ('acme store', 900)",
+            [],
+        )
+        .unwrap();
+        assert!(
+            conn.execute(
+                "INSERT INTO payee_aliases (alias_key, payee_id) VALUES ('', 900)",
+                [],
+            )
+            .is_err(),
+            "an empty key should be rejected"
+        );
+        conn.execute("DELETE FROM payees WHERE id = 900", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM payee_aliases", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0, "deleting a payee should cascade to its aliases");
     }
 
     #[test]

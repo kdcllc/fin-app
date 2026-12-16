@@ -16,6 +16,8 @@ import {
   Select,
   TextInput,
   type MultiComboboxOption,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
   archiveBusiness,
@@ -932,8 +934,16 @@ export function BusinessSettingsSection({
       }
     >
       <div className="settings-stack">
-        {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
-        {actionError !== null && <InlineAlert tone="error">{actionError}</InlineAlert>}
+        <Toast
+          message={notice}
+          durationMs={/\d/.test(notice ?? "") ? TOAST_LONG_DURATION_MS : undefined}
+          onDismiss={() => setNotice(null)}
+        />
+        {actionError !== null && (
+          <InlineAlert tone="error" onDismiss={() => setActionError(null)}>
+            {actionError}
+          </InlineAlert>
+        )}
         {empty ? (
           <EmptyState
             title="No business yet"

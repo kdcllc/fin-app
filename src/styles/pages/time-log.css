@@ -9,8 +9,7 @@
 }
 
 .time-log-form-actions,
-.time-log-actions,
-.time-log-notice {
+.time-log-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

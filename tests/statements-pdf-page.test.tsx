@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
+  AccountStatement,
   LedgerAccount,
   LlmChatRequest,
   LlmChatResult,
@@ -20,10 +21,23 @@ import { StatementsPage, type LlmConfig } from "../src/pages/StatementsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const parseSpy = vi.hoisted(() => vi.fn());
+/** Changes the statement a plan is made from (null: as read). */
+const planHook = vi.hoisted(() => ({
+  mark: null as ((s: AccountStatement) => AccountStatement) | null,
+}));
 vi.mock("../src/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/core")>();
   parseSpy.mockImplementation(actual.parseStatementFile);
-  return { ...actual, parseStatementFile: parseSpy };
+  return {
+    ...actual,
+    parseStatementFile: parseSpy,
+    planStatementImport: ((repos, input, options) =>
+      actual.planStatementImport(
+        repos,
+        planHook.mark === null ? input : { ...input, statement: planHook.mark(input.statement) },
+        options,
+      )) as typeof actual.planStatementImport,
+  };
 });
 
 const PDF_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures/statements/pdf");
@@ -532,6 +546,135 @@ describe("StatementsPage PDF path", () => {
       expect(pages().getAllByText("labelled card, read as bank")).toHaveLength(3),
     );
     expect(provider.requests).toHaveLength(2);
+  });
+
+  describe("switching a line's direction", () => {
+    const TICK = "I checked these lines against my statement";
+    /** Unsigned amounts: the file does not say the direction. */
+    const unsigned = (closing: string) =>
+      chunkReply({
+        kind: "bank",
+        period_start: "2031-06-01",
+        period_end: "2031-06-30",
+        opening: "100.00",
+        closing,
+        lines: [
+          { date: "2031-06-03", description: "Quill Paper", amount: "20.00", page: 1 },
+          { date: "2031-06-09", description: "Thistle Tools", amount: "5.00", page: 1 },
+        ],
+      });
+
+    async function openUnsigned(
+      user: ReturnType<typeof userEvent.setup>,
+      closing: string,
+      ...more: string[]
+    ) {
+      renderPage(fakePort(false), {
+        provider: scripted([unsigned(closing), ...more]),
+        model: "vis",
+        capabilities: ["vision"],
+      });
+      await choose(user, "/fx/bank-columns-scan.pdf");
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      return (await screen.findByLabelText("Payee for line 1")) as HTMLInputElement;
+    }
+    const rows = () =>
+      within(screen.getByRole("table", { name: "Statement lines" }))
+        .getAllByRole("row")
+        .slice(1);
+
+    it("keeps the edits, updates the balance check and imports a withdrawal", async () => {
+      const user = userEvent.setup();
+      const payee = await openUnsigned(user, "85.00");
+      expect(screen.getByText("2 transactions · Balances don't match")).toBeTruthy();
+      expect(within(rows()[0]).getByText("Check direction")).toBeTruthy();
+      expect(within(rows()[0]).getByText("Money in")).toBeTruthy();
+      expect(screen.getByText(/whether money came in or went out on 2 lines/)).toBeTruthy();
+      await user.clear(payee);
+      await user.type(payee, "Quill and Co");
+
+      await user.click(screen.getByRole("button", { name: "Switch line 1 to money out" }));
+      expect(await screen.findByText(/2 transactions · Balances match/)).toBeTruthy();
+      expect(within(rows()[0]).getByText("Money out")).toBeTruthy();
+      expect(within(rows()[0]).queryByText("Check direction")).toBeNull();
+      expect((screen.getByLabelText("Payee for line 1") as HTMLInputElement).value).toBe(
+        "Quill and Co",
+      );
+      expect(screen.queryByLabelText(TICK)).toBeNull();
+      const button = screen.getByRole("button", { name: "Import 2 transactions" });
+      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+      await user.click(button);
+      await screen.findByText(/^Imported 2, linked 0/);
+      const stored = await t.db.select<{ amount_cents: number; name: string }>(
+        "SELECT s.amount_cents AS amount_cents, p.name AS name FROM splits s JOIN transactions t ON t.id = s.transaction_id JOIN payees p ON p.id = t.payee_id WHERE s.account_id = ? ORDER BY t.date",
+        [checking.id],
+      );
+      expect(stored).toEqual([
+        { amount_cents: -2000, name: "Quill and Co" },
+        { amount_cents: 500, name: "Thistle Tools" },
+      ]);
+    });
+
+    it("clears the tick and keeps Import off until the lines are checked again", async () => {
+      const user = userEvent.setup();
+      await openUnsigned(user, "900.00");
+      await user.click(screen.getByLabelText(TICK));
+      const button = screen.getByRole("button", { name: "Import 2 transactions" });
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+      await user.click(screen.getByRole("button", { name: "Switch line 2 to money out" }));
+      await waitFor(() => expect(within(rows()[1]).getByText("Money out")).toBeTruthy());
+      expect((screen.getByLabelText(TICK) as HTMLInputElement).checked).toBe(false);
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("applies the direction again after another account kind and after Read again", async () => {
+      const user = userEvent.setup();
+      await insertCard();
+      await openUnsigned(user, "900.00", unsigned("901.00"));
+      await user.click(screen.getByRole("button", { name: "Switch line 1 to money out" }));
+      await waitFor(() => expect(rows()[0].textContent).toContain("-$20.00"));
+
+      // Read as a card both amounts change sign; line 1 stays as the user set it.
+      await user.selectOptions(await findAccountSelect(), "Visa Q");
+      await waitFor(() => expect(rows()[1].textContent).toContain("-$5.00"));
+      await screen.findByLabelText("Payee for line 1");
+      expect(rows()[0].textContent).toContain("-$20.00");
+
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      await waitFor(() => expect(rows()[1].textContent).not.toContain("-$5.00"));
+      await user.click(screen.getAllByRole("button", { name: "Read again" })[0]);
+      await screen.findByLabelText("Payee for line 1");
+      expect(rows()[0].textContent).toContain("-$20.00");
+      expect(rows()[1].textContent).not.toContain("-$5.00");
+    });
+
+    it("warns about lines imported earlier the other way and does not let them be switched", async () => {
+      const user = userEvent.setup();
+      const real = await vi.importActual<typeof import("../src/core")>("../src/core");
+      const doc = DOCS["/fx/bank-columns.pdf"];
+      const parsed = real.parsePdfText(doc, {});
+      const first = parsed.statement!.lines[0];
+      const cents = first.amount_cents;
+      // The same line as an earlier version recorded it, with the other sign.
+      const before = `pdf:${first.date}:${-cents}:00000000:0`;
+      const spy = vi
+        .spyOn(t.repos.statements, "listLineRecords")
+        .mockResolvedValue([{ line_key: before, action: "created" }] as never);
+      planHook.mark = (s) => ({
+        ...s,
+        lines: s.lines.map((l, i) => (i === 0 ? { ...l, previous_line_key: before } : l)),
+      });
+      renderPage(fakePort(false), null);
+      await choose(user, "/fx/bank-columns.pdf");
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      expect(
+        await screen.findByText(/^1 line was imported earlier with the opposite direction/),
+      ).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^Switch line 1 to/ })).toBeNull();
+      expect(screen.getByRole("button", { name: /^Switch line 2 to/ })).toBeTruthy();
+      planHook.mark = null;
+      spy.mockRestore();
+    });
   });
 
   it("shows the warnings above the review table when only another check fails", async () => {

@@ -12,6 +12,7 @@ import {
   PageHeader,
   Skeleton,
   TextInput,
+  Toast,
 } from "../components";
 import { parseCurrencyToCents } from "../ui-format";
 import {
@@ -327,8 +328,12 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
         }
       />
 
-      {status && <InlineAlert tone="success">{status}</InlineAlert>}
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      <Toast message={status} onDismiss={() => setStatus(null)} />
+      {error && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      )}
       {loadState === "loading" && (
         <div role="status" className="bills-loading">
           <Skeleton size="full" />

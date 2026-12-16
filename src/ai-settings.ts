@@ -8,6 +8,8 @@ export interface AiSettings {
   sqlToolEnabled: boolean;
   /** Model for statement parsing; absent/null falls back to `primaryModel`. */
   statementsModel?: string | null;
+  /** Optional small model that tidies up unclear Ask questions; absent/null/empty means off. */
+  clarifyModel?: string | null;
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -81,6 +83,9 @@ export async function loadAiSettings(): Promise<AiSettings> {
     if (typeof stored.statementsModel === "string" || stored.statementsModel === null) {
       merged.statementsModel = stored.statementsModel;
     }
+    if (typeof stored.clarifyModel === "string" || stored.clarifyModel === null) {
+      merged.clarifyModel = stored.clarifyModel;
+    }
     if (typeof stored.sqlToolEnabled === "boolean") merged.sqlToolEnabled = stored.sqlToolEnabled;
     return merged;
   } catch {
@@ -97,6 +102,11 @@ export function resolveStatementsModel(s: AiSettings): string | null {
 /** Model for the Ask surface: the non-empty primary model, else null. */
 export function resolveAskModel(s: AiSettings): string | null {
   return s.primaryModel ? s.primaryModel : null;
+}
+
+/** Clarify model if set and non-empty, else null; never falls back to another model. */
+export function resolveClarifyModel(s: AiSettings): string | null {
+  return s.clarifyModel ? s.clarifyModel : null;
 }
 
 export async function saveAiSettings(s: AiSettings): Promise<void> {

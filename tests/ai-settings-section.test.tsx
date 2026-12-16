@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { GpuInfo, HardwareProfile, LlmModelInfo, OllamaStatus } from "../src/core/llm-types";
 import type { AiSettings } from "../src/ai-settings";
@@ -369,5 +369,89 @@ describe("AiSettingsSection", () => {
     );
     await user.selectOptions(select, "qwen3.6:35b");
     expect(screen.queryByText(/cannot read image-only pages/)).toBeNull();
+  });
+
+  it("Clarify model: Off first, chat models smallest first, no embedding models, help text", async () => {
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Clarify model")) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    const labels = Array.from(select.options).map((o) => o.textContent ?? "");
+    expect(labels[0]).toBe("Off");
+    expect(labels).toHaveLength(1 + MODELS.length - 1);
+    expect(labels.some((l) => l.startsWith("nomic-embed"))).toBe(false);
+    const names = labels.slice(1).map((l) => l.split(" ")[0]);
+    expect(names).toEqual([
+      "qwen2.5-coder:1.5b",
+      "qwen3.5:9b",
+      "gpt-oss:latest",
+      "gemma4:26b",
+      "qwen3.6:35b",
+    ]);
+    expect(labels[1]).toContain("0.9 GiB");
+    expect(
+      screen.getByText(
+        "A small, fast model that tidies up unclear questions before the Ask model answers. Off skips this step.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("choosing a Clarify model saves it; Off saves null", async () => {
+    const user = userEvent.setup();
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Clarify model")) as HTMLSelectElement;
+    await user.selectOptions(select, "qwen2.5-coder:1.5b");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveAiSettingsMock).toHaveBeenCalledTimes(1));
+    expect(saveAiSettingsMock.mock.calls[0]![0]).toMatchObject({
+      clarifyModel: "qwen2.5-coder:1.5b",
+    });
+    await user.selectOptions(select, "");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveAiSettingsMock).toHaveBeenCalledTimes(2));
+    expect(saveAiSettingsMock.mock.calls[1]![0]).toMatchObject({ clarifyModel: null });
+  });
+
+  it("the save message shows as a toast that can be dismissed", async () => {
+    const user = userEvent.setup();
+    render(<AiSettingsSection />);
+    await screen.findByLabelText("Ask model");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const msg = await screen.findByText("AI settings saved.");
+    const toast = msg.closest(".ui-toast") as HTMLElement;
+    expect(toast).not.toBeNull();
+    await user.click(within(toast).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("AI settings saved.")).toBeNull();
+  });
+
+  it("a saved Clarify model that is not installed stays selected, marked not installed", async () => {
+    loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, clarifyModel: "gone:3b" });
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Clarify model")) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe("gone:3b"));
+    await waitFor(() =>
+      expect(select.selectedOptions[0]!.textContent).toBe("gone:3b (not installed)"),
+    );
+  });
+
+  it("a saved Clarify model stays selected without the suffix when the model list is unknown", async () => {
+    loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, clarifyModel: "gone:3b" });
+    llmStatusMock.mockResolvedValue(status({ reachable: false, version: null }));
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Clarify model")) as HTMLSelectElement;
+    await screen.findByText(/Ollama not detected at/);
+    expect(select.value).toBe("gone:3b");
+    expect(select.selectedOptions[0]!.textContent).toBe("gone:3b");
+  });
+
+  it("the save error can be dismissed", async () => {
+    saveAiSettingsMock.mockRejectedValue(new Error("disk full"));
+    const user = userEvent.setup();
+    render(<AiSettingsSection />);
+    await screen.findByLabelText("Ask model");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("disk full");
+    const alert = screen.getByText("disk full").closest(".ui-alert") as HTMLElement;
+    await user.click(within(alert).getByRole("button"));
+    expect(screen.queryByText("disk full")).toBeNull();
   });
 });

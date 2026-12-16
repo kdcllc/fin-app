@@ -1211,7 +1211,7 @@ describe("RegisterPage drafts follow renamed accounts", () => {
     await user.type(field("New withdrawal"), "10.00");
     await t.repos.ledger.updateAccount(savings.id, { name: "Savings Renamed" });
     changeElsewhere();
-    await waitFor(() => expect(field("New transfer").value).toBe("Assets : Savings Renamed"));
+    await waitFor(() => expect(field("New transfer").value).toBe("Savings Renamed"));
     await user.click(field("New withdrawal"));
     await user.keyboard("{Enter}");
     await waitFor(async () => expect(await splitsOf(savings)).toBe(1));
@@ -1247,6 +1247,23 @@ describe("RegisterPage drafts follow renamed accounts", () => {
     await waitFor(async () => expect(await splitsOf(kid)).toBe(1));
   });
 
+  // Fails if the draft keeps a bare name that a rename made non-unique, instead of the path.
+  it("switches a typed bare name to the path when a rename makes the name non-unique", async () => {
+    const user = userEvent.setup();
+    const changeElsewhere = renderHost();
+    await waitForRow(shop1);
+    await typeInto(user, "New date", "2020-04-02");
+    await user.type(field("New transfer"), "Savings R");
+    await user.type(field("New withdrawal"), "4.00");
+    await t.repos.ledger.updateAccount(savings.id, { name: "fuel r" });
+    changeElsewhere();
+    await waitFor(() => expect(field("New transfer").value).not.toBe("Savings R"));
+    expect(field("New transfer").value).toBe("Assets : fuel r");
+    await user.click(field("New withdrawal"));
+    await user.keyboard("{Enter}");
+    await waitFor(async () => expect(await splitsOf(savings)).toBe(1));
+  });
+
   // Fails if text that matches no account is rewritten or cleared by a reload.
   it("leaves text that matches no account alone", async () => {
     const user = userEvent.setup();
@@ -1269,10 +1286,10 @@ describe("RegisterPage drafts follow renamed accounts", () => {
     await waitForRow(shop1);
     await selectRow(user, shop1);
     await user.click(screen.getByRole("button", { name: "Edit" }));
-    await waitFor(() => expect(field("Edit transfer").value).toBe("Expenses : Groceries R"));
+    await waitFor(() => expect(field("Edit transfer").value).toBe("Groceries R"));
     await t.repos.ledger.updateAccount(groceries.id, { name: "Groceries Renamed" });
     changeElsewhere();
-    await waitFor(() => expect(field("Edit transfer").value).toBe("Expenses : Groceries Renamed"));
+    await waitFor(() => expect(field("Edit transfer").value).toBe("Groceries Renamed"));
     expect(dirty).not.toHaveBeenCalledWith(true);
     await user.clear(field("Edit memo"));
     await user.type(field("Edit memo"), "Food again");
@@ -1302,12 +1319,10 @@ describe("RegisterPage drafts follow renamed accounts", () => {
     await waitForRow(multi);
     await selectRow(user, multi);
     await user.click(screen.getByRole("button", { name: "Edit" }));
-    await waitFor(() => expect(field("Edit split 3 account").value).toBe("Expenses : Fuel R"));
+    await waitFor(() => expect(field("Edit split 3 account").value).toBe("Fuel R"));
     await t.repos.ledger.updateAccount(fuel.id, { name: "Fuel Renamed" });
     changeElsewhere();
-    await waitFor(() =>
-      expect(field("Edit split 3 account").value).toBe("Expenses : Fuel Renamed"),
-    );
+    await waitFor(() => expect(field("Edit split 3 account").value).toBe("Fuel Renamed"));
     await user.clear(field("Edit memo"));
     await user.type(field("Edit memo"), "Three way again");
     await user.keyboard("{Enter}");
@@ -1347,7 +1362,7 @@ describe("RegisterPage drafts follow renamed accounts", () => {
     await user.type(field("New transfer"), "Savings R");
     await t.repos.ledger.updateAccount(savings.id, { name: "Savings Renamed" });
     changeElsewhere();
-    await waitFor(() => expect(field("New transfer").value).toBe("Assets : Savings Renamed"));
+    await waitFor(() => expect(field("New transfer").value).toBe("Savings Renamed"));
   });
 
   /** An archived "Twin" carrying a posted transaction, and a new active "Twin" beside it. */
@@ -1523,13 +1538,205 @@ describe("RegisterPage drafts follow renamed accounts", () => {
     renderHost();
     await waitForRow(shop1);
     await user.click(screen.getByRole("button", { name: "Split" }));
-    await waitFor(() => expect(field("New split 1 account").value).toBe("Assets : Checking R"));
+    await waitFor(() => expect(field("New split 1 account").value).toBe("Checking R"));
     await user.click(screen.getByRole("button", { name: "Account details" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(await within(dialog).findByRole("button", { name: "Edit" }));
     await user.clear(await screen.findByLabelText("Name"));
     await user.type(screen.getByLabelText("Name"), "Checking Own");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(field("New split 1 account").value).toBe("Assets : Checking Own"));
+    await waitFor(() => expect(field("New split 1 account").value).toBe("Checking Own"));
+  });
+});
+
+describe("RegisterPage transfer picker", () => {
+  const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+
+  async function folder(name: string, parent: LedgerAccount | null) {
+    return t.repos.ledger.insertAccount({
+      name,
+      type: "EXPENSE",
+      parent_id: parent === null ? (await sys("root_expense")).id : parent.id,
+    });
+  }
+
+  it("shows a child account's name with its parent path and saves a split to it", async () => {
+    const user = userEvent.setup();
+    const parent = await folder("Home Folder", null);
+    const child = await folder("Repairs Child", parent);
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await user.click(screen.getByRole("button", { name: "Split" }));
+    await user.type(field("New split 1 withdrawal"), "5.00");
+    await typeInto(user, "New split 2 account", "Repairs");
+    const option = await screen.findByRole("option", { name: /Repairs Child/ });
+    expect(option.textContent).toContain("Home Folder");
+    await user.click(option);
+    expect(field("New split 2 account").value).toBe("Repairs Child");
+    expect(field("New split 2 account").title).toContain("Home Folder : Repairs Child");
+    await user.type(field("New split 2 deposit"), "5.00");
+    await user.keyboard("{Enter}");
+    await waitFor(async () =>
+      expect((await t.repos.ledger.listSplitsForAccount(child.id)).length).toBe(1),
+    );
+  });
+
+  it("shows full paths for same-named accounts and saves to the chosen one", async () => {
+    const user = userEvent.setup();
+    const a = await folder("Folder A", null);
+    const b = await folder("Folder B", null);
+    await folder("Twin R", a);
+    const twinB = await folder("Twin R", b);
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await user.type(field("New transfer"), "Twin");
+    const labels = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+    expect(labels.filter((l) => l.includes("Folder A : Twin R")).length).toBe(1);
+    await user.click(screen.getByRole("option", { name: /Folder B : Twin R/ }));
+    expect(field("New transfer").value).toBe("Expenses : Folder B : Twin R");
+    expect(field("New transfer").title).toBe("Expenses : Folder B : Twin R");
+    await user.type(field("New withdrawal"), "7.00");
+    await user.keyboard("{Enter}");
+    await waitFor(async () =>
+      expect((await t.repos.ledger.listSplitsForAccount(twinB.id)).length).toBe(1),
+    );
+  });
+
+  it("treats names that differ only in case as duplicates and saves to the chosen one", async () => {
+    const user = userEvent.setup();
+    const a = await folder("Folder A", null);
+    const b = await folder("Folder B", null);
+    await folder("Supplies", a);
+    const lower = await folder("supplies", b);
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await user.type(field("New transfer"), "suppl");
+    await user.click(screen.getByRole("option", { name: /Folder B : supplies/ }));
+    await user.type(field("New withdrawal"), "3.00");
+    await user.keyboard("{Enter}");
+    await waitFor(async () =>
+      expect((await t.repos.ledger.listSplitsForAccount(lower.id)).length).toBe(1),
+    );
+  });
+
+  it("shows paths and a path title for an active account sharing a name with an archived one", async () => {
+    const user = userEvent.setup();
+    const a = await folder("Folder A", null);
+    const b = await folder("Folder B", null);
+    const old = await folder("Twin R", a);
+    const active = await folder("Twin R", b);
+    const oldTx = await postTransaction(t.repos.ledger, {
+      date: "2020-04-03",
+      memo: "Old twin",
+      splits: [
+        { account_id: old.id, amount_cents: 500 },
+        { account_id: checking.id, amount_cents: -500 },
+      ],
+    });
+    await t.repos.ledger.archiveAccount(old.id);
+    renderPage(checking.id);
+    await waitForRow(oldTx);
+    await selectRow(user, oldTx);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(field("Edit transfer").value).toBe("Expenses : Folder A : Twin R");
+    await typeInto(user, "Edit transfer", "Twin");
+    await user.click(screen.getByRole("option", { name: /Folder B : Twin R/ }));
+    expect(field("Edit transfer").title).toBe("Expenses : Folder B : Twin R");
+    await user.keyboard("{Enter}");
+    await waitFor(async () =>
+      expect((await t.repos.ledger.listSplitsForAccount(active.id)).length).toBe(1),
+    );
+  });
+
+  // Fails if the title lookup gives up when an archived account has the very same path.
+  it("titles a picked active account whose archived twin has the same path", async () => {
+    const user = userEvent.setup();
+    const parent = await folder("Folder A", null);
+    const old = await folder("Twin R", parent);
+    await t.repos.ledger.archiveAccount(old.id);
+    const active = await folder("Twin R", parent);
+    renderPage(checking.id);
+    await waitForRow(shop1);
+    await user.type(field("New transfer"), "Twin");
+    await user.click(screen.getByRole("option", { name: /Twin R/ }));
+    expect(field("New transfer").value).toBe("Expenses : Folder A : Twin R");
+    expect(field("New transfer").title).toBe("Expenses : Folder A : Twin R");
+    await user.type(field("New withdrawal"), "6.00");
+    await user.keyboard("{Enter}");
+    await waitFor(async () =>
+      expect((await t.repos.ledger.listSplitsForAccount(active.id)).length).toBe(1),
+    );
+  });
+
+  it("saves a memo-only edit of a transaction with two archived same-named accounts", async () => {
+    const user = userEvent.setup();
+    const a = await folder("Folder A", null);
+    const b = await folder("Folder B", null);
+    const one = await folder("Twin R", a);
+    const two = await folder("Twin R", b);
+    const multi = await postTransaction(t.repos.ledger, {
+      date: "2020-04-04",
+      memo: "Two twins",
+      splits: [
+        { account_id: checking.id, amount_cents: -900 },
+        { account_id: one.id, amount_cents: 400 },
+        { account_id: two.id, amount_cents: 500 },
+      ],
+    });
+    await t.repos.ledger.archiveAccount(one.id);
+    await t.repos.ledger.archiveAccount(two.id);
+    renderPage(checking.id);
+    await waitForRow(multi);
+    await selectRow(user, multi);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(field("Edit memo"), " more");
+    await user.keyboard("{Enter}");
+    await waitFor(async () =>
+      expect((await t.repos.ledger.getTransaction(multi.id))?.memo).toBe("Two twins more"),
+    );
+    expect(screen.queryByText("Choose an account for every split.")).toBeNull();
+  });
+
+  it("dismisses the error alert with its close button", async () => {
+    const user = userEvent.setup();
+    const locked = await postTransaction(t.repos.ledger, {
+      date: "2020-04-05",
+      memo: "Locked",
+      splits: [
+        { account_id: groceries.id, amount_cents: 700 },
+        { account_id: checking.id, amount_cents: -700, reconcile_state: "y" },
+      ],
+    });
+    renderPage(checking.id);
+    await waitForRow(locked);
+    await deleteRow(user, locked);
+    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("removes the Transaction updated message after 5 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      renderPage(checking.id);
+      await waitForRow(shop1);
+      await selectRow(user, shop1);
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      await user.type(field("Edit memo"), "x");
+      await user.keyboard("{Enter}");
+      expect(await screen.findByText("Transaction updated.")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(4900);
+      });
+      expect(screen.queryByText("Transaction updated.")).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.queryByText("Transaction updated.")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

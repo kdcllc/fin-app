@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -8,6 +8,7 @@ import {
   commitReviewedImport,
   type ImportCommitProgress,
   type ImportReviewRow,
+  aliasUpsertStatement,
   updateTransaction,
 } from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
@@ -186,7 +187,7 @@ describe("import review commit", () => {
     const manyRowSelects = await selectCountFor(manyRows);
 
     expect(manyRowSelects).toBe(singleRowSelects);
-    expect(manyRowSelects).toBeLessThanOrEqual(5);
+    expect(manyRowSelects).toBeLessThanOrEqual(6);
   });
 
   it("issues exactly one batch call per commit with no execute calls escaping it", async () => {
@@ -738,5 +739,391 @@ describe("import review commit", () => {
       "done",
     ]);
     expect(progress.every((update) => update.total_rows === 1)).toBe(true);
+  });
+});
+
+describe("import review: category ids, aliases and alias-aware duplicates", () => {
+  let t: TestDb;
+  beforeEach(() => (t = openTestDb()));
+  afterEach(() => t.close());
+
+  function row(partial: Partial<ImportReviewRow> = {}): ImportReviewRow {
+    return {
+      id: "r1",
+      payee_name: "Power Co",
+      account_name: "Checking",
+      account_kind: "checking",
+      category_name: null,
+      date: "2026-03-08",
+      amount_cents: 1234,
+      source_sheet: "S",
+      source_row: 2,
+      source_col: 2,
+      occurrence_index: 1,
+      memo: null,
+      dedup: { kind: "new" },
+      ...partial,
+    };
+  }
+  async function rootId(role: "root_income" | "root_expense") {
+    const a = await t.repos.ledger.getSystemAccount(role);
+    if (a === null) throw new Error(role);
+    return a.id;
+  }
+  async function count(table: string): Promise<number> {
+    return (await t.db.select<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))[0].n;
+  }
+  const commit = (rows: ImportReviewRow[]) =>
+    commitReviewedImport(t.repos, { source_file: "f.xlsx", content_hash: "h", rows });
+
+  it("posts to an INCOME category_id with the payment sign convention", async () => {
+    const income = await t.repos.ledger.insertAccount({
+      name: "Refunds",
+      type: "INCOME",
+      parent_id: await rootId("root_income"),
+    });
+    await commit([row({ category_id: income.id, category_name: "ignored name" })]);
+    const splits = await t.db.select<{ account_id: number; amount_cents: number }>(
+      "SELECT account_id, amount_cents FROM splits ORDER BY id",
+    );
+    // Convention for a payment: the category split is +amount, the funding account split is -amount.
+    expect(splits[0]).toEqual({ account_id: income.id, amount_cents: 1234 });
+    expect(splits[1].amount_cents).toBe(-1234);
+    expect(splits[1].account_id).not.toBe(income.id);
+    expect(await count("accounts WHERE name = 'ignored name'")).toBe(0);
+  });
+
+  it("refuses an archived, placeholder or missing category_id and writes nothing", async () => {
+    const archived = await t.repos.ledger.insertAccount({
+      name: "Old",
+      type: "INCOME",
+      parent_id: await rootId("root_income"),
+    });
+    await t.repos.ledger.archiveAccount(archived.id);
+    const before = [await count("transactions"), await count("payees"), await count("import_log")];
+    for (const id of [archived.id, await rootId("root_income"), 999_999]) {
+      await expect(commit([row({ category_id: id })])).rejects.toThrow(/category_id/);
+    }
+    expect([await count("transactions"), await count("payees"), await count("import_log")]).toEqual(
+      before,
+    );
+  });
+
+  it("refuses the row's own account as its category", async () => {
+    await commit([row({ id: "seed" })]);
+    const own = await t.db.select<{ id: number }>(
+      "SELECT id FROM accounts WHERE name = 'Checking'",
+    );
+    await expect(
+      commit([row({ id: "r2", source_row: 9, amount_cents: 7, category_id: own[0].id })]),
+    ).rejects.toThrow(/category_id/);
+  });
+
+  it("recognises rows imported under payee A after an alias A to B is learned", async () => {
+    const oldRows = [
+      row({ id: "a", source_row: 2 }),
+      row({ id: "b", source_row: 3, amount_cents: 99 }),
+    ];
+    await commit(oldRows);
+    const b = await t.repos.payees.insert({ name: "Power Company" });
+    await t.repos.batch([aliasUpsertStatement("power co", { payee_id: b.id })]);
+    const reread = [
+      ...oldRows.map((r) => ({
+        ...r,
+        payee_name: "Power Company",
+        source_payee_label: "Power Co",
+      })),
+      row({
+        id: "c",
+        source_row: 4,
+        amount_cents: 555,
+        payee_name: "Power Company",
+        source_payee_label: "Power Co",
+      }),
+    ];
+    const annotated = await annotateImportRowsWithDedup(t.repos, reread);
+    expect(annotated.map((r) => r.dedup.kind)).toEqual([
+      "exact_duplicate",
+      "exact_duplicate",
+      "new",
+    ]);
+    const result = await commit(annotated);
+    expect(result.inserted_count).toBe(1);
+    expect(result.skipped_exact_duplicates).toBe(2);
+    expect(await count("transactions")).toBe(3);
+  });
+
+  it("without the label the same rows are not recognised", async () => {
+    await commit([row()]);
+    await t.repos.payees.insert({ name: "Power Company" });
+    const [r] = await annotateImportRowsWithDedup(t.repos, [row({ payee_name: "Power Company" })]);
+    expect(r.dedup).toEqual({ kind: "potential_duplicate", decision: null, match_count: 1 });
+  });
+
+  it("remembers a workbook label only when the user set the payee", async () => {
+    await commit([
+      row({ id: "x", source_payee_label: "Gas Co 1", payee_name: "Gas Company" }),
+      row({
+        id: "y",
+        source_row: 3,
+        source_payee_label: "Water Co 9",
+        payee_name: "Water Company",
+        payee_set_by_user: true,
+      }),
+    ]);
+    const found = await t.repos.payeeAliases.findByKeys(["gas co", "water co"]);
+    expect(found.map((a) => [a.alias_key, a.payee_name])).toEqual([["water co", "Water Company"]]);
+  });
+
+  it("writes no alias for conflicting rows of one import", async () => {
+    await commit([
+      row({
+        id: "x",
+        source_payee_label: "Fuel Stop 1",
+        payee_name: "One",
+        payee_set_by_user: true,
+      }),
+      row({
+        id: "y",
+        source_row: 3,
+        source_payee_label: "Fuel Stop 2",
+        payee_name: "Two",
+        payee_set_by_user: true,
+      }),
+    ]);
+    expect(await count("payee_aliases")).toBe(0);
+  });
+
+  it("points the transaction and the alias at the same payee, even beside an archived namesake", async () => {
+    const old = await t.repos.payees.insert({ name: "Twin Co" });
+    await t.repos.payees.archive(old.id);
+    await commit([
+      row({
+        id: "n",
+        source_payee_label: "Fresh Co 1",
+        payee_name: "Fresh Co",
+        payee_set_by_user: true,
+      }),
+      row({
+        id: "m",
+        source_row: 3,
+        source_payee_label: "Twin Co 7",
+        payee_name: "Twin Co",
+        payee_set_by_user: true,
+      }),
+    ]);
+    const tx = await t.db.select<{ payee_id: number }>(
+      "SELECT payee_id FROM transactions ORDER BY id",
+    );
+    const aliases = await t.db.select<{ alias_key: string; payee_id: number }>(
+      "SELECT alias_key, payee_id FROM payee_aliases ORDER BY alias_key",
+    );
+    expect(aliases.find((a) => a.alias_key === "fresh co")?.payee_id).toBe(tx[0].payee_id);
+    expect(aliases.find((a) => a.alias_key === "twin co")?.payee_id).toBe(tx[1].payee_id);
+  });
+
+  it("prefers a live payee over an archived namesake and keeps the alias on it", async () => {
+    const archived = await t.db.execute("INSERT INTO payees (name, archived) VALUES ('ACME', 1)");
+    const live = await t.repos.payees.insert({ name: "Acme" });
+    await commit([
+      row({ source_payee_label: "Acme Store 4", payee_name: "Acme", payee_set_by_user: true }),
+    ]);
+    const tx = await t.db.select<{ payee_id: number }>("SELECT payee_id FROM transactions");
+    const al = await t.db.select<{ payee_id: number }>("SELECT payee_id FROM payee_aliases");
+    expect(tx[0].payee_id).toBe(live.id);
+    expect(al[0].payee_id).toBe(live.id);
+    expect(live.id).not.toBe(archived.lastInsertId);
+  });
+
+  it("recognises rows posted under an archived payee once a live one has the same name", async () => {
+    await commit([row({ payee_name: "Acme" })]);
+    const [old] = await t.db.select<{ id: number }>("SELECT id FROM payees WHERE name = 'Acme'");
+    await t.repos.payees.archive(old.id);
+    const live = await t.repos.payees.insert({ name: "Acme" });
+    const label = row({ payee_name: "Other Co", source_payee_label: "Acme" });
+    const reread = await annotateImportRowsWithDedup(t.repos, [row({ payee_name: "Acme" }), label]);
+    expect(reread.map((r) => r.dedup.kind)).toEqual(["exact_duplicate", "exact_duplicate"]);
+    // Also when the review annotation is stale.
+    const result = await commit([row({ payee_name: "Acme" })]);
+    expect([result.inserted_count, result.skipped_exact_duplicates]).toEqual([0, 1]);
+    // A new row still posts under the live payee.
+    await commit([row({ payee_name: "Acme", source_row: 8, amount_cents: 77 })]);
+    const tx = await t.db.select<{ payee_id: number }>(
+      "SELECT payee_id FROM transactions ORDER BY id",
+    );
+    expect(tx.map((r) => r.payee_id)).toEqual([old.id, live.id]);
+  });
+
+  it("posts to the live payee whose name is exactly the row's, beside a case twin", async () => {
+    const upper = await t.repos.payees.insert({ name: "ACME" });
+    const mixed = await t.repos.payees.insert({ name: "Acme" });
+    await commit([
+      row({ id: "u", payee_name: "ACME", source_payee_label: "Zork 1", payee_set_by_user: true }),
+      row({
+        id: "m",
+        source_row: 3,
+        amount_cents: 88,
+        payee_name: "Acme",
+        source_payee_label: "Quux Shop 1",
+        payee_set_by_user: true,
+      }),
+    ]);
+    const tx = await t.db.select<{ payee_id: number }>(
+      "SELECT payee_id FROM transactions ORDER BY id",
+    );
+    expect(tx.map((r) => r.payee_id)).toEqual([upper.id, mixed.id]);
+    const al = await t.db.select<{ payee_id: number }>(
+      "SELECT payee_id FROM payee_aliases ORDER BY alias_key DESC",
+    );
+    expect(al.map((r) => r.payee_id)).toEqual([upper.id, mixed.id]);
+    expect(await count("payees")).toBe(2);
+  });
+
+  it("rolls back the alias with the rest when the batch fails", async () => {
+    await expect(
+      commitReviewedImport(t.repos, {
+        source_file: "f.xlsx",
+        content_hash: "h",
+        rows: [
+          row({
+            source_payee_label: "Gas Co 1",
+            payee_name: "Gas Company",
+            payee_set_by_user: true,
+          }),
+        ],
+        fail_after_insert_count: 1,
+      }),
+    ).rejects.toThrow();
+    expect(await count("payee_aliases")).toBe(0);
+    expect(await count("transactions")).toBe(0);
+    expect(await count("payees")).toBe(0);
+  });
+});
+
+describe("import review: duplicates found by the source cell", () => {
+  let t: TestDb;
+  beforeEach(() => (t = openTestDb()));
+  afterEach(() => t.close());
+
+  function row(partial: Partial<ImportReviewRow> = {}): ImportReviewRow {
+    return {
+      id: "r1",
+      payee_name: "Alpha Shop",
+      account_name: "Checking",
+      account_kind: "checking",
+      category_name: null,
+      date: "2026-04-03",
+      amount_cents: 2750,
+      source_sheet: "S",
+      source_row: 2,
+      source_col: 2,
+      occurrence_index: 1,
+      memo: null,
+      dedup: { kind: "new" },
+      ...partial,
+    };
+  }
+  async function count(table: string): Promise<number> {
+    return (await t.db.select<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))[0].n;
+  }
+  const commit = (rows: ImportReviewRow[]) =>
+    commitReviewedImport(t.repos, { source_file: "f.xlsx", content_hash: "h", rows });
+  const kinds = (rows: ImportReviewRow[]) => rows.map((r) => r.dedup.kind);
+
+  it("flags old rows split over two hand-picked payees, and nothing posts twice after skip", async () => {
+    const old = [
+      row({ id: "a", source_row: 2, payee_name: "Alpha Shop" }),
+      row({ id: "b", source_row: 3, amount_cents: 910, payee_name: "Beta Shop" }),
+      row({ id: "c", source_row: 4, amount_cents: 15, payee_name: "Alpha Shop" }),
+    ];
+    await commit(old);
+    expect(await count("transactions")).toBe(3);
+
+    const reread = [
+      ...old.map((r) => ({ ...r, payee_name: "Gamma Shop", source_payee_label: "Corner Shop" })),
+      row({ id: "d", source_row: 9, amount_cents: 333, payee_name: "Gamma Shop" }),
+    ];
+    const annotated = await annotateImportRowsWithDedup(t.repos, reread);
+    expect(kinds(annotated)).toEqual([
+      "potential_duplicate",
+      "potential_duplicate",
+      "potential_duplicate",
+      "new",
+    ]);
+    expect(annotated[0].dedup).toMatchObject({ match_count: 1 });
+
+    const decided = annotated.map((r) =>
+      r.dedup.kind === "potential_duplicate"
+        ? { ...r, dedup: { ...r.dedup, decision: "skip" as const } }
+        : r,
+    );
+    const result = await commit(decided);
+    expect(result.inserted_count).toBe(1);
+    expect(result.skipped_potential_duplicates).toBe(3);
+    expect(await count("transactions")).toBe(4);
+  });
+
+  it("flags old rows after the alias was moved to another payee", async () => {
+    const old = [row({ id: "a", payee_name: "Fuel A", source_payee_label: "Fuel Stop" })];
+    await commit(old);
+    const fuelB = await t.repos.payees.insert({ name: "Fuel B" });
+    await t.repos.batch([aliasUpsertStatement("fuel stop", { payee_id: fuelB.id })]);
+
+    const annotated = await annotateImportRowsWithDedup(t.repos, [
+      row({ id: "a", payee_name: "Fuel B", source_payee_label: "Fuel Stop" }),
+      row({ id: "n", source_row: 8, amount_cents: 41, payee_name: "Fuel B" }),
+    ]);
+    expect(kinds(annotated)).toEqual(["potential_duplicate", "new"]);
+  });
+
+  it("never calls a different payee on an old cell an exact duplicate, and keep posts it", async () => {
+    await commit([row({ payee_name: "Alpha Shop" })]);
+    const [flagged] = await annotateImportRowsWithDedup(t.repos, [row({ payee_name: "Zed Shop" })]);
+    expect(flagged.dedup).toEqual({ kind: "potential_duplicate", decision: null, match_count: 1 });
+
+    const kept = { ...flagged, dedup: { ...flagged.dedup, decision: "keep" as const } };
+    const result = await commit([kept as ImportReviewRow]);
+    expect(result.inserted_count).toBe(1);
+    expect(await count("transactions")).toBe(2);
+    const payees = await t.db.select<{ name: string }>(
+      "SELECT p.name AS name FROM transactions t JOIN payees p ON p.id = t.payee_id ORDER BY t.id",
+    );
+    expect(payees.map((p) => p.name)).toEqual(["Alpha Shop", "Zed Shop"]);
+  });
+
+  it("refuses an undecided row marked new on an old cell under another payee, and keep posts it", async () => {
+    await commit([row({ payee_name: "Alpha Shop" })]);
+    const stale = row({ payee_name: "Zed Shop", dedup: { kind: "new" } });
+    const before = [await count("transactions"), await count("payees"), await count("import_log")];
+    await expect(commit([stale])).rejects.toThrow(/requires keep\/skip duplicate decision/);
+    expect([await count("transactions"), await count("payees"), await count("import_log")]).toEqual(
+      before,
+    );
+
+    const kept = {
+      ...stale,
+      dedup: { kind: "potential_duplicate" as const, decision: "keep" as const, match_count: 1 },
+    };
+    const result = await commit([kept]);
+    expect(result.inserted_count).toBe(1);
+    expect(await count("transactions")).toBe(2);
+  });
+
+  it("lets a payee match win and counts each transaction once", async () => {
+    await commit([row()]);
+    const [same] = await annotateImportRowsWithDedup(t.repos, [row()]);
+    expect(same.dedup).toEqual({ kind: "exact_duplicate" });
+    // Same payee and date and amount on another cell: potential with one match, not two.
+    const [moved] = await annotateImportRowsWithDedup(t.repos, [row({ source_row: 7 })]);
+    expect(moved.dedup).toEqual({ kind: "potential_duplicate", decision: null, match_count: 1 });
+  });
+
+  it("skips the cell query when every row already has a payee answer", async () => {
+    await commit([row()]);
+    const spy = vi.spyOn(t.repos.ledger, "listXlsxIdentitiesByCell");
+    await annotateImportRowsWithDedup(t.repos, [row(), row({ source_row: 7 })]);
+    expect(spy).not.toHaveBeenCalled();
+    await annotateImportRowsWithDedup(t.repos, [row({ payee_name: "Zed Shop" })]);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });

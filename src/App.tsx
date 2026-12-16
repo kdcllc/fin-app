@@ -46,7 +46,15 @@ import {
   type SharedBookStatus,
   type SharedOpenResult,
 } from "./shared-book";
-import { Button, ConfirmDialog, InlineAlert, Spinner, tabId, tabPanelId } from "./components";
+import {
+  Button,
+  ConfirmDialog,
+  InlineAlert,
+  Spinner,
+  ToastRegion,
+  tabId,
+  tabPanelId,
+} from "./components";
 import { DEFAULT_UI_PREFERENCES, applyUiPreferences } from "./ui-preferences";
 import { Sidebar } from "./shell/Sidebar";
 import { TabStrip } from "./shell/TabStrip";
@@ -794,162 +802,164 @@ function ReadyShell({
   const activePageId = tabState.activeId === PINNED_TAB_ID ? (pinned.pageId ?? "dashboard") : null;
 
   return (
-    <div className="app">
-      <a className="skip-link" href="#main-content" onClick={focusMain}>
-        Skip to main content
-      </a>
-      <Sidebar
-        activePageId={activePageId}
-        collapsed={collapsed}
-        bookMode={bookMode}
-        onSelectPage={(pageId) => openPage(pageId)}
-        onToggleCollapsed={() => setCollapsed((c) => !c)}
-        onOpenSearch={openPalette}
-        activeModuleIds={activeModuleIds}
-      />
-      <main className="shell-main" id="main-content" tabIndex={-1}>
-        {(sharedStatus?.mode === "shared" ||
-          localReadOnlyReason !== null ||
-          backupNotice !== null ||
-          updateNotice !== null ||
-          archiveNotice !== null) && (
-          <div className="shell-banners">
-            {sharedStatus?.mode === "shared" && (
-              <SharedStatusBar
-                initialStatus={sharedStatus}
-                onStatusChange={(next) => setLiveSharedState(next.state)}
-              />
-            )}
-            {localReadOnlyReason !== null && (
-              <InlineAlert tone="warning">
-                <p>
-                  This book is read-only: {localReadOnlyReason}. Install the update in Settings to
-                  edit it.
-                </p>
-                <div className="shell-banner__actions">
-                  <Button
-                    size="sm"
-                    onClick={() => dispatch({ type: "selectPage", pageId: "settings" })}
-                  >
-                    Go to Settings
-                  </Button>
-                </div>
-              </InlineAlert>
-            )}
-            {backupNotice !== null && (
-              <InlineAlert tone="error">
-                <p>Automatic backup failed: {backupNotice}</p>
-                <div className="shell-banner__actions">
-                  <Button size="sm" onClick={onDismissBackupNotice}>
-                    Dismiss
-                  </Button>
-                </div>
-              </InlineAlert>
-            )}
-            {archiveNotice !== null && (
-              <InlineAlert tone="info">
-                <p>{archiveNotice}</p>
-                <div className="shell-banner__actions">
-                  <Button size="sm" onClick={onDismissArchiveNotice}>
-                    Dismiss
-                  </Button>
-                </div>
-              </InlineAlert>
-            )}
-            {updateNotice !== null && (
-              <InlineAlert tone="info">
-                <p>
-                  Update <strong>{updateNotice}</strong> is available. Open Settings → Updates to
-                  download and install.
-                </p>
-                <div className="shell-banner__actions">
-                  <Button
-                    size="sm"
-                    onClick={() => dispatch({ type: "selectPage", pageId: "settings" })}
-                  >
-                    Go to Settings
-                  </Button>
-                  <Button size="sm" onClick={onDismissUpdateNotice}>
-                    Dismiss
-                  </Button>
-                </div>
-              </InlineAlert>
-            )}
-          </div>
-        )}
-        <TabStrip
-          state={tabState}
-          accounts={accounts}
-          onSelect={(id) => dispatch({ type: "select", id })}
-          onClose={requestClose}
+    <ToastRegion>
+      <div className="app">
+        <a className="skip-link" href="#main-content" onClick={focusMain}>
+          Skip to main content
+        </a>
+        <Sidebar
+          activePageId={activePageId}
+          collapsed={collapsed}
+          bookMode={bookMode}
+          onSelectPage={(pageId) => openPage(pageId)}
+          onToggleCollapsed={() => setCollapsed((c) => !c)}
+          onOpenSearch={openPalette}
+          activeModuleIds={activeModuleIds}
         />
-        <BookReadOnlyContext.Provider value={bookReadOnly}>
-          <AccountChangesContext.Provider value={accountChanges}>
-            {tabState.tabs.map((tab) => (
-              <div
-                key={tab.id}
-                role="tabpanel"
-                id={tabPanelId(TAB_ID_PREFIX, tab.id)}
-                aria-labelledby={tabId(TAB_ID_PREFIX, tab.id)}
-                hidden={tab.id !== tabState.activeId}
-                className="content shell-panel"
-              >
-                {tab.kind === "page" ? (
-                  <KeepAlivePinnedPages
-                    pageId={tab.pageId ?? "dashboard"}
-                    repos={repos}
-                    db={db}
-                    settings={settings}
-                    appBusy={appBusy}
-                    onBusyChange={onBusyChange}
-                    onSettingsUpdate={onSettingsUpdate}
-                    onOpenRegister={handleOpenRegister}
-                    onReconcile={handleReconcile}
-                    onOpenProposals={handleOpenProposals}
-                    focusChangeSetId={focusChangeSetId}
-                    onOpenPage={openPage}
-                    params={pageParams}
-                    onModuleChanged={refreshModules}
-                  />
-                ) : tab.kind === "register" ? (
-                  <RegisterPage
-                    repos={repos}
-                    initialAccountId={tab.accountId}
-                    onReconcile={handleReconcile}
-                    onOpenRegister={handleOpenRegister}
-                    onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
-                  />
-                ) : (
-                  <ReconcilePage
-                    repos={repos}
-                    accountId={tab.accountId ?? 0}
-                    onClose={handleReconcileClose}
-                    onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
-                  />
-                )}
-              </div>
-            ))}
-          </AccountChangesContext.Provider>
-        </BookReadOnlyContext.Provider>
-      </main>
-      <ConfirmDialog
-        open={pendingTab !== undefined}
-        title="Discard unsaved changes?"
-        message={`The ${pendingTab === undefined ? "" : accountLabel(accounts, pendingTab.accountId ?? 0)} ${pendingTab?.kind === "reconcile" ? "reconciliation" : "register"} has unsaved changes. Close it and discard them?`}
-        confirmLabel="Discard"
-        tone="danger"
-        onConfirm={confirmDiscard}
-        onCancel={cancelDiscard}
-      />
-      <CommandPalette
-        open={paletteOpen}
-        repos={repos}
-        onClose={closePalette}
-        onSelectPage={(pageId) => openPage(pageId)}
-        onOpenRegister={handleOpenRegister}
-        activeModuleIds={activeModuleIds}
-      />
-    </div>
+        <main className="shell-main" id="main-content" tabIndex={-1}>
+          {(sharedStatus?.mode === "shared" ||
+            localReadOnlyReason !== null ||
+            backupNotice !== null ||
+            updateNotice !== null ||
+            archiveNotice !== null) && (
+            <div className="shell-banners">
+              {sharedStatus?.mode === "shared" && (
+                <SharedStatusBar
+                  initialStatus={sharedStatus}
+                  onStatusChange={(next) => setLiveSharedState(next.state)}
+                />
+              )}
+              {localReadOnlyReason !== null && (
+                <InlineAlert tone="warning">
+                  <p>
+                    This book is read-only: {localReadOnlyReason}. Install the update in Settings to
+                    edit it.
+                  </p>
+                  <div className="shell-banner__actions">
+                    <Button
+                      size="sm"
+                      onClick={() => dispatch({ type: "selectPage", pageId: "settings" })}
+                    >
+                      Go to Settings
+                    </Button>
+                  </div>
+                </InlineAlert>
+              )}
+              {backupNotice !== null && (
+                <InlineAlert tone="error">
+                  <p>Automatic backup failed: {backupNotice}</p>
+                  <div className="shell-banner__actions">
+                    <Button size="sm" onClick={onDismissBackupNotice}>
+                      Dismiss
+                    </Button>
+                  </div>
+                </InlineAlert>
+              )}
+              {archiveNotice !== null && (
+                <InlineAlert tone="info">
+                  <p>{archiveNotice}</p>
+                  <div className="shell-banner__actions">
+                    <Button size="sm" onClick={onDismissArchiveNotice}>
+                      Dismiss
+                    </Button>
+                  </div>
+                </InlineAlert>
+              )}
+              {updateNotice !== null && (
+                <InlineAlert tone="info">
+                  <p>
+                    Update <strong>{updateNotice}</strong> is available. Open Settings → Updates to
+                    download and install.
+                  </p>
+                  <div className="shell-banner__actions">
+                    <Button
+                      size="sm"
+                      onClick={() => dispatch({ type: "selectPage", pageId: "settings" })}
+                    >
+                      Go to Settings
+                    </Button>
+                    <Button size="sm" onClick={onDismissUpdateNotice}>
+                      Dismiss
+                    </Button>
+                  </div>
+                </InlineAlert>
+              )}
+            </div>
+          )}
+          <TabStrip
+            state={tabState}
+            accounts={accounts}
+            onSelect={(id) => dispatch({ type: "select", id })}
+            onClose={requestClose}
+          />
+          <BookReadOnlyContext.Provider value={bookReadOnly}>
+            <AccountChangesContext.Provider value={accountChanges}>
+              {tabState.tabs.map((tab) => (
+                <div
+                  key={tab.id}
+                  role="tabpanel"
+                  id={tabPanelId(TAB_ID_PREFIX, tab.id)}
+                  aria-labelledby={tabId(TAB_ID_PREFIX, tab.id)}
+                  hidden={tab.id !== tabState.activeId}
+                  className="content shell-panel"
+                >
+                  {tab.kind === "page" ? (
+                    <KeepAlivePinnedPages
+                      pageId={tab.pageId ?? "dashboard"}
+                      repos={repos}
+                      db={db}
+                      settings={settings}
+                      appBusy={appBusy}
+                      onBusyChange={onBusyChange}
+                      onSettingsUpdate={onSettingsUpdate}
+                      onOpenRegister={handleOpenRegister}
+                      onReconcile={handleReconcile}
+                      onOpenProposals={handleOpenProposals}
+                      focusChangeSetId={focusChangeSetId}
+                      onOpenPage={openPage}
+                      params={pageParams}
+                      onModuleChanged={refreshModules}
+                    />
+                  ) : tab.kind === "register" ? (
+                    <RegisterPage
+                      repos={repos}
+                      initialAccountId={tab.accountId}
+                      onReconcile={handleReconcile}
+                      onOpenRegister={handleOpenRegister}
+                      onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+                    />
+                  ) : (
+                    <ReconcilePage
+                      repos={repos}
+                      accountId={tab.accountId ?? 0}
+                      onClose={handleReconcileClose}
+                      onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+                    />
+                  )}
+                </div>
+              ))}
+            </AccountChangesContext.Provider>
+          </BookReadOnlyContext.Provider>
+        </main>
+        <ConfirmDialog
+          open={pendingTab !== undefined}
+          title="Discard unsaved changes?"
+          message={`The ${pendingTab === undefined ? "" : accountLabel(accounts, pendingTab.accountId ?? 0)} ${pendingTab?.kind === "reconcile" ? "reconciliation" : "register"} has unsaved changes. Close it and discard them?`}
+          confirmLabel="Discard"
+          tone="danger"
+          onConfirm={confirmDiscard}
+          onCancel={cancelDiscard}
+        />
+        <CommandPalette
+          open={paletteOpen}
+          repos={repos}
+          onClose={closePalette}
+          onSelectPage={(pageId) => openPage(pageId)}
+          onOpenRegister={handleOpenRegister}
+          activeModuleIds={activeModuleIds}
+        />
+      </div>
+    </ToastRegion>
   );
 }
 

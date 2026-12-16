@@ -99,6 +99,10 @@
 }
 
 .statements-commit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
   margin-top: var(--space-3);
 }
 
@@ -409,16 +413,64 @@
   min-width: 7rem;
 }
 
-.statements-lines .ui-input,
-.statements-lines td:last-child .ui-select {
+.statements-lines .ui-input {
   width: 100%;
   max-width: 100%;
   min-width: 0;
   text-overflow: ellipsis;
 }
 
+.statements-line-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: normal;
+}
+
+.statements-line-note > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.statements-line-note__label {
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.statements-similar {
+  margin-top: var(--space-1);
+}
+
+.statements-direction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+}
+
+.statements-direction .statements-flag {
+  white-space: nowrap;
+}
+
+.statements-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.statements-notices:empty {
+  display: none;
+}
+
 /* The Action select keeps the width of its longest option. */
-.statements-lines td:not(:last-child) .ui-select {
+.statements-lines .ui-select {
   width: auto;
 }
 

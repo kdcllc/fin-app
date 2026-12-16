@@ -44,9 +44,11 @@ import {
   Select,
   Spinner,
   StatusBar,
+  Toast,
   Toolbar,
   ToolbarButton,
   Money,
+  type ComboboxOption,
   type StatusBarItem,
 } from "../components";
 import { ModuleSlot } from "../modules/ModuleSlot";
@@ -73,6 +75,7 @@ import {
   type SplitDraft,
 } from "./register/draft";
 import { accountPath, amountColumns, toUiErrorMessage } from "./register/helpers";
+import { accountOptions } from "./account-options";
 
 export interface RegisterPageProps {
   repos: Repositories;
@@ -107,6 +110,17 @@ interface EditState extends BlankState {
 type EntryTarget = "new" | "edit";
 
 /**
+ * The text an account shows in a field: its bare name when no other postable account (archived
+ * included) has that name, ignoring case and outer spaces, else its full path. Options, shown
+ * values and rename-following all use this, so they cannot disagree.
+ */
+function shownText(account: AccountChoice, all: AccountChoice[]): string {
+  const key = account.name.trim().toLowerCase();
+  const same = all.filter((c) => c.name.trim().toLowerCase() === key).length;
+  return same < 2 ? account.name : account.path;
+}
+
+/**
  * A draft keeps its transfer and split accounts as text. When a reload renames or moves an
  * account, this maps text that matched an account before to that same account's path after
  * (the choice follows the account id). Text that matched nothing is left alone.
@@ -136,7 +150,10 @@ function followAccountText(
     // Text that still resolves to that account is left exactly as typed.
     if (resolveAccount(text, usable(after))?.id === was.id) return text;
     const now = after.find((c) => c.id === was.id);
-    return now === undefined ? text : now.path;
+    if (now === undefined) return text;
+    // Text typed as a path stays a path; a name stays a name while it is unique.
+    if (text.trim().toLowerCase() === was.path.toLowerCase()) return now.path;
+    return shownText(now, after);
   };
 }
 
@@ -415,13 +432,37 @@ export function RegisterPage({
       return { ...current, draft, original };
     });
   }
-  const splitOptions = useMemo(
-    () => choices.filter((c) => !c.archived).map((c) => ({ id: c.id, label: c.path })),
-    [choices],
-  );
+  // Name first; two usable accounts with one name show their full paths instead.
+  const splitOptions = useMemo<ComboboxOption[]>(() => {
+    const byId = new Map(choices.map((c) => [c.id, c]));
+    return accountOptions(accounts).map((o) => {
+      const choice = byId.get(o.id);
+      return choice === undefined ? o : { ...o, label: shownText(choice, choices) };
+    });
+  }, [accounts, choices]);
   const transferOptions = useMemo(
     () => splitOptions.filter((o) => o.id !== selectedId),
     [splitOptions, selectedId],
+  );
+  /** The text shown for an account in a field. */
+  const displayName = useMemo(() => {
+    const byId = new Map(choices.map((c) => [c.id, c]));
+    return (account: LedgerAccount) => {
+      const choice = byId.get(account.id);
+      return choice === undefined ? account.name : shownText(choice, choices);
+    };
+  }, [choices]);
+  /** The full path an account text stands for, for the field's title. */
+  const pathOfText = useMemo(
+    () => (text: string) =>
+      (
+        resolveAccount(text, choices) ??
+        resolveAccount(
+          text,
+          choices.filter((c) => !c.archived),
+        )
+      )?.path,
+    [choices],
   );
   const payeeOptions = useMemo(
     () => payees.filter((p) => !p.archived).map((p) => ({ id: p.id, label: p.name })),
@@ -453,7 +494,7 @@ export function RegisterPage({
 
   function labelOf(accountId: number): string {
     const account = accountsById.get(accountId);
-    return account === undefined ? String(accountId) : accountPath(account, accountsById);
+    return account === undefined ? String(accountId) : displayName(account);
   }
 
   function clearMessages() {
@@ -884,6 +925,7 @@ export function RegisterPage({
         payeeOptions={payeeOptions}
         transferOptions={transferOptions}
         splitOptions={splitOptions}
+        pathOfText={pathOfText}
         placement={target === "new" ? "up" : "down"}
         imbalanceCents={totals.total}
         imbalanceInvalid={totals.invalid}
@@ -919,8 +961,12 @@ export function RegisterPage({
         }
       />
 
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-      {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
+      {error !== null && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      )}
+      <Toast message={status} onDismiss={() => setStatus(null)} />
 
       {!accountsLoaded ? (
         <Spinner label="Loading register…" />

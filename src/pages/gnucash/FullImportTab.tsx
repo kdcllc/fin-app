@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import { summarizeFullImport, type FullImportPlan } from "../../core";
 import {
   Button,
@@ -10,6 +9,8 @@ import {
   Money,
   Select,
   Spinner,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import type { DataTableColumn } from "../../components";
 import {
@@ -37,16 +38,9 @@ export function FullImportTab({ full, bookPath, onOpenLink }: FullImportTabProps
     fullConfirming,
     fullError,
     fullResult,
+    clearFullResult,
+    clearFullError,
   } = full;
-  const resultRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = resultRef.current;
-    if (fullResult !== null && el !== null && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ block: "nearest" });
-    }
-  }, [fullResult]);
-
   if (bookPath === null) {
     return (
       <EmptyState
@@ -179,12 +173,12 @@ export function FullImportTab({ full, bookPath, onOpenLink }: FullImportTabProps
           {fullLoading && <Spinner label={plan === null ? "Reading book…" : "Updating preview…"} />}
         </div>
       </Card>
-      {fullError !== null && <InlineAlert tone="error">{fullError}</InlineAlert>}
-      {fullResult !== null && (
-        <div ref={resultRef}>
-          <InlineAlert tone="success">{fullResult}</InlineAlert>
-        </div>
+      {fullError !== null && (
+        <InlineAlert tone="error" onDismiss={clearFullError}>
+          {fullError}
+        </InlineAlert>
       )}
+      <Toast message={fullResult} durationMs={TOAST_LONG_DURATION_MS} onDismiss={clearFullResult} />
 
       {plan !== null && (
         <>

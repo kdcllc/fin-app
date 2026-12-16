@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   PDF_RENDER_DPI,
+  commitStatementImport,
   extractPdfStatement,
   isPossibleMissedLine,
   layoutFingerprint,
   pdfBalanceState,
   parsePdfText,
   parseStatementMoney,
+  planStatementImport,
   runPdfGate,
   savePdfLayout,
   suggestAccountForPdf,
@@ -1233,5 +1235,571 @@ describe("pdfBalanceState on a parsed document", () => {
   });
   it("is match for a consistent document", () => {
     expect(pdfBalanceState(parseOk(bankDoc()))).toBe("match");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Section headings and line direction (every value invented)
+
+/** A line of the sketch: "gap" adds space, strings are placed by column. */
+type Sketch =
+  | { row: [date: string, desc: string, amount: string, bal?: string] }
+  | { text: string; x?: number; amount?: string; close?: boolean }
+  | { header: true }
+  | { label: string; value: string }
+  | { newPage: true };
+
+const H: Sketch = { header: true };
+const row = (date: string, desc: string, amount: string, bal?: string): Sketch => ({
+  row: [date, desc, amount, bal],
+});
+
+function sketch(lines: Sketch[], o: { title?: string; balCol?: boolean; drcr?: boolean } = {}) {
+  const pages: PdfTextRun[][] = [
+    [
+      run(o.title ?? "Invented Harbor Bank", 40, 20),
+      run("Statement Period 03/01/2031 - 03/31/2031", 40, 50),
+    ],
+  ];
+  let y = 90;
+  for (const l of lines) {
+    const runs = pages[pages.length - 1];
+    if ("newPage" in l) {
+      pages.push([]);
+      y = 40;
+      continue;
+    }
+    // A "close" text stands where a description continuation would, right under the line above.
+    if ("text" in l && l.close) y -= 25;
+    if ("header" in l) {
+      runs.push(run("Date", X.date, y), run("Description", X.desc, y));
+      if (o.drcr) runs.push(run("Debit", 330, y), run("Credit", X.credit, y));
+      else runs.push(run("Amount", X.amt, y));
+      if (o.balCol) runs.push(run("Balance", X.bal, y));
+    } else if ("row" in l) {
+      const [date, desc, amount, bal] = l.row;
+      runs.push(run(date, X.date, y), run(desc, X.desc, y), run(amount, X.amt, y));
+      if (bal) runs.push(run(bal, X.bal, y));
+    } else if ("label" in l) {
+      runs.push(run(l.label, X.desc, y), run(l.value, X.bal, y));
+    } else {
+      runs.push(run(l.text, l.x ?? X.desc, y));
+      if (l.amount) runs.push(run(l.amount, X.amt, y));
+    }
+    y += 40;
+  }
+  return doc(pages.map((runs, i) => page(i, runs)));
+}
+
+const read = (lines: Sketch[], o?: Parameters<typeof sketch>[1]) =>
+  parsePdfText(sketch(lines, o), {});
+const amounts = (out: ReturnType<typeof parsePdfText>) =>
+  out.statement?.lines.map((l) => l.amount_cents);
+const uncertain = (out: ReturnType<typeof parsePdfText>) =>
+  out.statement?.lines.map((l) => l.direction_uncertain === true);
+const opening = (value: string): Sketch => ({ label: "Beginning Balance", value });
+const closing = (value: string): Sketch => ({ label: "Ending Balance", value });
+
+const TWO_SECTIONS: Sketch[] = [
+  { text: "Deposits and Additions" },
+  H,
+  row("03/04/2031", "ALPHA PAY", "90.00"),
+  { text: "ATM and Cash Withdrawals", close: true },
+  H,
+  row("03/06/2031", "CORNER MACHINE", "40.00"),
+];
+
+describe("sections decide the direction of unsigned bank amounts", () => {
+  it("reads deposits as money in and withdrawals as money out", () => {
+    const out = read([opening("100.00"), ...TWO_SECTIONS, closing("150.00")]);
+    expect(amounts(out)).toEqual([9000, -4000]);
+    expect(out.status).toBe("ok");
+    expect(uncertain(out)).toEqual([false, false]);
+  });
+
+  it("never adds a heading to the payee above it, and remembers the old key", () => {
+    const out = read([opening("100.00"), ...TWO_SECTIONS, closing("150.00")]);
+    expect(out.statement?.lines.map((l) => l.payee)).toEqual(["ALPHA PAY", "CORNER MACHINE"]);
+    const [deposit, withdrawal] = out.statement?.lines ?? [];
+    // The old rule's key: the description with the heading, i.e. that of a row written that way.
+    const old = read([H, row("03/04/2031", "ALPHA PAY ATM and Cash Withdrawals", "90.00")]);
+    expect(deposit.previous_line_key).toBe(old.statement?.lines[0].line_key);
+    expect(deposit.previous_line_key).not.toBe(deposit.line_key);
+    expect(withdrawal.previous_line_key).toBe(withdrawal.line_key.replace(":-4000:", ":4000:"));
+  });
+
+  it("treats headings in the date column and with a table directly below the same", () => {
+    const out = read([
+      opening("100.00"),
+      H,
+      { text: "Deposits", x: X.date },
+      row("03/04/2031", "ALPHA PAY", "90.00"),
+      { text: "Checks Paid", x: X.date },
+      row("03/06/2031", "BETA", "40.00"),
+      closing("150.00"),
+    ]);
+    expect(amounts(out)).toEqual([9000, -4000]);
+    expect(out.status).toBe("ok");
+  });
+
+  it("a heading naming both directions gives no direction", () => {
+    const out = read([
+      { text: "Withdrawals" },
+      H,
+      row("03/04/2031", "ALPHA", "90.00"),
+      { text: "Deposits and Withdrawals" },
+      H,
+      row("03/06/2031", "BETA", "40.00"),
+    ]);
+    expect(amounts(out)).toEqual([-9000, 4000]);
+    expect(uncertain(out)).toEqual([true, true]);
+  });
+
+  it("reads a subtractions section as money out", () => {
+    const out = read([
+      opening("100.00"),
+      { text: "Deposits and Other Additions" },
+      H,
+      row("03/04/2031", "ALPHA", "90.00"),
+      { text: "Withdrawals and Other Subtractions" },
+      H,
+      row("03/06/2031", "BETA", "40.00"),
+      closing("150.00"),
+    ]);
+    expect(amounts(out)).toEqual([9000, -4000]);
+    expect(out.status).toBe("ok");
+  });
+
+  it("reads a continued withdrawals heading on page 2 after a deposits section", () => {
+    const out = read([
+      { text: "Withdrawals" },
+      H,
+      row("03/04/2031", "ALPHA", "10.00"),
+      { text: "Deposits" },
+      H,
+      row("03/05/2031", "BETA", "90.00"),
+      { newPage: true },
+      { text: "Invented Harbor Bank" },
+      { text: "Withdrawals - continued" },
+      H,
+      row("03/06/2031", "GAMMA", "40.00"),
+    ]);
+    expect(amounts(out)).toEqual([-1000, 9000, -4000]);
+  });
+
+  it.each(["Cash Withdrawal Fee Refund", "Cash Withdrawals Fees Refund"])(
+    "keeps %s in a deposit section as money in",
+    (name) => {
+      const oneLine = read([
+        opening("100.00"),
+        { text: "Deposits" },
+        H,
+        row("03/04/2031", name, "90.00"),
+        row("03/05/2031", "BETA", "5.00"),
+        closing("195.00"),
+      ]);
+      expect(amounts(oneLine)).toEqual([9000, 500]);
+      const twoLines = read([
+        opening("100.00"),
+        { text: "Deposits" },
+        H,
+        row("03/04/2031", "ALPHA", "90.00"),
+        { text: name, close: true },
+        row("03/05/2031", "BETA", "5.00"),
+        closing("195.00"),
+      ]);
+      expect(amounts(twoLines)).toEqual([9000, 500]);
+      expect(twoLines.statement?.lines[0].payee).toBe(`ALPHA ${name}`);
+    },
+  );
+
+  it("a heading word directly under a row counts only above a row or a header", () => {
+    const out = read([
+      { text: "Deposits" },
+      H,
+      row("03/04/2031", "ALPHA", "90.00"),
+      { text: "Fees", close: true },
+      { text: "more detail", close: true },
+      row("03/05/2031", "BETA", "5.00"),
+    ]);
+    expect(out.statement?.lines[0].payee).toBe("ALPHA Fees more detail");
+    expect(amounts(out)).toEqual([9000, 500]);
+  });
+
+  it("continues a section on page 2 under a page header and a repeated column header", () => {
+    const out = read([
+      opening("100.00"),
+      { text: "Cash Withdrawals" },
+      H,
+      row("03/04/2031", "ALPHA", "10.00"),
+      { text: "Page 1 of 2" },
+      { newPage: true },
+      { text: "Invented Harbor Bank" },
+      { text: "Customer service by mail" },
+      H,
+      row("03/05/2031", "BETA", "20.00"),
+      { text: "Page 2 of 2" },
+      H,
+      row("03/06/2031", "GAMMA", "30.00"),
+      closing("40.00"),
+    ]);
+    expect(amounts(out)).toEqual([-1000, -2000, -3000]);
+    expect(out.status).toBe("ok");
+  });
+
+  it("ends a section at other text above a further table, and at the closing balance", () => {
+    const other = read([
+      { text: "Cash Withdrawals" },
+      H,
+      row("03/04/2031", "ALPHA", "10.00"),
+      { text: "Account Activity" },
+      H,
+      row("03/05/2031", "BETA", "20.00"),
+    ]);
+    expect(amounts(other)).toEqual([-1000, 2000]);
+    const closed = read([
+      { text: "Cash Withdrawals" },
+      H,
+      row("03/04/2031", "ALPHA", "10.00"),
+      closing("40.00"),
+      H,
+      row("03/05/2031", "BETA", "20.00"),
+    ]);
+    expect(amounts(closed)).toEqual([-1000, 2000]);
+  });
+
+  it("applies no section of a summary box to a mixed table", () => {
+    const out = read([
+      { text: "Deposits and Additions", amount: "900.00" },
+      { text: "Fees", amount: "12.00" },
+      { text: "Transaction Detail" },
+      H,
+      row("03/04/2031", "ALPHA", "900.00"),
+      row("03/05/2031", "BETA", "12.00"),
+    ]);
+    expect(amounts(out)).toEqual([90000, 1200]);
+    expect(uncertain(out)).toEqual([true, true]);
+    expect(out.unparsed.map((u) => u.raw)).toEqual(["Deposits and Additions 900.00", "Fees 12.00"]);
+  });
+
+  it("lists the amount of a counted heading as text outside the table", () => {
+    const out = read([
+      opening("100.00"),
+      { text: "Deposits" },
+      H,
+      row("03/04/2031", "ALPHA", "90.00"),
+      { text: "Cash Withdrawals", amount: "40.00" },
+      row("03/06/2031", "BETA", "40.00"),
+      { text: "Total Withdrawals", x: X.date },
+      closing("150.00"),
+    ]);
+    expect(amounts(out)).toEqual([9000, -4000]);
+    expect(out.unparsed[0]).toMatchObject({
+      raw: "Cash Withdrawals 40.00",
+      reason: "text outside the table (not a transaction row)",
+    });
+    expect(out.status).toBe("ok");
+  });
+});
+
+describe("when sections are not trusted", () => {
+  it("marks a section result that nothing confirms", () => {
+    const out = read(TWO_SECTIONS);
+    expect(amounts(out)).toEqual([9000, -4000]);
+    expect(uncertain(out)).toEqual([true, true]);
+  });
+
+  it("drops sections when only the result without them follows the running balance", () => {
+    const rows = (second: string): Sketch[] => [
+      opening("100.00"),
+      { text: "Withdrawals" },
+      H,
+      row("03/04/2031", "ALPHA", "90.00", "190.00"),
+      row("03/05/2031", "BETA", "40.00", second),
+    ];
+    const out = read(rows("230.00"), { balCol: true });
+    expect(amounts(out)).toEqual([9000, 4000]);
+    expect(uncertain(out)).toEqual([false, false]);
+    // Neither way follows: the sections stay and the lines are uncertain.
+    const neither = read(rows("777.00"), { balCol: true });
+    expect(amounts(neither)).toEqual([-9000, -4000]);
+    expect(uncertain(neither)).toEqual([true, true]);
+  });
+
+  it("drops sections when only the result without them balances", () => {
+    const out = read([opening("100.00"), ...TWO_SECTIONS, closing("230.00")]);
+    expect(amounts(out)).toEqual([9000, 4000]);
+    expect(out.status).toBe("ok");
+  });
+
+  it("confirms by running balance only the lines between two known balances", () => {
+    const out = read(
+      [
+        { text: "Withdrawals" },
+        H,
+        row("03/04/2031", "ALPHA", "90.00", "500.00"),
+        row("03/05/2031", "BETA", "40.00"),
+        row("03/06/2031", "GAMMA", "10.00", "450.00"),
+        row("03/07/2031", "DELTA", "5.00"),
+      ],
+      { balCol: true },
+    );
+    expect(amounts(out)).toEqual([-9000, -4000, -1000, -500]);
+    expect(uncertain(out)).toEqual([true, false, false, true]);
+  });
+
+  it.each(["-5.00", "(5.00)", "5.00-"])("one written %s makes the column signed", (written) => {
+    const out = read([...TWO_SECTIONS, row("03/07/2031", "GAMMA", written)]);
+    expect(amounts(out)).toEqual([9000, 4000, -500]);
+    expect(uncertain(out)).toEqual([true, true, false]);
+  });
+
+  it("a written CR or DR wins over the section and does not make the column signed", () => {
+    const out = read([
+      { text: "Withdrawals" },
+      H,
+      row("03/04/2031", "ALPHA", "90.00CR"),
+      row("03/05/2031", "BETA", "40.00DR"),
+      row("03/06/2031", "GAMMA", "10.00"),
+    ]);
+    expect(amounts(out)).toEqual([9000, -4000, -1000]);
+    expect(uncertain(out)).toEqual([false, false, true]);
+  });
+
+  it("debit and credit columns and card statements ignore sections", () => {
+    const drcr = read([{ text: "Withdrawals" }, H, row("03/04/2031", "ALPHA", "90.00")], {
+      drcr: true,
+    });
+    expect(amounts(drcr)).toEqual([9000]);
+    expect(uncertain(drcr)).toEqual([false]);
+    const card = read(TWO_SECTIONS, { title: "Credit Card Statement" });
+    expect(amounts(card)).toEqual([-9000, -4000]);
+    expect(uncertain(card)).toEqual([false, false]);
+    expect(card.statement?.lines.every((l) => l.previous_line_key === undefined)).toBe(true);
+  });
+});
+
+describe("bank or card", () => {
+  const ROWS: Sketch[] = [
+    H,
+    row("03/04/2031", "ALPHA PAY", "90.00"),
+    row("03/06/2031", "CREDIT CARD PAYMENT", "-40.00"),
+  ];
+
+  it.each([
+    ["with balances", [opening("100.00"), ...ROWS, closing("150.00")]],
+    ["without balances", ROWS],
+  ])("a checking statement mentioning a credit card is a bank statement, %s", (_n, lines) => {
+    const out = read(lines, { title: "Invented Checking" });
+    expect(amounts(out)).toEqual([9000, -4000]);
+    expect(out.layout?.sign).toBe("bank");
+    const [first] = out.statement?.lines ?? [];
+    expect(first.previous_line_key).toBe(first.line_key.replace(":9000:", ":-9000:"));
+  });
+
+  it("a credit card statement with a new balance stays a card statement", () => {
+    const out = read(
+      [
+        { label: "Previous Balance", value: "100.00" },
+        ...ROWS,
+        { label: "New Balance", value: "150.00" },
+      ],
+      { title: "Credit Card Statement savings offer" },
+    );
+    expect(out.layout?.sign).toBe("card");
+    expect(amounts(out)).toEqual([-9000, 4000]);
+    expect(out.status).toBe("ok");
+  });
+
+  it("a card statement that passes as a card is never tried as a bank statement", () => {
+    // With one unsigned column the equation passes both ways, so only the order keeps the card.
+    const out = read(
+      [
+        { label: "Previous Balance", value: "100.00" },
+        { text: "Payments Made" },
+        H,
+        row("03/04/2031", "PAYMENT", "-30.00"),
+        { text: "Purchases" },
+        H,
+        row("03/06/2031", "BETA", "20.00"),
+        { label: "New Balance", value: "90.00" },
+      ],
+      { title: "Invented Rewards" },
+    );
+    expect(out.layout?.sign).toBe("card");
+    expect(amounts(out)).toEqual([3000, -2000]);
+  });
+
+  it("a detected card with debit and credit columns that only balances as a bank is a bank", () => {
+    const lines: Sketch[] = [
+      { label: "Previous Balance", value: "100.00" },
+      H,
+      row("03/04/2031", "ALPHA", "90.00"),
+      { label: "New Balance", value: "190.00" },
+    ];
+    const out = read(lines, { title: "Invented Account", drcr: true });
+    expect(out.layout?.sign).toBe("bank");
+    expect(amounts(out)).toEqual([9000]);
+    expect(out.status).toBe("ok");
+    // A given layout keeps its kind.
+    if (out.layout === null) throw new Error("no layout");
+    const given = parsePdfText(sketch(lines, { title: "Invented Account", drcr: true }), {
+      layout: { ...out.layout, sign: "card" },
+    });
+    expect(given.layout?.sign).toBe("card");
+    expect(given.status).toBe("gate_failed");
+  });
+
+  it.each(["Deposits and Additions", "Deposits 90.00"])(
+    "a checking statement with a %s heading is a bank statement whatever its balance labels",
+    (heading) => {
+      const out = read(
+        [
+          { label: "Previous Balance", value: "100.00" },
+          { text: heading },
+          H,
+          row("03/04/2031", "ALPHA", "90.00"),
+          { label: "New Balance", value: "190.00" },
+        ],
+        { title: "Invented Checking" },
+      );
+      expect(out.layout?.sign).toBe("bank");
+      expect(amounts(out)).toEqual([9000]);
+      expect(out.status).toBe("ok");
+    },
+  );
+
+  it("a card statement that mentions a checking account stays a card statement", () => {
+    const out = read(
+      [
+        { label: "Previous Balance", value: "100.00" },
+        { text: "Pay from your checking account" },
+        // Not a counted heading: an amount with no table directly below it.
+        { text: "Deposits", amount: "0.00" },
+        { text: "Activity" },
+        { text: "Purchases" },
+        H,
+        row("03/04/2031", "ALPHA", "90.00"),
+        { label: "New Balance", value: "190.00" },
+      ],
+      { title: "Credit Card Statement" },
+    );
+    expect(out.layout?.sign).toBe("card");
+    expect(amounts(out)).toEqual([-9000]);
+  });
+
+  it.each(["Minimum Payment", "Card Account"])(
+    "a card statement printing %s stays a card statement with a withdrawals section",
+    (phrase) => {
+      const out = read(
+        [
+          { text: phrase + " details" },
+          { text: "Pay from your checking account" },
+          { label: "Previous Balance", value: "100.00" },
+          { text: "Cash Withdrawals" },
+          H,
+          row("03/04/2031", "ALPHA", "90.00"),
+          { label: "New Balance", value: "190.00" },
+        ],
+        { title: "Invented Rewards" },
+      );
+      expect(out.layout?.sign).toBe("card");
+      expect(amounts(out)).toEqual([-9000]);
+      expect(out.status).toBe("ok");
+    },
+  );
+
+  it("a deposits heading without the words checking or savings does not make a bank", () => {
+    const out = read([{ text: "Deposits" }, H, row("03/04/2031", "ALPHA", "90.00")], {
+      title: "Credit Card Statement",
+    });
+    expect(out.layout?.sign).toBe("card");
+  });
+
+  it("a bank layout saved after the change still knows the keys of the card reading", () => {
+    const d = sketch(ROWS, { title: "Invented Checking" });
+    const detected = parsePdfText(d, {});
+    const saved = parsePdfText(d, { layout: detected.layout ?? undefined });
+    expect(saved.statement?.lines).toEqual(detected.statement?.lines);
+  });
+});
+
+describe("statements imported before headings were recognised", () => {
+  let t: TestDb;
+  beforeEach(() => {
+    t = openTestDb();
+  });
+  afterEach(() => t.close());
+
+  async function replan(d: PdfTextDocument) {
+    const out = parsePdfText(d, {});
+    const statement = out.statement as AccountStatement;
+    const rootAsset = await t.repos.ledger.getSystemAccount("root_asset");
+    if (!rootAsset) throw new Error("no root");
+    const account = await t.repos.ledger.insertAccount({
+      name: "Invented Checking",
+      type: "ASSET",
+      subtype: "bank",
+      parent_id: rootAsset.id,
+    });
+    const plan = (s: AccountStatement) =>
+      planStatementImport(t.repos, {
+        account_id: account.id,
+        format: "pdf",
+        source_file: "invented.pdf",
+        content_hash: "invented",
+        statement: s,
+        pdf: {
+          method: "text",
+          opening_balance_cents: null,
+          opening_balance_date: null,
+          checks: { ok: true, checks: [] },
+        },
+      });
+    // The old reading: old keys, and the sign those keys hold.
+    const old: AccountStatement = {
+      ...statement,
+      lines: statement.lines.map(({ previous_line_key, ...l }) => {
+        const key = previous_line_key ?? l.line_key;
+        return { ...l, line_key: key, amount_cents: Number(key.split(":")[2]) };
+      }),
+    };
+    expect(new Set(old.lines.map((l) => l.line_key)).size).toBe(old.lines.length);
+    const oldPlan = await plan(old);
+    expect((await commitStatementImport(t.repos, oldPlan, { lines: {} })).created_count).toBe(
+      old.lines.length,
+    );
+    const again = await plan(statement);
+    const result = await commitStatementImport(t.repos, again, { lines: {} });
+    return { again, result, old, statement };
+  }
+
+  it("are not posted twice, also when the old payee held the next heading", async () => {
+    const { again, result, old, statement } = await replan(sketch(TWO_SECTIONS));
+    expect(old.lines.map((l) => l.amount_cents)).toEqual([9000, 4000]);
+    expect(statement.lines.every((l) => l.previous_line_key !== undefined)).toBe(true);
+    expect(again.lines.map((l) => l.status)).toEqual(["already_imported", "already_imported"]);
+    expect(again.opposite_direction_count).toBe(1);
+    expect(result).toMatchObject({ created_count: 0, skipped_count: 2 });
+  });
+
+  it.each([
+    ["deposit first", "Deposits", "Withdrawals"],
+    ["withdrawal first", "Withdrawals", "Deposits"],
+  ])("are not posted twice for equal lines on one day, %s", async (_n, a, b) => {
+    const { again, result, old } = await replan(
+      sketch([
+        { text: a },
+        H,
+        row("03/04/2031", "BRANCH", "50.00"),
+        { text: b },
+        H,
+        row("03/04/2031", "BRANCH", "50.00"),
+      ]),
+    );
+    expect(old.lines.map((l) => l.line_key.split(":")[4])).toEqual(["0", "1"]);
+    expect(again.lines.map((l) => l.status)).toEqual(["already_imported", "already_imported"]);
+    expect(again.opposite_direction_count).toBe(1);
+    expect(result.created_count).toBe(0);
   });
 });

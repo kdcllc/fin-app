@@ -6,7 +6,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Button, ConfirmDialog, InlineAlert, Money } from "../../components";
+import {
+  Button,
+  ConfirmDialog,
+  InlineAlert,
+  Money,
+  Toast,
+  TOAST_LONG_DURATION_MS,
+} from "../../components";
 import {
   acceptEstimate,
   buildEstimateEmail,
@@ -242,8 +249,16 @@ export function EstimateDetail({
           {d.number ?? "Draft"} <EstimateStatusBadge status={d.display_status} />
         </h2>
       </div>
-      {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      <Toast
+        message={notice}
+        durationMs={/\d/.test(notice ?? "") ? TOAST_LONG_DURATION_MS : undefined}
+        onDismiss={() => setNotice(null)}
+      />
+      {error !== null && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      )}
 
       <div className="toolbar-row" role="group" aria-label="Estimate actions">
         {isDraft && (

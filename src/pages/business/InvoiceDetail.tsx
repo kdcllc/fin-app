@@ -22,6 +22,8 @@ import {
   Select,
   TextInput,
   type OverflowMenuItem,
+  Toast,
+  TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
   buildInvoiceEmail,
@@ -716,6 +718,7 @@ export function InvoiceDetail({
   if (deletedView !== null) {
     return (
       <section aria-label="Invoice detail" className="invoice-detail">
+        {/* Stays inline: the view is a dead end, so the message must outlive any timer. */}
         <InlineAlert tone="success">{deletedView.message}</InlineAlert>
         <InlineAlert tone="warning" title="Some archived files could not be removed">
           <ul aria-label="Files not removed">
@@ -770,10 +773,16 @@ export function InvoiceDetail({
           </span>
         </div>
       </header>
-      <div aria-live="polite">
-        {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
-      </div>
-      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      <Toast
+        message={notice}
+        durationMs={/\d/.test(notice ?? "") ? TOAST_LONG_DURATION_MS : undefined}
+        onDismiss={() => setNotice(null)}
+      />
+      {error !== null && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      )}
 
       <div className="invoice-detail__actions" role="group" aria-label="Invoice actions">
         {isDraft && <Button onClick={() => onEditDraft(detail.id)}>Edit draft</Button>}

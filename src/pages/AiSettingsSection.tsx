@@ -21,6 +21,7 @@ import {
   Select,
   Skeleton,
   TextInput,
+  Toast,
 } from "../components";
 import {
   isToolCapableLocalModel,
@@ -189,7 +190,23 @@ export function AiSettingsSection() {
     statementsModel === null ? null : (localModels.find((m) => m.name === statementsModel) ?? null);
   const statementsLacksVision =
     statementsInfo !== null && !statementsInfo.capabilities.includes("vision");
+  const clarifyModel = settings.clarifyModel ?? null;
+  const clarifyChoices = useMemo(
+    () =>
+      localModels
+        .filter(
+          (m) => !(m.capabilities.includes("embedding") && !m.capabilities.includes("completion")),
+        )
+        .sort((a, b) => a.sizeBytes - b.sizeBytes),
+    [localModels],
+  );
   const reachable = status?.reachable === true;
+  const clarifyMissing =
+    clarifyModel !== null &&
+    reachable &&
+    !probing &&
+    modelsError === null &&
+    !clarifyChoices.some((m) => m.name === clarifyModel);
   const localOnly = status?.localOnly ?? "unknown";
   const firstCandidate = recommendation?.candidates[0] ?? "qwen3.5:9b";
 
@@ -198,8 +215,13 @@ export function AiSettingsSection() {
     setSaveError(null);
     setSaving(true);
     try {
-      await saveAiSettings({ ...settings, primaryModel: selectedModel, statementsModel });
-      setSettings((s) => ({ ...s, primaryModel: selectedModel, statementsModel }));
+      await saveAiSettings({
+        ...settings,
+        primaryModel: selectedModel,
+        statementsModel,
+        clarifyModel,
+      });
+      setSettings((s) => ({ ...s, primaryModel: selectedModel, statementsModel, clarifyModel }));
       setSaveMessage("AI settings saved.");
     } catch (e) {
       setSaveError(errText(e));
@@ -364,6 +386,31 @@ export function AiSettingsSection() {
           </p>
         )}
 
+        <Field
+          label="Clarify model"
+          hint="A small, fast model that tidies up unclear questions before the Ask model answers. Off skips this step."
+        >
+          <Select
+            value={clarifyModel ?? ""}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              setSettings((s) => ({ ...s, clarifyModel: v === "" ? null : v }));
+            }}
+          >
+            <option value="">Off</option>
+            {clarifyModel !== null && !clarifyChoices.some((m) => m.name === clarifyModel) && (
+              <option value={clarifyModel}>
+                {clarifyMissing ? `${clarifyModel} (not installed)` : clarifyModel}
+              </option>
+            )}
+            {clarifyChoices.map((m) => (
+              <option key={m.name} value={m.name}>
+                {`${m.name} — ${gib(m.sizeBytes)}`}
+              </option>
+            ))}
+          </Select>
+        </Field>
+
         <Field label="Context size">
           <TextInput
             type="number"
@@ -413,8 +460,12 @@ export function AiSettingsSection() {
             {saving ? "Saving…" : "Save"}
           </Button>
         </div>
-        {saveMessage !== null && <InlineAlert tone="success">{saveMessage}</InlineAlert>}
-        {saveError !== null && <InlineAlert tone="error">{saveError}</InlineAlert>}
+        <Toast message={saveMessage} onDismiss={() => setSaveMessage(null)} />
+        {saveError !== null && (
+          <InlineAlert tone="error" onDismiss={() => setSaveError(null)}>
+            {saveError}
+          </InlineAlert>
+        )}
 
         <details className="ocr-models-details" onToggle={(e) => setOcrOpen(e.currentTarget.open)}>
           <summary className="ai-subheading">Statement OCR</summary>

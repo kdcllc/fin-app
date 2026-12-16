@@ -400,3 +400,43 @@ describe("csvMappingFitsTable", () => {
     expect(csvMappingFitsTable(none, m, "")).toBe(false);
   });
 });
+
+describe("uncertain direction", () => {
+  const marks = (rows: string[], over: Partial<CsvMapping> = {}) =>
+    applyCsvMapping(
+      parseCsvTable(`${["Date,Text,Amount,Other", ...rows].join("\n")}\n`, ","),
+      mapping({ date_format: "YYYY-MM-DD", ...over }),
+    ).statements[0].lines.map((l) => [l.amount_cents, l.direction_uncertain]);
+
+  it("marks every line of an all-positive signed column and changes no amount", () => {
+    expect(marks(["2031-03-04,Alpha,41.00,", "2031-03-05,Beta,7.00,"])).toEqual([
+      [4100, true],
+      [700, true],
+    ]);
+  });
+
+  it("marks nothing for one line, a negative amount or debit and credit columns", () => {
+    expect(marks(["2031-03-04,Alpha,41.00,"])).toEqual([[4100, undefined]]);
+    expect(marks(["2031-03-04,Alpha,41.00,", "2031-03-05,Beta,-7.00,"])).toEqual([
+      [4100, undefined],
+      [-700, undefined],
+    ]);
+    expect(
+      marks(["2031-03-04,Alpha,,41.00", "2031-03-05,Beta,,7.00"], {
+        amount: { kind: "debit_credit", debit_column: 2, credit_column: 3 },
+      }),
+    ).toEqual([
+      [4100, undefined],
+      [700, undefined],
+    ]);
+  });
+
+  it("sees the sign of a row whose date is unreadable", () => {
+    expect(
+      marks(["2031-03-04,Alpha,41.00,", "2031-03-05,Beta,7.00,", "nope,Gamma,-3.00,"]),
+    ).toEqual([
+      [4100, undefined],
+      [700, undefined],
+    ]);
+  });
+});

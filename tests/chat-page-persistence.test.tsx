@@ -89,6 +89,21 @@ vi.mock("../src/ai-settings", async () => {
   const actual = await vi.importActual<typeof import("../src/ai-settings")>("../src/ai-settings");
   return { ...actual, loadAiSettings: async () => ({ ...DEFAULTS }) };
 });
+vi.mock("../src/ask-files", async () => ({
+  ...(await vi.importActual<typeof import("../src/ask-files")>("../src/ask-files")),
+  pickAskFiles: async () => ["/x/kite.csv"],
+  readAskFile: async () => ({
+    ok: true,
+    attachment: {
+      id: "k",
+      name: "kite.csv",
+      kind: "text",
+      text: "kite-marker-771",
+      images: [],
+      note: null,
+    },
+  }),
+}));
 vi.mock("../src/pages/DashboardPage", () => ({
   DashboardPage: () => (
     <section>
@@ -137,7 +152,9 @@ describe("Ask keeps its in-flight request across navigation", () => {
     await user.type(composer(), "How much on groceries?");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(provider.calls).toBe(1));
-    expect(screen.getByRole("status").textContent).toContain("answering");
+    expect(screen.getAllByRole("status").some((s) => s.textContent?.includes("answering"))).toBe(
+      true,
+    );
 
     await go(user, "Dashboard");
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -227,6 +244,40 @@ describe("a new chat closed mid-turn", () => {
     render(<ChatPage repos={repos} />);
     expect(await screen.findByText("Background answer")).toBeTruthy();
     expect(screen.queryByText("The previous request was interrupted — ask again.")).toBeNull();
+  });
+});
+
+describe("attached files are not stored", () => {
+  it("keeps only the file name in the chat tables, also after a reload", async () => {
+    const user = userEvent.setup();
+    const seen: string[] = [];
+    const chat = provider.chat.bind(provider);
+    provider.chat = (req, onEvent) => {
+      seen.push(req.messages.map((m) => m.content).join("\n"));
+      return chat(req, onEvent);
+    };
+    const view = render(<ChatPage repos={repos} />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    await user.click(screen.getByRole("button", { name: "Attach files" }));
+    await screen.findByText("kite.csv");
+    await user.type(composer(), "What is in it?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(provider.calls).toBe(1));
+    provider.gates[0]?.release("A list.");
+    await screen.findByText("A list.");
+    expect(seen[0]).toContain("kite-marker-771"); // the model did get the file
+    view.unmount();
+
+    render(<ChatPage repos={repos} />);
+    await screen.findByText("A list.");
+    expect(screen.getByText(/\[Attached: kite\.csv\]/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove kite.csv" })).toBeNull();
+    const rows: unknown[] = [];
+    for (const table of ["chat_conversations", "chat_messages", "chat_tool_calls"]) {
+      rows.push(...(await t.db.select(`SELECT * FROM ${table}`)));
+    }
+    expect(JSON.stringify(rows)).toContain("[Attached: kite.csv]");
+    expect(JSON.stringify(rows)).not.toContain("kite-marker-771");
   });
 });
 

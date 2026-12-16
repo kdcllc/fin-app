@@ -147,10 +147,9 @@ describe("statement import flow", () => {
     expect(within(body).getByText("-$45.67")).toBeTruthy();
     expect(within(body).getByText("$2,500.00")).toBeTruthy();
     expect(within(body).getByDisplayValue("Corner Grocer")).toBeTruthy();
-    expect(
-      (within(body).getByLabelText("Counterpart for line 1") as HTMLSelectElement)
-        .selectedOptions[0].text,
-    ).toBe("Groceries");
+    expect((within(body).getByLabelText("Category for line 1") as HTMLInputElement).value).toBe(
+      "Groceries",
+    );
     expect(within(body).getByText("(payee default)")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Import 5 transactions" }));

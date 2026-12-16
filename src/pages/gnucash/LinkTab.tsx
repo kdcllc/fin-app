@@ -1,4 +1,4 @@
-import { Button, Card, EmptyState, InlineAlert, Spinner, StatusBar } from "../../components";
+import { Button, Card, EmptyState, InlineAlert, Spinner, StatusBar, Toast } from "../../components";
 import type { StatusBarItem } from "../../components";
 import { XML_LINKED_NOTE, probeBlockingMessage } from "./model";
 import type { LinkBookState } from "./use-link-book";
@@ -6,6 +6,7 @@ import type { LinkBookState } from "./use-link-book";
 export function LinkTab({ link, onChoose }: { link: LinkBookState; onChoose: () => void }) {
   const { bookState, bookPath, probe, accountCount, linkLoading, linkError, linkNotice, probing } =
     link;
+  const { clearLinkNotice, clearLinkError } = link;
 
   const facts: StatusBarItem[] = [];
   if (bookPath !== null && probe?.status === "ok") {
@@ -34,11 +35,13 @@ export function LinkTab({ link, onChoose }: { link: LinkBookState; onChoose: () 
             Link a GnuCash book. Mapping and import need a sqlite3 book; XML books can use Full
             import.
           </p>
-          {bookState === null && linkError === null ? (
-            <Spinner label="Loading linked book…" />
-          ) : null}
-          {linkError !== null && <InlineAlert tone="error">{linkError}</InlineAlert>}
-          {linkNotice !== null && <InlineAlert tone="success">{linkNotice}</InlineAlert>}
+          {bookState === null && linkLoading ? <Spinner label="Loading linked book…" /> : null}
+          {linkError !== null && (
+            <InlineAlert tone="error" onDismiss={clearLinkError}>
+              {linkError}
+            </InlineAlert>
+          )}
+          <Toast message={linkNotice} onDismiss={clearLinkNotice} />
           {probing && <Spinner label="Probing linked book…" />}
           {bookState !== null && bookPath === null && linkError === null && (
             <EmptyState

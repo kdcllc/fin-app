@@ -79,6 +79,18 @@ function rowWith(text: string): HTMLElement {
   return row;
 }
 
+/** Opens a line's category list; the options are in the portal list. */
+async function openCategories(user: ReturnType<typeof userEvent.setup>, line: number) {
+  const field = (await screen.findByLabelText(`Category for line ${line}`)) as HTMLInputElement;
+  await user.click(field);
+  return screen.getByRole("listbox", { name: `Category for line ${line} suggestions` });
+}
+
+async function pickCategory(user: ReturnType<typeof userEvent.setup>, line: number, name: string) {
+  const list = await openCategories(user, line);
+  await user.click(within(list).getByRole("option", { name }));
+}
+
 async function ledgerRows(accountId: number) {
   return t.db.select<{ date: string; amount_cents: number; memo: string | null }>(
     "SELECT t.date AS date, s.amount_cents AS amount_cents, t.memo AS memo FROM splits s JOIN transactions t ON t.id = s.transaction_id WHERE s.account_id = ? ORDER BY t.date, s.id",
@@ -150,10 +162,10 @@ describe("StatementsPage", () => {
     const names = Array.from(accountSelect().options).map((o) => o.text);
     expect(names).toEqual(["Choose an account…", "Checking Q", "Card Q"]);
     await user.selectOptions(await findAccountSelect(), "Checking Q");
-    const counterpart = (await screen.findByLabelText(
-      "Counterpart for line 1",
-    )) as HTMLSelectElement;
-    const options = Array.from(counterpart.options).map((o) => o.text);
+    const list = await openCategories(user, 1);
+    const options = within(list)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
     expect(options).toContain("Groceries Q");
     expect(options).toContain("Card Q");
     expect(options).not.toContain("Checking Q");
@@ -184,7 +196,8 @@ describe("StatementsPage", () => {
     const rent = rowWith("-$80.00");
     expect(within(rent).getByText("1001")).toBeTruthy();
     // Every line is new: the Status column is not shown.
-    expect(rowWith("$2,500.00").textContent).not.toContain("New");
+    const lines = within(screen.getByRole("table", { name: "Statement lines" }));
+    expect(lines.queryByRole("columnheader", { name: "Status" })).toBeNull();
     expect(rowWith("-$45.67")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Import 5 transactions" }));
@@ -324,7 +337,7 @@ describe("StatementsPage", () => {
     await screen.findByText("Imported 4, linked 0, skipped 1, not read 2.");
 
     await choose(user, "ofx/checking-v1.ofx");
-    const zero = await screen.findByRole("button", { name: "Import 0 transactions" });
+    const zero = await screen.findByRole("button", { name: "Record statement balance" });
     expect((zero as HTMLButtonElement).disabled).toBe(false);
     expect(rowWith("-$80.00").textContent).toContain("Skipped before");
     expect(rowWith("-$45.67").textContent).toContain("Already imported");
@@ -559,10 +572,9 @@ describe("StatementsPage", () => {
     await waitFor(() => expect(accountSelect().options.length).toBeGreaterThan(1));
     expect(Array.from(accountSelect().options).map((o) => o.text)).not.toContain("Old Savings");
     await user.selectOptions(await findAccountSelect(), "Checking Q");
-    const counterpart = (await screen.findByLabelText(
-      "Counterpart for line 1",
-    )) as HTMLSelectElement;
-    expect(Array.from(counterpart.options).map((o) => o.text)).not.toContain("Old Expense");
+    const list = await openCategories(user, 1);
+    expect(within(list).getByRole("option", { name: "Groceries Q" })).toBeTruthy();
+    expect(within(list).queryByText("Old Expense")).toBeNull();
   });
 
   it("shows no Reconcile button after a CSV import", async () => {
@@ -599,7 +611,7 @@ describe("StatementsPage", () => {
     const payee = within(row).getByLabelText(/^Payee for line/);
     await user.clear(payee);
     await user.type(payee, "Edited Cafe");
-    await user.selectOptions(within(row).getByLabelText(/^Counterpart for line/), "Groceries Q");
+    await pickCategory(user, 1, "Groceries Q");
     await user.click(screen.getByRole("button", { name: "Import 5 transactions" }));
     await screen.findByText("Imported 5, linked 0, skipped 0, not read 2.");
     const payees = await t.db.select<{ name: string }>("SELECT name FROM payees WHERE name = ?", [
@@ -616,8 +628,8 @@ describe("StatementsPage", () => {
     await choose(user, "ofx/checking-v1.ofx");
     await user.selectOptions(await findAccountSelect(), "Checking Q");
     await screen.findByRole("button", { name: "Import 5 transactions" });
-    const select = screen.getByLabelText("Counterpart for line 1") as HTMLSelectElement;
-    expect(select.selectedOptions[0]?.text.toLowerCase().startsWith("uncategorized")).toBe(true);
+    const field = screen.getByLabelText("Category for line 1") as HTMLInputElement;
+    expect(field.value.toLowerCase().startsWith("uncategorized")).toBe(true);
     expect(screen.queryByText("(uncategorized)")).toBeNull();
   });
 
@@ -703,7 +715,7 @@ describe("StatementsPage", () => {
 
     // A re-import skips the 4 imported and 1 skipped lines: Skipped = ignored + skipped.
     await choose(user, "ofx/checking-v1.ofx");
-    await user.click(await screen.findByRole("button", { name: "Import 0 transactions" }));
+    await user.click(await screen.findByRole("button", { name: "Record statement balance" }));
     await screen.findByText("Imported 0, linked 0, skipped 5, not read 2.");
     const rows = within(history)
       .getAllByRole("row")
@@ -1293,6 +1305,634 @@ describe("StatementsPage", () => {
         "Edited Payee",
       );
       listSpy.mockRestore();
+    });
+  });
+
+  describe("payees, categories and kept edits", () => {
+    interface Entry {
+      id: string;
+      day: string;
+      amount: string;
+      name: string;
+    }
+    /** An invented OFX bank statement. */
+    function ofx(entries: Entry[], balance = "500.00"): string {
+      const rows = entries.map(
+        (e) =>
+          `<STMTTRN><TRNTYPE>OTHER<DTPOSTED>203105${e.day}<TRNAMT>${e.amount}<FITID>${e.id}<NAME>${e.name}</STMTTRN>`,
+      );
+      return `OFXHEADER:100
+DATA:OFXSGML
+
+<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD
+<BANKACCTFROM><BANKID>000<ACCTID>INVENTED1<ACCTTYPE>CHECKING</BANKACCTFROM>
+<BANKTRANLIST><DTSTART>20310501<DTEND>20310531
+${rows.join("\n")}
+</BANKTRANLIST>
+<LEDGERBAL><BALAMT>${balance}<DTASOF>20310531</LEDGERBAL>
+</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>
+`;
+    }
+    const e = (id: string, day: string, amount: string, name: string): Entry => ({
+      id,
+      day,
+      amount,
+      name,
+    });
+
+    function renderText(text: string) {
+      nextPath = "/invented/may.ofx";
+      render(
+        <StatementsPage
+          repos={t.repos}
+          pickStatementPath={async () => nextPath}
+          readFile={async () => new TextEncoder().encode(text)}
+        />,
+      );
+    }
+    async function openIn(user: ReturnType<typeof userEvent.setup>, account: string) {
+      await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+      await user.selectOptions(await findAccountSelect(), account);
+      await screen.findByLabelText("Action for line 1");
+    }
+    const payeeOf = (n: number) => screen.getByLabelText(`Payee for line ${n}`) as HTMLInputElement;
+    const categoryOf = (n: number) =>
+      screen.getByLabelText(`Category for line ${n}`) as HTMLInputElement;
+    const actionOf = (n: number) =>
+      screen.getByLabelText(`Action for line ${n}`) as HTMLSelectElement;
+    async function retype(
+      user: ReturnType<typeof userEvent.setup>,
+      field: HTMLInputElement,
+      text: string,
+    ) {
+      await user.clear(field);
+      await user.type(field, text);
+    }
+    async function accountNamed(name: string): Promise<LedgerAccount> {
+      return (await t.repos.ledger.listAccounts()).find((a) => a.name === name)!;
+    }
+    async function addExpense(name: string, parent?: number) {
+      return t.repos.ledger.insertAccount({
+        name,
+        type: "EXPENSE",
+        parent_id: parent ?? (await sys("root_expense")).id,
+      });
+    }
+    async function addPayee(name: string, category?: number): Promise<number> {
+      const p = await t.repos.payees.insert({ name, default_category_id: category ?? null });
+      return typeof p === "number" ? p : (p as { id: number }).id;
+    }
+    const payeeNames = async () =>
+      (await t.repos.payees.list()).map((p) => p.name).sort((a, b) => a.localeCompare(b));
+
+    it("fills in a near match, shows the statement text and posts to the existing payee", async () => {
+      await addPayee("Larkspur Nursery", (await accountNamed("Groceries Q")).id);
+      const user = userEvent.setup();
+      renderText(ofx([e("N1", "04", "-31.10", "SQ *LARKSPUR NURSERY 4417")]));
+      await openIn(user, "Checking Q");
+      expect(payeeOf(1).value).toBe("Larkspur Nursery");
+      const row = lineRows()[0];
+      expect(within(row).getByText("Matched")).toBeTruthy();
+      expect(within(row).getByText("SQ *LARKSPUR NURSERY 4417")).toBeTruthy();
+      expect(categoryOf(1).value).toBe("Groceries Q");
+      await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+      await screen.findByText(/^Imported 1, linked 0/);
+      expect(await payeeNames()).toEqual(["Larkspur Nursery"]);
+      const rows = await t.db.select<{ name: string }>(
+        "SELECT p.name AS name FROM transactions t JOIN payees p ON p.id = t.payee_id",
+        [],
+      );
+      expect(rows).toEqual([{ name: "Larkspur Nursery" }]);
+      // Only a payee the user set is remembered.
+      expect(await t.db.select("SELECT * FROM payee_aliases", [])).toHaveLength(0);
+    });
+
+    it("lists the candidates first and then the other payees, and remembers a chosen one", async () => {
+      await addPayee("Brindle Books");
+      await addPayee("Aster Cycles");
+      await addPayee("Brindle Bakery");
+      const user = userEvent.setup();
+      renderText(ofx([e("N1", "04", "-12.00", "BRINDLE 88")]));
+      await openIn(user, "Checking Q");
+      expect(within(lineRows()[0]).getByText("New payee")).toBeTruthy();
+      await user.click(payeeOf(1));
+      const list = screen.getByRole("listbox", { name: "Payee for line 1 suggestions" });
+      const groups = within(list).getAllByRole("group");
+      expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual(["Suggested", "All payees"]);
+      const names = groups.map((g) =>
+        within(g)
+          .getAllByRole("option")
+          .map((o) => o.textContent)
+          .sort(),
+      );
+      expect(names).toEqual([["Brindle Bakery", "Brindle Books"], ["Aster Cycles"]]);
+      await user.click(within(list).getByRole("option", { name: "Brindle Books" }));
+      expect(payeeOf(1).value).toBe("Brindle Books");
+      expect(within(lineRows()[0]).queryByText("New payee")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+      await screen.findByText(/^Imported 1, linked 0/);
+      const aliases = await t.db.select<{ alias_key: string }>(
+        "SELECT alias_key FROM payee_aliases",
+        [],
+      );
+      expect(aliases.map((a) => a.alias_key)).toEqual(["brindle"]);
+    });
+
+    it("keeps payee, category, skip and direction edits when the account changes", async () => {
+      // Last used between the two accounts: each one suggests the other.
+      const pewter = await addPayee("Pewter Transfer");
+      await postTransaction(t.repos.ledger, {
+        date: "2031-01-01",
+        payee_id: pewter,
+        splits: [
+          { account_id: checking.id, amount_cents: -7700 },
+          { account_id: card.id, amount_cents: 7700 },
+        ],
+      });
+      await addPayee("Juniper Gym", (await accountNamed("Groceries Q")).id);
+      const user = userEvent.setup();
+      renderText(
+        ofx([
+          e("A1", "01", "-10.00", "FERN CAFE"),
+          e("A2", "02", "-20.00", "MOSS MARKET"),
+          e("A3", "03", "-30.00", "REED RADIO"),
+          e("A4", "04", "40.00", "SLATE STUDIO"),
+          e("A5", "05", "-50.00", "PEWTER TRANSFER"),
+        ]),
+      );
+      await openIn(user, "Checking Q");
+      await retype(user, payeeOf(1), "Juniper Gym");
+      await waitFor(() => expect(categoryOf(1).value).toBe("Groceries Q"));
+      await pickCategory(user, 2, "Groceries Q");
+      await user.selectOptions(actionOf(3), "Skip");
+      await user.click(screen.getByRole("button", { name: "Switch line 4 to money out" }));
+      await waitFor(() => expect(lineRows()[3].textContent).toContain("-$40.00"));
+      expect(categoryOf(5).value).toBe("Card Q");
+
+      const check = async () => {
+        await screen.findByLabelText("Action for line 1");
+        expect(payeeOf(1).value).toBe("Juniper Gym");
+        expect(categoryOf(1).value).toBe("Groceries Q");
+        expect(payeeOf(2).value).toBe("MOSS MARKET");
+        expect(categoryOf(2).value).toBe("Groceries Q");
+        expect(actionOf(3).value).toBe("ignore");
+        expect(lineRows()[3].textContent).toContain("-$40.00");
+        expect(lineRows()[3].textContent).toContain("Money out");
+      };
+      await user.selectOptions(accountSelect(), "Card Q");
+      await check();
+      expect(categoryOf(5).value).toBe("Checking Q");
+
+      // Through "Choose an account…" and back.
+      await user.selectOptions(accountSelect(), "Choose an account…");
+      expect(screen.queryByLabelText("Action for line 1")).toBeNull();
+      await user.selectOptions(accountSelect(), "Checking Q");
+      await check();
+      expect(categoryOf(5).value).toBe("Card Q");
+
+      await user.click(screen.getByRole("button", { name: "Import 4 transactions" }));
+      await screen.findByText(/^Imported 4, linked 0, skipped 1/);
+      expect((await ledgerRows(checking.id)).map((r) => r.amount_cents)).toEqual([
+        -7700, -1000, -2000, -4000, -5000,
+      ]);
+    });
+
+    it("says how many categories were cleared when they are the new account", async () => {
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      await pickCategory(user, 1, "Card Q");
+      await user.selectOptions(accountSelect(), "Card Q");
+      expect(await screen.findByText(/^1 category was cleared/)).toBeTruthy();
+      expect(categoryOf(1).value.toLowerCase()).toContain("uncategorized");
+    });
+
+    it("clears the edits for a new file", async () => {
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      await retype(user, payeeOf(1), "Kept Not");
+      await user.click(screen.getByRole("button", { name: "Switch line 1 to money in" }));
+      await user.click(screen.getByRole("button", { name: "Change file…" }));
+      await waitFor(() => expect(accountSelect().value).toBe(""));
+      await user.selectOptions(accountSelect(), "Checking Q");
+      await screen.findByLabelText("Action for line 1");
+      expect(payeeOf(1).value).toBe("FERN CAFE");
+      expect(lineRows()[0].textContent).toContain("Money out");
+    });
+
+    it("groups the categories, filters by a parent name and offers no new category", async () => {
+      const pets = await addExpense("Pets Q");
+      await addExpense("Vet Q", pets.id);
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await t.repos.ledger.insertAccount({
+        name: "Royalties Q",
+        type: "INCOME",
+        parent_id: (await t.repos.ledger.getSystemAccount("root_income"))!.id,
+      });
+      cleanup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      const list = await openCategories(user, 1);
+      const income = within(list).getByRole("group", { name: "Income" });
+      expect(within(income).getByRole("option", { name: "Royalties Q" })).toBeTruthy();
+      await retype(user, categoryOf(1), "pets");
+      const shown = () =>
+        within(screen.getByRole("listbox", { name: "Category for line 1 suggestions" }));
+      const labels = shown()
+        .getAllByRole("option")
+        .map((o) => o.textContent ?? "");
+      expect(labels.some((l) => l.startsWith("Vet Q"))).toBe(true);
+      expect(labels.some((l) => l.startsWith("Royalties Q"))).toBe(false);
+      await retype(user, categoryOf(1), "No Such Thing");
+      expect(shown().queryAllByRole("option")).toHaveLength(0);
+      expect(screen.queryByText(/^Create “/)).toBeNull();
+    });
+
+    it("applies an edit to similar lines only after the click and leaves set lines alone", async () => {
+      await addPayee("Olive Press", (await accountNamed("Groceries Q")).id);
+      const hobby = await addExpense("Hobby Q");
+      const user = userEvent.setup();
+      renderText(
+        ofx([
+          e("A1", "01", "-10.00", "QUARTZ MINERALS 11"),
+          e("A2", "02", "-20.00", "QUARTZ MINERALS 22"),
+          e("A3", "03", "-30.00", "QUARTZ MINERALS 33"),
+          e("A4", "04", "-40.00", "TIDAL GLASS"),
+        ]),
+      );
+      await openIn(user, "Checking Q");
+      expect(screen.queryByRole("button", { name: /^Apply to/ })).toBeNull();
+      await retype(user, payeeOf(2), "Own Choice");
+      await pickCategory(user, 3, hobby.name);
+      await retype(user, payeeOf(1), "Olive Press");
+      const button = within(lineRows()[0]).getByRole("button", {
+        name: "Apply to 1 similar line",
+      });
+      expect(payeeOf(3).value).toBe("QUARTZ MINERALS 33");
+      await user.click(button);
+      expect(payeeOf(3).value).toBe("Olive Press");
+      // The category the user set stays; the payee they set on line 2 too.
+      expect(categoryOf(3).value).toBe("Hobby Q");
+      expect(payeeOf(2).value).toBe("Own Choice");
+      expect(payeeOf(4).value).toBe("TIDAL GLASS");
+      expect(within(lineRows()[0]).queryByRole("button", { name: /^Apply to/ })).toBeNull();
+    });
+
+    it("refreshes the suggested category of similar lines that got the payee", async () => {
+      await addPayee("Olive Press", (await accountNamed("Groceries Q")).id);
+      const user = userEvent.setup();
+      renderText(
+        ofx([
+          e("A1", "01", "-10.00", "QUARTZ MINERALS 11"),
+          e("A2", "02", "-20.00", "QUARTZ MINERALS 22"),
+        ]),
+      );
+      await openIn(user, "Checking Q");
+      await retype(user, payeeOf(1), "Olive Press");
+      await user.click(screen.getByRole("button", { name: "Apply to 1 similar line" }));
+      await waitFor(() => expect(categoryOf(2).value).toBe("Groceries Q"));
+      await user.click(screen.getByRole("button", { name: "Import 2 transactions" }));
+      await screen.findByText(/^Imported 2, linked 0/);
+      expect(await t.db.select("SELECT * FROM payee_aliases", [])).toHaveLength(1);
+    });
+
+    it("does not change a category the user set when a payee is chosen", async () => {
+      await addPayee("Olive Press", (await accountNamed("Groceries Q")).id);
+      await addExpense("Hobby Q");
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      await pickCategory(user, 1, "Hobby Q");
+      await retype(user, payeeOf(1), "Olive Press");
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(categoryOf(1).value).toBe("Hobby Q");
+    });
+
+    it("ignores a late category reply for an older payee choice or an earlier account", async () => {
+      const slow = await addPayee("Slow Orchard", (await accountNamed("Groceries Q")).id);
+      const hobby = await addExpense("Hobby Q");
+      await addPayee("Quick Orchard", hobby.id);
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      const gates: Array<() => void> = [];
+      const original = t.repos.statements.lastCounterparts.bind(t.repos.statements);
+      const spy = vi
+        .spyOn(t.repos.statements, "lastCounterparts")
+        .mockImplementation(async (ids, account) => {
+          if (ids.includes(slow) && account === checking.id) {
+            await new Promise<void>((r) => gates.push(r));
+          }
+          return original(ids, account);
+        });
+      const settle = () =>
+        act(async () => {
+          gates.splice(0).forEach((open) => open());
+          await new Promise((r) => setTimeout(r, 20));
+        });
+
+      await retype(user, payeeOf(1), "Slow Orchard");
+      await waitFor(() => expect(gates).toHaveLength(1));
+      await retype(user, payeeOf(1), "Quick Orchard");
+      await waitFor(() => expect(categoryOf(1).value).toBe("Hobby Q"));
+      await settle();
+      expect(categoryOf(1).value).toBe("Hobby Q");
+
+      // On the card the payee's own category is the card, so only the late reply could set it.
+      await t.db.execute("UPDATE payees SET default_category_id = ? WHERE id = ?", [card.id, slow]);
+      await retype(user, payeeOf(1), "Slow Orchard");
+      await waitFor(() => expect(gates).toHaveLength(1));
+      await user.selectOptions(accountSelect(), "Card Q");
+      await screen.findByLabelText("Action for line 1");
+      await settle();
+      expect(payeeOf(1).value).toBe("Slow Orchard");
+      expect(categoryOf(1).value.toLowerCase()).toContain("uncategorized");
+      spy.mockRestore();
+    });
+
+    it("shows the import result as a dismissible message and lets page errors be dismissed", async () => {
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      const failing = vi
+        .spyOn(t.repos.statements, "commitImport")
+        .mockRejectedValueOnce(new Error("invented failure"));
+      await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+      const alert = await screen.findByRole("alert");
+      await user.click(within(alert).getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+      failing.mockRestore();
+      await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+      const toast = (await screen.findByText(/^Imported 1, linked 0/)).closest(".ui-toast");
+      expect(toast).not.toBeNull();
+      const archived = await screen.findByText("Archived to /archive/statements/file");
+      expect(archived.closest(".ui-toast")).not.toBeNull();
+      await user.click(within(toast as HTMLElement).getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByText(/^Imported 1, linked 0/)).toBeNull();
+    });
+
+    it("drops another payee's category when the typed name goes on to a new payee", async () => {
+      await addPayee("Fern", (await accountNamed("Groceries Q")).id);
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "QUARTZ MINERALS")]));
+      await openIn(user, "Checking Q");
+      const before = categoryOf(1).value;
+      await retype(user, payeeOf(1), "Fern");
+      await waitFor(() => expect(categoryOf(1).value).toBe("Groceries Q"));
+      await user.type(payeeOf(1), "dale Motors");
+      expect(payeeOf(1).value).toBe("Ferndale Motors");
+      await waitFor(() => expect(categoryOf(1).value).toBe(before));
+      expect(before).not.toBe("Groceries Q");
+      expect(screen.queryByText("(payee default)")).toBeNull();
+    });
+
+    it("keeps a category the user set when the payee becomes a new one", async () => {
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "QUARTZ MINERALS")]));
+      await openIn(user, "Checking Q");
+      await pickCategory(user, 1, "Groceries Q");
+      await retype(user, payeeOf(1), "Ferndale Motors");
+      expect(categoryOf(1).value).toBe("Groceries Q");
+    });
+
+    it("keeps Import off while the plan is made again for a switched line", async () => {
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      const original = t.repos.statements.listLineRecords.bind(t.repos.statements);
+      let open: () => void = () => {};
+      const gate = new Promise<void>((r) => {
+        open = r;
+      });
+      const spy = vi
+        .spyOn(t.repos.statements, "listLineRecords")
+        .mockImplementation(async (...args) => {
+          await gate;
+          return original(...args);
+        });
+      const button = screen.getByRole("button", {
+        name: "Import 1 transaction",
+      }) as HTMLButtonElement;
+      expect(button.disabled).toBe(false);
+      await user.click(screen.getByRole("button", { name: "Switch line 1 to money in" }));
+      await waitFor(() => expect(spy).toHaveBeenCalled());
+      expect(button.disabled).toBe(true);
+      await act(async () => open());
+      await waitFor(() => expect(button.disabled).toBe(false));
+      await user.click(button);
+      await screen.findByText(/^Imported 1, linked 0/);
+      expect((await ledgerRows(checking.id)).map((r) => r.amount_cents)).toEqual([1000]);
+      spy.mockRestore();
+    });
+
+    it("keeps Import off until the category of a chosen payee is known", async () => {
+      await addPayee("Slow Orchard", (await accountNamed("Groceries Q")).id);
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      const original = t.repos.statements.lastCounterparts.bind(t.repos.statements);
+      let open: () => void = () => {};
+      const gate = new Promise<void>((r) => {
+        open = r;
+      });
+      const spy = vi
+        .spyOn(t.repos.statements, "lastCounterparts")
+        .mockImplementation(async (...args) => {
+          await gate;
+          return original(...args);
+        });
+      const button = screen.getByRole("button", {
+        name: "Import 1 transaction",
+      }) as HTMLButtonElement;
+      await retype(user, payeeOf(1), "Slow Orchard");
+      await waitFor(() => expect(spy).toHaveBeenCalled());
+      expect(button.disabled).toBe(true);
+      await act(async () => open());
+      await waitFor(() => expect(button.disabled).toBe(false));
+      expect(categoryOf(1).value).toBe("Groceries Q");
+      spy.mockRestore();
+    });
+
+    it("links instead of importing when a switched line matches another transaction", async () => {
+      const other = (await accountNamed("Groceries Q")).id;
+      for (const cents of [-1000, 1000]) {
+        await postTransaction(t.repos.ledger, {
+          date: "2031-05-01",
+          splits: [
+            { account_id: checking.id, amount_cents: cents },
+            { account_id: other, amount_cents: -cents },
+          ],
+        });
+      }
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      expect(actionOf(1).value).toBe("link");
+      await user.selectOptions(actionOf(1), "Import");
+      await user.click(screen.getByRole("button", { name: "Switch line 1 to money in" }));
+      await waitFor(() => expect(actionOf(1).value).toBe("link"));
+      await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+      await screen.findByText(/^Imported 0, linked 1/);
+      expect(await ledgerRows(checking.id)).toHaveLength(2);
+    });
+
+    it("plans again after an undo while the file is open", async () => {
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+      await openIn(user, "Checking Q");
+      await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+      await screen.findByText(/^Imported 1, linked 0/);
+      await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+      await screen.findByRole("button", { name: "Record statement balance" });
+      expect(screen.getByText("Already imported")).toBeTruthy();
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      await user.click(screen.getByRole("button", { name: "Undo import" }));
+      const again = await screen.findByRole("button", { name: "Import 1 transaction" });
+      expect((again as HTMLButtonElement).disabled).toBe(false);
+      expect(screen.queryByText("Already imported")).toBeNull();
+    });
+
+    it("saves skips when every line is set to Skip", async () => {
+      const user = userEvent.setup();
+      renderText(
+        ofx([e("A1", "01", "-10.00", "FERN CAFE"), e("A2", "02", "-20.00", "MOSS MARKET")]),
+      );
+      await openIn(user, "Checking Q");
+      await user.selectOptions(actionOf(1), "Skip");
+      expect(screen.getByRole("button", { name: "Import 1 transaction" })).toBeTruthy();
+      await user.selectOptions(actionOf(2), "Skip");
+      await user.click(screen.getByRole("button", { name: "Save 2 skipped lines" }));
+      await screen.findByText(/^Imported 0, linked 0, skipped 2/);
+      await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+      await screen.findByRole("button", { name: "Record statement balance" });
+      expect(screen.getAllByText("Skipped before")).toHaveLength(2);
+    });
+
+    it("records a statement that has only a balance and offers Reconcile", async () => {
+      const user = userEvent.setup();
+      nextPath = "/invented/may.ofx";
+      render(
+        <StatementsPage
+          repos={t.repos}
+          onReconcile={onReconcile}
+          pickStatementPath={async () => nextPath}
+          readFile={async () => new TextEncoder().encode(ofx([]))}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      await user.click(await screen.findByRole("button", { name: "Record statement balance" }));
+      await screen.findByText(/^Imported 0, linked 0, skipped 0/);
+      expect(screen.getByRole("button", { name: "Reconcile Checking Q" })).toBeTruthy();
+    });
+
+    it("says why the button is off when no line is left and there is no balance", async () => {
+      const user = userEvent.setup();
+      const open = async () => {
+        await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+        await user.selectOptions(await findAccountSelect(), "Checking Q");
+      };
+      renderText(
+        ofx([e("A1", "01", "-10.00", "FERN CAFE")]).replace(/<LEDGERBAL>.*<\/LEDGERBAL>\n/, ""),
+      );
+      await open();
+      await user.click(await screen.findByRole("button", { name: "Import 1 transaction" }));
+      await screen.findByText(/^Imported 1, linked 0/);
+      await open();
+      const reason = await screen.findByText("Every line was imported or skipped before.");
+      const button = document.querySelector(".statements-commit button") as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+    });
+
+    it("never gives a new payee the category of the payee the line matched", async () => {
+      await addPayee("Larkspur Nursery", (await accountNamed("Groceries Q")).id);
+      const user = userEvent.setup();
+      renderText(ofx([e("A1", "01", "-10.00", "SQ *LARKSPUR NURSERY 4417")]));
+      await openIn(user, "Checking Q");
+      expect(categoryOf(1).value).toBe("Groceries Q");
+      await retype(user, payeeOf(1), "Larkspur Lumber");
+      await waitFor(() => expect(categoryOf(1).value).toBe("Uncategorized"));
+      expect(screen.queryByText("(payee default)")).toBeNull();
+      // Nor when the next account's plan suggests that payee's category again.
+      await user.selectOptions(accountSelect(), "Card Q");
+      await screen.findByLabelText("Action for line 1");
+      expect(payeeOf(1).value).toBe("Larkspur Lumber");
+      expect(categoryOf(1).value).toBe("Uncategorized");
+    });
+
+    it("shows the import result for 10 seconds", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        renderText(ofx([e("A1", "01", "-10.00", "FERN CAFE")]));
+        await openIn(user, "Checking Q");
+        await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+        await screen.findByText(/^Imported 1, linked 0/);
+        await screen.findByText("Archived to /archive/statements/file");
+        await act(async () => vi.advanceTimersByTime(8500));
+        expect(screen.getByText(/^Imported 1, linked 0/)).toBeTruthy();
+        expect(screen.getByText("Archived to /archive/statements/file")).toBeTruthy();
+        await act(async () => vi.advanceTimersByTime(1600));
+        expect(screen.queryByText(/^Imported 1, linked 0/)).toBeNull();
+        expect(screen.queryByText("Archived to /archive/statements/file")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a switched direction when a CSV mapping is applied again", async () => {
+      const csv =
+        "Date,Description,Amount\n05/01/2031,Fern Cafe,10.00\n05/02/2031,Moss Market,20.00\n";
+      const user = userEvent.setup();
+      nextPath = "/invented/may.csv";
+      render(
+        <StatementsPage
+          repos={t.repos}
+          pickStatementPath={async () => nextPath}
+          readFile={async () => new TextEncoder().encode(csv)}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+      await user.selectOptions(await screen.findByLabelText("Date column"), "Date");
+      await user.selectOptions(screen.getByLabelText("Date format"), "MM/DD/YYYY");
+      await user.selectOptions(screen.getByLabelText("Description column"), "Description");
+      await user.selectOptions(screen.getByLabelText("Amount column"), "Amount");
+      await user.click(screen.getByRole("button", { name: "Apply mapping" }));
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      await screen.findByLabelText("Action for line 1");
+      expect(screen.getByText(/whether money came in or went out on 2 lines/)).toBeTruthy();
+      expect(screen.getAllByText("Check direction")).toHaveLength(2);
+
+      await retype(user, payeeOf(1), "Mine");
+      await user.click(screen.getByRole("button", { name: "Switch line 1 to money out" }));
+      await waitFor(() => expect(lineRows()[0].textContent).toContain("-$10.00"));
+      expect(payeeOf(1).value).toBe("Mine");
+      expect(screen.getAllByText("Check direction")).toHaveLength(1);
+      // Switched back, the line is still one the user decided.
+      await user.click(screen.getByRole("button", { name: "Switch line 1 to money in" }));
+      await waitFor(() => expect(lineRows()[0].textContent).not.toContain("-$10.00"));
+      expect(screen.getByText(/whether money came in or went out on 1 line\./)).toBeTruthy();
+      expect(screen.getAllByText("Check direction")).toHaveLength(1);
+      await user.click(screen.getByRole("button", { name: "Switch line 1 to money out" }));
+      await waitFor(() => expect(lineRows()[0].textContent).toContain("-$10.00"));
+
+      // Inverted, every key and sign changes; the direction the user set still holds.
+      await user.click(screen.getByLabelText("Invert sign"));
+      await user.click(screen.getByRole("button", { name: "Apply mapping" }));
+      await screen.findByLabelText("Action for line 1");
+      expect(payeeOf(1).value).toBe("Mine");
+      expect(lineRows()[0].textContent).toContain("-$10.00");
+      expect(lineRows()[1].textContent).toContain("-$20.00");
+      await user.click(screen.getByLabelText("Invert sign"));
+      await user.click(screen.getByRole("button", { name: "Apply mapping" }));
+      await screen.findByLabelText("Action for line 1");
+      expect(lineRows()[0].textContent).toContain("-$10.00");
+      expect(lineRows()[1].textContent).not.toContain("-$20.00");
     });
   });
 });

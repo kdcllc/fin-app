@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   assembleVisionStatement,
+  flipStatementLines,
   majorityKind,
+  recheckPdfBalance,
   type StatementKind,
   type VisionChunkRaw,
   type VisionRawRead,
@@ -258,5 +260,141 @@ describe("page summary", () => {
       [5, 0, 0, true],
       [6, 0, 1, true],
     ]);
+  });
+});
+
+describe("sections in a vision read", () => {
+  const item = (description: string, amount: string, section?: string | null) => ({
+    date: "2031-03-04",
+    description,
+    amount,
+    ...(section === undefined ? {} : { section }),
+  });
+  const one = (lines: unknown[], o: Partial<VisionChunkRaw> = {}) =>
+    read(1, [
+      chunk(1, 1, "bank", {
+        period_start: "2031-03-01",
+        period_end: "2031-03-31",
+        lines,
+        ...o,
+      }),
+    ]);
+  const result = (raw: VisionRawRead, kind: StatementKind = "bank") =>
+    assembleVisionStatement(raw, kind).outcome.statement?.lines.map((l) => [
+      l.amount_cents,
+      l.direction_uncertain,
+    ]);
+  const TWO = [
+    item("ALPHA", "90.00", "Deposits and Additions"),
+    item("BETA", "40.00", "Cash Withdrawals"),
+  ];
+
+  it("gives unsigned amounts their section's direction, confirmed by the balances", () => {
+    const raw = one(TWO, { opening_balance: "100.00", closing_balance: "150.00" });
+    const { outcome } = assembleVisionStatement(raw, "bank");
+    expect(outcome.status).toBe("ok");
+    expect(result(raw)).toEqual([
+      [9000, undefined],
+      [-4000, undefined],
+    ]);
+    const line = outcome.statement?.lines[1];
+    expect(line?.previous_line_key).toBe(line?.line_key.replace(":-4000:", ":4000:"));
+    expect(outcome.statement?.lines[0].previous_line_key).toBeUndefined();
+  });
+
+  it("marks the lines uncertain when nothing confirms them", () => {
+    expect(result(one(TWO))).toEqual([
+      [9000, true],
+      [-4000, true],
+    ]);
+    expect(result(one([item("ALPHA", "90.00"), item("BETA", "40.00", null)]))).toEqual([
+      [9000, true],
+      [4000, true],
+    ]);
+  });
+
+  it("drops the sections when only the result without them balances", () => {
+    const raw = one(TWO, { opening_balance: "100.00", closing_balance: "230.00" });
+    expect(result(raw)).toEqual([
+      [9000, undefined],
+      [4000, undefined],
+    ]);
+  });
+
+  it("ignores sections in a signed column and for a card", () => {
+    expect(result(one([...TWO, item("GAMMA", "-5.00", "Fees")]))).toEqual([
+      [9000, true],
+      [4000, true],
+      [-500, undefined],
+    ]);
+    expect(result(one(TWO), "card")).toEqual([
+      [-9000, undefined],
+      [-4000, undefined],
+    ]);
+  });
+
+  it("continues a section onto the next request's pages until another is named", () => {
+    const raw = read(6, [
+      chunk(1, 3, "bank", { lines: [TWO[1]] }),
+      chunk(4, 6, "bank", {
+        lines: [item("GAMMA", "3.00"), item("DELTA", "4.00", "Deposits"), item("EPS", "5.00")],
+      }),
+    ]);
+    expect(result(raw)?.map((r) => r[0])).toEqual([-4000, -300, 400, 500]);
+  });
+});
+
+describe("recheckPdfBalance", () => {
+  function unbalanced(kind: StatementKind, closing: string | null) {
+    return assembleVisionStatement(
+      read(1, [
+        chunk(1, 1, kind, {
+          period_start: "2031-03-01",
+          period_end: "2031-03-31",
+          opening_balance: "100.00",
+          closing_balance: closing,
+          lines: [{ date: "2031-03-04", description: "ALPHA", amount: "40.00" }],
+        }),
+      ]),
+      kind,
+    ).outcome;
+  }
+  const eq = (o: ReturnType<typeof unbalanced>) =>
+    o.gate?.checks.find((c) => c.id === "balance_equation");
+
+  it.each([
+    ["bank", "60.00", "opening 100.00 + transactions -40.00 = closing 60.00", -4000],
+    ["card", "60.00", "opening 100.00 - transactions 40.00 = closing 60.00", 4000],
+  ] as const)(
+    "turns a failed %s read into ok when the flip balances",
+    (kind, closing, detail, c) => {
+      const before = unbalanced(kind, closing);
+      expect(before.status).toBe("gate_failed");
+      if (before.statement === null) throw new Error("no statement");
+      const key = before.statement.lines[0].line_key;
+      const after = recheckPdfBalance(before, flipStatementLines(before.statement, [key]));
+      expect(after.status).toBe("ok");
+      expect(after.gate?.ok).toBe(true);
+      expect(eq(after)?.detail).toBe(detail);
+      expect(after.statement?.lines[0]).toMatchObject({ line_key: key, amount_cents: c });
+      expect(after.layout?.sign).toBe(kind);
+
+      // Flipping back fails again, and the running balance check follows the equation.
+      if (after.statement === null) throw new Error("no statement");
+      const back = recheckPdfBalance(after, flipStatementLines(after.statement, [key]));
+      expect(back.status).toBe("gate_failed");
+      expect(back.gate?.checks.find((x) => x.id === "running_balance")?.ok).toBe(false);
+      expect("message" in back && back.message).toBe(
+        "Balance checks failed: balance_equation, running_balance.",
+      );
+    },
+  );
+
+  it("says not found when a balance is not stored", () => {
+    const before = unbalanced("bank", null);
+    if (before.statement === null) throw new Error("no statement");
+    const after = recheckPdfBalance(before, before.statement);
+    expect(after.status).toBe("gate_failed");
+    expect(eq(after)).toMatchObject({ ok: false, detail: "closing balance not found" });
   });
 });

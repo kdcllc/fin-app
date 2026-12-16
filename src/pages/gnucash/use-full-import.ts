@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   commitFullGnucashImport,
   planFullGnucashImport,
@@ -22,6 +22,9 @@ export function useFullImport(repos: Repositories, bookPath: string | null) {
   const [fullConfirming, setFullConfirming] = useState(false);
   const [fullError, setFullError] = useState<string | null>(null);
   const [fullResult, setFullResult] = useState<string | null>(null);
+
+  const clearFullResult = useCallback(() => setFullResult(null), []);
+  const clearFullError = useCallback(() => setFullError(null), []);
 
   function resetFullImport() {
     setFullBook(null);
@@ -112,6 +115,8 @@ export function useFullImport(repos: Repositories, bookPath: string | null) {
     setFullConfirming,
     fullError,
     fullResult,
+    clearFullResult,
+    clearFullError,
     resetFullImport,
     loadFullBook,
     changeAccountMatch,

@@ -19,6 +19,7 @@ import {
   type PdfTextRun,
 } from "./pdf-types";
 import type { PdfLayoutInput, PdfLayoutRecord } from "./repositories/pdf-layouts";
+import { sectionDirection, writtenSign, type SectionDirection } from "./statement-direction";
 import type { AccountStatement, StatementLine, UnparsedLine } from "./statement-types";
 
 // ---------------------------------------------------------------------------
@@ -415,19 +416,44 @@ function roleOf(text: string): Role {
   return "description";
 }
 
-function cardOrBank(doc: PdfTextDocument): "bank" | "card" {
-  const first = doc.pages[0];
-  const text = first
-    ? first.runs
-        .map((r) => r.text)
-        .join(" ")
-        .toLowerCase()
-    : "";
-  return ["credit card", "card account", "minimum payment", "new balance"].some((k) =>
-    text.includes(k),
-  )
-    ? "card"
-    : "bank";
+const CARD_PHRASES = ["credit card", "card account", "minimum payment", "new balance"];
+const BANK_PHRASES = ["checking", "savings", "beginning balance", "ending balance"];
+
+function firstPageText(doc: PdfTextDocument): string {
+  return (doc.pages[0]?.runs ?? [])
+    .map((r) => r.text)
+    .join(" ")
+    .toLowerCase();
+}
+
+/**
+ * A checking or savings statement with a section that only such accounts have. It is a bank
+ * statement even when it prints "Previous Balance" and "New Balance" as a card does,
+ * but not when page 1 prints a phrase only a card statement has.
+ */
+function hasBankSections(doc: PdfTextDocument, lines: VLine[], layout: PdfLayout): boolean {
+  const text = firstPageText(doc);
+  return (
+    /checking|savings/.test(text) &&
+    !/minimum payment|card account/.test(text) &&
+    parseBody(lines, layout, false, "text").headings.some((h) =>
+      /\b(?:deposits|withdrawals|subtractions)\b/i.test(h),
+    )
+  );
+}
+
+/**
+ * The kind page 1 suggests. `previousRule` is the detection before bank phrases counted: any card
+ * phrase meant a card. It is kept only to work out the line keys of earlier imports.
+ */
+function cardOrBank(doc: PdfTextDocument, previousRule: boolean): "bank" | "card" {
+  const text = firstPageText(doc);
+  const found = CARD_PHRASES.filter((k) => text.includes(k));
+  if (found.length === 0) return "bank";
+  // A checking statement that only mentions a credit card (a payment, an offer) is a bank one.
+  const onlyMention = found.length === 1 && found[0] === "credit card";
+  if (!previousRule && onlyMention && BANK_PHRASES.some((k) => text.includes(k))) return "bank";
+  return "card";
 }
 
 function heuristicLayout(doc: PdfTextDocument, lines: VLine[]): PdfLayout | null {
@@ -479,7 +505,7 @@ function heuristicLayout(doc: PdfTextDocument, lines: VLine[]): PdfLayout | null
       break;
     }
   }
-  return {
+  const layout: PdfLayout = {
     columns: {
       date: cols.date,
       description,
@@ -490,12 +516,14 @@ function heuristicLayout(doc: PdfTextDocument, lines: VLine[]): PdfLayout | null
     },
     date_format: format,
     year_hint: "period_end",
-    sign: cardOrBank(doc),
+    sign: cardOrBank(doc, false),
     opening_labels: [...DEFAULT_OPENING],
     closing_labels: [...DEFAULT_CLOSING],
     period_labels: [...DEFAULT_PERIOD],
     skip_patterns: [...DEFAULT_SKIP],
   };
+  if (layout.sign === "card" && hasBankSections(doc, lines, layout)) layout.sign = "bank";
+  return layout;
 }
 
 function mid(gapLo: number, gapHi: number, a: number, b: number): number {
@@ -557,6 +585,10 @@ interface RowItem {
   lines: VLine[];
   date: DateParts;
   amount: number;
+  /** Sign written in the amount column; null when a debit or credit column gave the amount. */
+  written: "minus" | "suffix" | "none" | null;
+  /** Direction of the section the row stands in. */
+  section: SectionDirection | null;
   balance: number | null;
   desc: string;
 }
@@ -595,7 +627,15 @@ function tryRow(line: VLine, layout: PdfLayout): RowAttempt {
   }
   return {
     kind: "row",
-    row: { lines: [line], date, amount, balance, desc: b.description },
+    row: {
+      lines: [line],
+      date,
+      amount,
+      written: b.amount === "" ? null : writtenSign(b.amount),
+      section: null,
+      balance,
+      desc: b.description,
+    },
   };
 }
 
@@ -645,9 +685,32 @@ interface ParsedBody {
   runningBalances: (number | null)[];
   balances: { opening: number | null; closing: number | null };
   classifiedRuns: number;
+  /** Aligned with `statement.lines`: the line each row starts on, and whether it has no sign. */
+  rows: { line: VLine; unsigned: boolean }[];
+  /** True when section headings decided the direction of at least one amount. */
+  sectionsApplied: boolean;
+  /** Text of every counted section heading. */
+  headings: string[];
 }
 
-function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): ParsedBody {
+/**
+ * How section headings are used: `ignored` (the rule before headings were recognised), `text`
+ * (recognised, so never part of a description, but no direction) or `direction`.
+ */
+type HeadingUse = "ignored" | "text" | "direction";
+
+/** A bank layout whose only transaction column is `amount`; only there do sections decide. */
+function hasSingleAmountColumn(layout: PdfLayout): boolean {
+  const { amount, debit, credit } = layout.columns;
+  return layout.sign === "bank" && amount !== null && debit === null && credit === null;
+}
+
+function parseBody(
+  lines: VLine[],
+  layout: PdfLayout,
+  providedLayout: boolean,
+  headingUse: HeadingUse,
+): ParsedBody {
   const skipRes = layout.skip_patterns.flatMap((p) => {
     try {
       return [new RegExp(p, "i")];
@@ -667,7 +730,16 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
   let tableOpen = providedLayout && !lines.some(isHeaderLine);
   // Text above a page's header row is outside the table region
   let seenHeader = tableOpen;
-  const headerPages = new Set(lines.filter(isHeaderLine).map((l) => l.page));
+  /** Index of the first header row of each page that has one. */
+  const headerPages = new Map<number, number>();
+  lines.forEach((l, i) => {
+    if (isHeaderLine(l) && !headerPages.has(l.page)) headerPages.set(l.page, i);
+  });
+  const singleAmount = hasSingleAmountColumn(layout);
+  const headings: string[] = [];
+  let section: SectionDirection | null = null;
+  /** Some amount of the column has a written minus, so an unsigned one is positive. */
+  let signedColumn = false;
   let currentPage: number | null = null;
   let prev: { row: RowItem; line: VLine } | null = null;
   let classified = 0;
@@ -677,7 +749,33 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
     unparsed.push({ raw, reason, location, key: order++ });
   };
 
-  function classify(line: VLine): RunClass {
+  /** Where a description continuation stands: plain text directly under a row. */
+  function standsUnderRow(line: VLine, b: BandTexts): boolean {
+    return (
+      prev !== null &&
+      !b.numericRuns &&
+      !isRiskyText(line.text) &&
+      line.y - prev.line.y <= 2.5 * Math.max(line.size, prev.line.size)
+    );
+  }
+
+  /** The direction of a section heading at `index`, or null when the line is not one. */
+  function headingAt(index: number, b: BandTexts): SectionDirection | null {
+    const line = lines[index];
+    if (/^\s*total/i.test(line.text) || DATE_LIKE_RE.test(line.text)) return null;
+    const dir = sectionDirection(line.text);
+    if (dir === null) return null;
+    const bands = [b.amount, b.debit, b.credit, b.balance].join(" ");
+    const holdsAmount =
+      MONEY_LIKE_RE.test(line.text) || /\$\s*\d/.test(line.text) || /\d/.test(bands);
+    if (!holdsAmount && !standsUnderRow(line, b)) return dir;
+    const next: VLine | undefined = lines[index + 1];
+    const opensTable =
+      next !== undefined && (isHeaderLine(next) || tryRow(next, layout).kind === "row");
+    return opensTable ? dir : null;
+  }
+
+  function classify(line: VLine, index: number): RunClass {
     if (line.page !== currentPage) {
       currentPage = line.page;
       // On a page with a header row, whatever sits above that header is outside the table.
@@ -722,6 +820,7 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
     }
     if (isOpening || isClosing) {
       prev = null;
+      if (isClosing) section = null;
       const token = lastMoneyToken(line.text);
       const value = token === null ? null : parseBalanceCents(token, layout.sign);
       if (value === null) {
@@ -740,7 +839,21 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
       }
       return "label";
     }
+    const b = bandTexts(line, layout.columns);
+    if (headingUse !== "ignored" && attempt.kind !== "row") {
+      const dir = headingAt(index, b);
+      if (dir !== null) {
+        section = dir;
+        headings.push(line.text);
+        prev = null;
+        if (!/\d/.test(line.text)) return "label";
+        addUnparsed(line.text, OUTSIDE_TEXT_REASON, loc(line));
+        return "unparsed";
+      }
+    }
     if (attempt.kind === "row") {
+      attempt.row.section = section;
+      if (attempt.row.written === "minus") signedColumn = true;
       rows.push(attempt.row);
       prev = { row: attempt.row, line };
       return "row";
@@ -756,6 +869,18 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
         return "label";
       }
     }
+    const unreadRow = attempt.kind === "bad" && DATE_LIKE_RE.test(b.date);
+    if (unreadRow && tableOpen && parseMoneyParts(b.amount)?.negative === true) signedColumn = true;
+    // Other text directly above a further table on the same page starts an unknown section.
+    const next: VLine | undefined = lines[index + 1];
+    if (
+      !unreadRow &&
+      next !== undefined &&
+      isHeaderLine(next) &&
+      headerPages.get(next.page) !== index + 1
+    ) {
+      section = null;
+    }
     // Outside the table region a dated line with nothing in any money band is not a row: it falls
     // through to the outside checks below (shown, never failing coverage on its own).
     const outsideDateOnly =
@@ -765,9 +890,8 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
     if (attempt.kind === "bad" && !outsideDateOnly) {
       prev = null;
       if (!tableOpen && attempt.reason.startsWith("unreadable date")) {
-        const bb = bandTexts(line, layout.columns);
-        const money = [bb.amount, bb.debit, bb.credit, bb.balance].join(" ").trim();
-        if (isProseLine(bb.date, money, line.text)) {
+        const money = [b.amount, b.debit, b.credit, b.balance].join(" ").trim();
+        if (isProseLine(b.date, money, line.text)) {
           addUnparsed(line.text, OUTSIDE_TEXT_REASON, loc(line));
           return "unparsed";
         }
@@ -775,13 +899,7 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
       addUnparsed(line.text, attempt.reason, loc(line));
       return "unparsed";
     }
-    const b = bandTexts(line, layout.columns);
-    if (
-      prev !== null &&
-      !b.numericRuns &&
-      !isRiskyText(line.text) &&
-      line.y - prev.line.y <= 2.5 * Math.max(line.size, prev.line.size)
-    ) {
+    if (prev !== null && standsUnderRow(line, b)) {
       prev.row.lines.push(line);
       prev.row.desc = `${prev.row.desc} ${b.description}`.trim();
       prev.line = line;
@@ -821,15 +939,19 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
     return "outside";
   }
 
-  for (const line of lines) {
-    classify(line);
+  lines.forEach((line, index) => {
+    classify(line, index);
     classified += line.runs.length;
-  }
+  });
+
+  const useSections = headingUse === "direction" && singleAmount && !signedColumn;
+  let sectionsApplied = false;
 
   // Resolve dates and build statement lines.
   const seen = new Map<string, number>();
   const out: StatementLine[] = [];
   const runningBalances: (number | null)[] = [];
+  const rowInfo: ParsedBody["rows"] = [];
   for (const row of rows) {
     const date = resolveDate(row.date, st.period, layout.year_hint);
     const raw = row.lines.map((l) => l.text).join(" ");
@@ -843,21 +965,28 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
       );
       continue;
     }
+    const unsigned = singleAmount && row.written === "none";
+    let amount = row.amount;
+    if (useSections && unsigned && (row.section === "in" || row.section === "out")) {
+      sectionsApplied = true;
+      if (row.section === "out") amount = 0 - amount;
+    }
     const desc = row.desc.replace(/\s+/g, " ").trim();
     const norm = desc.toLowerCase();
-    const prefix = `pdf:${date}:${row.amount}:${fnv1a64(norm).slice(0, 8)}`;
+    const prefix = `pdf:${date}:${amount}:${fnv1a64(norm).slice(0, 8)}`;
     const n = seen.get(prefix) ?? 0;
     seen.set(prefix, n + 1);
     out.push({
       line_key: `${prefix}:${n}`,
       date,
-      amount_cents: row.amount,
+      amount_cents: amount,
       payee: desc === "" ? null : desc,
       memo: null,
       check_number: null,
       raw,
     });
     runningBalances.push(row.balance);
+    rowInfo.push({ line: row.lines[0], unsigned });
   }
 
   unparsed.sort((a, b) => a.key - b.key);
@@ -886,6 +1015,9 @@ function parseBody(lines: VLine[], layout: PdfLayout, providedLayout: boolean): 
     runningBalances,
     balances: { opening, closing },
     classifiedRuns: classified,
+    rows: rowInfo,
+    sectionsApplied,
+    headings,
   };
 }
 
@@ -1007,6 +1139,94 @@ export function runPdfGate(
 }
 
 // ---------------------------------------------------------------------------
+// Choosing a reading
+
+/** One way to read the statement: a sign kind, with or without section directions. */
+interface Reading {
+  layout: PdfLayout;
+  body: ParsedBody;
+  gate: PdfGateResult;
+}
+
+const passes = (r: Reading, id: PdfGateCheck["id"]) =>
+  r.gate.checks.some((c) => c.id === id && c.ok);
+const balances = (r: Reading) => passes(r, "balance_equation");
+
+/** The readings of one sign kind: with sections first when they decide anything, then without. */
+function readingsFor(
+  lines: VLine[],
+  totalRuns: number,
+  layout: PdfLayout,
+  provided: boolean,
+): Reading[] {
+  const read = (use: HeadingUse): Reading => {
+    const body = parseBody(lines, layout, provided, use);
+    const gate = runPdfGate(
+      body.statement,
+      { ...body.balances, sign: layout.sign },
+      body.runningBalances,
+      {
+        total_runs: totalRuns,
+        classified_runs: body.classifiedRuns,
+        unparsed: body.statement.unparsed.length,
+      },
+    );
+    return { layout, body, gate };
+  };
+  if (layout.sign === "card") return [read("ignored")];
+  const sectioned = read("direction");
+  return sectioned.body.sectionsApplied ? [sectioned, read("text")] : [sectioned];
+}
+
+/** Sections are kept unless a balance check fails with them and passes without them. */
+function pickReading([first, without]: Reading[]): Reading {
+  if (without === undefined) return first;
+  const onlyWithout = (id: PdfGateCheck["id"]) => !passes(first, id) && passes(without, id);
+  return onlyWithout("balance_equation") || onlyWithout("running_balance") ? without : first;
+}
+
+/**
+ * Per line, whether the balances prove its direction: the balance equation passes, or the running
+ * balances agree and the line lies between two known balances.
+ */
+function confirmedLines(r: Reading): boolean[] {
+  const { statement, runningBalances, balances: stated } = r.body;
+  if (balances(r)) return statement.lines.map(() => true);
+  const out = statement.lines.map(() => false);
+  if (!passes(r, "running_balance")) return out;
+  let known = stated.opening !== null;
+  let from = 0;
+  runningBalances.forEach((shown, i) => {
+    if (shown === null) return;
+    if (known) out.fill(true, from, i + 1);
+    known = true;
+    from = i + 1;
+  });
+  return out;
+}
+
+/** The layout the rule before this one read the document with (see `previous_line_key`). */
+function previousLayout(
+  doc: PdfTextDocument,
+  lines: VLine[],
+  layout: PdfLayout,
+  provided: boolean,
+) {
+  const sign = cardOrBank(doc, true);
+  if (!provided) return { ...layout, sign };
+  // A saved layout with exactly the detected columns but a kind the old detection never gave was
+  // saved after the change; before it the document was read by detection.
+  const detected = sign === layout.sign ? null : heuristicLayout(doc, lines);
+  if (detected === null) return layout;
+  const roles = ["date", "description", "amount", "debit", "credit", "balance"] as const;
+  const same = roles.every((r) => {
+    const [a, b] = [detected.columns[r], layout.columns[r]];
+    return a === null || b === null ? a === b : a[0] === b[0] && a[1] === b[1];
+  });
+  return same && detected.sign === layout.sign ? { ...layout, sign } : layout;
+}
+
+// ---------------------------------------------------------------------------
 // Entry points
 
 export function parsePdfText(
@@ -1032,8 +1252,8 @@ export function parsePdfText(
   }
   const { lines, totalRuns } = groupLines(doc.pages);
   const provided = options.layout ?? null;
-  const layout = provided ?? heuristicLayout(doc, lines);
-  if (layout === null) {
+  const firstLayout = provided ?? heuristicLayout(doc, lines);
+  if (firstLayout === null) {
     return {
       status: "unknown_layout",
       statement: null,
@@ -1047,17 +1267,33 @@ export function parsePdfText(
         "No transaction table header (a date column and an amount, debit, credit or balance column) was found in this PDF.",
     };
   }
-  const body = parseBody(lines, layout, provided !== null);
-  const gate = runPdfGate(
-    body.statement,
-    { ...body.balances, sign: layout.sign },
-    body.runningBalances,
-    {
-      total_runs: totalRuns,
-      classified_runs: body.classifiedRuns,
-      unparsed: body.statement.unparsed.length,
-    },
+  const isProvided = provided !== null;
+  const readings = readingsFor(lines, totalRuns, firstLayout, isProvided);
+  let chosen = pickReading(readings);
+  if (!isProvided && !readings.some(balances)) {
+    const sign = firstLayout.sign === "bank" ? "card" : "bank";
+    const other = readingsFor(lines, totalRuns, { ...firstLayout, sign }, false);
+    chosen = other.find(balances) ?? chosen;
+  }
+  const { layout, body, gate } = chosen;
+
+  const before = parseBody(
+    lines,
+    previousLayout(doc, lines, firstLayout, isProvided),
+    isProvided,
+    "ignored",
   );
+  const previousKeys = new Map(
+    before.rows.map((r, i) => [r.line, before.statement.lines[i].line_key]),
+  );
+  const confirmed = confirmedLines(chosen);
+  body.statement.lines.forEach((line, i) => {
+    const { line: start, unsigned } = body.rows[i];
+    if (unsigned && !confirmed[i]) line.direction_uncertain = true;
+    const previous = previousKeys.get(start);
+    if (previous !== undefined && previous !== line.line_key) line.previous_line_key = previous;
+  });
+
   if (gate.ok) {
     return {
       status: "ok",
