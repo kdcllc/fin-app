@@ -1,8 +1,8 @@
 {
   "skills": {
     "agent-kit": {
-      "commit": "70c59b928dfe9fcfe8a1912fc046b65c388a5ba2",
-      "computedHash": "e0a2463b4e5097b56d69fec2dee86ab2736fb3140e10a763857ec42e61598a7b",
+      "commit": "187c1fbbac5db6c9d710e8f7eed26b30f373fed5",
+      "computedHash": "34964f6a082b141e7bc9a20d531771302d4dce80710a55d40935cd6c4253f874",
       "skillPath": "skills/agent-kit/SKILL.md",
       "source": "kdcllc/skills",
       "sourceType": "github"
@@ -48,6 +48,13 @@
       "source": "anthropics/skills",
       "sourceType": "github"
     },
+    "github-actions-hardening": {
+      "commit": "09282f29d6d8c7d54a4b503fb9aa02b606f49cf4",
+      "computedHash": "ce7df8e90622480a41ffae4a81c78dbf4de3a6965cc21a91693efdf15fb3284c",
+      "skillPath": "skills/github-actions-hardening/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
     "grill-me": {
       "commit": "bbadaa631c37af594e5a05c9cefacd9956136b18",
       "computedHash": "ab1acb9fbd9eaee03da254abb8a8de228d1e7a07475fe959da4a5eefa34ea4b9",
@@ -66,6 +73,13 @@
       "computedHash": "",
       "skillPath": "skills/deprecated/qa/SKILL.md",
       "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "rust-async-patterns": {
+      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
+      "computedHash": "286b73077a434af5844dd480e5b98026bea5b31fcfafce3c04405a7392331601",
+      "skillPath": "plugins/systems-programming/skills/rust-async-patterns/SKILL.md",
+      "source": "wshobson/agents",
       "sourceType": "github"
     },
     "rust-best-practices": {
@@ -94,6 +108,13 @@
       "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c",
       "skillPath": "skills/engineering/tdd/SKILL.md",
       "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "typescript-advanced-types": {
+      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
+      "computedHash": "4ec5abb7c8d48abd6dfea0c4acd9816b5e114ac4c8da9be0fdac68bed92e9abf",
+      "skillPath": "plugins/javascript-typescript/skills/typescript-advanced-types/SKILL.md",
+      "source": "wshobson/agents",
       "sourceType": "github"
     },
     "ui-ux-pro-max": {

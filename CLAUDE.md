@@ -19,7 +19,7 @@ Feature work runs through the orchestrator/worker/evaluator system — see
 research-first topics with `/research`; distill session transcripts with `/memory-capture`.
 <!-- orchestration-kit:pointer -->
 
-The orchestration kit (`agent-kit` v2.6.0, compiler at `.claude/skills/agent-kit/`, manifest:
+The orchestration kit (`agent-kit` v2.7.0, compiler at `.claude/skills/agent-kit/`, manifest:
 `orchestration-kit.manifest.json`) is installed for **Claude Code only**:
 
 - `.claude/agents/` (`evaluator`, `qa-evaluator`, `diagnostician`,
