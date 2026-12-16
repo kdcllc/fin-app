@@ -15,6 +15,7 @@ import {
   type LedgerAccount,
   type StatementLine,
 } from "../../src/core";
+import { applyCsvMapping, parseCsvTable } from "../../src/core/statement-csv";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
@@ -574,7 +575,29 @@ describe("commitStatementImport (R6, R7)", () => {
     expect(await count("payees")).toBe(2);
   });
 
-  it("builds the check memo", async () => {
+  it("keeps a 21-character check number in the memo", async () => {
+    const long = "1".repeat(21);
+    const p = await plan(stmt([ln("a", "2024-01-05", -1, "P", { check_number: long, memo: "m" })]));
+    await commitStatementImport(t.repos, p, { lines: {} });
+    const rows = await t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions",
+    );
+    expect(rows).toEqual([{ memo: `Check ${long} — m`, check_number: null }]);
+  });
+
+  it("keeps the check number in the memo on a card account, nothing in the column", async () => {
+    const p = await plan(
+      stmt([ln("a", "2024-01-05", -1, "P", { check_number: "1001", memo: "m" })]),
+      card.id,
+    );
+    await commitStatementImport(t.repos, p, { lines: {} });
+    const rows = await t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions",
+    );
+    expect(rows).toEqual([{ memo: "Check 1001 — m", check_number: null }]);
+  });
+
+  it("keeps the check number in its own column on a bank account, memo unchanged", async () => {
     const p = await plan(
       stmt([
         ln("a", "2024-01-05", -1, "P", { check_number: "1001" }),
@@ -583,10 +606,14 @@ describe("commitStatementImport (R6, R7)", () => {
       ]),
     );
     await commitStatementImport(t.repos, p, { lines: {} });
-    const memos = await t.db.select<{ memo: string | null }>(
-      "SELECT memo FROM transactions ORDER BY date",
+    const memos = await t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions ORDER BY date",
     );
-    expect(memos.map((m) => m.memo)).toEqual(["Check 1001", "Check 1002 — rent", "plain"]);
+    expect(memos.map((m) => [m.memo, m.check_number])).toEqual([
+      [null, "1001"],
+      ["rent", "1002"],
+      ["plain", null],
+    ]);
   });
 
   it("counts unparsed and is atomic when failure is injected", async () => {
@@ -862,4 +889,299 @@ describe("a matched payee that is no longer live", () => {
     expect(txn.payee_id).not.toBeNull();
     expect(txn.payee_id).not.toBe(id);
   });
+});
+
+describe("check numbers (linked line, re-import after migration 25)", () => {
+  it("stores no number on a transaction a line is linked to", async () => {
+    const id = await addTxn("2024-01-04", null, [
+      { account: checking.id, amount: -500 },
+      { account: groceries.id, amount: 500 },
+    ]);
+    const r = await commitStatementImport(
+      t.repos,
+      await plan(stmt([ln("m", "2024-01-05", -500, "Shop", { check_number: "1042", memo: "x" })])),
+      { lines: {} },
+    );
+    expect(r).toMatchObject({ created_count: 0, linked_count: 1 });
+    const [row] = await t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions WHERE id = ?",
+      [id],
+    );
+    expect(row).toEqual({ memo: null, check_number: null });
+  });
+
+  it("finds a line imported as `Check 1042 — Sample` by its key, with no new row", async () => {
+    t.close();
+    // Raw SQL: the version 24 schema predates the code's column lists.
+    t = openTestDb({ upToVersion: 24 });
+    const rootOf = (role: string) => `(SELECT id FROM accounts WHERE system_role = '${role}')`;
+    await t.db.execute(
+      `INSERT INTO accounts (id, name, type, subtype, parent_id) VALUES
+       (201, 'Chk', 'ASSET', 'bank', ${rootOf("root_asset")}),
+       (203, 'Misc', 'EXPENSE', NULL, ${rootOf("root_expense")})`,
+    );
+    await t.db.execute(
+      "INSERT INTO transactions (id, date, memo, source) VALUES (1, '2024-01-05', 'Check 1042 — Sample', 'manual')",
+    );
+    await t.db.execute(
+      "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (1, 203, 100), (1, 201, -100)",
+    );
+    await t.db.execute(
+      "INSERT INTO statement_imports (id, account_id, format, source_file, content_hash) VALUES (1, 201, 'ofx', 'f.ofx', 'h')",
+    );
+    await t.db.execute(
+      "INSERT INTO statement_import_lines (import_id, account_id, line_key, action, transaction_id) VALUES (1, 201, 'a', 'created', 1)",
+    );
+    t.applyRemainingMigrations();
+    const [migrated] = await t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions WHERE id = 1",
+    );
+    expect(migrated).toEqual({ memo: "Sample", check_number: "1042" });
+
+    const p = await plan(
+      stmt([ln("a", "2024-01-05", -100, "P", { check_number: "1042", memo: "Sample" })]),
+      201,
+    );
+    expect(p.lines.map((l) => l.status)).toEqual(["already_imported"]);
+    expect(await count("transactions")).toBe(1);
+  });
+});
+
+describe("check numbers (R4, R5)", () => {
+  const stored = () =>
+    t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions ORDER BY date, id",
+    );
+
+  it("keeps the OFX number over the description and fills one that is missing, memo untouched", async () => {
+    const p = await plan(
+      stmt([
+        ln("a", "2024-01-05", -100, "CHECK 1045", { check_number: "2045" }),
+        ln("b", "2024-01-06", -200, "CHECK 1045"),
+        ln("c", "2024-01-07", -300, "CHECK 1046", { check_number: "  " }),
+      ]),
+    );
+    expect(p.lines.map((l) => l.check_number)).toEqual(["2045", "1045", "1046"]);
+    await commitStatementImport(t.repos, p, { lines: {} });
+    expect(await stored()).toEqual([
+      { memo: null, check_number: "2045" },
+      { memo: null, check_number: "1045" },
+      { memo: null, check_number: "1046" },
+    ]);
+  });
+
+  it("reads descriptions of money-out lines only, and not bare digits outside PDF", async () => {
+    const p = await plan(
+      stmt([ln("a", "2024-01-05", 100, "CHECK 1045"), ln("b", "2024-01-06", -200, "1043*")]),
+    );
+    expect(p.lines.map((l) => l.check_number)).toEqual([null, null]);
+  });
+
+  it("fills a savings account, and nothing on a card", async () => {
+    const savings = await t.repos.ledger.insertAccount({
+      name: "Sav",
+      type: "ASSET",
+      subtype: "savings",
+      parent_id: (await root("root_asset")).id,
+    });
+    const lines = [ln("a", "2024-01-05", -100, "CHECK 1045")];
+    expect((await plan(stmt(lines), savings.id)).lines[0].check_number).toBe("1045");
+    expect((await plan(stmt(lines), card.id)).lines[0].check_number).toBeNull();
+  });
+
+  describe("line keys of CSV statements", () => {
+    // Keys recorded from the code before the check column existed.
+    const CSV =
+      "Date,Description,Amount,Check\n" +
+      "2024-03-05,Example Store,-45.00,1001\n" +
+      "2024-03-05,Example Store,-45.00,\n" +
+      "2024-03-06,Example Payroll,1200.00,0\n" +
+      "2024-03-07,Example Hardware,-9.99,\n";
+    const asMemo: CsvMapping = {
+      ...MAPPING,
+      memo_column: 3,
+    };
+    const parsed = (m: CsvMapping) => {
+      const statement = applyCsvMapping(parseCsvTable(CSV), m).statements[0];
+      return statement;
+    };
+    const planCsv = (m: CsvMapping) =>
+      planStatementImport(t.repos, {
+        account_id: checking.id,
+        format: "csv",
+        source_file: "f.csv",
+        content_hash: "h",
+        statement: parsed(m),
+      });
+
+    it("keeps the literal line keys recorded before the change", () => {
+      const keys = [
+        "csv:2024-03-05|-4500|Example Store||0",
+        "csv:2024-03-05|-4500|Example Store||1",
+        "csv:2024-03-06|120000|Example Payroll||0",
+        "csv:2024-03-07|-999|Example Hardware||0",
+      ];
+      expect(parsed(MAPPING).lines.map((l) => l.line_key)).toEqual(keys);
+      expect(parsed({ ...MAPPING, check_column: 3 }).lines.map((l) => l.line_key)).toEqual(keys);
+    });
+
+    it("recognises records under the literal old keys, with the column mapped or not", async () => {
+      await commitStatementImport(
+        t.repos,
+        await plan(
+          stmt([
+            ln("csv:2024-03-05|-4500|Example Store||0", "2024-03-05", -4500, "Example Store"),
+            ln("csv:2024-03-05|-4500|Example Store||1", "2024-03-05", -4500, "Example Store"),
+          ]),
+        ),
+        { lines: {} },
+      );
+      for (const m of [MAPPING, { ...MAPPING, check_column: 3 }]) {
+        const p = await planCsv(m);
+        expect(p.lines.map((l) => l.status).slice(0, 2)).toEqual([
+          "already_imported",
+          "already_imported",
+        ]);
+      }
+    });
+
+    it.each([
+      ["no memo column", null],
+      ["a real memo column", 4],
+    ])(
+      "recognises lines imported while the check column was the memo, with %s",
+      async (_name, realMemo) => {
+        // The earlier import: the check column was mapped as the memo.
+        const before = await planCsv(asMemo);
+        await commitStatementImport(t.repos, before, { lines: {} });
+        expect(await count("transactions")).toBe(4);
+        const csv =
+          realMemo === null
+            ? CSV
+            : CSV.replace(/\n/g, ",note\n").replace("Check,note", "Check,Memo");
+        const after = applyCsvMapping(parseCsvTable(csv), {
+          ...MAPPING,
+          memo_column: realMemo,
+          check_column: 3,
+        }).statements[0];
+        const p = await planStatementImport(t.repos, {
+          account_id: checking.id,
+          format: "csv",
+          source_file: "f.csv",
+          content_hash: "h2",
+          statement: after,
+        });
+        expect(p.lines.map((l) => l.status)).toEqual(Array(4).fill("already_imported"));
+        expect(p.lines.map((l) => l.check_number)).toEqual(["1001", null, null, null]);
+      },
+    );
+
+    it("recognises a file where two rows share date, amount and payee and only the first has a number", async () => {
+      await commitStatementImport(t.repos, await planCsv(asMemo), { lines: {} });
+      const p = await planCsv({ ...MAPPING, check_column: 3 });
+      // Rows 1 and 2 share date, amount and payee; row 1 has the number.
+      expect(p.lines[0].check_number).toBe("1001");
+      expect(p.lines[1].check_number).toBeNull();
+      expect(p.lines[0].status).toBe("already_imported");
+      expect(p.lines[1].status).toBe("already_imported");
+    });
+
+    it("recognises a row whose check cell is 0", async () => {
+      await commitStatementImport(t.repos, await planCsv(asMemo), { lines: {} });
+      const p = await planCsv({ ...MAPPING, check_column: 3 });
+      expect(p.lines[2].payee).toBe("Example Payroll");
+      expect(p.lines[2].check_number).toBeNull();
+      expect(p.lines[2].status).toBe("already_imported");
+    });
+
+    it("imports every line as new when nothing was imported before", async () => {
+      const p = await planCsv({ ...MAPPING, check_column: 3 });
+      expect(p.lines.map((l) => l.status)).toEqual(Array(4).fill("new"));
+      await commitStatementImport(t.repos, p, { lines: {} });
+      expect(await stored()).toEqual([
+        { memo: null, check_number: "1001" },
+        { memo: null, check_number: null },
+        { memo: null, check_number: null },
+        { memo: null, check_number: null },
+      ]);
+    });
+  });
+});
+
+describe("one record answers for one line (check column)", () => {
+  type Variant = "unmapped" | "mapped" | "as memo";
+  const VARIANTS: Variant[] = ["unmapped", "mapped", "as memo"];
+  const mappingFor = (variant: Variant): CsvMapping => ({
+    ...MAPPING,
+    memo_column: variant === "as memo" ? 3 : null,
+    check_column: variant === "mapped" ? 3 : null,
+  });
+  const csvOf = (rows: string[][]) =>
+    "Date,Description,Amount,Check\n" + rows.map((r) => r.join(",")).join("\n") + "\n";
+  const planRows = (rows: string[][], mapping: CsvMapping, hash: string) =>
+    planStatementImport(t.repos, {
+      account_id: checking.id,
+      format: "csv",
+      source_file: "f.csv",
+      content_hash: hash,
+      statement: applyCsvMapping(parseCsvTable(csvOf(rows)), mapping).statements[0],
+    });
+  const row = (payee: string, check: string) => ["2024-03-05", payee, "-45.00", check];
+
+  it.each(VARIANTS)(
+    "offers the third equal row as new after two were imported (first import: %s)",
+    async (variant) => {
+      const first = [row("Example Store", "1042"), row("Example Store", "")];
+      await commitStatementImport(t.repos, await planRows(first, mappingFor(variant), "h1"), {
+        lines: {},
+      });
+      const longer = [...first, row("Example Store", "")];
+      const p = await planRows(longer, { ...MAPPING, check_column: 3 }, "h2");
+      expect(p.lines.map((l) => l.status === "already_imported")).toEqual([true, true, false]);
+      expect(p.lines.map((l) => l.check_number)).toEqual(["1042", null, null]);
+    },
+  );
+
+  it("skips no new line and offers no old line again over 120 seeded file pairs", async () => {
+    let seed = 20241101;
+    const random = (n: number): number => {
+      // mulberry32
+      seed = (seed + 0x6d2b79f5) | 0;
+      let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return Math.floor((((x ^ (x >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    const checks = ["", "1042", "0", "-", "7", ""];
+    const dates = ["2024-03-05", "2024-03-06"];
+    let skipped = 0;
+    let duplicated = 0;
+    let pairs = 0;
+    for (const variant of VARIANTS) {
+      for (let i = 0; i < 40; i += 1) {
+        const payee = `Example Store ${variant.replace(" ", "-")} ${i}`;
+        const rows = (n: number) =>
+          Array.from({ length: n }, () => [
+            dates[random(2)],
+            payee,
+            "-45.00",
+            checks[random(checks.length)],
+          ]);
+        const first = rows(1 + random(4));
+        const extra = rows(1 + random(3));
+        await commitStatementImport(
+          t.repos,
+          await planRows(first, mappingFor(variant), `a${variant}${i}`),
+          { lines: {} },
+        );
+        const p = await planRows([...first, ...extra], { ...MAPPING, check_column: 3 }, `b${i}`);
+        // Which lines are old depends on the order the new keys fall: count, not position.
+        const already = p.lines.filter((l) => l.status === "already_imported").length;
+        skipped += Math.max(0, already - first.length);
+        duplicated += Math.max(0, first.length - already);
+        pairs += 1;
+      }
+    }
+    expect(pairs).toBe(120);
+    expect({ skipped, duplicated }).toEqual({ skipped: 0, duplicated: 0 });
+  }, 60_000);
 });

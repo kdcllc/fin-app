@@ -108,6 +108,7 @@ describe("test database schema (v9 ledger)", () => {
       "import_account_id",
       "import_amount_cents",
       "created_at",
+      "check_number",
     ]);
     expect(await t.db.select("PRAGMA table_info(transactions)")).toEqual(
       expect.arrayContaining([
@@ -971,7 +972,7 @@ describe("migration 0015 ledger chat", () => {
     });
     expect(rows[1].account_path).toBe("Assets:Checking");
     expect(await t.db.select("SELECT * FROM v_ai_transactions WHERE id = ?", [txn])).toEqual([
-      { id: txn, date: "2026-02-01", payee: "Landlord", memo: "Feb rent" },
+      { id: txn, date: "2026-02-01", payee: "Landlord", memo: "Feb rent", check_number: null },
     ]);
     const bare = (await t.db.execute("INSERT INTO transactions (date) VALUES ('2026-02-02')"))
       .lastInsertId;
@@ -980,7 +981,7 @@ describe("migration 0015 ledger chat", () => {
       [bare, expense, bare, bank],
     );
     expect(await t.db.select("SELECT * FROM v_ai_transactions WHERE id = ?", [bare])).toEqual([
-      { id: bare, date: "2026-02-02", payee: null, memo: null },
+      { id: bare, date: "2026-02-02", payee: null, memo: null, check_number: null },
     ]);
     expect(
       await t.db.select(

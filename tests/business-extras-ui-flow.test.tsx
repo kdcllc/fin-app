@@ -37,6 +37,11 @@ import { InvoicesPage } from "../src/pages/business/InvoicesPage";
 import { ReceivablesPage } from "../src/pages/business/ReceivablesPage";
 import { TimeLogPage } from "../src/pages/business/TimeLogPage";
 
+// The page opens on Profit & loss, which draws a chart; jsdom has no canvas.
+vi.mock("echarts", () => ({
+  init: () => ({ setOption: () => {}, dispose: () => {}, resize: () => {}, getDataURL: () => "" }),
+}));
+
 /**
  * Multi-page walks for the business-invoicing extras: the REAL pages mounted over an in-memory
  * test database. Only the Tauri bridges (archive/attach/read-workbook, dialog, opener) are
@@ -356,6 +361,8 @@ describe("business reports walk: revenue and a 1099 edit", () => {
     render(
       <BusinessReportsPage repos={repos} onOpenPage={vi.fn()} asOfDate={new Date(2026, 5, 15)} />,
     );
+    // The page opens on Profit & loss.
+    await user.click(await screen.findByRole("tab", { name: "Revenue" }));
     const revenue = await screen.findByRole("table", { name: "Revenue" });
     const cells = (text: string) =>
       Array.from(

@@ -33,6 +33,7 @@ import {
 import {
   Button,
   Card,
+  Checkbox,
   EmptyState,
   Field,
   InlineAlert,
@@ -48,6 +49,7 @@ import {
   DateInput,
   type DataTableColumn,
 } from "../components";
+import { useAccountChanges } from "../account-changes";
 import { useResolvedTheme } from "../ui-preferences";
 import { PDF_EXPORT_BACKGROUND, buildChartOption, formatReportDollars } from "./report-charts";
 import {
@@ -189,6 +191,8 @@ export function ReportsPage({
     Array<{ id: number; name: string; archived: boolean }>
   >([]);
   const [entityListsReady, setEntityListsReady] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
+  const { version: accountVersion } = useAccountChanges();
 
   const [loadState, setLoadState] = useState<"loading" | "idle">("loading");
   const [error, setError] = useState<string | null>(null);
@@ -305,7 +309,7 @@ export function ReportsPage({
         setEntityListsReady(true);
       }
     })();
-  }, [repos]);
+  }, [repos, accountVersion]);
 
   useEffect(() => {
     void (async () => {
@@ -831,12 +835,17 @@ export function ReportsPage({
               onChange={(event) => setAccountIdText(event.currentTarget.value)}
             >
               <option value="">All accounts</option>
-              {accounts.map((account) => (
-                <option key={account.id} value={String(account.id)}>
-                  {account.name}
-                  {account.archived ? " (archived)" : ""}
-                </option>
-              ))}
+              {accounts
+                .filter(
+                  (account) =>
+                    showClosed || !account.archived || String(account.id) === accountIdText,
+                )
+                .map((account) => (
+                  <option key={account.id} value={String(account.id)}>
+                    {account.name}
+                    {account.archived ? " (closed)" : ""}
+                  </option>
+                ))}
             </Select>
           </Field>
 
@@ -864,14 +873,25 @@ export function ReportsPage({
             >
               <option value="">All categories</option>
               <option value="__uncategorized__">Uncategorized</option>
-              {categories.map((category) => (
-                <option key={category.id} value={String(category.id)}>
-                  {category.name}
-                  {category.archived ? " (archived)" : ""}
-                </option>
-              ))}
+              {categories
+                .filter(
+                  (category) =>
+                    showClosed || !category.archived || category.id === categorySelection,
+                )
+                .map((category) => (
+                  <option key={category.id} value={String(category.id)}>
+                    {category.name}
+                    {category.archived ? " (closed)" : ""}
+                  </option>
+                ))}
             </Select>
           </Field>
+
+          <Checkbox
+            label="Show closed accounts"
+            checked={showClosed}
+            onChange={(event) => setShowClosed(event.currentTarget.checked)}
+          />
         </div>
       </Card>
 

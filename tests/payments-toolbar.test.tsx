@@ -67,6 +67,33 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("Payments closed filters", () => {
+  // Fails if closed accounts or categories stay in the filters, or their payments vanish.
+  it("leaves closed ones out of the filters until the switch is on, keeps a selected one", async () => {
+    const seeded = await seed();
+    await t.repos.accounts.archive(seeded.card.id);
+    await t.repos.categories.archive(seeded.groceries.id);
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+    await table().findByText("weekly food");
+    const account = screen.getByLabelText("Account filter") as HTMLSelectElement;
+    const category = screen.getByLabelText("Category filter") as HTMLSelectElement;
+    expect(within(account).queryByRole("option", { name: /Rewards Card/ })).toBeNull();
+    expect(within(category).queryByRole("option", { name: /Groceries/ })).toBeNull();
+
+    const toggle = screen.getByRole("checkbox", { name: "Show closed accounts" });
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+    await user.click(toggle);
+    expect(within(account).getByRole("option", { name: "Rewards Card (closed)" })).toBeTruthy();
+    expect(within(category).getByRole("option", { name: "Groceries (closed)" })).toBeTruthy();
+    await user.selectOptions(account, String(seeded.card.id));
+    await user.click(toggle);
+    expect(within(account).getByRole("option", { name: "Rewards Card (closed)" })).toBeTruthy();
+    expect(account.value).toBe(String(seeded.card.id));
+    expect(table().getByText("weekly food")).toBeTruthy();
+  });
+});
+
 describe("Payments period", () => {
   it("opens on the current month, steps months, and supports a custom range", async () => {
     await seed();
@@ -157,7 +184,7 @@ describe("Payments invalid range", () => {
     render(<PaymentsPage repos={repos} />);
     await table().findByText("electric");
     const search = screen.getByRole("searchbox", { name: "Search payments" }) as HTMLInputElement;
-    expect(search.placeholder).toBe("Payee or memo…");
+    expect(search.placeholder).toBe("Payee, memo or check #…");
     for (const el of [
       search,
       screen.getByLabelText("Min amount") as HTMLInputElement,

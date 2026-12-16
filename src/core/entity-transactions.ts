@@ -40,6 +40,7 @@ export interface EntityTransactionRow {
   payee_name: string | null;
   category_name: string;
   memo: string;
+  check_number: string | null;
   amount_cents: number;
 }
 

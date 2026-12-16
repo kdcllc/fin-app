@@ -118,7 +118,11 @@ describe("account views: migration upgrade 13 -> 14", () => {
     );
     expect(tables13).toEqual([]); // precondition: not yet migrated
 
+    // The current repositories write `check_number` (migration 25); give this old schema a
+    // stand-in column while seeding, and drop it again so migration 25 upgrades a genuine v13 book.
+    await t.db.execute("ALTER TABLE transactions ADD COLUMN check_number TEXT");
     await seedBook();
+    await t.db.execute("ALTER TABLE transactions DROP COLUMN check_number");
     const snapshot = async () => ({
       accounts: await t.db.select("SELECT * FROM accounts ORDER BY id"),
       transactions: await t.db.select("SELECT * FROM transactions ORDER BY id"),
@@ -131,7 +135,14 @@ describe("account views: migration upgrade 13 -> 14", () => {
 
     t.applyRemainingMigrations();
 
-    expect(await snapshot()).toEqual(before);
+    // Migration 25 only adds the nullable check_number column to transactions.
+    expect(await snapshot()).toEqual({
+      ...before,
+      transactions: (before.transactions as object[]).map((row) => ({
+        ...row,
+        check_number: null,
+      })),
+    });
     const tables = await t.db.select<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('account_views', 'account_view_state') ORDER BY name",
     );

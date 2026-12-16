@@ -50,6 +50,8 @@ export interface RegisterRow {
   payee_id: number | null;
   /** The transaction memo. */
   memo: string | null;
+  /** The printed check number, or null. */
+  check_number: string | null;
   /** This account's split amount (summed when it appears in several splits); raw, debit-positive. */
   amount_cents: number;
   /** `y` if any of this account's splits is reconciled, else `c` if any cleared, else `n`. */
@@ -255,7 +257,7 @@ function matchReconciledEdit(existing: ExistingShape, input: InputShape): Reconc
     existing.memo === null || existing.memo === undefined || existing.memo === ""
       ? ""
       : ` "${existing.memo}"`;
-  const violation = `Transaction on ${existing.date}${memo} is reconciled: only the category, payee and memo can change. Un-reconcile it in the Register to change the amount, date or reconciled account.`;
+  const violation = `Transaction on ${existing.date}${memo} is reconciled: only the category, payee, memo and check number can change. Un-reconcile it in the Register to change the amount, date or reconciled account.`;
   const fail: ReconciledMatch = { violation, states: [] };
   if (input.date !== existing.date || input.splits.length !== existing.splits.length) return fail;
   const states: ("n" | "c" | "y")[] = input.splits.map(() => "n");
@@ -303,7 +305,7 @@ function matchReconciledEdit(existing: ExistingShape, input: InputShape): Reconc
 
 /**
  * Why `input` may not replace a reconciled `existing` transaction, or `null`
- * when it may (no `y` split, or only category/payee/memo change).
+ * when it may (no `y` split, or only category/payee/memo/check number change).
  * @param existing the stored transaction (or a same-shaped view)
  * @param input the replacement (only date, account ids and amounts are compared)
  * @returns the {@link ReconciledTransactionError} message, or `null`
@@ -504,6 +506,7 @@ export async function getRegister(
       date: first.date,
       payee_id: first.payee_id,
       memo: first.transaction_memo,
+      check_number: transaction.check_number,
       amount_cents: amount,
       reconcile_state: states.includes("y") ? "y" : states.includes("c") ? "c" : "n",
       counterpart,
@@ -692,6 +695,8 @@ export async function setOpeningBalance(
   const next: NewTransaction = {
     date,
     memo: "Opening balance",
+    // A replaced opening balance never keeps an old check number.
+    check_number: null,
     splits: [
       { account_id: accountId, amount_cents: raw },
       { account_id: opening.id, amount_cents: -raw },

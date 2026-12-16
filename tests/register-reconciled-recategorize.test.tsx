@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { postTransaction, type LedgerAccount, type Transaction } from "../src/core";
 import { RegisterPage } from "../src/pages/RegisterPage";
@@ -17,6 +17,30 @@ async function sys(role: "root_asset" | "root_expense") {
   const account = await t.repos.ledger.getSystemAccount(role);
   if (account === null) throw new Error(`missing ${role}`);
   return account;
+}
+
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
 }
 
 beforeEach(async () => {
@@ -56,8 +80,9 @@ afterEach(() => {
 const toolbarButton = (name: string) =>
   within(screen.getByRole("toolbar", { name: "Register actions" })).getByRole("button", { name });
 
-async function openEdit(user: ReturnType<typeof userEvent.setup>) {
-  render(<RegisterPage repos={t.repos} initialAccountId={checking.id} />);
+async function openEdit(user: ReturnType<typeof userEvent.setup>, accountId = checking.id) {
+  render(<RegisterPage repos={t.repos} initialAccountId={accountId} />);
+  showAllDatesSoon();
   const date = await screen.findByText("2020-04-01");
   await user.click(date);
   await user.click(toolbarButton("Edit"));
@@ -83,7 +108,9 @@ describe("Register: recategorize a reconciled entry in place", () => {
   it("locks date and amounts with a linked hint and offers Un-reconcile", async () => {
     const user = userEvent.setup();
     await openEdit(user);
-    const hint = screen.getByText("Reconciled — only the category, payee and memo can change.");
+    const hint = screen.getByText(
+      "Reconciled — only the category, payee, memo and check number can change.",
+    );
     expect(hint.id).not.toBe("");
     for (const label of ["Edit date", "Edit deposit", "Edit withdrawal"]) {
       const el = screen.getByLabelText(label) as HTMLInputElement;
@@ -97,6 +124,15 @@ describe("Register: recategorize a reconciled entry in place", () => {
     );
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Un-reconcile this transaction\?/)).toBeTruthy();
+  });
+
+  it("names only the category, payee and memo when the register has no Check # column", async () => {
+    const user = userEvent.setup();
+    await openEdit(user, groceries.id);
+    expect(screen.queryByText("Check #")).toBeNull();
+    expect(
+      screen.getByText("Reconciled — only the category, payee and memo can change."),
+    ).toBeTruthy();
   });
 
   it("locks the reconciled split's account and amounts in split view", async () => {
@@ -138,7 +174,9 @@ describe("Register: recategorize a reconciled entry in place", () => {
     await user.type(amount, "9.00");
     await user.click(toolbarButton("Enter"));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("only the category, payee and memo can change");
+    expect(alert.textContent).toContain(
+      "only the category, payee, memo and check number can change",
+    );
     expect(screen.getByLabelText("Edit memo")).toBeTruthy();
     const stored = (await t.repos.ledger.getTransaction(tx.id))!;
     expect(stored.splits.find((s) => s.account_id === checking.id)?.amount_cents).toBe(-700);
@@ -153,6 +191,7 @@ describe("Register: recategorize a reconciled entry in place", () => {
       const payee = screen.getByLabelText("Edit description");
       await user.clear(payee);
       await user.type(payee, "Typed payee");
+      await user.type(screen.getByLabelText("Edit check number"), "777");
       const transfer = screen.getByLabelText("Edit transfer");
       await user.clear(transfer);
       await user.type(transfer, "Fuel R");
@@ -171,6 +210,7 @@ describe("Register: recategorize a reconciled entry in place", () => {
       );
       expect((screen.getByLabelText("Edit withdrawal") as HTMLInputElement).disabled).toBe(false);
       await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Edit date")));
+      expect((screen.getByLabelText("Edit check number") as HTMLInputElement).value).toBe("777");
       expect((screen.getByLabelText("Edit memo") as HTMLInputElement).value).toBe("Typed memo");
       expect((screen.getByLabelText("Edit description") as HTMLInputElement).value).toBe(
         "Typed payee",

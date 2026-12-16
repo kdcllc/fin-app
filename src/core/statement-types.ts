@@ -60,6 +60,11 @@ export interface CsvMapping {
   date_format: CsvDateFormat;
   description_column: number;
   memo_column: number | null;
+  /**
+   * The column holding the check number. Absent and null both mean none, so mappings saved before
+   * the field existed keep working. Not needed for a row to be read.
+   */
+  check_column?: number | null;
   amount: CsvAmountMapping;
   invert_sign: boolean;
 }

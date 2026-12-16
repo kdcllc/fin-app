@@ -281,3 +281,16 @@
 .accounts-txf__note {
   color: var(--color-text-muted);
 }
+
+.close-account-message p {
+  margin: 0;
+}
+
+.close-account-message p + p {
+  margin-top: var(--space-2, 0.5rem);
+}
+
+/* Close or Reopen account sits apart at the start of the footer, away from the dialog's Close. */
+.account-details-dialog .ui-dialog__footer .account-details__toggle-closed {
+  margin-right: auto;
+}

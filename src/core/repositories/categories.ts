@@ -143,7 +143,7 @@ export function createCategoriesRepo(
       ]);
       if (splitRefs > 0) {
         throw new EntityInUseError(
-          "Cannot delete this category because payment history references it. Archive the category instead.",
+          "Cannot delete this category because payment history references it. Close the category instead.",
         );
       }
 

@@ -10,6 +10,7 @@ import type {
   NewCustomField,
   NewCustomer,
 } from "./business-types";
+import { allowedTaxTreatments } from "./business-tax-lines";
 import { ValidationError } from "./errors";
 import type { Repositories } from "./index";
 import { validateNumberPattern } from "./invoice-numbering";
@@ -53,6 +54,14 @@ const TEMPLATE_KEYS = [
   "estimate_email_subject",
   "estimate_email_body",
 ] as const;
+const LEGAL_STRUCTURES: readonly string[] = [
+  "sole_proprietor",
+  "single_member_llc",
+  "multi_member_llc",
+  "partnership",
+  "corporation",
+];
+const TAX_TREATMENTS: readonly string[] = ["schedule_c", "form_1065", "form_1120s", "form_1120"];
 const MAX_LATE_FEE_VALUE = 100_000_000;
 
 /** Shared late-fee rule checks; `kind` is the effective kind (patch, else stored). */
@@ -84,6 +93,27 @@ function validateLateFeeFields(
     if (!isIntInRange(days, 0, 365)) {
       throw new ValidationError("late_fee_after_days must be an integer from 0 to 365");
     }
+  }
+}
+
+/**
+ * After a create or update the structure and treatment are both null or an allowed pair; a
+ * patch that clears only one of them is refused. Patches touching neither are not checked.
+ */
+function validateStructureTreatment(fields: BusinessPatch, stored?: Business): void {
+  if (fields.legal_structure === undefined && fields.tax_treatment === undefined) return;
+  const structure =
+    fields.legal_structure !== undefined
+      ? fields.legal_structure
+      : (stored?.legal_structure ?? null);
+  const treatment =
+    fields.tax_treatment !== undefined ? fields.tax_treatment : (stored?.tax_treatment ?? null);
+  if (structure === null && treatment === null) return;
+  if (structure === null || treatment === null) {
+    throw new ValidationError("legal_structure and tax_treatment must be set or cleared together");
+  }
+  if (!allowedTaxTreatments(structure).includes(treatment)) {
+    throw new ValidationError("tax_treatment is not allowed for this legal_structure");
   }
 }
 
@@ -120,6 +150,15 @@ function validateBusinessFields(fields: BusinessPatch, stored?: Business): void 
   ) {
     throw new ValidationError("estimate_valid_days must be an integer from 0 to 365");
   }
+  const structure = fields.legal_structure;
+  if (structure !== undefined && structure !== null && !LEGAL_STRUCTURES.includes(structure)) {
+    throw new ValidationError("legal_structure is not a known legal structure");
+  }
+  const treatment = fields.tax_treatment;
+  if (treatment !== undefined && treatment !== null && !TAX_TREATMENTS.includes(treatment)) {
+    throw new ValidationError("tax_treatment is not a known tax treatment");
+  }
+  validateStructureTreatment(fields, stored);
   validateLateFeeFields(
     fields,
     fields.late_fee_kind ?? stored?.late_fee_kind ?? "none",

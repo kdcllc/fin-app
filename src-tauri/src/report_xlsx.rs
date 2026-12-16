@@ -265,6 +265,7 @@ mod tests {
                 "Category".to_string(),
                 "Amount".to_string(),
                 "Memo".to_string(),
+                "Check #".to_string(),
             ],
             rows: vec![
                 ReportXlsxRow {
@@ -287,6 +288,9 @@ mod tests {
                         XlsxCell::Text {
                             value: String::new(),
                         },
+                        XlsxCell::Text {
+                            value: "1042".to_string(),
+                        },
                     ],
                 },
                 ReportXlsxRow {
@@ -305,6 +309,9 @@ mod tests {
                         },
                         XlsxCell::Cents {
                             amount_cents: 1_200,
+                        },
+                        XlsxCell::Text {
+                            value: String::new(),
                         },
                         XlsxCell::Text {
                             value: String::new(),
@@ -451,6 +458,8 @@ mod tests {
             assert_eq!(cell_as_string(&row[3]), *category);
             assert_eq!(cell_as_cents(&row[4]), *amount_cents);
         }
+        assert_eq!(cell_as_string(&matrix[0][6]), "Check #");
+        assert_eq!(cell_as_string(&matrix[1][6]), "1042");
 
         let _ = fs::remove_file(output);
     }

@@ -180,7 +180,7 @@ function AccountRowView(props: RowProps) {
           >
             {account.name}
           </button>
-          {account.archived ? <span className="accounts-badge">Archived</span> : null}
+          {account.archived ? <span className="accounts-badge">Closed</span> : null}
           {tax !== undefined ? (
             <small
               data-testid={`tax-tag-${account.id}`}

@@ -45,6 +45,7 @@ import {
   type PaymentStatus,
   type Repositories,
 } from "../core";
+import { useAccountChangeSync } from "../account-changes";
 
 interface PaymentsPageProps {
   repos: Repositories;
@@ -157,12 +158,14 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
   const accountNameById = useMemo(() => buildEntityNameMap(accounts), [accounts]);
   const categoryNameById = useMemo(() => buildEntityNameMap(categories), [categories]);
 
+  /** A payee's closed default account or category is never filled in for a new payment. */
+  const openAccountId = (id: number | null): number | null =>
+    id !== null && accounts.some((account) => account.id === id && !account.archived) ? id : null;
+  const openCategoryId = (id: number | null): number | null =>
+    id !== null && categories.some((category) => category.id === id && !category.archived)
+      ? id
+      : null;
   const activePayees = useMemo(() => payees.filter((payee) => !payee.archived), [payees]);
-  const activeAccounts = useMemo(() => accounts.filter((account) => !account.archived), [accounts]);
-  const activeCategories = useMemo(
-    () => categories.filter((category) => !category.archived),
-    [categories],
-  );
 
   const isEditing = editingPaymentId !== null;
   const editingPayment = isEditing
@@ -209,6 +212,8 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
       if (token === loadToken.current) setLoadState("idle");
     }
   }, [repos, windowFrom, windowTo, windowValid]);
+  // An account closed, renamed or reopened in another tab must not stay offered here.
+  useAccountChangeSync(() => void reloadAll());
 
   const handleOpenQuickAdd = useCallback(async () => {
     setError(null);
@@ -226,8 +231,8 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
       const draft = await buildQuickAddDraft(repos, firstPayee.id);
       setFormState({
         payeeId: String(draft.payee_id ?? ""),
-        accountId: toSelectId(draft.account_id),
-        categoryId: toSelectId(draft.category_id),
+        accountId: toSelectId(openAccountId(draft.account_id)),
+        categoryId: toSelectId(openCategoryId(draft.category_id)),
         date: draft.date,
         amountText: "",
         memo: draft.memo,
@@ -236,7 +241,8 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
     } catch (e) {
       setError(toUiErrorMessage(e));
     }
-  }, [activePayees, repos]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePayees, repos, accounts, categories]);
 
   useEffect(() => {
     let cancelled = false;
@@ -284,6 +290,7 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
     };
   }, [handleOpenQuickAdd, isFormOpen]);
 
+  const [showClosedFilters, setShowClosedFilters] = useState(false);
   const accountOptions = useMemo(() => {
     const ids = new Set(payments.map((payment) => payment.account_id));
     return accounts.filter((account) => ids.has(account.id));
@@ -373,8 +380,8 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
       setFormState((current) => ({
         ...current,
         payeeId: String(defaults.payee_id),
-        accountId: toSelectId(defaults.account_id),
-        categoryId: toSelectId(defaults.category_id),
+        accountId: toSelectId(openAccountId(defaults.account_id)),
+        categoryId: toSelectId(openCategoryId(defaults.category_id)),
       }));
     } catch (e) {
       setError(toUiErrorMessage(e));
@@ -513,6 +520,13 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
     },
     { id: "memo", header: "Memo", width: "lg", cell: (payment) => payment.memo ?? "" },
     {
+      id: "check_number",
+      header: "Check #",
+      width: "sm",
+      cell: (payment) => payment.check_number ?? "",
+      sortValue: (payment) => payment.check_number ?? null,
+    },
+    {
       id: "actions",
       header: "Actions",
       width: "md",
@@ -621,11 +635,16 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
                 }}
               >
                 <option value="">Select account</option>
-                {activeAccounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
+                {accounts
+                  .filter(
+                    (account) => !account.archived || String(account.id) === formState.accountId,
+                  )
+                  .map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                      {account.archived ? " (closed)" : ""}
+                    </option>
+                  ))}
               </Select>
             </Field>
 
@@ -638,11 +657,17 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
                 }}
               >
                 <option value="">(none)</option>
-                {activeCategories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
+                {categories
+                  .filter(
+                    (category) =>
+                      !category.archived || String(category.id) === formState.categoryId,
+                  )
+                  .map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                      {category.archived ? " (closed)" : ""}
+                    </option>
+                  ))}
               </Select>
             </Field>
 
@@ -713,6 +738,8 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
           maxError={amountBoundError(filters.maxText)}
           accountOptions={accountOptions}
           categoryOptions={categoryOptions}
+          showClosed={showClosedFilters}
+          onShowClosedChange={setShowClosedFilters}
         />
         {windowValid && (
           <>

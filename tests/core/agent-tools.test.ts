@@ -762,7 +762,7 @@ describe("untrusted input handling", () => {
 
 describe("list_transactions", () => {
   const ZERO_ROW_HINT =
-    "No rows: text matches payee names and memos only. For a category such as Groceries, call resolve_account and pass account_ids.";
+    "No rows: text matches payee names, memos and check numbers only. For a category such as Groceries, call resolve_account and pass account_ids.";
 
   it("adds a resolve_account hint when a text search returns zero rows", async () => {
     const result = await ok("list_transactions", { text: "grocery", date_range: { year: 2026 } });
@@ -860,6 +860,23 @@ describe("list_transactions", () => {
     }
     for (const cursor of ["not base64!!", btoa("abc"), btoa("-4")]) {
       expect(await errorCode("list_transactions", { cursor })).toBe("bad_args");
+    }
+  });
+
+  it("returns the stored check number on each row", async () => {
+    await t.db.execute("UPDATE transactions SET check_number = '1042' WHERE id = ?", [
+      ledger.mortgageTxIds[0],
+    ]);
+    const result = await ok("list_transactions", {
+      date_range: { from: "2025-01-01", to: "2025-01-31" },
+      limit: 200,
+    });
+    const rows = result.data.rows as Array<{ transaction_id: number; check_number: string | null }>;
+    expect(rows.filter((r) => r.transaction_id === ledger.mortgageTxIds[0]).length).toBeGreaterThan(
+      0,
+    );
+    for (const row of rows) {
+      expect(row.check_number).toBe(row.transaction_id === ledger.mortgageTxIds[0] ? "1042" : null);
     }
   });
 
@@ -1122,6 +1139,15 @@ describe("get_transaction", () => {
     expect(result.provenance.transactionIds).toEqual([ledger.mortgageTxIds[0]]);
     expect(result.provenance.splitIds).toHaveLength(4);
     expect(result.data.sign).toBe("natural");
+  });
+
+  it("includes the stored check number", async () => {
+    const id = ledger.mortgageTxIds[0];
+    await t.db.execute("UPDATE transactions SET check_number = '1042' WHERE id = ?", [id]);
+    const result = await ok("get_transaction", { id });
+    expect(result.data.transaction.check_number).toBe("1042");
+    const other = await ok("get_transaction", { id: ledger.mortgageTxIds[1] });
+    expect(other.data.transaction.check_number).toBeNull();
   });
 
   it("caps a many-split transaction at 8000 chars with provenance for the kept splits", async () => {
@@ -1411,6 +1437,15 @@ describe("run_readonly_sql", () => {
   it("returns sql_disabled when the port is null", async () => {
     expect(await errorCode("run_readonly_sql", { sql: "SELECT 1" }, ctxFor(t.repos, null))).toBe(
       "sql_disabled",
+    );
+  });
+
+  it("names check_number among the v_ai_transactions columns", () => {
+    const spec = createAgentToolCatalog({ sqlToolEnabled: true }).find(
+      (x) => x.spec.name === "run_readonly_sql",
+    );
+    expect(spec?.spec.description).toContain(
+      "v_ai_transactions (id, date, payee, memo, check_number)",
     );
   });
 

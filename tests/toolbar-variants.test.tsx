@@ -12,6 +12,7 @@ vi.mock("echarts", () => ({
   })),
 }));
 
+import { createBusiness } from "../src/core";
 import { AccountsPage } from "../src/pages/AccountsPage";
 import { EntityManagementPage } from "../src/pages/EntityManagementPage";
 import { RegisterPage } from "../src/pages/RegisterPage";
@@ -76,9 +77,11 @@ describe("toolbar icons and variants", () => {
       subtype: "bank",
       parent_id: asset.id,
     });
+    // The business buttons only show once a business exists.
+    await createBusiness(t.repos, { name: "Test Shop" });
     render(<RegisterPage repos={t.repos} initialAccountId={checking.id} />);
     const toolbar = await screen.findByRole("toolbar", { name: "Register actions" });
-    const apply = within(toolbar).getByRole("button", { name: "Apply to invoices" });
+    const apply = await within(toolbar).findByRole("button", { name: "Apply to invoices" });
     expect(apply.querySelector(".ui-toolbar-button__icon svg")).not.toBeNull();
     expect(variantOf(toolbar, "Apply to invoices")).toBe("secondary");
   });
@@ -102,7 +105,7 @@ describe("toolbar icons and variants", () => {
     );
     const toolbar = await screen.findByRole("toolbar", { name: /actions/i });
     expect(variantOf(toolbar, "New")).toBe("primary");
-    expect(variantOf(toolbar, "Archive")).toBe("secondary");
+    expect(variantOf(toolbar, "Close account")).toBe("secondary");
     expectAllIcons(toolbar);
   });
 

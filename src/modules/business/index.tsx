@@ -12,6 +12,7 @@ import {
 import { countActiveBusinesses } from "../../core";
 import type { AppModule } from "../types";
 import { businessAssistant } from "./assistant";
+import { AssignBusinessAction } from "./AssignBusinessAction";
 import { ApplyToInvoicesAction } from "./ApplyToInvoicesAction";
 import { BusinessSettingsCard } from "./BusinessSettingsCard";
 import {
@@ -67,6 +68,9 @@ export const businessModule: AppModule = {
   settingsSections: [
     { id: "settings-business", label: "Business", component: BusinessSettingsCard },
   ],
-  registerActions: [{ id: "apply-to-invoices", component: ApplyToInvoicesAction }],
+  registerActions: [
+    { id: "apply-to-invoices", component: ApplyToInvoicesAction },
+    { id: "assign-business", component: AssignBusinessAction },
+  ],
   assistant: businessAssistant,
 };

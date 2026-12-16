@@ -1,4 +1,5 @@
 /** Stable module-level wrappers that adapt the Business pages to the module page props. */
+import { useMemo } from "react";
 import type { ModulePageProps } from "../types";
 import { BusinessReportsPage } from "../../pages/business/BusinessReportsPage";
 import { BusinessSettingsPage } from "../../pages/business/BusinessSettingsPage";
@@ -48,12 +49,20 @@ export function BusinessSettingsModulePage({
   repos,
   onOpenPage,
   onModuleChanged,
+  params,
 }: ModulePageProps) {
+  const businessId = params?.businessId;
+  const tab = params?.businessTab;
+  const focus = useMemo(
+    () => (typeof businessId === "number" && typeof tab === "string" ? { businessId, tab } : null),
+    [businessId, tab],
+  );
   return (
     <BusinessSettingsPage
       repos={repos}
       onOpenPage={onOpenPage}
       onBusinessesChanged={onModuleChanged}
+      focus={focus}
     />
   );
 }

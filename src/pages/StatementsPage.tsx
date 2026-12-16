@@ -79,6 +79,7 @@ import {
   emptyForm,
   formFromMapping,
   mappingFromForm,
+  preselectCheckColumn,
   type CsvForm,
   type Delimiter,
 } from "./statements/csv-form";
@@ -133,7 +134,7 @@ export interface StatementsPageProps {
   /** Probes the AI setup for a PDF; replaces the `llm` prop and the default probe. */
   pdfSetupProbe?: () => Promise<PdfSetupProbeResult>;
   /** Opens another page (e.g. `"settings"`); absent hides "Open AI settings". */
-  onOpenPage?: (pageId: string) => void;
+  onOpenPage?: (pageId: string, params?: { settingsTab?: string }) => void;
   /**
    * False while the page is kept mounted but hidden. On false -> true the accounts, import
    * history and, while a PDF is open, the AI setup are re-loaded (deferred while a PDF runs).
@@ -771,6 +772,11 @@ export function StatementsPage({
             nextMismatch = true;
           }
         }
+        // A check number column is preselected before a saved mapping is applied.
+        nextForm = preselectCheckColumn(nextForm, next.rows[0]);
+        if (nextApplied !== null) {
+          ({ applied: nextApplied, error: applyError } = tryApplyMapping(next, nextForm));
+        }
         // The new file is about to be shown: replies that belong to the earlier one are dropped.
         fileSeq.current += 1;
         seq = fileSeq.current;
@@ -835,7 +841,7 @@ export function StatementsPage({
     try {
       const layout = savedLayoutTable(table, saved.mapping, saved.header_signature, bytes);
       const nextTable = layout.table;
-      const nextForm = formFromMapping(saved.mapping);
+      const nextForm = preselectCheckColumn(formFromMapping(saved.mapping), nextTable.rows[0]);
       if (layout.fits) {
         const result = tryApplyMapping(nextTable, nextForm);
         setTable(nextTable);
@@ -857,9 +863,14 @@ export function StatementsPage({
     }
   }
 
-  function editForm(patch: Partial<CsvForm>) {
+  function editForm(patch: Partial<CsvForm>, rows: string[][] | undefined = table?.rows) {
     formEditedRef.current = true;
-    setForm((f) => ({ ...f, ...patch }));
+    setForm((f) =>
+      preselectCheckColumn(
+        { ...f, ...patch, ...("checkColumn" in patch ? { checkChosen: true } : {}) },
+        rows?.[0],
+      ),
+    );
     setApplied(null);
   }
 
@@ -867,7 +878,9 @@ export function StatementsPage({
     editForm({ delimiter });
     if (bytes !== null && table !== null && delimiter !== table.delimiter) {
       try {
-        setTable(parseCsvTable(decodeStatementBytes(bytes), delimiter));
+        const resplit = parseCsvTable(decodeStatementBytes(bytes), delimiter);
+        setTable(resplit);
+        setForm((f) => preselectCheckColumn(f, resplit.rows[0]));
       } catch (e) {
         setError(errorMessage(e));
       }
@@ -1272,7 +1285,9 @@ export function StatementsPage({
       <PdfSetupHelp
         message={pdf.setupMessage}
         onCheckAgain={() => void pdf.checkAgain()}
-        {...(onOpenPage !== undefined ? { onOpenSettings: () => onOpenPage("settings") } : {})}
+        {...(onOpenPage !== undefined
+          ? { onOpenSettings: () => onOpenPage("settings", { settingsTab: "ai" }) }
+          : {})}
         checking={pdf.checking}
       />
     ) : null;

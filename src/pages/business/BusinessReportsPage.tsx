@@ -24,6 +24,7 @@ import {
   TOAST_LONG_DURATION_MS,
 } from "../../components";
 import {
+  businessActivityYears,
   formatYearEndIncomeCsv,
   incomeSummaryTable,
   listInvoices,
@@ -37,6 +38,7 @@ import {
   trackerExportRows,
   trackerExportTable,
   yearEndIncomeSummary,
+  type AccountingBasis,
   type BusinessReportTable,
   type Reconcile1099Report,
   type Reconcile1099Row,
@@ -51,7 +53,12 @@ import { formatCents } from "../../ui-format";
 import { exportReportCsv } from "../../report-csv";
 import { exportReportXlsx, type ReportXlsxSpec } from "../../report-xlsx";
 import type { BusinessPageProps } from "../../modules/business/page-props";
+import type { ReportPdfSpec } from "../../report-pdf";
+import { useShownAgain } from "../../use-shown-again";
 import { BusinessPicker } from "./BusinessPicker";
+import { ExpensesTab } from "./reports/ExpensesTab";
+import { ProfitLossTab } from "./reports/ProfitLossTab";
+import { TaxTab } from "./reports/TaxTab";
 
 export interface BusinessReportsPageProps extends BusinessPageProps {
   /** Injectable clock for tests; defaults to `new Date()`. */
@@ -59,11 +66,16 @@ export interface BusinessReportsPageProps extends BusinessPageProps {
   pickSavePath?: (defaultPath: string) => Promise<string | null>;
   exportReportCsvFn?: (path: string, content: string) => Promise<void>;
   exportReportXlsxFn?: (path: string, spec: ReportXlsxSpec) => Promise<void>;
+  exportReportPdfFn?: (path: string, spec: ReportPdfSpec) => Promise<void>;
+  writeTxfFileFn?: (path: string, contents: string) => Promise<void>;
 }
 
-type TabKey = "revenue" | "1099" | "year-end" | "tracker";
+type TabKey = "profit-loss" | "expenses" | "tax" | "revenue" | "1099" | "year-end" | "tracker";
 
 const TABS: TabItem[] = [
+  { id: "profit-loss", label: "Profit & loss" },
+  { id: "expenses", label: "Expenses" },
+  { id: "tax", label: "Tax" },
   { id: "revenue", label: "Revenue" },
   { id: "1099", label: "1099" },
   { id: "year-end", label: "Year-End Income" },
@@ -143,16 +155,20 @@ const trackerColumns: Array<DataTableColumn<TrackerExportRow & { rowKey: string 
 
 export function BusinessReportsPage({
   repos,
+  onOpenPage,
   asOfDate,
   pickSavePath,
   exportReportCsvFn = exportReportCsv,
   exportReportXlsxFn = exportReportXlsx,
+  exportReportPdfFn,
+  writeTxfFileFn,
 }: BusinessReportsPageProps) {
   const defaultYear = (asOfDate ?? new Date()).getFullYear();
   const [businessId, setBusinessId] = useState<number | null>(null);
   const [year, setYear] = useState(defaultYear);
   const [yearOptions, setYearOptions] = useState<number[]>([defaultYear]);
-  const [tab, setTab] = useState<TabKey>("revenue");
+  const [tab, setTab] = useState<TabKey>("profit-loss");
+  const [basis, setBasis] = useState<AccountingBasis>("cash");
   const [groupBy, setGroupBy] = useState<RevenueGroupBy>("month");
   const [view, setView] = useState<View | null>(null);
   const [loading, setLoading] = useState(false);
@@ -161,6 +177,13 @@ export function BusinessReportsPage({
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // Bumped when the page is shown again (it stays mounted behind other tabs): every tab reads the
+  // book again, keeping what is on screen until the fresh figures arrive.
+  const [shownKey, setShownKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const rootRef = useRef<HTMLElement>(null);
+  useShownAgain(rootRef, () => setShownKey((k) => k + 1));
+  const lastLoad = useRef("");
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const requestId = useRef(0);
@@ -169,10 +192,13 @@ export function BusinessReportsPage({
   useEffect(() => {
     if (businessId === null) return;
     let cancelled = false;
-    void listInvoices(repos, { business_id: businessId })
-      .then((invoices) => {
+    void Promise.all([
+      listInvoices(repos, { business_id: businessId }),
+      businessActivityYears(repos, businessId),
+    ])
+      .then(([invoices, activityYears]) => {
         if (cancelled) return;
-        const years = new Set<number>([defaultYear]);
+        const years = new Set<number>([defaultYear, ...activityYears]);
         for (const inv of invoices) {
           const y = inv.issue_date === null ? NaN : Number(inv.issue_date.slice(0, 4));
           if (Number.isInteger(y)) years.add(y);
@@ -183,13 +209,27 @@ export function BusinessReportsPage({
     return () => {
       cancelled = true;
     };
-  }, [repos, businessId, defaultYear]);
+  }, [repos, businessId, defaultYear, shownKey]);
 
   useEffect(() => {
     if (businessId === null) return;
+    // The Profit & loss, Expenses and Tax tabs load their own data.
+    if (tab === "profit-loss" || tab === "expenses" || tab === "tax") {
+      lastLoad.current = "";
+      setError(null);
+      return;
+    }
     const id = ++requestId.current;
-    setLoading(true);
-    setError(null);
+    // Shown again with nothing else changed: read again without blanking what is on screen.
+    const signature = `${businessId}:${year}:${tab}:${groupBy}:${reloadKey}`;
+    const silent = lastLoad.current === signature;
+    lastLoad.current = signature;
+    if (silent) setRefreshing(true);
+    else {
+      setRefreshing(false);
+      setLoading(true);
+      setError(null);
+    }
     void (async () => {
       try {
         let next: View;
@@ -208,14 +248,17 @@ export function BusinessReportsPage({
         if (id !== requestId.current) return;
         setView(next);
         setLoading(false);
+        setRefreshing(false);
         if (pendingNotice.current !== null) {
           setNotice(pendingNotice.current);
           pendingNotice.current = null;
         }
       } catch (e) {
         if (id !== requestId.current) return;
+        lastLoad.current = "";
         setView(null);
         setLoading(false);
+        setRefreshing(false);
         pendingNotice.current = null;
         setError(errorMessage(e));
       }
@@ -224,7 +267,7 @@ export function BusinessReportsPage({
       // A superseded request must never commit (stale-response guard).
       if (requestId.current === id) requestId.current += 1;
     };
-  }, [repos, businessId, year, tab, groupBy, reloadKey]);
+  }, [repos, businessId, year, tab, groupBy, reloadKey, shownKey]);
 
   const resetMessages = useCallback(() => {
     setNotice(null);
@@ -368,11 +411,17 @@ export function BusinessReportsPage({
       <Button
         variant="secondary"
         size="sm"
+        disabled={refreshing}
         onClick={() => void runExport(table, "csv", csvOverride)}
       >
         Export CSV
       </Button>
-      <Button variant="secondary" size="sm" onClick={() => void runExport(table, "xlsx")}>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={refreshing}
+        onClick={() => void runExport(table, "xlsx")}
+      >
         Export XLSX
       </Button>
     </div>
@@ -463,6 +512,7 @@ export function BusinessReportsPage({
             <Button
               variant="secondary"
               size="sm"
+              disabled={refreshing}
               onClick={() => void runExport(trackerExportTable(layout), "xlsx")}
             >
               Export XLSX
@@ -485,7 +535,7 @@ export function BusinessReportsPage({
   };
 
   return (
-    <section className="page business-reports">
+    <section ref={rootRef} className="page business-reports">
       <PageHeader title="Business Reports" />
       <div className="business-reports__header">
         <BusinessPicker repos={repos} value={businessId} onChange={setBusinessId} />
@@ -537,6 +587,50 @@ export function BusinessReportsPage({
       />
       {TABS.map((t) => (
         <TabPanel key={t.id} idPrefix={ID_PREFIX} id={t.id} selected={t.id === tab}>
+          {t.id === "profit-loss" && businessId !== null ? (
+            <ProfitLossTab
+              repos={repos}
+              businessId={businessId}
+              year={year}
+              basis={basis}
+              onBasisChange={setBasis}
+              onOpenPage={onOpenPage}
+              refreshKey={shownKey}
+              pickSavePath={pickSavePath}
+              exportReportCsvFn={exportReportCsvFn}
+              exportReportXlsxFn={exportReportXlsxFn}
+              exportReportPdfFn={exportReportPdfFn}
+            />
+          ) : null}
+          {t.id === "expenses" && businessId !== null ? (
+            <ExpensesTab
+              repos={repos}
+              businessId={businessId}
+              year={year}
+              onOpenPage={onOpenPage}
+              refreshKey={shownKey}
+              pickSavePath={pickSavePath}
+              exportReportCsvFn={exportReportCsvFn}
+              exportReportXlsxFn={exportReportXlsxFn}
+              exportReportPdfFn={exportReportPdfFn}
+            />
+          ) : null}
+          {t.id === "tax" && businessId !== null ? (
+            <TaxTab
+              repos={repos}
+              businessId={businessId}
+              year={year}
+              basis={basis}
+              onBasisChange={setBasis}
+              onOpenPage={onOpenPage}
+              refreshKey={shownKey}
+              pickSavePath={pickSavePath}
+              exportReportCsvFn={exportReportCsvFn}
+              exportReportXlsxFn={exportReportXlsxFn}
+              exportReportPdfFn={exportReportPdfFn}
+              writeTxfFileFn={writeTxfFileFn}
+            />
+          ) : null}
           {t.id === "revenue" ? (
             <div className="business-reports__toolbar">
               <Field label="Group by">
@@ -553,7 +647,7 @@ export function BusinessReportsPage({
               </Field>
             </div>
           ) : null}
-          {renderBody()}
+          {t.id === "profit-loss" || t.id === "expenses" || t.id === "tax" ? null : renderBody()}
         </TabPanel>
       ))}
     </section>

@@ -85,6 +85,7 @@ export interface Payment {
   /** Integer cents — never a float. */
   amount_cents: number;
   memo: string | null;
+  check_number?: string | null;
   source: PaymentSource;
   external_ref: string | null;
   source_sheet: string | null;
@@ -260,6 +261,7 @@ export interface ReconcileCandidate {
   date: string;
   payee_id: number | null;
   memo: string | null;
+  check_number: string | null;
   /** Raw (debit-positive) integer cents, summed over this account's splits in the transaction. */
   amount_cents: number;
   reconcile_state: "n" | "c";
@@ -303,6 +305,8 @@ export interface Transaction {
   import_amount_cents: number | null;
   /** Set by the DB default `datetime('now')`. */
   created_at: string;
+  /** Printed check number (1-20 chars); null when none. */
+  check_number: string | null;
   splits: Split[];
 }
 
@@ -329,6 +333,8 @@ export interface NewTransaction {
   import_account_id?: number | null;
   /** Required when `source = "xlsx"`; integer cents; default `null`. */
   import_amount_cents?: number | null;
+  /** Default null on insert; on replace `undefined` keeps the stored value and `null` clears it. */
+  check_number?: string | null;
   /** Must sum to exactly 0 cents. */
   splits: NewSplit[];
 }

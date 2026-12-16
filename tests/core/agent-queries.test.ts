@@ -303,6 +303,18 @@ describe("aggregateSplits", () => {
     const bySplitMemo = await q.aggregateSplits({ ...Y2025, textQuery: "ZEBRA" }, "none", 10);
     expect(bySplitMemo[0].count).toBe(1);
     expect(bySplitMemo[0].totalCents).toBe(3000);
+    const checkTx = await t.repos.ledger.insertTransaction({
+      date: "2025-11-13",
+      check_number: "1042",
+      splits: [
+        { account_id: ledger.accounts.dining, amount_cents: 700 },
+        { account_id: ledger.accounts.checking, amount_cents: -700 },
+      ],
+    });
+    const byCheck = await q.aggregateSplits({ ...Y2025, textQuery: "1042" }, "none", 10);
+    expect(byCheck[0].transactionIds).toEqual([checkTx.id]);
+    const detail = await q.listSplits({ ...Y2025, textQuery: "1042" }, 10, 0);
+    expect(detail.rows.every((r) => r.checkNumber === "1042")).toBe(true);
     // LIKE wildcards in the query are literal.
     const memoed = (memo: string) =>
       t.repos.ledger.insertTransaction({

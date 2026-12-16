@@ -76,3 +76,13 @@ export function amountColumns(type: AccountType, subtype: string | null): Amount
       return { first: "Deposit", second: "Withdrawal", firstIsIncrease: true };
   }
 }
+
+/** True for the registers that show a Check # column: bank and savings accounts. */
+export function hasCheckColumn(account: { type: AccountType; subtype: string | null }): boolean {
+  return account.type === "ASSET" && (account.subtype === "bank" || account.subtype === "savings");
+}
+
+/** First day of the month of an ISO date (`YYYY-MM-DD`). */
+export function firstOfMonth(isoDate: string): string {
+  return `${isoDate.slice(0, 7)}-01`;
+}

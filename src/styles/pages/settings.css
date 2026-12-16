@@ -1,40 +1,10 @@
-/* Settings page: fintech layout (max-width readable column, section nav + stacked cards). */
+/* Settings page: fintech layout (max-width readable column, tab row + one card per tab). */
 .settings-page {
   max-width: 64rem;
 }
 
-.settings-layout {
-  display: grid;
-  grid-template-columns: 11rem minmax(0, 1fr);
-  gap: var(--space-6);
-  align-items: start;
-}
-
-.settings-nav {
-  position: sticky;
-  top: var(--space-4);
-}
-
-.settings-nav ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.settings-nav a {
-  display: block;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  text-decoration: none;
-  font-size: var(--text-sm);
-}
-
-.settings-nav a:hover {
-  background: var(--color-hover);
+.settings-tabs {
+  margin-bottom: var(--space-4);
 }
 
 .settings-sections {
@@ -134,6 +104,8 @@
 }
 
 .settings-radio-options {
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-5);
@@ -145,21 +117,6 @@
   gap: var(--space-2);
   min-height: var(--control-height);
   cursor: pointer;
-}
-
-@media (max-width: 1024px) {
-  .settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .settings-nav {
-    position: static;
-  }
-
-  .settings-nav ul {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
 }
 
 /* AI assistant section (AiSettingsSection) */
@@ -215,4 +172,13 @@
 
 .ai-warning {
   color: var(--color-warning, var(--color-text-muted));
+}
+
+/* The tab row scrolls sideways at narrow widths and high zoom; tabs keep their width. */
+.settings-tabs .ui-tab {
+  flex-shrink: 0;
+}
+
+.settings-tabs .ui-tab__button {
+  white-space: nowrap;
 }

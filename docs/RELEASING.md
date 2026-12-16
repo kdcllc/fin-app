@@ -191,7 +191,7 @@ the dialog. You only need to do this once per install.
 
 ## How the in-app updater verifies integrity
 
-1. On launch (and via Settings → Check for updates), the app fetches
+1. On launch (and via Settings → Updates → Check for updates), the app fetches
    `latest.json` from the configured endpoint.
 2. If a newer semver is available, it downloads the platform-specific update bundle.
 3. The bundle's minisign **signature** (from the `.sig` file content embedded in

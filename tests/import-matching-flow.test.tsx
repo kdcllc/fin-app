@@ -7,7 +7,7 @@
  */
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { LedgerAccount, PdfPort, PdfTextDocument, PdfTextPage, PdfTextRun } from "../src/core";
 import type { RawWorkbookPayload } from "../src/xlsx-reader";
@@ -47,6 +47,30 @@ const aliasKeys = async () =>
   (await t.db.select<{ alias_key: string }>("SELECT alias_key FROM payee_aliases", [])).map(
     (a) => a.alias_key,
   );
+
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
+}
 
 beforeEach(async () => {
   t = openTestDb();
@@ -200,6 +224,7 @@ describe("statement import: income category", () => {
     ).toEqual([{ amount_cents: -3110 }]);
     cleanup();
     render(<RegisterPage repos={t.repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     const row = (await screen.findByText("QUIB LTD")).closest("tr") as HTMLElement;
     expect(within(row).getByText("Refunds Q")).toBeTruthy();
   });
@@ -283,6 +308,7 @@ describe("spreadsheet import", () => {
     expect(importedInto).toHaveLength(1);
     cleanup();
     render(<RegisterPage repos={t.repos} initialAccountId={importedInto[0].account_id} />);
+    showAllDatesSoon();
     const row = (await screen.findByText("Quib Ltd")).closest("tr") as HTMLElement;
     expect(within(row).getByText("Refunds Q")).toBeTruthy();
     expect(within(row).getByTestId("decrease-1").textContent).toBe("$7.31");

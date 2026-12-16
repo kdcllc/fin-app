@@ -19,7 +19,7 @@ let dining: LedgerAccount;
 let payeeId: number;
 
 const RECONCILED_MESSAGE =
-  'Transaction on 2025-03-01 "Weekly" is reconciled: only the category, payee and memo can change. Un-reconcile it in the Register to change the amount, date or reconciled account.';
+  'Transaction on 2025-03-01 "Weekly" is reconciled: only the category, payee, memo and check number can change. Un-reconcile it in the Register to change the amount, date or reconciled account.';
 
 async function expenseAccount(name: string): Promise<LedgerAccount> {
   const root = await ledger.getSystemAccount("root_expense");
@@ -163,7 +163,7 @@ describe("updateTransaction on a reconciled transaction", () => {
     await expect(
       updateTransaction(ledger, tx.id, edit({ memo: null, date: "2025-03-02" })),
     ).rejects.toThrow(
-      "Transaction on 2025-03-01 is reconciled: only the category, payee and memo can change.",
+      "Transaction on 2025-03-01 is reconciled: only the category, payee, memo and check number can change.",
     );
   });
 

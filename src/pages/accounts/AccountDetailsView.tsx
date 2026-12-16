@@ -27,6 +27,8 @@ export interface AccountDetailsViewProps {
   /** Display text of the account's tax line, or `null` for none. */
   taxLineText: string | null;
   readOnly: boolean;
+  /** Why closing or reopening failed, or `null`. */
+  closeError?: string | null;
   onAddDetails: () => void;
 }
 
@@ -89,6 +91,7 @@ export function AccountDetailsView({
   bankLoaded,
   taxLineText,
   readOnly,
+  closeError = null,
   onAddDetails,
 }: AccountDetailsViewProps): JSX.Element {
   const [shown, setShown] = useState(false);
@@ -238,6 +241,7 @@ export function AccountDetailsView({
           This book is read-only, so details can&apos;t be changed.
         </InlineAlert>
       ) : null}
+      {closeError !== null ? <InlineAlert tone="error">{closeError}</InlineAlert> : null}
       {failure.text !== "" ? (
         <div ref={failureRef} key={failure.seq}>
           <InlineAlert tone="error">{failure.text}</InlineAlert>
@@ -245,6 +249,11 @@ export function AccountDetailsView({
       ) : null}
       <Group title="General">
         <Row label="Name">{account.name}</Row>
+        {account.archived ? (
+          <Row label="Status">
+            <span className="accounts-badge">Closed</span>
+          </Row>
+        ) : null}
         <Row label="Parent">{parent === null ? "None" : accountPath(parent, accountsById)}</Row>
         <Row label="Type">{TYPE_LABELS[account.type]}</Row>
         <Row label="Subtype">{subtypeLabel === "" ? <NotSet /> : subtypeLabel}</Row>

@@ -208,7 +208,7 @@ describe("StatementsPage", () => {
       { date: "2024-01-08", amount_cents: 250000, memo: "Salary" },
       { date: "2024-01-10", amount_cents: -1250, memo: null },
       { date: "2024-01-10", amount_cents: -1250, memo: null },
-      { date: "2024-01-20", amount_cents: -8000, memo: "Check 1001" },
+      { date: "2024-01-20", amount_cents: -8000, memo: null },
     ]);
     // Plan cleared; history reloaded.
     expect(screen.queryByRole("button", { name: /^Import \d+ transactions?$/ })).toBeNull();
@@ -1933,6 +1933,209 @@ ${rows.join("\n")}
       await screen.findByLabelText("Action for line 1");
       expect(lineRows()[0].textContent).toContain("-$10.00");
       expect(lineRows()[1].textContent).not.toContain("-$20.00");
+    });
+  });
+
+  describe("check number column", () => {
+    const CHECK_CSV =
+      "Date,Description,Check No,Amount\n" +
+      "03/02/2031,Maple Bakery,0012,-12.50\n" +
+      "03/05/2031,Harbor Refund,,40.00\n";
+    const SIGNATURE = "date|description|check no|amount";
+    const MAPPING_BASE = {
+      delimiter: ",",
+      has_header: true,
+      date_column: 0,
+      date_format: "MM/DD/YYYY",
+      description_column: 1,
+      memo_column: null,
+      amount: { kind: "signed", column: 3 },
+      invert_sign: false,
+    };
+
+    function renderInline(csv = CHECK_CSV) {
+      render(
+        <StatementsPage
+          repos={t.repos}
+          pickStatementPath={async () => nextPath}
+          readFile={async () => new TextEncoder().encode(csv)}
+        />,
+      );
+    }
+    const checkSelect = () => screen.getByLabelText("Check number column") as HTMLSelectElement;
+    async function seed(mapping: Record<string, unknown>, signature = SIGNATURE) {
+      await t.db.execute(
+        "INSERT INTO csv_profiles (account_id, header_signature, mapping_json) VALUES (?, ?, ?)",
+        [checking.id, signature, JSON.stringify(mapping)],
+      );
+    }
+    async function mapColumns(user: ReturnType<typeof userEvent.setup>) {
+      await user.selectOptions(screen.getByLabelText("Date column"), "Date");
+      await user.selectOptions(screen.getByLabelText("Date format"), "MM/DD/YYYY");
+      await user.selectOptions(screen.getByLabelText("Description column"), "Description");
+      await user.selectOptions(screen.getByLabelText("Amount column"), "Amount");
+    }
+
+    it("preselects a header that looks like a check number column, and the user can clear it", async () => {
+      const user = userEvent.setup();
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await screen.findByLabelText("Date column");
+      expect(checkSelect().value).toBe("2");
+      await user.selectOptions(checkSelect(), "(none)");
+      expect(checkSelect().value).toBe("");
+      // A later edit does not bring the preselection back.
+      await user.click(screen.getByLabelText("Invert sign"));
+      expect(checkSelect().value).toBe("");
+    });
+
+    it("shows the number in the review table with its zeros, and stores it", async () => {
+      const user = userEvent.setup();
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await screen.findByLabelText("Date column");
+      await mapColumns(user);
+      await user.click(screen.getByRole("button", { name: "Apply mapping" }));
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      await screen.findByLabelText("Action for line 1");
+      expect(lineRows()[0].textContent).toContain("0012");
+      await user.click(await screen.findByRole("button", { name: /^Import \d+ transactions?$/ }));
+      await waitFor(async () => {
+        const rows = await t.db.select<{ check_number: string | null }>(
+          "SELECT check_number FROM transactions ORDER BY date",
+        );
+        expect(rows).toEqual([{ check_number: "0012" }, { check_number: null }]);
+      });
+      const [profile] = await t.db.select<{ mapping_json: string }>(
+        "SELECT mapping_json FROM csv_profiles",
+      );
+      expect(JSON.parse(profile.mapping_json).check_column).toBe(2);
+    });
+
+    it("saves the choice of (none) and does not preselect it again", async () => {
+      const user = userEvent.setup();
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await screen.findByLabelText("Date column");
+      await mapColumns(user);
+      await user.selectOptions(checkSelect(), "(none)");
+      await user.click(screen.getByRole("button", { name: "Apply mapping" }));
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      await user.click(await screen.findByRole("button", { name: /^Import \d+ transactions?$/ }));
+      await waitFor(async () => {
+        const rows = await t.db.select<{ mapping_json: string }>(
+          "SELECT mapping_json FROM csv_profiles",
+        );
+        expect(JSON.parse(rows[0].mapping_json).check_column).toBeNull();
+      });
+      cleanup();
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await screen.findByLabelText("Date column");
+      await waitFor(() => expect(lineRows()).toHaveLength(2));
+      expect(checkSelect().value).toBe("");
+    });
+
+    it("preselects for a saved mapping without the field, on opening a file", async () => {
+      const user = userEvent.setup();
+      await seed(MAPPING_BASE);
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await waitFor(() => expect(lineRows()).toHaveLength(2));
+      expect(checkSelect().value).toBe("2");
+      expect(lineRows()[0].textContent).toContain("0012");
+    });
+
+    it("preselects for a saved mapping without the field, on choosing the account", async () => {
+      const user = userEvent.setup();
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await screen.findByLabelText("Date column");
+      expect(document.querySelector(".statements-lines")).toBeNull();
+      await seed(MAPPING_BASE);
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      await waitFor(() => expect(lineRows()).toHaveLength(2));
+      expect(checkSelect().value).toBe("2");
+    });
+
+    it("never preselects over a saved null", async () => {
+      const user = userEvent.setup();
+      await seed({ ...MAPPING_BASE, check_column: null });
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await waitFor(() => expect(lineRows()).toHaveLength(2));
+      expect(checkSelect().value).toBe("");
+      expect(lineRows()[0].textContent).not.toContain("0012");
+    });
+
+    it("preselects only while the first row is a header", async () => {
+      const user = userEvent.setup();
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await screen.findByLabelText("Date column");
+      expect(checkSelect().value).toBe("2");
+      await user.click(screen.getByLabelText("First row is a header"));
+      expect(checkSelect().value).toBe("");
+      await user.click(screen.getByLabelText("First row is a header"));
+      expect(checkSelect().value).toBe("2");
+    });
+
+    it("clears the check column when its column is chosen for another field", async () => {
+      const user = userEvent.setup();
+      renderInline();
+      await choose(user, "csv/inline.csv");
+      await screen.findByLabelText("Date column");
+      expect(checkSelect().value).toBe("2");
+      await user.selectOptions(screen.getByLabelText("Memo column"), "Check No");
+      expect(checkSelect().value).toBe("");
+      // The user chose the check column explicitly: choosing it elsewhere clears it too.
+      await user.selectOptions(screen.getByLabelText("Memo column"), "(none)");
+      await user.selectOptions(checkSelect(), "Check No");
+      expect(checkSelect().value).toBe("2");
+      await user.selectOptions(screen.getByLabelText("Description column"), "Check No");
+      expect(checkSelect().value).toBe("");
+    });
+
+    it("preselects in a later file after a mapping saved without any check column choice", async () => {
+      const user = userEvent.setup();
+      let csv = "Date,Description,Amount\n03/02/2031,Maple Bakery,-12.50\n";
+      render(
+        <StatementsPage
+          repos={t.repos}
+          pickStatementPath={async () => nextPath}
+          readFile={async () => new TextEncoder().encode(csv)}
+        />,
+      );
+      await choose(user, "csv/inline.csv");
+      await screen.findByLabelText("Date column");
+      await user.selectOptions(screen.getByLabelText("Date column"), "Date");
+      await user.selectOptions(screen.getByLabelText("Date format"), "MM/DD/YYYY");
+      await user.selectOptions(screen.getByLabelText("Description column"), "Description");
+      await user.selectOptions(screen.getByLabelText("Amount column"), "Amount");
+      await user.click(screen.getByRole("button", { name: "Apply mapping" }));
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      await user.click(await screen.findByRole("button", { name: /^Import \d+ transactions?$/ }));
+      await waitFor(async () => {
+        const rows = await t.db.select<{ mapping_json: string }>(
+          "SELECT mapping_json FROM csv_profiles",
+        );
+        expect(rows).toHaveLength(1);
+        // Nothing was chosen, so the saved mapping has no check column field at all.
+        expect("check_column" in JSON.parse(rows[0].mapping_json)).toBe(false);
+      });
+      cleanup();
+      csv = "Date,Description,Amount,Check No\n03/02/2031,Maple Bakery,-12.50,0012\n";
+      render(
+        <StatementsPage
+          repos={t.repos}
+          pickStatementPath={async () => nextPath}
+          readFile={async () => new TextEncoder().encode(csv)}
+        />,
+      );
+      await choose(user, "csv/inline2.csv");
+      await screen.findByLabelText("Date column");
+      await user.selectOptions(await findAccountSelect(), "Checking Q");
+      await waitFor(() => expect(checkSelect().value).toBe("3"));
     });
   });
 });

@@ -100,6 +100,8 @@ describe("report xlsx spec builders", () => {
     expect(cells[4]).toEqual({ kind: "cents", amountCents: payment.amount_cents });
     expect(payment.category_id).toBeNull();
     expect(payment.category_name).toBe("Uncategorized");
+    expect(spec.headers.slice(-2)).toEqual(["Memo", "Check #"]);
+    expect(cells[6]).toEqual({ kind: "text", value: payment.check_number ?? "" });
 
     const allDump = await listPaymentsForReport(t.repos, FIXTURE_WINDOW);
     const allSpec = buildPaymentsXlsxSpec(allDump);

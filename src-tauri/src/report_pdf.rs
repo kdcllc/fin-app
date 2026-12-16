@@ -10,8 +10,24 @@ use std::path::Path;
 #[serde(rename_all = "camelCase")]
 pub struct ReportPdfTableRow {
     pub label: String,
+    #[serde(default)]
     pub total_cents: i64,
-    pub count: i64,
+    /// Omitted or null: the count column stays empty for the row.
+    #[serde(default)]
+    pub count: Option<i64>,
+    /// `data` (default) shows label, amount and count; `section` is a bold heading row and
+    /// `note` a plain text row; both show the label only.
+    #[serde(default)]
+    pub kind: ReportPdfRowKind,
+}
+
+#[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportPdfRowKind {
+    #[default]
+    Data,
+    Section,
+    Note,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +54,11 @@ const MARGIN_LEFT: Mm = Mm(20.0);
 const COL_TOTAL_X: Mm = Mm(120.0);
 const COL_COUNT_X: Mm = Mm(165.0);
 const LINE_HEIGHT: Mm = Mm(6.0);
+const BOTTOM_MARGIN: Mm = Mm(20.0);
+/// Label column width in points (about 95 mm of the 100 mm before the amount column).
+const LABEL_MAX_PT: f32 = 270.0;
+/// Width for heading and note rows, which have no amount column (170 mm page text width).
+const FULL_MAX_PT: f32 = 470.0;
 
 fn format_cents(cents: i64) -> String {
     let sign = if cents < 0 { "-" } else { "" };
@@ -108,42 +129,159 @@ fn build_pdf_bytes(spec: &ReportPdfSpec) -> Result<Vec<u8>, ExportReportPdfError
         }
     }
 
-    let headers = if spec.column_headers.len() >= 3 {
+    let headers: [String; 3] = if spec.column_headers.len() >= 3 {
         [
-            spec.column_headers[0].as_str(),
-            spec.column_headers[1].as_str(),
-            spec.column_headers[2].as_str(),
+            spec.column_headers[0].clone(),
+            spec.column_headers[1].clone(),
+            spec.column_headers[2].clone(),
         ]
     } else {
-        ["Group", "Total", "Count"]
+        [
+            "Group".to_string(),
+            "Total".to_string(),
+            "Count".to_string(),
+        ]
     };
 
-    push_text_line(&mut ops, headers[0], MARGIN_LEFT, y, Pt(11.0));
-    push_text_line(&mut ops, headers[1], COL_TOTAL_X, y, Pt(11.0));
-    push_text_line(&mut ops, headers[2], COL_COUNT_X, y, Pt(11.0));
+    let mut pages: Vec<PdfPage> = Vec::new();
+    push_headers(&mut ops, &headers, y);
     y -= LINE_HEIGHT;
 
-    for row in &spec.table_rows {
-        if y < Mm(20.0) {
-            break;
+    let layouts: Vec<(Pt, Vec<String>)> = spec
+        .table_rows
+        .iter()
+        .map(|row| {
+            let (size, max_pt) = match row.kind {
+                ReportPdfRowKind::Data => (Pt(10.0), LABEL_MAX_PT),
+                ReportPdfRowKind::Section => (Pt(12.0), FULL_MAX_PT),
+                ReportPdfRowKind::Note => (Pt(9.0), FULL_MAX_PT),
+            };
+            (size, wrap_label(&row.label, max_pt, size.0))
+        })
+        .collect();
+
+    for (row_index, row) in spec.table_rows.iter().enumerate() {
+        let (size, lines) = &layouts[row_index];
+        let size = *size;
+        // A wrapped row is kept whole on one page (rows never split, and are never dropped).
+        // A section heading also needs room for the first line of the row after it, so it is
+        // never the last line of a page.
+        let mut needed = LINE_HEIGHT * (lines.len() as f32);
+        if row.kind == ReportPdfRowKind::Section {
+            for (next, (_, next_lines)) in spec.table_rows.iter().zip(&layouts).skip(row_index + 1)
+            {
+                needed += LINE_HEIGHT * (next_lines.len() as f32);
+                if next.kind != ReportPdfRowKind::Section {
+                    break;
+                }
+            }
         }
-        push_text_line(&mut ops, &row.label, MARGIN_LEFT, y, Pt(10.0));
-        push_text_line(
-            &mut ops,
-            &format_cents(row.total_cents),
-            COL_TOTAL_X,
-            y,
-            Pt(10.0),
-        );
-        push_text_line(&mut ops, &row.count.to_string(), COL_COUNT_X, y, Pt(10.0));
-        y -= LINE_HEIGHT;
+        if y - needed < BOTTOM_MARGIN {
+            pages.push(PdfPage::new(
+                PAGE_WIDTH,
+                PAGE_HEIGHT,
+                std::mem::take(&mut ops),
+            ));
+            y = Mm(270.0);
+            push_headers(&mut ops, &headers, y);
+            y -= LINE_HEIGHT;
+        }
+        for (index, line) in lines.iter().enumerate() {
+            // Non-breaking spaces keep words together while wrapping; print them as plain spaces.
+            push_text_line(&mut ops, &line.replace('\u{a0}', " "), MARGIN_LEFT, y, size);
+            if index == 0 && row.kind == ReportPdfRowKind::Data {
+                push_text_line(
+                    &mut ops,
+                    &format_cents(row.total_cents),
+                    COL_TOTAL_X,
+                    y,
+                    Pt(10.0),
+                );
+                if let Some(count) = row.count {
+                    push_text_line(&mut ops, &count.to_string(), COL_COUNT_X, y, Pt(10.0));
+                }
+            }
+            y -= LINE_HEIGHT;
+        }
     }
 
-    let page = PdfPage::new(PAGE_WIDTH, PAGE_HEIGHT, ops);
+    pages.push(PdfPage::new(PAGE_WIDTH, PAGE_HEIGHT, ops));
     let mut warnings = Vec::new();
     Ok(doc
-        .with_pages(vec![page])
+        .with_pages(pages)
         .save(&PdfSaveOptions::default(), &mut warnings))
+}
+
+fn push_headers(ops: &mut Vec<Op>, headers: &[String; 3], y: Mm) {
+    push_text_line(ops, &headers[0], MARGIN_LEFT, y, Pt(11.0));
+    push_text_line(ops, &headers[1], COL_TOTAL_X, y, Pt(11.0));
+    push_text_line(ops, &headers[2], COL_COUNT_X, y, Pt(11.0));
+}
+
+/// Helvetica advance widths (1/1000 em) for ASCII 32..=126.
+const HELVETICA_WIDTHS: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+fn char_width_pt(c: char, size: f32) -> f32 {
+    let units = match c {
+        '\u{a0}' => 278,
+        ' '..='~' => HELVETICA_WIDTHS[(c as usize) - 32],
+        // Anything else is measured as a wide letter so it never overruns.
+        _ => 1000,
+    };
+    f32::from(units) * size / 1000.0
+}
+
+fn text_width_pt(text: &str, size: f32) -> f32 {
+    text.chars().map(|c| char_width_pt(c, size)).sum()
+}
+
+/// Splits a label into lines no wider than `max_pt` at `size` points, breaking at spaces (a
+/// non-breaking space never breaks). Always returns at least one line; no character is dropped.
+fn wrap_label(label: &str, max_pt: f32, size: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in label.split(' ') {
+        let mut word = word.to_string();
+        // A word wider than a line is cut into line-sized pieces.
+        while text_width_pt(&word, size) > max_pt && word.chars().count() > 1 {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            let mut head = String::new();
+            let mut rest = String::new();
+            for c in word.chars() {
+                if rest.is_empty()
+                    && (head.is_empty()
+                        || text_width_pt(&head, size) + char_width_pt(c, size) <= max_pt)
+                {
+                    head.push(c);
+                } else {
+                    rest.push(c);
+                }
+            }
+            lines.push(head);
+            word = rest;
+        }
+        let candidate = if current.is_empty() {
+            word.clone()
+        } else {
+            format!("{current} {word}")
+        };
+        if !current.is_empty() && text_width_pt(&candidate, size) > max_pt {
+            lines.push(std::mem::take(&mut current));
+            current = word;
+        } else {
+            current = candidate;
+        }
+    }
+    lines.push(current);
+    lines
 }
 
 #[tauri::command]
@@ -171,8 +309,8 @@ fn write_pdf_file(path: &Path, pdf_bytes: &[u8]) -> Result<(), ExportReportPdfEr
 #[cfg(test)]
 mod tests {
     use super::{
-        build_pdf_bytes, export_report_pdf, write_pdf_file, ExportReportPdfError, ReportPdfSpec,
-        ReportPdfTableRow,
+        build_pdf_bytes, export_report_pdf, text_width_pt, wrap_label, write_pdf_file,
+        ExportReportPdfError, ReportPdfRowKind, ReportPdfSpec, ReportPdfTableRow,
     };
     use std::fs;
     use std::path::PathBuf;
@@ -202,17 +340,20 @@ mod tests {
                 ReportPdfTableRow {
                     label: "Utilities".to_string(),
                     total_cents: 5_000,
-                    count: 1,
+                    count: Some(1),
+                    kind: ReportPdfRowKind::Data,
                 },
                 ReportPdfTableRow {
                     label: "Uncategorized".to_string(),
                     total_cents: 1_200,
-                    count: 1,
+                    count: Some(1),
+                    kind: ReportPdfRowKind::Data,
                 },
                 ReportPdfTableRow {
                     label: "Legacy".to_string(),
                     total_cents: -3_300,
-                    count: 2,
+                    count: Some(2),
+                    kind: ReportPdfRowKind::Data,
                 },
             ],
             chart_png_bytes: None,
@@ -306,5 +447,160 @@ mod tests {
                 Err(ExportReportPdfError::WriteFailed { .. })
             ));
         }
+    }
+
+    fn many_rows(n: usize) -> ReportPdfSpec {
+        let mut spec = fixture_spec();
+        spec.table_rows = (0..n)
+            .map(|i| ReportPdfTableRow {
+                label: format!("Row-label-{i:03}"),
+                total_cents: 100 * i as i64,
+                count: Some(1),
+                kind: ReportPdfRowKind::Data,
+            })
+            .collect();
+        spec
+    }
+
+    fn page_count(bytes: &[u8]) -> usize {
+        String::from_utf8_lossy(bytes)
+            .matches("/Type/Page/")
+            .count()
+            + String::from_utf8_lossy(bytes)
+                .matches("/Type /Page\n")
+                .count()
+    }
+
+    #[test]
+    fn two_hundred_rows_continue_on_new_pages_with_first_and_last_label() {
+        let bytes = build_pdf_bytes(&many_rows(200)).expect("pdf bytes should build");
+        let doc = lopdf_free_text(&bytes);
+        assert!(doc.contains("Row-label-000"));
+        assert!(doc.contains("Row-label-199"));
+        assert!(page_count(&bytes) >= 3, "expected several pages");
+    }
+
+    #[test]
+    fn headers_repeat_on_every_page() {
+        let mut spec = many_rows(200);
+        spec.column_headers = vec!["HdrAlpha".into(), "HdrBeta".into(), "HdrGamma".into()];
+        let bytes = build_pdf_bytes(&spec).expect("pdf bytes should build");
+        let text = lopdf_free_text(&bytes);
+        assert!(text.matches("HdrAlpha").count() >= page_count(&bytes));
+    }
+
+    #[test]
+    fn section_and_note_rows_show_label_only() {
+        let mut spec = fixture_spec();
+        spec.table_rows = vec![
+            ReportPdfTableRow {
+                label: "SectionHeadingX".into(),
+                total_cents: 999_999,
+                count: Some(77),
+                kind: ReportPdfRowKind::Section,
+            },
+            ReportPdfTableRow {
+                label: "NoteTextY".into(),
+                total_cents: 888_888,
+                count: Some(66),
+                kind: ReportPdfRowKind::Note,
+            },
+        ];
+        let text = lopdf_free_text(&build_pdf_bytes(&spec).expect("pdf"));
+        assert!(text.contains("SectionHeadingX"));
+        assert!(text.contains("NoteTextY"));
+        assert!(!text.contains("9999.99"));
+        assert!(!text.contains("8888.88"));
+    }
+
+    #[test]
+    fn long_labels_wrap_and_keep_every_character() {
+        let long = "Expenses:Office supplies and equipment:Computers and peripherals:Monitors and docks for the second location".to_string();
+        let lines = wrap_label(&long, 270.0, 10.0);
+        assert!(lines.len() >= 2);
+        assert!(lines.iter().all(|l| text_width_pt(l, 10.0) <= 270.0));
+        assert_eq!(lines.join(" "), long);
+        let unbroken = "x".repeat(120);
+        let pieces = wrap_label(&unbroken, 270.0, 10.0);
+        assert!(pieces.len() > 1);
+        assert_eq!(pieces.concat(), unbroken);
+    }
+
+    #[test]
+    fn capital_letter_labels_stay_out_of_the_amount_column() {
+        let caps = "INVENTED WAREHOUSE MEMBERSHIP COMPANY OF MAINE";
+        assert!(caps.chars().count() <= 46);
+        let lines = wrap_label(caps, 270.0, 10.0);
+        assert!(
+            lines.len() >= 2,
+            "wide capitals must wrap even under 46 characters"
+        );
+        assert!(lines.iter().all(|l| text_width_pt(l, 10.0) <= 270.0));
+        let ms = "M".repeat(46);
+        let m_lines = wrap_label(&ms, 270.0, 10.0);
+        assert!(m_lines.iter().all(|l| text_width_pt(l, 10.0) <= 270.0));
+        assert_eq!(m_lines.concat(), ms);
+    }
+
+    #[test]
+    fn short_labels_stay_on_one_line() {
+        assert_eq!(
+            wrap_label("Office supplies", 270.0, 10.0),
+            vec!["Office supplies"]
+        );
+    }
+
+    #[test]
+    fn non_breaking_space_keeps_words_together() {
+        let label = format!("{} check\u{a0}1234", "word ".repeat(12).trim_end());
+        let lines = wrap_label(&label, 150.0, 10.0);
+        assert!(lines.iter().any(|l| l.contains("check\u{a0}1234")));
+    }
+
+    #[test]
+    fn a_section_heading_is_never_the_last_line_of_a_page() {
+        // Find a row count where the heading would land on the last line of page one, then
+        // check the heading is not followed by a page break (its next row is on its page).
+        for filler in 30..60 {
+            let mut spec = many_rows(filler);
+            spec.table_rows.push(ReportPdfTableRow {
+                label: "EmptyHeadingY".into(),
+                total_cents: 0,
+                count: None,
+                kind: ReportPdfRowKind::Section,
+            });
+            spec.table_rows.push(ReportPdfTableRow {
+                label: "HeadingZed".into(),
+                total_cents: 0,
+                count: None,
+                kind: ReportPdfRowKind::Section,
+            });
+            spec.table_rows.push(ReportPdfTableRow {
+                label: "AfterHeadingRow".into(),
+                total_cents: 1,
+                count: None,
+                kind: ReportPdfRowKind::Data,
+            });
+            let text = lopdf_free_text(&build_pdf_bytes(&spec).expect("pdf"));
+            let heading_at = text.find("EmptyHeadingY").expect("heading present");
+            let next_at = text.find("AfterHeadingRow").expect("row present");
+            let between = &text[heading_at..next_at];
+            assert!(
+                !between.contains("/Type/Page/") && !between.contains("endstream"),
+                "heading separated from its first row at filler={filler}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_rows_without_kind_deserialize_as_data() {
+        let row: ReportPdfTableRow =
+            serde_json::from_str(r#"{"label":"A","totalCents":5,"count":1}"#).expect("row");
+        assert_eq!(row.kind, ReportPdfRowKind::Data);
+    }
+
+    /// Page content streams are uncompressed in these files, so labels appear as plain text.
+    fn lopdf_free_text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).into_owned()
     }
 }

@@ -310,3 +310,38 @@ describe("ReconcilePage", () => {
     await waitFor(() => expect(screen.queryByLabelText(/Clear 2020-02-01/)).toBeNull());
   });
 });
+
+describe("ReconcilePage Check # column", () => {
+  async function headersAfterStart(accountId: number) {
+    const user = userEvent.setup();
+    renderPage(accountId);
+    await start(user, "2020-12-31", "0.00");
+    await screen.findByText("Memo");
+    return screen.getAllByRole("columnheader").map((h) => h.textContent);
+  }
+
+  it("shows Check # before Memo for a bank account, with the number", async () => {
+    const ledger = t.repos.ledger;
+    const groceries = (await ledger.listAccounts()).find((a) => a.name === "Groceries Q")!;
+    await postTransaction(ledger, {
+      date: "2020-03-03",
+      memo: "By check",
+      check_number: "4417",
+      splits: [
+        { account_id: groceries.id, amount_cents: 500 },
+        { account_id: checking.id, amount_cents: -500 },
+      ],
+    });
+    const headers = await headersAfterStart(checking.id);
+    const check = headers.indexOf("Check #");
+    expect(check).toBeGreaterThan(-1);
+    expect(check + 1).toBe(headers.indexOf("Memo"));
+    expect(await screen.findByText("4417")).toBeTruthy();
+  });
+
+  it("does not show it for a credit card account", async () => {
+    const headers = await headersAfterStart(card.id);
+    expect(headers).not.toContain("Check #");
+    expect(headers).toContain("Memo");
+  });
+});

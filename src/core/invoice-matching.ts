@@ -163,7 +163,8 @@ function findShortfall(
 function payerMatches(customer: Customer, deposit: DepositCandidate): boolean {
   const needle = customer.payer_match?.trim().toLowerCase();
   if (!needle) return false;
-  const haystack = `${deposit.payee_name ?? ""}\n${deposit.memo ?? ""}`.toLowerCase();
+  const haystack =
+    `${deposit.payee_name ?? ""}\n${deposit.memo ?? ""}\n${deposit.check_number ?? ""}`.toLowerCase();
   return haystack.includes(needle);
 }
 
@@ -207,7 +208,7 @@ function shortfallSuggestion(
  * deposits and those with `remaining_cents` ≤ 0 are skipped. An invoice is eligible for a deposit
  * when it has an issue date, a balance > 0, is not used by an earlier suggestion of this run, was
  * issued at most `window_days` before the deposit (and not after it), and — when the deposit's
- * payee or memo contains some customers' `payer_match` — belongs to one of those customers.
+ * payee, memo or check number contains some customers' `payer_match` — belongs to one of those customers.
  * Every invoice of a suggestion is used up for later deposits.
  *
  * Two passes, so a fallback never takes an invoice that an exact rule matches for any deposit:

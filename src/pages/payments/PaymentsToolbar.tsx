@@ -1,5 +1,13 @@
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
-import { Button, DateInput, Field, IconButton, Select, TextInput } from "../../components";
+import {
+  Button,
+  Checkbox,
+  DateInput,
+  Field,
+  IconButton,
+  Select,
+  TextInput,
+} from "../../components";
 import { formatMonthYear } from "../../components/date-utils";
 import { shiftMonth } from "../../core";
 
@@ -22,8 +30,11 @@ export interface PaymentsToolbarProps {
   onPeriodChange: (period: PaymentsPeriod) => void;
   filters: PaymentFilterState;
   onFiltersChange: (filters: PaymentFilterState) => void;
-  accountOptions: Array<{ id: number; name: string }>;
-  categoryOptions: Array<{ id: number; name: string }>;
+  accountOptions: Array<{ id: number; name: string; archived?: boolean }>;
+  categoryOptions: Array<{ id: number; name: string; archived?: boolean }>;
+  /** Closed accounts and categories are left out of the filters unless this is on. */
+  showClosed?: boolean;
+  onShowClosedChange?: (value: boolean) => void;
   onCustomRange: () => void;
   onClear: () => void;
   minError: string | null;
@@ -38,6 +49,8 @@ export function PaymentsToolbar({
   onFiltersChange,
   accountOptions,
   categoryOptions,
+  showClosed = false,
+  onShowClosedChange,
   onCustomRange,
   onClear,
   minError,
@@ -118,7 +131,7 @@ export function PaymentsToolbar({
             type="search"
             name="payment-search"
             autoComplete="off"
-            placeholder="Payee or memo…"
+            placeholder="Payee, memo or check #…"
             value={filters.search}
             onChange={(event) => set({ search: event.currentTarget.value })}
           />
@@ -129,11 +142,19 @@ export function PaymentsToolbar({
             onChange={(event) => set({ accountId: event.currentTarget.value })}
           >
             <option value="">All</option>
-            {accountOptions.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
+            {accountOptions
+              .filter(
+                (account) =>
+                  showClosed ||
+                  account.archived !== true ||
+                  String(account.id) === filters.accountId,
+              )
+              .map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                  {account.archived === true ? " (closed)" : ""}
+                </option>
+              ))}
           </Select>
         </Field>
         <Field label="Category filter">
@@ -142,13 +163,28 @@ export function PaymentsToolbar({
             onChange={(event) => set({ categoryId: event.currentTarget.value })}
           >
             <option value="">All</option>
-            {categoryOptions.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
+            {categoryOptions
+              .filter(
+                (category) =>
+                  showClosed ||
+                  category.archived !== true ||
+                  String(category.id) === filters.categoryId,
+              )
+              .map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                  {category.archived === true ? " (closed)" : ""}
+                </option>
+              ))}
           </Select>
         </Field>
+        {onShowClosedChange !== undefined && (
+          <Checkbox
+            label="Show closed accounts"
+            checked={showClosed}
+            onChange={(event) => onShowClosedChange(event.currentTarget.checked)}
+          />
+        )}
         <Field label="Status filter">
           <Select
             value={filters.status}

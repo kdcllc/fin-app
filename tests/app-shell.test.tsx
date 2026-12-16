@@ -446,6 +446,7 @@ describe("app shell acceptance behavior", () => {
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("heading", { level: 1, name: "Settings" });
 
+    await user.click(screen.getByRole("tab", { name: "Shared book" }));
     await user.click(screen.getByRole("button", { name: "Open book folder" }));
 
     await waitFor(() => {
@@ -461,10 +462,12 @@ describe("app shell acceptance behavior", () => {
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("heading", { level: 1, name: "Settings" });
 
+    await user.click(screen.getByRole("tab", { name: "Shared book" }));
     const yearField = screen.getByLabelText("Default year") as HTMLInputElement;
     await user.clear(yearField);
     await user.type(yearField, "2031");
 
+    await user.click(screen.getByRole("tab", { name: "Backups" }));
     const backupsField = screen.getByRole("checkbox", {
       name: "Enable automatic backups",
     }) as HTMLInputElement;
@@ -485,7 +488,9 @@ describe("app shell acceptance behavior", () => {
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("heading", { level: 1, name: "Settings" });
 
+    await user.click(screen.getByRole("tab", { name: "Shared book" }));
     const restartedYearField = screen.getByLabelText("Default year") as HTMLInputElement;
+    await user.click(screen.getByRole("tab", { name: "Backups" }));
     const restartedBackupsField = screen.getByRole("checkbox", {
       name: "Enable automatic backups",
     }) as HTMLInputElement;

@@ -155,6 +155,17 @@ export function CsvMappingCard({
                 </Select>
               )}
             </Field>
+            <Field label="Check number column">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={form.checkColumn}
+                  onChange={(e) => onEdit({ checkColumn: e.target.value })}
+                >
+                  {columnOptions("(none)")}
+                </Select>
+              )}
+            </Field>
             <div role="radiogroup" aria-label="Amount layout" className="statements-radio-group">
               <label className="statements-radio">
                 <input

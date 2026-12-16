@@ -22,6 +22,7 @@ const PAYMENT_SELECT = `
          t.date AS date,
          es.amount_cents AS amount_cents,
          t.memo AS memo,
+         t.check_number AS check_number,
          t.source AS source,
          t.external_ref AS external_ref,
          t.source_sheet AS source_sheet,

@@ -204,7 +204,7 @@ export function createAccountsRepo(
       ]);
       if (splitRefs > 0) {
         throw new EntityInUseError(
-          "Cannot delete this account because payment history references it. Archive the account instead.",
+          "Cannot delete this account because payment history references it. Close the account instead.",
         );
       }
 

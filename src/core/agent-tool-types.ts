@@ -84,6 +84,7 @@ export interface SplitDetailRow {
   payeeId: number | null;
   payeeName: string | null;
   memo: string | null;
+  checkNumber: string | null;
   accountId: number;
   accountPath: string;
   accountType: SplitAccountType;

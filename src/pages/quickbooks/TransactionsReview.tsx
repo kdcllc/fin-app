@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type {
   QuickbooksPlan,
   QuickbooksRowRef,
@@ -8,6 +9,7 @@ import { DataTable, Money, Select } from "../../components";
 import type { DataTableColumn } from "../../components";
 import type { QuickbooksImportState } from "./use-quickbooks-import";
 
+type NewTxn = QuickbooksPlan["new_transactions"][number];
 type Duplicate = QuickbooksPlan["possible_duplicates"][number];
 
 /** Lists longer than this start collapsed. */
@@ -31,6 +33,7 @@ interface TransactionsReviewProps {
 
 export function TransactionsReview({ qb, plan, existingTotals }: TransactionsReviewProps) {
   const busy = qb.busy !== null;
+  const [newOpen, setNewOpen] = useState(plan.new_transactions.length <= OPEN_LIMIT);
 
   const duplicateColumns: Array<DataTableColumn<Duplicate>> = [
     {
@@ -39,7 +42,10 @@ export function TransactionsReview({ qb, plan, existingTotals }: TransactionsRev
       cell: (dup) => (
         <div className="quickbooks-stack quickbooks-stack--tight">
           <span>{dup.txn.date}</span>
-          <span className="quickbooks-note">{dup.txn.description}</span>
+          <span className="quickbooks-note">
+            {dup.txn.description}
+            {dup.txn.check_number ? ` (check ${dup.txn.check_number})` : ""}
+          </span>
         </div>
       ),
     },
@@ -60,6 +66,7 @@ export function TransactionsReview({ qb, plan, existingTotals }: TransactionsRev
             {dup.existing_memo === null || dup.existing_memo === ""
               ? dup.reason
               : `${dup.existing_memo} — ${dup.reason}`}
+            {dup.existing_check_number ? ` (check ${dup.existing_check_number})` : ""}
           </span>
         </div>
       ),
@@ -104,6 +111,19 @@ export function TransactionsReview({ qb, plan, existingTotals }: TransactionsRev
           </div>
         );
       },
+    },
+  ];
+
+  const newColumns: Array<DataTableColumn<NewTxn>> = [
+    { id: "date", header: "Date", width: "sm", cell: (txn) => txn.date },
+    { id: "description", header: "Transaction", cell: (txn) => txn.description },
+    { id: "check_number", header: "Check #", width: "sm", cell: (txn) => txn.check_number ?? "" },
+    {
+      id: "amount",
+      header: "Amount",
+      align: "end",
+      width: "sm",
+      cell: (txn) => <Money cents={txn.total_cents} />,
     },
   ];
 
@@ -163,6 +183,24 @@ export function TransactionsReview({ qb, plan, existingTotals }: TransactionsRev
             rows={plan.possible_duplicates}
             getRowId={(dup) => `qb-dup-${dup.txn.key}`}
           />
+        </details>
+      )}
+
+      {plan.new_transactions.length > 0 && (
+        <details
+          className="quickbooks-details"
+          open={newOpen}
+          onToggle={(event) => setNewOpen(event.currentTarget.open)}
+        >
+          <summary>{`New transactions (${plan.new_transactions.length})`}</summary>
+          {newOpen && (
+            <DataTable
+              aria-label="New transactions"
+              columns={newColumns}
+              rows={plan.new_transactions}
+              getRowId={(txn) => `qb-new-${txn.key}`}
+            />
+          )}
         </details>
       )}
 

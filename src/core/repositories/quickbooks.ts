@@ -43,6 +43,8 @@ export interface QuickbooksCommitInput {
     /** `YYYY-MM-DD`. */
     date: string;
     memo: string | null;
+    /** Printed check number; default null. */
+    check_number?: string | null;
     payee: { payee_id: number } | { name: string } | null;
     splits: {
       account: QuickbooksAccountRef;
@@ -79,6 +81,7 @@ export interface QuickbooksRepo {
       date: string;
       amount_cents: number;
       memo: string | null;
+      check_number: string | null;
     }[]
   >;
   /**
@@ -173,8 +176,8 @@ function commitStatements(input: QuickbooksCommitInput): BatchStatement[] {
       }
     }
     add(
-      `INSERT INTO transactions (date, payee_id, memo, source) VALUES (?, ${payeeSql}, ?, 'manual')`,
-      [txn.date, ...payeeParams, txn.memo],
+      `INSERT INTO transactions (date, payee_id, memo, check_number, source) VALUES (?, ${payeeSql}, ?, ?, 'manual')`,
+      [txn.date, ...payeeParams, txn.memo, txn.check_number ?? null],
     );
     for (const split of txn.splits) {
       const account = accountRefSql(split.account);
@@ -229,6 +232,7 @@ export function createQuickbooksRepo(db: Database): QuickbooksRepo {
         date: string;
         amount_cents: number;
         memo: string | null;
+        check_number: string | null;
         split_id: number;
       }[] = [];
       for (const chunk of chunks([...new Set(accountIds)])) {
@@ -239,10 +243,11 @@ export function createQuickbooksRepo(db: Database): QuickbooksRepo {
             date: string;
             amount_cents: number;
             memo: string | null;
+            check_number: string | null;
             split_id: number;
           }>(
             `SELECT s.transaction_id AS transaction_id, s.account_id AS account_id, t.date AS date,
-                    s.amount_cents AS amount_cents, t.memo AS memo, s.id AS split_id
+                    s.amount_cents AS amount_cents, t.memo AS memo, t.check_number AS check_number, s.id AS split_id
              FROM splits s JOIN transactions t ON t.id = s.transaction_id
              WHERE s.account_id IN (${marks(chunk.length)})
                AND t.date >= ? AND t.date <= ?
@@ -265,6 +270,7 @@ export function createQuickbooksRepo(db: Database): QuickbooksRepo {
         date: row.date,
         amount_cents: row.amount_cents,
         memo: row.memo,
+        check_number: row.check_number,
       }));
     },
 

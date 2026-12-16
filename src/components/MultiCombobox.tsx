@@ -21,6 +21,8 @@ export interface MultiComboboxProps {
   className?: string;
   /** Inert while true: the input and chip remove buttons are disabled and the list cannot open. */
   disabled?: boolean;
+  /** Shows `label` as a visible field label above the control (default: hidden, as before). */
+  showLabel?: boolean;
 }
 
 export function MultiCombobox({
@@ -33,8 +35,10 @@ export function MultiCombobox({
   chipLabels,
   className,
   disabled = false,
+  showLabel = false,
 }: MultiComboboxProps) {
   const listId = useId();
+  const inputId = `${listId}-input`;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(-1);
@@ -88,11 +92,16 @@ export function MultiCombobox({
 
   return (
     <div
-      className={cx("ui-multicombo", className)}
+      className={cx("ui-multicombo", showLabel && "ui-field", className)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
     >
+      {showLabel ? (
+        <label htmlFor={inputId} className="ui-field__label">
+          {label}
+        </label>
+      ) : null}
       <div className="ui-multicombo__control">
         {selected.map((value) => (
           <span key={value} className="ui-multicombo__chip">
@@ -112,7 +121,8 @@ export function MultiCombobox({
           type="text"
           role="combobox"
           className="ui-multicombo__input"
-          aria-label={label}
+          id={inputId}
+          aria-label={showLabel ? undefined : label}
           aria-expanded={open && !disabled}
           aria-controls={listId}
           aria-autocomplete="list"

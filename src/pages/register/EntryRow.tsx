@@ -23,6 +23,8 @@ export interface EntryRowProps {
   draft: Draft;
   error: EntryError | null;
   columns: AmountColumns;
+  /** True when the register shows the Check # column (bank and savings accounts). */
+  showCheck?: boolean;
   payeeOptions: ComboboxOption[];
   transferOptions: ComboboxOption[];
   splitOptions: ComboboxOption[];
@@ -46,6 +48,9 @@ export interface EntryRowProps {
 
 /** Hint shown while a reconciled transaction is edited. */
 export const RECONCILED_HINT = "Reconciled — only the category, payee and memo can change.";
+/** The same hint for a register that shows the Check # column. */
+export const RECONCILED_HINT_WITH_CHECK =
+  "Reconciled — only the category, payee, memo and check number can change.";
 
 function emptySplit(key: number): SplitDraft {
   return { key, accountText: "", debit: "", credit: "", memo: "", reconcileState: "n" };
@@ -56,6 +61,7 @@ export function EntryRow({
   draft,
   error,
   columns,
+  showCheck = false,
   payeeOptions,
   transferOptions,
   splitOptions,
@@ -86,6 +92,7 @@ export function EntryRow({
   const describedBy = (field: string) => (invalid(field) ? errorId : undefined);
   const splitLines = [...draft.splits, emptySplit(draft.ghostKey)];
   const editing = draft.transactionId !== null;
+  const span = showCheck ? 9 : 8;
 
   function changeSplit(key: number, patch: Partial<SplitDraft>) {
     if (key === draft.ghostKey) {
@@ -120,6 +127,17 @@ export function EntryRow({
             onChange={(iso) => onChange({ date: iso })}
           />
         </td>
+        {showCheck && (
+          <td role="gridcell">
+            <TextInput
+              aria-label={`${prefix} check number`}
+              aria-invalid={invalid("check") ? true : undefined}
+              aria-describedby={describedBy("check")}
+              value={draft.checkNumber}
+              onChange={(e) => onChange({ checkNumber: e.target.value })}
+            />
+          </td>
+        )}
         <td role="gridcell">
           <Combobox
             label={`${prefix} description`}
@@ -194,9 +212,9 @@ export function EntryRow({
       </tr>
       {locked && (
         <tr role="row" className="register-entry register-entry--hint">
-          <td role="gridcell" colSpan={8}>
+          <td role="gridcell" colSpan={span}>
             <div className="register-entry__hint">
-              <span id={hintId}>{RECONCILED_HINT}</span>
+              <span id={hintId}>{showCheck ? RECONCILED_HINT_WITH_CHECK : RECONCILED_HINT}</span>
               {onUnreconcile !== undefined ? (
                 <Button size="sm" onClick={onUnreconcile}>
                   Need to change the amount or date? Un-reconcile
@@ -226,6 +244,7 @@ export function EntryRow({
               onFocus={onFocus}
             >
               <td role="gridcell" />
+              {showCheck && <td role="gridcell" />}
               <td role="gridcell" />
               <td role="gridcell">
                 <TextInput
@@ -313,7 +332,7 @@ export function EntryRow({
         })}
       {draft.splitView && (
         <tr role="row" className="register-entry register-entry--imbalance">
-          <td role="gridcell" colSpan={8}>
+          <td role="gridcell" colSpan={span}>
             <div id={imbalanceId} role="status" data-testid={`imbalance-${prefix.toLowerCase()}`}>
               {imbalanceInvalid ? (
                 "Imbalance cannot be computed: enter every amount as a dollar amount such as 12.34, in one column per split."
@@ -331,7 +350,7 @@ export function EntryRow({
       )}
       {error !== null && (
         <tr role="row" className="register-entry register-entry--error">
-          <td role="gridcell" colSpan={8}>
+          <td role="gridcell" colSpan={span}>
             <div id={errorId}>
               <InlineAlert tone="error">{error.message}</InlineAlert>
             </div>

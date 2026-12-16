@@ -21,3 +21,27 @@
 .business-settings-placeholder {
   margin-right: var(--space-2);
 }
+
+/* Business editor tabs: a tab with errors is marked in color as well as in its text. */
+.business-editor__tabs {
+  flex-wrap: wrap;
+}
+
+.business-editor[data-error-tabs~="profile"] #business-editor-tab-profile,
+.business-editor[data-error-tabs~="tax"] #business-editor-tab-tax,
+.business-editor[data-error-tabs~="invoices"] #business-editor-tab-invoices,
+.business-editor[data-error-tabs~="email"] #business-editor-tab-email,
+.business-editor[data-error-tabs~="late"] #business-editor-tab-late,
+.business-editor[data-error-tabs~="custom"] #business-editor-tab-custom {
+  color: var(--color-negative);
+}
+
+.business-editor [data-error-target]:focus-visible {
+  outline: 2px solid var(--color-focus-ring, currentColor);
+  outline-offset: 2px;
+}
+
+.business-editor__tabs .ui-tab {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

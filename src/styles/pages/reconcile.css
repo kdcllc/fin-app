@@ -78,6 +78,45 @@
   white-space: nowrap;
 }
 
+/*
+ * Amount is pinned to the right edge of the frame, so it is readable without scrolling at any
+ * width. Each cell needs its own opaque background that follows banding, hover and selection.
+ */
+.reconcile-candidates th:last-child {
+  position: sticky;
+  right: 0;
+  background: var(--color-surface-sunken);
+  box-shadow: -1px 0 0 var(--color-border);
+}
+
+.reconcile-candidates td:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 0;
+  background: var(--color-surface);
+  box-shadow: -1px 0 0 var(--color-border);
+}
+
+.reconcile-candidates .ui-table--zebra .ui-table__row:nth-child(even) td:last-child {
+  background: var(--color-row-band);
+}
+
+.reconcile-candidates .ui-table__row:hover td:last-child {
+  background: var(--color-hover);
+}
+
+.reconcile-candidates .ui-table__row--selected td:last-child,
+.reconcile-candidates .ui-table--zebra .ui-table__row--selected td:last-child {
+  background: var(--color-row-selected);
+}
+
+/* The row's inset focus ring would run under the pinned cell, so the cell repeats its right edge. */
+.reconcile-candidates .ui-table__row:focus-visible td:last-child {
+  box-shadow:
+    inset -2px 0 0 var(--color-focus-ring),
+    -1px 0 0 var(--color-border);
+}
+
 /* The bar sits flush with the bottom of the scroll area, and focus scrolling clears it. */
 .content:has(.reconcile-page) {
   padding-bottom: 0;
@@ -85,4 +124,14 @@
   scroll-padding-block-end: calc(
     var(--space-2) * 2 + var(--text-sm) * var(--leading-normal) * 3 + 1px + var(--space-3)
   );
+}
+
+/* Without a Check # column: room for Memo (10rem) and the fixed columns, then the frame scrolls. */
+.reconcile-candidates .ui-table {
+  min-width: 45rem;
+}
+
+/* With a Check # column the table keeps room for Memo (10rem) and Amount, then scrolls in its frame. */
+.reconcile-candidates--check .ui-table {
+  min-width: 45rem;
 }

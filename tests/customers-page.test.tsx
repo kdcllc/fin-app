@@ -120,7 +120,9 @@ describe("CustomersPage add/edit", () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Add customer" }));
-    expect(screen.getByText(/appears in the deposit payee or memo, e\.g\. ACME/)).toBeTruthy();
+    expect(
+      screen.getByText(/appears in the deposit payee, memo or check number, e\.g\. ACME/),
+    ).toBeTruthy();
 
     await user.type(screen.getByLabelText(/^Name/), "Delta Corp");
     await user.type(screen.getByLabelText(/Default hourly rate/), "$0.29");

@@ -5,6 +5,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import {
   createBusiness,
+  updateBusiness,
   createCreditNote,
   createCustomer,
   createDraft,
@@ -16,6 +17,11 @@ import {
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
 import { BusinessReportsPage } from "../src/pages/business/BusinessReportsPage";
+
+// The page opens on Profit & loss, which draws a chart; jsdom has no canvas.
+vi.mock("echarts", () => ({
+  init: () => ({ setOption: () => {}, dispose: () => {}, resize: () => {}, getDataURL: () => "" }),
+}));
 
 let t: TestDb;
 let repos: Repositories;
@@ -36,10 +42,13 @@ async function issued(customerId: number, cents: number, issueDate: string) {
   return issueInvoice(repos, d.id, { issueDate });
 }
 
-function renderPage(props: Record<string, unknown> = {}, r: Repositories = repos) {
-  return render(
+/** The page opens on Profit & loss; these tests exercise the older tabs, so start on Revenue. */
+async function renderPage(props: Record<string, unknown> = {}, r: Repositories = repos) {
+  const view = render(
     <BusinessReportsPage repos={r} onOpenPage={onOpenPage} asOfDate={asOfDate} {...props} />,
   );
+  await userEvent.click(await screen.findByRole("tab", { name: "Revenue" }));
+  return view;
 }
 
 async function rowOf(tableName: string, text: string): Promise<HTMLElement> {
@@ -71,7 +80,7 @@ describe("BusinessReportsPage revenue", () => {
     vi.setSystemTime(new Date(2026, 2, 10));
     await createCreditNote(repos, inv.id, { amount_cents: 1000, description: "Discount" });
     vi.useRealTimers();
-    renderPage();
+    await renderPage();
     const jan = await rowOf("Revenue", "2026-01");
     const cellText = (tr: HTMLElement) => Array.from(tr.children).map((c) => c.textContent);
     expect(cellText(jan).slice(1)).toEqual(["$100.00", "$0.00", "$100.00", "$0.00"]);
@@ -104,7 +113,7 @@ describe("BusinessReportsPage revenue", () => {
         },
       },
     } as Repositories;
-    renderPage({}, slow);
+    await renderPage({}, slow);
     await rowOf("Revenue", "2026-01");
     const user = userEvent.setup();
     // Request 2 (customer grouping) is held; request 3 (month grouping again) completes first.
@@ -127,7 +136,7 @@ describe("BusinessReportsPage revenue", () => {
   it("group by customer recomputes the rows", async () => {
     await issued(alpha.id, 10000, "2026-01-10");
     await issued(beta.id, 5000, "2026-02-10");
-    renderPage();
+    await renderPage();
     await rowOf("Revenue", "2026-01");
     await userEvent.selectOptions(screen.getByLabelText("Group by"), "customer");
     const a = await rowOf("Revenue", "Alpha Co");
@@ -140,7 +149,7 @@ describe("BusinessReportsPage 1099", () => {
   async function openTab() {
     const inv = await issued(alpha.id, 100000, "2026-01-10");
     await recordManualPayment(repos, inv.id, { amount_cents: 50000, paid_date: "2026-02-05" });
-    renderPage();
+    await renderPage();
     await userEvent.click(await screen.findByRole("tab", { name: "1099" }));
     return screen.findByLabelText("Reported 1099 amount for Alpha Co");
   }
@@ -175,7 +184,7 @@ describe("BusinessReportsPage 1099", () => {
         },
       },
     } as Repositories;
-    renderPage({}, gated);
+    await renderPage({}, gated);
     await userEvent.click(await screen.findByRole("tab", { name: "1099" }));
     const input = await screen.findByLabelText("Reported 1099 amount for Alpha Co");
     gate = new Promise<void>((resolve) => {
@@ -214,7 +223,7 @@ describe("BusinessReportsPage year-end", () => {
     const b = await issued(beta.id, 8000, "2026-01-12");
     await recordManualPayment(repos, a.id, { amount_cents: 7000, paid_date: "2026-02-05" });
     await recordManualPayment(repos, b.id, { amount_cents: 3000, paid_date: "2026-03-05" });
-    renderPage();
+    await renderPage();
     const revenueTotal = await rowOf("Revenue", "Total");
     expect(within(revenueTotal).getAllByText("$100.00").length).toBe(1);
     await userEvent.click(screen.getByRole("tab", { name: "Year-End Income" }));
@@ -236,7 +245,7 @@ describe("BusinessReportsPage tracker", () => {
     await recordManualPayment(repos, b.id, { amount_cents: 5000, paid_date: "2026-02-01" });
     const xlsx = vi.fn().mockResolvedValue(undefined);
     const pick = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce("/tmp/out.xlsx");
-    renderPage({ exportReportXlsxFn: xlsx, pickSavePath: pick });
+    await renderPage({ exportReportXlsxFn: xlsx, pickSavePath: pick });
     await userEvent.click(await screen.findByRole("tab", { name: "Tracker export" }));
     const button = await screen.findByRole("button", { name: "Export XLSX" });
     await userEvent.click(button);
@@ -263,10 +272,138 @@ describe("BusinessReportsPage export error", () => {
     const csv = vi
       .fn()
       .mockRejectedValue({ kind: "write_failed", path: "/x.csv", message: "disk full" });
-    renderPage({ exportReportCsvFn: csv, pickSavePath: vi.fn().mockResolvedValue("/x.csv") });
+    await renderPage({ exportReportCsvFn: csv, pickSavePath: vi.fn().mockResolvedValue("/x.csv") });
     await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("disk full");
     expect(screen.queryByText(/^Exported/)).toBeNull();
+  });
+});
+
+describe("BusinessReportsPage Tax tab", () => {
+  it("sits right after Expenses and shares the year and basis with Profit & loss", async () => {
+    await updateBusiness(repos, biz.id, {
+      legal_structure: "sole_proprietor",
+      tax_treatment: "schedule_c",
+    });
+    render(<BusinessReportsPage repos={repos} onOpenPage={onOpenPage} asOfDate={asOfDate} />);
+    const tabs = (await screen.findAllByRole("tab")).map((tab) => tab.textContent);
+    expect(tabs.slice(0, 3)).toEqual(["Profit & loss", "Expenses", "Tax"]);
+
+    await userEvent.selectOptions(await screen.findByLabelText("Basis"), "accrual");
+    await userEvent.click(screen.getByRole("tab", { name: "Tax" }));
+    const panel = await screen.findByRole("tabpanel", { name: "Tax" });
+    expect(await within(panel).findByText(/year 2026, Accrual basis/)).toBeTruthy();
+    expect((within(panel).getByLabelText("Basis") as HTMLSelectElement).value).toBe("accrual");
+  });
+
+  it("asks for a tax treatment when the business has none", async () => {
+    render(<BusinessReportsPage repos={repos} onOpenPage={onOpenPage} asOfDate={asOfDate} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Tax" }));
+    expect(await screen.findByText("No tax treatment set for this business")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Open Business settings" }));
+    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
+  });
+});
+
+describe("BusinessReportsPage shown again", () => {
+  function Wrapped({ hidden }: { hidden: boolean }) {
+    return (
+      <div hidden={hidden}>
+        <BusinessReportsPage repos={repos} onOpenPage={onOpenPage} asOfDate={asOfDate} />
+      </div>
+    );
+  }
+
+  it("reads again without a spinner, keeps an unsaved 1099 amount, and holds exports until fresh", async () => {
+    const inv = await issued(alpha.id, 100000, "2026-01-10");
+    await recordManualPayment(repos, inv.id, { amount_cents: 50000, paid_date: "2026-02-05" });
+    const user = userEvent.setup();
+    const view = render(<Wrapped hidden={false} />);
+    await user.click(await screen.findByRole("tab", { name: "1099" }));
+    const input = (await screen.findByLabelText(
+      "Reported 1099 amount for Alpha Co",
+    )) as HTMLInputElement;
+    await user.type(input, "12.50");
+    view.rerender(<Wrapped hidden={true} />);
+    const second = await issued(beta.id, 70000, "2026-02-10");
+    await recordManualPayment(repos, second.id, { amount_cents: 70000, paid_date: "2026-02-11" });
+    view.rerender(<Wrapped hidden={false} />);
+    // The old rows stay, with no spinner, and the typed amount is kept.
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(
+      (screen.getByLabelText("Reported 1099 amount for Alpha Co") as HTMLInputElement).value,
+    ).toBe("12.50");
+    await screen.findByLabelText("Reported 1099 amount for Beta LLC");
+    expect(
+      (screen.getByLabelText("Reported 1099 amount for Alpha Co") as HTMLInputElement).value,
+    ).toBe("12.50");
+  });
+
+  it("disables the export buttons while the fresh figures load", async () => {
+    const inv = await issued(alpha.id, 10000, "2026-01-10");
+    await recordManualPayment(repos, inv.id, { amount_cents: 6000, paid_date: "2026-02-05" });
+    const view = render(<Wrapped hidden={false} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Revenue" }));
+    const exportCsv = await screen.findByRole("button", { name: "Export CSV" });
+    expect((exportCsv as HTMLButtonElement).disabled).toBe(false);
+    const original = repos.businessReports.listPaymentsByMonth.bind(repos.businessReports);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    repos.businessReports.listPaymentsByMonth = (async (...args: Parameters<typeof original>) => {
+      await gate;
+      return original(...args);
+    }) as typeof original;
+    view.rerender(<Wrapped hidden={true} />);
+    view.rerender(<Wrapped hidden={false} />);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Export CSV" }) as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    release();
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Export CSV" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    repos.businessReports.listPaymentsByMonth = original;
+  });
+
+  it("offers a year that only appeared while the page was hidden", async () => {
+    const view = render(<Wrapped hidden={false} />);
+    await screen.findByRole("tab", { name: "Revenue" });
+    expect(screen.queryByRole("option", { name: "2024" })).toBeNull();
+    view.rerender(<Wrapped hidden={true} />);
+    await issued(alpha.id, 10000, "2024-03-10");
+    view.rerender(<Wrapped hidden={false} />);
+    await screen.findByRole("option", { name: "2024" });
+  });
+
+  it("clears an old read error after a later successful load, and keeps it off other tabs", async () => {
+    const inv = await issued(alpha.id, 10000, "2026-01-10");
+    await recordManualPayment(repos, inv.id, { amount_cents: 6000, paid_date: "2026-02-05" });
+    const view = render(<Wrapped hidden={false} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Revenue" }));
+    await screen.findByRole("table", { name: "Revenue" });
+    const original = repos.businessReports.listPaymentsByMonth.bind(repos.businessReports);
+    repos.businessReports.listPaymentsByMonth = (async () => {
+      throw new Error("disk read failed");
+    }) as typeof original;
+    view.rerender(<Wrapped hidden={true} />);
+    view.rerender(<Wrapped hidden={false} />);
+    expect(await screen.findByText("disk read failed")).toBeTruthy();
+
+    // The message does not follow the user to another tab.
+    await userEvent.click(screen.getByRole("tab", { name: "Profit & loss" }));
+    await waitFor(() => expect(screen.queryByText("disk read failed")).toBeNull());
+    await userEvent.click(screen.getByRole("tab", { name: "Revenue" }));
+
+    repos.businessReports.listPaymentsByMonth = original;
+    view.rerender(<Wrapped hidden={true} />);
+    view.rerender(<Wrapped hidden={false} />);
+    await screen.findByRole("table", { name: "Revenue" });
+    expect(screen.queryByText("disk read failed")).toBeNull();
   });
 });

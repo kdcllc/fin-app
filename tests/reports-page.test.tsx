@@ -25,6 +25,7 @@ const exportReportXlsxMock = vi.fn(async () => undefined);
 const pickSavePathMock = vi.fn(async () => null as string | null);
 
 import * as core from "../src/core";
+import { AccountChangesContext } from "../src/account-changes";
 import { ReportsPage } from "../src/pages/ReportsPage";
 import { REPORT_TYPES, resolveQueryWindow } from "../src/pages/reports-page-utils";
 import { buildReportFilter } from "../src/pages/reports-page-utils";
@@ -310,11 +311,16 @@ describe("ReportsPage", () => {
     await screen.findByRole("heading", { level: 1, name: "Reports" });
     const { accountSelect, categorySelect } = await waitForSeededFilters();
 
+    // Closed accounts and categories stay out of the filters until the switch is on.
+    expect(within(accountSelect).queryByRole("option", { name: /Old Savings/ })).toBeNull();
+    expect(within(categorySelect).queryByRole("option", { name: /Legacy/ })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Show closed accounts" }));
+
     expect(
-      within(accountSelect).getByRole("option", { name: /^Old Savings \(archived\)$/ }),
+      within(accountSelect).getByRole("option", { name: /^Old Savings \(closed\)$/ }),
     ).toBeTruthy();
     expect(
-      within(categorySelect).getByRole("option", { name: /^Legacy \(archived\)$/ }),
+      within(categorySelect).getByRole("option", { name: /^Legacy \(closed\)$/ }),
     ).toBeTruthy();
     expect(within(categorySelect).getByRole("option", { name: "Uncategorized" })).toBeTruthy();
 
@@ -336,6 +342,58 @@ describe("ReportsPage", () => {
       expect.objectContaining({
         filter: expect.objectContaining({ categoryId: null }),
       }),
+    );
+  }, 15_000);
+
+  // Fails if an account closed from a register tab stays listed on the already open page.
+  it("drops an account closed in another tab from the account filter", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    const { repos } = fixtureDb;
+    const ids = await seedFixtureBook({ withArchivedEntities: true });
+    const page = (version: number) => (
+      <AccountChangesContext.Provider value={{ version, notify: () => {} }}>
+        <ReportsPage repos={repos} asOfDate={AS_OF} initialYear={2026} />
+      </AccountChangesContext.Provider>
+    );
+    const view = render(page(0));
+    const { accountSelect } = await waitForSeededFilters();
+    const listed = () =>
+      Array.from((accountSelect as HTMLSelectElement).options).some(
+        (option) => option.value === String(ids.checkingId),
+      );
+    expect(listed()).toBe(true);
+    await repos.accounts.archive(ids.checkingId);
+    view.rerender(page(1));
+    await waitFor(() => expect(listed()).toBe(false));
+  });
+
+  it("keeps a selected closed account and category listed while the switch is off", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    await seedFixtureBook({ withArchivedEntities: true });
+
+    const user = userEvent.setup();
+    render(<ReportsPage repos={fixtureDb.repos} asOfDate={AS_OF} initialYear={2026} />);
+    const { accountSelect, categorySelect } = await waitForSeededFilters();
+    const toggle = screen.getByRole("checkbox", { name: "Show closed accounts" });
+    await user.click(toggle);
+    await user.selectOptions(
+      accountSelect,
+      within(accountSelect).getByRole("option", { name: /Old Savings/ }),
+    );
+    await user.selectOptions(
+      categorySelect,
+      within(categorySelect).getByRole("option", { name: /Legacy/ }),
+    );
+    await user.click(toggle);
+
+    expect(
+      within(accountSelect).getByRole("option", { name: /^Old Savings \(closed\)$/ }),
+    ).toBeTruthy();
+    expect(
+      within(categorySelect).getByRole("option", { name: /^Legacy \(closed\)$/ }),
+    ).toBeTruthy();
+    expect((accountSelect as HTMLSelectElement).selectedOptions[0].textContent).toMatch(
+      /Old Savings/,
     );
   }, 15_000);
 

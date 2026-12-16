@@ -95,6 +95,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0023_account_bank_details.sql"),
     ),
     (24, include_str!("../migrations/0024_payee_aliases.sql")),
+    (
+        25,
+        include_str!("../migrations/0025_check_numbers_business_tax.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1153,14 +1157,17 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0024).
+    /// Tables after all shipped migrations (0001–0025).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
         "account_view_state",
         "account_views",
         "accounts",
+        "business_accounts",
         "business_deposit_accounts",
+        "business_tax_lines",
+        "business_transaction_overrides",
         "businesses",
         "change_set_items",
         "change_sets",
@@ -1297,7 +1304,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 24, "latest migration should be version 24");
+        assert_eq!(LATEST_VERSION, 25, "latest migration should be version 25");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2253,6 +2260,75 @@ mod tests {
             "deleting a transaction should cascade to its quickbooks_import_txns row"
         );
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_25_backfills_check_numbers_and_seeds_business_accounts() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..24]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, name, type, subtype, parent_id) VALUES
+                (101, 'Bank', 'ASSET', 'bank', (SELECT id FROM accounts WHERE system_role = 'root_asset')),
+                (102, 'Card', 'LIABILITY', 'credit_card', (SELECT id FROM accounts WHERE system_role = 'root_liability')),
+                (103, 'Fees', 'EXPENSE', NULL, (SELECT id FROM accounts WHERE system_role = 'root_expense')),
+                (104, 'Savings', 'ASSET', 'savings', (SELECT id FROM accounts WHERE system_role = 'root_asset'));
+             INSERT INTO statement_imports (id, account_id, format, source_file, content_hash)
+                VALUES (1, 101, 'csv', 'a.csv', 'h1'), (2, 102, 'csv', 'b.csv', 'h2');
+             INSERT INTO transactions (id, date, memo, source) VALUES
+                (10, '2026-01-01', 'Check 1001', 'manual'),
+                (11, '2026-01-01', 'Check 1002 — Rent', 'manual'),
+                (12, '2026-01-01', 'Check 1003', 'manual'),
+                (13, '2026-01-01', 'Check 12', 'manual'),
+                (20, '2026-01-01', '(#2001)', 'gnucash'),
+                (21, '2026-01-01', 'Lunch (#2002)', 'gnucash'),
+                (22, '2026-01-01', '(#DEP)', 'gnucash'),
+                (23, '2026-01-01', '(#2003)', 'gnucash'),
+                (30, '2026-01-01', 'Check #3001', 'manual'),
+                (31, '2026-01-01', 'check #3002: Rent', 'manual'),
+                (32, '2026-01-01', 'Check #12', 'manual');
+             INSERT INTO statement_import_lines (import_id, account_id, line_key, action, transaction_id)
+                VALUES (1, 101, 'k1', 'created', 10), (1, 101, 'k2', 'created', 11),
+                       (2, 102, 'k3', 'created', 12);
+             INSERT INTO quickbooks_import_txns (txn_key, transaction_id, linked)
+                VALUES ('q1', 30, 0), ('q2', 31, 0), ('q3', 32, 1);
+             INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES
+                (20, 101, -100), (20, 103, 100), (21, 104, -100), (21, 103, 100),
+                (22, 101, -100), (22, 103, 100), (23, 102, -100), (23, 103, 100);",
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn, &MIGRATIONS[24..25]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 25);
+        let row = |id: i64| -> (Option<String>, Option<String>) {
+            conn.query_row(
+                "SELECT check_number, memo FROM transactions WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        let some = |a: &str, b: Option<&str>| (Some(a.to_string()), b.map(str::to_string));
+        assert_eq!(row(10), some("1001", None));
+        assert_eq!(row(11), some("1002", Some("Rent")));
+        assert_eq!(row(12), (None, Some("Check 1003".to_string())));
+        assert_eq!(row(13), (None, Some("Check 12".to_string())));
+        assert_eq!(row(20), some("2001", None));
+        assert_eq!(row(21), some("2002", Some("Lunch")));
+        assert_eq!(row(22), (None, Some("(#DEP)".to_string())));
+        assert_eq!(row(23), (None, Some("(#2003)".to_string())));
+        assert_eq!(row(30), some("3001", Some("Check")));
+        assert_eq!(row(31), some("3002", Some("check: Rent")));
+        assert_eq!(row(32), (None, Some("Check #12".to_string())));
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+        assert!(
+            conn.execute(
+                "UPDATE transactions SET check_number = '' WHERE id = 10",
+                []
+            )
+            .is_err(),
+            "an empty check number should be rejected"
+        );
     }
 
     #[test]

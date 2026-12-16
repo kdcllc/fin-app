@@ -404,6 +404,16 @@ describe("report query engine fixture book", () => {
     );
   });
 
+  it("listPaymentsForReport returns the stored check number", async () => {
+    const before = await listPaymentsForReport(t.repos, FIXTURE_WINDOW);
+    await t.db.execute("UPDATE transactions SET check_number = '1042' WHERE id = ?", [
+      before[0].id,
+    ]);
+    const after = await listPaymentsForReport(t.repos, FIXTURE_WINDOW);
+    expect(after.find((row) => row.id === before[0].id)?.check_number).toBe("1042");
+    expect(after.filter((row) => row.check_number === "1042")).toHaveLength(1);
+  });
+
   it("listPaymentsForReport honors categoryId null for Uncategorized-only dump", async () => {
     const uncategorized = await listPaymentsForReport(t.repos, {
       ...FIXTURE_WINDOW,
@@ -689,6 +699,34 @@ describe("report CSV formatters", () => {
     ]);
     expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv).toContain("-0.50");
+    expect(csv.split("\r\n")[0]).toBe("\uFEFFDate,Payee,Account,Category,Amount,Memo,Check #");
+    expect(csv.split("\r\n")[1].endsWith(",note,")).toBe(true);
+  });
+
+  it("formatPaymentsCsv puts a stored check number in the last column", () => {
+    const csv = formatPaymentsCsv([
+      {
+        id: 1,
+        payee_id: 1,
+        account_id: 1,
+        category_id: null,
+        date: "2026-02-01",
+        amount_cents: -50,
+        memo: "note",
+        check_number: "1042",
+        source: "manual",
+        external_ref: null,
+        source_sheet: null,
+        source_row: null,
+        source_col: null,
+        occurrence_index: null,
+        created_at: "2026-02-01 00:00:00",
+        payee_name: "Power Co",
+        account_name: "Checking",
+        category_name: "Uncategorized",
+      },
+    ]);
+    expect(csv.split("\r\n")[1].endsWith(",note,1042")).toBe(true);
   });
 
   it("formatYearSheetCsv totals match getBillPayGridForYear", async () => {

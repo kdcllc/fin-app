@@ -929,3 +929,50 @@ describe("commitGnucashImport", () => {
     expect(payment.amount_cents).toBe(1);
   });
 });
+
+describe("re-import after migration 25 (version 24 book)", () => {
+  let t: TestDb;
+  afterEach(() => t.close());
+
+  it.each([
+    ["a description that ends in (#12)", "Gift (#12)", "Gift", "12"],
+    ["a plain description", "Power Co", "Power Co", null],
+    ["a description holding two forms", "Check 14 — x (#14)", "Check 14 — x", "14"],
+  ])(
+    "plans no new row, no memo difference and no duplicate for %s",
+    async (_label, description, cleanedMemo, cleanedNumber) => {
+      // Raw SQL: the version 24 schema predates the code's column lists.
+      t = openTestDb({ upToVersion: 24 });
+      const root = (role: string) => `(SELECT id FROM accounts WHERE system_role = '${role}')`;
+      await t.db.execute(
+        `INSERT INTO accounts (id, name, type, subtype, parent_id, gnucash_guid) VALUES
+         (101, 'Checking', 'ASSET', 'bank', ${root("root_asset")}, '${FUNDING_GUID}'),
+         (103, 'Utilities', 'EXPENSE', NULL, ${root("root_expense")}, '${EXPENSE_GUID}')`,
+      );
+      await t.db.execute("INSERT INTO payees (id, name) VALUES (1, 'Power Co')");
+      await t.db.execute(
+        "INSERT INTO transactions (id, date, payee_id, memo, source, external_ref) VALUES (1, '2026-03-15', 1, ?, 'gnucash', 'txn-v24')",
+        [description],
+      );
+      await t.db.execute(
+        "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (1, 103, 4858), (1, 101, -4858)",
+      );
+      t.applyRemainingMigrations();
+      const migrated = await t.db.select<{ memo: string | null; check_number: string | null }>(
+        "SELECT memo, check_number FROM transactions WHERE id = 1",
+      );
+      expect(migrated[0]).toEqual({ memo: cleanedMemo, check_number: cleanedNumber });
+
+      const txn = makeTxn({ txn_guid: "txn-v24", description });
+      const plan = await planGnucashImport(
+        t.repos,
+        { transactions: [txn], errors: [] },
+        defaultOptions(),
+      );
+      expect(plan.updated).toEqual([]);
+      expect(plan.new).toEqual([]);
+      expect(plan.mergeCandidates).toEqual([]);
+      expect(plan.unchanged).toHaveLength(1);
+    },
+  );
+});

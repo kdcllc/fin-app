@@ -248,8 +248,10 @@ describe("app without Ollama", () => {
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await user.click(screen.getByRole("tab", { name: "AI assistant" }));
     expect(await screen.findByText(/Ollama not detected at/)).toBeTruthy();
     expect(screen.getByText(/Install Ollama from ollama\.com\/download/)).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Shared book" }));
     expect(screen.getByLabelText("Default year")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open book folder" })).toBeTruthy();
     await waitFor(() => expect(llmStatusMock).toHaveBeenCalled());

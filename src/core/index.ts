@@ -74,6 +74,8 @@ import { createPayeesRepo, type PayeesRepo } from "./repositories/payees";
 import { createPayeeAliasesRepo, type PayeeAliasesRepo } from "./repositories/payee-aliases";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
+import { createBusinessFinanceRepo } from "./repositories/business-finance";
+import type { BusinessFinanceRepo } from "./business-finance-types";
 import { createInvoicesRepo } from "./repositories/invoices";
 import { createInvoicePaymentsRepo } from "./repositories/invoice-payments";
 import { createEstimatesRepo } from "./repositories/estimates";
@@ -123,6 +125,12 @@ export {
   setOpeningBalance,
   updateTransaction,
 } from "./ledger";
+export {
+  CHECK_NUMBER_MAX_LENGTH,
+  checkNumberFromCsvCell,
+  checkNumberFromDescription,
+  normalizeCheckNumber,
+} from "./check-number";
 export { getRegisterSummary } from "./register-summary";
 export type { RegisterSummary } from "./register-summary";
 export {
@@ -257,6 +265,9 @@ export {
   validateAccountViewSort,
 } from "./account-views";
 export { createAccountViewsRepo } from "./repositories/account-views";
+export { closeAccount, closeBlocker, reopenAccount } from "./account-closing";
+export type { ClosingNoun } from "./account-closing";
+export type { AccountClosingRepos } from "./account-closing";
 export { listEntityTransactions } from "./entity-transactions";
 export type {
   EntityKind,
@@ -302,6 +313,8 @@ export * from "./txf-types";
 export * from "./txf";
 export * from "./workbook-types";
 export * from "./business-types";
+export * from "./business-finance-types";
+export { createBusinessFinanceRepo } from "./repositories/business-finance";
 export * from "./business-parse";
 export * from "./businesses";
 export * from "./invoice-numbering";
@@ -316,6 +329,9 @@ export * from "./time-log";
 export * from "./email";
 export * from "./collections";
 export * from "./business-reports";
+export * from "./business-finance";
+export * from "./business-tax-lines";
+export * from "./business-tax";
 export * from "./statements";
 export * from "./invoice-xlsx-import";
 export * from "./business-action-types";
@@ -583,6 +599,7 @@ export interface Repositories {
   accounts: AccountsRepo;
   bankDetails: BankDetailsRepo;
   businesses: ReturnType<typeof createBusinessesRepo>;
+  businessFinance: BusinessFinanceRepo;
   invoices: ReturnType<typeof createInvoicesRepo>;
   invoicePayments: ReturnType<typeof createInvoicePaymentsRepo>;
   estimates: ReturnType<typeof createEstimatesRepo>;
@@ -625,6 +642,7 @@ export function createRepositories(db: Database): Repositories {
       accounts: createAccountsRepo(database, ledger),
       bankDetails: createBankDetailsRepo(database),
       businesses: createBusinessesRepo(database),
+      businessFinance: createBusinessFinanceRepo(database),
       invoices: createInvoicesRepo(database),
       invoicePayments: createInvoicePaymentsRepo(database),
       estimates: createEstimatesRepo(database),

@@ -156,6 +156,7 @@ describe("business invoicing through the real app shell", () => {
 
     // --- the REAL SettingsPage card opens the Business settings page, which creates the business
     await goTo(user, "Settings");
+    await user.click(await screen.findByRole("tab", { name: "Business" }));
     await user.click(await screen.findByRole("button", { name: "Set up your business" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
     expect(await screen.findByText("No business yet")).toBeTruthy();

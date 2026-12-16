@@ -55,6 +55,11 @@ async function ready() {
   await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
 }
 
+/** Open a tab of the business editor (the editor starts on Profile; the same tab stays open after a save). */
+async function goto(user: ReturnType<typeof userEvent.setup>, name: string | RegExp) {
+  await user.click(screen.getByRole("tab", { name }));
+}
+
 beforeEach(() => {
   t = openTestDb();
   repos = t.repos;
@@ -94,6 +99,7 @@ describe("BusinessSettingsSection", () => {
     const name = screen.getByLabelText(/Business name/) as HTMLInputElement;
 
     await user.clear(name);
+    await goto(user, "Invoices & estimates");
     await user.clear(screen.getByLabelText("Payment terms (days)"));
     await user.type(screen.getByLabelText("Payment terms (days)"), "400");
     await user.clear(screen.getByLabelText("Default tax rate (%)"));
@@ -104,7 +110,9 @@ describe("BusinessSettingsSection", () => {
 
     await user.click(screen.getByRole("button", { name: "Save business" }));
 
+    // The first tab with an error (Profile) opens; the other errors are in their own tab.
     expect(screen.getByText("Name is required")).toBeTruthy();
+    await goto(user, "Invoices & estimates (has errors)");
     expect(screen.getByText("Enter 0 to 365")).toBeTruthy();
     expect(screen.getByText(/Enter a percentage from 0 to 100/)).toBeTruthy();
     expect((await listBusinesses(repos))[0].name).toBe("Acme");
@@ -116,7 +124,8 @@ describe("BusinessSettingsSection", () => {
     renderSection();
     await ready();
 
-    await user.type(screen.getByLabelText("Email"), "bill@acme.test");
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "bill@acme.test");
+    await goto(user, "Invoices & estimates");
     const terms = screen.getByLabelText("Payment terms (days)");
     await user.clear(terms);
     await user.type(terms, "45");
@@ -138,6 +147,7 @@ describe("BusinessSettingsSection", () => {
     const user = userEvent.setup();
     renderSection();
     await ready();
+    await goto(user, "Invoices & estimates");
     const preview = screen.getByRole("status", { name: "Next number preview" });
     const year = String(new Date().getFullYear());
     expect(preview.textContent).toContain(`Next invoice: ${year}0001`);
@@ -165,6 +175,7 @@ describe("BusinessSettingsSection", () => {
     const user = userEvent.setup();
     renderSection();
     await ready();
+    await goto(user, "Invoices & estimates");
     const next = screen.getByLabelText("Next invoice number");
     await user.clear(next);
     await user.type(next, "3");
@@ -179,6 +190,7 @@ describe("BusinessSettingsSection", () => {
     const user = userEvent.setup();
     renderSection();
     await ready();
+    await goto(user, "Tax & accounts");
     const combo = screen.getByRole("combobox", { name: "Deposit accounts" });
     expect(screen.getByText(/payment matching only looks at deposits/i)).toBeTruthy();
 
@@ -282,6 +294,7 @@ describe("BusinessSettingsSection", () => {
     const user = userEvent.setup();
     renderSection();
     await ready();
+    await goto(user, "Custom fields");
 
     await user.click(screen.getByRole("button", { name: "Add custom field" }));
     await user.type(screen.getByLabelText("Custom field 1 label"), "VAT");
@@ -306,7 +319,8 @@ describe("BusinessSettingsSection", () => {
     const user = userEvent.setup();
     renderSection();
     await ready();
-    await user.type(screen.getByLabelText("Email"), "x@acme.test");
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "x@acme.test");
+    await goto(user, "Custom fields");
     await user.click(screen.getByRole("button", { name: "Add custom field" }));
     await user.click(screen.getByRole("button", { name: "Save business" }));
     expect(await screen.findByText("Every custom field needs a label")).toBeTruthy();
@@ -321,6 +335,7 @@ describe("BusinessSettingsSection", () => {
     await screen.findByText("No business yet");
     await user.click(screen.getByRole("button", { name: "Create business" }));
     await user.type(screen.getByLabelText(/Business name/), "Acme");
+    await goto(user, "Tax & accounts");
     await user.click(screen.getByRole("combobox", { name: "Deposit accounts" }));
     await user.click(screen.getByRole("option", { name: "Checking" }));
     await t.db.execute("DELETE FROM accounts WHERE id = ?", [checking]);
@@ -347,6 +362,7 @@ describe("BusinessSettingsSection", () => {
     const user = userEvent.setup();
     renderSection();
     await ready();
+    await goto(user, "Invoices & estimates");
     const next = screen.getByLabelText("Next invoice number") as HTMLInputElement;
     expect(next.value).toBe("1");
     expect(screen.getByRole("status", { name: "Next number preview" }).textContent).toContain(
@@ -369,6 +385,7 @@ describe("BusinessSettingsSection", () => {
     const user = userEvent.setup();
     renderSection();
     await ready();
+    await goto(user, "Invoices & estimates");
     await user.click(screen.getByLabelText("Restart numbering every year"));
     const next = screen.getByLabelText("Next invoice number");
     await user.clear(next);
@@ -384,6 +401,7 @@ describe("BusinessSettingsSection", () => {
     renderSection();
     await screen.findByText("No business yet");
     await user.click(screen.getByRole("button", { name: "Create business" }));
+    await goto(user, "Invoices & estimates");
     expect(
       (screen.getByLabelText("Restart numbering every year") as HTMLInputElement).checked,
     ).toBe(true);
@@ -391,7 +409,9 @@ describe("BusinessSettingsSection", () => {
       "Thank you for your business!",
     );
     expect((screen.getByLabelText("Payment terms (days)") as HTMLInputElement).value).toBe("30");
+    await goto(user, "Profile");
     await user.type(screen.getByLabelText(/Business name/), "Acme");
+    await goto(user, "Invoices & estimates");
     await user.clear(screen.getByLabelText("Default tax rate (%)"));
     await user.type(screen.getByLabelText("Default tax rate (%)"), "0.29");
     await user.click(screen.getByRole("button", { name: "Create business" }));
@@ -416,7 +436,17 @@ describe("BusinessSettingsSection extras", () => {
     await ready();
     return user;
   }
+  const openTabFor = async (user: ReturnType<typeof userEvent.setup>, label: string) => {
+    const tabName = label.startsWith("Estimate")
+      ? "Invoices & estimates"
+      : label.includes("email")
+        ? "Email"
+        : "Late fees";
+    const current = screen.getByRole("tab", { selected: true }).textContent ?? "";
+    if (!current.startsWith(tabName)) await goto(user, new RegExp(`^${tabName}`));
+  };
   async function setText(user: ReturnType<typeof userEvent.setup>, label: string, text: string) {
+    await openTabFor(user, label);
     const el = screen.getByLabelText(label);
     await user.clear(el);
     if (text !== "") await user.type(el, text);
@@ -455,6 +485,7 @@ describe("BusinessSettingsSection extras", () => {
       await createBusiness(repos, { name: "Acme" });
       renderSection();
       await ready();
+      await goto(user, "Invoices & estimates");
       expect(await screen.findByText(/Next estimate number: Q-20310001/)).toBeTruthy();
       await setText(user, "Estimate number pattern", "EST-");
       expect(screen.getByText("Number pattern must contain exactly one {SEQ} token")).toBeTruthy();
@@ -467,6 +498,7 @@ describe("BusinessSettingsSection extras", () => {
 
   it("email template blank saves NULL, previews the core default, resets, warns on unknown", async () => {
     const user = await open1();
+    await goto(user, "Email");
     expect(screen.getByText(/Invoice \{number\} from \{business\}/)).toBeTruthy();
     expect(screen.getByText("{days_overdue}", { selector: "code" })).toBeTruthy();
     await save(user);
@@ -487,6 +519,7 @@ describe("BusinessSettingsSection extras", () => {
     );
 
     await ready();
+    await goto(user, "Email");
     await user.click(screen.getByRole("button", { name: "Reset reminder email to default" }));
     expect((screen.getByLabelText("Reminder email subject") as HTMLInputElement).value).toBe("");
     await save(user);
@@ -495,6 +528,7 @@ describe("BusinessSettingsSection extras", () => {
 
   it("late fee converts percent to bp, flat to cents, none to 0, and rejects bad input", async () => {
     const user = await open1();
+    await goto(user, "Late fees");
     await user.selectOptions(screen.getByLabelText("Late fee rule"), "percent");
     await setText(user, "Late fee value", "1.5");
     await save(user);
@@ -505,6 +539,7 @@ describe("BusinessSettingsSection extras", () => {
     });
 
     await ready();
+    await goto(user, "Late fees");
     await user.selectOptions(screen.getByLabelText("Late fee rule"), "flat");
     await setText(user, "Late fee value", "25.00");
     await save(user);
@@ -514,6 +549,7 @@ describe("BusinessSettingsSection extras", () => {
     });
 
     await ready();
+    await goto(user, "Late fees");
     await user.selectOptions(screen.getByLabelText("Late fee rule"), "percent");
     for (const bad of ["101", "1.234"]) {
       await setText(user, "Late fee value", bad);
@@ -541,6 +577,7 @@ describe("BusinessSettingsSection extras", () => {
 
   it("saving disables Save and the deposit combobox, and the notice follows the reload", async () => {
     const user = await open1();
+    await goto(user, "Tax & accounts");
     await addAsset("Checking");
     const original = repos.businesses.updateBusiness.bind(repos.businesses);
     let release: () => void = () => {};

@@ -139,7 +139,7 @@ function createMockRepos(config: MockConfig = {}): Repositories {
       async delete(id: number) {
         if (blockedDeleteIds.has(id)) {
           throw new EntityInUseError(
-            "Cannot delete this account because payment history references it. Archive the account instead.",
+            "Cannot delete this account because payment history references it. Close the account instead.",
           );
         }
         const next = accounts.filter((row) => row.id !== id);
@@ -586,37 +586,6 @@ describe("EntityManagementPage", () => {
     await screen.findByText("Category updated.");
   });
 
-  it("archives an account and hides it from the default account picker", async () => {
-    const user = userEvent.setup();
-    render(<EntityManagementPage repos={createMockRepos()} />);
-    await waitForEntitiesReady();
-
-    await user.click(screen.getByRole("button", { name: "New payee" }));
-    const picker = within(screen.getByRole("dialog")).getByLabelText("Default account");
-    expect(within(picker).getByRole("option", { name: "Cash Wallet" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-
-    await openTab(user, "Accounts");
-    await user.click(
-      within(rowFor("Accounts", "Cash Wallet")).getByRole("button", {
-        name: "Archive Cash Wallet",
-      }),
-    );
-
-    await screen.findByText("Account archived.");
-    await waitFor(() =>
-      expect(within(rowFor("Accounts", "Cash Wallet")).getByText("Archived")).toBeTruthy(),
-    );
-    expect(
-      within(rowFor("Accounts", "Cash Wallet")).queryByRole("button", { name: /^Archive/ }),
-    ).toBeNull();
-
-    await openTab(user, "Payees");
-    await user.click(screen.getByRole("button", { name: "New payee" }));
-    const refreshed = within(screen.getByRole("dialog")).getByLabelText("Default account");
-    expect(within(refreshed).queryByRole("option", { name: "Cash Wallet" })).toBeNull();
-  });
-
   it("asks for confirmation before deleting and deletes on confirm", async () => {
     const user = userEvent.setup();
     render(<EntityManagementPage repos={createMockRepos()} />);
@@ -664,7 +633,7 @@ describe("EntityManagementPage", () => {
     );
 
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Cannot delete this account because payment history references it. Archive the account instead.",
+      "Cannot delete this account because payment history references it. Close the account instead.",
     );
   });
 
@@ -686,10 +655,6 @@ describe("EntityManagementPage", () => {
     await screen.findByText("Payee deleted.");
 
     await openTab(user, "Categories");
-    await user.click(
-      within(rowFor("Categories", "Groceries")).getByRole("button", { name: "Archive Groceries" }),
-    );
-    await screen.findByText("Category archived.");
     await user.click(
       within(rowFor("Categories", "Groceries")).getByRole("button", { name: "Delete Groceries" }),
     );
@@ -774,24 +739,6 @@ describe("EntityManagementPage", () => {
     );
   });
 
-  it("shows the database-locked message when the book is locked", async () => {
-    const user = userEvent.setup();
-    const repos = createMockRepos();
-    repos.accounts.archive = async () => {
-      throw new DatabaseLockedError("database is locked");
-    };
-    render(<EntityManagementPage repos={repos} />);
-    await waitForEntitiesReady();
-    await openTab(user, "Accounts");
-
-    await user.click(
-      within(rowFor("Accounts", "Checking")).getByRole("button", { name: "Archive Checking" }),
-    );
-    expect((await screen.findByRole("alert")).textContent).toMatch(
-      /^Database is locked by another program/,
-    );
-  });
-
   it("keeps Merge payees disabled when survivor and source are the same payee", async () => {
     const user = userEvent.setup();
     render(<EntityManagementPage repos={createMockRepos()} />);
@@ -859,6 +806,14 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await openTab(user, "Accounts");
   }
 
+  async function confirmClose(
+    user: ReturnType<typeof userEvent.setup>,
+    noun: "account" | "category" = "account",
+  ) {
+    const dialog = await screen.findByRole("dialog", { name: `Close ${noun}` });
+    await user.click(within(dialog).getByRole("button", { name: `Close ${noun}` }));
+  }
+
   function Host(props: {
     onBump: (bump: () => void) => void;
     notify?: () => void;
@@ -898,22 +853,22 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     expect(cells("Main Card")[1]).toBe("Credit card");
   });
 
-  // Fails if Archive or Delete stay enabled on a read-only book.
-  it("disables account Archive and Delete on a read-only book", async () => {
+  // Fails if Close or Delete stay enabled on a read-only book.
+  it("disables account Close and Delete on a read-only book", async () => {
     const user = userEvent.setup();
     await seed("Read Only Bank", "bank");
     render(<Host onBump={() => {}} readOnly />);
     await showAccounts(user);
     const row = await waitFor(() => rowFor("Accounts", "Read Only Bank"));
-    for (const name of ["Archive Read Only Bank", "Delete Read Only Bank"]) {
+    for (const name of ["Close Read Only Bank", "Delete Read Only Bank"]) {
       const button = within(row).getByRole("button", { name }) as HTMLButtonElement;
       expect(button.disabled).toBe(true);
       expect(button.getAttribute("title")).toBe("This book is read-only.");
     }
   });
 
-  // Fails if archiving or deleting an account does not announce the change.
-  it("announces an account archive and delete", async () => {
+  // Fails if closing or deleting an account does not announce the change.
+  it("announces an account close and delete", async () => {
     const user = userEvent.setup();
     await seed("Announce Bank", "bank");
     await seed("Announce Card", "credit_card");
@@ -922,10 +877,11 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await showAccounts(user);
     await user.click(
       within(await waitFor(() => rowFor("Accounts", "Announce Bank"))).getByRole("button", {
-        name: "Archive Announce Bank",
+        name: "Close Announce Bank",
       }),
     );
-    await screen.findByText("Account archived.");
+    await confirmClose(user);
+    await screen.findByText("Account closed.");
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
     await user.click(
       within(rowFor("Accounts", "Announce Card")).getByRole("button", {
@@ -952,15 +908,155 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await showAccounts(user);
     await user.click(
       within(await waitFor(() => rowFor("Accounts", "Other Account"))).getByRole("button", {
-        name: "Archive Other Account",
+        name: "Close Other Account",
       }),
     );
-    await screen.findByText("Account archived.");
+    await confirmClose(user);
+    await screen.findByText("Account closed.");
     await user.click(rowFor("Accounts", "Before Rename"));
     await t.repos.ledger.updateAccount(bank.id, { name: "After Rename" });
     act(() => bump());
     await waitFor(() => expect(rowFor("Accounts", "After Rename")).toBeTruthy());
-    expect(screen.getByText("Account archived.")).toBeTruthy();
+    expect(screen.getByText("Account closed.")).toBeTruthy();
     expect(rowFor("Accounts", "After Rename").getAttribute("aria-selected")).toBe("true");
+  });
+
+  // Fails if Entities closes without asking, or the closed row stays in the default list.
+  it("asks first, then closes an account, hides it, and reopens it from the switch", async () => {
+    const user = userEvent.setup();
+    await seed("Wallet Two", "bank");
+    render(<Host onBump={() => {}} />);
+    await showAccounts(user);
+    await user.click(
+      within(await waitFor(() => rowFor("Accounts", "Wallet Two"))).getByRole("button", {
+        name: "Close Wallet Two",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Close account" });
+    expect(dialog.textContent).toMatch(/hidden from lists, keeps its history/);
+    await user.click(within(dialog).getByRole("button", { name: "Keep open" }));
+    expect(rowFor("Accounts", "Wallet Two")).toBeTruthy();
+
+    await user.click(
+      within(rowFor("Accounts", "Wallet Two")).getByRole("button", { name: "Close Wallet Two" }),
+    );
+    await confirmClose(user);
+    await screen.findByText("Account closed.");
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("table", { name: "Accounts" })).queryByText("Wallet Two"),
+      ).toBeNull(),
+    );
+
+    await user.click(screen.getByRole("checkbox", { name: "Show closed accounts" }));
+    const row = await waitFor(() => rowFor("Accounts", "Wallet Two"));
+    expect(within(row).getByText("Closed")).toBeTruthy();
+    await user.click(within(row).getByRole("button", { name: "Reopen Wallet Two" }));
+    await screen.findByText("Account reopened.");
+    await waitFor(() =>
+      expect(within(rowFor("Accounts", "Wallet Two")).getByText("Active")).toBeTruthy(),
+    );
+  });
+
+  // Fails if an account with an open subaccount can be closed from Entities.
+  it("refuses to close an account that still has an open subaccount", async () => {
+    const user = userEvent.setup();
+    const parent = await seed("Parent Bank", "bank");
+    await t.repos.ledger.insertAccount({
+      name: "Child Bank",
+      type: "ASSET",
+      subtype: "bank",
+      parent_id: parent.id,
+    });
+    render(<Host onBump={() => {}} />);
+    await showAccounts(user);
+    await user.click(
+      within(await waitFor(() => rowFor("Accounts", "Parent Bank"))).getByRole("button", {
+        name: "Close Parent Bank",
+      }),
+    );
+    await confirmClose(user);
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /Close its open subaccounts first: Child Bank/,
+    );
+    expect((await t.repos.ledger.getAccount(parent.id))?.archived).toBe(false);
+  });
+
+  // Fails if categories skip the close confirmation, the switch or the subcategory refusal.
+  it("closes a category with the same rules and a Show closed switch", async () => {
+    const user = userEvent.setup();
+    const parent = await t.repos.categories.insert({ name: "Parent Cat" });
+    await t.repos.categories.insert({ name: "Child Cat", parent_id: parent.id });
+    const solo = await t.repos.categories.insert({ name: "Solo Cat" });
+    render(<Host onBump={() => {}} />);
+    await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
+    await openTab(user, "Categories");
+    await user.click(screen.getByRole("checkbox", { name: "Show entities without activity" }));
+
+    await user.click(await screen.findByRole("button", { name: "Close Parent Cat" }));
+    await confirmClose(user, "category");
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /Close its open subcategories first: Child Cat/,
+    );
+
+    await user.click(
+      within(rowFor("Categories", "Solo Cat")).getByRole("button", { name: "Close Solo Cat" }),
+    );
+    await confirmClose(user, "category");
+    await screen.findByText("Category closed.");
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("table", { name: "Categories" })).queryByText("Solo Cat"),
+      ).toBeNull(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Show closed categories" }));
+    expect(
+      within(await waitFor(() => rowFor("Categories", "Solo Cat"))).getByText("Closed"),
+    ).toBeTruthy();
+    expect((await t.repos.ledger.getAccount(solo.id))?.archived).toBe(true);
+  });
+
+  // Fails if a payee's closed default is silently hidden or other closed accounts are offered.
+  it("lists a payee's closed default account marked (closed) and no other closed one", async () => {
+    const user = userEvent.setup();
+    const kept = await seed("Kept Bank", "bank");
+    const other = await seed("Other Bank", "bank");
+    await t.repos.payees.insert({ name: "Sample Payee", default_account_id: kept.id });
+    await t.repos.accounts.archive(kept.id);
+    await t.repos.accounts.archive(other.id);
+    render(<Host onBump={() => {}} />);
+    await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Show entities without activity" }),
+    );
+    await screen.findByRole("cell", { name: "Sample Payee" });
+    await user.click(
+      within(rowFor("Payees", "Sample Payee")).getByRole("button", { name: "Edit Sample Payee" }),
+    );
+    const picker = within(screen.getByRole("dialog", { name: "Edit payee" })).getByLabelText(
+      "Default account",
+    ) as HTMLSelectElement;
+    expect(picker.selectedOptions[0].textContent).toBe("Kept Bank (closed)");
+    expect(within(picker).queryByRole("option", { name: /Other Bank/ })).toBeNull();
+  });
+
+  // Fails if the database-locked message is lost when closing.
+  it("shows the database-locked message when the book is locked", async () => {
+    const user = userEvent.setup();
+    await seed("Locked Bank", "bank");
+    t.repos.ledger.updateAccount = async () => {
+      throw new DatabaseLockedError("database is locked");
+    };
+    render(<Host onBump={() => {}} />);
+    await showAccounts(user);
+    await user.click(
+      within(await waitFor(() => rowFor("Accounts", "Locked Bank"))).getByRole("button", {
+        name: "Close Locked Bank",
+      }),
+    );
+    await confirmClose(user);
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /^Database is locked by another program/,
+    );
   });
 });

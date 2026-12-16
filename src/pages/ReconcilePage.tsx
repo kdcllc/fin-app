@@ -28,6 +28,7 @@ import {
   Toast,
   TOAST_LONG_DURATION_MS,
 } from "../components";
+import { hasCheckColumn } from "./register/helpers";
 import {
   ReconciliationError,
   TransactionNotFoundError,
@@ -362,6 +363,7 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
     !(candidates ?? []).some((c) => c.reconcile_state === "c" && c.date <= session.statement_date);
 
   const accountType = account?.type ?? null;
+  const showCheck = account !== null && hasCheckColumn(account);
   const candidateColumns = useMemo<Array<DataTableColumn<ReconcileCandidate>>>(() => {
     const natural = (raw: number) =>
       accountType === null ? raw : naturalBalance(accountType, raw);
@@ -387,7 +389,7 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
       {
         id: "date",
         header: "Date",
-        width: "lg",
+        width: showCheck ? "md" : "lg",
         cell: (c) => (
           <>
             {c.date}
@@ -400,9 +402,19 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
       {
         id: "payee",
         header: "Payee",
-        width: "md",
+        width: showCheck ? "fill" : "md",
         cell: (c) => (c.payee_id === null ? "" : (payees.get(c.payee_id)?.name ?? "")),
       },
+      ...(showCheck
+        ? [
+            {
+              id: "check",
+              header: "Check #",
+              width: "sm" as const,
+              cell: (c: ReconcileCandidate) => c.check_number ?? "",
+            },
+          ]
+        : []),
       { id: "memo", header: "Memo", width: "fill", cell: (c) => c.memo ?? "" },
       {
         id: "amount",
@@ -412,7 +424,7 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
         cell: (c) => <Money cents={natural(c.amount_cents)} />,
       },
     ];
-  }, [accountType, payees, sessionDate, handleToggle]);
+  }, [accountType, showCheck, payees, sessionDate, handleToggle]);
 
   if (!loaded) {
     return (
@@ -424,6 +436,8 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
     );
   }
 
+  const closedReason = "This account is closed. Reopen it to start a reconciliation.";
+  const startBlocked = account?.archived === true && session === null;
   const difference = balances?.differenceCents ?? null;
   let finishReason: string | null = null;
   if (session !== null && !canFinish && !busy) {
@@ -460,6 +474,7 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
         onDismiss={() => setEmptyRecorded(null)}
       />
       {prefillNote !== null && <InlineAlert tone="info">{prefillNote}</InlineAlert>}
+      {startBlocked && <InlineAlert tone="info">{closedReason}</InlineAlert>}
 
       <Card title="Statement">
         <div className="reconcile-form">
@@ -488,7 +503,8 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
           </Field>
           <Button
             variant={session === null ? "primary" : "secondary"}
-            disabled={busy}
+            disabled={busy || startBlocked}
+            title={startBlocked ? closedReason : undefined}
             onClick={() => void handleStart()}
           >
             {session === null ? "Start" : "Update"}
@@ -558,7 +574,11 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
           ) : (
             <DataTable
               aria-label="Transactions to reconcile"
-              className="reconcile-candidates"
+              className={
+                showCheck
+                  ? "reconcile-candidates reconcile-candidates--check"
+                  : "reconcile-candidates"
+              }
               zebra
               columns={candidateColumns}
               rows={candidates}

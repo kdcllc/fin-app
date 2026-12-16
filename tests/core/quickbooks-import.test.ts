@@ -496,7 +496,8 @@ describe("plan transactions (full history)", () => {
     expect(plan.file_names).toEqual(["company.IIF"]);
     expect(plan.new_transactions.map((x) => x.key)).toEqual(["t1", "t3"]);
     expect(plan.new_transactions[0]).toMatchObject({
-      description: "Check #101: paint",
+      description: "Check: paint",
+      check_number: "101",
       payee_name: "Hardware Co",
       total_cents: 1_234,
     });
@@ -1075,7 +1076,8 @@ describe("commit", () => {
     const t1 = await t.repos.ledger.getTransaction(links[0].transaction_id);
     expect(t1).toMatchObject({
       date: "2026-04-01",
-      memo: "Check #101: paint",
+      memo: "Check: paint",
+      check_number: "101",
       source: "manual",
       payee_id: acme.id,
     });
@@ -1345,7 +1347,148 @@ describe("repository list lookups", () => {
         date: "2026-06-01",
         amount_cents: -100,
         memo: null,
+        check_number: null,
       },
     ]);
+  });
+});
+
+describe("check numbers (R4 non-matching cases)", () => {
+  async function descriptions(txns: QuickbooksTransaction[]) {
+    const b = book([acct("Checking", "bank"), acct("Utilities", "expense")], txns);
+    const plan = await planQuickbooksImport(t.repos, b, FULL);
+    return plan.new_transactions.map((x) => [x.description, x.check_number ?? null]);
+  }
+  const lines: [string, number][] = [
+    ["Checking", -500],
+    ["Utilities", 500],
+  ];
+
+  it("keeps the number in the description for other types, non-digit numbers and long numbers", async () => {
+    expect(
+      await descriptions([
+        txn("a", "2026-04-01", lines, { txn_type: "Deposit", num: "55" }),
+        txn("b", "2026-04-02", lines, { txn_type: "Check", num: "A12" }),
+        txn("c", "2026-04-03", lines, { txn_type: "Check", num: "1".repeat(21) }),
+        txn("d", "2026-04-04", lines, { txn_type: "Invoice", num: "1042", memo: "m" }),
+      ]),
+    ).toEqual([
+      ["Deposit #55", null],
+      ["Check #A12", null],
+      [`Check #${"1".repeat(21)}`, null],
+      ["Invoice #1042: m", null],
+    ]);
+  });
+
+  it("moves the number of every check type to the column, case-insensitively", async () => {
+    const types = ["CHECK", "bill payment (check)", "Bill Pmt -Check", "BILLPMT", "paycheck"];
+    const out = await descriptions(
+      types.map((txn_type, i) =>
+        txn(`t${i}`, `2026-04-0${i + 1}`, lines, { txn_type, num: `${100 + i}` }),
+      ),
+    );
+    expect(out).toEqual(types.map((type, i) => [type, `${100 + i}`]));
+  });
+});
+
+describe("re-import after migration 25 (version 24 book)", () => {
+  it("finds a check imported as `Check #101: paint` by its key, with no new row", async () => {
+    t.close();
+    // Raw SQL: the version 24 schema predates the code's column lists.
+    t = openTestDb({ upToVersion: 24 });
+    const root = (role: string) => `(SELECT id FROM accounts WHERE system_role = '${role}')`;
+    await t.db.execute(
+      `INSERT INTO accounts (id, name, type, subtype, parent_id) VALUES
+       (101, 'Checking', 'ASSET', 'bank', ${root("root_asset")}),
+       (103, 'Utilities', 'EXPENSE', NULL, ${root("root_expense")})`,
+    );
+    await t.db.execute(
+      "INSERT INTO quickbooks_imports (id, mode, file_names) VALUES (1, 'full_history', '[]')",
+    );
+    await t.db.execute(
+      `INSERT INTO quickbooks_import_accounts (qb_key, account_id, import_id) VALUES
+       ('${k("Checking")}', 101, 1), ('${k("Utilities")}', 103, 1)`,
+    );
+    await t.db.execute(
+      "INSERT INTO transactions (id, date, memo, source) VALUES (1, '2026-04-01', 'Check #101: paint', 'manual')",
+    );
+    await t.db.execute(
+      "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (1, 103, 1234), (1, 101, -1234)",
+    );
+    await t.db.execute(
+      "INSERT INTO quickbooks_import_txns (txn_key, transaction_id, import_id, linked) VALUES ('t1', 1, 1, 0)",
+    );
+    t.applyRemainingMigrations();
+    const [migrated] = await t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions WHERE id = 1",
+    );
+    expect(migrated).toEqual({ memo: "Check: paint", check_number: "101" });
+
+    const b = book(
+      [acct("Checking", "bank"), acct("Utilities", "expense")],
+      [
+        txn(
+          "t1",
+          "2026-04-01",
+          [
+            ["Checking", -1234],
+            ["Utilities", 1234],
+          ],
+          { txn_type: "Check", num: "101", memo: "paint" },
+        ),
+      ],
+    );
+    const before = await tableCounts();
+    const plan = await planQuickbooksImport(t.repos, b, FULL);
+    expect(plan.new_transactions).toEqual([]);
+    expect(plan.possible_duplicates).toEqual([]);
+    expect(plan.already_imported.map((a) => a.key)).toEqual(["t1"]);
+    expect(await tableCounts()).toEqual(before);
+  });
+});
+
+describe("check numbers in review texts", () => {
+  it("keeps the number in the description of a check that cannot be imported", async () => {
+    const b = book(
+      [acct("Checking", "bank"), acct("Utilities", "expense")],
+      [
+        txn(
+          "bad",
+          "2026-04-01",
+          [
+            ["Checking", -500],
+            ["Utilities", 400],
+          ],
+          { txn_type: "Check", num: "777", memo: "paint" },
+        ),
+      ],
+    );
+    const plan = await planQuickbooksImport(t.repos, b, FULL);
+    expect(plan.not_importable.map((n) => n.description)).toEqual(["Check #777: paint"]);
+  });
+
+  it("gives the stored check number of the existing side of a possible duplicate", async () => {
+    const checking = await existing("Checking", "ASSET", "bank");
+    const fuel = await existing("Fuel", "EXPENSE");
+    await t.repos.ledger.insertTransaction({
+      date: "2026-03-10",
+      memo: "Gas station",
+      check_number: "9001",
+      splits: [
+        { account_id: checking.id, amount_cents: -5_000 },
+        { account_id: fuel.id, amount_cents: 5_000 },
+      ],
+    });
+    const b = book(
+      [acct("Checking", "bank"), acct("Auto", "expense")],
+      [
+        txn("q0", "2026-03-11", [
+          ["Checking", -5_000],
+          ["Auto", 5_000],
+        ]),
+      ],
+    );
+    const plan = await planQuickbooksImport(t.repos, b, FULL);
+    expect(plan.possible_duplicates.map((d) => d.existing_check_number)).toEqual(["9001"]);
   });
 });

@@ -111,10 +111,12 @@ export interface TabPanelProps {
   idPrefix: string;
   id: string;
   selected: boolean;
+  /** Keep the children mounted (panel hidden) while not selected, so their state survives. Default false. */
+  keepMounted?: boolean;
   children: ReactNode;
 }
 
-export function TabPanel({ idPrefix, id, selected, children }: TabPanelProps) {
+export function TabPanel({ idPrefix, id, selected, keepMounted = false, children }: TabPanelProps) {
   return (
     <div
       role="tabpanel"
@@ -123,7 +125,7 @@ export function TabPanel({ idPrefix, id, selected, children }: TabPanelProps) {
       hidden={!selected}
       className="ui-tabpanel"
     >
-      {selected ? children : null}
+      {selected || keepMounted ? children : null}
     </div>
   );
 }

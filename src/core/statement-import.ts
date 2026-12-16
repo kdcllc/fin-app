@@ -3,6 +3,7 @@
  * suggestions), commit, history, undo and account/profile suggestions.
  * No SQL here; everything goes through `repos.statements` / `repos.ledger`. Money is integer cents.
  */
+import { CHECK_NUMBER_MAX_LENGTH, checkNumberFromDescription } from "./check-number";
 import type { LedgerAccount, Payee } from "./entities";
 import type { Repositories } from "./index";
 import { loadPayeeMatchContext, matchMany, type PayeeMatch } from "./payee-match";
@@ -44,9 +45,22 @@ function isEligibleTarget(account: LedgerAccount | null): account is LedgerAccou
   );
 }
 
-async function requireEligibleTarget(repos: Repositories, accountId: number): Promise<void> {
+async function requireEligibleTarget(
+  repos: Repositories,
+  accountId: number,
+): Promise<LedgerAccount> {
   const account = await repos.ledger.getAccount(accountId);
   if (!isEligibleTarget(account)) throw new StatementImportError(INELIGIBLE_ACCOUNT);
+  return account;
+}
+
+/** A bank or savings account keeps a check number in its own column; other accounts never get one read from a description. */
+function isCheckAccount(account: LedgerAccount | null): boolean {
+  return (
+    account !== null &&
+    account.type === "ASSET" &&
+    (account.subtype === "bank" || account.subtype === "savings")
+  );
 }
 
 /** Collapse internal whitespace and trim; empty becomes null. */
@@ -218,7 +232,7 @@ export async function planStatementImport(
   if (!Number.isInteger(window) || window < 0 || window > 31) {
     throw new StatementImportError("The match window must be a whole number of days from 0 to 31.");
   }
-  await requireEligibleTarget(repos, input.account_id);
+  const target = await requireEligibleTarget(repos, input.account_id);
   if (statement.currency !== null && statement.currency !== "USD") {
     throw new StatementImportError(
       `Statement currency ${statement.currency} is not supported; only USD statements can be imported.`,
@@ -254,6 +268,16 @@ export async function planStatementImport(
     }
     kept.push(line);
   }
+  // A bank or savings account: an empty check number is read from the description of a money-out
+  // line, in every format. A number from the file always wins; the description stays as it is.
+  if (isCheckAccount(target)) {
+    for (let i = 0; i < kept.length; i += 1) {
+      const line = kept[i];
+      if (line.amount_cents >= 0 || (line.check_number ?? "").trim() !== "") continue;
+      const found = checkNumberFromDescription(line.payee, { bareDigits: input.format === "pdf" });
+      if (found !== null) kept[i] = { ...line, check_number: found };
+    }
+  }
 
   const records = new Map<string, "created" | "linked" | "ignored">();
   if (kept.length > 0) {
@@ -272,20 +296,25 @@ export async function planStatementImport(
   const status = new Map<string, "new" | "match" | "already_imported" | "ignored_before">();
   const matches = new Map<string, PlanMatch>();
   const toMatch: StatementLine[] = [];
-  const keptByKey = new Map(kept.map((l) => [l.line_key, l]));
-  // A record under a line's previous key may belong to another line of this statement that has
-  // that key now. Had both been imported before, the other line's own previous key is recorded too.
-  const previousRecord = (key: string) => {
-    const owner = keptByKey.get(key);
-    const ownerKey = owner?.previous_line_key;
-    const taken = owner !== undefined && (ownerKey === undefined || !records.has(ownerKey));
-    return taken ? undefined : records.get(key);
+  // Each record stands for one line. A line takes the record under its own key; a line without one
+  // takes the record under its previous key, when the line holding it can move to its own previous.
+  const holders = new Map<string, StatementLine>();
+  for (const line of kept) if (records.has(line.line_key)) holders.set(line.line_key, line);
+  const takePrevious = (line: StatementLine, tried: Set<string>): boolean => {
+    const key = line.previous_line_key;
+    if (key === undefined || !records.has(key) || tried.has(key)) return false;
+    tried.add(key);
+    const holder = holders.get(key);
+    if (holder !== undefined && !takePrevious(holder, tried)) return false;
+    holders.set(key, line);
+    return true;
   };
+  for (const line of kept) if (!records.has(line.line_key)) takePrevious(line, new Set());
+  const recordOf = new Map([...holders].map(([key, line]) => [line.line_key, records.get(key)]));
   let oppositeCount = 0;
   for (const line of kept) {
-    let rec = records.get(line.line_key);
-    if (rec === undefined && line.previous_line_key !== undefined) {
-      rec = previousRecord(line.previous_line_key);
+    const rec = recordOf.get(line.line_key);
+    if (!records.has(line.line_key) && line.previous_line_key !== undefined) {
       const before = pdfKeyCents(line.previous_line_key);
       if (
         (rec === "created" || rec === "linked") &&
@@ -520,6 +549,9 @@ export async function commitStatementImport(
     aliases.push({ alias_key, payee });
   }
 
+  const statementAccount = await repos.ledger.getAccount(plan.account_id);
+  const statementIsBank = isCheckAccount(statementAccount);
+
   const result = await repos.statements.commitImport({
     account_id: plan.account_id,
     format: plan.format,
@@ -553,12 +585,23 @@ export async function commitStatementImport(
     created: created.map((c) => {
       const payee = refOf(c);
       const { check_number: check, memo } = c.line;
+      // A bank or savings account keeps the number in its own column; anything else (or a number
+      // that does not fit) keeps it in the memo so it is never dropped.
+      const stored = check === null ? null : check.trim() === "" ? null : check.trim();
+      const inColumn =
+        stored !== null && statementIsBank && stored.length <= CHECK_NUMBER_MAX_LENGTH;
       return {
         line_key: c.line.line_key,
         date: c.line.date,
         amount_cents: c.line.amount_cents,
         payee,
-        memo: check === null ? memo : memo === null ? `Check ${check}` : `Check ${check} — ${memo}`,
+        memo:
+          inColumn || check === null
+            ? memo
+            : memo === null
+              ? `Check ${check}`
+              : `Check ${check} — ${memo}`,
+        check_number: inColumn ? stored : null,
         counterpart_account_id: c.counterpart,
       };
     }),

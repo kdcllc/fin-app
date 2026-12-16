@@ -267,7 +267,7 @@ describe("stage validation", () => {
       /before.account_id/,
     );
     await t.repos.ledger.updateAccount(dining, { archived: true });
-    await expect(stage([await recat(txFood, 1, food, dining)])).rejects.toThrow(/archived/);
+    await expect(stage([await recat(txFood, 1, food, dining)])).rejects.toThrow(/is closed/);
     expect(await setCount()).toBe(0);
   });
 
@@ -304,7 +304,7 @@ describe("stage validation", () => {
 
   it("refuses assign_tax_line on an archived account", async () => {
     await t.repos.ledger.updateAccount(food, { archived: true });
-    await refuses([taxItem(food, null, taxA)], 'Item index 0: account "Food" is archived.');
+    await refuses([taxItem(food, null, taxA)], 'Item index 0: account "Food" is closed.');
   });
 
   it("refuses an archived tax line", async () => {
@@ -1006,5 +1006,203 @@ describe("describeChangeItem", () => {
       { label: "Mark split cleared", before: "Not cleared", after: "Cleared" },
     ]);
     expect(JSON.stringify(out)).not.toMatch(/12345/);
+  });
+});
+
+describe("check numbers through change sets", () => {
+  async function setNumber(txId: number, memo: string | null, check: string | null): Promise<void> {
+    await t.db.execute("UPDATE transactions SET memo = ?, check_number = ? WHERE id = ?", [
+      memo,
+      check,
+      txId,
+    ]);
+  }
+  async function row(txId: number) {
+    const tx = (await t.repos.ledger.getTransaction(txId))!;
+    return { memo: tx.memo, check_number: tx.check_number };
+  }
+
+  it("keeps the number through recategorize commit and undo", async () => {
+    await setNumber(txFood, "orig", "1042");
+    const set = await commitChangeSet(
+      t.repos,
+      (await stageAccept([await recat(txFood, 1, food, dining)])).id,
+    );
+    expect(set.status).toBe("committed");
+    expect(
+      (await t.repos.ledger.getTransaction(txFood))!.splits.map((s) => s.account_id),
+    ).toContain(dining);
+    expect(await row(txFood)).toEqual({ memo: "orig", check_number: "1042" });
+    await undoChangeSet(t.repos, set.id);
+    expect(await row(txFood)).toEqual({ memo: "orig", check_number: "1042" });
+  });
+
+  it("keeps the number through a memo edit commit and undo", async () => {
+    await setNumber(txFood, "orig", "1042");
+    const set = await stageAccept([txMemo(txFood, "orig", "changed")]);
+    await commitChangeSet(t.repos, set.id);
+    expect(await row(txFood)).toEqual({ memo: "changed", check_number: "1042" });
+    await undoChangeSet(t.repos, set.id);
+    expect(await row(txFood)).toEqual({ memo: "orig", check_number: "1042" });
+  });
+
+  describe("proposal made after the upgrade is written and undone exactly", () => {
+    it.each([
+      ["Check 1042", "1042"],
+      ["Check 77", "77"],
+      ["Check #1042", "1042"],
+      ["Deposit for invoice #1042", "1042"],
+      ["Gift (#12)", "12"],
+    ])("memo %s with number %s", async (memo, number) => {
+      await setNumber(txFood, memo, number);
+      const set = await stageAccept([txMemo(txFood, memo, "Renamed")]);
+      await commitChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: "Renamed", check_number: number });
+      await undoChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo, check_number: number });
+    });
+
+    it("a written memo that holds the number text is kept as proposed", async () => {
+      await setNumber(txFood, "orig", "1042");
+      const set = await stageAccept([txMemo(txFood, "orig", "Paid invoice #1042: roof")]);
+      await commitChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: "Paid invoice #1042: roof", check_number: "1042" });
+      await undoChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: "orig", check_number: "1042" });
+    });
+  });
+
+  describe("proposal stored before migration 25 (memo `Check 1042 — Sample`)", () => {
+    const OLD = "Check 1042 — Sample";
+
+    it("staged: accepts, commits and undoes after the upgrade, keeping the number", async () => {
+      await setNumber(txFood, OLD, null);
+      const set = await stageAccept([txMemo(txFood, OLD, "Renamed")]);
+      await setNumber(txFood, "Sample", "1042"); // what migration 25 does to the book
+      await commitChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: "Renamed", check_number: "1042" });
+      await undoChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: "Sample", check_number: "1042" });
+    });
+
+    it("committed before the upgrade: undo brings the full old text back", async () => {
+      await setNumber(txFood, OLD, null);
+      const set = await stageAccept([txMemo(txFood, OLD, "Renamed")]);
+      await commitChangeSet(t.repos, set.id);
+      // Migration 25 finds no number text in "Renamed", so the book is unchanged by it.
+      await undoChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: OLD, check_number: null });
+    });
+
+    it("committed before the upgrade, edited to a form the migration cleaned: undo keeps the number", async () => {
+      await setNumber(txFood, "Check 1042", null);
+      const set = await stageAccept([txMemo(txFood, "Check 1042", "Check 1042 — Sample")]);
+      await commitChangeSet(t.repos, set.id);
+      await setNumber(txFood, "Sample", "1042");
+      await undoChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: null, check_number: "1042" });
+    });
+
+    it.each([
+      ["gnucash form", "Gift (#1042)", "Gift"],
+      ["quickbooks form", "Check #1042: Rent", "Check: Rent"],
+    ])("staged with the %s is accepted after the upgrade", async (_n, stored, cleaned) => {
+      await setNumber(txFood, stored, null);
+      const set = await stageAccept([txMemo(txFood, stored, "Renamed")]);
+      await setNumber(txFood, cleaned, "1042");
+      await commitChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: "Renamed", check_number: "1042" });
+    });
+
+    it("a memo changed by hand is still refused", async () => {
+      await setNumber(txFood, OLD, null);
+      const set = await stageAccept([txMemo(txFood, OLD, "Renamed")]);
+      await setNumber(txFood, "Typed by hand", "1042");
+      await expect(commitChangeSet(t.repos, set.id)).rejects.toThrow(StaleChangeError);
+      expect(await row(txFood)).toEqual({ memo: "Typed by hand", check_number: "1042" });
+    });
+
+    it("no check number: the stored memo is written back unchanged on undo", async () => {
+      await setNumber(txFood, OLD, null);
+      const set = await stageAccept([txMemo(txFood, OLD, "Renamed")]);
+      await commitChangeSet(t.repos, set.id);
+      await undoChangeSet(t.repos, set.id);
+      expect(await row(txFood)).toEqual({ memo: OLD, check_number: null });
+    });
+  });
+});
+
+describe("proposals stored on a version 24 book, through the real migration 25", () => {
+  const OLD = "Check 1042 — Sample";
+
+  /** Raw SQL: the version 24 schema predates the code's column lists. */
+  async function seedV24(
+    memo: string,
+    status: "staged" | "committed",
+    stored = OLD,
+  ): Promise<void> {
+    t.close();
+    t = openTestDb({ upToVersion: 24 });
+    const root = (role: string) => `(SELECT id FROM accounts WHERE system_role = '${role}')`;
+    await t.db.execute(
+      `INSERT INTO accounts (id, name, type, subtype, parent_id) VALUES
+       (101, 'Chk', 'ASSET', 'bank', ${root("root_asset")}),
+       (103, 'Misc', 'EXPENSE', NULL, ${root("root_expense")})`,
+    );
+    await t.db.execute(
+      "INSERT INTO statement_imports (id, account_id, format, source_file, content_hash) VALUES (1, 101, 'ofx', 'f.ofx', 'h')",
+    );
+    await t.db.execute("INSERT INTO transactions (id, date, memo) VALUES (1, '2026-01-05', ?)", [
+      memo,
+    ]);
+    await t.db.execute(
+      "INSERT INTO statement_import_lines (import_id, account_id, line_key, action, transaction_id) VALUES (1, 101, 'a', 'created', 1)",
+    );
+    await t.db.execute(
+      "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (1, 103, 500), (1, 101, -500)",
+    );
+    await t.db.execute(
+      "INSERT INTO change_sets (id, title, origin, status, created_at) VALUES (1, 'T', 'agent', ?, '2026-01-06T00:00:00.000Z')",
+      [status],
+    );
+    await t.db.execute(
+      `INSERT INTO change_set_items (change_set_id, seq, kind, transaction_id, before_json, after_json, decision, applied)
+       VALUES (1, 1, 'edit_transaction_memo', 1, ?, ?, 'accepted', ?)`,
+      [
+        JSON.stringify({ memo: stored }),
+        JSON.stringify({ memo: "Renamed" }),
+        status === "committed" ? 1 : 0,
+      ],
+    );
+    t.applyRemainingMigrations();
+  }
+  async function row() {
+    const tx = (await t.repos.ledger.getTransaction(1))!;
+    return { memo: tx.memo, check_number: tx.check_number };
+  }
+
+  it("staged: migration cleans the memo, then commit and undo keep the number", async () => {
+    await seedV24(OLD, "staged");
+    expect(await row()).toEqual({ memo: "Sample", check_number: "1042" });
+    await commitChangeSet(t.repos, 1);
+    expect(await row()).toEqual({ memo: "Renamed", check_number: "1042" });
+    await undoChangeSet(t.repos, 1);
+    expect(await row()).toEqual({ memo: "Sample", check_number: "1042" });
+  });
+
+  it("staged with a memo holding two forms is accepted and undone to the book's real memo", async () => {
+    await seedV24("Check 101 — foo (#101)", "staged", "Check 101 — foo (#101)");
+    expect(await row()).toEqual({ memo: "foo (#101)", check_number: "101" });
+    await commitChangeSet(t.repos, 1);
+    expect(await row()).toEqual({ memo: "Renamed", check_number: "101" });
+    await undoChangeSet(t.repos, 1);
+    expect(await row()).toEqual({ memo: "foo (#101)", check_number: "101" });
+  });
+
+  it("committed before the upgrade: undo brings the full old text back", async () => {
+    await seedV24("Renamed", "committed");
+    expect(await row()).toEqual({ memo: "Renamed", check_number: null });
+    await undoChangeSet(t.repos, 1);
+    expect(await row()).toEqual({ memo: OLD, check_number: null });
   });
 });

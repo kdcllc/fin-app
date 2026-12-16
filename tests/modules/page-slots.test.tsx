@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import * as core from "../../src/core";
 import {
+  archiveBusiness,
   createBusiness,
   createCustomer,
   createDraft,
@@ -93,6 +94,30 @@ type User = ReturnType<typeof userEvent.setup>;
 
 let t: TestDb;
 let repos: Repositories;
+
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
+}
 
 beforeEach(() => {
   t = openTestDb();
@@ -243,7 +268,7 @@ function makeSettings(): AppSettings {
 }
 
 describe("settings slots", () => {
-  const nav = () => screen.getByRole("navigation", { name: "Settings sections" });
+  const tabs = () => screen.getByRole("tablist", { name: "Settings sections" });
 
   it("lists module sections after the core ones with their ids and landmarks", async () => {
     slots.modules = [
@@ -258,20 +283,22 @@ describe("settings slots", () => {
         ],
       }),
     ];
+    const user = userEvent.setup();
     render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
-    await screen.findByRole("heading", { name: "AI assistant", level: 2 });
+    await screen.findByRole("heading", { name: "Appearance", level: 2 });
     expect(
-      within(nav())
-        .getAllByRole("link")
+      within(tabs())
+        .getAllByRole("tab")
         .map((a) => a.textContent),
     ).toEqual(["Appearance", "Backups", "Updates", "Shared book", "AI assistant", "Alpha", "Beta"]);
+    await user.click(within(tabs()).getByRole("tab", { name: "Beta" }));
     const section = screen.getByRole("region", { name: "Beta" });
     expect(section.id).toBe("settings-beta");
     expect(section.getAttribute("tabindex")).toBe("-1");
     expect(within(section).getByRole("region", { name: "Beta body" })).toBeTruthy();
   });
 
-  it("jumps to a module section from the navigation", async () => {
+  it("opens a module section from its tab", async () => {
     const user = userEvent.setup();
     slots.modules = [
       fakeModule("alpha", {
@@ -281,8 +308,9 @@ describe("settings slots", () => {
       }),
     ];
     render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
-    await user.click(await within(nav()).findByRole("link", { name: "Alpha" }));
-    expect(document.activeElement?.id).toBe("settings-alpha");
+    await user.click(await within(tabs()).findByRole("tab", { name: "Alpha" }));
+    expect(screen.getByRole("tab", { name: "Alpha" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("region", { name: "Alpha body" })).toBeTruthy();
   });
 
   it("shows the Business section with no business, and keeps the core sections on a slot error", async () => {
@@ -296,8 +324,13 @@ describe("settings slots", () => {
         onOpenPage={onOpenPage}
       />,
     );
+    expect(
+      within(await screen.findByRole("tablist"))
+        .getAllByRole("tab")
+        .at(-1)?.textContent,
+    ).toBe("Business");
+    await user.click(screen.getByRole("tab", { name: "Business" }));
     expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
-    expect(within(nav()).getAllByRole("link").at(-1)?.textContent).toBe("Business");
     await user.click(screen.getByRole("button", { name: "Set up your business" }));
     expect(onOpenPage).toHaveBeenCalledWith("business-settings");
   });
@@ -310,8 +343,10 @@ describe("settings slots", () => {
       }),
     ];
     render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
+    await userEvent.setup().click(await screen.findByRole("tab", { name: "Broken" }));
     expect((await screen.findByRole("alert")).textContent).toContain("brokenmod");
-    expect(screen.getByRole("heading", { name: "AI assistant", level: 2 })).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole("tab", { name: "Appearance" }));
+    expect(screen.getByRole("heading", { name: "Appearance", level: 2 })).toBeTruthy();
   });
 });
 
@@ -388,6 +423,7 @@ describe("register slots", () => {
       }),
     ];
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await screen.findByRole("toolbar", { name: "Register actions" });
     const labels = within(toolbar())
       .getAllByRole("button")
@@ -415,6 +451,7 @@ describe("register slots", () => {
       }),
     ];
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     const props = await screen.findByTestId("a-props");
     expect(props.textContent).toMatch(/^tx:null /);
     await selectRow(user, tx);
@@ -441,6 +478,7 @@ describe("register slots", () => {
       }),
     ];
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await screen.findByTestId("a-props");
     await user.click(tbButton("Done a"));
     expect(await screen.findByText("Done by a")).toBeTruthy();
@@ -459,6 +497,7 @@ describe("register slots", () => {
       }),
     ];
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await screen.findByTestId("a-props");
     expect(splitButton().disabled).toBe(false);
     await user.click(tbButton("Open a"));
@@ -482,12 +521,14 @@ describe("register slots", () => {
       }),
     ];
     const view = render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await screen.findByTestId("a-props");
     await user.click(tbButton("Open a"));
     await user.click(tbButton("Open b"));
     expect(splitButton().disabled).toBe(true);
 
     view.rerender(<RegisterPage repos={repos} initialAccountId={savings.id} />);
+    showAllDatesSoon();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "a dialog" })).toBeNull());
     expect(screen.queryByRole("dialog", { name: "b dialog" })).toBeNull();
     expect(splitButton().disabled).toBe(false);
@@ -506,6 +547,7 @@ describe("register slots", () => {
       }),
     ];
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await screen.findByTestId("a-props");
     await user.click(tbButton("Open a"));
     expect(splitButton().disabled).toBe(true);
@@ -519,12 +561,27 @@ describe("register slots", () => {
     expect(tbButton("Add transaction")).toBeTruthy();
   });
 
-  it("shows the disabled Apply to invoices button with no business", async () => {
+  it("shows neither business button with no business at all", async () => {
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await screen.findByRole("toolbar", { name: "Register actions" });
-    const apply = tbButton("Apply to invoices");
-    expect(apply.disabled).toBe(true);
-    expect(apply.title).toBe("Select a deposit into a business deposit account");
+    await waitFor(() => expect(tbButton("Add transaction")).toBeTruthy());
+    // Let the business lookups settle before checking that nothing appeared.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("button", { name: "Apply to invoices" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Business…" })).toBeNull();
+  });
+
+  it("shows both once a business exists, even an archived one", async () => {
+    const archived = await createBusiness(repos, { name: "Old Shop", payment_terms_days: 30 });
+    await archiveBusiness(repos, archived.id, true);
+    render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
+    const apply = await screen.findByRole("button", { name: "Apply to invoices" });
+    expect((apply as HTMLButtonElement).title).toBe(
+      "Select a deposit into a business deposit account",
+    );
+    expect(await screen.findByRole("button", { name: "Business…" })).toBeTruthy();
   });
 });
 
@@ -564,6 +621,7 @@ describe("register with the Business action", () => {
       return actual(r, id);
     });
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await screen.findByTestId(`balance-${dep.id}`);
 
     let release!: () => void;
@@ -594,6 +652,7 @@ describe("register with the Business action", () => {
       return actual(r, id);
     });
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await selectRow(user, dep);
     await waitFor(() => expect(tbButton("Apply to invoices").disabled).toBe(false));
     await user.click(tbButton("Apply to invoices"));
@@ -618,6 +677,7 @@ describe("register with the Business action", () => {
   it("does not run register shortcuts from inside the action dialog", async () => {
     const user = userEvent.setup();
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await selectRow(user, dep);
     await waitFor(() => expect(tbButton("Apply to invoices").disabled).toBe(false));
     await user.click(tbButton("Apply to invoices"));

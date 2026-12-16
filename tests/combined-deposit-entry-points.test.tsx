@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as core from "../src/core";
 import {
@@ -81,6 +81,30 @@ async function paidOf(invoiceId: number): Promise<number> {
   return (await getInvoiceDetail(repos, invoiceId))?.paid_cents ?? -1;
 }
 
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
+}
+
 beforeEach(async () => {
   t = openTestDb();
   repos = t.repos;
@@ -114,6 +138,7 @@ afterEach(() => {
 describe("register: Apply to invoices", () => {
   function renderRegister() {
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
   }
 
   const applyButton = () =>

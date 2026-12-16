@@ -792,7 +792,7 @@ describe("GnuCashPage Full import tab", () => {
     expect(screen.getByText("Expenses — maps to fin-app Expenses")).toBeTruthy();
     expect(screen.getByText("Assets — maps to fin-app Assets")).toBeTruthy();
     expect(screen.getByText("Opening Balances — maps to fin-app Opening Balances")).toBeTruthy();
-    expect(screen.getByText("Savings — parent: top level [archived]")).toBeTruthy();
+    expect(screen.getByText("Savings — parent: top level [closed]")).toBeTruthy();
     expect(screen.getByText("Other Shop")).toBeTruthy();
     expect(screen.getByText("price: USD/EUR — prices are not imported")).toBeTruthy();
 
@@ -1154,7 +1154,7 @@ describe("GnuCashPage Full import tab", () => {
     expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
   });
 
-  it("confirms before clearing the link of an archived account", async () => {
+  it("confirms before clearing the link of a closed account", async () => {
     const acc = await t.repos.accounts.insert({
       name: "Old Checking",
       kind: "checking",
@@ -1164,12 +1164,25 @@ describe("GnuCashPage Full import tab", () => {
     await openMapping(MAPPING_BOOK);
 
     await userEventInstance.click(
-      within(rowOf("Old Checking")).getByRole("button", { name: /^Clear link for/ }),
+      within(rowOf("Old Checking (closed)")).getByRole("button", { name: /^Clear link for/ }),
     );
     expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
     expect(await guidOf(acc.id)).toBe("gc-checking");
     await userEventInstance.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await guidOf(acc.id)).toBe("gc-checking");
+  });
+
+  it("still lists a closed account in the mapping table, marked (closed)", async () => {
+    const acc = await t.repos.accounts.insert({
+      name: "Old Savings",
+      kind: "checking",
+      gnucash_guid: "gc-checking",
+    });
+    await t.repos.ledger.archiveAccount(acc.id);
+    await openMapping(MAPPING_BOOK);
+    expect(
+      within(rowOf("Old Savings (closed)")).getByRole("button", { name: /^Clear link for/ }),
+    ).toBeTruthy();
   });
 
   it("does not list placeholder, INCOME or ROOT GnuCash accounts as unmapped", async () => {
@@ -1306,7 +1319,7 @@ describe("GnuCashPage Full import tab", () => {
     await screen.findByText(warning);
   });
 
-  it("lists an archived candidate last, labelled (archived), and choosing it matches", async () => {
+  it("lists a closed candidate last, labelled (closed), and choosing it matches", async () => {
     const old = await t.repos.accounts.insert({ name: "Visa", kind: "credit", last4: "4417" });
     await t.repos.accounts.archive(old.id);
     await t.repos.accounts.insert({ name: "Spare", kind: "credit" });
@@ -1316,20 +1329,20 @@ describe("GnuCashPage Full import tab", () => {
       screen.getByRole("combobox", { name: "Match for Visa 4417" }) as HTMLSelectElement;
     expect(Array.from(select().options).map((o) => o.textContent)).toEqual([
       "Spare",
-      "Visa (archived)",
+      "Visa (closed)",
       "Create new",
     ]);
     await userEventInstance.selectOptions(select(), String(old.id));
     await waitFor(() => expect(select().value).toBe(String(old.id)));
   });
 
-  it("warns about an archived look-alike on Create new and clears once it is chosen", async () => {
+  it("warns about a closed look-alike on Create new and clears once it is chosen", async () => {
     const old = await t.repos.accounts.insert({ name: "Visa", kind: "credit", last4: "4417" });
     await t.repos.accounts.archive(old.id);
     await openFullImport(makeBook([bookAcct("Visa 4417", "CREDIT")]));
     await loadBook();
     const warning =
-      "An archived fin-app account “Visa” exists — its payments won't be checked for duplicates unless you choose it above.";
+      "A closed fin-app account “Visa” exists — its payments won't be checked for duplicates unless you choose it above.";
     await screen.findByText(warning);
     await userEventInstance.selectOptions(
       screen.getByRole("combobox", { name: "Match for Visa 4417" }),
@@ -1338,13 +1351,13 @@ describe("GnuCashPage Full import tab", () => {
     await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
   });
 
-  it("does not fire the duplicate-name warning for an archived same-name candidate", async () => {
+  it("does not fire the duplicate-name warning for a closed same-name candidate", async () => {
     const old = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
     await t.repos.accounts.archive(old.id);
     await openFullImport(makeBook([bookAcct("Checking", "BANK")]));
     await loadBook();
     await screen.findByText(
-      "An archived fin-app account “Checking” exists — its payments won't be checked for duplicates unless you choose it above.",
+      "A closed fin-app account “Checking” exists — its payments won't be checked for duplicates unless you choose it above.",
     );
     expect(screen.queryByText(/already has an account named/)).toBeNull();
   });

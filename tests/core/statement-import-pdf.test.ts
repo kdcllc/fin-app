@@ -4,6 +4,7 @@ import {
   StatementParseError,
   commitStatementImport,
   listStatementImports,
+  parsePdfText,
   parseStatementFile,
   planStatementImport,
   undoStatementImport,
@@ -232,5 +233,145 @@ describe("PDF statements through statement-import", () => {
     await commitStatementImport(t.repos, await planPdf(OK_GATE), { lines: {} });
     const again = await planPdf(OK_GATE);
     expect(again.lines.map((l) => l.status)).toEqual(["already_imported", "already_imported"]);
+  });
+
+  describe("check numbers read from descriptions", () => {
+    const rows = [
+      ["2024-01-05", -2500, "CHECK 1042"],
+      ["2024-01-06", -1000, "1043*"],
+      ["2024-01-07", -1500, "CHECKCARD PURCHASE EXAMPLE STORE"],
+      ["2024-01-08", 5500, "Check deposit 55"],
+    ] as const;
+    const pdfStatement = (
+      lines: readonly (readonly [string, number, string])[],
+    ): AccountStatement => ({
+      ...statement(),
+      lines: lines.map(([date, cents, payee], i) =>
+        line(`pdf:${date}:${cents}:0000000${i}:0`, date, cents, payee),
+      ),
+    });
+    const planFor = (
+      lines: readonly (readonly [string, number, string])[],
+      accountId = checking.id,
+    ) =>
+      planStatementImport(t.repos, {
+        account_id: accountId,
+        format: "pdf",
+        source_file: "jan.pdf",
+        content_hash: "pdfhash",
+        statement: pdfStatement(lines),
+        pdf: meta(OK_GATE),
+      });
+
+    it("fills 1042 and 1043 and leaves a check card and a deposit alone, then stores them", async () => {
+      const p = await planFor(rows);
+      expect(p.lines.map((l) => l.check_number)).toEqual(["1042", "1043", null, null]);
+      expect(p.lines.map((l) => l.payee)).toEqual(rows.map((r) => r[2]));
+      await commitStatementImport(t.repos, p, { lines: {} });
+      const stored = await t.db.select<{ memo: string | null; check_number: string | null }>(
+        "SELECT memo, check_number FROM transactions ORDER BY date",
+      );
+      expect(stored).toEqual([
+        { memo: null, check_number: "1042" },
+        { memo: null, check_number: "1043" },
+        { memo: null, check_number: null },
+        { memo: null, check_number: null },
+      ]);
+    });
+
+    it("fills nothing on a credit card account", async () => {
+      const l = t.repos.ledger;
+      const liabilityRoot = await l.getSystemAccount("root_liability");
+      if (!liabilityRoot) throw new Error("root");
+      const card = await l.insertAccount({
+        name: "Card",
+        type: "LIABILITY",
+        subtype: "credit_card",
+        parent_id: liabilityRoot.id,
+      });
+      const p = await planFor(rows, card.id);
+      expect(p.lines.map((l2) => l2.check_number)).toEqual([null, null, null, null]);
+    });
+
+    it("gives a money-in line none, and the number once it is money out", async () => {
+      const incoming = await planFor([["2024-01-09", 4400, "CHECK 1044"]]);
+      expect(incoming.lines[0].check_number).toBeNull();
+      const switched = await planFor([["2024-01-09", -4400, "CHECK 1044"]]);
+      expect(switched.lines[0].check_number).toBe("1044");
+    });
+
+    it("never adds the number to the memo of a line whose number came from its description", async () => {
+      const p = await planFor([["2024-01-05", -2500, "CHECK 1042"]]);
+      await commitStatementImport(t.repos, p, { lines: {} });
+      const [row] = await t.db.select<{ memo: string | null }>("SELECT memo FROM transactions");
+      expect(row.memo).toBeNull();
+    });
+  });
+
+  it("keeps the PDF line key recorded before the change, and recognises a record under it", async () => {
+    const run = (text: string, x: number, y: number) => ({
+      text,
+      x,
+      y,
+      width: text.length * 6,
+      height: 10,
+      font_size: 10,
+    });
+    const runs = [
+      run("First Example Bank", 40, 40),
+      run("Statement Period 01/01/2024 - 01/31/2024", 40, 80),
+      run("Beginning Balance", 120, 120),
+      run("1,000.00", 480, 120),
+      run("Date", 40, 150),
+      run("Description", 120, 150),
+      run("Debit", 330, 150),
+      run("Credit", 400, 150),
+      run("Balance", 480, 150),
+      run("01/05/2024", 40, 170),
+      run("CHECK 1042", 120, 170),
+      run("45.00", 335, 170),
+      run("955.00", 480, 170),
+      run("Ending Balance", 120, 230),
+      run("955.00", 480, 230),
+    ];
+    const out = parsePdfText(
+      {
+        page_count: 1,
+        pages: [{ index: 0, width: 612, height: 792, runs }],
+        has_text_layer: true,
+        sha256: "ab".repeat(32),
+      },
+      {},
+    );
+    if (out.status !== "ok") throw new Error(out.status);
+    // Recorded from the code before the check column existed.
+    expect(out.statement.lines.map((l) => l.line_key)).toEqual(["pdf:2024-01-05:-4500:1e50ed66:0"]);
+    await commitStatementImport(
+      t.repos,
+      await planStatementImport(t.repos, {
+        account_id: checking.id,
+        format: "pdf",
+        source_file: "jan.pdf",
+        content_hash: "pdfhash",
+        statement: out.statement,
+        pdf: meta(OK_GATE),
+      }),
+      { lines: {} },
+    );
+    const again = await planStatementImport(t.repos, {
+      account_id: checking.id,
+      format: "pdf",
+      source_file: "jan.pdf",
+      content_hash: "pdfhash",
+      statement: out.statement,
+      pdf: meta(OK_GATE),
+    });
+    expect(again.lines.map((l) => [l.status, l.check_number])).toEqual([
+      ["already_imported", "1042"],
+    ]);
+    const [row] = await t.db.select<{ check_number: string | null }>(
+      "SELECT check_number FROM transactions",
+    );
+    expect(row.check_number).toBe("1042");
   });
 });

@@ -5,6 +5,9 @@ import {
   CHART_TOKEN_SOURCES,
   PDF_EXPORT_BACKGROUND,
   buildChartOption,
+  buildExpenseChartOption,
+  buildProfitLossChartOption,
+  topExpenseBars,
   chartThemeTokens,
   formatReportDollars,
   type ChartTheme,
@@ -122,5 +125,180 @@ describe("chart colour constants mirror tokens", () => {
     expect(
       buildChartOption(SAMPLE_ROWS, { dimension: "category", grain: "all" }, "dark").color,
     ).toEqual(dark);
+  });
+});
+
+describe("business chart options", () => {
+  const month = (m: string, income: number, expense: number) => ({
+    month: m,
+    income_cents: income,
+    expense_cents: expense,
+    profit_cents: income - expense,
+  });
+
+  it("draws income and expenses as bars and profit as a line, in integer cents", () => {
+    const months = [month("2026-01", 10_000, 2_500), month("2026-02", 0, 4_000)];
+    const option = buildProfitLossChartOption(months, "light");
+    const series = option.series as Array<{ type: string; name: string; data: number[] }>;
+    expect(series.map((s) => [s.name, s.type])).toEqual([
+      ["Income", "bar"],
+      ["Expenses", "bar"],
+      ["Profit", "line"],
+    ]);
+    expect(series[0].data).toEqual([10_000, 0]);
+    expect(series[1].data).toEqual([2_500, 4_000]);
+    expect(series[2].data).toEqual([7_500, -4_000]);
+  });
+
+  it("makes the series differ by more than colour", () => {
+    const option = buildProfitLossChartOption([month("2026-01", 1, 1)], "light");
+    const series = option.series as Array<{
+      itemStyle?: { decal?: { symbol?: string } };
+      symbol?: string;
+      lineStyle?: { type?: string };
+    }>;
+    expect(series[1].itemStyle?.decal?.symbol).toBe("rect");
+    expect(series[2].symbol).toBe("diamond");
+    expect(series[2].lineStyle?.type).toBe("dashed");
+    expect((option.aria as { decal?: { show?: boolean } }).decal?.show).toBe(true);
+  });
+
+  it("keeps the month labels off the zero line so negative profit stays readable", () => {
+    const option = buildProfitLossChartOption([month("2026-01", 0, 5_000)], "dark");
+    const x = option.xAxis as { axisLine: { onZero: boolean } };
+    expect(x.axisLine.onZero).toBe(false);
+    const profit = (option.series as Array<{ markLine?: { data: Array<{ yAxis: number }> } }>)[2];
+    expect(profit.markLine?.data).toEqual([{ yAxis: 0 }]);
+    const y = option.yAxis as { axisLabel: { formatter: (v: number) => string } };
+    // R3: whole-dollar ticks carry no cents.
+    expect(y.axisLabel.formatter(-5_000)).toBe("-$50");
+  });
+
+  it("builds twelve all-zero months without error", () => {
+    const zero = Array.from({ length: 12 }, (_, i) =>
+      month(`2026-${String(i + 1).padStart(2, "0")}`, 0, 0),
+    );
+    const series = buildProfitLossChartOption(zero, "light").series as Array<{ data: number[] }>;
+    for (const s of series) expect(s.data).toEqual(new Array(12).fill(0));
+  });
+
+  it("never puts axis ticks at fractions of a cent, and keeps dollar ticks from overlapping", () => {
+    const profit = buildProfitLossChartOption([month("2026-01", 0, 0)], "light");
+    const expense = buildExpenseChartOption([{ label: "A", total_cents: 0 }], "light");
+    for (const axis of [profit.yAxis, expense.xAxis] as Array<{
+      minInterval: number;
+      axisLabel: { hideOverlap: boolean };
+    }>) {
+      expect(axis.minInterval).toBe(1);
+      expect(axis.axisLabel.hideOverlap).toBe(true);
+    }
+  });
+
+  it("writes bar amounts and tooltips with separators and cents, and whole-dollar ticks without cents", () => {
+    const months = [month("2026-01", 540_000, 100_000)];
+    const profit = buildProfitLossChartOption(months, "light");
+    const tip = (profit.tooltip as { valueFormatter: (v: number) => string }).valueFormatter;
+    expect(tip(540_000)).toBe("$5,400.00");
+    expect(tip(-125_000)).toBe("-$1,250.00");
+    const y = profit.yAxis as {
+      interval: number;
+      axisLabel: { formatter: (v: number) => string };
+    };
+    expect(y.interval % 100).toBe(0);
+    expect(y.axisLabel.formatter(100_000)).toBe("$1,000");
+    expect(y.axisLabel.formatter(-100_000)).toBe("-$1,000");
+
+    const expense = buildExpenseChartOption([{ label: "A:B", total_cents: 540_000 }], "light");
+    const series = (
+      expense.series as Array<{ label: { formatter: (p: { value: number }) => string } }>
+    )[0];
+    expect(series.label.formatter({ value: 540_000 })).toBe("$5,400.00");
+    const x = expense.xAxis as { axisLabel: { formatter: (v: number) => string } };
+    expect(x.axisLabel.formatter(300_000)).toBe("$3,000");
+  });
+
+  it("keeps cents on the ticks when the step is not a whole number of dollars", () => {
+    const profit = buildProfitLossChartOption([month("2026-01", 150, 0)], "light");
+    const y = profit.yAxis as { interval: number; axisLabel: { formatter: (v: number) => string } };
+    expect(y.interval % 100).not.toBe(0);
+    expect(y.axisLabel.formatter(50)).toBe("$0.50");
+  });
+
+  it("starts and ends the axis on a multiple of the tick step, so zero is a tick and no label is rounded", () => {
+    for (const [income, expense] of [
+      [100_000, 320_000],
+      [0, 335],
+      [0, 0],
+    ]) {
+      const option = buildProfitLossChartOption([month("2026-01", income, expense)], "light");
+      const y = option.yAxis as { interval: number; min: number; max: number };
+      expect(Math.abs(y.min % y.interval)).toBe(0);
+      expect(y.max % y.interval).toBe(0);
+      expect(y.min).toBeLessThanOrEqual(income - expense);
+      expect(y.max).toBeGreaterThan(0);
+    }
+  });
+
+  it("leaves the personal charts as they were", () => {
+    const option = buildChartOption(
+      [{ groupLabel: "A", periodKey: "2026-01", total_cents: 540_000 } as never],
+      { dimension: "payee", grain: "all" },
+      "light",
+    );
+    const tip = (option.tooltip as { valueFormatter: (v: number) => string }).valueFormatter;
+    expect(tip(540_000)).toBe("$5400.00");
+    const y = option.yAxis as { axisLabel: { formatter: (v: number) => string } };
+    expect(y.axisLabel.formatter(540_000)).toBe("$5400.00");
+  });
+
+  it("leaves room on the right of the expense bars for the amount label", () => {
+    const option = buildExpenseChartOption([{ label: "A", total_cents: 23_962_900 }], "light");
+    expect((option.grid as { right: number }).right).toBe(80);
+  });
+
+  it("themes the options from the tokens", () => {
+    const light = buildProfitLossChartOption([], "light");
+    const dark = buildProfitLossChartOption([], "dark");
+    expect(light.backgroundColor).toBe(chartThemeTokens("light").background);
+    expect(dark.backgroundColor).toBe(chartThemeTokens("dark").background);
+  });
+
+  it("keeps the top 8 expense categories and folds the rest into Other", () => {
+    const items = Array.from({ length: 11 }, (_, i) => ({
+      label: `Expenses:Cat ${i}`,
+      total_cents: (i + 1) * 100,
+    }));
+    const bars = topExpenseBars(items, 8);
+    expect(bars).toHaveLength(9);
+    expect(bars.slice(0, 8).map((b) => b.total_cents)).toEqual([
+      1100, 1000, 900, 800, 700, 600, 500, 400,
+    ]);
+    expect(bars[8]).toEqual({ label: "Other", total_cents: 300 + 200 + 100 });
+  });
+
+  it("does not add Other for 8 or fewer categories and sorts largest first", () => {
+    const bars = topExpenseBars(
+      [
+        { label: "B", total_cents: 5 },
+        { label: "A", total_cents: 9 },
+      ],
+      8,
+    );
+    expect(bars.map((b) => b.label)).toEqual(["A", "B"]);
+  });
+
+  it("builds the expense chart with the largest bar on top and the full path in the tooltip data", () => {
+    const option = buildExpenseChartOption(
+      [
+        { label: "Expenses:Office:Paper", total_cents: 900 },
+        { label: "Other", total_cents: 100 },
+      ],
+      "light",
+    );
+    const y = option.yAxis as { inverse: boolean; data: string[] };
+    expect(y.inverse).toBe(true);
+    expect(y.data).toEqual(["Paper", "Other"]);
+    const series = option.series as Array<{ data: Array<{ name: string; value: number }> }>;
+    expect(series[0].data[0]).toEqual({ name: "Expenses:Office:Paper", value: 900 });
   });
 });

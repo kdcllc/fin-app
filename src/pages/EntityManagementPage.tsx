@@ -8,6 +8,7 @@ import {
   ForeignKeyViolationError,
   PayeeMergeError,
   ValidationError,
+  reopenAccount,
   type Account,
   type Category,
   type EntityActivity,
@@ -47,6 +48,7 @@ import { EntitySearchBox } from "./entities/EntitySearchBox";
 import { EntityPeriodControl } from "./entities/EntityPeriodControl";
 import { EntityTransactionsPane } from "./entities/EntityTransactionsPane";
 import { AccountDetailsDialog, type AccountDetailsTarget } from "./accounts/AccountDetailsDialog";
+import { CloseAccountDialog } from "./accounts/CloseAccountDialog";
 import { useBookReadOnly } from "../book-access";
 import { useAccountChangeSync } from "../account-changes";
 import { describeSubtype } from "./accounts/account-utils";
@@ -156,6 +158,11 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   const [formDialog, setFormDialog] = useState<Exclude<EntityKind, "account"> | null>(null);
   const [accountTarget, setAccountTarget] = useState<AccountDetailsTarget | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [closeTarget, setCloseTarget] = useState<{
+    kind: EntityKind;
+    account: LedgerAccount;
+  } | null>(null);
+  const [showClosed, setShowClosed] = useState({ account: false, category: false });
 
   const [payees, setPayees] = useState<Payee[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -207,11 +214,6 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         ? "Choose two different payees."
         : null;
 
-  const activeAccounts = useMemo(() => accounts.filter((account) => !account.archived), [accounts]);
-  const activeCategories = useMemo(
-    () => categories.filter((category) => !category.archived),
-    [categories],
-  );
   const activePayees = useMemo(() => payees.filter((payee) => !payee.archived), [payees]);
   const categoryNames = useMemo(
     () => new Map(categories.map((category) => [category.id, category.name])),
@@ -236,10 +238,14 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [payees, activityMaps, showInactive],
   );
+  const visibleCategories = useMemo(
+    () => (showClosed.category ? categories : categories.filter((category) => !category.archived)),
+    [categories, showClosed.category],
+  );
   const scopedCategories = useMemo(
-    () => scope(categories, activityMaps?.category),
+    () => scope(visibleCategories, activityMaps?.category),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [categories, activityMaps, showInactive],
+    [visibleCategories, activityMaps, showInactive],
   );
   const filteredPayees = useMemo(
     () => scopedPayees.filter((payee) => matchesSearch(queries.payee, [payee.name])),
@@ -247,8 +253,12 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   );
   const filteredAccounts = useMemo(
     () =>
-      accounts.filter((account) => matchesSearch(queries.account, [account.name, account.last4])),
-    [accounts, queries.account],
+      accounts.filter(
+        (account) =>
+          (showClosed.account || !account.archived) &&
+          matchesSearch(queries.account, [account.name, account.last4]),
+      ),
+    [accounts, queries.account, showClosed.account],
   );
   const filteredCategories = useMemo(
     () =>
@@ -501,20 +511,40 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     setFormDialog("category");
   }
 
-  function archiveEntity(kind: EntityKind, id: number) {
+  function archivePayee(id: number) {
     void run(async () => {
-      if (kind === "payee") {
-        if (!(await repos.payees.archive(id))) throw new Error("Payee not found.");
-        setStatus("Payee archived.");
-      } else if (kind === "account") {
-        if (!(await repos.accounts.archive(id))) throw new Error("Account not found.");
-        setStatus("Account archived.");
-      } else {
-        if (!(await repos.categories.archive(id))) throw new Error("Category not found.");
-        setStatus("Category archived.");
-      }
+      if (!(await repos.payees.archive(id))) throw new Error("Payee not found.");
+      setStatus("Payee archived.");
+    });
+  }
+
+  /** Accounts and categories close through the shared confirmation, never directly. */
+  async function startClose(kind: Exclude<EntityKind, "payee">, id: number) {
+    setError(null);
+    setStatus(null);
+    try {
+      const account = await repos.ledger.getAccount(id);
+      if (account === null)
+        throw new Error(kind === "account" ? "Account not found." : "Category not found.");
+      setCloseTarget({ kind, account });
+    } catch (e) {
+      setError(toUiErrorMessage(e));
+    }
+  }
+
+  async function handleClosed(kind: EntityKind) {
+    setCloseTarget(null);
+    await reloadEntities();
+    notifyAccountChange();
+    setStatus(kind === "account" ? "Account closed." : "Category closed.");
+  }
+
+  function reopenEntity(kind: Exclude<EntityKind, "payee">, id: number) {
+    void run(async () => {
+      await reopenAccount(repos, id);
+      setStatus(kind === "account" ? "Account reopened." : "Category reopened.");
     }).then((ok) => {
-      if (ok && kind === "account") notifyAccountChange();
+      if (ok) notifyAccountChange();
     });
   }
 
@@ -556,15 +586,27 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         >
           Edit
         </Button>
-        {!archived && (
+        {kind === "payee" ? (
+          !archived && (
+            <Button
+              size="sm"
+              aria-label={`Archive ${name}`}
+              onClick={() => archivePayee(id)}
+              disabled={editDisabled}
+              title={editDisabled ? READ_ONLY_TITLE : undefined}
+            >
+              Archive
+            </Button>
+          )
+        ) : (
           <Button
             size="sm"
-            aria-label={`Archive ${name}`}
-            onClick={() => archiveEntity(kind, id)}
+            aria-label={`${archived ? "Reopen" : "Close"} ${name}`}
+            onClick={() => (archived ? reopenEntity(kind, id) : void startClose(kind, id))}
             disabled={editDisabled}
             title={editDisabled ? READ_ONLY_TITLE : undefined}
           >
-            Archive
+            {archived ? "Reopen" : "Close"}
           </Button>
         )}
         <Button
@@ -581,7 +623,8 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     );
   }
 
-  const statusText = (archived: boolean) => (archived ? "Archived" : "Active");
+  const statusText = (archived: boolean, closedWord = false) =>
+    archived ? (closedWord ? "Closed" : "Archived") : "Active";
 
   const activityColumns = <T extends { activity: EntityActivity | null }>(): Array<
     DataTableColumn<T>
@@ -630,7 +673,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       width: "sm",
       cell: (account) => (account.subtype === null ? "Not set" : describeSubtype(account.subtype)),
     },
-    { id: "status", header: "Status", width: "sm", cell: (a) => statusText(a.archived) },
+    { id: "status", header: "Status", width: "sm", cell: (a) => statusText(a.archived, true) },
     {
       id: "actions",
       header: "Actions",
@@ -659,7 +702,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         category.parent_id === null ? "-" : (categoryNames.get(category.parent_id) ?? "-"),
     },
     ...activityColumns<WithActivity<Category>>(),
-    { id: "status", header: "Status", width: "sm", cell: (c) => statusText(c.archived) },
+    { id: "status", header: "Status", width: "sm", cell: (c) => statusText(c.archived, true) },
     {
       id: "actions",
       header: "Actions",
@@ -761,6 +804,16 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
             title={scoped ? `${tableLabel(kind)} · ${periodLabel}` : tableLabel(kind)}
             actions={newButton(kind)}
           >
+            {kind !== "payee" && (
+              <Checkbox
+                label={kind === "account" ? "Show closed accounts" : "Show closed categories"}
+                checked={showClosed[kind]}
+                onChange={(event) => {
+                  const { checked } = event.currentTarget;
+                  setShowClosed((current) => ({ ...current, [kind]: checked }));
+                }}
+              />
+            )}
             {scoped && (
               <Checkbox
                 label="Show entities without activity"
@@ -840,7 +893,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     >
       <PageHeader
         title="Manage Entities"
-        subtitle="Create, edit, archive, delete, and merge your payees/accounts/categories."
+        subtitle="Create, edit, close or archive, delete, and merge your payees/accounts/categories."
       />
 
       <Toast
@@ -970,11 +1023,17 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
               }}
             >
               <option value="">(none)</option>
-              {activeAccounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
+              {accounts
+                .filter(
+                  (account) =>
+                    !account.archived || String(account.id) === payeeForm.defaultAccountId,
+                )
+                .map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                    {account.archived ? " (closed)" : ""}
+                  </option>
+                ))}
             </Select>
           </Field>
           <Field label="Default category">
@@ -986,11 +1045,17 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
               }}
             >
               <option value="">(none)</option>
-              {activeCategories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
+              {categories
+                .filter(
+                  (category) =>
+                    !category.archived || String(category.id) === payeeForm.defaultCategoryId,
+                )
+                .map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                    {category.archived ? " (closed)" : ""}
+                  </option>
+                ))}
             </Select>
           </Field>
           <Field label="Notes">
@@ -1053,17 +1118,36 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
               }}
             >
               <option value="">(none)</option>
-              {activeCategories
-                .filter((category) => category.id !== categoryForm.editingId)
+              {categories
+                .filter(
+                  (category) =>
+                    category.id !== categoryForm.editingId &&
+                    (!category.archived || String(category.id) === categoryForm.parentId),
+                )
                 .map((category) => (
                   <option key={category.id} value={category.id}>
                     {category.name}
+                    {category.archived ? " (closed)" : ""}
                   </option>
                 ))}
             </Select>
           </Field>
         </form>
       </Dialog>
+
+      {closeTarget !== null && (
+        <CloseAccountDialog
+          repos={repos}
+          account={closeTarget.account}
+          noun={closeTarget.kind === "category" ? "category" : "account"}
+          onClosed={() => void handleClosed(closeTarget.kind)}
+          onCancel={() => setCloseTarget(null)}
+          onError={(message) => {
+            setCloseTarget(null);
+            setError(message);
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={pendingDelete !== null}

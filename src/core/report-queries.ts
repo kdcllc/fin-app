@@ -89,6 +89,7 @@ const PAYMENT_SHAPED = `(
          t.date AS date,
          es.amount_cents AS amount_cents,
          t.memo AS memo,
+         t.check_number AS check_number,
          t.source AS source,
          t.external_ref AS external_ref,
          t.source_sheet AS source_sheet,
@@ -287,7 +288,7 @@ export function formatReportCsv(rows: ReportRow[]): string {
 }
 
 export function formatPaymentsCsv(payments: ReportPaymentRow[]): string {
-  const headers = ["Date", "Payee", "Account", "Category", "Amount", "Memo"];
+  const headers = ["Date", "Payee", "Account", "Category", "Amount", "Memo", "Check #"];
   const lines = [csvLine(headers)];
 
   for (const payment of payments) {
@@ -299,6 +300,7 @@ export function formatPaymentsCsv(payments: ReportPaymentRow[]): string {
         payment.category_name,
         formatCentsDecimal(payment.amount_cents),
         payment.memo ?? "",
+        payment.check_number ?? "",
       ]),
     );
   }
@@ -332,7 +334,7 @@ export function formatYearSheetCsv(grid: BillPayGrid): string {
 }
 
 const PAYMENT_COLUMNS =
-  "p.id, p.payee_id, p.account_id, p.category_id, p.date, p.amount_cents, p.memo, p.source, p.external_ref, p.source_sheet, p.source_row, p.source_col, p.occurrence_index, p.created_at";
+  "p.id, p.payee_id, p.account_id, p.category_id, p.date, p.amount_cents, p.memo, p.check_number, p.source, p.external_ref, p.source_sheet, p.source_row, p.source_col, p.occurrence_index, p.created_at";
 
 export async function listPaymentsForReport(
   repos: Repositories,

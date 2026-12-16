@@ -270,7 +270,7 @@ describe("updateTransaction / deleteTransaction", () => {
       "Transaction on 2025-03-01 is reconciled and cannot be deleted. Un-reconcile it in the Register first.",
     );
     await expect(updateTransaction(ledger, original.id, pay("2025-03-02", 5))).rejects.toThrow(
-      "Transaction on 2025-03-01 is reconciled: only the category, payee and memo can change. Un-reconcile it in the Register to change the amount, date or reconciled account.",
+      "Transaction on 2025-03-01 is reconciled: only the category, payee, memo and check number can change. Un-reconcile it in the Register to change the amount, date or reconciled account.",
     );
     // A cleared ('c') split does not lock.
     await t.db.execute("UPDATE splits SET reconcile_state = 'c' WHERE transaction_id = ?", [
@@ -987,5 +987,64 @@ describe("any-shape identity reads (task 05a)", () => {
       expect((await t.repos.payments.get(row.id)) !== null).toBe(row.payment_shaped);
     }
     expect(await ledger.listTransactionsByExternalRef("xlsx", ["g-intact"])).toEqual([]);
+  });
+});
+
+describe("check numbers", () => {
+  it("fills RegisterRow.check_number and keeps it through an edit that does not change it", async () => {
+    const stored = await postTransaction(ledger, {
+      date: "2025-02-01",
+      memo: "Sample memo",
+      check_number: "1042",
+      splits: [
+        { account_id: groceries.id, amount_cents: 500 },
+        { account_id: checking.id, amount_cents: -500 },
+      ],
+    });
+    const rows = await getRegister(ledger, checking.id);
+    expect(rows[0].check_number).toBe("1042");
+    await updateTransaction(ledger, stored.id, {
+      date: "2025-02-01",
+      memo: "Edited",
+      splits: [
+        { account_id: salary.id, amount_cents: 500 },
+        { account_id: checking.id, amount_cents: -500 },
+      ],
+    });
+    expect((await getTransaction(ledger, stored.id))?.check_number).toBe("1042");
+  });
+
+  it("setOpeningBalance clears the check number of the replaced transaction", async () => {
+    const first = await setOpeningBalance(ledger, checking.id, "2025-01-01", 10000);
+    expect(first?.check_number).toBeNull();
+    await t.db.execute("UPDATE transactions SET check_number = '77' WHERE id = ?", [
+      first?.id ?? 0,
+    ]);
+    const second = await setOpeningBalance(ledger, checking.id, "2025-01-02", 20000);
+    expect(second?.id).toBe(first?.id);
+    expect(second?.check_number).toBeNull();
+  });
+
+  it("the payments facade keeps the number when an update does not change it", async () => {
+    const account = await t.repos.accounts.insert({ name: "Facade Bank", kind: "checking" });
+    const payee = await t.repos.payees.insert({ name: "Invented Supply" });
+    const category = await t.repos.categories.insert({ name: "Invented Supplies" });
+    const created = await t.repos.payments.insert({
+      payee_id: payee.id,
+      account_id: account.id,
+      category_id: category.id,
+      date: "2025-03-01",
+      amount_cents: 1500,
+      memo: "Sample memo",
+      source: "manual",
+    });
+    await t.db.execute("UPDATE transactions SET check_number = '1042' WHERE id = ?", [created.id]);
+    const updated = await t.repos.payments.update(created.id, {
+      memo: "Edited",
+      amount_cents: 1600,
+    });
+    expect(updated).toMatchObject({ memo: "Edited", amount_cents: 1600, check_number: "1042" });
+    const moved = await t.repos.payments.update(created.id, { date: "2025-03-02" });
+    expect(moved?.check_number).toBe("1042");
   });
 });

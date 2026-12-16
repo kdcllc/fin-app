@@ -321,6 +321,7 @@ describe("migration 0009 fidelity", () => {
       expect(migrated, `payment ${legacy.id}`).toEqual({
         ...legacy,
         category_id: expectedCategory,
+        check_number: null,
         reconcile_state: "n",
       });
     }
@@ -352,6 +353,7 @@ describe("migration 0009 fidelity", () => {
         import_account_id: isXlsx ? legacy.account_id : null,
         import_amount_cents: isXlsx ? legacy.amount_cents : null,
         created_at: legacy.created_at,
+        check_number: null,
       });
 
       const splits = await t.db.select<{

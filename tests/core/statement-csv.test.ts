@@ -440,3 +440,96 @@ describe("uncertain direction", () => {
     ]);
   });
 });
+
+describe("check column", () => {
+  const CSV =
+    "Date,Description,Amount,Check\n" +
+    "2024-03-05,Example Store,-45.00,1001\n" +
+    "2024-03-05,Example Store,-45.00,\n" +
+    "2024-03-06,Example Payroll,1200.00,0\n" +
+    "2024-03-07,Example Hardware,-9.99,0012\n" +
+    "2024-03-08,Example Mart,-3.00,-\n";
+  const base = (over: Partial<CsvMapping> = {}) => mapping({ date_format: "YYYY-MM-DD", ...over });
+  const linesOf = (csv: string, m: CsvMapping) =>
+    applyCsvMapping(parseCsvTable(csv), m).statements[0].lines;
+
+  it("reads the trimmed cell as the check number, zeros and dashes as none", () => {
+    const lines = linesOf(CSV, base({ check_column: 3 }));
+    expect(lines.map((l) => l.check_number)).toEqual(["1001", null, null, "0012", null]);
+    expect(lines.map((l) => l.memo)).toEqual([null, null, null, null, null]);
+  });
+
+  it("gives no check number without the field, and with null", () => {
+    for (const m of [base(), base({ check_column: null })]) {
+      expect(linesOf(CSV, m).every((l) => l.check_number === null)).toBe(true);
+      expect(linesOf(CSV, m).every((l) => l.previous_line_key === undefined)).toBe(true);
+    }
+  });
+
+  it("still reads a row that ends before the check column", () => {
+    const csv = "Date,Description,Amount,Check\n2024-03-05,Example Store,-45.00\n";
+    const st = applyCsvMapping(parseCsvTable(csv), base({ check_column: 3 })).statements[0];
+    expect(st.unparsed).toEqual([]);
+    expect(st.lines).toHaveLength(1);
+    expect(st.lines[0].check_number).toBeNull();
+  });
+
+  it("still needs the other columns, and a distinct check column", () => {
+    const csv = "Date,Description,Amount,Check\n2024-03-05,Example Store\n";
+    const st = applyCsvMapping(parseCsvTable(csv), base({ check_column: 3 })).statements[0];
+    expect(st.lines).toHaveLength(0);
+    expect(st.unparsed).toHaveLength(1);
+    const table = parseCsvTable(CSV);
+    expect(() => applyCsvMapping(table, base({ check_column: 1 }))).toThrow(StatementParseError);
+    expect(() => applyCsvMapping(table, base({ check_column: 2 }))).toThrow(/distinct/);
+    expect(() => applyCsvMapping(table, base({ check_column: -1 }))).toThrow(/check_column/);
+    expect(() => applyCsvMapping(table, base({ memo_column: 3, check_column: 3 }))).toThrow(
+      /distinct/,
+    );
+  });
+
+  it("is not part of whether a saved mapping fits", () => {
+    const table = parseCsvTable("Date,Description,Amount\n2024-03-05,Example Store,-45.00\n");
+    const withHeader = base({ check_column: 9 });
+    expect(csvMappingFitsTable(table, withHeader, "date|description|amount")).toBe(true);
+    const noHeader = base({ has_header: false, check_column: 9 });
+    expect(
+      csvMappingFitsTable(parseCsvTable("2024-03-05,Example Store,-45.00\n"), noHeader, ""),
+    ).toBe(true);
+  });
+
+  it("leaves line_key as it was, with or without the column", () => {
+    const keys = ["csv:2024-03-05|-4500|Example Store||0", "csv:2024-03-05|-4500|Example Store||1"];
+    const csv =
+      "Date,Description,Amount,Check\n2024-03-05,Example Store,-45.00,1001\n2024-03-05,Example Store,-45.00,\n";
+    expect(linesOf(csv, base()).map((l) => l.line_key)).toEqual(keys);
+    expect(linesOf(csv, base({ check_column: 3 })).map((l) => l.line_key)).toEqual(keys);
+  });
+
+  it("sets previous_line_key to the key the check cell as memo gave, counted over the file", () => {
+    const lines = linesOf(CSV, base({ check_column: 3 }));
+    expect(lines.map((l) => l.previous_line_key)).toEqual([
+      "csv:2024-03-05|-4500|Example Store|1001|0",
+      "csv:2024-03-05|-4500|Example Store||0",
+      "csv:2024-03-06|120000|Example Payroll|0|0",
+      "csv:2024-03-07|-999|Example Hardware|0012|0",
+      "csv:2024-03-08|-300|Example Mart|-|0",
+    ]);
+  });
+
+  it("sets it for a row whose key does not change only when it differs", () => {
+    const csv = "Date,Description,Amount,Check\n2024-03-05,Example Store,-45.00,\n";
+    const [line] = linesOf(csv, base({ check_column: 3 }));
+    expect(line.previous_line_key).toBeUndefined();
+    expect(line.line_key).toBe("csv:2024-03-05|-4500|Example Store||0");
+  });
+
+  it("works with a real memo column mapped as well", () => {
+    const csv =
+      "Date,Description,Amount,Check,Memo\n2024-03-05,Example Store,-45.00,1001,groceries\n";
+    const [line] = linesOf(csv, base({ check_column: 3, memo_column: 4 }));
+    expect(line.memo).toBe("groceries");
+    expect(line.line_key).toBe("csv:2024-03-05|-4500|Example Store|groceries|0");
+    expect(line.previous_line_key).toBe("csv:2024-03-05|-4500|Example Store|1001|0");
+  });
+});

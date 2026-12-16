@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type JSX } from "react";
 import { Button, ConfirmDialog, Dialog, InlineAlert, Spinner } from "../../components";
 import {
+  reopenAccount,
   saveAccountWithBankDetails,
   type AccountType,
   type BankDetails,
@@ -28,6 +29,7 @@ import {
 } from "./account-details-form";
 import { AccountDetailsForm } from "./AccountDetailsForm";
 import { AccountDetailsView } from "./AccountDetailsView";
+import { CloseAccountDialog } from "./CloseAccountDialog";
 
 export type AccountDetailsTarget =
   { mode: "view" | "edit"; accountId: number } | { mode: "add"; parentId: number | null };
@@ -40,6 +42,8 @@ export interface AccountDetailsDialogProps {
   allowedTypes?: readonly AccountType[];
   onClose: () => void;
   onSaved: (result: { account: LedgerAccount; created: boolean; warning: string | null }) => void;
+  /** Called after the account was closed or reopened from the view; the dialog stays open. */
+  onClosedChange?: (account: LedgerAccount, closed: boolean) => void;
 }
 
 interface Loaded {
@@ -108,6 +112,7 @@ export function AccountDetailsDialog({
   allowedTypes = ALL_ACCOUNT_TYPES,
   onClose,
   onSaved,
+  onClosedChange,
 }: AccountDetailsDialogProps): JSX.Element {
   const readOnly = useBookReadOnly();
   const formId = useId();
@@ -119,6 +124,8 @@ export function AccountDetailsDialog({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
   const focusEditRef = useRef(false);
   const [initialFocus, setInitialFocus] = useState<"name" | "bank_name">("name");
   const lastEditedRef = useRef<string | null>(null);
@@ -196,8 +203,12 @@ export function AccountDetailsDialog({
       active === document.body ||
       !dialog?.contains(active) ||
       (active as HTMLButtonElement).disabled === true;
-    if (dialog !== null && lost)
-      dialog.querySelector<HTMLElement>(".ui-dialog__footer button")?.focus();
+    if (dialog !== null && lost) {
+      (
+        closeRef.current ??
+        dialog.querySelector<HTMLElement>(".ui-dialog__footer button:not(:disabled)")
+      )?.focus();
+    }
   }, [readOnly, confirmOpen]);
 
   // After "Keep editing" the prompt hands focus back to the button that opened it; if a field
@@ -313,6 +324,39 @@ export function AccountDetailsDialog({
     setBusy(false);
   }
 
+  /** Shows the new closed state in the open view and tells the page. */
+  function applyClosed(account: LedgerAccount, closed: boolean) {
+    const next = { ...account, archived: closed };
+    setLoad((prev) =>
+      prev.kind !== "ready"
+        ? prev
+        : {
+            kind: "ready",
+            data: {
+              ...prev.data,
+              account: next,
+              accounts: prev.data.accounts.map((a) => (a.id === next.id ? next : a)),
+              accountsById: new Map(prev.data.accountsById).set(next.id, next),
+            },
+          },
+    );
+    onClosedChange?.(next, closed);
+  }
+
+  async function reopen(account: LedgerAccount) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setCloseError(null);
+    try {
+      await reopenAccount(repos, account.id);
+      applyClosed(account, false);
+    } catch (error) {
+      setCloseError(toUiErrorMessage(error));
+    } finally {
+      busyRef.current = false;
+    }
+  }
+
   function useSuggestion() {
     if (form === null || data?.suggestion == null) return;
     const shape = shapeOf(form);
@@ -353,19 +397,40 @@ export function AccountDetailsDialog({
               : `${taxLine.form}: ${taxLineOptionText(taxLine)}`
         }
         readOnly={readOnly}
+        closeError={closeError}
         onAddDetails={() => startEdit("bank_name")}
       />
     );
     footer = (
       <>
-        <Button key="close" ref={closeRef} onClick={onClose}>
-          Close
-        </Button>
+        {!isProtected(data.account) ? (
+          <Button
+            key="toggle-closed"
+            className="account-details__toggle-closed"
+            variant={data.account.archived ? "secondary" : "danger"}
+            disabled={readOnly}
+            title={readOnly ? "This book is read-only." : undefined}
+            onClick={() => {
+              const account = data.account;
+              if (account === null) return;
+              if (account.archived) void reopen(account);
+              else {
+                setCloseError(null);
+                setCloseOpen(true);
+              }
+            }}
+          >
+            {data.account.archived ? "Reopen account" : "Close account"}
+          </Button>
+        ) : null}
         {!readOnly && !isProtected(data.account) ? (
           <Button key="edit" ref={editRef} variant="primary" onClick={() => startEdit()}>
             Edit
           </Button>
         ) : null}
+        <Button key="close" ref={closeRef} onClick={onClose}>
+          Close
+        </Button>
       </>
     );
   } else if (load.kind === "ready" && data !== null && mode !== "view" && form !== null) {
@@ -447,6 +512,17 @@ export function AccountDetailsDialog({
       >
         {body}
       </Dialog>
+      {closeOpen && data?.account != null ? (
+        <CloseAccountDialog
+          repos={repos}
+          account={data.account}
+          onClosed={(account) => {
+            setCloseOpen(false);
+            applyClosed(account, true);
+          }}
+          onCancel={() => setCloseOpen(false)}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirmOpen}
         title="Discard changes?"

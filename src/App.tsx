@@ -545,6 +545,7 @@ function CorePinnedPage({
   onOpenProposals,
   focusChangeSetId,
   onOpenPage = () => {},
+  params = null,
   active = true,
 }: PinnedPageProps & { pageId: CorePageId }) {
   switch (pageId) {
@@ -557,6 +558,7 @@ function CorePinnedPage({
           onBusyChange={onBusyChange}
           repos={repos}
           onOpenPage={onOpenPage}
+          params={params}
         />
       );
     case "dashboard":
@@ -832,13 +834,13 @@ function ReadyShell({
               {localReadOnlyReason !== null && (
                 <InlineAlert tone="warning">
                   <p>
-                    This book is read-only: {localReadOnlyReason}. Install the update in Settings to
-                    edit it.
+                    This book is read-only: {localReadOnlyReason}. Install the update in Settings →
+                    Updates to edit it.
                   </p>
                   <div className="shell-banner__actions">
                     <Button
                       size="sm"
-                      onClick={() => dispatch({ type: "selectPage", pageId: "settings" })}
+                      onClick={() => openPage("settings", { settingsTab: "updates" })}
                     >
                       Go to Settings
                     </Button>
@@ -874,7 +876,7 @@ function ReadyShell({
                   <div className="shell-banner__actions">
                     <Button
                       size="sm"
-                      onClick={() => dispatch({ type: "selectPage", pageId: "settings" })}
+                      onClick={() => openPage("settings", { settingsTab: "updates" })}
                     >
                       Go to Settings
                     </Button>

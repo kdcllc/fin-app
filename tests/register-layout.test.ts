@@ -132,4 +132,34 @@ describe("register layout", () => {
     expect(rule(".register-row:not(.register-entry) td").overflow).toBe("hidden");
     expect(css).not.toContain("register-combobox");
   });
+
+  it("adds a Check # column and widens the table by exactly that column", () => {
+    const withCheck = renderToStaticMarkup(
+      createElement(RegisterGrid, {
+        rows: [],
+        accountType: "ASSET",
+        accountSubtype: "bank",
+        showCheck: true,
+        selectedId: null,
+        editingId: null,
+        editNode: null,
+        entryNode: null,
+        payeesById: new Map(),
+        today: "2020-01-01",
+        toggleBusy: false,
+        onSelect: () => {},
+        onEdit: () => {},
+        onToggleR: () => {},
+      } as never),
+    );
+    expect(withCheck.match(/<col /g)?.length).toBe(9);
+    expect(withCheck.match(/<th /g)?.length).toBe(9);
+    expect(withCheck).toContain("register-col--check");
+    expect(withCheck).toContain("register-grid--check");
+    const base = rem(rule(".register-grid")["min-width"]);
+    expect(rem(rule(".register-grid--check")["min-width"])).toBeCloseTo(
+      base + rem(rule(".register-col--check").width),
+      5,
+    );
+  });
 });

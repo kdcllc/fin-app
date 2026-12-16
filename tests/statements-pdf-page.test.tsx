@@ -826,12 +826,12 @@ describe("StatementsPage PDF path", () => {
 
   it("shows Open AI settings only when the page can open Settings", async () => {
     const user = userEvent.setup();
-    const opened: string[] = [];
+    const opened: unknown[][] = [];
     const plain = { provider: scripted([]), model: "plain", capabilities: ["completion"] };
-    const view = renderPage(fakePort(false), plain, { onOpenPage: (id) => opened.push(id) });
+    const view = renderPage(fakePort(false), plain, { onOpenPage: (...args) => opened.push(args) });
     await choose(user, "/fx/bank-columns-scan.pdf");
     await user.click(await screen.findByRole("button", { name: "Open AI settings" }));
-    expect(opened).toEqual(["settings"]);
+    expect(opened).toEqual([["settings", { settingsTab: "ai" }]]);
     view.unmount();
 
     renderPage(fakePort(false), plain);

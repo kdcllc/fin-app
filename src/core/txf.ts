@@ -43,6 +43,21 @@ function exportCents(debitPositiveCents: number): number {
   return debitPositiveCents === 0 ? 0 : -debitPositiveCents;
 }
 
+/** The TXF header records (`V`, `A`, `D`, `^`), without line terminators. */
+export function txfHeaderLines(generatedOn: string): string[] {
+  return ["V042", `A${APP_HEADER}`, `D${toTxfDate(generatedOn)}`, "^"];
+}
+
+/** One summary record (`TS`) for a TXF code; `amountCents` is already export-signed. */
+export function txfSummaryRecord(txfCode: string, amountCents: number): string[] {
+  return ["TS", `N${txfCode}`, "C1", "L1", `$${formatTxfAmount(amountCents)}`, "^"];
+}
+
+/** Joins records with CRLF and the closing terminator. */
+export function joinTxfLines(lines: string[]): string {
+  return lines.join(CRLF) + CRLF;
+}
+
 interface TaxSplit {
   date: string;
   cents: number; // debit-positive
@@ -89,7 +104,7 @@ export async function buildTxfExport(
 
   const skipped: TxfExportResult["skipped"] = [];
   const totals: Record<string, number> = {};
-  const out: string[] = ["V042", `A${APP_HEADER}`, `D${toTxfDate(generated_on)}`, "^"];
+  const out: string[] = txfHeaderLines(generated_on);
   let records = 0;
 
   for (const line of lines) {
@@ -129,7 +144,7 @@ export async function buildTxfExport(
     if (mode === "summary") {
       if (sum === 0) continue;
       // taxtxf.scm format 1 summary record: T, N, C, L, $ (lines 535-585).
-      out.push("TS", `N${line.txfCode}`, "C1", "L1", `$${formatTxfAmount(totals[line.code])}`, "^");
+      out.push(...txfSummaryRecord(line.txfCode, totals[line.code]));
       records += 1;
     } else {
       // taxtxf.scm format 6 detail record: T, N, C, L, D, $, P, X.
@@ -152,7 +167,7 @@ export async function buildTxfExport(
   }
 
   return {
-    text: out.join(CRLF) + CRLF,
+    text: joinTxfLines(out),
     records,
     skipped,
     total_cents_by_code: totals,

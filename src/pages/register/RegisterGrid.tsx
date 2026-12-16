@@ -1,13 +1,20 @@
 /** The Register ledger grid: banded, keyboard-navigable rows with an R (reconcile state) cell. */
-import { Fragment, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { naturalBalance, type AccountType, type Payee, type RegisterRow } from "../../core";
-import { Button, Money } from "../../components";
+import { Button, Money, type SortDirection } from "../../components";
+import { sortRows } from "../../components/sort-rows";
 import { amountColumns } from "./helpers";
 
 export interface RegisterGridProps {
   rows: RegisterRow[];
   accountType: AccountType;
   accountSubtype: string | null;
+  /** Shows the Check # column after Date (bank and savings registers). */
+  showCheck?: boolean;
+  /** Check # sort: ascending, descending, or `null` for date order. */
+  checkSort?: SortDirection | null;
+  onCheckSortChange?: (next: SortDirection | null) => void;
   payeesById: Map<number, Payee>;
   selectedId: number | null;
   today: string;
@@ -24,9 +31,12 @@ export interface RegisterGridProps {
 }
 
 export function RegisterGrid({
-  rows,
+  rows: dateRows,
   accountType,
   accountSubtype,
+  showCheck = false,
+  checkSort = null,
+  onCheckSortChange,
   payeesById,
   selectedId,
   today,
@@ -40,7 +50,14 @@ export function RegisterGrid({
 }: RegisterGridProps) {
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const columns = amountColumns(accountType, accountSubtype);
-  const firstFutureIndex = rows.findIndex((row) => row.date > today);
+  const sorted = showCheck && checkSort !== null;
+  // Sorted by check number the rows keep their own date-order balance; only their order changes.
+  const rows = useMemo(
+    () => (sorted ? sortRows(dateRows, (row) => row.check_number, checkSort) : dateRows),
+    [dateRows, sorted, checkSort],
+  );
+  // The future divider only means something in date order.
+  const firstFutureIndex = sorted ? -1 : rows.findIndex((row) => row.date > today);
   const selectedIndex = rows.findIndex((row) => row.transaction_id === selectedId);
   const tabbableIndex = Math.max(0, selectedIndex);
 
@@ -75,10 +92,11 @@ export function RegisterGrid({
         role="grid"
         aria-label="Register"
         aria-rowcount={rows.length + 2}
-        className="register-grid"
+        className={showCheck ? "register-grid register-grid--check" : "register-grid"}
       >
         <colgroup>
           <col className="register-col register-col--date" />
+          {showCheck && <col className="register-col register-col--check" />}
           <col className="register-col register-col--description" />
           <col className="register-col register-col--memo" />
           <col className="register-col register-col--transfer" />
@@ -92,6 +110,36 @@ export function RegisterGrid({
             <th role="columnheader" scope="col">
               Date
             </th>
+            {showCheck && (
+              <th
+                role="columnheader"
+                scope="col"
+                aria-sort={
+                  checkSort === "asc" ? "ascending" : checkSort === "desc" ? "descending" : "none"
+                }
+              >
+                <button
+                  type="button"
+                  className={`ui-table__sort${checkSort !== null ? " ui-table__sort--active" : ""}`}
+                  onClick={() =>
+                    onCheckSortChange?.(
+                      checkSort === null ? "asc" : checkSort === "asc" ? "desc" : null,
+                    )
+                  }
+                >
+                  <span>Check #</span>
+                  <span className="ui-table__sort-icon" aria-hidden="true">
+                    {checkSort === "asc" ? (
+                      <ArrowUp size={14} />
+                    ) : checkSort === "desc" ? (
+                      <ArrowDown size={14} />
+                    ) : (
+                      <ChevronsUpDown size={14} />
+                    )}
+                  </span>
+                </button>
+              </th>
+            )}
             <th role="columnheader" scope="col">
               Description
             </th>
@@ -158,6 +206,7 @@ export function RegisterGrid({
                 onKeyDown={(event) => onRowKeyDown(event, index)}
               >
                 <td role="gridcell">{row.date}</td>
+                {showCheck && <td role="gridcell">{row.check_number ?? ""}</td>}
                 <td role="gridcell">{payee?.name ?? ""}</td>
                 <td role="gridcell">{row.memo ?? ""}</td>
                 <td role="gridcell">{row.counterpart}</td>
