@@ -67,7 +67,7 @@ export function buildPaymentsXlsxSpec(
 ): ReportXlsxSpec {
   return {
     sheetName,
-    headers: ["Date", "Payee", "Account", "Category", "Amount", "Memo"],
+    headers: ["Date", "Payee", "Account", "Category", "Amount", "Memo", "Check #"],
     rows: payments.map((payment) => ({
       cells: [
         { kind: "date", iso: payment.date },
@@ -76,6 +76,7 @@ export function buildPaymentsXlsxSpec(
         { kind: "text", value: payment.category_name },
         { kind: "cents", amountCents: payment.amount_cents },
         { kind: "text", value: payment.memo ?? "" },
+        { kind: "text", value: payment.check_number ?? "" },
       ],
     })),
   };

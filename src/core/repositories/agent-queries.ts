@@ -129,9 +129,9 @@ function buildFilter(filter: SplitFilter): BuiltFilter {
   if (filter.textQuery !== undefined && filter.textQuery.trim().length > 0) {
     const like = `%${escapeLike(filter.textQuery.trim().toLowerCase())}%`;
     where.push(
-      `(LOWER(COALESCE(p.name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.memo, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(s.memo, '')) LIKE ? ESCAPE '\\')`,
+      `(LOWER(COALESCE(p.name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.memo, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(s.memo, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.check_number, '')) LIKE ? ESCAPE '\\')`,
     );
-    params.push(like, like, like);
+    params.push(like, like, like, like);
   }
 
   return {
@@ -186,6 +186,7 @@ interface DetailRow {
   payee_id: number | null;
   payee_name: string | null;
   memo: string | null;
+  check_number: string | null;
   account_id: number;
   account_path: string;
   account_type: SplitAccountType;
@@ -196,6 +197,7 @@ interface DetailRow {
 const DETAIL_COLUMNS = `s.id AS split_id, t.id AS transaction_id, t.date AS date,
   t.payee_id AS payee_id, p.name AS payee_name,
   COALESCE(NULLIF(s.memo, ''), NULLIF(t.memo, '')) AS memo,
+  t.check_number AS check_number,
   a.id AS account_id, ch.path AS account_path, a.type AS account_type,
   s.amount_cents AS amount_cents, s.reconcile_state AS reconcile_state`;
 
@@ -207,6 +209,7 @@ function toDetail(row: DetailRow): SplitDetailRow {
     payeeId: row.payee_id,
     payeeName: row.payee_name,
     memo: row.memo,
+    checkNumber: row.check_number,
     accountId: row.account_id,
     accountPath: row.account_path,
     accountType: row.account_type,

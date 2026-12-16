@@ -3,7 +3,7 @@
     "path": "/tmp/fin-app-ipc-contract/payments.xlsx",
     "spec": {
       "sheetName": "Payments",
-      "headers": ["Date", "Payee", "Account", "Category", "Amount", "Memo"],
+      "headers": ["Date", "Payee", "Account", "Category", "Amount", "Memo", "Check #"],
       "rows": [
         {
           "cells": [
@@ -12,7 +12,8 @@
             { "kind": "text", "value": "Checking A" },
             { "kind": "text", "value": "Utilities" },
             { "kind": "cents", "amountCents": -4567 },
-            { "kind": "text", "value": "placeholder memo" }
+            { "kind": "text", "value": "placeholder memo" },
+            { "kind": "text", "value": "1042" }
           ]
         }
       ]

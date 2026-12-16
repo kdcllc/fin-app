@@ -416,8 +416,16 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
       {data !== null && !data.hasDepositAccounts && (
         <InlineAlert tone="info" title="No deposit accounts">
           Choose which accounts receive this business's payments so deposits can be matched.{" "}
-          <Button size="sm" onClick={() => onOpenPage("settings")}>
-            Open Settings
+          <Button
+            size="sm"
+            onClick={() =>
+              onOpenPage("business-settings", {
+                ...(businessId !== null ? { businessId } : {}),
+                businessTab: "tax",
+              })
+            }
+          >
+            Open Business settings
           </Button>
         </InlineAlert>
       )}

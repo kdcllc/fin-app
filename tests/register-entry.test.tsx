@@ -100,14 +100,40 @@ afterEach(() => {
 
 type User = ReturnType<typeof userEvent.setup>;
 
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
+}
+
 function renderPage(
   repos = t.repos,
   accountId = checking.id,
   onDirtyChange?: (dirty: boolean) => void,
 ) {
-  return render(
+  const view = render(
     <RegisterPage repos={repos} initialAccountId={accountId} onDirtyChange={onDirtyChange} />,
   );
+  showAllDatesSoon();
+  return view;
 }
 
 const toolbarButton = (name: string) =>
@@ -494,6 +520,7 @@ describe("Register inline edit", () => {
         </div>
       </>,
     );
+    showAllDatesSoon(2);
     const active = within(screen.getByTestId("active-tab"));
     const activeRow = (await active.findByTestId(`balance-${shop1.id}`)).closest("tr")!;
     await user.click(within(activeRow as HTMLElement).getByText(shop1.date));

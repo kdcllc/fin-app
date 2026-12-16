@@ -269,7 +269,7 @@ describe("account change edge cases", () => {
     let bump = () => {};
     const ledger = new Proxy(t.repos.ledger, {
       get(target, prop, receiver) {
-        if (prop === "archiveAccount") return () => Promise.reject(new Error("archive boom"));
+        if (prop === "updateAccount") return () => Promise.reject(new Error("close boom"));
         return Reflect.get(target, prop, receiver) as unknown;
       },
     });
@@ -287,14 +287,18 @@ describe("account change edge cases", () => {
     const row = button.closest('[role="row"]') as HTMLElement;
     await user.click(within(row).getAllByRole("gridcell")[1]);
     const toolbar = screen.getByRole("toolbar", { name: "Account actions" });
-    await user.click(within(toolbar).getByRole("button", { name: "Archive" }));
-    await user.click(await screen.findByRole("button", { name: "Confirm archive" }));
-    await screen.findByText(/archive boom/);
+    await user.click(within(toolbar).getByRole("button", { name: "Close account" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Close account" })).getByRole("button", {
+        name: "Close account",
+      }),
+    );
+    await screen.findByText(/close boom/);
     const flow = (await t.repos.ledger.listAccounts()).find((a) => a.name === OLD)!;
     await t.repos.ledger.updateAccount(flow.id, { name: "Renamed Seven" });
     act(() => bump());
     await screen.findByRole("button", { name: "Renamed Seven" });
-    expect(screen.getByText(/archive boom/)).toBeTruthy();
+    expect(screen.getByText(/close boom/)).toBeTruthy();
   });
 
   // Fails if an Accounts "could not load" error outlives a successful reload from another page.
@@ -342,9 +346,13 @@ describe("account change edge cases", () => {
     const flow = (await t.repos.ledger.listAccounts()).find((a) => a.name === OLD)!;
     await t.repos.ledger.updateAccount(flow.id, { name: "Quietly Renamed" });
     const toolbar = screen.getByRole("toolbar", { name: "Account actions" });
-    await user.click(within(toolbar).getByRole("button", { name: "Archive" }));
-    await user.click(await screen.findByRole("button", { name: "Confirm archive" }));
-    await screen.findByText(/Archived account/);
+    await user.click(within(toolbar).getByRole("button", { name: "Close account" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Close account" })).getByRole("button", {
+        name: "Close account",
+      }),
+    );
+    await screen.findByText(/Closed account/);
     await screen.findByRole("tab", { name: "Quietly Renamed" });
     await waitFor(() =>
       expect(

@@ -69,6 +69,13 @@ const COLUMNS: Array<DataTableColumn<EntityTransactionRow>> = [
     sortValue: (r) => (r.memo === "" ? null : r.memo.toLowerCase()),
   },
   {
+    id: "check_number",
+    header: "Check #",
+    width: "sm",
+    cell: (r) => r.check_number ?? "",
+    sortValue: (r) => r.check_number,
+  },
+  {
     id: "amount",
     header: "Amount",
     width: "md",

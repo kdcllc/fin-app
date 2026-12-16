@@ -224,7 +224,7 @@ describe("Managed Entities transactions pane", () => {
       within(table)
         .getAllByRole("row")
         .slice(1)
-        .map((r) => (r.querySelectorAll("td")[5] as HTMLElement).textContent as string);
+        .map((r) => (r.querySelectorAll("td")[6] as HTMLElement).textContent as string);
     // Default is date descending (header marked), then amount ascending.
     expect(
       within(table).getByRole("columnheader", { name: /Date/ }).getAttribute("aria-sort"),
@@ -270,6 +270,34 @@ describe("Managed Entities transactions pane", () => {
     const footer = document.querySelector(".entity-pane__footer") as HTMLElement;
     expect(footer.textContent).toContain("13 transactions");
     expect(footer.textContent).toContain(formatCents(real.total_cents + 12_345));
+  });
+
+  it("shows a Check # column with each row's check number", async () => {
+    const user = userEvent.setup();
+    const real = await listEntityTransactions(t.repos, { kind: "payee", id: fx.payees.dentist });
+    render(
+      <EntityManagementPage
+        repos={withQuery(async () => ({
+          ...real,
+          rows: real.rows.map((r, i) => ({ ...r, check_number: i === 0 ? "1042" : null })),
+        }))}
+      />,
+    );
+    await ready();
+    await user.click(
+      within(screen.getByRole("table", { name: "Payees" })).getByRole("cell", {
+        name: "Downtown Dentist Office",
+      }),
+    );
+    const table = await screen.findByRole("table", {
+      name: "Transactions for Downtown Dentist Office",
+    });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toContain("Check #");
+    expect(within(table).getByText("1042")).toBeTruthy();
   });
 
   it("shows an error with retry that reloads", async () => {

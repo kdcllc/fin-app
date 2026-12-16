@@ -61,7 +61,8 @@ export function TaxLinesDialog({
             {
               id: "account",
               header: "Account",
-              cell: (r) => accountPath(r.account, accountsById),
+              cell: (r) =>
+                `${accountPath(r.account, accountsById)}${r.account.archived ? " (closed)" : ""}`,
             },
             {
               id: "line",

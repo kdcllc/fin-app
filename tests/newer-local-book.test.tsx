@@ -72,9 +72,10 @@ vi.mock("../src/pages/DashboardPage", () => ({
   ),
 }));
 vi.mock("../src/pages/SettingsPage", () => ({
-  SettingsPage: () => (
+  SettingsPage: ({ params }: { params?: { settingsTab?: string } | null }) => (
     <section className="page">
       <h1>Settings</h1>
+      <p>{`settingsTab:${params?.settingsTab ?? "none"}`}</p>
     </section>
   ),
 }));
@@ -143,6 +144,7 @@ describe("newer local book banner", () => {
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Go to Settings" }));
     await screen.findByRole("heading", { level: 1, name: "Settings" });
+    expect(screen.getByText("settingsTab:updates")).toBeTruthy();
   });
 
   it("explains a newer book chosen from first run", async () => {

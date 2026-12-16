@@ -35,6 +35,11 @@ export type RevenueGroupBy = "month" | "customer";
 
 // ---------------------------------------------------------------- rows
 
+export type LegalStructure =
+  "sole_proprietor" | "single_member_llc" | "multi_member_llc" | "partnership" | "corporation";
+
+export type TaxTreatment = "schedule_c" | "form_1065" | "form_1120s" | "form_1120";
+
 export interface Business {
   id: number;
   name: string;
@@ -79,6 +84,10 @@ export interface Business {
   late_fee_after_days: number;
   /** Invoice numbering scope: one counter per business, or one per customer (needs `{CUST}`). */
   seq_scope: "business" | "customer";
+  /** Null = not set. */
+  legal_structure: LegalStructure | null;
+  /** Null = not set. */
+  tax_treatment: TaxTreatment | null;
 }
 
 export interface Customer {
@@ -326,6 +335,10 @@ export interface NewBusiness {
   late_fee_after_days?: number;
   /** Numbering scope; default "business". */
   seq_scope?: "business" | "customer";
+  /** Default null (not set). */
+  legal_structure?: LegalStructure | null;
+  /** Default null (not set). */
+  tax_treatment?: TaxTreatment | null;
 }
 
 export type BusinessPatch = Partial<NewBusiness>;
@@ -528,6 +541,7 @@ export interface DepositCandidate {
   account_name: string;
   payee_name: string | null;
   memo: string | null;
+  check_number?: string | null;
   amount_cents: number;
   remaining_cents: number;
   ignored: boolean;

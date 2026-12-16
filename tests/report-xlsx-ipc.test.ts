@@ -37,6 +37,7 @@ describe("export_report_xlsx IPC payload contract", () => {
       category_name: "Utilities",
       amount_cents: -4567,
       memo: "placeholder memo",
+      check_number: "1042",
     } as ReportPaymentRow;
 
     await exportReportXlsx(payload.payments.path, buildPaymentsXlsxSpec([payment]));

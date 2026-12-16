@@ -4,6 +4,7 @@
  * in one atomic batch through `repos.quickbooks`. No SQL here — it lives in
  * `repositories/quickbooks.ts`. Money is integer cents throughout.
  */
+import { isStorableDigitCheckNumber } from "./check-number";
 import type { AccountSubtype, AccountSystemRole, AccountType, LedgerAccount } from "./entities";
 import { ValidationError } from "./errors";
 import type { Repositories } from "./index";
@@ -108,9 +109,24 @@ function withInactive(reason: string | null, hidden: boolean): string | null {
   return reason === null ? INACTIVE_REASON : `${reason}; ${INACTIVE_REASON}`;
 }
 
-function txnDescription(txn: QuickbooksTransaction): string {
-  const type = txn.txn_type.trim();
+const CHECK_TXN_TYPES = new Set([
+  "check",
+  "bill payment (check)",
+  "bill pmt -check",
+  "billpmt",
+  "paycheck",
+]);
+
+/** The all-digit check number of a check-type transaction, else null. */
+function txnCheckNumber(txn: QuickbooksTransaction): string | null {
   const num = txn.num.trim();
+  if (!CHECK_TXN_TYPES.has(txn.txn_type.trim().toLowerCase())) return null;
+  return isStorableDigitCheckNumber(num) ? num : null;
+}
+
+function txnDescription(txn: QuickbooksTransaction, withNumber = false): string {
+  const type = txn.txn_type.trim();
+  const num = !withNumber && txnCheckNumber(txn) !== null ? "" : txn.num.trim();
   const memo = txn.memo.trim();
   return `${type}${num === "" ? "" : ` #${num}`}${memo === "" ? "" : `: ${memo}`}`.trim();
 }
@@ -192,7 +208,7 @@ export async function planQuickbooksImport(
           key: txn.key,
           source: txn.source,
           date: txn.date,
-          description,
+          description: txnDescription(txn, true),
           reason,
         });
         continue;
@@ -207,6 +223,7 @@ export async function planQuickbooksImport(
         key: txn.key,
         date: txn.date,
         description,
+        check_number: txnCheckNumber(txn),
         payee_name: name === "" ? null : name,
         total_cents: positiveTotal(lines),
         lines,
@@ -473,6 +490,7 @@ async function findDuplicates(
       existing_transaction_id: best.split.transaction_id,
       existing_date: best.split.date,
       existing_memo: best.split.memo,
+      existing_check_number: best.split.check_number ?? null,
       reason: `same amount in ${best.ledger.name} on ${best.split.date}`,
     });
   }
@@ -872,6 +890,7 @@ export async function commitQuickbooksImport(
     txn_key: txn.key,
     date: txn.date,
     memo: txn.description === "" ? null : txn.description,
+    check_number: txn.check_number ?? null,
     payee: payeeRef(txn),
     splits: txn.lines.map((line) => ({
       account: lineAccount(txn, line.account_key),

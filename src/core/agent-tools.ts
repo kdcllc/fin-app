@@ -341,7 +341,7 @@ const FILTER_PROPERTIES: Record<string, Schema> = {
     text("Tax line code."),
   ),
   text: text(
-    "Case-insensitive substring of payee name or memo. Without account filters this matches income/expense splits only, so a memo on a funding leg's own split no longer matches; set account_types or account_ids to include funding legs.",
+    "Case-insensitive substring of payee name, memo or check number. Without account filters this matches income/expense splits only, so a memo on a funding leg's own split no longer matches; set account_types or account_ids to include funding legs.",
     { minLength: 1 },
   ),
 };
@@ -847,7 +847,7 @@ const sumBy = defineTool(
 );
 
 const ZERO_ROW_TEXT_HINT =
-  "No rows: text matches payee names and memos only. For a category such as Groceries, call resolve_account and pass account_ids.";
+  "No rows: text matches payee names, memos and check numbers only. For a category such as Groceries, call resolve_account and pass account_ids.";
 
 const listTransactions = defineTool(
   "list_transactions",
@@ -881,6 +881,7 @@ const listTransactions = defineTool(
       date: row.date,
       payee: row.payeeName === null ? null : sanitizeUntrustedText(row.payeeName),
       memo: row.memo === null ? null : sanitizeUntrustedText(row.memo),
+      check_number: row.checkNumber === null ? null : sanitizeUntrustedText(row.checkNumber),
       account: sanitizeUntrustedText(row.accountPath),
       account_type: row.accountType,
       amount: money(natural(row.accountType, row.amountCents)),
@@ -1057,6 +1058,7 @@ const getTransactionTool = defineTool(
         id: first.transactionId,
         date: first.date,
         payee: first.payeeName === null ? null : sanitizeUntrustedText(first.payeeName),
+        check_number: first.checkNumber === null ? null : sanitizeUntrustedText(first.checkNumber),
       },
       splits: kept,
     });
@@ -1304,7 +1306,7 @@ const findAnomalies = defineTool(
 
 const runReadonlySql = defineTool(
   "run_readonly_sql",
-  "Runs one read-only SELECT over the v_ai_* views (v_ai_accounts, v_ai_transactions, v_ai_splits, v_ai_tax_lines). Amounts are raw debit-positive cents; prefer the other tools.",
+  "Runs one read-only SELECT over the v_ai_* views (v_ai_accounts, v_ai_transactions (id, date, payee, memo, check_number), v_ai_splits, v_ai_tax_lines). Amounts are raw debit-positive cents; prefer the other tools.",
   obj(
     {
       sql: text("A single SELECT statement.", { minLength: 1, maxLength: 4000 }),

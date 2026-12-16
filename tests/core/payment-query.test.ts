@@ -32,6 +32,14 @@ function p(id: number, extra: Partial<Payment> = {}): Payment {
 }
 const ids = (rows: Payment[]) => rows.map((r) => r.id);
 
+describe("applyPaymentQuery check number search", () => {
+  it("search matches the check number as it matches the memo", () => {
+    const rows = [p(1, { memo: "Rent", check_number: "1042" }), p(2, { memo: "Rent" })];
+    expect(ids(applyPaymentQuery(rows, { search: "1042" }, names))).toEqual([1]);
+    expect(ids(applyPaymentQuery(rows, { search: "rent" }, names)).sort()).toEqual([1, 2]);
+  });
+});
+
 describe("applyPaymentQuery", () => {
   const rows = [
     p(1, { date: "2026-01-05", amount_cents: 500, payee_id: 2, memo: "Rent TOP-UP" }),

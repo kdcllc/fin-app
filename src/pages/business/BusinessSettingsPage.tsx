@@ -10,16 +10,26 @@ import { BusinessSettingsSection } from "../settings/BusinessSettingsSection";
 export interface BusinessSettingsPageProps extends Pick<BusinessPageProps, "repos" | "onOpenPage"> {
   /** Called after a business is created, changed or archived. */
   onBusinessesChanged?: () => void;
+  /** A business and editor tab to open, as passed by a page-open request. */
+  focus?: { businessId: number; tab: string } | null;
 }
 
-export function BusinessSettingsPage({ repos, onBusinessesChanged }: BusinessSettingsPageProps) {
+export function BusinessSettingsPage({
+  repos,
+  onBusinessesChanged,
+  focus,
+}: BusinessSettingsPageProps) {
   return (
     <section className="page business-settings-page">
       <PageHeader
         title="Business settings"
-        subtitle="Profile, invoice numbering, templates and late fees"
+        subtitle="Profile, taxes, accounts, invoices, email and late fees"
       />
-      <BusinessSettingsSection repos={repos} onBusinessesChanged={onBusinessesChanged} />
+      <BusinessSettingsSection
+        repos={repos}
+        onBusinessesChanged={onBusinessesChanged}
+        focus={focus}
+      />
     </section>
   );
 }

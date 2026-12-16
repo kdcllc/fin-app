@@ -20,6 +20,8 @@ export interface RecategorizeSplitPayload {
 }
 export interface EditTransactionMemoPayload {
   memo: string | null;
+  /** The book's memo saved when the set was committed; absent means no saved memo. */
+  restore_memo?: string | null;
 }
 export interface EditSplitMemoPayload {
   memo: string | null;

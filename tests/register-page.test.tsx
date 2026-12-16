@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   deleteTransaction,
@@ -130,7 +130,42 @@ afterEach(() => {
   t.close();
 });
 
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
+}
+
 function renderPage(
+  initialAccountId?: number,
+  onReconcile?: (accountId: number) => void,
+  onOpenRegister?: (accountId: number) => void,
+) {
+  const view = renderPageRaw(initialAccountId, onReconcile, onOpenRegister);
+  showAllDatesSoon();
+  return view;
+}
+
+/** Renders the page as it opens: on the current month, without showing every date. */
+function renderPageRaw(
   initialAccountId?: number,
   onReconcile?: (accountId: number) => void,
   onOpenRegister?: (accountId: number) => void,
@@ -159,6 +194,7 @@ function selector(): HTMLSelectElement {
 async function renderPicked(user: User, account: LedgerAccount, repos: Repositories = t.repos) {
   const view = render(<RegisterPage repos={repos} />);
   await user.selectOptions(await screen.findByLabelText("Register account"), String(account.id));
+  showAllDatesSoon();
   return view;
 }
 
@@ -190,12 +226,14 @@ async function typeInto(user: User, label: string, value: string) {
 describe("RegisterPage rows", () => {
   it("shows running balances, honoring From/To; the running balance starts before From", async () => {
     const user = userEvent.setup();
-    renderPage(checking.id);
+    renderPageRaw(checking.id);
+    // the register opens on the current month: the 2020 rows are outside it until all dates show
+    await user.click(await screen.findByRole("button", { name: "Show all dates" }));
     await waitForRow(opening);
     expect(cell("balance", opening)).toBe("$500.00");
     expect(cell("balance", shop1)).toBe("$470.00");
     expect(cell("balance", shop2)).toBe("$450.00");
-    // the filters default to empty (unbounded)
+    // showing all dates leaves both filters empty (unbounded)
     expect((screen.getByLabelText("From date") as HTMLInputElement).value).toBe("");
     expect((screen.getByLabelText("To date") as HTMLInputElement).value).toBe("");
 
@@ -251,12 +289,14 @@ describe("RegisterPage rows", () => {
 });
 
 describe("RegisterPage archived accounts", () => {
-  it("lists an archived non-placeholder account with the (archived) marker", async () => {
+  it("lists a closed account with the (closed) marker only after Show closed accounts", async () => {
     await t.repos.ledger.archiveAccount(fuel.id);
     renderPage();
     await screen.findByLabelText("Register account");
+    expect(Array.from(selector().options).some((o) => o.value === String(fuel.id))).toBe(false);
+    await userEvent.setup().click(screen.getByLabelText("Show closed accounts"));
     const option = Array.from(selector().options).find((o) => o.value === String(fuel.id));
-    expect(option?.textContent).toMatch(/Fuel R.*\(archived\)$/);
+    expect(option?.textContent).toMatch(/Fuel R.*\(closed\)$/);
   });
 });
 
@@ -310,6 +350,7 @@ describe("RegisterPage grid", () => {
     expect(screen.getByRole("grid", { name: "Register" })).toBeTruthy();
     expect(headers()).toEqual([
       "Date",
+      "Check #",
       "Description",
       "Memo",
       "Transfer",
@@ -339,7 +380,9 @@ describe("RegisterPage grid", () => {
     const account = { savings, groceries, salary }[key as "savings" | "groceries" | "salary"];
     renderPage(account.id);
     await screen.findByRole("grid", { name: "Register" });
-    expect(headers().slice(5, 7)).toEqual(expected);
+    // Savings also shows the Check # column after Date, which moves the amount columns by one.
+    const first = key === "savings" ? 6 : 5;
+    expect(headers().slice(first, first + 2)).toEqual(expected);
   });
 
   it("labels other liabilities Payment/Increase and equity Decrease/Increase", async () => {
@@ -429,7 +472,10 @@ describe("RegisterPage grid", () => {
     renderPage(checking.id);
     await waitForRow(opening);
     await user.type(screen.getByLabelText("From date"), "2030-01-01");
-    expect(await screen.findByText("No transactions")).toBeTruthy();
+    // the account has transactions on other dates, so the empty range says so
+    expect(
+      await screen.findByText("No transactions in the shown dates", {}, { timeout: 5000 }),
+    ).toBeTruthy();
   });
 });
 
@@ -510,6 +556,7 @@ describe("RegisterPage footer", () => {
       },
     });
     render(<RegisterPage repos={{ ...t.repos, ledger }} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await waitForRow(opening);
     const footer = screen.getByRole("contentinfo", { name: "Register summary" });
     const alert = await within(footer).findByRole("alert");
@@ -524,6 +571,7 @@ describe("RegisterPage footer", () => {
     await deleteRow(user, shop1);
     await screen.findByRole("dialog");
     view.rerender(<RegisterPage repos={t.repos} initialAccountId={savings.id} />);
+    showAllDatesSoon();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await t.repos.ledger.getTransaction(shop1.id)).not.toBeNull();
   });
@@ -691,6 +739,7 @@ describe("RegisterPage reconcile column", () => {
     await user.click(rButton(cardPayment));
     expect(await screen.findByRole("button", { name: "Confirm un-reconcile" })).toBeTruthy();
     await user.selectOptions(selector(), String(card.id));
+    showAllDatesSoon();
     await waitForRow(cardSpend);
     expect(screen.queryByRole("button", { name: "Confirm un-reconcile" })).toBeNull();
   });
@@ -802,6 +851,8 @@ describe("RegisterPage reconcile column polish", () => {
     expect(await stateIn(move, savings.id)).toBe("y");
 
     await user.selectOptions(selector(), String(savings.id));
+
+    showAllDatesSoon();
     await waitFor(() => expect(rButton(move).textContent).toBe("y"));
     await user.click(rButton(move));
     expect(
@@ -822,6 +873,7 @@ describe("RegisterPage reconcile column polish", () => {
     await user.click(rButton(move));
     await waitFor(() => expect(gate.calls).toBe(1));
     await user.selectOptions(selector(), String(savings.id));
+    showAllDatesSoon();
     gate.hold = false;
     // Releasing also lets the new account's register load; the stale lookup must be discarded.
     await act(async () => {
@@ -862,6 +914,7 @@ describe("RegisterPage reconcile column polish", () => {
     const user = userEvent.setup();
     const { gate, repos } = gatedRepos();
     render(<RegisterPage repos={repos} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await waitForRow(shop1);
     gate.hold = true;
     await user.click(rButton(shop1));
@@ -925,6 +978,7 @@ describe("RegisterPage account details", () => {
     await screen.findByLabelText("Register account");
     expect(detailsButton()).toBeNull();
     await user.selectOptions(selector(), String(checking.id));
+    showAllDatesSoon();
     await waitForRow(opening);
     const header = document.querySelector("header.ui-page-header") as HTMLElement;
     const open = within(header).getByRole("button", { name: "Account details" });
@@ -1016,6 +1070,7 @@ describe("RegisterPage account details", () => {
       },
     });
     render(<RegisterPage repos={{ ...t.repos, taxLines }} initialAccountId={checking.id} />);
+    showAllDatesSoon();
     await waitForRow(shop1);
     await user.click(detailsButton() as HTMLButtonElement);
     await user.click(await dialogEdit());
@@ -1065,6 +1120,7 @@ describe("RegisterPage account changes from elsewhere", () => {
       );
     }
     render(<Host />);
+    showAllDatesSoon();
     return () => act(() => bump());
   }
 
@@ -1193,6 +1249,7 @@ describe("RegisterPage drafts follow renamed accounts", () => {
       );
     }
     render(<Host />);
+    showAllDatesSoon();
     return () => act(() => bump());
   }
 
@@ -1515,6 +1572,7 @@ describe("RegisterPage drafts follow renamed accounts", () => {
       );
     }
     render(<Host />);
+    showAllDatesSoon();
     await waitForRow(shop1);
     await user.click(screen.getByRole("button", { name: "Account details" }));
     const dialog = await screen.findByRole("dialog");

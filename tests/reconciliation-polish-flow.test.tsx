@@ -4,7 +4,7 @@
  * production migrations): Register -> Reconcile button, mixed split states across a transfer,
  * zero-qualifying refusal and form reset, and backend write failures on the Reconcile page.
  */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -40,6 +40,30 @@ async function ownStates(tx: Transaction, accountId: number): Promise<string[]> 
     [tx.id, accountId],
   );
   return rows.map((r) => r.s);
+}
+
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
 }
 
 beforeEach(async () => {
@@ -107,6 +131,10 @@ function Host({ start, startId }: { start: HostPage; startId?: number }) {
     setAccountId(id);
     setPage("reconcile");
   };
+  // The register opens on the current month; these tests use older dates.
+  useEffect(() => {
+    if (page === "register") showAllDatesSoon();
+  }, [page, accountId]);
   return (
     <div>
       <button type="button" onClick={() => setPage("accounts")}>

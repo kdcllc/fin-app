@@ -4,7 +4,7 @@
  * real temp book (better-sqlite3 with the production migrations). A small host
  * component wires the pages' `onReconcile` / `onClose` callbacks exactly like App.tsx.
  */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,6 +28,30 @@ async function sys(role: "root_asset" | "root_liability" | "root_expense" | "ope
   const account = await t.repos.ledger.getSystemAccount(role);
   if (account === null) throw new Error(`missing ${role}`);
   return account;
+}
+
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
 }
 
 beforeEach(async () => {
@@ -101,6 +125,10 @@ function Host() {
     setAccountId(id);
     setPage("reconcile");
   };
+  // The register opens on the current month; these tests use older dates.
+  useEffect(() => {
+    if (page === "register") showAllDatesSoon();
+  }, [page, accountId]);
   return (
     <div>
       <button type="button" onClick={() => setPage("accounts")}>

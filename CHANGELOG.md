@@ -3,6 +3,35 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.19.0] - 2026-12-16
+
+### What's new
+- **Check numbers have their own column.** Bank and savings registers show an editable, sortable **Check #**. Statement, GnuCash and QuickBooks imports fill it when the file has check numbers, and it appears in search, exports, Ask and Reconcile.
+- **Business Reports shows Profit & loss and Expenses,** each with graphs and CSV, Excel and PDF export.
+- **You choose what counts as a business's expenses.** A business's accounts decide it, and **Business…** on a transaction adds it to or removes it from a business.
+- **Legal structure and tax treatment.** Choose them for each business in **Business settings**, under **Tax & accounts**. The new **Tax** tab in Business Reports then shows the year by the lines of its tax form, with the same profit as Profit & loss.
+- **Close and Reopen account** from Accounts and from an account's details. Closed accounts are left out of lists unless you show them. Accounts you archived before are now called closed.
+- **Settings and Business settings are tabs** that keep your unsaved edits when you move from tab to tab.
+
+### Improvements
+- Accounts open at the current month onward, with **Show all dates** one click away.
+- **Go to Settings** in the update message now opens Updates every time.
+- The app asks before you lose unsaved edits by changing the register's dates or by switching to another business in Business settings.
+- CSV statements can use a **Check number column**. In any statement for a checking or savings account, a payment described as "CHECK 1042" also fills in the number.
+
+### Fixes
+- PDF reports no longer stop after one page. Long reports continue on further pages.
+- An account left open overnight no longer looks as if it has unsaved changes.
+
+### Upgrade note
+- **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
+- Check numbers that earlier imports put in the memo move to the new **Check #** column. The rest of the memo stays.
+- Each business starts with its deposit accounts as its business accounts, except accounts that two businesses share. Review them in **Business settings**, under **Tax & accounts**, because all spending from them counts as business expenses.
+- An invoice payment that is not linked to its bank deposit can be counted twice as income. Link it on the **Deposits & Matching** page.
+- If your QuickBooks data uses accounts receivable or accounts payable, Profit & loss, Expenses and Tax may show too few expenses. To count a missing bill, select it in the accounts payable register and choose the business with **Business…**.
+- Tax files (TXF) exported with **Detail** no longer include check numbers that moved out of the memo.
+- The Tax tab helps you prepare a return. It is not a tax return or tax advice. For 2026, Forms 1120 and 1120-S use the 2025 line numbers, so check them against the 2026 forms.
+
 ## [0.18.0] - 2026-12-15
 
 ### What's new

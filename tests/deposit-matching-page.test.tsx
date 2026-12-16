@@ -462,11 +462,15 @@ describe("DepositMatchingPage unlinked payments", () => {
 });
 
 describe("DepositMatchingPage setup hint", () => {
-  it("explains missing deposit accounts and links to settings", async () => {
+  it("explains missing deposit accounts and links to Business settings, Tax & accounts tab", async () => {
     await setDepositAccounts(repos, biz.id, []);
     renderPage();
     await screen.findByText(/Choose which accounts receive/);
-    await userEvent.click(screen.getByRole("button", { name: "Open Settings" }));
-    expect(onOpenPage).toHaveBeenCalledWith("settings");
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Open Business settings" }));
+    expect(onOpenPage).toHaveBeenCalledWith("business-settings", {
+      businessId: biz.id,
+      businessTab: "tax",
+    });
   });
 });

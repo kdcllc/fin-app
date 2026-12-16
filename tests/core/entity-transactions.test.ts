@@ -37,6 +37,18 @@ describe("listEntityTransactions", () => {
     expect(res.rows.map((r) => r.amount_cents)).toEqual([-17_550, -20_000, -15_000]);
   });
 
+  it("carries the stored check number of each row", async () => {
+    const before = await listEntityTransactions(t.repos, { kind: "payee", id: fx.payees.dentist });
+    await t.db.execute("UPDATE transactions SET check_number = '1042' WHERE id = ?", [
+      before.rows[0].transaction_id,
+    ]);
+    const res = await listEntityTransactions(t.repos, { kind: "payee", id: fx.payees.dentist });
+    expect(res.rows.map((r) => r.check_number)).toEqual([
+      "1042",
+      ...res.rows.slice(1).map(() => null),
+    ]);
+  });
+
   it("payee: multi-split transaction yields one row labelled Split (n)", async () => {
     const res = await listEntityTransactions(t.repos, { kind: "payee", id: fx.payees.mortgageCo });
     expect(res.count).toBe(12);

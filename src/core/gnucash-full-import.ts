@@ -4,6 +4,7 @@
  * ledger; `commitFullGnucashImport` applies it in one atomic batch.
  * All SQL lives in `repositories/ledger.ts`.
  */
+import { isStorableDigitCheckNumber } from "./check-number";
 import type {
   AccountSubtype,
   AccountSystemRole,
@@ -80,6 +81,8 @@ export interface FullImportTxnPlan {
   date: string;
   payee_name: string | null;
   memo: string | null;
+  /** All-digit `num` (1-20 digits) of a transaction with a bank or savings split; else null. */
+  check_number?: string | null;
   splits: {
     account_guid: string;
     amount_cents: number;
@@ -622,7 +625,17 @@ export async function planFullGnucashImport(
       continue;
     }
     const payee = normalizePayeeLabel(txn.description).payee.trim();
-    const memo = transactionMemo(txn.description, txn.num);
+    const num = txn.num.trim();
+    const onBank = txn.splits.some((split) => {
+      const p = plans.get(split.account_guid);
+      return (
+        p !== undefined &&
+        p.ledger_type === "ASSET" &&
+        (p.subtype === "bank" || p.subtype === "savings")
+      );
+    });
+    const asCheck = onBank && isStorableDigitCheckNumber(num);
+    const memo = transactionMemo(txn.description, asCheck ? "" : txn.num);
     importable.push({
       source: txn,
       txn: {
@@ -630,6 +643,7 @@ export async function planFullGnucashImport(
         date: txn.post_date,
         payee_name: payee === "" ? null : payee,
         memo,
+        check_number: asCheck ? num : null,
         splits: txn.splits.map((split) => ({
           account_guid: split.account_guid,
           amount_cents: split.value_cents,
@@ -957,6 +971,7 @@ export async function commitFullGnucashImport(
       date: txn.date,
       payee,
       memo: txn.memo,
+      check_number: txn.check_number ?? null,
       splits: txn.splits.map((split) => ({
         account: accountRef(plans.get(split.account_guid) as FullImportAccountPlan),
         amount_cents: split.amount_cents,

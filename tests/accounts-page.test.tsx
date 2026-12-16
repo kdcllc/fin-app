@@ -164,7 +164,7 @@ describe("AccountsPage treegrid", () => {
     expect(cells(liabilitiesRoot)[5]).toBe("$120.50");
   });
 
-  it("treegrid shows muted placeholder rows, Archived badges and a type icon per row", async () => {
+  it("treegrid shows muted placeholder rows, Closed badges and a type icon per row", async () => {
     const user = userEvent.setup();
     const oldBank = await newAsset("Old Bank");
     await t.repos.ledger.archiveAccount(oldBank.id);
@@ -172,9 +172,9 @@ describe("AccountsPage treegrid", () => {
     expect((await rowFor("Assets")).className).toContain("accounts-row--muted");
     expect((await rowFor("Checking X")).className).not.toContain("accounts-row--muted");
     expect(screen.queryByRole("button", { name: "Old Bank" })).toBeNull();
-    await user.click(screen.getByLabelText("Show archived"));
+    await user.click(screen.getByLabelText("Show closed accounts"));
     const archived = await rowFor("Old Bank");
-    expect(within(archived).getByText("Archived")).toBeTruthy();
+    expect(within(archived).getByText("Closed")).toBeTruthy();
     expect(archived.querySelector(".accounts-type-icon svg")).not.toBeNull();
   });
 
@@ -264,7 +264,7 @@ describe("AccountsPage treegrid", () => {
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     expect(asOf.value).toBe(today);
-    expect((screen.getByLabelText("Show archived") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText("Show closed accounts") as HTMLInputElement).checked).toBe(false);
 
     await rowFor("Checking X");
     await user.clear(asOf);
@@ -285,7 +285,7 @@ describe("AccountsPage toolbar", () => {
     const user = userEvent.setup();
     renderPage();
     await waitForTree();
-    for (const name of ["Open", "Edit", "Archive"]) {
+    for (const name of ["Open", "Edit", "Close account"]) {
       expect(toolbarButton(name).disabled).toBe(true);
       expect(toolbarButton(name).title).toMatch(/select an account/i);
     }
@@ -297,23 +297,23 @@ describe("AccountsPage toolbar", () => {
     await selectRow(user, "Groceries");
     expect(toolbarButton("Open").disabled).toBe(false);
     expect(toolbarButton("Edit").disabled).toBe(false);
-    expect(toolbarButton("Archive").disabled).toBe(false);
+    expect(toolbarButton("Close account").disabled).toBe(false);
     await user.click(toolbarButton("Open"));
     expect(onOpenRegister).toHaveBeenCalledWith(groceries.id);
   });
 
-  it("allows Open but not Edit or Archive on roots and system accounts", async () => {
+  it("allows Open but not Edit or Close account on roots and system accounts", async () => {
     const user = userEvent.setup();
     renderPage();
     await selectRow(user, "Assets");
     expect(toolbarButton("Open").disabled).toBe(false);
     expect(toolbarButton("Edit").disabled).toBe(true);
     expect(toolbarButton("Edit").title).toMatch(/cannot be edited/i);
-    expect(toolbarButton("Archive").disabled).toBe(true);
-    expect(toolbarButton("Archive").title).toMatch(/cannot be archived/i);
+    expect(toolbarButton("Close account").disabled).toBe(true);
+    expect(toolbarButton("Close account").title).toMatch(/cannot be closed/i);
     await selectRow(user, "Opening Balances");
     expect(toolbarButton("Edit").disabled).toBe(true);
-    expect(toolbarButton("Archive").disabled).toBe(true);
+    expect(toolbarButton("Close account").disabled).toBe(true);
   });
 
   it("renders the Reconcile action only with the prop and enables it for reconcilable accounts", async () => {
@@ -507,34 +507,38 @@ describe("AccountsPage account dialogs", () => {
     expect(screen.getByRole("status").textContent).toBe('Updated account "Food".');
   });
 
-  it("archives an account only after confirmation", async () => {
+  it("closes an account only after confirmation", async () => {
     const user = userEvent.setup();
     const confirmSpy = vi.spyOn(window, "confirm");
     renderPage();
     await selectRow(user, "Groceries");
-    await user.click(toolbarButton("Archive"));
+    await user.click(toolbarButton("Close account"));
     expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(false);
-    expect(screen.getByText("Archive Groceries?")).toBeTruthy();
+    expect(screen.getByText(/Close Groceries\?/)).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Confirm archive" }));
+    await user.click(
+      screen
+        .getByRole("dialog", { name: "Close account" })
+        .querySelector("button.ui-button--danger")!,
+    );
     await waitFor(() => expect(names()).not.toContain("Groceries"));
     expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(true);
-    expect(screen.getByRole("status").textContent).toBe('Archived account "Groceries".');
+    expect(screen.getByRole("status").textContent).toBe('Closed account "Groceries".');
     expect(confirmSpy).not.toHaveBeenCalled();
 
-    await user.click(screen.getByLabelText("Show archived"));
+    await user.click(screen.getByLabelText("Show closed accounts"));
     expect(await screen.findByRole("button", { name: "Groceries" })).toBeTruthy();
   });
 
-  it("cancelling the archive confirmation leaves the account active", async () => {
+  it("cancelling the close confirmation leaves the account active", async () => {
     const user = userEvent.setup();
     renderPage();
     await selectRow(user, "Groceries");
-    await user.click(toolbarButton("Archive"));
-    await user.click(screen.getByRole("button", { name: "Keep" }));
+    await user.click(toolbarButton("Close account"));
+    await user.click(screen.getByRole("button", { name: "Keep open" }));
     expect((await t.repos.ledger.getAccount(groceries.id))!.archived).toBe(false);
     expect(names()).toContain("Groceries");
-    expect(screen.queryByText("Archive Groceries?")).toBeNull();
+    expect(screen.queryByText(/Close Groceries\?/)).toBeNull();
   });
 
   it("rejects invalid account input inline and writes nothing", async () => {
@@ -612,7 +616,7 @@ describe("AccountsPage account dialogs", () => {
     await t.repos.ledger.archiveAccount(old.id);
     renderPage();
     await waitForTree();
-    await user.click(screen.getByLabelText("Show archived"));
+    await user.click(screen.getByLabelText("Show closed accounts"));
     for (const [account, parent] of [
       ["Kid", hold],
       ["Kid Two", old],
@@ -712,11 +716,11 @@ describe("AccountsPage details dialog", () => {
     expect(screen.queryByRole("form", { name: "Account form" })).toBeNull();
   });
 
-  it("read-only book: Edit, New, Archive and Opening balance are disabled with a reason, Details still opens", async () => {
+  it("read-only book: Edit, New, Close account and Opening balance are disabled with a reason, Details still opens", async () => {
     const user = userEvent.setup();
     renderPage(vi.fn(), true);
     await selectRow(user, "Groceries");
-    for (const name of ["Edit", "New", "Archive", "Opening balance"]) {
+    for (const name of ["Edit", "New", "Close account", "Opening balance"]) {
       expect(toolbarButton(name).disabled).toBe(true);
       expect(toolbarButton(name).title).toBe("This book is read-only.");
     }
@@ -1029,18 +1033,18 @@ describe("AccountsPage views", () => {
       .map((o) => o.textContent ?? "");
   }
 
-  it("lists archived accounts in the picker only when Show archived is on", async () => {
+  it("lists archived accounts in the picker only when Show closed accounts is on", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("button", { name: "Checking X" });
     const list = await openPicker(user);
     expect(optionNames(list)).not.toContain("Assets:Old Bank");
-    await user.click(screen.getByLabelText("Show archived"));
+    await user.click(screen.getByLabelText("Show closed accounts"));
     expect(await screen.findByRole("button", { name: "Old Bank" })).toBeTruthy();
     expect(optionNames(await openPicker(user))).toContain("Assets:Old Bank");
     expect(
       within(screen.getByRole("group", { name: "Account filters" })).getByLabelText(
-        "Show archived",
+        "Show closed accounts",
       ),
     ).toBeTruthy();
   });
@@ -1056,7 +1060,7 @@ describe("AccountsPage views", () => {
       "Options",
     ]);
     expect(within(fieldsets[2] as HTMLElement).getByLabelText("Hide zero balances")).toBeTruthy();
-    expect(within(fieldsets[2] as HTMLElement).getByLabelText("Show archived")).toBeTruthy();
+    expect(within(fieldsets[2] as HTMLElement).getByLabelText("Show closed accounts")).toBeTruthy();
   });
 
   it("offers only accounts passing the subtype, search and archived filters", async () => {
@@ -1072,7 +1076,7 @@ describe("AccountsPage views", () => {
     list = await openPicker(user);
     expect(optionNames(list)).toEqual(["Assets:Savings X"]);
     await user.clear(screen.getByLabelText("Search accounts"));
-    await user.click(within(group).getByLabelText("Show archived"));
+    await user.click(within(group).getByLabelText("Show closed accounts"));
     list = await openPicker(user);
     expect(optionNames(list)).toContain("Assets:Old Bank");
   });
@@ -1492,6 +1496,17 @@ describe("AccountsPage tax lines", () => {
     expect(within(table).getByText("Inherited from Groceries")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("table", { name: "Accounts with tax lines" })).toBeNull();
+  });
+
+  it("the Tax lines dialog still lists a closed account, marked (closed)", async () => {
+    const user = userEvent.setup();
+    await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
+    await t.repos.ledger.updateAccount(groceries.id, { archived: true });
+    renderPage();
+    await user.click(await screen.findByRole("checkbox", { name: "Show closed accounts" }));
+    await user.click(toolbarButton("Tax lines"));
+    const table = screen.getByRole("table", { name: "Accounts with tax lines" });
+    expect(within(table).getByText(/Groceries \(closed\)$/)).toBeTruthy();
   });
 
   it("the Tax lines dialog offers Export TXF and opens the export dialog", async () => {

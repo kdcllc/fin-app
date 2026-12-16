@@ -154,8 +154,8 @@ describe("QuickBooksPage", () => {
     expect(savings.getAttribute("data-depth")).toBe("1");
     // A non-posting account is read-only with its reason.
     expect(screen.getByText("non-posting accounts hold no balance")).toBeTruthy();
-    // A hidden QuickBooks account is created archived.
-    expect(screen.getByText("Will be created archived (inactive in QuickBooks).")).toBeTruthy();
+    // A hidden QuickBooks account is created closed.
+    expect(screen.getByText("Will be created closed (inactive in QuickBooks).")).toBeTruthy();
 
     const button = importButton();
     expect(button.textContent).toBe("Back up and import 4 transactions");
@@ -215,6 +215,73 @@ describe("QuickBooksPage", () => {
     expect(within(row).getByText("Not imported")).toBeTruthy();
     // Column notes are information, not errors.
     expect(within(table).getAllByText("Information").length).toBeGreaterThan(0);
+  });
+
+  it("shows the check number of each new transaction in the review", async () => {
+    const user = userEvent.setup();
+    renderPage([...DESKTOP_FILES.map(fixturePath), "/in/extra-journal.csv"]);
+    await pickAndReview(user);
+
+    const table = screen.getByRole("table", { name: "New transactions" });
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(headers).toContain("Check #");
+    const row = within(table)
+      .getAllByRole("row")
+      .find((r) => within(r).queryByText("2026-03-01") !== null);
+    expect(row).toBeTruthy();
+    expect(within(row as HTMLElement).getByText("1003")).toBeTruthy();
+  });
+
+  it("shows the stored check number of the fin-app side of a possible duplicate", async () => {
+    const user = userEvent.setup();
+    const rootAsset = await t.repos.ledger.getSystemAccount("root_asset");
+    const rootIncome = await t.repos.ledger.getSystemAccount("root_income");
+    const checking = await t.repos.ledger.insertAccount({
+      name: "Checking",
+      type: "ASSET",
+      subtype: "bank",
+      parent_id: rootAsset!.id,
+    });
+    const sales = await t.repos.ledger.insertAccount({
+      name: "Old Sales",
+      type: "INCOME",
+      parent_id: rootIncome!.id,
+    });
+    await t.repos.ledger.insertTransaction({
+      date: "2026-01-16",
+      memo: "Cafe deposit",
+      check_number: "9001",
+      splits: [
+        { account_id: checking.id, amount_cents: 123456 },
+        { account_id: sales.id, amount_cents: -123456 },
+      ],
+    });
+    await t.repos.ledger.insertTransaction({
+      date: "2026-03-01",
+      memo: "Shop",
+      splits: [
+        { account_id: checking.id, amount_cents: -8000 },
+        { account_id: sales.id, amount_cents: 8000 },
+      ],
+    });
+    renderPage([...DESKTOP_FILES.map(fixturePath), "/in/extra-journal.csv"]);
+    await pickAndReview(user);
+    const dupTable = screen.getByRole("table", { name: "Possible duplicates" });
+    expect(within(dupTable).getByText(/\(check 9001\)/)).toBeTruthy();
+    expect(within(dupTable).getByText(/\(check 1003\)/)).toBeTruthy();
+  });
+
+  it("renders the New transactions rows only while the list is open", async () => {
+    const user = userEvent.setup();
+    renderPage([...DESKTOP_FILES.map(fixturePath), "/in/extra-journal.csv"]);
+    await pickAndReview(user);
+    expect(screen.getByRole("table", { name: "New transactions" })).toBeTruthy();
+    await user.click(screen.getByText(/^New transactions \(/));
+    expect(screen.queryByRole("table", { name: "New transactions" })).toBeNull();
+    await user.click(screen.getByText(/^New transactions \(/));
+    expect(screen.getByRole("table", { name: "New transactions" })).toBeTruthy();
   });
 
   it("sends the duplicate Import/Link choice to the commit", async () => {
@@ -321,7 +388,7 @@ describe("QuickBooksPage", () => {
     ).toBeTruthy();
   });
 
-  it("notes an archived fin-app account with the same name and type", async () => {
+  it("notes a closed fin-app account with the same name and type", async () => {
     const user = userEvent.setup();
     const rootExpense = await t.repos.ledger.getSystemAccount("root_expense");
     const rent = await t.repos.ledger.insertAccount({
@@ -336,14 +403,12 @@ describe("QuickBooksPage", () => {
 
     const select = screen.getByRole("combobox", { name: "fin-app account for Rent" });
     expect((select as HTMLSelectElement).value).toBe("create");
-    expect(within(select).getByRole("option", { name: "Rent (archived)" })).toBeTruthy();
+    expect(within(select).getByRole("option", { name: "Rent (closed)" })).toBeTruthy();
     const row = select.closest("tr") as HTMLTableRowElement;
-    expect(
-      within(row).getByText(/An archived fin-app account “Rent” has the same name/),
-    ).toBeTruthy();
+    expect(within(row).getByText(/A closed fin-app account “Rent” has the same name/)).toBeTruthy();
 
     await user.selectOptions(select, [String(rent.id)]);
-    expect(within(row).queryByText(/An archived fin-app account/)).toBeNull();
+    expect(within(row).queryByText(/A closed fin-app account/)).toBeNull();
   });
 
   it("needs an opening balance date in Accounts + opening balances mode", async () => {

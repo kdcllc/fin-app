@@ -5,7 +5,7 @@
  * processing-fee shortfall suggestion confirmed on Deposits & Matching (real matcher, no mocks).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   createBusiness,
@@ -85,6 +85,30 @@ async function balanceOf(invoiceId: number): Promise<number> {
   return (await getInvoiceDetail(repos, invoiceId))?.balance_cents ?? -1;
 }
 
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
+}
+
 beforeEach(async () => {
   t = openTestDb();
   repos = t.repos;
@@ -112,6 +136,7 @@ describe("combined deposits from every entry point", () => {
     const dep = await deposit("2026-01-20", 60000, "LOCKBOX BATCH");
 
     render(<RegisterPage repos={repos} initialAccountId={checking} />);
+    showAllDatesSoon();
     await screen.findByTestId(`balance-${dep}`);
     const row = document.querySelector(`tr[data-transaction-id="${dep}"]`) as HTMLElement;
     await user.click(within(row).getByText("2026-01-20"));

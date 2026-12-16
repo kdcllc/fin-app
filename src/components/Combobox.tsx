@@ -189,6 +189,21 @@ export function Combobox({
     };
   }, [open, reposition]);
 
+  // A hidden page fires no blur on its focused field, and the list lives in a portal on the body,
+  // so it would stay drawn over another page. Close it when the field becomes hidden.
+  useEffect(() => {
+    if (!open) return;
+    const observer = new MutationObserver(() => {
+      if (wrapRef.current?.closest("[hidden]")) close();
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
+    return () => observer.disconnect();
+  }, [open]);
+
   // On opening, the current option scrolls into view.
   useEffect(() => {
     if (!open || filtering || pos === null) return;

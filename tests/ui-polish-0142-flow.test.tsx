@@ -253,6 +253,7 @@ describe("archived business through the real app", () => {
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await screen.findByText("Due this month");
     await goTo(user, "Settings");
+    await user.click(await screen.findByRole("tab", { name: "Business" }));
     expect(
       await screen.findByText(
         "Invoicing is off because your business is archived. Unarchive it in Business settings, or add a new one.",
@@ -288,12 +289,16 @@ describe("read-only local book through the real app", () => {
     await user.click(screen.getByRole("button", { name: "Go to Settings" }));
     await screen.findByRole("heading", { level: 1, name: "Settings" });
 
-    const backUp = await screen.findByRole("button", { name: "Back up now" });
-    await waitFor(() => expect((backUp as HTMLButtonElement).disabled).toBe(true));
-    const move = screen.getByRole("button", { name: "Move book to shared location…" });
-    expect((move as HTMLButtonElement).disabled).toBe(true);
+    // The notice opens the Updates tab.
+    expect(screen.getByRole("tab", { name: "Updates" }).getAttribute("aria-selected")).toBe("true");
     const update = screen.getByRole("button", { name: "Check for updates" });
     expect((update as HTMLButtonElement).disabled).toBe(false);
+    await user.click(screen.getByRole("tab", { name: "Backups" }));
+    const backUp = await screen.findByRole("button", { name: "Back up now" });
+    await waitFor(() => expect((backUp as HTMLButtonElement).disabled).toBe(true));
+    await user.click(screen.getByRole("tab", { name: "Shared book" }));
+    const move = screen.getByRole("button", { name: "Move book to shared location…" });
+    expect((move as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps Settings actions enabled for a writable local book", async () => {
@@ -304,7 +309,9 @@ describe("read-only local book through the real app", () => {
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     expect(screen.queryByText(/This book is read-only/)).toBeNull();
     await goTo(user, "Settings");
+    await user.click(await screen.findByRole("tab", { name: "Backups" }));
     const backUp = await screen.findByRole("button", { name: "Back up now" });
+    await user.click(screen.getByRole("tab", { name: "Shared book" }));
     const move = screen.getByRole("button", { name: "Move book to shared location…" });
     await waitFor(() => expect((move as HTMLButtonElement).disabled).toBe(false));
     expect((backUp as HTMLButtonElement).disabled).toBe(false);

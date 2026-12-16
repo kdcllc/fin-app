@@ -3,7 +3,12 @@
  * transactions, validating them and producing core split inputs. Money is integer cents;
  * amounts are parsed only with `parseCurrencyToCents`.
  */
-import type { ReconcileState, Transaction } from "../../core";
+import {
+  CHECK_NUMBER_MAX_LENGTH,
+  normalizeCheckNumber,
+  type ReconcileState,
+  type Transaction,
+} from "../../core";
 import { parseCurrencyToCents } from "../../ui-format";
 import { centsToInput } from "./helpers";
 
@@ -21,6 +26,8 @@ export interface Draft {
   /** `null` for the blank (new) row. */
   transactionId: number | null;
   date: string;
+  /** Printed check number as typed; only used by registers that show the Check # column. */
+  checkNumber: string;
   payeeText: string;
   memo: string;
   /** Simple mode: the counterpart account text (path or name). */
@@ -40,7 +47,7 @@ export interface Draft {
   allowIds: number[];
   /**
    * True when the edited transaction has a reconciled (`y`) split: date, amounts and reconciled
-   * accounts are locked; category, payee and memo stay editable.
+   * accounts are locked; category, payee, memo and check number stay editable.
    */
   reconciled: boolean;
 }
@@ -53,7 +60,7 @@ export interface AccountChoice {
 }
 
 export type EntryErrorField =
-  "date" | "transfer" | "amount" | "split-account" | "split-amount" | "balance";
+  "date" | "check" | "transfer" | "amount" | "split-account" | "split-amount" | "balance";
 
 export interface EntryError {
   /** `null` for errors that belong to no single field (core errors). */
@@ -75,6 +82,8 @@ export type ValidationResult =
       date: string;
       payeeText: string;
       memo: string | null;
+      /** `undefined` when the register has no Check # column: the stored number is kept. */
+      checkNumber: string | null | undefined;
       splits: NewSplitInput[];
     }
   | ({ ok: false } & EntryError);
@@ -88,6 +97,7 @@ export function makeBlankDraft(today: string): Draft {
   return {
     transactionId: null,
     date: today,
+    checkNumber: "",
     payeeText: "",
     memo: "",
     transferText: "",
@@ -107,6 +117,7 @@ export function makeBlankDraft(today: string): Draft {
 export function isDraftBlank(draft: Draft, today: string): boolean {
   return (
     draft.date === today &&
+    draft.checkNumber === "" &&
     draft.payeeText === "" &&
     draft.memo === "" &&
     draft.transferText === "" &&
@@ -120,6 +131,7 @@ export function isDraftBlank(draft: Draft, today: string): boolean {
 export function draftSignature(draft: Draft): string {
   return JSON.stringify({
     date: draft.date,
+    checkNumber: draft.checkNumber,
     payeeText: draft.payeeText,
     memo: draft.memo,
     transferText: draft.transferText,
@@ -159,6 +171,7 @@ export function draftFromTransaction(
     date: asNew ? (options.today ?? tx.date) : tx.date,
     payeeText: "",
     memo: tx.memo ?? "",
+    checkNumber: asNew ? "" : (tx.check_number ?? ""),
     allowIds: asNew ? [] : tx.splits.map((s) => s.account_id),
     splitView: split,
     reconciled: !asNew && tx.splits.some((s) => s.reconcile_state === "y"),
@@ -255,6 +268,8 @@ export interface ValidateContext {
   choices: AccountChoice[];
   firstColumn: string;
   secondColumn: string;
+  /** True when the register shows the Check # column; otherwise the stored number is kept. */
+  checkColumn?: boolean;
 }
 
 function selectable(context: ValidateContext, draft: Draft): AccountChoice[] {
@@ -268,6 +283,17 @@ export function validateDraft(draft: Draft, context: ValidateContext): Validatio
     return fail({ field: "date", message: "Enter a valid date (YYYY-MM-DD)." });
   }
   const memo = draft.memo.trim() === "" ? null : draft.memo.trim();
+  let checkNumber: string | null | undefined;
+  if (context.checkColumn === true) {
+    const typed = draft.checkNumber.trim();
+    if (typed.length > CHECK_NUMBER_MAX_LENGTH) {
+      return fail({
+        field: "check",
+        message: `A check number can be at most ${CHECK_NUMBER_MAX_LENGTH} characters.`,
+      });
+    }
+    checkNumber = normalizeCheckNumber(typed);
+  }
   const choices = selectable(context, draft);
 
   if (!draft.splitView) {
@@ -307,6 +333,7 @@ export function validateDraft(draft: Draft, context: ValidateContext): Validatio
       date: draft.date,
       payeeText: draft.payeeText.trim(),
       memo,
+      checkNumber,
       splits: [
         {
           account_id: context.currentId,
@@ -376,7 +403,14 @@ export function validateDraft(draft: Draft, context: ValidateContext): Validatio
   if (total !== 0) {
     return fail({ field: "balance", message: "The splits must balance before saving." });
   }
-  return { ok: true, date: draft.date, payeeText: draft.payeeText.trim(), memo, splits };
+  return {
+    ok: true,
+    date: draft.date,
+    payeeText: draft.payeeText.trim(),
+    memo,
+    checkNumber,
+    splits,
+  };
 }
 
 /** Switches a simple draft to split view (two lines: this account and the transfer). */

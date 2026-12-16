@@ -283,9 +283,9 @@ describe("two modules installed", () => {
     await seedBusiness();
     const user = await openApp([businessModule, clubs().module]);
     await user.click(navButton("Settings"));
-    const sections = await screen.findByRole("navigation", { name: "Settings sections" });
+    const sections = await screen.findByRole("tablist", { name: "Settings sections" });
     const links = within(sections)
-      .getAllByRole("link")
+      .getAllByRole("tab")
       .map((a) => a.textContent);
     expect(links.slice(-2)).toEqual(["Business", "Clubs"]);
     expect(await screen.findByText("Clubs settings body")).toBeTruthy();
@@ -393,9 +393,9 @@ describe("no module installed", () => {
 
     // Settings: core sections only.
     await user.click(navButton("Settings"));
-    const sections = await screen.findByRole("navigation", { name: "Settings sections" });
+    const sections = await screen.findByRole("tablist", { name: "Settings sections" });
     const links = within(sections)
-      .getAllByRole("link")
+      .getAllByRole("tab")
       .map((a) => a.textContent);
     expect(links).toEqual(["Appearance", "Backups", "Updates", "Shared book", "AI assistant"]);
     expect(screen.queryByText(/Business|Invoic/)).toBeNull();
@@ -417,6 +417,7 @@ describe("Business lifecycle on a real in-memory book", () => {
 
     // Create the first business through Settings -> Business settings.
     await user.click(navButton("Settings"));
+    await user.click(await screen.findByRole("tab", { name: "Business" }));
     await user.click(await screen.findByRole("button", { name: "Set up your business" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
     await screen.findByText("No business yet");

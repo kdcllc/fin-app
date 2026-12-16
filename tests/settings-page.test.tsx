@@ -77,7 +77,30 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: (path: string) => revealItemInDirMock(path),
 }));
 
-import { SettingsPage } from "../src/pages/SettingsPage";
+import { SettingsPage as TabbedSettingsPage } from "../src/pages/SettingsPage";
+
+/**
+ * These tests cover what each setting does, not which tab shows it, so every panel is made
+ * visible for them. Tab behavior is tested in tests/settings-tabs.test.tsx.
+ */
+function SettingsPage(props: React.ComponentProps<typeof TabbedSettingsPage>) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const root = ref.current;
+    if (root === null) return;
+    const reveal = () =>
+      root.querySelectorAll<HTMLElement>('[role="tabpanel"]').forEach((p) => (p.hidden = false));
+    reveal();
+    const observer = new MutationObserver(reveal);
+    observer.observe(root, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div ref={ref}>
+      <TabbedSettingsPage {...props} />
+    </div>
+  );
+}
 
 const SAMPLE_BACKUP: BackupInfo = {
   fileName: "fin-app-20260101.db",
@@ -1343,14 +1366,14 @@ describe("SettingsPage layout", () => {
     cleanup();
   });
 
-  it("has one h1, a section nav and a card per section", async () => {
+  it("has one h1, a tab per section and a card per section", async () => {
     render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} />);
     await screen.findByText("No backups yet.");
 
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    const tabs = screen.getByRole("tablist", { name: "Settings sections" });
     for (const label of ["Appearance", "Backups", "Updates", "Shared book", "AI assistant"]) {
-      expect(within(nav).getByRole("link", { name: label })).toBeTruthy();
+      expect(within(tabs).getByRole("tab", { name: label })).toBeTruthy();
       expect(screen.getByRole("heading", { level: 2, name: label })).toBeTruthy();
     }
   });
@@ -1476,14 +1499,14 @@ describe("SettingsPage Business card", () => {
     getAppVersionMock.mockResolvedValue("0.1.1");
   });
 
-  it("never renders the business profile form and lists Business in the section nav", async () => {
+  it("never renders the business profile form and lists Business as a tab", async () => {
     render(
       <SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={reposWith(1)} />,
     );
     expect(await screen.findByRole("heading", { name: "Business", level: 2 })).toBeTruthy();
     expect(screen.queryByRole("form", { name: "Business profile" })).toBeNull();
-    const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("link", { name: "Business" })).toBeTruthy();
+    const tabs = screen.getByRole("tablist", { name: "Settings sections" });
+    expect(within(tabs).getByRole("tab", { name: "Business" })).toBeTruthy();
   });
 
   it("with a business: the moved copy and Open Business settings call onOpenPage", async () => {

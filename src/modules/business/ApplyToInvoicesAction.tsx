@@ -2,7 +2,12 @@
 import { useEffect, useRef, useState } from "react";
 import { FileCheck } from "lucide-react";
 import { Button, Dialog, Field, Select, ToolbarButton } from "../../components";
-import { findDepositContexts, type DepositCandidate, type DepositContext } from "../../core";
+import {
+  findDepositContexts,
+  listBusinesses,
+  type DepositCandidate,
+  type DepositContext,
+} from "../../core";
 import { LinkDepositDialog } from "../../pages/business/LinkDepositDialog";
 import type { RegisterActionProps } from "../types";
 
@@ -26,6 +31,8 @@ export function ApplyToInvoicesAction({
   onDialogOpenChange,
   onDone,
 }: RegisterActionProps) {
+  // Whether any business exists (archived ones count): null until the lookup answered.
+  const [businessLookup, setBusinessLookup] = useState<"some" | "none" | "failed" | null>(null);
   const [depositLookup, setDepositLookup] = useState<DepositLookup | null>(null);
   const [businessChooser, setBusinessChooser] = useState<BusinessChooser | null>(null);
   const [linkTarget, setLinkTarget] = useState<{
@@ -36,6 +43,21 @@ export function ApplyToInvoicesAction({
   useEffect(() => {
     dialogChangeRef.current = onDialogOpenChange;
   });
+
+  // The button only shows once at least one business exists; nothing shows before the answer.
+  useEffect(() => {
+    let cancelled = false;
+    void listBusinesses(repos, { includeArchived: true })
+      .then((list) => {
+        if (!cancelled) setBusinessLookup(list.length > 0 ? "some" : "none");
+      })
+      .catch(() => {
+        if (!cancelled) setBusinessLookup("failed");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, refreshKey]);
 
   // The selected transaction's business deposit rows. A lookup that fails leaves the
   // button disabled; a result for an earlier selection is never used.
@@ -69,11 +91,13 @@ export function ApplyToInvoicesAction({
       : null;
   const applicableContexts = (depositContexts ?? []).filter((c) => c.deposit.remaining_cents > 0);
   const applyTitle =
-    depositContexts === null || depositContexts.length === 0
-      ? "Select a deposit into a business deposit account"
-      : applicableContexts.length === 0
-        ? "This deposit is fully applied to invoices"
-        : "Apply this deposit to business invoices";
+    businessLookup === "failed"
+      ? "The businesses could not be loaded"
+      : depositContexts === null || depositContexts.length === 0
+        ? "Select a deposit into a business deposit account"
+        : applicableContexts.length === 0
+          ? "This deposit is fully applied to invoices"
+          : "Apply this deposit to business invoices";
 
   function openApplyToInvoices() {
     if (applicableContexts.length === 0) return;
@@ -103,15 +127,19 @@ export function ApplyToInvoicesAction({
     onDone(`Deposit applied to ${count} invoice(s).`);
   }
 
+  const showButton = businessLookup === "some" || businessLookup === "failed";
+
   return (
     <>
-      <ToolbarButton
-        label="Apply to invoices"
-        icon={<FileCheck size={16} />}
-        disabled={applicableContexts.length === 0}
-        title={applyTitle}
-        onClick={openApplyToInvoices}
-      />
+      {showButton && (
+        <ToolbarButton
+          label="Apply to invoices"
+          icon={<FileCheck size={16} />}
+          disabled={businessLookup === "failed" || applicableContexts.length === 0}
+          title={applyTitle}
+          onClick={openApplyToInvoices}
+        />
+      )}
       {/* The dialogs sit inside the toolbar, so they keep their key events from its handlers
           and from the register's. */}
       <div className="module-action-dialogs" onKeyDown={(event) => event.stopPropagation()}>

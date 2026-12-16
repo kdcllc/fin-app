@@ -16,6 +16,9 @@ export type BusinessPageId =
 /** Props shared by the Business pages (Invoices, Estimates, Customers, Time Log, Deposits & Matching, Receivables, Business Reports). */
 export interface BusinessPageProps {
   repos: Repositories;
-  onOpenPage: (id: BusinessPageId, opts?: { invoiceId?: number }) => void;
+  onOpenPage: (
+    id: BusinessPageId,
+    opts?: { invoiceId?: number; settingsTab?: string; businessId?: number; businessTab?: string },
+  ) => void;
   focusInvoiceId?: number | null;
 }

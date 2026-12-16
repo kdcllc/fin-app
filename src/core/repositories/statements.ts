@@ -92,6 +92,8 @@ export interface StatementCommitInput {
     amount_cents: number;
     payee: { payee_id: number } | { name: string } | null;
     memo: string | null;
+    /** Printed check number; default null. */
+    check_number?: string | null;
     counterpart_account_id: number;
   }[];
   linked: { line_key: string; transaction_id: number }[];
@@ -314,8 +316,8 @@ export function createStatementsRepo(db: Database): StatementsRepo {
           }
         }
         add(
-          `INSERT INTO transactions (date, payee_id, memo, source) VALUES (?, ${payeeSql}, ?, 'manual')`,
-          [line.date, ...payeeParams, line.memo],
+          `INSERT INTO transactions (date, payee_id, memo, check_number, source) VALUES (?, ${payeeSql}, ?, ?, 'manual')`,
+          [line.date, ...payeeParams, line.memo, line.check_number ?? null],
         );
         add(
           `INSERT INTO splits (transaction_id, account_id, amount_cents, reconcile_state)

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Account, Category, Payment, Payee, Repositories } from "../src/core";
+import { AccountChangesContext } from "../src/account-changes";
 import { PaymentsPage } from "../src/pages/PaymentsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -477,6 +478,33 @@ describe("PaymentsPage", () => {
     expect(persisted[0].date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
+  it("shows a Check # column after Memo with the stored check number", async () => {
+    fixtureDb = openTestDb();
+    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await fixtureDb.repos.categories.insert({ name: "Power" });
+    const payee = await fixtureDb.repos.payees.insert({ name: "Power Co" });
+    const seeded = await fixtureDb.repos.payments.insert({
+      payee_id: payee.id,
+      account_id: checking.id,
+      category_id: power.id,
+      date: "2026-12-05",
+      amount_cents: 4005,
+      memo: "Sample memo",
+      source: "manual",
+    });
+    await fixtureDb.db.execute("UPDATE transactions SET check_number = '1042' WHERE id = ?", [
+      seeded.id,
+    ]);
+    render(<PaymentsPage repos={fixtureDb.repos} />);
+    const table = await screen.findByRole("table");
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent?.trim());
+    const memoAt = headers.findIndex((h) => h?.startsWith("Memo"));
+    expect(headers[memoAt + 1]).toMatch(/^Check #/);
+    expect(within(table).getByText("1042")).toBeTruthy();
+  });
+
   it("edits and deletes from list context with deterministic fixture-backed persistence", async () => {
     fixtureDb = openTestDb();
     const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
@@ -641,5 +669,62 @@ describe("PaymentsPage", () => {
     await inTable().findByText("$1,234.56");
     const saved = await fixtureDb.repos.payments.list({ from: "2000-01-01", to: "2100-12-31" });
     expect(saved[0].amount_cents).toBe(123456);
+  });
+
+  // Fails if an account closed from a register tab stays offered on the already open page.
+  it("drops an account closed in another tab from a new payment", async () => {
+    fixtureDb = openTestDb();
+    const { repos } = fixtureDb;
+    const bank = await repos.accounts.insert({ name: "Old Bank", kind: "checking" });
+    await repos.payees.insert({ name: "Sample Payee", default_account_id: bank.id });
+    const page = (version: number) => (
+      <AccountChangesContext.Provider value={{ version, notify: () => {} }}>
+        <PaymentsPage repos={repos} />
+      </AccountChangesContext.Provider>
+    );
+    const view = render(page(0));
+    await screen.findByText("No payments in December 2026.");
+    await repos.accounts.archive(bank.id);
+    const list = vi.spyOn(repos.accounts, "list");
+    view.rerender(page(1));
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await screen.findByText("No payments in December 2026.");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Quick add (N)" }));
+    const account = (await screen.findByLabelText("Account")) as HTMLSelectElement;
+    expect(account.value).toBe("");
+    expect(within(account).queryByRole("option", { name: /Old Bank/ })).toBeNull();
+  });
+
+  it("leaves a payee's closed default account and category empty and out of the pickers", async () => {
+    fixtureDb = openTestDb();
+    const closedBank = await fixtureDb.repos.accounts.insert({
+      name: "Old Bank",
+      kind: "checking",
+    });
+    await fixtureDb.repos.accounts.insert({ name: "Open Bank", kind: "checking" });
+    const closedCat = await fixtureDb.repos.categories.insert({ name: "Old Category" });
+    await fixtureDb.repos.payees.insert({
+      name: "Sample Payee",
+      default_account_id: closedBank.id,
+      default_category_id: closedCat.id,
+    });
+    await fixtureDb.repos.accounts.archive(closedBank.id);
+    await fixtureDb.repos.categories.archive(closedCat.id);
+
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={fixtureDb.repos} />);
+    await screen.findByText("No payments in December 2026.");
+    await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
+
+    const account = (await screen.findByLabelText("Account")) as HTMLSelectElement;
+    const category = screen.getByLabelText("Category") as HTMLSelectElement;
+    await waitFor(() =>
+      expect((screen.getByLabelText("Payee") as HTMLSelectElement).value).not.toBe(""),
+    );
+    expect(account.value).toBe("");
+    expect(category.value).toBe("");
+    expect(within(account).queryByRole("option", { name: /Old Bank/ })).toBeNull();
+    expect(within(account).getByRole("option", { name: "Open Bank" })).toBeTruthy();
+    expect(within(category).queryByRole("option", { name: /Old Category/ })).toBeNull();
   });
 });

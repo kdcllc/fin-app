@@ -1042,16 +1042,49 @@ describe("R8 payee, memo and reconcile", () => {
       txn("t3", "2024-01-03", "", [sp("Bank", 5), sp("Bank2", -5)]),
     ]);
     const plan = await planFullGnucashImport(t.repos, b);
-    expect(plan.new[0].memo).toBe("Rent (#1042)");
+    expect(plan.new[0].memo).toBe("Rent");
+    expect(plan.new[0].check_number).toBe("1042");
     expect(plan.new[0].splits.map((s) => [s.memo, s.reconcile_state, s.amount_cents])).toEqual([
       ["Deposit: m1", "y", 100],
       ["m2", "n", -100],
       ["Chk: ", "c", 50],
       [null, "y", -50],
     ]);
-    expect(plan.new[1].memo).toBe("(#7)");
+    expect(plan.new[1].memo).toBeNull();
+    expect(plan.new[1].check_number).toBe("7");
     expect(plan.new[2].memo).toBeNull();
     expect(plan.new[2].payee_name).toBeNull();
+  });
+
+  it("commit writes the number to the column and leaves the memo", async () => {
+    const b = book(
+      [acct("Bank", "BANK"), acct("Food", "EXPENSE")],
+      [txn("t1", "2024-01-01", "Rent", [sp("Bank", -100), sp("Food", 100)], { num: "1042" })],
+    );
+    await commitFullGnucashImport(t.repos, b, NO_DECISIONS);
+    const rows = await t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions",
+    );
+    expect(rows).toEqual([{ memo: "Rent", check_number: "1042" }]);
+  });
+
+  it("keeps a number that is not all digits, or on a non-bank account, in the memo", async () => {
+    const b = book(
+      [acct("Bank", "BANK"), acct("Card", "CREDIT"), acct("Food", "EXPENSE")],
+      [
+        txn("t1", "2024-01-01", "Rent", [sp("Bank", -100), sp("Food", 100)], { num: "A12" }),
+        txn("t2", "2024-01-02", "Rent", [sp("Card", -100), sp("Food", 100)], { num: "1042" }),
+        txn("t3", "2024-01-03", "Rent", [sp("Bank", -100), sp("Food", 100)], {
+          num: "1".repeat(21),
+        }),
+      ],
+    );
+    const plan = await planFullGnucashImport(t.repos, b);
+    expect(plan.new.map((n) => [n.memo, n.check_number ?? null])).toEqual([
+      ["Rent (#A12)", null],
+      ["Rent (#1042)", null],
+      [`Rent (#${"1".repeat(21)})`, null],
+    ]);
   });
 
   it("does not import a transaction with an unknown reconcile state", async () => {
@@ -1339,7 +1372,7 @@ describe("R10 commit decisions", () => {
     const [salary] = await t.db.select<{ memo: string; id: number }>(
       "SELECT memo, id FROM transactions WHERE external_ref = 't-salary'",
     );
-    expect(salary.memo).toBe("Employer Inc (#101)");
+    expect(salary.memo).toBe("Employer Inc");
     const deposit = await t.db.select<{ memo: string; reconcile_state: string }>(
       "SELECT memo, reconcile_state FROM splits WHERE transaction_id = ? AND amount_cents > 0",
       [salary.id],
@@ -1620,5 +1653,43 @@ describe("summarizeFullImport", () => {
     });
     const after = summarizeFullImport(await planFullGnucashImport(t.repos, b), NO_DECISIONS);
     expect(after.nothing_to_write).toBe(true);
+  });
+});
+
+describe("re-import after migration 25 (version 24 book)", () => {
+  it("recognises a transaction imported as `Gift (#12)` by its guid, with no new row", async () => {
+    t.close();
+    // Raw SQL: the version 24 schema predates the code's column lists.
+    t = openTestDb({ upToVersion: 24 });
+    const root = (role: string) => `(SELECT id FROM accounts WHERE system_role = '${role}')`;
+    await t.db.execute(
+      `INSERT INTO accounts (id, name, type, subtype, parent_id, gnucash_guid) VALUES
+       (101, 'Bank', 'ASSET', 'bank', ${root("root_asset")}, '${g("Bank")}'),
+       (103, 'Food', 'EXPENSE', NULL, ${root("root_expense")}, '${g("Food")}')`,
+    );
+    await t.db.execute(
+      "INSERT INTO transactions (id, date, memo, source, external_ref) VALUES (1, '2026-03-15', 'Gift (#12)', 'gnucash', 'txn-v24')",
+    );
+    await t.db.execute(
+      "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (1, 103, 4858), (1, 101, -4858)",
+    );
+    t.applyRemainingMigrations();
+    const [migrated] = await t.db.select<{ memo: string | null; check_number: string | null }>(
+      "SELECT memo, check_number FROM transactions WHERE id = 1",
+    );
+    expect(migrated).toEqual({ memo: "Gift", check_number: "12" });
+
+    const b = book(
+      [acct("Bank", "BANK"), acct("Food", "EXPENSE")],
+      [txn("txn-v24", "2026-03-15", "Gift", [sp("Bank", -4858), sp("Food", 4858)], { num: "12" })],
+    );
+    const before = await tableCounts();
+    const plan = await planFullGnucashImport(t.repos, b);
+    expect(plan.new).toEqual([]);
+    expect(plan.overlaps).toEqual([]);
+    expect(plan.already_imported).toEqual([
+      { txn_guid: "txn-v24", transaction_id: 1, via: "external_ref" },
+    ]);
+    expect(await tableCounts()).toEqual(before);
   });
 });

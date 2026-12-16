@@ -200,6 +200,8 @@ export interface QuickbooksTxnPlan {
   key: string;
   date: string;
   description: string;
+  /** All-digit number of a check-type transaction; stored in `check_number`, not the memo. */
+  check_number?: string | null;
   payee_name: string | null;
   /** Sum of the positive lines, integer cents. */
   total_cents: number;
@@ -218,6 +220,7 @@ export interface QuickbooksPlan {
     existing_transaction_id: number;
     existing_date: string;
     existing_memo: string | null;
+    existing_check_number: string | null;
     reason: string;
   }[];
   not_importable: QuickbooksSkippedTransaction[];

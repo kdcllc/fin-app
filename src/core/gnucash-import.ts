@@ -8,6 +8,7 @@ import type {
   GnucashTransactionList,
 } from "./gnucash-types";
 import type { Repositories } from "./index";
+import { memoMatchesBook, memoToWrite } from "./check-number";
 import { normalizePayeeLabel } from "./payee-normalization";
 import type { TransactionRefRow } from "./repositories/ledger";
 
@@ -270,8 +271,12 @@ function buildDiffs(existing: Payment, mapped: MappableTxn): GnucashImportFieldD
     });
   }
   const incomingMemo = mapped.txn.description;
-  if ((existing.memo ?? null) !== incomingMemo) {
-    diffs.push({ field: "memo", existing: existing.memo, incoming: incomingMemo });
+  if (!memoMatchesBook(incomingMemo, existing.memo ?? null, existing.check_number ?? null)) {
+    diffs.push({
+      field: "memo",
+      existing: existing.memo,
+      incoming: memoToWrite(incomingMemo, existing.check_number ?? null),
+    });
   }
   return diffs;
 }
@@ -485,7 +490,7 @@ function buildCommitStatements(
         amountChanged = true;
       } else if (diff.field === "memo") {
         fields.push("memo = ?");
-        params.push(mapped.txn.description);
+        params.push(diff.incoming);
       }
     }
 

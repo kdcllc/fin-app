@@ -46,6 +46,8 @@ const BUSINESS_COLUMNS = [
   "late_fee_value",
   "late_fee_after_days",
   "seq_scope",
+  "legal_structure",
+  "tax_treatment",
 ] as const;
 
 const CUSTOMER_COLUMNS = [

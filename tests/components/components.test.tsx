@@ -103,6 +103,24 @@ function TabsHarness({ onClose }: { onClose: (id: string) => void }) {
   );
 }
 
+describe("TabPanel", () => {
+  it("unmounts hidden children by default and keeps them with keepMounted", () => {
+    render(
+      <>
+        <TabPanel idPrefix="p" id="a" selected={false}>
+          <input aria-label="plain" />
+        </TabPanel>
+        <TabPanel idPrefix="p" id="b" selected={false} keepMounted>
+          <input aria-label="kept" />
+        </TabPanel>
+      </>,
+    );
+    expect(screen.queryByLabelText("plain")).toBeNull();
+    const kept = screen.getByLabelText("kept");
+    expect(kept.closest('[role="tabpanel"]')?.hasAttribute("hidden")).toBe(true);
+  });
+});
+
 describe("Tabs", () => {
   it("selects on click, navigates with arrows and closes closable tabs only", async () => {
     const user = userEvent.setup();

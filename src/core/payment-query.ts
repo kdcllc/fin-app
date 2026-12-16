@@ -43,7 +43,8 @@ export function applyPaymentQuery(
 
   const filtered = rows.filter((p) => {
     if (needle !== "") {
-      const hay = `${names.payee(p.payee_id)}\n${p.memo ?? ""}`.toLowerCase();
+      const hay =
+        `${names.payee(p.payee_id)}\n${p.memo ?? ""}\n${p.check_number ?? ""}`.toLowerCase();
       if (!hay.includes(needle)) return false;
     }
     if (accountId != null && p.account_id !== accountId) return false;

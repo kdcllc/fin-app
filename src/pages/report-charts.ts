@@ -1,5 +1,6 @@
 import type { EChartsOption } from "echarts";
 import { formatCentsDecimal, type ReportGrain, type ReportRow } from "../core";
+import { formatCents } from "../ui-format";
 
 export type ChartTheme = "light" | "dark";
 
@@ -229,4 +230,216 @@ export function buildChartOption(
 
 export function chartThemeTokens(theme: ChartTheme): ChartThemeTokens {
   return THEME_TOKENS[theme];
+}
+
+/* ---------------------------------------------------------------- business charts */
+
+/** One bar of the expense chart. */
+export interface ExpenseBar {
+  label: string;
+  total_cents: number;
+}
+
+/** Shows the largest `limit` categories and folds the rest into a final "Other" bar. */
+export function topExpenseBars(items: ExpenseBar[], limit = 8): ExpenseBar[] {
+  const sorted = [...items].sort(
+    (a, b) => b.total_cents - a.total_cents || a.label.localeCompare(b.label),
+  );
+  if (sorted.length <= limit) return sorted;
+  const rest = sorted.slice(limit);
+  const other = rest.reduce((sum, item) => sum + item.total_cents, 0);
+  return [...sorted.slice(0, limit), { label: "Other", total_cents: other }];
+}
+
+/** Last path segment of an account label, so a bar axis stays readable; the tooltip keeps the path. */
+function shortLabel(label: string): string {
+  const parts = label.split(/:(?!\s)/);
+  return (parts[parts.length - 1] ?? label).trim();
+}
+
+export interface MonthPoint {
+  month: string;
+  income_cents: number;
+  expense_cents: number;
+  profit_cents: number;
+}
+
+/** Amounts beside bars and in tooltips of the business charts: "$5,400.00", "-$1,250.00". */
+export function formatChartDollars(amountCents: number): string {
+  return formatCents(amountCents);
+}
+
+/** Axis tick text: "$1,000" for a whole-dollar tick, "$1,000.50" when the ticks carry cents. */
+export function formatAxisDollars(amountCents: number, wholeDollars: boolean): string {
+  const text = formatCents(amountCents);
+  return wholeDollars ? text.replace(/\.\d{2}$/, "") : text;
+}
+
+/**
+ * A tick step in whole cents (1, 2 or 5 times a power of ten) for about five ticks over the data
+ * and zero. The axis uses it as its `interval`, so every tick is a multiple of it and the labels
+ * can be written without cents exactly when the step is a whole number of dollars.
+ */
+export function niceTickStep(values: number[]): number {
+  const lo = Math.min(0, ...values);
+  const hi = Math.max(0, ...values);
+  const raw = (hi - lo) / 5;
+  if (raw <= 0) return 100;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const unit = raw / power;
+  const mult = unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10;
+  return Math.max(1, Math.round(mult * power));
+}
+
+/**
+ * Every how-manyth tick label to show so the shown ones never overlap: 1 when all fit, else the
+ * smallest whole step. Hiding by a fixed step keeps the spacing even, unlike overlap hiding.
+ */
+export function axisLabelSkip(tickCount: number, labelChars: number, axisPx: number): number {
+  if (tickCount <= 1 || axisPx <= 0) return 1;
+  const labelPx = labelChars * 8 + 16;
+  return Math.max(1, Math.ceil(labelPx / (axisPx / tickCount)));
+}
+
+function dollarAxis(theme: ChartTheme, values: number[], axisPx?: number) {
+  const tokens = THEME_TOKENS[theme];
+  const step = niceTickStep(values);
+  const whole = step % 100 === 0;
+  const min = Math.floor(Math.min(0, ...values) / step) * step;
+  const max = Math.max(1, Math.ceil(Math.max(0, ...values) / step)) * step;
+  const ticks = Math.round((max - min) / step) + 1;
+  const chars = Math.max(
+    formatAxisDollars(min, whole).length,
+    formatAxisDollars(max, whole).length,
+  );
+  const skip = axisPx === undefined ? 1 : axisLabelSkip(ticks, chars, axisPx);
+  return {
+    type: "value" as const,
+    minInterval: 1,
+    interval: step,
+    min,
+    max,
+    ...axisStyle(theme),
+    axisLabel: {
+      color: tokens.muted,
+      hideOverlap: true,
+      formatter: (value: number) =>
+        Math.abs(Math.round(value / step)) % skip === 0 ? formatAxisDollars(value, whole) : "",
+    },
+  };
+}
+
+/** The shared option with the business tooltip amounts (thousands separators and cents). */
+function businessBase(theme: ChartTheme): EChartsOption {
+  const base = baseOption(theme);
+  return {
+    ...base,
+    tooltip: { ...base.tooltip, valueFormatter: (value) => formatChartDollars(Number(value)) },
+  };
+}
+
+/**
+ * Monthly income and expenses as bars (the expense bars carry a pattern, so they differ from the
+ * income bars by more than colour) with profit as a line with diamond markers. The category axis
+ * sits at the bottom of the plot, not on zero, so month labels never overlap negative values,
+ * and a zero line marks the break-even level.
+ */
+export function buildProfitLossChartOption(months: MonthPoint[], theme: ChartTheme): EChartsOption {
+  const tokens = THEME_TOKENS[theme];
+  const base = businessBase(theme);
+  return {
+    ...base,
+    aria: { enabled: true, decal: { show: true } },
+    tooltip: { ...base.tooltip, trigger: "axis" },
+    legend: { top: 0, textStyle: { color: tokens.text } },
+    grid: { left: "3%", right: "4%", top: 36, bottom: "3%", containLabel: true },
+    xAxis: {
+      type: "category",
+      data: months.map((m) => m.month),
+      ...axisStyle(theme),
+      axisLine: { onZero: false, lineStyle: { color: tokens.axis } },
+    },
+    yAxis: dollarAxis(
+      theme,
+      months.flatMap((m) => [m.income_cents, m.expense_cents, m.profit_cents]),
+    ),
+    series: [
+      {
+        name: "Income",
+        type: "bar",
+        data: months.map((m) => m.income_cents),
+        itemStyle: { color: tokens.series[1], decal: { symbol: "none" } },
+      },
+      {
+        name: "Expenses",
+        type: "bar",
+        data: months.map((m) => m.expense_cents),
+        itemStyle: {
+          color: tokens.series[2],
+          decal: { symbol: "rect", dashArrayX: [1, 0], dashArrayY: [2, 3], rotation: Math.PI / 4 },
+        },
+      },
+      {
+        name: "Profit",
+        type: "line",
+        symbol: "diamond",
+        symbolSize: 9,
+        lineStyle: { width: 3, type: "dashed", color: tokens.series[0] },
+        itemStyle: { color: tokens.series[0] },
+        data: months.map((m) => m.profit_cents),
+        markLine: {
+          silent: true,
+          symbol: "none",
+          label: { show: false },
+          lineStyle: { color: tokens.text, type: "solid", width: 1 },
+          data: [{ yAxis: 0 }],
+        },
+      },
+    ],
+  };
+}
+
+/** Horizontal bars, largest first and at the top, with the full account path in the tooltip. */
+export function buildExpenseChartOption(
+  bars: ExpenseBar[],
+  theme: ChartTheme,
+  chartWidth = 900,
+): EChartsOption {
+  const tokens = THEME_TOKENS[theme];
+  // Category labels may use about a third of the chart before they are cut (never under 150 px).
+  const labelWidth = Math.max(150, Math.round(chartWidth / 3));
+  const grid = { left: "3%", right: 80, top: 8, bottom: "3%", containLabel: true };
+  const base = businessBase(theme);
+  return {
+    ...base,
+    aria: { enabled: true, decal: { show: true } },
+    tooltip: { ...base.tooltip, trigger: "item" },
+    grid,
+    xAxis: dollarAxis(
+      theme,
+      bars.map((b) => b.total_cents),
+      chartWidth - labelWidth - 80,
+    ),
+    yAxis: {
+      type: "category",
+      inverse: true,
+      data: bars.map((b) => shortLabel(b.label)),
+      ...axisStyle(theme),
+      axisLabel: { color: tokens.muted, width: labelWidth, overflow: "truncate" },
+    },
+    series: [
+      {
+        name: "Expenses",
+        type: "bar",
+        data: bars.map((b) => ({ name: b.label, value: b.total_cents })),
+        itemStyle: { color: tokens.series[2] },
+        label: {
+          show: true,
+          position: "right",
+          color: tokens.text,
+          formatter: (p: { value?: unknown }) => formatChartDollars(Number(p.value)),
+        },
+      },
+    ],
+  };
 }

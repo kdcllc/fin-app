@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   createBusiness,
@@ -21,6 +21,30 @@ import { RegisterPage } from "../src/pages/RegisterPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 let t: TestDb;
+
+/**
+ * A register opens on the current month. These tests use older dates, so this clicks "Show all
+ * dates" as soon as that button is enabled, once per open register (`count` of them).
+ */
+let showAllEpoch = 0;
+afterEach(() => {
+  showAllEpoch += 1; // a waiter left over from one test must not click in the next
+});
+
+function showAllDatesSoon(count = 1) {
+  const epoch = showAllEpoch;
+  void waitFor(
+    () => {
+      if (epoch !== showAllEpoch) return;
+      const enabled = screen
+        .getAllByRole("button", { name: "Show all dates", hidden: true })
+        .filter((b) => !(b as HTMLButtonElement).disabled);
+      if (enabled.length < count) throw new Error("Show all dates is not ready");
+      enabled.forEach((b) => fireEvent.click(b));
+    },
+    { timeout: 4000 },
+  ).catch(() => {});
+}
 
 beforeEach(() => {
   t = openTestDb();
@@ -253,6 +277,7 @@ describe("Register Enter button and the imbalance text", () => {
       return <RegisterPage key={v} repos={t.repos} initialAccountId={acct.id} />;
     }
     render(<Host />);
+    showAllDatesSoon();
     await screen.findByRole("button", { name: "Split" });
     await user.click(screen.getByRole("button", { name: "Split" }));
     const enter = screen.getByRole("button", { name: /^Enter/ });
@@ -301,6 +326,7 @@ describe("Register Enter button and the imbalance text", () => {
     });
     const user = userEvent.setup();
     render(<RegisterPage repos={t.repos} initialAccountId={bank.id} />);
+    showAllDatesSoon();
     const row = (await screen.findByTestId(`balance-${tx.id}`)).closest("tr") as HTMLElement;
     await user.click(row);
     await user.click(screen.getByRole("button", { name: "Edit" }));

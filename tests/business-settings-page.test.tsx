@@ -125,6 +125,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 }));
 
 import App from "../src/App";
+import { AccountChangesContext } from "../src/account-changes";
 import { BusinessSettingsSection } from "../src/pages/settings/BusinessSettingsSection";
 import { CustomersPage } from "../src/pages/business/CustomersPage";
 
@@ -160,7 +161,9 @@ describe("Business settings page entry points", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Business settings" }),
     ).toBeTruthy();
-    expect(screen.getByText("Profile, invoice numbering, templates and late fees")).toBeTruthy();
+    expect(
+      screen.getByText("Profile, taxes, accounts, invoices, email and late fees"),
+    ).toBeTruthy();
     expect(await screen.findByRole("form", { name: "Business profile" })).toBeTruthy();
   });
 
@@ -171,6 +174,7 @@ describe("Business settings page entry points", () => {
     expect(within(nav()).queryByRole("button", { name: "Business settings" })).toBeNull();
 
     await user.click(within(nav()).getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Business" }));
     await user.click(await screen.findByRole("button", { name: "Set up your business" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
     await user.click(await screen.findByRole("button", { name: "Create business" }));
@@ -189,10 +193,92 @@ describe("Business settings page entry points", () => {
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await user.click(within(nav()).getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Business" }));
     await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Business settings" }),
     ).toBeTruthy();
+  });
+});
+
+describe("Deposits & Matching link through the real App", () => {
+  it("opens the chosen business on Tax & accounts, every time", async () => {
+    await createBusiness(repos, { name: "First Shop" });
+    await createBusiness(repos, { name: "Second Shop" });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    for (let round = 0; round < 2; round++) {
+      await user.click(await within(nav()).findByRole("button", { name: "Deposits & Matching" }));
+      await user.selectOptions(
+        await screen.findByRole("combobox", { name: "Business" }),
+        "Second Shop",
+      );
+      await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
+      await screen.findByRole("heading", { level: 1, name: "Business settings" });
+      const tax = await screen.findByRole("tab", { name: "Tax & accounts" });
+      expect(tax.getAttribute("aria-selected")).toBe("true");
+      expect(screen.getByRole("button", { name: "Second Shop", pressed: true })).toBeTruthy();
+    }
+  });
+});
+
+describe("register that stays open while a business is added or archived", () => {
+  it("shows both business buttons after the first business, and keeps them when it is archived", async () => {
+    const asset = (await repos.ledger.listAccounts()).find(
+      (a) => a.type === "ASSET" && a.parent_id === null,
+    )!;
+    await repos.ledger.insertAccount({
+      name: "Shop Checking",
+      type: "ASSET",
+      subtype: "bank",
+      parent_id: asset.id,
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await user.click(within(nav()).getByRole("button", { name: "Accounts" }));
+    await user.dblClick(await screen.findByText("Shop Checking"));
+    const bar = await screen.findByRole("toolbar", { name: "Register actions" });
+    await within(bar).findByRole("button", { name: "Add transaction" });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(within(bar).queryByRole("button", { name: "Business…" })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: "Apply to invoices" })).toBeNull();
+
+    await user.click(within(nav()).getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Business" }));
+    await user.click(await screen.findByRole("button", { name: "Set up your business" }));
+    await user.click(await screen.findByRole("button", { name: "Create business" }));
+    await user.type(await screen.findByLabelText(/Business name/), "Acme Studio");
+    await user.click(screen.getByRole("button", { name: "Create business" }));
+    await within(nav()).findByRole("button", { name: "Invoices" });
+
+    await user.click(screen.getByRole("tab", { name: /Shop Checking/ }));
+    const open = await screen.findByRole("toolbar", { name: "Register actions" });
+    expect(await within(open).findByRole("button", { name: "Business…" })).toBeTruthy();
+    expect(await within(open).findByRole("button", { name: "Apply to invoices" })).toBeTruthy();
+
+    // Archived still counts as existing: the buttons stay.
+    await user.click(within(nav()).getByRole("button", { name: "Business settings" }));
+    await user.click(await screen.findByRole("button", { name: "Archive" }));
+    await screen.findByText("Acme Studio was archived.");
+    await user.click(screen.getByRole("tab", { name: /Shop Checking/ }));
+    await new Promise((r) => setTimeout(r, 200));
+    const again = await screen.findByRole("toolbar", { name: "Register actions" });
+    expect(within(again).queryByRole("button", { name: "Business…" })).not.toBeNull();
+    expect(within(again).queryByRole("button", { name: "Apply to invoices" })).not.toBeNull();
+  }, 20000);
+
+  it("announces an archived business to open pages", async () => {
+    await createBusiness(repos, { name: "Acme Studio" });
+    const notify = vi.fn();
+    render(
+      <AccountChangesContext.Provider value={{ version: 0, notify }}>
+        <BusinessSettingsSection repos={repos} />
+      </AccountChangesContext.Provider>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
   });
 });
 
@@ -247,6 +333,7 @@ describe("numbering scope controls", () => {
     render(<BusinessSettingsSection repos={repos} onBusinessesChanged={vi.fn()} />);
     const save = await screen.findByRole("button", { name: "Save business" });
     await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    await user.click(screen.getByRole("tab", { name: "Invoices & estimates" }));
     return user;
   }
 

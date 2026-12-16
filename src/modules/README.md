@@ -75,10 +75,12 @@ In `installed.ts`, import `helloModule` and list it: `[businessModule, helloModu
 | --------------------- | ------------------------------------------ | ----------------------- |
 | `pages`               | Sidebar group and command palette          | Yes                     |
 | `dashboardCards`      | Dashboard                                  | No                      |
-| `settingsSections`    | Settings page                              | No                      |
+| `settingsSections`    | Settings page, one tab each                | No                      |
 | `registerActions`     | Register toolbar                           | No                      |
 | `assistant` tools     | Ask (chat): tools, prompt, example hint    | Its `isAvailable` true  |
 | `assistant` card/line | Ask (chat): action cards and history lines | No                      |
+
+A settings section is a tab of Settings, named by its `id`. A page opens Settings at that tab by passing `{ settingsTab: <section id> }` with `onOpenPage("settings", ...)`; an unknown tab is ignored.
 
 "Active" means `isActive` returned true; a rejected `isActive` counts as not active.
 A dashboard card, settings section or register action that throws while rendering
@@ -132,10 +134,12 @@ through the whole app.
 
 ## Worked example: Business
 
-`business/` holds only the wiring: `index.tsx`, cards, the register action and the
+`business/` holds only the wiring: `index.tsx`, cards, the register actions and the
 assistant. The pages stay in `src/pages/business/`, the chat card in
-`src/pages/chat/BusinessActionCard.tsx`, the settings form in
-`src/pages/settings/BusinessSettingsSection.tsx`, the file bridge in
+`src/pages/chat/BusinessActionCard.tsx`, the body of the Business settings page in
+`src/pages/settings/BusinessSettingsSection.tsx` and its form in
+`src/pages/business/settings/BusinessEditor.tsx` (the Settings tab is only a card that
+links there, `business/BusinessSettingsCard.tsx`), the file bridge in
 `src/invoice-files.ts`, and the logic and SQL in `src/core`.
 
 ## Contributing

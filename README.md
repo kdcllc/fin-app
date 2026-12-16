@@ -39,7 +39,7 @@ bring your history with you.
 | **Statements** | Import OFX, QFX, CSV and PDF statements (with OCR for scans), match payees you already have, review every line, skip duplicates |
 | **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
 | **Reports** | Spending by category, payee, account and year, plus trends over time |
-| **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables and 1099 reports |
+| **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, and profit & loss, expense, tax and 1099 reports |
 | **Ask** | Chat with a local AI model about your book and files you attach; any change it proposes waits for your approval |
 | **Safety** | Automatic timestamped backups, restore, and an optional shared book on a network drive |
 
@@ -61,7 +61,7 @@ shows a warning:
 - **Windows:** on "Windows protected your PC", click **More info**, then **Run anyway**.
 - **macOS:** right-click the app, choose **Open**, then confirm **Open**.
 
-After that, fin-app updates itself: Settings checks for new versions, and every update
+After that, fin-app updates itself: Settings → Updates checks for new versions, and every update
 is signature-checked before it installs. Details are in
 [docs/RELEASING.md](docs/RELEASING.md).
 
@@ -110,7 +110,7 @@ Chart of Accounts, and Reports › Accountant & Taxes › Journal › Excel (or 
 4. Click **Back up and import N transactions**: fin-app backs up the book first, then
    imports in one step. Importing the same files again adds nothing twice.
 
-Accounts (with their types and sub-accounts) and transactions (with payees and memos) come
+Accounts (with their types and sub-accounts) and transactions (with payees, memos and check numbers) come
 over. Customer and vendor records, invoice and bill records, classes, sales tax, payroll and
 multi-currency amounts do not. In **Accounts + opening balances** mode, equity balances are
 not posted: the other side of each opening balance goes to the Opening Balances equity
@@ -132,12 +132,16 @@ The rest of this section describes every page in detail.
   the Accounts page, from the command palette, or with Jump in a register). Closing a register or reconcile tab with unsaved changes asks "Discard unsaved
   changes?". A command palette (Ctrl/Cmd+K) searches pages and accounts. Ctrl+W closes
   the active tab (on macOS ⌘W stays Close Window); Ctrl+Tab and Ctrl+Shift+Tab cycle
-  tabs. The theme follows the OS, with a light/dark override under Appearance in
-  Settings, plus a comfortable or compact density.
+  tabs. The theme follows the OS, with a light/dark override under Settings → Appearance,
+  plus a comfortable or compact density. Settings is organised in tabs: Appearance, Backups,
+  Updates, Shared book, AI assistant and Business.
 - **Accounts page** — the account tree as a table with a toolbar (Open, Details, Edit, New,
-  Archive, Reconcile, Opening balance, Tax lines), keyboard navigation, and a column
-  chooser, with balances rolled up to a date; add, edit, and archive accounts, and set
-  opening balances. Details opens the shared **Account details** dialog, which shows the account's bank
+  Close account or Reopen account, Reconcile, Opening balance, Tax lines), keyboard navigation, and a column
+  chooser, with balances rolled up to a date; add, edit, close and reopen accounts, and set
+  opening balances. Closing an account (also in Account details and Manage Entities) is refused while a
+  subaccount is still open, and root and system accounts cannot be closed; a balance only shows a note.
+  Closed accounts are left out of lists and pickers. Categories close and reopen the same way.
+  Payees, customers and businesses still use Archive. Details opens the shared **Account details** dialog, which shows the account's bank
   details (bank name, account holder, routing number, wire routing number, SWIFT code,
   account number, phone, website, address, notes) and has an Edit button. The account
   number is hidden except for its last four digits until you click Show; Copy buttons copy
@@ -155,7 +159,7 @@ The rest of this section describes every page in detail.
   last reconciled statement date, or "Never reconciled"), and the toolbar's Reconcile button opens them. An "Account view" selector offers presets (All
   accounts, Bank & cash, Credit cards, Loans, Income, Expenses) and saved views you can
   save, rename, and delete. Filter by type and subtype (the Types and Subtypes groups), search, pick accounts with the searchable "Pick accounts" picker (a parent
-  includes its descendants; its options follow the other filters, and picks show as chips), hide zero balances, or show archived. Click any column
+  includes its descendants; its options follow the other filters, and picks show as chips), hide zero balances, or show closed accounts ("Show closed accounts"). Click any column
   header to sort ascending, then descending, then off; the tree hierarchy is kept
   (children sort within their parent); saving a view saves its sort. View totals show per-type subtotals (Net only for asset/liability-only
   views). Each view remembers the last sort you chose in it, and the page reopens on the
@@ -166,7 +170,9 @@ The rest of this section describes every page in detail.
 - **Register page** — one account's transactions in a GnuCash-style grid with a running
   balance (negative balances in red), an "Account details" button in the header that opens
   the same dialog (a rename there also updates the tab labels, open registers, and the Accounts and Manage Entities lists), and a toolbar (Add transaction, Edit, Delete,
-  Duplicate, Jump, Reconcile, Enter, Cancel, Split). A blank entry row at the bottom adds
+  Duplicate, Jump, Reconcile, Enter, Cancel, Split). A register opens at the first day of the current month with an empty To date, so
+  it shows this month's transactions; "Show all dates" lists everything, balances still count earlier transactions, and the
+  default dates move on with a new month. A bank or savings register has an editable, sortable Check # column. A blank entry row at the bottom adds
   a transaction inline: Enter posts it, Esc cancels, and Ctrl/Cmd+D duplicates the
   selected transaction into it. Existing rows edit inline; the entry row's inputs use a fixed column layout, and the
   grid scrolls horizontally on narrow windows. Splits expand inline in a
@@ -177,7 +183,7 @@ The rest of this section describes every page in detail.
   un-reconciles that account's splits to c. The confirm says the transaction becomes
   editable again — or, when its splits in other accounts stay reconciled, that it stays
   locked until those are un-reconciled too. A reconciled transaction edits inline with a
-  hint: only the category (the non-reconciled split's account), payee and memo can change;
+  hint: only the category (the non-reconciled split's account), payee, memo and, in a bank or savings register, check number can change;
   the amount, date and reconciled split stay locked, and delete is still blocked. The
   row offers "Un-reconcile" (typed values are kept), or says to un-reconcile it in the
   other account when it is reconciled there. Asset and liability accounts have a Reconcile button.
@@ -217,7 +223,7 @@ The rest of this section describes every page in detail.
   Every format opens on one screen: the transactions appear as soon as the file is read
   (for a CSV file with no saved column mapping, once its columns are mapped), before an
   account is chosen; choosing the account opens the import list where categories are picked
-  and the import is started, with no separate Review step. A saved CSV column mapping is
+  and the import is started, with no separate Review step. A check number is read from an OFX/QFX CHECKNUM, from a CSV "Check number column", or from a description such as "CHECK 1042" on money out of a checking or savings account, in every statement format; a GnuCash full import fills it too, when the number is all digits on a bank or savings account. The column is filled only on bank and savings accounts; a statement number for any other account stays in the memo as `Check N`. A saved CSV column mapping is
   applied by itself only when it fits the file (a saved header signature that equals the
   file's, or, for a file without a header row, columns that exist and parse);
   otherwise the column mapping card stays open with a notice and the mapping is not
@@ -270,18 +276,18 @@ The rest of this section describes every page in detail.
   search box (case- and accent-insensitive, shows "N of M", Esc clears). Adding or editing
   an account uses the same form as the Accounts page, with a parent and a subtype, and the
   accounts list shows each account's subtype. Selecting a row
-  opens a transactions pane (date, account, payee, category, memo, amount; sortable, with
+  opens a transactions pane (date, account, payee, category, memo, check number, amount; sortable, with
   count and total, and a notice when the list is truncated). The page opens on
   This year; a period control (This year, Year, Custom range, All time) scopes the payee
   and category lists to entities with activity in that period, each with its transaction
   count and total, and their transactions pane to the same period (the accounts list is
   not period-scoped). "Show entities without activity" adds the rest.
 - **Payments page** — opens on the current month, with a month stepper (previous and
-  next month), This month, and Custom range. Search matches payee or memo; Account,
+  next month), This month, and Custom range. Search matches payee, memo or check number; Account,
   Category and Status filters and Min and Max amounts narrow the list; columns are
   sortable; a summary shows the count and total. Reconciled payments show a Reconciled
   badge, their account, date and amount are locked while payee, category and memo can
-  change, and they cannot be deleted (un-reconcile in the Register first).
+  change, and they cannot be deleted (un-reconcile in the Register first). The payments CSV and Excel export on the Reports page has a check number column.
 - **Bills Grid** — hides payees with no payments in the selected year; the "Show all
   payees" checkbox (remembered) shows them.
 - **Dates and window** — every date field is typed or picked, shows yyyy-mm-dd, and
@@ -307,15 +313,15 @@ The rest of this section describes every page in detail.
   taken before commit, the import is one atomic step, and importing the same files again
   adds nothing twice. A `.QBW` company file cannot be read. See
   [Switching from QuickBooks](#switching-from-quickbooks).
-- **Automatic backups** — Settings configures timestamped book backups (interval and
+- **Automatic backups** — Settings → Backups configures timestamped book backups (interval and
   retention); back up on demand or restore from prior backups.
 - **Shared book** — optionally keep the book in a folder on a network share: open or
-  create one from first run, or move an existing book there in Settings. One computer
+  create one from first run, or move an existing book there in Settings → Shared book. One computer
   edits at a time (a lock file next to the book); others open read-only or take over a
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and
@@ -324,7 +330,7 @@ The rest of this section describes every page in detail.
   loopback; cloud models are refused. Answers cite the transactions they come from, and
   amounts are checked against the tool results (a figure check, plus one repair turn when
   a figure is not found). Tax answers carry a "not tax advice" disclaimer. Chat history is
-  saved in the book. Without Ollama the page asks you to set it up in Settings. The assistant can also propose
+  saved in the book. Without Ollama the page asks you to set it up in Settings → AI assistant. The assistant can also propose
   changes (categories, payees, memos, reconcile marks, and tax lines); proposals are
   staged and shown as cards in the chat, and no ledger change is made until you commit
   them on the Proposals page. When a business exists, the assistant can also read
@@ -333,14 +339,14 @@ The rest of this section describes every page in detail.
   Confirm/Cancel card in the chat and is written only when you click Confirm. The outcome
   is kept with the chat and the assistant remembers it. The chat, and any request in flight, survive switching
   to other pages; reopening restores the last conversation, and an "interrupted" notice
-  appears if a request could not finish. Account bank details (routing and account
+  appears if a request could not finish. Searching payments in Ask also matches check numbers. Account bank details (routing and account
   numbers included) are never available to the assistant or its SQL tool.
 - **Proposals page** — a Staged view and a History view of change sets. Accept or reject
   each item, or use Accept all and Reject all; Commit and Undo ask for confirmation. If
   the book changed since a proposal was made, the commit is refused as stale, and
   recategorize, payee, and memo items on reconciled (`y`) transactions apply (the
   amount, date, and reconciled split stay locked).
-- **AI assistant settings** — in Settings: pick the Ollama Ask model and a separate Statements model
+- **AI assistant settings** — in Settings → AI assistant: pick the Ollama Ask model and a separate Statements model
   ("Same as Ask model" by default; vision-capable models are labelled), with a hardware
   profile and tier recommendation, and context size. The Statements page uses the
   Statements model. An opt-in read-only SQL tool is off by
@@ -351,10 +357,10 @@ The rest of this section describes every page in detail.
   tax questions use these assignments (its `tax_line_summary` tool). The tax lines dialog
   can export a TXF file: choose Summary or Detail and a year, preview the records and any
   skipped lines, then write the file. The TXF codes come from a migration; the HSA lines
-  have no code.
+  have no code. A business's own Schedule C TXF file is exported from Business Reports → Tax.
 - **Business** — a sidebar section (hidden until an active business exists) with Invoices,
   Estimates, Customers, Time Log, Deposits & Matching, Receivables, and Business Reports;
-  the Business settings page (also opened from the Settings "Business" card, whose button reads
+  the Business settings page (also opened from the Settings → Business card, whose button reads
   "Set up your business" when none exists) manages one or
   more businesses with a default business, each with a logo (PNG, up to 1 MB), an invoice
   numbering pattern (optionally reset yearly, and numbered per business or per customer —
@@ -395,9 +401,24 @@ The rest of this section describes every page in detail.
   sent by opening a `mailto:` draft in your mail app (attach the generated PDF yourself).
   Receivables lists overdue invoices with the last reminder date, opens reminder emails
   (recorded per invoice), suggests late fees, and archives a customer statement PDF.
-  Business Reports shows revenue (invoiced vs collected), a 1099 reconciliation, a
-  year-end income summary, and the tracker layout; the first three export to CSV or XLSX, the tracker layout to XLSX.
-- **Auto-updates** — Settings checks for updates, downloads and installs them, and
+  Business Reports has tabs: Profit & loss (the default; cash or accrual, with a chart and
+  totals by source, category and month), Expenses (top categories chart, totals by category and
+  payee, and the transactions behind them, each with Not business and Undo), Tax, Revenue
+  (invoiced vs collected), 1099 (a reconciliation), Year-End Income, and Tracker export (the
+  tracker layout). Profit & loss, Expenses and Tax export CSV, XLSX and PDF; Revenue, 1099 and
+  Year-End Income export CSV and XLSX; Tracker export is XLSX only. PDF reports continue over as many
+  pages as they need. Which transactions count as a business's is decided by its business
+  accounts (an account belongs to one business), and a single transaction can be overridden with
+  Business… in the register. Link each invoice payment to its bank deposit on the Deposits & Matching page; without the link the same income can be counted twice. In
+  Business settings each business also gets a legal structure and tax treatment (Schedule C,
+  1065, 1120-S or 1120); the Tax tab sorts its income and expenses onto that form's lines for
+  2022 to 2026 (2025 is the last edition for 1120-S and 1120), using the business's own choice of
+  line, else the account's tax line translated to the form, and lists items still without a
+  line. It is a preparation aid, not a tax return or tax advice, and a TXF file is available for
+  Schedule C only. The Business settings page is tabs (Profile, Tax & accounts, Invoices &
+  estimates, Email, Late fees, Custom fields) with one Save; switching business with unsaved
+  edits asks first.
+- **Auto-updates** — Settings → Updates checks for updates, downloads and installs them, and
   prompts to restart; release publishing is documented in
   [docs/RELEASING.md](docs/RELEASING.md).
 

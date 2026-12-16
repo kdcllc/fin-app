@@ -15,6 +15,7 @@
  * produced. Staging simulates the same evolution so a second item's `before` is
  * the first item's `after`.
  */
+import { memoMatchesBook, memoToWrite } from "./check-number";
 import type { Repositories } from "./index";
 import type { NewSplit, NewTransaction, Transaction } from "./entities";
 import { ReconciledTransactionError, reconciledEditViolation, updateTransaction } from "./ledger";
@@ -62,6 +63,7 @@ interface VirtualSplit {
   reconcile_state: "n" | "c" | "y";
 }
 interface VirtualTx {
+  check_number: string | null;
   memo: string | null;
   payee_id: number | null;
   payee_name: string | null;
@@ -105,6 +107,7 @@ export async function stageChangeSet(
     if (transaction === null) return fail(index, `transaction ${transactionId} does not exist.`);
     const loaded: VirtualTx = {
       memo: transaction.memo,
+      check_number: transaction.check_number,
       payee_id: transaction.payee_id,
       payee_name: await payeeName(transaction.payee_id),
       splits: orderedSplits(transaction).map((s) => ({
@@ -172,7 +175,7 @@ export async function stageChangeSet(
         requireGuard(i, "after", after.guard, guard);
         const target = await repos.ledger.getAccount(after.account_id);
         if (target === null) fail(i, `account ${after.account_id} does not exist.`);
-        if (target!.archived) fail(i, `account "${target!.name}" is archived.`);
+        if (target!.archived) fail(i, `account "${target!.name}" is closed.`);
         if (target!.placeholder) fail(i, `account "${target!.name}" is a placeholder.`);
         if (after.account_id === current) fail(i, "the target account equals the current account.");
         requireUnlocked(i, vtx, [at, after.account_id]);
@@ -189,7 +192,8 @@ export async function stageChangeSet(
         requireUnlocked(i, vtx);
         const before = item.before as EditTransactionMemoPayload;
         const after = item.after as EditTransactionMemoPayload;
-        if (before.memo !== vtx.memo) fail(i, "before.memo does not match the book.");
+        if (!memoMatchesBook(before.memo, vtx.memo, vtx.check_number))
+          fail(i, "before.memo does not match the book.");
         const next: EditTransactionMemoPayload = { memo: after.memo };
         const prev: EditTransactionMemoPayload = { memo: vtx.memo };
         vtx.memo = after.memo;
@@ -252,7 +256,7 @@ export async function stageChangeSet(
         const accountId = item.account_id as number;
         const account = await repos.ledger.getAccount(accountId);
         if (account === null) fail(i, `account ${accountId} does not exist.`);
-        if (account!.archived) fail(i, `account "${account!.name}" is archived.`);
+        if (account!.archived) fail(i, `account "${account!.name}" is closed.`);
         const before = item.before as AssignTaxLinePayload;
         const after = item.after as AssignTaxLinePayload;
         let current = virtualTax.get(accountId);
@@ -345,6 +349,7 @@ function toNewTransaction(transaction: Transaction): NewTransaction {
     date: transaction.date,
     payee_id: transaction.payee_id,
     memo: transaction.memo,
+    check_number: transaction.check_number,
     source: transaction.source,
     external_ref: transaction.external_ref,
     source_sheet: transaction.source_sheet,
@@ -421,8 +426,33 @@ async function applyOne(
       break;
     }
     case "edit_transaction_memo": {
-      if (transaction.memo !== (from as EditTransactionMemoPayload).memo) return "changed";
-      next.memo = (to as EditTransactionMemoPayload).memo;
+      const fromMemo = (from as EditTransactionMemoPayload).memo;
+      const toMemo = (to as EditTransactionMemoPayload).memo;
+      const exact = fromMemo === transaction.memo;
+      if (!exact && !memoMatchesBook(fromMemo, transaction.memo, transaction.check_number)) {
+        return "changed";
+      }
+      if (creatingPayee) {
+        // Commit. Clean the written memo only when the stored memo matched through the removed
+        // number text; keep the book's real memo so undo can bring it back exactly.
+        next.memo = exact ? toMemo : memoToWrite(toMemo, transaction.check_number);
+        if (!exact) {
+          await repos.changeSets.setItemAfter(item.id, {
+            ...(item.after as EditTransactionMemoPayload),
+            restore_memo: transaction.memo,
+          });
+        }
+      } else {
+        // Undo: a memo saved at commit is written back exactly; a set committed before that was
+        // saved keeps the old rule (clean only when the match went through the removed text).
+        const saved = (from as EditTransactionMemoPayload).restore_memo;
+        next.memo =
+          saved !== undefined
+            ? saved
+            : exact
+              ? toMemo
+              : memoToWrite(toMemo, transaction.check_number);
+      }
       break;
     }
     case "edit_split_memo": {

@@ -1,6 +1,6 @@
 /**
- * Settings page: sectioned cards (Appearance, Backups, Updates, Shared book, AI assistant, module sections) with an
- * in-page section nav. All values persist via the settings store and survive restart.
+ * Settings page: tabs (Appearance, Backups, Updates, Shared book, AI assistant, one per module section) that stay
+ * mounted while hidden. All values persist via the settings store and survive restart.
  */
 import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -26,15 +26,19 @@ import {
   Dialog,
   Spinner,
   TextInput,
+  TabPanel,
+  Tabs,
   Toast,
   TOAST_LONG_DURATION_MS,
+  type TabItem,
 } from "../components";
+import { tabId } from "../components/tab-ids";
 import { AiSettingsSection } from "./AiSettingsSection";
 import type { Repositories } from "../core";
 import { ModuleSlot } from "../modules/ModuleSlot";
 import { INSTALLED_MODULES } from "../modules/installed";
 import { settingsSections } from "../modules/registry";
-import type { OpenPage } from "../modules/types";
+import type { OpenPage, PageParams } from "../modules/types";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import {
   closeSharedBook,
@@ -46,23 +50,24 @@ import {
 
 const BOOK_FILE_NAME = "fin-app.db";
 
-const SECTIONS = [
-  { id: "settings-appearance", label: "Appearance" },
-  { id: "settings-backups", label: "Backups" },
-  { id: "settings-updates", label: "Updates" },
-  { id: "settings-shared-book", label: "Shared book" },
-  { id: "settings-ai", label: "AI assistant" },
-] as const;
+const TABS_PREFIX = "settings";
 
-function jumpToSection(id: string): void {
-  const el = document.getElementById(id);
-  if (el === null) {
-    return;
-  }
-  if (typeof el.scrollIntoView === "function") {
-    el.scrollIntoView({ block: "start" });
-  }
-  el.focus({ preventScroll: true });
+const SETTINGS_TABS: TabItem[] = [
+  { id: "appearance", label: "Appearance" },
+  { id: "backups", label: "Backups" },
+  { id: "updates", label: "Updates" },
+  { id: "shared-book", label: "Shared book" },
+  { id: "ai", label: "AI assistant" },
+];
+
+/** Reads the tab a page-open request names; null when it names none. */
+function requestedTab(params: PageParams | null | undefined): string | null {
+  const value = params?.settingsTab;
+  if (typeof value !== "string") return null;
+  const known =
+    SETTINGS_TABS.some((t) => t.id === value) ||
+    settingsSections(INSTALLED_MODULES).some((m) => m.id === value);
+  return known ? value : null;
 }
 
 function joinPath(dir: string, name: string): string {
@@ -86,6 +91,11 @@ interface SettingsPageProps {
   repos?: Repositories;
   /** Opens another page (module sections link to their pages). */
   onOpenPage?: OpenPage;
+  /**
+   * Params the page was opened with. A new object with `settingsTab` selects that tab and moves
+   * focus to it; without one the current tab stays (Appearance on first open).
+   */
+  params?: PageParams | null;
 }
 
 function backupsFolderPath(bookPath: string | null): string | null {
@@ -146,8 +156,11 @@ export function SettingsPage({
   onBusyChange,
   repos,
   onOpenPage,
+  params = null,
 }: SettingsPageProps) {
+  const [tab, setTab] = useState<string>(() => requestedTab(params) ?? "appearance");
   const [error, setError] = useState<string | null>(null);
+  const [bookError, setBookError] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -182,6 +195,20 @@ export function SettingsPage({
   // Moved but not restarted: the setting says shared while the open book is still the local one.
   const waitingForRestart = isShared && sharedStatus?.mode === "local";
   const folderPath = backupsFolderPath(settings.bookPath);
+
+  // Each new params object that names a tab selects it (set while rendering, so there is no
+  // extra frame on the old tab) and then moves focus to its tab button. A second "Go to
+  // Settings" works even after the user moved to another tab, because it is a new object.
+  const [seenParams, setSeenParams] = useState(params);
+  if (params !== seenParams) {
+    setSeenParams(params);
+    const wanted = requestedTab(params);
+    if (wanted !== null) setTab(wanted);
+  }
+  useEffect(() => {
+    const wanted = requestedTab(params);
+    if (wanted !== null) document.getElementById(tabId(TABS_PREFIX, wanted))?.focus();
+  }, [params]);
 
   const refreshSharedStatus = useCallback(async () => {
     try {
@@ -253,12 +280,12 @@ export function SettingsPage({
     }
   }
 
-  async function run(action: () => Promise<void>) {
-    setError(null);
+  async function run(action: () => Promise<void>, report = setError) {
+    report(null);
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      report(errorMessage(e));
     }
   }
 
@@ -428,9 +455,10 @@ export function SettingsPage({
     setRestoreError(null);
   }
 
-  const navSections = [
-    ...SECTIONS,
-    ...settingsSections(INSTALLED_MODULES).map((m) => ({ id: m.id, label: m.label })),
+  const moduleSections = settingsSections(INSTALLED_MODULES);
+  const tabItems: TabItem[] = [
+    ...SETTINGS_TABS,
+    ...moduleSections.map((m) => ({ id: m.id, label: m.label })),
   ];
 
   return (
@@ -451,26 +479,21 @@ export function SettingsPage({
                     ? "Downloading update…"
                     : ""}
       </p>
-      <div className="settings-layout">
-        <nav className="settings-nav" aria-label="Settings sections">
-          <ul>
-            {navSections.map((section) => (
-              <li key={section.id}>
-                <a
-                  href={`#${section.id}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    jumpToSection(section.id);
-                  }}
-                >
-                  {section.label}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-
-        <div className="settings-sections">
+      <Tabs
+        aria-label="Settings sections"
+        idPrefix={TABS_PREFIX}
+        tabs={tabItems}
+        selectedId={tab}
+        onSelect={setTab}
+        className="settings-tabs"
+      />
+      <div className="settings-sections">
+        <TabPanel
+          idPrefix={TABS_PREFIX}
+          id="appearance"
+          selected={tab === "appearance"}
+          keepMounted
+        >
           <section
             id="settings-appearance"
             className="settings-section"
@@ -479,7 +502,9 @@ export function SettingsPage({
           >
             <AppearanceSection settings={settings} onUpdate={onUpdate} />
           </section>
+        </TabPanel>
 
+        <TabPanel idPrefix={TABS_PREFIX} id="backups" selected={tab === "backups"} keepMounted>
           <section
             id="settings-backups"
             className="settings-section"
@@ -617,7 +642,9 @@ export function SettingsPage({
               </div>
             </Card>
           </section>
+        </TabPanel>
 
+        <TabPanel idPrefix={TABS_PREFIX} id="updates" selected={tab === "updates"} keepMounted>
           <section
             id="settings-updates"
             className="settings-section"
@@ -708,7 +735,14 @@ export function SettingsPage({
               </div>
             </Card>
           </section>
+        </TabPanel>
 
+        <TabPanel
+          idPrefix={TABS_PREFIX}
+          id="shared-book"
+          selected={tab === "shared-book"}
+          keepMounted
+        >
           <section
             id="settings-shared-book"
             className="settings-section"
@@ -742,7 +776,7 @@ export function SettingsPage({
                         if (settings.bookPath !== null) {
                           await revealItemInDir(settings.bookPath);
                         }
-                      })
+                      }, setBookError)
                     }
                   >
                     Open book folder
@@ -841,15 +875,22 @@ export function SettingsPage({
                       const raw = e.currentTarget.value;
                       const year = raw === "" ? null : Number.parseInt(raw, 10);
                       if (year === null || Number.isInteger(year)) {
-                        void run(() => onUpdate({ defaultYear: year }));
+                        void run(() => onUpdate({ defaultYear: year }), setBookError);
                       }
                     }}
                   />
                 </Field>
+                {bookError !== null && (
+                  <InlineAlert tone="error" onDismiss={() => setBookError(null)}>
+                    {bookError}
+                  </InlineAlert>
+                )}
               </div>
             </Card>
           </section>
+        </TabPanel>
 
+        <TabPanel idPrefix={TABS_PREFIX} id="ai" selected={tab === "ai"} keepMounted>
           <section
             id="settings-ai"
             className="settings-section"
@@ -858,10 +899,17 @@ export function SettingsPage({
           >
             <AiSettingsSection />
           </section>
+        </TabPanel>
 
-          {settingsSections(INSTALLED_MODULES).map((section) => (
+        {moduleSections.map((section) => (
+          <TabPanel
+            key={section.id}
+            idPrefix={TABS_PREFIX}
+            id={section.id}
+            selected={tab === section.id}
+            keepMounted
+          >
             <section
-              key={section.id}
               id={section.id}
               className="settings-section"
               tabIndex={-1}
@@ -871,8 +919,8 @@ export function SettingsPage({
                 <section.component repos={repos} onOpenPage={onOpenPage} />
               </ModuleSlot>
             </section>
-          ))}
-        </div>
+          </TabPanel>
+        ))}
       </div>
 
       <Dialog

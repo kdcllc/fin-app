@@ -38,6 +38,7 @@ import {
   ConfirmDialog,
   EmptyState,
   DateInput,
+  Checkbox,
   Field,
   InlineAlert,
   PageHeader,
@@ -49,6 +50,7 @@ import {
   ToolbarButton,
   Money,
   type ComboboxOption,
+  type SortDirection,
   type StatusBarItem,
 } from "../components";
 import { ModuleSlot } from "../modules/ModuleSlot";
@@ -74,8 +76,15 @@ import {
   type EntryError,
   type SplitDraft,
 } from "./register/draft";
-import { accountPath, amountColumns, toUiErrorMessage } from "./register/helpers";
+import {
+  accountPath,
+  amountColumns,
+  firstOfMonth,
+  hasCheckColumn,
+  toUiErrorMessage,
+} from "./register/helpers";
 import { accountOptions } from "./account-options";
+import { useShownAgain } from "../use-shown-again";
 
 export interface RegisterPageProps {
   repos: Repositories;
@@ -184,6 +193,7 @@ export function RegisterPage({
   onOpenRegister,
   onDirtyChange,
 }: RegisterPageProps) {
+  const showAllReasonId = useId();
   const newImbalanceId = useId();
   const editImbalanceId = useId();
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
@@ -193,8 +203,20 @@ export function RegisterPage({
   const [prevInitial, setPrevInitial] = useState(initialAccountId);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  /** The From date this account opened with; dates still equal to it count as untouched. */
+  const [defaultFrom, setDefaultFrom] = useState("");
+  const [checkSort, setCheckSort] = useState<SortDirection | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [loaded, setLoaded] = useState<{ accountId: number; rows: RegisterRow[] } | null>(null);
+  /** Whether the account has any transaction at all, asked only when the shown range is empty. */
+  const [anyTx, setAnyTx] = useState<{ accountId: number; refresh: number; any: boolean } | null>(
+    null,
+  );
+  const [loaded, setLoaded] = useState<{
+    accountId: number;
+    from: string;
+    to: string;
+    rows: RegisterRow[];
+  } | null>(null);
   const [summaryState, setSummaryState] = useState<{
     accountId: number;
     value: RegisterSummary | null;
@@ -208,11 +230,17 @@ export function RegisterPage({
     draft: makeBlankDraft(formatLocalIsoDate(new Date())),
     error: null,
   }));
+  /** The day the blank row was dated for; an untouched row moves on with the calendar. */
+  const [blankDay, setBlankDay] = useState(() => formatLocalIsoDate(new Date()));
   const [edit, setEdit] = useState<EditState | null>(null);
   /** True while focus is in the blank row; decides which row the Split action targets. */
   const [blankActive, setBlankActive] = useState(false);
   const [draftFor, setDraftFor] = useState<number | null>(null);
-  const [discardPending, setDiscardPending] = useState<{ run: () => void } | null>(null);
+  const [discardPending, setDiscardPending] = useState<{ run: () => void; dates?: boolean } | null>(
+    null,
+  );
+  /** Changes when a refused date change must drop the text typed in the date fields. */
+  const [dateFieldsKey, setDateFieldsKey] = useState(0);
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [unreconcileConfirm, setUnreconcileConfirm] = useState<UnreconcileConfirm | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
@@ -230,6 +258,7 @@ export function RegisterPage({
   const focusEditDate = useRef(false);
   const selectedIdRef = useRef<number | null>(null);
   const blankDateRef = useRef<HTMLInputElement>(null);
+  const fromRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLElement>(null);
   const notifyAccountChange = useAccountChangeSync(() => {
     // A warning already on screen survives the reload another page caused.
@@ -278,6 +307,8 @@ export function RegisterPage({
   const payeesById = useMemo(() => new Map(payees.map((p) => [p.id, p])), [payees]);
   const postable = useMemo(() => accounts.filter((a) => !a.placeholder), [accounts]);
 
+  const [showClosed, setShowClosed] = useState(false);
+
   const initialAccount = useMemo(() => {
     const account = initialAccountId === undefined ? undefined : accountsById.get(initialAccountId);
     return account !== undefined && !account.placeholder ? account : null;
@@ -289,6 +320,20 @@ export function RegisterPage({
     return picked !== undefined && !picked.placeholder ? picked : null;
   }, [initialAccount, choice, accountsById]);
   const selectedId = selectedAccount?.id ?? null;
+  /** Closed accounts are listed only on request, or while one is the selected account. */
+  const pickerAccounts = useMemo(
+    () => postable.filter((a) => !a.archived || showClosed || a.id === selectedId),
+    [postable, showClosed, selectedId],
+  );
+
+  // An untouched entry row follows the calendar, so a day change never makes it look unsaved.
+  if (
+    blankDay !== today &&
+    (isDraftBlank(blank.draft, blankDay) || isDraftBlank(blank.draft, today))
+  ) {
+    setBlankDay(today);
+    setBlank({ draft: makeBlankDraft(today), error: null });
+  }
 
   // A different register starts with a fresh entry row and no edit or open confirm.
   if (draftFor !== selectedId) {
@@ -297,6 +342,11 @@ export function RegisterPage({
     setEdit(null);
     setBlankActive(false);
     setDiscardPending(null);
+    // Every account opens on the current month; the Check # sort belongs to one register.
+    setFrom(firstOfMonth(today));
+    setDefaultFrom(firstOfMonth(today));
+    setTo("");
+    setCheckSort(null);
   }
 
   useEffect(() => {
@@ -319,7 +369,7 @@ export function RegisterPage({
           ...(to !== "" ? { to } : {}),
         });
         if (cancelled) return;
-        setLoaded({ accountId: selectedId, rows: next });
+        setLoaded({ accountId: selectedId, from, to, rows: next });
         // A "could not load" error ends with a successful load; other messages may stay.
         if (keepErrorOnReload.current && !loadFailed.current) keepErrorOnReload.current = false;
         else {
@@ -358,6 +408,31 @@ export function RegisterPage({
   }, [repos, selectedId, today, refresh]);
 
   const rows = loaded !== null && loaded.accountId === selectedId ? loaded.rows : null;
+  const rangeSet = from !== "" || to !== "";
+  /** False while rows for a changed date range are still loading. */
+  const rowsSettled = loaded !== null && loaded.from === from && loaded.to === to;
+  const rangeEmpty = rows !== null && rowsSettled && rows.length === 0 && rangeSet;
+  useEffect(() => {
+    if (selectedId === null || !rangeEmpty) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const all = await getRegister(repos.ledger, selectedId);
+        if (!cancelled) setAnyTx({ accountId: selectedId, refresh, any: all.length > 0 });
+      } catch {
+        // The register load shows its own error; no empty text shows after a failed check.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, selectedId, rangeEmpty, refresh]);
+  /** `null` until the account-wide check for an empty range has answered. */
+  const hasOtherDates: boolean | null = !rangeEmpty
+    ? false
+    : anyTx !== null && anyTx.accountId === selectedId && anyTx.refresh === refresh
+      ? anyTx.any
+      : null;
   const selectedRow = rows?.find((row) => row.transaction_id === selectedTxId) ?? null;
   const summary =
     summaryState !== null && summaryState.accountId === selectedId ? summaryState : null;
@@ -377,8 +452,33 @@ export function RegisterPage({
       ?.focus();
   }, [activeEdit]);
   const editDirty = activeEdit !== null && draftSignature(activeEdit.draft) !== activeEdit.original;
-  const blankDirty = !isDraftBlank(blank.draft, today);
+  const blankDirty = !isDraftBlank(blank.draft, today) && !isDraftBlank(blank.draft, blankDay);
   const pageDirty = editDirty || blankDirty;
+
+  // Untouched default dates follow the month when the register is shown or focused again.
+  const rollRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    rollRef.current = () => {
+      if (selectedId === null || activeEdit !== null || pageDirty) return;
+      const now = firstOfMonth(formatLocalIsoDate(new Date()));
+      if (now <= defaultFrom || from !== defaultFrom || to !== "") return;
+      setFrom(now);
+      setDefaultFrom(now);
+    };
+  });
+  useShownAgain(rootRef, () => rollRef.current());
+  useEffect(() => {
+    const roll = () => rollRef.current();
+    const shown = () => {
+      if (document.visibilityState !== "hidden") roll();
+    };
+    window.addEventListener("focus", roll);
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      window.removeEventListener("focus", roll);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, []);
 
   const onDirtyChangeRef = useRef(onDirtyChange);
   const reportedDirtyRef = useRef(false);
@@ -400,6 +500,7 @@ export function RegisterPage({
     [],
   );
 
+  const showCheck = selectedAccount !== null && hasCheckColumn(selectedAccount);
   const columns = useMemo(
     () => amountColumns(selectedAccount?.type ?? "ASSET", selectedAccount?.subtype ?? null),
     [selectedAccount],
@@ -489,12 +590,34 @@ export function RegisterPage({
         ];
 
   function accountLabel(account: LedgerAccount): string {
-    return `${accountPath(account, accountsById)}${account.archived ? " (archived)" : ""}`;
+    return `${accountPath(account, accountsById)}${account.archived ? " (closed)" : ""}`;
   }
 
   function labelOf(accountId: number): string {
     const account = accountsById.get(accountId);
     return account === undefined ? String(accountId) : displayName(account);
+  }
+
+  /** Changes the shown dates; an edit with unsaved changes goes through the discard confirm. */
+  function changeDates(apply: () => void) {
+    if (activeEdit !== null && editDirty) {
+      setDiscardPending({
+        dates: true,
+        run: () => {
+          setEdit(null);
+          apply();
+        },
+      });
+    } else apply();
+  }
+
+  function showAllDates() {
+    // Focus moves first, so the button disabling itself or leaving the page never drops it.
+    fromRef.current?.focus();
+    changeDates(() => {
+      setFrom("");
+      setTo("");
+    });
   }
 
   function clearMessages() {
@@ -646,6 +769,7 @@ export function RegisterPage({
       choices,
       firstColumn: columns.first,
       secondColumn: columns.second,
+      checkColumn: showCheck,
     });
     if (!result.ok) {
       setEntryError(target, {
@@ -659,7 +783,15 @@ export function RegisterPage({
     clearMessages();
     try {
       const payee_id = await resolvePayeeId(result.payeeText);
-      const input = { date: result.date, payee_id, memo: result.memo, splits: result.splits };
+      const input = {
+        date: result.date,
+        payee_id,
+        memo: result.memo,
+        ...(result.checkNumber !== undefined ? { check_number: result.checkNumber } : {}),
+        splits: result.splits,
+      };
+      const outside = (from !== "" && result.date < from) || (to !== "" && result.date > to);
+      const outsideNote = outside ? " It is outside the shown dates." : "";
       const transactionId = state.draft.transactionId;
       if (transactionId === null) {
         await postTransaction(repos.ledger, input);
@@ -673,11 +805,11 @@ export function RegisterPage({
       if (!mounted.current) return;
       if (transactionId === null) {
         resetBlank();
-        setStatus("Transaction added.");
+        setStatus(`Transaction added.${outsideNote}`);
         focusBlank();
       } else {
         setEdit(null);
-        setStatus("Transaction updated.");
+        setStatus(`Transaction updated.${outsideNote}`);
         focusRow(transactionId);
       }
       setRefresh((n) => n + 1);
@@ -786,6 +918,7 @@ export function RegisterPage({
           ...base,
           payeeText: typed.payeeText,
           memo: typed.memo,
+          checkNumber: typed.checkNumber,
           transferText:
             base.splitView || (base.reconciled && base.otherState === "y")
               ? base.transferText
@@ -922,6 +1055,7 @@ export function RegisterPage({
         draft={state.draft}
         error={state.error}
         columns={columns}
+        showCheck={showCheck}
         payeeOptions={payeeOptions}
         transferOptions={transferOptions}
         splitOptions={splitOptions}
@@ -985,15 +1119,27 @@ export function RegisterPage({
                   }}
                 >
                   <option value="">Choose an account…</option>
-                  {postable.map((account) => (
+                  {pickerAccounts.map((account) => (
                     <option key={account.id} value={account.id}>
                       {accountLabel(account)}
                     </option>
                   ))}
                 </Select>
               </Field>
+              <Checkbox
+                label="Show closed accounts"
+                checked={showClosed}
+                onChange={(e) => setShowClosed(e.target.checked)}
+              />
             </div>
           )}
+
+          {selectedAccount?.archived === true ? (
+            <InlineAlert tone="info">
+              This account is closed. Its transactions can still be edited; reopen it from Account
+              details.
+            </InlineAlert>
+          ) : null}
 
           {selectedAccount === null ? (
             <EmptyState
@@ -1004,11 +1150,34 @@ export function RegisterPage({
             <>
               <div className="register-view" role="group" aria-label="View">
                 <Field label="From date">
-                  <DateInput value={from} onChange={setFrom} />
+                  <DateInput
+                    key={dateFieldsKey}
+                    ref={fromRef}
+                    value={from}
+                    onChange={(iso) => changeDates(() => setFrom(iso))}
+                  />
                 </Field>
                 <Field label="To date">
-                  <DateInput value={to} onChange={setTo} />
+                  <DateInput
+                    key={dateFieldsKey}
+                    value={to}
+                    onChange={(iso) => changeDates(() => setTo(iso))}
+                  />
                 </Field>
+                <div className="register-view__all">
+                  <Button
+                    disabled={!rangeSet}
+                    aria-describedby={rangeSet ? undefined : showAllReasonId}
+                    onClick={showAllDates}
+                  >
+                    Show all dates
+                  </Button>
+                  {!rangeSet && (
+                    <span id={showAllReasonId} className="ui-action-reason">
+                      Both dates are empty, so every transaction is already shown.
+                    </span>
+                  )}
+                </div>
               </div>
 
               <Toolbar aria-label="Register actions">
@@ -1114,6 +1283,9 @@ export function RegisterPage({
                     rows={rows}
                     accountType={selectedAccount.type}
                     accountSubtype={selectedAccount.subtype}
+                    showCheck={showCheck}
+                    checkSort={checkSort}
+                    onCheckSortChange={setCheckSort}
                     payeesById={payeesById}
                     selectedId={selectedRow === null ? null : selectedRow.transaction_id}
                     today={today}
@@ -1135,13 +1307,22 @@ export function RegisterPage({
                     }
                     entryNode={renderEntry("new", blank)}
                   />
-                  {rows.length === 0 && (
-                    <EmptyState
-                      title="No transactions"
-                      description="Add a transaction in the entry row, or widen the date range."
-                      action={<Button onClick={focusBlank}>Add transaction</Button>}
-                    />
-                  )}
+                  {rows.length === 0 &&
+                    rowsSettled &&
+                    hasOtherDates !== null &&
+                    (hasOtherDates ? (
+                      <EmptyState
+                        title="No transactions in the shown dates"
+                        description="This account has transactions on other dates."
+                        action={<Button onClick={showAllDates}>Show all dates</Button>}
+                      />
+                    ) : (
+                      <EmptyState
+                        title="No transactions"
+                        description="Add a transaction in the entry row, or widen the date range."
+                        action={<Button onClick={focusBlank}>Add transaction</Button>}
+                      />
+                    ))}
                 </>
               )}
 
@@ -1166,6 +1347,12 @@ export function RegisterPage({
           target={{ mode: "view", accountId: selectedAccount.id }}
           onClose={() => setDetailsOpen(false)}
           onSaved={handleDetailsSaved}
+          onClosedChange={(account, closed) => {
+            setError(null);
+            setStatus(`${closed ? "Closed" : "Reopened"} account "${account.name}".`);
+            setRefresh((n) => n + 1);
+            notifyAccountChange();
+          }}
         />
       )}
       <ConfirmDialog
@@ -1204,7 +1391,12 @@ export function RegisterPage({
           setDiscardPending(null);
           pending?.run();
         }}
-        onCancel={() => setDiscardPending(null)}
+        onCancel={() => {
+          setDiscardPending(null);
+          if (discardPending?.dates !== true) return;
+          setDateFieldsKey((n) => n + 1);
+          requestAnimationFrame(() => fromRef.current?.focus());
+        }}
       />
     </section>
   );

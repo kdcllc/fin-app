@@ -1,11 +1,21 @@
 /**
  * Accounts page: a keyboard-navigable tree table of the double-entry account tree with
- * natural-sign balances as of a date, plus add/edit/archive, opening balances, reconcile
+ * natural-sign balances as of a date, plus add/edit/close/reopen, opening balances, reconcile
  * summaries, saved views and register navigation. Data access goes through `repos` and the
  * core public entry only.
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Archive, BookOpen, CheckCheck, FileText, Info, Pencil, Plus, Scale } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  BookOpen,
+  CheckCheck,
+  FileText,
+  Info,
+  Pencil,
+  Plus,
+  Scale,
+} from "lucide-react";
 import {
   ColumnChooser,
   ConfirmDialog,
@@ -36,6 +46,7 @@ import {
   isReconcilable,
   resolveAccountView,
   resolveEffectiveTaxLines,
+  reopenAccount,
   setOpeningBalance,
   validateAccountViewCriteria,
   type AccountViewCriteria,
@@ -54,6 +65,7 @@ import { useBookReadOnly } from "../book-access";
 import { useAccountChangeSync } from "../account-changes";
 import { AccountDetailsDialog, type AccountDetailsTarget } from "./accounts/AccountDetailsDialog";
 import { AccountTreeGrid, type TaxTag } from "./accounts/AccountTreeGrid";
+import { CloseAccountDialog } from "./accounts/CloseAccountDialog";
 import { OpeningBalanceDialog } from "./accounts/OpeningBalanceDialog";
 import { TaxLinesDialog, type TaxLineRow } from "./accounts/TaxLinesDialog";
 import { ViewsBar } from "./accounts/ViewsBar";
@@ -119,7 +131,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     setRefresh((n) => n + 1);
   });
   const [dialogTarget, setDialogTarget] = useState<AccountDetailsTarget | null>(null);
-  const [archiveConfirmId, setArchiveConfirmId] = useState<number | null>(null);
+  const [closeConfirmId, setCloseConfirmId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [openingOpen, setOpeningOpen] = useState(false);
@@ -490,17 +502,23 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     notifyAccountChange();
   }
 
-  async function handleConfirmArchive(account: LedgerAccount) {
+  function handleClosed(account: LedgerAccount) {
+    setCloseConfirmId(null);
+    setError(null);
+    setStatus(`Closed account "${account.name}".`);
+    setRefresh((n) => n + 1);
+    notifyAccountChange();
+  }
+
+  async function handleReopen(account: LedgerAccount) {
     setError(null);
     setStatus(null);
     try {
-      await repos.ledger.archiveAccount(account.id);
-      setArchiveConfirmId(null);
-      setStatus(`Archived account "${account.name}".`);
+      await reopenAccount(repos, account.id);
+      setStatus(`Reopened account "${account.name}".`);
       setRefresh((n) => n + 1);
       notifyAccountChange();
     } catch (e) {
-      setArchiveConfirmId(null);
       setError(toUiErrorMessage(e));
     }
   }
@@ -549,8 +567,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     }
   }
 
-  const archiveTarget =
-    archiveConfirmId === null ? null : (accountsById.get(archiveConfirmId) ?? null);
+  const closeTarget = closeConfirmId === null ? null : (accountsById.get(closeConfirmId) ?? null);
   const loadingRows = (loading && tree.length === 0) || !viewsReady;
   const pageError = error ?? viewsError;
 
@@ -656,23 +673,31 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
           }
           onClick={openAddForm}
         />
-        <ToolbarButton
-          label="Archive"
-          icon={<Archive size={16} />}
-          disabled={readOnly || selected === null || protectedSelected || selected.archived}
-          title={
-            readOnly
-              ? readOnlyTitle
-              : selected === null
-                ? needsSelection
-                : protectedSelected
-                  ? "Root and system accounts cannot be archived."
-                  : selected.archived
-                    ? "This account is already archived."
-                    : `Archive ${selected.name}`
-          }
-          onClick={() => selected !== null && setArchiveConfirmId(selected.id)}
-        />
+        {selected?.archived === true ? (
+          <ToolbarButton
+            label="Reopen account"
+            icon={<ArchiveRestore size={16} />}
+            disabled={readOnly}
+            title={readOnly ? readOnlyTitle : `Reopen ${selected.name}`}
+            onClick={() => void handleReopen(selected)}
+          />
+        ) : (
+          <ToolbarButton
+            label="Close account"
+            icon={<Archive size={16} />}
+            disabled={readOnly || selected === null || protectedSelected}
+            title={
+              readOnly
+                ? readOnlyTitle
+                : selected === null
+                  ? needsSelection
+                  : protectedSelected
+                    ? "Root and system accounts cannot be closed."
+                    : `Close ${selected.name}`
+            }
+            onClick={() => selected !== null && setCloseConfirmId(selected.id)}
+          />
+        )}
         {onReconcile !== undefined ? (
           <ToolbarButton
             label="Reconcile"
@@ -767,6 +792,12 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
           target={dialogTarget}
           onClose={() => setDialogTarget(null)}
           onSaved={handleAccountSaved}
+          onClosedChange={(account, closed) => {
+            setError(null);
+            setStatus(`${closed ? "Closed" : "Reopened"} account "${account.name}".`);
+            setRefresh((n) => n + 1);
+            notifyAccountChange();
+          }}
         />
       ) : null}
 
@@ -797,16 +828,18 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         />
       ) : null}
 
-      <ConfirmDialog
-        open={archiveTarget !== null}
-        title="Archive account"
-        message={`Archive ${archiveTarget?.name ?? ""}?`}
-        confirmLabel="Confirm archive"
-        cancelLabel="Keep"
-        tone="danger"
-        onConfirm={() => archiveTarget !== null && void handleConfirmArchive(archiveTarget)}
-        onCancel={() => setArchiveConfirmId(null)}
-      />
+      {closeTarget !== null ? (
+        <CloseAccountDialog
+          repos={repos}
+          account={closeTarget}
+          onClosed={handleClosed}
+          onError={(message) => {
+            setCloseConfirmId(null);
+            setError(message);
+          }}
+          onCancel={() => setCloseConfirmId(null)}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={confirmingDeleteView && selectedSaved !== null}

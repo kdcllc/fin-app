@@ -41,3 +41,142 @@
 .business-reports__total {
   margin-block-start: var(--space-3);
 }
+
+.business-reports__tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.business-reports__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.business-reports__figures dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.business-reports__figures dd {
+  margin: 0;
+  font-size: var(--text-lg, 1.25rem);
+  font-weight: 600;
+}
+
+.business-reports__basis-line {
+  color: var(--color-text-muted);
+  margin: 0;
+}
+
+.business-reports__heading {
+  margin-block: var(--space-2) 0;
+}
+
+.business-chart {
+  inline-size: 100%;
+  block-size: 280px;
+  min-block-size: 180px;
+}
+
+/* Bar charts: 34px per bar plus 24px, at least 180px. */
+.business-chart--rows-1,
+.business-chart--rows-2,
+.business-chart--rows-3,
+.business-chart--rows-4 {
+  block-size: 180px;
+}
+.business-chart--rows-5 {
+  block-size: 194px;
+}
+.business-chart--rows-6 {
+  block-size: 228px;
+}
+.business-chart--rows-7 {
+  block-size: 262px;
+}
+.business-chart--rows-8 {
+  block-size: 296px;
+}
+.business-chart--rows-9 {
+  block-size: 330px;
+}
+
+.business-reports__tax-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+
+.business-reports__tax-table th,
+.business-reports__tax-table td {
+  padding: var(--space-2);
+  text-align: start;
+  border-block-end: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+
+.business-reports__tax-table th.business-reports__num,
+.business-reports__tax-table td.business-reports__num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.business-reports__tax-item td {
+  color: var(--color-text-muted);
+}
+
+.business-reports__tax-item-label {
+  margin-inline-start: var(--space-4);
+}
+
+.business-reports__tax-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-inline-start: var(--space-3);
+}
+
+.business-reports__muted {
+  color: var(--color-text-muted);
+}
+
+.business-reports__notes {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}
+
+.business-reports__disclaimer {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+
+.business-reports__tax-table td {
+  overflow-wrap: anywhere;
+}
+
+.business-reports__tax-table .ui-select {
+  inline-size: 14rem;
+}
+
+.business-reports__focus-target:focus {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Line descriptions read at the table's size; a first picker lines up with its column heading. */
+.business-reports__tax-table [data-line-toggle] {
+  font-size: inherit;
+}
+
+.business-reports__tax-table td > .business-reports__tax-actions:first-child {
+  margin-inline-start: 0;
+}
+
+/* Report tab labels stay on one line; the row scrolls sideways when it does not fit. */
+.business-reports .ui-tab {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

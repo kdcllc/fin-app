@@ -27,6 +27,13 @@ describe("payments repository", () => {
   });
   afterEach(() => t.close());
 
+  it("fills check_number on reads", async () => {
+    const created = await pay("2026-01-05", 1500);
+    expect((await t.repos.payments.get(created.id))?.check_number ?? null).toBeNull();
+    await t.db.execute("UPDATE transactions SET check_number = '1042' WHERE id = ?", [created.id]);
+    expect((await t.repos.payments.get(created.id))?.check_number).toBe("1042");
+  });
+
   function pay(date: string, amount_cents: number, extra: Partial<Payment> = {}) {
     return t.repos.payments.insert({
       payee_id: payeeId,
@@ -59,6 +66,7 @@ describe("payments repository", () => {
       occurrence_index: null,
       created_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
       reconcile_state: "n",
+      check_number: null,
     });
     expect(Number.isInteger(payment.amount_cents)).toBe(true);
 

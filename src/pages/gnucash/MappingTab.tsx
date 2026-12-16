@@ -29,6 +29,13 @@ interface Linkable {
   id: number;
   name: string;
   gnucash_guid: string | null;
+  /** A closed account or category keeps its link and is marked "(closed)". */
+  archived?: boolean;
+}
+
+function closedLabel(entity: Linkable | undefined): string | undefined {
+  if (entity === undefined) return undefined;
+  return entity.archived === true ? `${entity.name} (closed)` : entity.name;
 }
 
 interface MappingTabProps {
@@ -76,7 +83,11 @@ function LinkTable({
   }
 
   const columns: Array<DataTableColumn<Linkable>> = [
-    { id: "name", header: entityHeader, cell: (entity) => entity.name },
+    {
+      id: "name",
+      header: entityHeader,
+      cell: (entity) => (entity.archived === true ? `${entity.name} (closed)` : entity.name),
+    },
     {
       id: "mapped",
       header: mappedHeader,
@@ -286,7 +297,7 @@ export function MappingTab({
           entityHeader="Fin account"
           targetHeader="GnuCash account"
           suggestions={accountSuggestions}
-          nameOf={(id) => finAccounts.find((account) => account.id === id)?.name}
+          nameOf={(id) => closedLabel(finAccounts.find((account) => account.id === id))}
           targets={accountTargets}
           mapping={mapping}
         />
@@ -308,7 +319,7 @@ export function MappingTab({
           entityHeader="Category"
           targetHeader="GnuCash expense"
           suggestions={categorySuggestions}
-          nameOf={(id) => finCategories.find((category) => category.id === id)?.name}
+          nameOf={(id) => closedLabel(finCategories.find((category) => category.id === id))}
           targets={categoryTargets}
           mapping={mapping}
         />

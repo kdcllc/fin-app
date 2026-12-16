@@ -86,10 +86,10 @@ export function AccountsReview({ qb, accounts }: AccountsReviewProps) {
           <option value="create">Create new</option>
           {account.match_candidates.map((candidate) => {
             const typeSuffix = untypedCandidates ? ` — ${TYPE_LABELS[candidate.type]}` : "";
-            const archived = candidate.archived ? " (archived)" : "";
+            const closed = candidate.archived ? " (closed)" : "";
             return (
               <option key={candidate.account_id} value={String(candidate.account_id)}>
-                {`${candidate.name}${typeSuffix}${archived}`}
+                {`${candidate.name}${typeSuffix}${closed}`}
               </option>
             );
           })}
@@ -149,13 +149,11 @@ export function AccountsReview({ qb, accounts }: AccountsReviewProps) {
         )}
         {archivedLookalike !== undefined && (
           <InlineAlert tone="info">
-            {`An archived fin-app account “${archivedLookalike.name}” has the same name and type — Create new adds a second one. Choose it above to use it instead.`}
+            {`A closed fin-app account “${archivedLookalike.name}” has the same name and type — Create new adds a second one. Choose it above to use it instead.`}
           </InlineAlert>
         )}
         {choice.kind === "create" && account.archived && (
-          <span className="quickbooks-note">
-            Will be created archived (inactive in QuickBooks).
-          </span>
+          <span className="quickbooks-note">Will be created closed (inactive in QuickBooks).</span>
         )}
         {account.reason !== null && choice.kind === "match" && (
           <span className="quickbooks-note">{account.reason}</span>

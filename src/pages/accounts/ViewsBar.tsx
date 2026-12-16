@@ -146,7 +146,7 @@ export function ViewsBar(props: ViewsBarProps) {
             onChange={(e) => onPatch({ hideZero: e.target.checked })}
           />
           <Checkbox
-            label="Show archived"
+            label="Show closed accounts"
             checked={criteria.includeArchived}
             onChange={(e) => onPatch({ includeArchived: e.target.checked })}
           />

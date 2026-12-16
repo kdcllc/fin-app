@@ -48,6 +48,7 @@ interface PageRow {
   other_count: number;
   other_name: string | null;
   memo: string | null;
+  check_number: string | null;
   amount_cents: number;
 }
 
@@ -107,6 +108,7 @@ export function createEntityTransactionsRepo(db: Database): EntityTransactionsRe
                    WHERE o.transaction_id = t.id AND o.id <> s.id
                    ORDER BY o.id LIMIT 1) AS other_name,
                 COALESCE(NULLIF(s.memo, ''), NULLIF(t.memo, '')) AS memo,
+                t.check_number AS check_number,
                 COALESCE(s.amount_cents, 0) AS amount_cents
          ${from} ${where}
          ORDER BY t.date DESC, t.id DESC, s.id DESC
@@ -123,6 +125,7 @@ export function createEntityTransactionsRepo(db: Database): EntityTransactionsRe
         payee_name: row.payee_name,
         category_name: row.other_count > 1 ? `Split (${row.other_count})` : (row.other_name ?? ""),
         memo: row.memo ?? "",
+        check_number: row.check_number,
         amount_cents: row.amount_cents,
       }));
       return { rows, total_cents: total, count, truncated: count > rows.length };

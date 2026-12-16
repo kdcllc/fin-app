@@ -187,8 +187,13 @@ describe("business module definition", () => {
     expect(h.pageProps.InvoicesPage.onOpenPage).toBe(onOpenPage);
 
     const Settings = byId("business-settings");
-    render(<Settings {...base} />);
+    const sr = render(<Settings {...base} />);
     expect(h.pageProps.BusinessSettingsPage.onBusinessesChanged).toBe(onModuleChanged);
+    expect(h.pageProps.BusinessSettingsPage.focus).toBeNull();
+    sr.rerender(<Settings {...base} params={{ businessId: 4, businessTab: "tax" }} />);
+    expect(h.pageProps.BusinessSettingsPage.focus).toEqual({ businessId: 4, tab: "tax" });
+    sr.rerender(<Settings {...base} params={{ businessId: "4", businessTab: "tax" }} />);
+    expect(h.pageProps.BusinessSettingsPage.focus).toBeNull();
     for (const [id, name] of [
       ["estimates", "EstimatesPage"],
       ["customers", "CustomersPage"],
@@ -392,6 +397,15 @@ describe("BusinessSettingsCard", () => {
   });
 });
 
+describe("business register actions", () => {
+  it("registers Apply to invoices and the Business assignment action", () => {
+    expect(businessModule.registerActions?.map((a) => a.id)).toEqual([
+      "apply-to-invoices",
+      "assign-business",
+    ]);
+  });
+});
+
 describe("ApplyToInvoicesAction", () => {
   const ctx = (id: number, name: string, remaining: number): DepositContext =>
     ({
@@ -411,6 +425,9 @@ describe("ApplyToInvoicesAction", () => {
       ...over,
     };
     const parentKey = vi.fn();
+    if (h.listBusinesses.getMockImplementation() === undefined) {
+      h.listBusinesses.mockResolvedValue([{ id: 1 }]);
+    }
     const view = render(
       <div onKeyDown={parentKey}>
         <ApplyToInvoicesAction {...props} />
@@ -424,6 +441,7 @@ describe("ApplyToInvoicesAction", () => {
   it("has the three titles and disabled rules", async () => {
     h.findDepositContexts.mockResolvedValue([]);
     const a = setup({ transactionId: null });
+    await screen.findByRole("button", { name: "Apply to invoices" });
     expect(button().disabled).toBe(true);
     expect(button().title).toBe("Select a deposit into a business deposit account");
     a.view.unmount();
@@ -444,7 +462,37 @@ describe("ApplyToInvoicesAction", () => {
     h.findDepositContexts.mockRejectedValue(new Error("x"));
     setup();
     await waitFor(() => expect(h.findDepositContexts).toHaveBeenCalled());
+    await screen.findByRole("button", { name: "Apply to invoices" });
     expect(button().disabled).toBe(true);
+  });
+
+  it("shows nothing until the business lookup answered, then only when a business exists", async () => {
+    h.findDepositContexts.mockResolvedValue([ctx(1, "A", 100)]);
+    let answer: (list: unknown[]) => void = () => {};
+    h.listBusinesses.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const { props, view } = setup();
+    await waitFor(() => expect(h.listBusinesses).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Apply to invoices" })).toBeNull();
+    await act(async () => answer([]));
+    expect(screen.queryByRole("button", { name: "Apply to invoices" })).toBeNull();
+    // The first business appears while the register is open (it reloads: refreshKey changes).
+    h.listBusinesses.mockResolvedValue([{ id: 2, archived: true }]);
+    view.rerender(
+      <div>
+        <ApplyToInvoicesAction {...props} refreshKey={1} />
+      </div>,
+    );
+    await screen.findByRole("button", { name: "Apply to invoices" });
+    await waitFor(() => expect(button().disabled).toBe(false));
+  });
+
+  it("keeps the button disabled with its reason when the business lookup fails", async () => {
+    h.findDepositContexts.mockResolvedValue([ctx(1, "A", 100)]);
+    h.listBusinesses.mockRejectedValue(new Error("x"));
+    setup();
+    await screen.findByRole("button", { name: "Apply to invoices" });
+    expect(button().disabled).toBe(true);
+    expect(button().title).toBe("The businesses could not be loaded");
   });
 
   it("never uses a result for an earlier selection", async () => {
@@ -460,6 +508,7 @@ describe("ApplyToInvoicesAction", () => {
     );
     await waitFor(() => expect(h.findDepositContexts).toHaveBeenCalledTimes(2));
     await act(async () => resolveFirst([ctx(1, "A", 100)]));
+    await screen.findByRole("button", { name: "Apply to invoices" });
     expect(button().disabled).toBe(true);
   });
 

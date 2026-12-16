@@ -33,7 +33,7 @@ export interface ModuleSlotProps {
 }
 
 export interface ModuleSettingsSection {
-  /** DOM id of the section; unique across modules. */
+  /** DOM id of the section and id of its Settings tab; unique across modules. */
   id: string;
   label: string;
   component: ComponentType<ModuleSlotProps>;

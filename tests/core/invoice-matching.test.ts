@@ -676,6 +676,15 @@ describe("suggestMatches: payer narrowing", () => {
     expect(byMemo[0]).toMatchObject({ confidence: "high", allocations: [{ invoice_id: 2 }] });
   });
 
+  it("matches a payer text found only in the check number", () => {
+    const byCheck = suggestMatches(
+      [dep(100, "2026-03-25", 5000, { memo: "Deposit", check_number: "Globex1042" })],
+      [inv(1, 2, "2026-02-01", 5000), inv(2, 1, "2026-02-10", 5000)],
+      withPayer,
+    );
+    expect(byCheck[0]).toMatchObject({ confidence: "high", allocations: [{ invoice_id: 2 }] });
+  });
+
   it("does not fall back to other customers once narrowed", () => {
     expect(
       suggestMatches(
@@ -764,5 +773,46 @@ describe("suggestMatches: window and single use", () => {
       [101, 1],
       [102, 2],
     ]);
+  });
+});
+
+describe("deposit listing carries the stored check number", () => {
+  it("fills check_number from the transaction", async () => {
+    const { openTestDb } = await import("../support/test-db");
+    const { createBusiness, setDepositAccounts } = await import("../../src/core");
+    const t = openTestDb();
+    try {
+      const biz = await createBusiness(t.repos, { name: "Invented Consulting" });
+      const rootOf = async (role: string) =>
+        (
+          await t.db.select<{ id: number }>("SELECT id FROM accounts WHERE system_role = ?", [role])
+        )[0].id;
+      const bank = (
+        await t.db.execute("INSERT INTO accounts (name, type, parent_id) VALUES (?, ?, ?)", [
+          "Biz Bank",
+          "ASSET",
+          await rootOf("root_asset"),
+        ])
+      ).lastInsertId;
+      const income = (
+        await t.db.execute("INSERT INTO accounts (name, type, parent_id) VALUES (?, ?, ?)", [
+          "Sales",
+          "INCOME",
+          await rootOf("root_income"),
+        ])
+      ).lastInsertId;
+      await setDepositAccounts(t.repos, biz.id, [bank]);
+      const txn = await t.db.execute(
+        "INSERT INTO transactions (date, memo, check_number) VALUES ('2026-03-25', 'Deposit', '1042')",
+      );
+      await t.db.execute(
+        "INSERT INTO splits (transaction_id, account_id, amount_cents) VALUES (?, ?, 5000), (?, ?, -5000)",
+        [txn.lastInsertId, bank, txn.lastInsertId, income],
+      );
+      const deposits = await t.repos.invoicePayments.listDeposits(biz.id, {});
+      expect(deposits.map((d) => [d.memo, d.check_number])).toEqual([["Deposit", "1042"]]);
+    } finally {
+      t.close();
+    }
   });
 });

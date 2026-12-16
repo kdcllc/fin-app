@@ -9,6 +9,7 @@ import {
   type StatementLine,
   type UnparsedLine,
 } from "./statement-types";
+import { checkNumberFromCsvCell } from "./check-number";
 
 type Delimiter = "," | ";" | "\t";
 const DELIMITERS: Delimiter[] = [",", ";", "\t"];
@@ -125,6 +126,11 @@ function validateMapping(table: CsvTable, mapping: CsvMapping): number[] {
     cols.push(["debit_column", mapping.amount.debit_column]);
     cols.push(["credit_column", mapping.amount.credit_column]);
   }
+  const needed = cols.map(([, v]) => v);
+  // The check column must be a valid, distinct column, but a row that ends before it is still read.
+  if (mapping.check_column !== undefined && mapping.check_column !== null) {
+    cols.push(["check_column", mapping.check_column]);
+  }
   for (const [name, value] of cols) {
     if (!Number.isInteger(value) || value < 0) {
       throw invalidMapping(`${name} must be a non-negative integer`);
@@ -136,7 +142,7 @@ function validateMapping(table: CsvTable, mapping: CsvMapping): number[] {
   if (mapping.delimiter !== table.delimiter) {
     throw invalidMapping("delimiter does not match the parsed table");
   }
-  return cols.map(([, v]) => v);
+  return needed;
 }
 
 function isRealDate(y: number, m: number, d: number): boolean {
@@ -281,6 +287,9 @@ export function applyCsvMapping(table: CsvTable, mapping: CsvMapping): ParsedSta
   const lines: StatementLine[] = [];
   const unparsed: UnparsedLine[] = [];
   const seen = new Map<string, number>();
+  // With a check column: the keys the lines had while that column was mapped as the memo.
+  const seenAsMemo = new Map<string, number>();
+  const checkColumn = mapping.check_column ?? null;
   let negativeSeen = false;
 
   table.rows.forEach((cells, index) => {
@@ -340,7 +349,7 @@ export function applyCsvMapping(table: CsvTable, mapping: CsvMapping): ParsedSta
     const base = `csv:${date}|${amount}|${payee ?? ""}|${memo ?? ""}`;
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
-    lines.push({
+    const line: StatementLine = {
       line_key: `${base}|${n}`,
       date,
       amount_cents: amount,
@@ -348,7 +357,18 @@ export function applyCsvMapping(table: CsvTable, mapping: CsvMapping): ParsedSta
       memo,
       check_number: null,
       raw,
-    });
+    };
+    if (checkColumn !== null) {
+      const cell = (cells[checkColumn] ?? "").trim();
+      line.check_number = checkNumberFromCsvCell(cell);
+      // Statements imported while this column was the memo carry that key: the cell as the memo.
+      const asMemo = `csv:${date}|${amount}|${payee ?? ""}|${cell}`;
+      const m = seenAsMemo.get(asMemo) ?? 0;
+      seenAsMemo.set(asMemo, m + 1);
+      const previous = `${asMemo}|${m}`;
+      if (previous !== line.line_key) line.previous_line_key = previous;
+    }
+    lines.push(line);
   });
 
   // Two or more lines and not one negative amount: the file may leave out the direction.

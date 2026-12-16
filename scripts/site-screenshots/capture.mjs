@@ -128,6 +128,12 @@ async function main() {
 
   // Register: open the checking register and expand the latest loan payment (a split).
   await clickButton("Open");
+  // The register opens on the current month; show every date so the sample rows are visible.
+  await waitFor(
+    "the Show all dates button",
+    `return [...document.querySelectorAll("button")].some((b) => b.offsetParent !== null && !b.disabled && b.textContent.trim() === "Show all dates");`,
+  );
+  await clickButton("Show all dates");
   await waitFor(
     "the register",
     `return [...document.querySelectorAll("tr.register-row")].some((r) => r.offsetParent !== null && r.textContent.includes("Auto loan payment"));`,

@@ -85,7 +85,7 @@ export function FullImportTab({ full, bookPath, onOpenLink }: FullImportTabProps
         >
           {account.match_candidates.map((candidate) => (
             <option key={candidate.account_id} value={String(candidate.account_id)}>
-              {candidate.archived ? `${candidate.name} (archived)` : candidate.name}
+              {candidate.archived ? `${candidate.name} (closed)` : candidate.name}
             </option>
           ))}
           <option value="create">Create new</option>
@@ -107,7 +107,7 @@ export function FullImportTab({ full, bookPath, onOpenLink }: FullImportTabProps
             )}
             {archivedLookalike !== undefined && (
               <InlineAlert tone="warning">
-                {`An archived fin-app account “${archivedLookalike.name}” exists — its payments won't be checked for duplicates unless you choose it above.`}
+                {`A closed fin-app account “${archivedLookalike.name}” exists — its payments won't be checked for duplicates unless you choose it above.`}
               </InlineAlert>
             )}
           </div>
@@ -201,7 +201,7 @@ export function FullImportTab({ full, bookPath, onOpenLink }: FullImportTabProps
                 {created.map((account) => {
                   const flags: string[] = [];
                   if (account.reparented) flags.push(`re-parented under ${account.parent_label}`);
-                  if (account.archived) flags.push("archived");
+                  if (account.archived) flags.push("closed");
                   if (account.placeholder) flags.push("placeholder");
                   if (account.reason === "placeholder has splits") {
                     flags.push("placeholder (may change if its only transactions are linked)");

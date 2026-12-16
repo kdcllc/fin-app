@@ -123,6 +123,8 @@ export interface GnucashBookImportInput {
     date: string;
     payee: { payee_id: number } | { name: string } | null;
     memo: string | null;
+    /** Default null. */
+    check_number?: string | null;
     splits: {
       account: { gnucash_guid: string } | { account_id: number };
       amount_cents: number;
@@ -338,10 +340,11 @@ interface TransactionRow {
   import_account_id: number | null;
   import_amount_cents: number | null;
   created_at: string;
+  check_number: string | null;
 }
 
 const TRANSACTION_COLUMNS =
-  "id, date, payee_id, memo, source, external_ref, source_sheet, source_row, source_col, occurrence_index, import_account_id, import_amount_cents, created_at";
+  "id, date, payee_id, memo, source, external_ref, source_sheet, source_row, source_col, occurrence_index, import_account_id, import_amount_cents, created_at, check_number";
 
 const RECONCILIATION_COLUMNS =
   "id, account_id, statement_date, ending_balance_cents, status, split_count, transaction_count, started_at, finished_at";
@@ -419,8 +422,14 @@ function importStatements(input: GnucashBookImportInput): BatchStatement[] {
       }
     }
     statements.push({
-      sql: `INSERT INTO transactions (date, payee_id, memo, source, external_ref) VALUES (?, ${payeeSql}, ?, 'gnucash', ?)`,
-      params: [transaction.date, ...payeeParams, transaction.memo, transaction.txn_guid],
+      sql: `INSERT INTO transactions (date, payee_id, memo, check_number, source, external_ref) VALUES (?, ${payeeSql}, ?, ?, 'gnucash', ?)`,
+      params: [
+        transaction.date,
+        ...payeeParams,
+        transaction.memo,
+        transaction.check_number ?? null,
+        transaction.txn_guid,
+      ],
     });
     for (const split of transaction.splits) {
       const account = accountRef(split.account);
@@ -513,7 +522,7 @@ export function createLedgerRepo(db: Database): LedgerRepo {
   function insertStatements(transaction: NewTransaction): BatchStatement[] {
     return [
       {
-        sql: "INSERT INTO transactions (date, payee_id, memo, source, external_ref, source_sheet, source_row, source_col, occurrence_index, import_account_id, import_amount_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sql: "INSERT INTO transactions (date, payee_id, memo, source, external_ref, source_sheet, source_row, source_col, occurrence_index, import_account_id, import_amount_cents, check_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params: [
           transaction.date,
           transaction.payee_id ?? null,
@@ -526,6 +535,7 @@ export function createLedgerRepo(db: Database): LedgerRepo {
           transaction.occurrence_index ?? null,
           transaction.import_account_id ?? null,
           transaction.import_amount_cents ?? null,
+          transaction.check_number ?? null,
         ],
       },
       ...splitStatements(null, transaction),
@@ -547,6 +557,8 @@ export function createLedgerRepo(db: Database): LedgerRepo {
         occurrence_index: transaction.occurrence_index,
         import_account_id: transaction.import_account_id,
         import_amount_cents: transaction.import_amount_cents,
+        // undefined keeps the stored number; null clears it.
+        check_number: transaction.check_number,
       },
       id,
     );
@@ -1007,7 +1019,7 @@ export function createLedgerRepo(db: Database): LedgerRepo {
         params.push(toDate);
       }
       return db.select<ReconcileCandidate>(
-        `SELECT t.id AS transaction_id, t.date AS date, t.payee_id AS payee_id, t.memo AS memo,
+        `SELECT t.id AS transaction_id, t.date AS date, t.payee_id AS payee_id, t.memo AS memo, t.check_number AS check_number,
                 SUM(s.amount_cents) AS amount_cents,
                 CASE WHEN SUM(s.reconcile_state = 'n') > 0 THEN 'n' ELSE 'c' END AS reconcile_state
          FROM splits s JOIN transactions t ON t.id = s.transaction_id

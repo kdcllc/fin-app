@@ -93,6 +93,7 @@ vi.mock("../../src/pages/SettingsPage", () => ({
   SettingsPage: stub("Settings", (p) => (
     <>
       <p>{`appBusy:${String(p.appBusy)}`}</p>
+      <p>{`settingsTab:${(p.params as { settingsTab?: string } | null)?.settingsTab ?? "none"}`}</p>
       <button
         type="button"
         onClick={() =>
@@ -742,8 +743,25 @@ describe("shell phases, banners and busy state", () => {
       expect(rtl.screen.getByText(/is available\. Open Settings → Updates/)).toBeTruthy();
       await user.click(rtl.screen.getByRole("button", { name: "Go to Settings" }));
       await rtl.screen.findByRole("heading", { level: 1, name: "Settings" });
+      expect(rtl.screen.getByText("settingsTab:updates")).toBeTruthy();
       await user.click(rtl.screen.getByRole("button", { name: "Dismiss" }));
       expect(rtl.screen.queryByText("9.9.9")).toBeNull();
+    } finally {
+      rtl.cleanup();
+    }
+  });
+
+  it("Go to Settings asks for Updates, and the sidebar asks for no tab", async () => {
+    const user = userEvent.setup();
+    const { rtl, Fresh } = await freshApp();
+    rtl.render(<Fresh />);
+    try {
+      await rtl.screen.findByText("9.9.9");
+      await user.click(rtl.screen.getByRole("button", { name: "Go to Settings" }));
+      await rtl.screen.findByText("settingsTab:updates");
+      await user.click(rtl.screen.getByRole("button", { name: "Dashboard" }));
+      await user.click(rtl.screen.getByRole("button", { name: "Settings" }));
+      await rtl.screen.findByText("settingsTab:none");
     } finally {
       rtl.cleanup();
     }

@@ -180,9 +180,10 @@ describe("business UX + AI through the real app shell", () => {
     // --- [Business settings] switch to per-customer numbering (guarded by the {CUST} pattern)
     await goTo(user, "Business settings");
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
-    const group = await screen.findByRole("group", { name: "Invoice numbering" });
     const save = await screen.findByRole("button", { name: "Save business" });
     await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    await user.click(screen.getByRole("tab", { name: "Invoices & estimates" }));
+    const group = await screen.findByRole("group", { name: "Invoice numbering" });
     await user.click(within(group).getByLabelText("Separate sequence per customer"));
     await user.click(screen.getByRole("button", { name: "Save business" }));
     await screen.findByText("Business saved.");

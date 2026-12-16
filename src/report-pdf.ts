@@ -1,14 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 
+/** `data` (default) shows label, amount and count; `section` and `note` show the label only. */
+export type ReportPdfRowKind = "data" | "section" | "note";
+
 export interface ReportPdfTableRow {
   label: string;
   totalCents: number;
-  count: number;
+  /** Omit or null to leave the count column empty for the row. */
+  count?: number | null;
+  kind?: ReportPdfRowKind;
 }
 
 export interface ReportPdfSpec {
   title: string;
   periodLabel: string;
+  /** Three headers (label, amount, count) or two (the count column stays blank). */
   columnHeaders: string[];
   tableRows: ReportPdfTableRow[];
   chartPngBytes?: number[] | null;

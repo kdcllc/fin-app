@@ -13,6 +13,7 @@ export interface DepositRow {
   account_name: string;
   payee_name: string | null;
   memo: string | null;
+  check_number: string | null;
   amount_cents: number;
   remaining_cents: number;
   ignored: boolean;
@@ -82,10 +83,10 @@ export function createInvoicePaymentsRepo(db: Database): InvoicePaymentsRepo {
       }
       const rows = await db.select<DepositSqlRow>(
         `SELECT x.transaction_id, x.date, x.account_id, a.name AS account_name,
-                p.name AS payee_name, x.memo, x.amount_cents, x.remaining_cents,
+                p.name AS payee_name, x.memo, x.check_number, x.amount_cents, x.remaining_cents,
                 CASE WHEN ig.transaction_id IS NULL THEN 0 ELSE 1 END AS ignored
          FROM (
-           SELECT t.id AS transaction_id, t.date AS date, t.payee_id AS payee_id, t.memo AS memo,
+           SELECT t.id AS transaction_id, t.date AS date, t.payee_id AS payee_id, t.memo AS memo, t.check_number AS check_number,
                   MIN(s.account_id) AS account_id, SUM(s.amount_cents) AS amount_cents,
                   SUM(s.amount_cents) - COALESCE(
                     (SELECT SUM(ip.amount_cents) FROM invoice_payments ip

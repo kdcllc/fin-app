@@ -389,7 +389,7 @@ function CustomerEditor({
         </Field>
         <Field
           label="Payer match text"
-          hint="Text that appears in the deposit payee or memo, e.g. ACME"
+          hint="Text that appears in the deposit payee, memo or check number, e.g. ACME"
         >
           <TextInput value={form.payerMatch} onChange={(e) => set("payerMatch", e.target.value)} />
         </Field>
