@@ -1,0 +1,136 @@
+import type { HelpTopic } from "../types";
+
+export const ASK_TOPICS: readonly HelpTopic[] = [
+  {
+    id: "ask",
+    title: "Ask about your money",
+    section: "Ask",
+    summary: "Ask questions about your books in plain words.",
+    keywords: ["ask", "question", "chat", "assistant", "ai", "attach", "files", "answer"],
+    body: [
+      {
+        kind: "text",
+        text: "**Ask** is a chat with an assistant that can read your book. Type a question the way you would say it, such as how much you spent on a category last year. The answer names the transactions it came from.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Set up a local model once. See Set up Ask. Until then the page shows **Set up Ask** and you can still read help.",
+          "Open **Ask** and type your question in the box. Enter sends it and Shift+Enter adds a line. **Stop** ends an answer that is still coming.",
+          "Read the answer. Check the figures that matter, because answers can be wrong.",
+          "Your chats are saved in the book. **New chat** starts a fresh one, and **Search chats** finds an old one.",
+        ],
+      },
+      { kind: "heading", text: "Attach files" },
+      {
+        kind: "text",
+        text: "**Attach files** adds up to 5 files to a question: PDF, Excel, CSV, OFX, QFX, text or image files, each up to 10 MB. They are read on this computer, and only their names are saved with the chat. An image needs a model that can read images.",
+      },
+      { kind: "heading", text: "How to questions" },
+      {
+        kind: "text",
+        text: "Ask how to do something in fin-app, such as importing a statement, and the assistant answers from these help topics and gives buttons to open them. Those topics also open without a model.",
+      },
+      {
+        kind: "text",
+        text: "Where the question is unclear, the assistant may ask which meaning you intended. Choose an answer, or type your own. If a business exists, it can read customers, invoices and receivables, and prepare an action such as a new invoice. A prepared action is written only when you click **Confirm**.",
+      },
+      {
+        kind: "note",
+        text: "The assistant cannot change your records on its own. A business action is written only when you click **Confirm**, and other changes only when you click **Commit accepted** on Proposals. It never sees the bank details you saved for an account.",
+      },
+    ],
+    related: ["ask-setup", "proposals", "reports"],
+    page: { id: "ask", label: "Ask" },
+  },
+  {
+    id: "ask-setup",
+    title: "Set up Ask",
+    section: "Ask",
+    summary: "Install Ollama and choose a local model so Ask can answer.",
+    keywords: [
+      "ollama",
+      "model",
+      "setup",
+      "local",
+      "install",
+      "download",
+      "private",
+      "data",
+      "llm",
+    ],
+    body: [
+      {
+        kind: "text",
+        text: "Ask needs a model that runs on your own computer. Ollama is a free program that runs such models. Setting it up takes three steps.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Install Ollama on this computer from ollama.com/download, and start it.",
+          "Get a model that can use tools. Open **Settings** and the **AI assistant** tab. If none is installed, the page shows the command to run, which starts with ollama pull and a model name. Run it in a terminal.",
+          "Back on the **AI assistant** tab click **Refresh**, choose the **Ask model**, and click **Save**.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "The tab also shows your computer's memory and graphics card, and recommends a model for it. A smaller model answers faster. A bigger one may answer better.",
+      },
+      { kind: "heading", text: "Other choices on that tab" },
+      {
+        kind: "list",
+        items: [
+          "**Statements model**: reads PDF statements, including scans. It is **Same as Ask model** at first. Choose a model that can read images for scanned pages.",
+          "**Clarify model**: a small model that tidies unclear questions first. It is off until you choose one.",
+          "**Allow the assistant to run read-only SQL**: off at first. When on, the assistant may read the book directly and shows the query.",
+          "**Statement OCR**: shows the OCR files used for scanned PDFs, and downloads them.",
+        ],
+      },
+      { kind: "heading", text: "Your questions stay here" },
+      {
+        kind: "text",
+        text: "fin-app only talks to an Ollama on this computer. It refuses any other address and refuses cloud models. The **Ollama endpoint** must therefore be a local address, and the **Local** badge on the Ask page shows this.",
+      },
+      {
+        kind: "note",
+        text: "If the tab says Ollama was not detected, start Ollama and click **Refresh**.",
+      },
+    ],
+    related: ["ask", "import-statement-pdf"],
+    page: { id: "settings", label: "Settings" },
+  },
+  {
+    id: "proposals",
+    title: "Proposals",
+    section: "Ask",
+    summary: "Review changes Ask suggests before they apply.",
+    keywords: ["proposal", "change", "approve", "undo", "accept", "reject", "commit", "suggest"],
+    body: [
+      {
+        kind: "text",
+        text: "When you ask the assistant to fix something, such as the category of many transactions, it does not change your book. It proposes the change as a set of items. You decide what happens.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "In the chat, a card shows the proposal. Click **Review**, or open **Proposals**.",
+          "Under **Staged**, go through the items. Click **Accept** or **Reject** on each, or use **Accept all** and **Reject all**.",
+          "Click **Commit accepted** to apply the accepted items. **Reject set** throws the whole set away after you confirm.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "Applied sets move to **History**. Click **Undo** there to restore the earlier values. Proposals can cover categories, payees, memos, reconcile marks and tax lines.",
+      },
+      {
+        kind: "list",
+        items: [
+          "An item marked **changed since it was proposed** is out of date, because the book moved on. It is refused so nothing is overwritten by mistake.",
+          "On reconciled transactions only the category, payee and memo can change. The date and amount stay locked.",
+        ],
+      },
+    ],
+    related: ["ask"],
+    page: { id: "proposals", label: "Proposals" },
+  },
+];

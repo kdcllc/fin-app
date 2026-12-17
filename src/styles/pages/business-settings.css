@@ -45,3 +45,110 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+/* Categories tab: whole-book business settings per expense category. */
+.business-categories {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.business-categories__scope {
+  margin: 0;
+}
+
+.business-categories__suggest {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+}
+
+.business-categories__suggest ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.business-categories__filters,
+.business-categories__bulk,
+.business-categories__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.business-categories__field,
+.business-categories__pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.business-categories__heading {
+  margin: 0;
+}
+
+.business-categories__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.business-categories__table th,
+.business-categories__table td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  text-align: start;
+}
+
+.business-categories__setting-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.business-categories__setting {
+  max-width: 16rem;
+}
+
+.business-categories__setting-hint {
+  font-size: var(--text-sm);
+}
+
+.category-business-setting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.business-categories__table .business-categories__depth-0 {
+  padding-inline-start: calc(var(--space-3) * 1);
+}
+
+.business-categories__table .business-categories__depth-1 {
+  padding-inline-start: calc(var(--space-3) * 2);
+}
+
+.business-categories__table .business-categories__depth-2 {
+  padding-inline-start: calc(var(--space-3) * 3);
+}
+
+.business-categories__table .business-categories__depth-3 {
+  padding-inline-start: calc(var(--space-3) * 4);
+}
+
+.business-categories__table .business-categories__depth-4 {
+  padding-inline-start: calc(var(--space-3) * 5);
+}
+
+.business-categories__table .business-categories__depth-5 {
+  padding-inline-start: calc(var(--space-3) * 6);
+}
+
+.business-categories__table .business-categories__depth-6 {
+  padding-inline-start: calc(var(--space-3) * 7);
+}

@@ -12,6 +12,7 @@ import {
   EmptyState,
   InlineAlert,
   Money,
+  Select,
   Spinner,
   Toast,
   TOAST_LONG_DURATION_MS,
@@ -21,16 +22,30 @@ import {
   businessExpenseReport,
   businessExpensesTable,
   getTransactionBusiness,
+  listBusinesses,
   listBusinessAccounts,
+  listCategoryBusiness,
+  setCategoryBusiness,
   setTransactionBusiness,
   type BusinessExpenseReport,
+  type CategoryBusinessRow,
   type BusinessExpenseRow,
   type ExpenseCategory,
   type FinanceGroup,
   type Repositories,
 } from "../../../core";
+import { useBookReadOnly } from "../../../book-access";
 import type { BusinessPageProps } from "../../../modules/business/page-props";
 import { buildExpenseChartOption, topExpenseBars } from "../../report-charts";
+import {
+  businessNames,
+  choiceLabel,
+  choiceOptions,
+  choiceToValue,
+  rowLabel,
+  valueToChoice,
+  type BusinessNames,
+} from "../category-business-label";
 import { BusinessChart, type BusinessChartHandle } from "./BusinessChart";
 import {
   buildReportPdfSpec,
@@ -54,7 +69,17 @@ export interface ExpensesTabProps extends ReportExportDeps {
 interface Loaded {
   report: BusinessExpenseReport;
   hasAccounts: boolean;
+  /** A category rule points to this business. */
+  hasCategories: boolean;
+  categoryRows: ReadonlyMap<number, CategoryBusinessRow>;
+  names: BusinessNames;
 }
+
+const SOURCE_WORDS: Record<BusinessExpenseRow["source"], string> = {
+  category: "By category",
+  account: "By account",
+  override: "Chosen",
+};
 
 interface UndoNotice {
   message: string;
@@ -85,17 +110,30 @@ export function ExpensesTab({
   ...exportDeps
 }: ExpensesTabProps) {
   const load = useCallback(async (): Promise<Loaded> => {
-    const [report, accounts] = await Promise.all([
+    const [report, accounts, categoryList, businesses] = await Promise.all([
       businessExpenseReport(repos, businessId, year),
       listBusinessAccounts(repos, businessId),
+      listCategoryBusiness(repos),
+      listBusinesses(repos, { includeArchived: true }),
     ]);
-    return { report, hasAccounts: accounts.length > 0 };
+    return {
+      report,
+      hasAccounts: accounts.length > 0,
+      hasCategories: categoryList.some((r) => r.choice === businessId),
+      categoryRows: new Map(categoryList.map((r) => [r.account_id, r])),
+      names: businessNames(businesses),
+    };
   }, [repos, businessId, year]);
   const { data, error, loading, refreshing, reload, hold, release } = useGuardedLoad(
     load,
     refreshKey,
   );
+  const readOnly = useBookReadOnly();
   const chartRef = useRef<BusinessChartHandle | null>(null);
+  const tabRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const selectRefs = useRef(new Map<number, HTMLSelectElement>());
+  const pendingFocus = useRef<{ id: number; order: number[] } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [message, setMessage] = useState<UndoNotice | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -149,7 +187,7 @@ export function ExpensesTab({
             ? "none"
             : before.override;
       setMessage({
-        message: `Marked "${row.payee_label}" (${row.date}) as not business.`,
+        message: `Marked "${row.payee_label}" (${row.date}) as not business. The whole payment was marked, not only this line.`,
         undo: () => {
           setMessage(null);
           hold();
@@ -171,11 +209,96 @@ export function ExpensesTab({
     }
   };
 
+  const changeCategory = async (
+    category: ExpenseCategory,
+    row: CategoryBusinessRow,
+    value: string,
+  ) => {
+    const choice = valueToChoice(value);
+    if (readOnly || choice === row.choice) return;
+    setActionError(null);
+    hold();
+    try {
+      await setCategoryBusiness(repos, [{ account_id: row.account_id, choice }]);
+    } catch (e) {
+      release();
+      setActionError(reportExportErrorMessage(e));
+      return;
+    }
+    const names = data?.names ?? new Map();
+    const focus = {
+      id: row.account_id,
+      order: (data?.report.by_category ?? []).map((c) => c.account_id),
+    };
+    pendingFocus.current = focus;
+    setMessage({
+      message: `Set ${category.label} to ${choiceLabel(choice, names)}.`,
+      undo: () => {
+        setMessage(null);
+        hold();
+        void (async () => {
+          try {
+            await setCategoryBusiness(repos, [{ account_id: row.account_id, choice: row.choice }]);
+            pendingFocus.current = focus;
+            reload();
+          } catch (e) {
+            release();
+            setActionError(reportExportErrorMessage(e));
+          }
+        })();
+      },
+    });
+    reload();
+  };
+
+  const categoryColumnsWithAction: Array<DataTableColumn<ExpenseCategory>> = [
+    ...categoryColumns,
+    {
+      id: "setting",
+      header: "Business setting",
+      cell: (r) => {
+        const row = data?.categoryRows.get(r.account_id);
+        if (r.is_uncategorized || !row || !data) return null;
+        const follows = row.choice === "auto" && row.inherited_from !== null;
+        const hintId = `expenses-setting-hint-${r.account_id}`;
+        return (
+          <div className="business-reports__setting-cell">
+            <Select
+              className="business-reports__setting"
+              aria-label={`Business setting for ${r.label}`}
+              aria-describedby={follows ? hintId : undefined}
+              ref={(el) => {
+                if (el) selectRefs.current.set(r.account_id, el);
+                else selectRefs.current.delete(r.account_id);
+              }}
+              value={choiceToValue(row.choice)}
+              disabled={readOnly}
+              title={readOnly ? "This book is read-only." : undefined}
+              onChange={(e) => void changeCategory(r, row, e.target.value)}
+            >
+              {choiceOptions(data.names, row.choice).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+            {follows ? (
+              <span id={hintId} className="business-reports__setting-hint">
+                {rowLabel(row, data.names, data.categoryRows)}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
+    },
+  ];
+
   const txnColumns: Array<DataTableColumn<BusinessExpenseRow>> = [
     { id: "date", header: "Date", cell: (r) => r.date },
     { id: "payee", header: "Payee", cell: (r) => r.payee_label },
     { id: "category", header: "Category", cell: (r) => r.category_label },
     { id: "check", header: "Check number", cell: (r) => r.check_number ?? "" },
+    { id: "why", header: "Why it counts", cell: (r) => SOURCE_WORDS[r.source] },
     { id: "amount", header: "Amount", align: "end", cell: (r) => <Money cents={r.amount_cents} /> },
     {
       id: "action",
@@ -253,17 +376,38 @@ export function ExpensesTab({
     }
   };
 
+  // After a category change the row may be gone: focus the same row, the next one, or the heading.
+  useEffect(() => {
+    const pending = pendingFocus.current;
+    if (pending === null || data === null || refreshing) return;
+    pendingFocus.current = null;
+    const shown = new Set(data.report.by_category.map((c) => c.account_id));
+    const start = pending.order.indexOf(pending.id);
+    const candidates = shown.has(pending.id) ? [pending.id] : pending.order.slice(start + 1);
+    const target = candidates.find((id) => shown.has(id));
+    if (target !== undefined) selectRefs.current.get(target)?.focus();
+    else (headingRef.current ?? tabRef.current)?.focus();
+  }, [data, refreshing]);
+
   const body = (): React.ReactNode => {
     if (error !== null) return null;
     if (loading || data === null || report === null) return <Spinner />;
-    const noAccounts = !data.hasAccounts;
+    const noAccounts = !data.hasAccounts && !data.hasCategories;
     return (
       <>
         {noAccounts ? (
           <InlineAlert tone="warning">
-            Expenses need business accounts. This business has none yet, so only transactions you
-            assign to it appear here. Choose its accounts in Business settings.{" "}
-            <Button variant="secondary" size="sm" onClick={() => onOpenPage("business-settings")}>
+            Expenses need business accounts, or categories marked as business. This business has
+            neither yet, so only transactions you assign to it appear here. Choose its accounts in
+            the Tax & accounts tab, or mark categories as business in the Categories tab, in
+            Business settings.{" "}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                onOpenPage("business-settings", { businessId, businessTab: "categories" })
+              }
+            >
               Open Business settings
             </Button>
           </InlineAlert>
@@ -294,10 +438,12 @@ export function ExpensesTab({
                 rows={bars.length}
               />
             </div>
-            <h3 className="business-reports__heading">By category</h3>
+            <h3 className="business-reports__heading" tabIndex={-1} ref={headingRef}>
+              By category
+            </h3>
             <DataTable
               aria-label={CATEGORY_TABLE}
-              columns={categoryColumns}
+              columns={categoryColumnsWithAction}
               rows={report.by_category}
               getRowId={(r) => String(r.account_id)}
             />
@@ -322,7 +468,7 @@ export function ExpensesTab({
   };
 
   return (
-    <div className="business-reports__tab">
+    <div className="business-reports__tab" tabIndex={-1} ref={tabRef}>
       <div className="business-reports__toolbar">
         <span />
         <div className="business-reports__actions">

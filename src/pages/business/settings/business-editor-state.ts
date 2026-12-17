@@ -103,7 +103,8 @@ export function lateFeeValueText(kind: LateFeeKind, value: number): string {
 
 export const EDITOR_TABS_PREFIX = "business-editor";
 
-export type EditorTabId = "profile" | "tax" | "invoices" | "email" | "late" | "custom";
+export type EditorTabId =
+  "profile" | "tax" | "invoices" | "email" | "late" | "custom" | "categories";
 
 export const EDITOR_TABS: readonly { id: EditorTabId; label: string }[] = [
   { id: "profile", label: "Profile" },
@@ -112,6 +113,7 @@ export const EDITOR_TABS: readonly { id: EditorTabId; label: string }[] = [
   { id: "email", label: "Email" },
   { id: "late", label: "Late fees" },
   { id: "custom", label: "Custom fields" },
+  { id: "categories", label: "Categories" },
 ];
 
 /** First tab (in tab order) that has an error, or null. */

@@ -1,6 +1,6 @@
 /**
  * Safe renderer for model-authored chat text. Produces React elements only: paragraphs,
- * `-`/`*` bullet lists and `**bold**`. Everything else (HTML, links, images, markdown) stays
+ * `-`/`*` bullet lists, pipe tables and `**bold**`. Everything else (HTML, links, images, markdown) stays
  * literal text, so untrusted output can never inject markup or create an anchor.
  */
 import { Fragment, type ReactNode } from "react";
@@ -21,6 +21,73 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   }
   if (last < text.length) nodes.push(text.slice(last));
   return nodes;
+}
+
+/** Cells of one table line: outer pipes are optional, `\|` is a literal pipe. */
+function tableCells(line: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  const text = line.trim();
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\\" && text[i + 1] === "|") {
+      cell += "|";
+      i += 1;
+    } else if (text[i] === "|") {
+      cells.push(cell);
+      cell = "";
+    } else {
+      cell += text[i];
+    }
+  }
+  cells.push(cell);
+  if (text.startsWith("|")) cells.shift();
+  if (text.endsWith("|") && !text.endsWith("\\|")) cells.pop();
+  return cells.map((c) => c.trim());
+}
+
+const SEPARATOR_CELL = /^:?-+:?$/;
+type Align = "right" | "center" | undefined;
+
+/** The column alignments when `line` is a table separator row of `columns` cells, else null. */
+function separatorAligns(line: string, columns: number): Align[] | null {
+  if (!line.includes("|")) return null;
+  const cells = tableCells(line);
+  if (cells.length !== columns || !cells.every((c) => SEPARATOR_CELL.test(c))) return null;
+  return cells.map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : undefined));
+}
+
+function renderTable(header: string[], aligns: Align[], rows: string[][], key: string): ReactNode {
+  // A row with more cells than the header widens the table so no cell is lost.
+  const width = Math.max(header.length, ...rows.map((r) => r.length));
+  const cols = Array.from({ length: width }, (_, ci) => ci);
+  const cls = (a: Align): string | undefined =>
+    a === "right" ? "chat-amount" : a === "center" ? "chat-center" : undefined;
+  return (
+    <div key={key} className="chat-table-wrap" tabIndex={0} role="region" aria-label="Table">
+      <table className="chat-table">
+        <thead>
+          <tr>
+            {cols.map((ci) => (
+              <th key={ci} scope="col" className={cls(aligns[ci])}>
+                {renderInline(header[ci] ?? "", `${key}-h${ci}`)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, ri) => (
+            <tr key={ri}>
+              {cols.map((ci) => (
+                <td key={ci} className={cls(aligns[ci])}>
+                  {renderInline(row[ci] ?? "", `${key}-${ri}-${ci}`)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function renderLines(lines: string[], keyPrefix: string): ReactNode[] {
@@ -61,7 +128,27 @@ export function renderChatText(text: string): ReactNode {
       }
       run = [];
     };
-    for (const line of lines) {
+    for (let li = 0; li < lines.length; li += 1) {
+      const line = lines[li];
+      // A header row plus its separator row starts a table; a header alone stays text.
+      const aligns =
+        line.includes("|") && li + 1 < lines.length
+          ? separatorAligns(lines[li + 1], tableCells(line).length)
+          : null;
+      if (aligns !== null) {
+        flush();
+        const header = tableCells(line);
+        const rows: string[][] = [];
+        li += 2;
+        while (li < lines.length && lines[li].includes("|")) {
+          rows.push(tableCells(lines[li]));
+          li += 1;
+        }
+        li -= 1;
+        elements.push(renderTable(header, aligns, rows, `${bi}-${part}`));
+        part += 1;
+        continue;
+      }
       const m = BULLET.exec(line);
       const isBullet = m !== null;
       if (run.length > 0 && isBullet !== runIsList) flush();

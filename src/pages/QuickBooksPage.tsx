@@ -11,6 +11,7 @@ import {
   PageHeader,
   Spinner,
 } from "../components";
+import { HelpLink } from "../help";
 import { AccountsReview } from "./quickbooks/AccountsReview";
 import { TransactionsReview } from "./quickbooks/TransactionsReview";
 import {
@@ -317,6 +318,7 @@ export function QuickBooksPage({ repos, pickFiles, readFile, backup }: QuickBook
       <PageHeader
         title="QuickBooks"
         subtitle="Bring your QuickBooks accounts and transactions into fin-app from exported files."
+        actions={<HelpLink topic="import-quickbooks" />}
       />
       {qb.step === "pick" && <PickStep qb={qb} headingRef={headingRef} />}
       {qb.step === "review" && <ReviewStep qb={qb} headingRef={headingRef} />}

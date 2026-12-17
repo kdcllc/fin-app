@@ -85,6 +85,12 @@ describe("FirstRun", () => {
     expect(await screen.findByText("/home/test/.config/fin-app/")).toBeTruthy();
   });
 
+  it("says what happens after choosing a folder", () => {
+    render(<FirstRun onChoose={vi.fn(async () => {})} />);
+    expect(screen.getByText(/add your accounts and import your data/)).toBeTruthy();
+    expect(screen.getByText(/Help page in the sidebar/)).toBeTruthy();
+  });
+
   it("shows an onChoose failure as an alert and re-enables the buttons", async () => {
     const onChoose = vi.fn<(p: string) => Promise<void>>(async () => {
       throw new Error("cannot open book");

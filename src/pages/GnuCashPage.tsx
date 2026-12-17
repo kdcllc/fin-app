@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Database, Repositories } from "../core";
 import { PageHeader, TabPanel, Tabs } from "../components";
+import { HelpLink } from "../help";
 import { FullImportTab } from "./gnucash/FullImportTab";
 import { ImportTab } from "./gnucash/ImportTab";
 import { LinkTab } from "./gnucash/LinkTab";
@@ -66,7 +67,11 @@ export function GnuCashPage({ db, repos, pickBookPath }: GnuCashPageProps) {
 
   return (
     <section className="page gnucash-page">
-      <PageHeader title="GnuCash" subtitle="Link your GnuCash book, map accounts, and import." />
+      <PageHeader
+        title="GnuCash"
+        subtitle="Link your GnuCash book, map accounts, and import."
+        actions={<HelpLink topic="import-gnucash" />}
+      />
       <Tabs
         aria-label="GnuCash sections"
         idPrefix={ID_PREFIX}

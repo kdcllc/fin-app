@@ -7,6 +7,8 @@ import type { BusinessReportTable } from "./business-reports";
 import type {
   AccountingBasis,
   AttributedSplitRow,
+  CategoryBusinessChoice,
+  CategoryBusinessRow,
   TransactionBusinessInfo,
 } from "./business-finance-types";
 import { getBusiness } from "./businesses";
@@ -51,6 +53,8 @@ export interface ProfitLossReport {
   sales_tax_cents: number; // included in income, informational
   unlinked_payments: { count: number; total_cents: number };
   has_business_accounts: boolean;
+  /** A category rule points to this business. */
+  has_business_categories: boolean;
 }
 export interface BusinessExpenseRow {
   transaction_id: number;
@@ -60,7 +64,7 @@ export interface BusinessExpenseRow {
   memo: string | null;
   check_number: string | null;
   amount_cents: number;
-  source: "override" | "account";
+  source: "override" | "category" | "account";
 }
 export interface BusinessExpenseReport {
   year: number;
@@ -147,7 +151,7 @@ export async function businessProfitLoss(
   assertYear(year);
   await requireBusiness(repos, businessId);
   const f = repos.businessFinance;
-  const [rows, invoiceRows, unlinked, accounts, paths] = await Promise.all([
+  const [rows, invoiceRows, unlinked, accounts, paths, hasCategories] = await Promise.all([
     f.listAttributedSplits(businessId, year),
     basis === "cash"
       ? f.listCollectedByMonth(businessId, year)
@@ -155,6 +159,7 @@ export async function businessProfitLoss(
     f.countUnlinkedPayments(businessId, year),
     f.listBusinessAccounts(businessId),
     accountPaths(repos),
+    f.hasCategoryRules(businessId),
   ]);
 
   const months: FinanceMonth[] = [];
@@ -252,6 +257,7 @@ export async function businessProfitLoss(
     sales_tax_cents: salesTax,
     unlinked_payments: { count: unlinked.count, total_cents: unlinked.total_cents },
     has_business_accounts: accounts.length > 0,
+    has_business_categories: hasCategories,
   };
 }
 
@@ -353,6 +359,94 @@ export async function setBusinessAccounts(
     }
   }
   await repos.businessFinance.setBusinessAccounts(businessId, accountIds);
+}
+
+const WHOLE_WORD_BUSINESS = /\bbusiness\b/i;
+
+/** Every expense category (Uncategorized excluded) in tree order with its business setting. */
+export async function listCategoryBusiness(repos: Repositories): Promise<CategoryBusinessRow[]> {
+  const [accounts, rules, paths] = await Promise.all([
+    repos.ledger.listAccounts(),
+    repos.businessFinance.listCategoryRules(),
+    accountPaths(repos),
+  ]);
+  const ruleOf = new Map(rules.map((r) => [r.account_id, r.business_id]));
+  const children = new Map<number | null, typeof accounts>();
+  for (const a of accounts) {
+    const list = children.get(a.parent_id) ?? [];
+    list.push(a);
+    children.set(a.parent_id, list);
+  }
+  const toChoice = (businessId: number | null): CategoryBusinessChoice =>
+    businessId === null ? "never" : businessId;
+  const out: CategoryBusinessRow[] = [];
+  const visit = (
+    parent: number | null,
+    depth: number,
+    inherited: { effective: CategoryBusinessChoice; from: number } | null,
+    suggestedAbove: boolean,
+  ): void => {
+    const list = [...(children.get(parent) ?? [])].sort(
+      (a, b) => a.name.localeCompare(b.name) || a.id - b.id,
+    );
+    for (const a of list) {
+      if (a.type !== "EXPENSE") continue;
+      if (a.system_role === "uncategorized") {
+        // Not a row itself, but its sub-categories are.
+        visit(a.id, depth, inherited, suggestedAbove);
+        continue;
+      }
+      const hasRule = ruleOf.has(a.id);
+      const choice: CategoryBusinessChoice = hasRule ? toChoice(ruleOf.get(a.id) ?? null) : "auto";
+      const next = hasRule ? { effective: choice, from: a.id } : inherited;
+      const effective = next ? next.effective : "auto";
+      const suggested = !suggestedAbove && effective === "auto" && WHOLE_WORD_BUSINESS.test(a.name);
+      out.push({
+        account_id: a.id,
+        parent_id: a.parent_id,
+        name: a.name,
+        path: paths.get(a.id) ?? a.name,
+        depth,
+        archived: a.archived,
+        choice,
+        effective,
+        inherited_from: !hasRule && inherited ? inherited.from : null,
+        suggested,
+      });
+      visit(a.id, depth + 1, next, suggestedAbove || suggested);
+    }
+  };
+  visit(null, 0, null, false);
+  return out;
+}
+
+/** Set the business choice of expense categories; validates all, then writes in one batch. */
+export async function setCategoryBusiness(
+  repos: Repositories,
+  changes: readonly { account_id: number; choice: CategoryBusinessChoice }[],
+): Promise<void> {
+  const seen = new Set<number>();
+  const writes: { account_id: number; business_id: number | null | undefined }[] = [];
+  for (const c of changes) {
+    if (seen.has(c.account_id)) {
+      throw new ValidationError(`account ${c.account_id} is set twice`);
+    }
+    seen.add(c.account_id);
+    const account = await repos.ledger.getAccount(c.account_id);
+    if (!account) throw new ValidationError(`account ${c.account_id} does not exist`);
+    if (account.type !== "EXPENSE") {
+      throw new ValidationError(`account "${account.name}" is not an expense category`);
+    }
+    if (account.system_role === "uncategorized") {
+      throw new ValidationError(`account "${account.name}" cannot have a business setting`);
+    }
+    if (typeof c.choice === "number") await requireBusiness(repos, c.choice);
+    writes.push({
+      account_id: c.account_id,
+      business_id: c.choice === "auto" ? undefined : c.choice === "never" ? null : c.choice,
+    });
+  }
+  await repos.businessFinance.setCategoryRules(writes);
 }
 
 export async function businessActivityYears(

@@ -17,6 +17,7 @@ import {
   type Repositories,
   type TrackerWorkbook,
 } from "../../core";
+import { HelpLink } from "../../help";
 import { attachInvoiceFile, readTrackerWorkbook } from "../../invoice-files";
 import { WizardSteps, type WizardStepItem } from "../statements/WizardSteps";
 
@@ -332,7 +333,17 @@ function WizardBody({
   const created = outcomes?.filter((o) => o.kind === "created" || o.kind === "attach_failed") ?? [];
 
   return (
-    <Dialog open={open} title="Import past invoices" onClose={close} footer={footer}>
+    <Dialog
+      open={open}
+      title="Import past invoices"
+      onClose={close}
+      footer={
+        <>
+          <HelpLink topic="import-invoices" />
+          {footer}
+        </>
+      }
+    >
       <WizardSteps steps={STEPS} current={step} ariaLabel="Invoice import progress" />
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {busy && step !== "review" && <Spinner label="Working…" />}

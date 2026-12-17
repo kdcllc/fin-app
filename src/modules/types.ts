@@ -65,6 +65,24 @@ export interface ModuleRegisterAction {
   component: ComponentType<RegisterActionProps>;
 }
 
+export interface CategorySettingProps {
+  repos: Repositories;
+  /** The expense category the setting is for. */
+  accountId: number;
+  /** Called after the setting was saved. */
+  onChanged?: () => void;
+}
+
+/** A per-category setting a module adds to pages that show categories. */
+export interface ModuleCategorySetting {
+  /** Unique across modules. */
+  id: string;
+  label: string;
+  component: ComponentType<CategorySettingProps>;
+  /** Short text of the current setting for every category the module covers, by account id. */
+  loadLabels(repos: Repositories): Promise<ReadonlyMap<number, string>>;
+}
+
 export interface ModuleActionCall {
   id: number | null;
   name: string;
@@ -129,6 +147,8 @@ export interface AppModule {
   settingsSections?: readonly ModuleSettingsSection[];
   /** Register toolbar actions; none when absent. */
   registerActions?: readonly ModuleRegisterAction[];
+  /** Per-category settings; none when absent. */
+  categorySettings?: readonly ModuleCategorySetting[];
   /** Chat assistant; none when absent. */
   assistant?: ModuleAssistant;
 }

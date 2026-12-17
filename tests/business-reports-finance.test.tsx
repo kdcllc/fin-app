@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 /** Profit & loss and Expenses tabs on a hand-made book. All names and amounts are invented. */
 import React, { useCallback } from "react";
+import { BookReadOnlyContext } from "../src/book-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   createBusiness,
   getTransactionBusiness,
+  listCategoryBusiness,
   setBusinessAccounts,
+  setCategoryBusiness,
   setTransactionBusiness,
   type Repositories,
 } from "../src/core";
@@ -204,8 +207,27 @@ describe("Profit & loss tab", () => {
     await setBusinessAccounts(repos, biz, []);
     renderPage();
     expect(await screen.findByText(/Expenses need business accounts/)).toBeTruthy();
+    expect(screen.getByText(/in the Categories tab/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Open Business settings" }));
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
+    expect(onOpenPage).toHaveBeenCalledWith("business-settings", {
+      businessId: biz,
+      businessTab: "categories",
+    });
+  });
+
+  it("does not claim missing accounts when a category rule points to this business", async () => {
+    const other = (await createBusiness(repos, { name: "Beta" })).id;
+    await setBusinessAccounts(repos, biz, []);
+    const supplies = await account("Postage", "EXPENSE", "root_expense");
+    // A rule for another business does not count for Alpha.
+    await setCategoryBusiness(repos, [{ account_id: supplies, choice: other }]);
+    const first = renderPage();
+    expect(await screen.findByText(/Expenses need business accounts/)).toBeTruthy();
+    first.unmount();
+    await setCategoryBusiness(repos, [{ account_id: supplies, choice: biz }]);
+    renderPage();
+    await figures();
+    expect(screen.queryByText(/Expenses need business accounts/)).toBeNull();
   });
 
   it("shows a plain empty state when there are accounts but no data", async () => {
@@ -476,6 +498,181 @@ describe("Expenses tab", () => {
     renderPage();
     await userEvent.click(await screen.findByRole("tab", { name: "Expenses" }));
     expect(await screen.findByText(/Expenses need business accounts/)).toBeTruthy();
+    expect(screen.getByText(/mark categories as business/)).toBeTruthy();
+  });
+
+  it("does not claim missing accounts when a category rule points to this business", async () => {
+    await setBusinessAccounts(repos, biz, []);
+    const supplies = (await listCategoryBusiness(repos)).find((r) => r.name === "Supplies");
+    await setCategoryBusiness(repos, [{ account_id: supplies!.account_id, choice: biz }]);
+    renderPage();
+    await userEvent.click(await screen.findByRole("tab", { name: "Expenses" }));
+    await screen.findByRole("table", { name: "Expenses by category" });
+    expect(screen.queryByText(/Expenses need business accounts/)).toBeNull();
+  });
+
+  it("changes a category from its row; totals follow and Undo restores them", async () => {
+    await openExpenses();
+    const select = () =>
+      screen.getByRole("combobox", { name: "Business setting for Expenses:Supplies" });
+    await userEvent.selectOptions(select(), "Never business");
+    await waitFor(() => expect(screen.getByText(/Total expenses/).textContent).toContain("$60.00"));
+    expect(screen.getByText("Set Expenses:Supplies to Never business.")).toBeTruthy();
+    expect((await listCategoryBusiness(repos)).find((r) => r.name === "Supplies")?.choice).toBe(
+      "never",
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Total expenses/).textContent).toContain("$140.00"),
+    );
+    expect((select() as HTMLSelectElement).value).toBe("auto");
+  });
+
+  it("gives Uncategorized no setting control and says why each row counts", async () => {
+    const table = await openExpenses();
+    const categories = screen.getByRole("table", { name: "Expenses by category" });
+    const uncategorized = within(categories).queryAllByText(/Uncategorized/);
+    for (const cell of uncategorized) {
+      expect(within(cell.closest("tr") as HTMLElement).queryByRole("combobox")).toBeNull();
+    }
+    const paper = within(table).getByText("Paper Co").closest("tr") as HTMLElement;
+    expect(paper.textContent).toContain("By account");
+    const software = within(table).getByText("Expenses:Software").closest("tr") as HTMLElement;
+    expect(software.textContent).toContain("Chosen");
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Business setting for Expenses:Supplies" }),
+      "Always Alpha",
+    );
+    await waitFor(() =>
+      expect(
+        (
+          within(screen.getByRole("table", { name: "Expense transactions" }))
+            .getByText("Paper Co")
+            .closest("tr") as HTMLElement
+        ).textContent,
+      ).toContain("By category"),
+    );
+  });
+
+  it("moves focus to the next row's setting when a changed row leaves the table", async () => {
+    await openExpenses();
+    const names = () =>
+      screen
+        .getAllByRole("combobox", { name: /^Business setting for / })
+        .map((el) => el.getAttribute("aria-label"));
+    const before = names();
+    expect(before.length).toBeGreaterThan(1);
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Business setting for Expenses:Supplies" }),
+      "Never business",
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("combobox", { name: "Business setting for Expenses:Supplies" }),
+      ).toBeNull(),
+    );
+    const next = before[before.indexOf("Business setting for Expenses:Supplies") + 1];
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(next ?? "By category"),
+    );
+  });
+
+  it("falls back to the heading when no row follows", async () => {
+    // Smallest total, so it is the last row of the category table.
+    const tiny = await account("Zeta", "EXPENSE", "root_expense");
+    const bank = (await repos.businessFinance.listBusinessAccounts(biz))[0];
+    await txn("2026-05-03", tiny, bank, 100);
+    await openExpenses();
+    const rows = screen.getAllByRole("combobox", { name: /^Business setting for / });
+    expect(rows[rows.length - 1].getAttribute("aria-label")).toBe(
+      "Business setting for Expenses:Zeta",
+    );
+    await userEvent.selectOptions(rows[rows.length - 1], "Never business");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("combobox", { name: "Business setting for Expenses:Zeta" }),
+      ).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "By category" })),
+    );
+  });
+
+  it("puts focus back on the row's Select after Undo", async () => {
+    await openExpenses();
+    const name = "Business setting for Expenses:Supplies";
+    await userEvent.selectOptions(screen.getByRole("combobox", { name }), "Never business");
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Total expenses/).textContent).toContain("$140.00"),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name })),
+    );
+  });
+
+  it("falls back to the tab when no expenses are left", async () => {
+    // The chosen Software payment would stay in the report whatever its category says.
+    const [software] = await t.db.select<{ id: number }>(
+      "SELECT id FROM transactions WHERE date = '2026-05-20'",
+    );
+    await setTransactionBusiness(repos, software.id, "auto");
+    await openExpenses();
+    // Keep choosing Never business on the first row until no category row is left.
+    for (let i = 0; i < 20; i++) {
+      const rows = screen.queryAllByRole("combobox", { name: /^Business setting for / });
+      if (rows.length === 0) break;
+      const count = rows.length;
+      await userEvent.selectOptions(rows[0], "Never business");
+      await waitFor(() =>
+        expect(
+          screen.queryAllByRole("combobox", { name: /^Business setting for / }).length,
+        ).toBeLessThan(count),
+      );
+    }
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector(".business-reports__tab")),
+    );
+  });
+
+  it("shows what an inherited category follows, tied to its Select", async () => {
+    const supplies = (await listCategoryBusiness(repos)).find((r) => r.name === "Supplies")!;
+    const child = await account("Stamps", "EXPENSE", "root_expense");
+    await t.db.execute("UPDATE accounts SET parent_id = ? WHERE id = ?", [
+      supplies.account_id,
+      child,
+    ]);
+    const bank = (await repos.businessFinance.listBusinessAccounts(biz))[0];
+    await txn("2026-05-02", child, bank, 700);
+    await setCategoryBusiness(repos, [{ account_id: supplies.account_id, choice: biz }]);
+    await openExpenses();
+    const select = screen.getByRole("combobox", {
+      name: "Business setting for Expenses:Supplies:Stamps",
+    });
+    const hint = document.getElementById(select.getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toBe("Automatic: follows Supplies (Always Alpha)");
+  });
+
+  it("disables the setting on a read-only book with the reason", async () => {
+    render(
+      <BookReadOnlyContext.Provider value={true}>
+        <BusinessReportsPage repos={repos} onOpenPage={onOpenPage} asOfDate={asOfDate} />
+      </BookReadOnlyContext.Provider>,
+    );
+    await userEvent.click(await screen.findByRole("tab", { name: "Expenses" }));
+    const select = (await screen.findByRole("combobox", {
+      name: "Business setting for Expenses:Supplies",
+    })) as HTMLSelectElement;
+    expect(select.disabled).toBe(true);
+    expect(select.title).toBe("This book is read-only.");
+  });
+
+  it("says the whole payment was marked after Not business", async () => {
+    await openExpenses();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Not business: Paper Co 2026-04-02" }),
+    );
+    expect(await screen.findByText(/The whole payment was marked/)).toBeTruthy();
   });
 });
 

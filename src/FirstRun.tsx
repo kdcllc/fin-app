@@ -79,6 +79,10 @@ export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
         <p className="muted">
           If a book file already exists in the folder you pick, it is opened as-is.
         </p>
+        <p className="muted">
+          Next, add your accounts and import your data. The Help page in the sidebar explains each
+          step.
+        </p>
         <div className="first-run-actions">
           <Button variant="primary" onClick={pickFolder} disabled={busy}>
             Choose a folder…

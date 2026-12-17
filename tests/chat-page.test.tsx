@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   HardwareProfile,
@@ -514,11 +514,19 @@ describe("ChatPage", () => {
     await screen.findByText("Hi there.");
     const [conv] = await t.repos.chat.listConversations();
 
-    await ctx.user.click(await screen.findByRole("button", { name: `Delete ${conv.title}` }));
+    await ctx.user.click(await screen.findByRole("button", { name: `Actions for ${conv.title}` }));
+    await ctx.user.click(screen.getByRole("menuitem", { name: "Delete" }));
     await ctx.user.click(screen.getByRole("button", { name: "Keep" }));
     expect(await t.repos.chat.listConversations()).toHaveLength(1);
+    // The dialog closed: focus is back on the chat's menu, not on the page body.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: `Actions for ${conv.title}` }),
+      ),
+    );
 
-    await ctx.user.click(screen.getByRole("button", { name: `Delete ${conv.title}` }));
+    await ctx.user.click(screen.getByRole("button", { name: `Actions for ${conv.title}` }));
+    await ctx.user.click(screen.getByRole("menuitem", { name: "Delete" }));
     await ctx.user.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: conv.title })).toBeNull());
     expect(await t.repos.chat.listConversations()).toEqual([]);
@@ -594,5 +602,276 @@ describe("ChatPage", () => {
     await screen.findByText(/http:\/\/evil\.example/);
     expect(document.querySelector("img")).toBeNull();
     expect(document.querySelector(".chat-text a")).toBeNull();
+  });
+});
+
+describe("Ask redesign", () => {
+  it("an example fills the composer and focuses it without sending", async () => {
+    const ctx = await renderPage();
+    await ctx.user.click(screen.getByRole("button", { name: "How do I import a bank statement?" }));
+    expect(ctx.input.value).toBe("How do I import a bank statement?");
+    expect(document.activeElement).toBe(ctx.input);
+    expect(provider.requests).toHaveLength(0);
+  });
+
+  it("an Enter that confirms IME text does not send; a plain Enter does", async () => {
+    provider.steps = [{ content: "Sent." }];
+    const ctx = await renderPage();
+    await ctx.user.type(ctx.input, "hello");
+    fireEvent.keyDown(ctx.input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(ctx.input, { key: "Enter", keyCode: 229 });
+    // A send clears the field at once, so the text still being there means nothing was sent.
+    expect(ctx.input.value).toBe("hello");
+    fireEvent.keyDown(ctx.input, { key: "Enter", shiftKey: true });
+    expect(ctx.input.value).toBe("hello");
+    expect(provider.requests).toHaveLength(0);
+    await ctx.user.keyboard("{Enter}");
+    await screen.findByText("Sent.");
+    expect(provider.requests).toHaveLength(1);
+  });
+
+  it("the chat list is closed behind Chats on narrow windows and Escape returns focus", async () => {
+    provider.steps = [{ content: "Hi." }];
+    const ctx = await renderPage();
+    await ask(ctx, "hello");
+    await screen.findByText("Hi.");
+    const toggle = screen.getByRole("button", { name: "Chats" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const panelId = toggle.getAttribute("aria-controls") as string;
+    expect(document.getElementById(panelId)?.className).not.toContain("chat-sidebar-open");
+    await ctx.user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(panelId)?.className).toContain("chat-sidebar-open");
+    await ctx.user.click(screen.getByRole("button", { name: "New chat" }));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(ctx.input);
+
+    await ctx.user.click(toggle);
+    await ctx.user.click(screen.getByRole("searchbox", { name: "Search chats" }));
+    await ctx.user.keyboard("{Escape}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("renames a chat through the repository; a failure keeps the title", async () => {
+    provider.steps = [{ content: "Hi." }];
+    const ctx = await renderPage();
+    await ask(ctx, "hello");
+    await screen.findByText("Hi.");
+    await ctx.user.click(await screen.findByRole("button", { name: "Actions for hello" }));
+    await ctx.user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = screen.getByRole("textbox", { name: "Chat name" });
+    await ctx.user.clear(field);
+    await ctx.user.type(field, "Greeting{Enter}");
+    expect(await screen.findByRole("button", { name: "Greeting" })).toBeTruthy();
+    const [conv] = await t.repos.chat.listConversations();
+    expect(conv.title).toBe("Greeting");
+
+    vi.spyOn(t.repos.chat, "renameConversation").mockRejectedValue(new Error("read-only"));
+    await ctx.user.click(screen.getByRole("button", { name: "Actions for Greeting" }));
+    await ctx.user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    await ctx.user.type(screen.getByRole("textbox", { name: "Chat name" }), " again{Enter}");
+    expect(await screen.findByText("Could not rename the chat.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Greeting" })).toBeTruthy();
+  });
+
+  /** A log whose scroll metrics are scripted: jsdom has no layout. */
+  function scriptLog(log: HTMLElement) {
+    const state = { top: 0 };
+    Object.defineProperty(log, "scrollHeight", { configurable: true, get: () => 1000 });
+    Object.defineProperty(log, "clientHeight", { configurable: true, get: () => 200 });
+    Object.defineProperty(log, "scrollTop", {
+      configurable: true,
+      get: () => state.top,
+      set: (v: number) => {
+        state.top = v;
+      },
+    });
+    return state;
+  }
+
+  it("follows new text at the bottom, stays put when scrolled up and jumps on request", async () => {
+    let release: (r: LlmChatResult) => void = () => {};
+    provider.steps = [
+      { content: "First." },
+      () =>
+        new Promise<LlmChatResult>((resolve) => {
+          release = resolve;
+        }),
+    ];
+    const ctx = await renderPage();
+    const log = screen.getByRole("log", { name: "Conversation" });
+    const scroll = scriptLog(log);
+    await ask(ctx, "one");
+    await screen.findByText("First.");
+    expect(scroll.top).toBe(1000); // at the bottom: followed
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+
+    await ask(ctx, "two");
+    await screen.findByRole("button", { name: "Stop" });
+    scroll.top = 100; // the reader scrolls up while the answer is coming
+    fireEvent.scroll(log);
+    release({ message: { role: "assistant", content: "Second." }, cancelled: false });
+    await screen.findByText("Second.");
+    expect(scroll.top).toBe(100); // the reader was not moved
+    const jump = await screen.findByRole("button", { name: "Jump to latest" });
+    await ctx.user.click(jump);
+    expect(scroll.top).toBe(1000);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  });
+
+  it("sending brings your own question into view", async () => {
+    provider.steps = [{ content: "First." }, { content: "Second." }];
+    const ctx = await renderPage();
+    const log = screen.getByRole("log", { name: "Conversation" });
+    const scroll = scriptLog(log);
+    await ask(ctx, "one");
+    await screen.findByText("First.");
+    scroll.top = 100;
+    fireEvent.scroll(log);
+    await screen.findByRole("button", { name: "Jump to latest" });
+    await ctx.user.type(ctx.input, "two");
+    scroll.top = 100;
+    await ctx.user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(scroll.top).toBe(1000));
+    await screen.findByText("Second.");
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  });
+
+  it("a first answer that gets a stored id does not move a reader who scrolled up", async () => {
+    let release: (r: LlmChatResult) => void = () => {};
+    provider.steps = [
+      () =>
+        new Promise<LlmChatResult>((resolve) => {
+          release = resolve;
+        }),
+    ];
+    const ctx = await renderPage();
+    const log = screen.getByRole("log", { name: "Conversation" });
+    const scroll = scriptLog(log);
+    await ask(ctx, "first question");
+    await screen.findByRole("button", { name: "Stop" });
+    scroll.top = 100;
+    fireEvent.scroll(log);
+    release({ message: { role: "assistant", content: "Stored answer." }, cancelled: false });
+    await screen.findByText("Stored answer.");
+    await screen.findByRole("button", { name: "first question" }); // the chat now has an id
+    expect(scroll.top).toBe(100);
+  });
+
+  it("the welcome starts at its top, also after New chat", async () => {
+    provider.steps = [{ content: "Hi." }];
+    const ctx = await renderPage();
+    const log = screen.getByRole("log", { name: "Conversation" });
+    const scroll = scriptLog(log);
+    await ask(ctx, "hello");
+    await screen.findByText("Hi.");
+    expect(scroll.top).toBe(1000);
+    await ctx.user.click(screen.getByRole("button", { name: "New chat" }));
+    await screen.findByRole("heading", { name: "Ask a question about your books" });
+    expect(scroll.top).toBe(0);
+  });
+
+  it("shows the setup sentence once: inside the welcome, as a banner once a chat is open", async () => {
+    llmStatusMock.mockResolvedValue({
+      reachable: false,
+      version: null,
+      baseUrl: DEFAULTS.baseUrl,
+      localOnly: "unknown",
+      error: "refused",
+    });
+    render(<ChatPage repos={t.repos} />);
+    const sentence = /The assistant needs a local Ollama model/;
+    expect(await screen.findAllByText(sentence)).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Set up Ask" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Importing your data" })).toBeTruthy();
+  });
+
+  it("shows the setup sentence as a banner when a chat is open", async () => {
+    const repos = t.repos;
+    llmStatusMock.mockResolvedValue({
+      reachable: false,
+      version: null,
+      baseUrl: DEFAULTS.baseUrl,
+      localOnly: "unknown",
+      error: "refused",
+    });
+    const msg = await repos.chat.createConversation("Has messages", null);
+    await repos.chat.appendMessage({ conversationId: msg.id, role: "user", content: "hi" });
+    render(<ChatPage repos={repos} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Has messages" }));
+    await screen.findByText("hi");
+    expect(screen.getAllByText(/The assistant needs a local Ollama model/)).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Set up Ask" })).toBeNull();
+  });
+
+  it("closes the narrow chat list with Escape on the Chats button and with an outside click", async () => {
+    const ctx = await renderPage();
+    const toggle = screen.getByRole("button", { name: "Chats" });
+    await ctx.user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(toggle);
+    await ctx.user.keyboard("{Escape}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    await ctx.user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await ctx.user.click(ctx.input);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    await ctx.user.click(toggle);
+    await ctx.user.click(screen.getByRole("button", { name: "New chat" }));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeping a delete does not count as a click outside the narrow list", async () => {
+    provider.steps = [{ content: "Hi." }];
+    const ctx = await renderPage();
+    await ask(ctx, "hello");
+    await screen.findByText("Hi.");
+    const [conv] = await t.repos.chat.listConversations();
+    const toggle = screen.getByRole("button", { name: "Chats" });
+    await ctx.user.click(toggle);
+    await ctx.user.click(await screen.findByRole("button", { name: `Actions for ${conv.title}` }));
+    await ctx.user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await ctx.user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("confirming a delete of another chat keeps the narrow list open and focuses New chat", async () => {
+    provider.steps = [{ content: "First reply." }, { content: "Second reply." }];
+    const ctx = await renderPage();
+    await ask(ctx, "first question");
+    await screen.findByText("First reply.");
+    await ctx.user.click(screen.getByRole("button", { name: "New chat" }));
+    await ask(ctx, "second question");
+    await screen.findByText("Second reply.");
+    const other = (await t.repos.chat.listConversations()).find((c) => c.title.includes("first"));
+    expect(other).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Chats" });
+    await ctx.user.click(toggle);
+    await ctx.user.click(
+      await screen.findByRole("button", { name: `Actions for ${other!.title}` }),
+    );
+    await ctx.user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await ctx.user.click(screen.getByRole("button", { name: "Confirm delete" }));
+    await waitFor(async () => expect(await t.repos.chat.listConversations()).toHaveLength(1));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "New chat" })),
+    );
+  });
+
+  it("opening a chat from the narrow list leaves focus on the composer", async () => {
+    provider.steps = [{ content: "Hi." }];
+    const ctx = await renderPage();
+    await ask(ctx, "hello");
+    await screen.findByText("Hi.");
+    await ctx.user.click(screen.getByRole("button", { name: "New chat" }));
+    await ctx.user.click(screen.getByRole("button", { name: "Chats" }));
+    await ctx.user.click(await screen.findByRole("button", { name: "hello" }));
+    await screen.findByText("Hi.");
+    await waitFor(() => expect(document.activeElement).toBe(ctx.input));
   });
 });

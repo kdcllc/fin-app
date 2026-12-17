@@ -41,6 +41,7 @@ import {
   type ComboboxOption,
   type DataTableColumn,
 } from "../components";
+import { HelpLink } from "../help";
 import { formatCents, parseCurrencyToCents } from "../ui-format";
 import { accountOptions } from "./account-options";
 import { WizardSteps } from "./import/WizardSteps";
@@ -1261,6 +1262,7 @@ export function ImportPage({
       <PageHeader
         title="Import"
         subtitle="Pick a workbook, review parsed rows, resolve issues, then commit atomically."
+        actions={<HelpLink topic="import-spreadsheet" />}
       />
 
       <WizardSteps

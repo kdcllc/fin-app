@@ -37,6 +37,7 @@ describe("core pages", () => {
       "entities",
       "gnucash",
       "quickbooks",
+      "help",
       "settings",
     ]);
     expect(PAGES.some((p) => p.group === "Business")).toBe(false);
@@ -64,7 +65,7 @@ describe("page registry", () => {
     }
   });
 
-  it("lists every page in palette order with Settings last", () => {
+  it("lists every page in palette order with Help and Settings last", () => {
     const ids = allPages().map((p) => p.id);
     expect(ids.slice(0, 4)).toEqual(["dashboard", "accounts", "bills", "payments"]);
     expect(ids.slice(4, 12)).toEqual(BUSINESS_IDS);
@@ -77,6 +78,7 @@ describe("page registry", () => {
       "entities",
       "gnucash",
       "quickbooks",
+      "help",
       "settings",
     ]);
   });

@@ -202,3 +202,76 @@
     transition: none;
   }
 }
+
+.entity-category-settings {
+  margin-top: var(--space-3);
+}
+
+.entity-category-settings:empty {
+  display: none;
+}
+
+.entity-category-settings__note {
+  margin: 0;
+  color: var(--color-text-muted, inherit);
+}
+
+/*
+ * With setting columns the table scrolls inside its wrapper instead of squeezing the text, and
+ * the actions column stays at the right edge. Every row state gets an opaque background so
+ * scrolled cells never show through.
+ */
+.entity-table--settings .ui-table {
+  min-inline-size: 56.75rem;
+}
+
+/* The wrapper scrolls: keep a focused header or button out from under the pinned actions column. */
+.entity-table--settings {
+  scroll-padding-inline-end: 14rem;
+}
+
+.entity-table--settings .ui-table th:last-child,
+.entity-table--settings .ui-table td:last-child {
+  position: sticky;
+  inset-inline-end: 0;
+  /* A collapsed table border does not move with a sticky cell, so the edge is a shadow. */
+  box-shadow: inset 1px 0 0 var(--color-border);
+  background: var(--color-surface);
+}
+
+/* The setting column (third) is narrower than the default so names keep their width. */
+.entity-table--settings .ui-table col:nth-child(3),
+.entity-table--settings .ui-table th:nth-child(3) {
+  width: 10rem;
+}
+
+/* A focused row's ring continues on the pinned cell, which covers the row's right end. */
+.entity-table--settings .ui-table .ui-table__row:focus-visible td:last-child {
+  box-shadow:
+    inset 1px 0 0 var(--color-border),
+    inset -2px 0 0 var(--color-focus-ring),
+    inset 0 2px 0 var(--color-focus-ring),
+    inset 0 -2px 0 var(--color-focus-ring);
+}
+
+.entity-table--settings .ui-table td:last-child {
+  z-index: var(--z-sticky);
+}
+
+/* The header cell is already sticky at the top; it must also sit above the body cells. */
+.entity-table--settings .ui-table th:last-child {
+  z-index: calc(var(--z-sticky) + 1);
+  background: var(--color-surface-sunken);
+}
+
+.entity-table--settings .ui-table--zebra .ui-table__row:nth-child(even) td:last-child {
+  background: var(--color-row-band);
+}
+
+.entity-table--settings .ui-table__row:hover td:last-child {
+  background: var(--color-hover);
+}
+
+.entity-table--settings .ui-table .ui-table__row--selected td:last-child {
+  background: var(--color-row-selected);
+}

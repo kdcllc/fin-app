@@ -1,0 +1,95 @@
+import type { HelpTopic } from "../types";
+
+export const START_TOPICS: readonly HelpTopic[] = [
+  {
+    id: "getting-started",
+    title: "Getting started",
+    section: "Start",
+    summary: "The first steps from an empty book to your first report.",
+    keywords: ["begin", "first", "welcome", "new", "start", "empty", "setup", "tutorial"],
+    body: [
+      {
+        kind: "text",
+        text: "fin-app keeps your money records in a book. The book is one file on your computer that holds all your accounts, transactions and settings. Your records are not sent to any website.",
+      },
+      { kind: "heading", text: "First start" },
+      {
+        kind: "text",
+        text: "The first time you open fin-app, **Welcome to fin-app** asks where to keep your book. Pick a folder you can find and back up, such as Documents. If a book is already in that folder, fin-app opens it as it is.",
+      },
+      {
+        kind: "list",
+        items: [
+          "**Choose a folder…** picks a folder for a new book.",
+          "**Keep the current location** uses the folder shown on the screen.",
+          "**Open a shared book…** uses a book in a network folder that several computers share. See Backups and shared books.",
+        ],
+      },
+      { kind: "heading", text: "From an empty book to your first report" },
+      {
+        kind: "steps",
+        items: [
+          "Open the **Dashboard**. While the book is empty it shows **Start here** with one button for each way to begin.",
+          "Open **Accounts** and click **New** for each bank, card or loan account you use. Give it a name, choose a parent and a subtype, then click **Create account**. To enter what the account held on a day, select it and click **Opening balance**. Coming from GnuCash or QuickBooks? Use those pages instead, because they bring your accounts with them.",
+          "Open **Statements**, click **Choose statement file…**, and pick the file you downloaded from your bank. Choose the account in **Import into**, look over each line, then click the **Import** button.",
+          "Open **Accounts**, select the account and click **Reconcile** to check it against the statement. Reconciling means ticking the transactions that appear on your statement until the app and the statement agree.",
+          "Open **Reports** to see where the money went, by category, payee and month.",
+        ],
+      },
+      {
+        kind: "note",
+        text: "To ask questions in plain words, set up a local model first. See Set up Ask.",
+      },
+    ],
+    related: ["accounts-and-categories", "import-overview", "reconcile", "reports"],
+    page: { id: "dashboard", label: "Dashboard" },
+  },
+  {
+    id: "accounts-and-categories",
+    title: "Accounts and categories",
+    section: "Start",
+    summary: "How accounts and categories hold your money.",
+    keywords: ["account", "category", "chart", "parent", "subtype", "opening balance", "close"],
+    body: [
+      {
+        kind: "text",
+        text: "Every amount in your book sits in an account. An account is a named place where money is kept or counted. fin-app follows the double-entry method: each transaction moves money out of one account and into another, so the two sides always agree.",
+      },
+      { kind: "heading", text: "The five kinds" },
+      {
+        kind: "list",
+        items: [
+          "**Assets**: what you own, such as a bank account or cash.",
+          "**Liabilities**: what you owe, such as a credit card or a loan.",
+          "**Income**: where money comes from, such as pay.",
+          "**Expenses**: where money goes, such as groceries or rent.",
+          "**Equity**: the starting balances. You rarely touch it.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "Income and expense accounts are your categories. A category sorts your spending, so reports can show how much went to each one. Categories can sit inside other categories, for example Groceries inside Food.",
+      },
+      { kind: "heading", text: "Add and change accounts" },
+      {
+        kind: "steps",
+        items: [
+          "Open **Accounts** and click **New**.",
+          "Type a **Name** and choose the **Parent**. The parent decides the kind of account. For a bank account choose Assets and a **Subtype** such as Bank or Savings. For a credit card choose Liabilities and the subtype Credit card.",
+          "Click **Create account**.",
+          "To change one later, select it and click **Edit**. **Details** shows the bank details you saved for it.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "You can also add categories and payees under **Manage Entities**, on the **Categories** and **Payees** tabs. A payee is the person or shop you paid or who paid you.",
+      },
+      {
+        kind: "note",
+        text: "**Close account** hides an account you no longer use. Its history stays, and **Reopen account** brings it back. An account with an open sub-account, or one that is built in, cannot be closed.",
+      },
+    ],
+    related: ["getting-started", "register", "import-payees"],
+    page: { id: "accounts", label: "Accounts" },
+  },
+];

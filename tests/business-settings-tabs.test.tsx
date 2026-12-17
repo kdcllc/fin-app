@@ -75,7 +75,7 @@ afterEach(() => {
 });
 
 describe("business settings tabs", () => {
-  it("lists the six tabs with the business list above and a single Save below", async () => {
+  it("lists the seven tabs with the business list above and a single Save below", async () => {
     await createBusiness(repos, { name: "Acme" });
     render(<BusinessSettingsSection repos={repos} />);
     await ready(userEvent.setup());
@@ -87,6 +87,7 @@ describe("business settings tabs", () => {
       "Email",
       "Late fees",
       "Custom fields",
+      "Categories",
     ]);
     const list = screen.getByRole("list", { name: "Businesses" });
     const tablist = screen.getByRole("tablist");
@@ -694,3 +695,60 @@ describe("business settings focus", () => {
     expect(selectedTab()).toBe("Tax & accounts");
   });
 });
+
+describe("Categories tab inside the editor", () => {
+  async function expense(name: string) {
+    const root = await t.db.select<{ id: number }>(
+      "SELECT id FROM accounts WHERE system_role = 'root_expense'",
+    );
+    return (
+      await repos.ledger.insertAccount({
+        name,
+        type: "EXPENSE",
+        subtype: null,
+        parent_id: root[0].id,
+      })
+    ).id;
+  }
+
+  it("saves at once, keeps unsaved edits, and Enter in the search does not save the business", async () => {
+    const groceries = await expense("Groceries");
+    const b = await createBusiness(repos, { name: "Acme" });
+    const user = userEvent.setup();
+    render(<BusinessSettingsSection repos={repos} />);
+    await ready(user);
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "bill@acme.test");
+    await tab(user, "Categories");
+    await user.type(screen.getByRole("searchbox", { name: "Search categories" }), "gro{Enter}");
+    expect((await getBusiness(repos, b.id))?.email).toBeNull();
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "Business setting for Expenses:Groceries" }),
+      "Always Acme",
+    );
+    await waitFor(async () =>
+      expect(
+        (await repos.businessFinance.listCategoryRules()).find((r) => r.account_id === groceries)
+          ?.business_id,
+      ).toBe(b.id),
+    );
+    // The business itself was not saved, and the typed email is still in the form.
+    expect((await getBusiness(repos, b.id))?.email).toBeNull();
+    await tab(user, "Profile");
+    expect((screen.getByRole("textbox", { name: "Email" }) as HTMLInputElement).value).toBe(
+      "bill@acme.test",
+    );
+  });
+
+  it("is not offered while a new business is being created", async () => {
+    render(<BusinessSettingsSection repos={repos} />);
+    await user_addBusiness();
+    expect(screen.queryByRole("tab", { name: "Categories" })).toBeNull();
+  });
+});
+
+async function user_addBusiness() {
+  const user = userEvent.setup();
+  const add = (await screen.findAllByRole("button", { name: /Add business|Create business/ }))[0];
+  await user.click(add);
+  await screen.findByRole("tablist");
+}

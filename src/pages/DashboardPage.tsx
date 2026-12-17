@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Button,
   Card,
@@ -30,6 +30,8 @@ import {
   type RecurringDashboardMonth,
   type Repositories,
 } from "../core";
+import { useShownAgain } from "../use-shown-again";
+import { GettingStartedCard } from "./GettingStartedCard";
 import { ModuleSlot } from "../modules/ModuleSlot";
 import { INSTALLED_MODULES } from "../modules/installed";
 import { dashboardCards } from "../modules/registry";
@@ -183,6 +185,35 @@ export function DashboardPage({
     [payees],
   );
 
+  // A failed check hides the card; it never breaks the Dashboard. Only the latest check counts.
+  const [emptyBook, setEmptyBook] = useState(false);
+  const emptyBookRef = useRef(false);
+  const checkSeq = useRef(0);
+  const checkEmptyBook = useCallback(() => {
+    const seq = ++checkSeq.current;
+    Promise.resolve()
+      .then(() => repos.entityActivity.years())
+      .then((years) => years.length === 0)
+      .catch(() => false)
+      .then((empty) => {
+        if (seq !== checkSeq.current) return;
+        emptyBookRef.current = empty;
+        setEmptyBook(empty);
+      });
+  }, [repos]);
+  useEffect(() => {
+    checkEmptyBook();
+    const seq = checkSeq;
+    return () => {
+      seq.current++;
+    };
+  }, [checkEmptyBook]);
+  const rootRef = useRef<HTMLElement>(null);
+  // The Dashboard stays mounted behind other tabs: look again when it is shown again.
+  useShownAgain(rootRef, () => {
+    if (emptyBookRef.current) checkEmptyBook();
+  });
+
   const refreshData = useCallback(async () => {
     const toleranceCents = parsePositiveInt(toleranceText);
     if (toleranceCents === null) {
@@ -192,6 +223,7 @@ export function DashboardPage({
     }
 
     setLoadState("loading");
+    checkEmptyBook();
     try {
       const [nextDashboard, nextRecurringBills, nextPayees, nextSuggestions] = await Promise.all([
         getRecurringDashboardMonth(repos, { year, month, toleranceCents }),
@@ -210,7 +242,7 @@ export function DashboardPage({
     } finally {
       setLoadState("idle");
     }
-  }, [repos, year, month, toleranceText]);
+  }, [repos, year, month, toleranceText, checkEmptyBook]);
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
@@ -405,7 +437,7 @@ export function DashboardPage({
   ];
 
   return (
-    <section className="page dashboard-page">
+    <section className="page dashboard-page" ref={rootRef}>
       <PageHeader
         title="Dashboard"
         subtitle="Due this month, paid, overdue, and recurring bill suggestions."
@@ -463,6 +495,8 @@ export function DashboardPage({
           </div>
         }
       />
+
+      {emptyBook && onOpenPage !== undefined && <GettingStartedCard onOpenPage={onOpenPage} />}
 
       <Toast message={status} onDismiss={() => setStatus(null)} />
       {error && (

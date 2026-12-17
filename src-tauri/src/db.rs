@@ -99,6 +99,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         25,
         include_str!("../migrations/0025_check_numbers_business_tax.sql"),
     ),
+    (26, include_str!("../migrations/0026_category_business.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1157,7 +1158,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0025).
+    /// Tables after all shipped migrations (0001–0026).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1165,6 +1166,7 @@ mod tests {
         "account_views",
         "accounts",
         "business_accounts",
+        "business_category_rules",
         "business_deposit_accounts",
         "business_tax_lines",
         "business_transaction_overrides",
@@ -1304,7 +1306,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 25, "latest migration should be version 25");
+        assert_eq!(LATEST_VERSION, 26, "latest migration should be version 26");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2260,6 +2262,31 @@ mod tests {
             "deleting a transaction should cascade to its quickbooks_import_txns row"
         );
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_26_adds_empty_category_rules_that_cascade() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..25]).unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[25..26]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 26);
+        let count = |c: &Connection| -> i64 {
+            c.query_row("SELECT COUNT(*) FROM business_category_rules", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(count(&conn), 0);
+        conn.execute_batch(
+            "INSERT INTO businesses (id, name) VALUES (7, 'Alpha');
+             INSERT INTO accounts (id, name, type, parent_id)
+                VALUES (301, 'Tools', 'EXPENSE', (SELECT id FROM accounts WHERE system_role = 'root_expense'));
+             INSERT INTO business_category_rules (account_id, business_id) VALUES (301, 7);
+             DELETE FROM businesses WHERE id = 7;",
+        )
+        .unwrap();
+        assert_eq!(count(&conn), 0);
     }
 
     #[test]

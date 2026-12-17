@@ -332,8 +332,11 @@ describe("page button variants", () => {
     llm.createOllamaProvider.mockImplementation(() => ({}) as LlmProvider);
     await repos.chat.createConversation("Invented chat", null);
     render(<ChatPage repos={repos} />);
-    const del = await screen.findByRole("button", { name: "Delete Invented chat" });
-    expect(variantOf(del)).toBe("danger");
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Actions for Invented chat" }));
+    const del = screen.getByRole("menuitem", { name: "Delete" });
+    expect(del.className).toContain("ui-overflow__item--danger");
   });
 });
 

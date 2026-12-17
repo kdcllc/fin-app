@@ -8,6 +8,7 @@ import {
   createBusiness,
   getTransactionBusiness,
   setBusinessAccounts,
+  setCategoryBusiness,
   setTransactionBusiness,
   type Repositories,
 } from "../src/core";
@@ -20,6 +21,9 @@ let alpha: number;
 let beta: number;
 let txnId: number;
 let otherTxnId: number;
+let splitTxnId: number;
+let catSupplies: number;
+let catFood: number;
 
 async function role(r: string) {
   return (
@@ -71,6 +75,26 @@ beforeEach(async () => {
     })
   ).id;
   otherTxnId = await txn(exp, cash);
+  catSupplies = exp;
+  catFood = (
+    await repos.ledger.insertAccount({
+      name: "Groceries",
+      type: "EXPENSE",
+      subtype: null,
+      parent_id: await role("root_expense"),
+    })
+  ).id;
+  splitTxnId = (
+    await repos.ledger.insertTransaction({
+      date: "2026-03-04",
+      payee_id: null,
+      splits: [
+        { account_id: exp, amount_cents: 1000 },
+        { account_id: catFood, amount_cents: 500 },
+        { account_id: cash, amount_cents: -1500 },
+      ],
+    })
+  ).id;
 });
 afterEach(() => {
   cleanup();
@@ -209,5 +233,59 @@ describe("AssignBusinessAction", () => {
     await waitFor(() => expect(button().disabled).toBe(false));
     await userEvent.click(button());
     expect(await screen.findByRole("option", { name: /Automatic \(not business/ })).toBeTruthy();
+  });
+
+  it("explains what categories decide for Automatic and says the choice covers the whole payment", async () => {
+    await setCategoryBusiness(repos, [
+      { account_id: catSupplies, choice: alpha },
+      { account_id: catFood, choice: "never" },
+    ]);
+    setup({ transactionId: splitTxnId });
+    await waitFor(() => expect(button().disabled).toBe(false));
+    await userEvent.click(button());
+    expect(
+      await screen.findByRole("option", {
+        name: "Automatic: Supplies to Alpha, Groceries not business, any other line not business",
+      }),
+    ).toBeTruthy();
+    expect(screen.getByText(/applies to the whole payment/)).toBeTruthy();
+  });
+
+  it("lists a repeated category once and says what the account decides for other lines", async () => {
+    await setCategoryBusiness(repos, [{ account_id: catFood, choice: "never" }]);
+    const bank = (await repos.businessFinance.listBusinessAccounts(alpha))[0];
+    const mixed = (
+      await repos.ledger.insertTransaction({
+        date: "2026-03-05",
+        payee_id: null,
+        splits: [
+          { account_id: catSupplies, amount_cents: 1000 },
+          { account_id: catFood, amount_cents: 300 },
+          { account_id: catFood, amount_cents: 200 },
+          { account_id: bank, amount_cents: -1500 },
+        ],
+      })
+    ).id;
+    setup({ transactionId: mixed });
+    await waitFor(() => expect(button().disabled).toBe(false));
+    await userEvent.click(button());
+    expect(
+      await screen.findByRole("option", {
+        name: "Automatic: Groceries not business, any other line to Alpha (from the account)",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("marks an archived business in the Automatic text", async () => {
+    await setCategoryBusiness(repos, [{ account_id: catSupplies, choice: beta }]);
+    await t.db.execute("UPDATE businesses SET archived = 1 WHERE id = ?", [beta]);
+    setup({ transactionId: splitTxnId });
+    await waitFor(() => expect(button().disabled).toBe(false));
+    await userEvent.click(button());
+    expect(
+      await screen.findByRole("option", {
+        name: /^Automatic: Supplies to Beta \(archived\), any other line/,
+      }),
+    ).toBeTruthy();
   });
 });

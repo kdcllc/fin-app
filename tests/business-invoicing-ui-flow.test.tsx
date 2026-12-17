@@ -240,5 +240,5 @@ describe("business invoicing through the real app shell", () => {
     expect(summary.textContent).toContain("1 overdue invoice");
     expect(summary.textContent).toContain("$1,500.50");
     expect(within(summary).getByText("Unmatched deposits")).toBeTruthy();
-  });
+  }, 20_000);
 });

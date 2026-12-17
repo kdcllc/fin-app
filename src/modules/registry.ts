@@ -3,6 +3,7 @@ import type {
   AppModule,
   ModuleAssistant,
   ModuleCard,
+  ModuleCategorySetting,
   ModulePage,
   ModuleRegisterAction,
   ModuleSettingsSection,
@@ -26,6 +27,10 @@ export function settingsSections(modules: readonly AppModule[]): ModuleSettingsS
 
 export function registerActions(modules: readonly AppModule[]): ModuleRegisterAction[] {
   return modules.flatMap((m) => m.registerActions ?? []);
+}
+
+export function categorySettings(modules: readonly AppModule[]): ModuleCategorySetting[] {
+  return modules.flatMap((m) => m.categorySettings ?? []);
 }
 
 export function assistants(modules: readonly AppModule[]): ModuleAssistant[] {
@@ -70,6 +75,9 @@ export function validateModules(
 
   const dupSection = firstDuplicate(settingsSections(modules).map((s) => s.id));
   if (dupSection !== null) throw new Error(`Duplicate settings section id: ${dupSection}`);
+
+  const dupCategory = firstDuplicate(categorySettings(modules).map((c) => c.id));
+  if (dupCategory !== null) throw new Error(`Duplicate category setting id: ${dupCategory}`);
 
   for (const m of modules) {
     if (m.assistant && m.assistant.toolPrefix === "") {

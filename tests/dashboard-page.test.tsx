@@ -85,6 +85,107 @@ describe("DashboardPage", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
+  it("shows the getting started card for an empty book and opens a page from it", async () => {
+    const onOpenPage = vi.fn();
+    render(
+      <DashboardPage
+        repos={db().repos}
+        initialYear={2026}
+        initialMonth={1}
+        onOpenPage={onOpenPage}
+      />,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Import a bank statement" }));
+    expect(onOpenPage).toHaveBeenCalledWith("statements");
+  });
+
+  it("hides the card once the book has a transaction, whatever year is shown", async () => {
+    const t = db();
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const shop = await t.repos.payees.insert({
+      name: "Corner Shop",
+      default_account_id: checking.id,
+    });
+    await t.repos.payments.insert({
+      payee_id: shop.id,
+      account_id: checking.id,
+      date: "2019-03-04",
+      amount_cents: 1250,
+      source: "manual",
+    });
+    render(
+      <DashboardPage repos={t.repos} initialYear={2026} initialMonth={1} onOpenPage={vi.fn()} />,
+    );
+    await screen.findByText(NO_DEFINITIONS);
+    expect(screen.queryByRole("button", { name: "Import a bank statement" })).toBeNull();
+  });
+
+  async function addTransaction(t: TestDb) {
+    const checking = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const shop = await t.repos.payees.insert({
+      name: "Corner Shop",
+      default_account_id: checking.id,
+    });
+    await t.repos.payments.insert({
+      payee_id: shop.id,
+      account_id: checking.id,
+      date: "2019-03-04",
+      amount_cents: 1250,
+      source: "manual",
+    });
+  }
+
+  it("drops the card after a transaction is added and Refresh is pressed", async () => {
+    const t = db();
+    render(
+      <DashboardPage repos={t.repos} initialYear={2026} initialMonth={1} onOpenPage={vi.fn()} />,
+    );
+    await screen.findByRole("button", { name: "Import a bank statement" });
+    await addTransaction(t);
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Import a bank statement" })).toBeNull(),
+    );
+  });
+
+  it("drops the card when the Dashboard is shown again", async () => {
+    const t = db();
+    const holder = document.createElement("div");
+    holder.hidden = true;
+    document.body.appendChild(holder);
+    render(
+      <DashboardPage repos={t.repos} initialYear={2026} initialMonth={1} onOpenPage={vi.fn()} />,
+      {
+        container: holder.appendChild(document.createElement("div")),
+      },
+    );
+    await screen.findByRole("button", { name: "Import a bank statement", hidden: true });
+    await addTransaction(t);
+    holder.hidden = false;
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Import a bank statement" })).toBeNull(),
+    );
+    holder.remove();
+  });
+
+  it("hides the card and keeps the page when the check fails", async () => {
+    const t = db();
+    const repos = {
+      ...t.repos,
+      entityActivity: {
+        ...t.repos.entityActivity,
+        years: async () => {
+          throw new Error("boom");
+        },
+      },
+    } as typeof t.repos;
+    render(
+      <DashboardPage repos={repos} initialYear={2026} initialMonth={1} onOpenPage={vi.fn()} />,
+    );
+    await screen.findByText(NO_DEFINITIONS);
+    expect(screen.queryByRole("button", { name: "Import a bank statement" })).toBeNull();
+  });
+
   it("warns when there is no active payee to attach a recurring bill to", async () => {
     render(<DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />);
     await screen.findByText(

@@ -67,6 +67,7 @@ describe("attribution", () => {
       override: undefined,
       account_business_id: bizA,
       effective_business_id: bizA,
+      category_lines: [],
     });
     expect((await f.listAttributedSplits(bizA, 2026)).map((r) => r.source)).toEqual(["account"]);
 
