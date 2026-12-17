@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { Account, Category, Payment, Payee, Repositories } from "../src/core";
 import { AccountChangesContext } from "../src/account-changes";
+import { createManualPayment, updateTransaction } from "../src/core";
 import { PaymentsPage } from "../src/pages/PaymentsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -221,7 +222,7 @@ function createMockRepos(): Repositories {
       },
     },
     importLog: {} as Repositories["importLog"],
-    ledger: {} as Repositories["ledger"],
+    ledger: { listAccounts: async () => [] } as unknown as Repositories["ledger"],
     recurringBills: {} as Repositories["recurringBills"],
     async withTransaction<T>(work: (txRepos: Repositories) => Promise<T>): Promise<T> {
       return work(repos as Repositories);
@@ -233,6 +234,17 @@ function createMockRepos(): Repositories {
 
 function inTable() {
   return within(screen.getByRole("table", { name: "Payments" }));
+}
+
+const newDialog = () => screen.findByRole("dialog", { name: "New payment" });
+async function typePayee(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+  name: string,
+) {
+  const field = within(dialog).getByLabelText("Payee");
+  await user.clear(field);
+  await user.type(field, name);
 }
 
 describe("PaymentsPage", () => {
@@ -250,232 +262,314 @@ describe("PaymentsPage", () => {
     vi.useRealTimers();
   });
 
-  it("opens quick-add from keyboard and pre-fills payee defaults", async () => {
+  it("opens the new-payment dialog with N and fills defaults from an existing payee", async () => {
     const repos = createMockRepos();
     const user = userEvent.setup();
     render(<PaymentsPage repos={repos} />);
-
     await screen.findByRole("heading", { level: 1, name: "Payments" });
     await user.keyboard("n");
-
-    const payeeSelect = await screen.findByLabelText("Payee");
-    await waitFor(() => {
-      expect((payeeSelect as HTMLSelectElement).value).toBe("1");
-      expect((screen.getByLabelText("Account") as HTMLSelectElement).value).toBe("1");
-      expect((screen.getByLabelText("Category") as HTMLSelectElement).value).toBe("1");
-      expect((screen.getByLabelText("Date") as HTMLInputElement).value).toMatch(
-        /^\d{4}-\d{2}-\d{2}$/,
-      );
-    });
-
-    await user.selectOptions(payeeSelect, "2");
-
-    await waitFor(() => {
-      expect((screen.getByLabelText("Account") as HTMLSelectElement).value).toBe("2");
-      expect((screen.getByLabelText("Category") as HTMLSelectElement).value).toBe("2");
-    });
+    const dialog = await newDialog();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(dialog).getByLabelText("Payee")),
+    );
+    expect((within(dialog).getByLabelText("Date") as HTMLInputElement).value).toMatch(
+      /^\d{4}-\d{2}-\d{2}$/,
+    );
+    await typePayee(user, dialog, "Power Co");
+    expect((within(dialog).getByLabelText("Account") as HTMLSelectElement).value).toBe("1");
+    expect((within(dialog).getByLabelText("Category") as HTMLSelectElement).value).toBe("1");
+    await typePayee(user, dialog, "Grocer");
+    expect((within(dialog).getByLabelText("Account") as HTMLSelectElement).value).toBe("2");
+    expect((within(dialog).getByLabelText("Category") as HTMLSelectElement).value).toBe("2");
+    // A default never replaces a value picked by hand.
+    await user.selectOptions(within(dialog).getByLabelText("Account"), "1");
+    await typePayee(user, dialog, "Power Co");
+    expect((within(dialog).getByLabelText("Account") as HTMLSelectElement).value).toBe("1");
+    await typePayee(user, dialog, "Grocer");
+    expect((within(dialog).getByLabelText("Account") as HTMLSelectElement).value).toBe("1");
+    expect((within(dialog).getByLabelText("Category") as HTMLSelectElement).value).toBe("2");
   });
 
-  it("shows explicit validation when amount is invalid", async () => {
+  it("shows each problem of a new payment on its field", async () => {
     const repos = createMockRepos();
     const user = userEvent.setup();
     render(<PaymentsPage repos={repos} />);
-
     await screen.findByRole("heading", { level: 1, name: "Payments" });
     await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
-
-    await user.clear(screen.getByLabelText("Amount"));
-    await user.type(screen.getByLabelText("Amount"), "abc");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await screen.findByText("Enter amount as currency (for example: 45.67).");
+    const dialog = await newDialog();
+    await user.type(within(dialog).getByLabelText("Amount"), "abc");
+    await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
+    expect(within(dialog).getByText("Enter a payee.")).toBeTruthy();
+    expect(within(dialog).getByText("Choose an account.")).toBeTruthy();
+    expect(within(dialog).getByText("Enter an amount such as 45.67.")).toBeTruthy();
+    await user.clear(within(dialog).getByLabelText("Amount"));
+    await user.type(within(dialog).getByLabelText("Amount"), "0");
+    await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
+    expect(within(dialog).getByText("Amount must be greater than zero.")).toBeTruthy();
   });
 
   it("creates, edits, and deletes payments from list context without changing payee defaults", async () => {
-    const repos = createMockRepos();
+    fixtureDb = openTestDb();
+    const { repos } = fixtureDb;
+    const checking = await repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await repos.categories.insert({ name: "Power" });
+    const payee = await repos.payees.insert({
+      name: "Power Co",
+      default_account_id: checking.id,
+      default_category_id: power.id,
+    });
     const user = userEvent.setup();
     render(<PaymentsPage repos={repos} />);
-
-    await screen.findByRole("heading", { level: 1, name: "Payments" });
+    await screen.findByText("No payments in December 2026.");
 
     await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
-    await user.clear(screen.getByLabelText("Amount"));
-    await user.type(screen.getByLabelText("Amount"), "40.05");
-    await user.type(screen.getByLabelText("Memo (optional)"), "new payment");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
+    let dialog = await newDialog();
+    await typePayee(user, dialog, "Power Co");
+    await user.type(within(dialog).getByLabelText("Amount"), "40.05");
+    await user.type(within(dialog).getByLabelText("Memo"), "new payment");
+    await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
     await screen.findByText("Payment saved.");
 
-    const rowsAfterSave = screen.getAllByRole("row");
-    const newRow =
-      rowsAfterSave.find((row) => within(row).queryByText("new payment") !== null) ?? null;
-    expect(newRow).toBeTruthy();
-
-    await user.click(within(newRow as HTMLElement).getByRole("button", { name: "Edit" }));
-    const amountField = await screen.findByLabelText("Amount");
-    await user.clear(amountField);
-    await user.type(amountField, "41.05");
-    await user.click(screen.getByRole("button", { name: "Save payment" }));
-
+    const newRow = (await screen.findByText("new payment")).closest("tr") as HTMLElement;
+    await user.click(within(newRow).getByRole("button", { name: "Edit" }));
+    dialog = await screen.findByRole("dialog", { name: "Edit transaction" });
+    const amount = await within(dialog).findByLabelText("Withdrawal");
+    await user.clear(amount);
+    await user.type(amount, "41.05");
+    await user.click(within(dialog).getByRole("button", { name: "Save transaction" }));
     await screen.findByText("Payment updated.");
-    expect(screen.getByText("$41.05")).toBeTruthy();
+    expect(await inTable().findByText("$41.05")).toBeTruthy();
 
-    const rowsAfterEdit = screen.getAllByRole("row");
-    const editedRow =
-      rowsAfterEdit.find((row) => within(row).queryByText("new payment") !== null) ?? null;
-    expect(editedRow).toBeTruthy();
-    await user.click(within(editedRow as HTMLElement).getByRole("button", { name: "Delete" }));
+    const editedRow = screen.getByText("new payment").closest("tr") as HTMLElement;
+    await user.click(within(editedRow).getByRole("button", { name: "Delete" }));
     await user.click(screen.getByRole("button", { name: "Delete payment" }));
-
     await screen.findByText("Payment deleted.");
-    await waitFor(() => {
-      expect(screen.queryByText("new payment")).toBeNull();
-    });
+    await waitFor(() => expect(screen.queryByText("new payment")).toBeNull());
 
-    const payee = await repos.payees.get(1);
-    expect(payee?.default_account_id).toBe(1);
-    expect(payee?.default_category_id).toBe(1);
+    const after = await repos.payees.get(payee.id);
+    expect(after?.default_account_id).toBe(checking.id);
+    expect(after?.default_category_id).toBe(power.id);
   });
 
-  it("persists keyboard-only quick-add with overridden fields using fixture-backed repos", async () => {
+  it("stores a dialog payment exactly like createManualPayment, with and without a category", async () => {
     fixtureDb = openTestDb();
-    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
-    const utilities = await fixtureDb.repos.categories.insert({ name: "Utilities" });
-    const powerCo = await fixtureDb.repos.payees.insert({
-      name: "Power Co",
-      default_account_id: checking.id,
-      default_category_id: utilities.id,
-    });
-
+    const { repos } = fixtureDb;
+    const checking = await repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const utilities = await repos.categories.insert({ name: "Utilities" });
+    const payee = await repos.payees.insert({ name: "Power Co" });
     const user = userEvent.setup();
-    render(<PaymentsPage repos={fixtureDb.repos} />);
+    render(<PaymentsPage repos={repos} />);
+    await screen.findByText("No payments in December 2026.");
 
-    await screen.findByRole("heading", { level: 1, name: "Payments" });
-
-    await user.keyboard("n");
-    const payeeSelect = await screen.findByLabelText("Payee");
-    await waitFor(() => {
-      expect((payeeSelect as HTMLSelectElement).value).toBe(String(powerCo.id));
-      expect((screen.getByLabelText("Account") as HTMLSelectElement).value).toBe(
-        String(checking.id),
-      );
-      expect((screen.getByLabelText("Category") as HTMLSelectElement).value).toBe(
-        String(utilities.id),
-      );
-      expect((screen.getByLabelText("Date") as HTMLInputElement).value).toMatch(
-        /^\d{4}-\d{2}-\d{2}$/,
-      );
-    });
-
-    await user.keyboard("{Tab}");
-    await user.keyboard("{Tab}");
-    await user.keyboard("{Tab}");
-    await user.keyboard("{Control>}a{/Control}{Backspace}");
-    await user.keyboard("2026-12-18");
-    await user.keyboard("{Tab}"); // straight to amount: the calendar button is not a tab stop
-    await user.keyboard("45.67");
-    await user.keyboard("{Tab}");
-    await user.keyboard("keyboard override memo");
-    await user.keyboard("{Tab}");
-    await user.keyboard("{Enter}");
-
-    await screen.findByText("Payment saved.");
-
-    const persisted = await fixtureDb.repos.payments.list({ from: "2026-12-01", to: "2026-12-31" });
-    expect(persisted).toHaveLength(1);
-    expect(persisted[0]).toMatchObject({
-      payee_id: powerCo.id,
+    for (const withCategory of [true, false]) {
+      await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
+      const dialog = await newDialog();
+      await typePayee(user, dialog, "power co");
+      await user.selectOptions(within(dialog).getByLabelText("Account"), String(checking.id));
+      if (withCategory) {
+        await user.selectOptions(within(dialog).getByLabelText("Category"), String(utilities.id));
+      }
+      await user.clear(within(dialog).getByLabelText("Amount"));
+      await user.type(within(dialog).getByLabelText("Amount"), "12.34");
+      await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    const viaDialog = await repos.payments.list({ from: "2026-12-01", to: "2026-12-31" });
+    const direct = await createManualPayment(repos, {
+      payee_id: payee.id,
       account_id: checking.id,
-      category_id: utilities.id,
-      date: "2026-12-18",
-      amount_cents: 4567,
-      memo: "keyboard override memo",
-      source: "manual",
+      category_id: null,
+      date: "2026-12-10",
+      amount_cents: 1234,
     });
-
-    const payeeAfter = await fixtureDb.repos.payees.get(powerCo.id);
-    expect(payeeAfter?.default_account_id).toBe(checking.id);
-    expect(payeeAfter?.default_category_id).toBe(utilities.id);
-  });
-
-  it("proves known-payee quick-add stays keyboard-only within <=5 field actions plus one amount entry", async () => {
-    fixtureDb = openTestDb();
-    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
-    const rewards = await fixtureDb.repos.accounts.insert({ name: "Rewards Card", kind: "credit" });
-    const utilities = await fixtureDb.repos.categories.insert({ name: "Utilities" });
-    const groceries = await fixtureDb.repos.categories.insert({ name: "Groceries" });
-
-    await fixtureDb.repos.payees.insert({
-      name: "Power Co",
-      default_account_id: checking.id,
-      default_category_id: utilities.id,
-    });
-
-    const grocer = await fixtureDb.repos.payees.insert({
-      name: "Grocer",
-      default_account_id: rewards.id,
-      default_category_id: groceries.id,
-    });
-
-    const user = userEvent.setup();
-    render(<PaymentsPage repos={fixtureDb.repos} />);
-
-    await screen.findByRole("heading", { level: 1, name: "Payments" });
-
-    let fieldActions = 0;
-    let amountEntryActions = 0;
-
-    fieldActions += 1;
-    await user.keyboard("n");
-
-    const payeeSelect = await screen.findByLabelText("Payee");
-
-    await waitFor(() => {
-      expect(document.activeElement).toBe(payeeSelect);
-    });
-
-    fieldActions += 1;
-    await user.keyboard("{ArrowDown}");
-
-    const accountSelect = screen.getByLabelText("Account") as HTMLSelectElement;
-    const categorySelect = screen.getByLabelText("Category") as HTMLSelectElement;
-    const dateInput = screen.getByLabelText("Date") as HTMLInputElement;
-    const amountInput = screen.getByLabelText("Amount") as HTMLInputElement;
-
-    fieldActions += 1;
-    await waitFor(() => {
-      expect((payeeSelect as HTMLSelectElement).value).toBe(String(grocer.id));
-      expect(accountSelect.value).toBe(String(rewards.id));
-      expect(categorySelect.value).toBe(String(groceries.id));
-      expect(dateInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    });
-
-    fieldActions += 1;
-    // payee -> account, category, date, amount (the calendar button is not a tab stop)
-    await user.keyboard("{Tab}{Tab}{Tab}{Tab}");
-    expect(document.activeElement).toBe(amountInput);
-
-    amountEntryActions += 1;
-    await user.keyboard("12.34");
-
-    fieldActions += 1;
-    await user.keyboard("{Tab}{Tab}{Enter}");
-
-    await screen.findByText("Payment saved.");
-
-    expect(fieldActions).toBeLessThanOrEqual(5);
-    expect(amountEntryActions).toBe(1);
-
-    const persisted = await fixtureDb.repos.payments.list({ from: "2026-01-01", to: "2026-12-31" });
-    expect(persisted).toHaveLength(1);
-    expect(persisted[0]).toMatchObject({
-      payee_id: grocer.id,
-      account_id: rewards.id,
-      category_id: groceries.id,
+    expect(viaDialog).toHaveLength(2);
+    expect(viaDialog.find((p) => p.category_id === utilities.id)).toMatchObject({
+      payee_id: payee.id,
+      account_id: checking.id,
       amount_cents: 1234,
       source: "manual",
     });
-    expect(persisted[0].date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const plain = viaDialog.find((p) => p.category_id === null);
+    expect(plain).toMatchObject({ ...direct, id: plain?.id, created_at: plain?.created_at });
+    expect(await repos.payees.list()).toHaveLength(1);
+  });
+
+  it("creates a new payee only when the payment is saved", async () => {
+    fixtureDb = openTestDb();
+    const { repos } = fixtureDb;
+    const checking = await repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+    await screen.findByText("No payments in December 2026.");
+    await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
+    const dialog = await newDialog();
+    await typePayee(user, dialog, "Brand New Payee");
+    await user.selectOptions(within(dialog).getByLabelText("Account"), String(checking.id));
+    await user.type(within(dialog).getByLabelText("Amount"), "5");
+    expect(await repos.payees.list()).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
+    await screen.findByText("Payment saved.");
+    expect((await repos.payees.list()).map((p) => p.name)).toEqual(["Brand New Payee"]);
+  });
+
+  it("does not insert twice when saving again after a failure", async () => {
+    fixtureDb = openTestDb();
+    const { repos } = fixtureDb;
+    const checking = await repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+    await screen.findByText("No payments in December 2026.");
+    await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
+    const dialog = await newDialog();
+    await typePayee(user, dialog, "Flaky Payee");
+    await user.selectOptions(within(dialog).getByLabelText("Account"), String(checking.id));
+    await user.type(within(dialog).getByLabelText("Amount"), "7");
+    const real = repos.payments.insert.bind(repos.payments);
+    const insert = vi.spyOn(repos.payments, "insert").mockRejectedValueOnce(new Error("disk busy"));
+    await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
+    await within(dialog).findByText("disk busy");
+    insert.mockImplementation(real);
+    await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
+    await screen.findByText("Payment saved.");
+    expect(await repos.payments.list({ from: "2026-12-01", to: "2026-12-31" })).toHaveLength(1);
+    expect(await repos.payees.list()).toHaveLength(1);
+  });
+
+  it("keeps what was typed, writes nothing and offers Reload on a conflict", async () => {
+    fixtureDb = openTestDb();
+    const { repos } = fixtureDb;
+    const checking = await repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const payee = await repos.payees.insert({ name: "Power Co" });
+    const seeded = await repos.payments.insert({
+      payee_id: payee.id,
+      account_id: checking.id,
+      category_id: null,
+      date: "2026-12-05",
+      amount_cents: 4005,
+      memo: "before",
+      source: "manual",
+    });
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+    const row = (await screen.findByText("before")).closest("tr") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit transaction" });
+    const memo = await within(dialog).findByLabelText("Memo");
+    await user.clear(memo);
+    await user.type(memo, "typed here");
+    await user.clear(within(dialog).getByLabelText("Payee"));
+    await user.type(within(dialog).getByLabelText("Payee"), "Elsewhere Payee");
+    await repos.payments.update(seeded.id, { memo: "changed by someone" });
+    await user.click(within(dialog).getByRole("button", { name: "Save transaction" }));
+    await within(dialog).findByText(/This transaction was changed somewhere else\./);
+    expect((within(dialog).getByLabelText("Memo") as HTMLInputElement).value).toBe("typed here");
+    expect((await repos.payments.get(seeded.id))?.memo).toBe("changed by someone");
+    expect((await repos.payees.list()).map((p) => p.name)).toEqual(["Power Co"]);
+    await user.click(within(dialog).getByRole("button", { name: "Reload" }));
+    await waitFor(() =>
+      expect((within(dialog).getByLabelText("Memo") as HTMLInputElement).value).toBe(
+        "changed by someone",
+      ),
+    );
+    expect(within(dialog).queryByText(/changed somewhere else/)).toBeNull();
+  });
+
+  it("opens a payment with line memos in the split view and saves it", async () => {
+    fixtureDb = openTestDb();
+    const { repos } = fixtureDb;
+    const checking = await repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const power = await repos.categories.insert({ name: "Power" });
+    const payee = await repos.payees.insert({ name: "Power Co" });
+    const seeded = await repos.payments.insert({
+      payee_id: payee.id,
+      account_id: checking.id,
+      category_id: power.id,
+      date: "2026-12-05",
+      amount_cents: 4005,
+      memo: "split one",
+      source: "manual",
+    });
+    const stored = (await repos.ledger.getTransaction(seeded.id))!;
+    await updateTransaction(repos.ledger, seeded.id, {
+      date: stored.date,
+      payee_id: stored.payee_id,
+      memo: stored.memo,
+      splits: stored.splits.map((sp) => ({
+        account_id: sp.account_id,
+        amount_cents: sp.amount_cents,
+        memo: sp.amount_cents > 0 ? "line note" : null,
+      })),
+    });
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+    const row = (await screen.findByText("split one")).closest("tr") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit transaction" });
+    expect(await within(dialog).findByText("Split lines")).toBeTruthy();
+    const memo = within(dialog).getByLabelText("Memo");
+    await user.clear(memo);
+    await user.type(memo, "split two");
+    await user.click(within(dialog).getByRole("button", { name: "Save transaction" }));
+    await screen.findByText("Payment updated.");
+    expect(await screen.findByText("split two")).toBeTruthy();
+  });
+
+  it("asks for a payee when a payment is edited from Payments", async () => {
+    fixtureDb = openTestDb();
+    const { repos } = fixtureDb;
+    const checking = await repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const payee = await repos.payees.insert({ name: "Power Co" });
+    await repos.payments.insert({
+      payee_id: payee.id,
+      account_id: checking.id,
+      category_id: null,
+      date: "2026-12-05",
+      amount_cents: 4005,
+      memo: "needs payee",
+      source: "manual",
+    });
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+    const row = (await screen.findByText("needs payee")).closest("tr") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit transaction" });
+    await user.clear(await within(dialog).findByLabelText("Payee"));
+    await user.click(within(dialog).getByRole("button", { name: "Save transaction" }));
+    expect(await within(dialog).findByText(/Payee is required/)).toBeTruthy();
+  });
+
+  it("answers N only while Payments is visible, no dialog is open and focus is not in a field", async () => {
+    fixtureDb = openTestDb();
+    const user = userEvent.setup();
+    render(
+      <div>
+        <div data-testid="wrap">
+          <PaymentsPage repos={fixtureDb.repos} />
+        </div>
+      </div>,
+    );
+    await screen.findByText("No payments in December 2026.");
+    const wrap = screen.getByTestId("wrap");
+    wrap.hidden = true;
+    await user.keyboard("n");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    wrap.hidden = false;
+    await user.keyboard("n");
+    await newDialog();
+    await user.keyboard("n"); // typed into the focused Payee field, not a second dialog
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect((screen.getByLabelText("Payee") as HTMLInputElement).value).toBe("n");
+  });
+
+  it("has no inline payment form any more", async () => {
+    const repos = createMockRepos();
+    const user = userEvent.setup();
+    render(<PaymentsPage repos={repos} />);
+    await inTable().findByText("$40.05");
+    await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
+    await newDialog();
+    expect(document.querySelector(".payment-form")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Record payment" })).toBeNull();
   });
 
   it("shows a Check # column after Memo with the stored check number", async () => {
@@ -532,12 +626,13 @@ describe("PaymentsPage", () => {
     expect(paymentRow).not.toBeNull();
 
     await user.click(within(paymentRow as HTMLElement).getByRole("button", { name: "Edit" }));
-    const amountField = await screen.findByLabelText("Amount");
+    const editDialog = await screen.findByRole("dialog", { name: "Edit transaction" });
+    const amountField = await within(editDialog).findByLabelText("Withdrawal");
     await user.clear(amountField);
     await user.type(amountField, "41.05");
-    await user.clear(screen.getByLabelText("Memo (optional)"));
-    await user.type(screen.getByLabelText("Memo (optional)"), "after edit");
-    await user.click(screen.getByRole("button", { name: "Save payment" }));
+    await user.clear(within(editDialog).getByLabelText("Memo"));
+    await user.type(within(editDialog).getByLabelText("Memo"), "after edit");
+    await user.click(within(editDialog).getByRole("button", { name: "Save transaction" }));
 
     await screen.findByText("Payment updated.");
 
@@ -577,7 +672,7 @@ describe("PaymentsPage", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
     await user.click(screen.getByRole("button", { name: "Add your first payment" }));
-    await screen.findByRole("heading", { level: 2, name: "Record payment" });
+    await newDialog();
   });
 
   it("shows a load failure as an alert with a retry action", async () => {
@@ -623,14 +718,14 @@ describe("PaymentsPage", () => {
 
     await inTable().findByText("$40.05");
     await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
-    await screen.findByLabelText("Amount");
+    await newDialog();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByLabelText("Amount")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
-    await screen.findByLabelText("Amount");
+    await newDialog();
     await user.keyboard("{Escape}");
-    expect(screen.queryByLabelText("Amount")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -662,8 +757,10 @@ describe("PaymentsPage", () => {
 
     await screen.findByText("No payments in December 2026.");
     await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
-    await user.type(await screen.findByLabelText("Amount"), "$1,234.56");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await newDialog();
+    await typePayee(user, dialog, "Landlord");
+    await user.type(within(dialog).getByLabelText("Amount"), "$1,234.56");
+    await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
 
     await screen.findByText("Payment saved.");
     await inTable().findByText("$1,234.56");
@@ -718,9 +815,7 @@ describe("PaymentsPage", () => {
 
     const account = (await screen.findByLabelText("Account")) as HTMLSelectElement;
     const category = screen.getByLabelText("Category") as HTMLSelectElement;
-    await waitFor(() =>
-      expect((screen.getByLabelText("Payee") as HTMLSelectElement).value).not.toBe(""),
-    );
+    await typePayee(user, await newDialog(), "Sample Payee");
     expect(account.value).toBe("");
     expect(category.value).toBe("");
     expect(within(account).queryByRole("option", { name: /Old Bank/ })).toBeNull();

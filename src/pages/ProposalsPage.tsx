@@ -4,6 +4,7 @@
  * the core change-set functions and repositories.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAccountChangeSync } from "../account-changes";
 import {
   StaleChangeError,
   commitChangeSet,
@@ -96,6 +97,8 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
   useEffect(() => {
     void reload();
   }, [reload]);
+  // What proposals show (names, current values) follows changes made on other pages.
+  const notifyTransactionChange = useAccountChangeSync(() => void reload());
 
   const ready = sets !== null && names !== null;
   useEffect(() => {
@@ -153,6 +156,7 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
     void run(set.id, async () => {
       await decideItems(repos, set.id, chosen);
       const done = await commitChangeSet(repos, set.id);
+      notifyTransactionChange();
       return `Applied ${plural(done.items.filter((i) => i.applied).length)}`;
     });
   }
@@ -168,6 +172,7 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
     setUndoTarget(null);
     void run(set.id, async () => {
       const done = await undoChangeSet(repos, set.id);
+      notifyTransactionChange();
       return `Undid ${plural(done.items.filter((i) => i.applied).length)}`;
     });
   }

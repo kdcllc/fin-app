@@ -5,6 +5,7 @@
  * Props: `repos`, `businessId` and `year` come from the page's shared state; `onOpenPage` links to
  * Business settings; the optional export functions are injected for tests.
  */
+import { useAccountChangeSync } from "../../../account-changes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
@@ -128,6 +129,8 @@ export function ExpensesTab({
     load,
     refreshKey,
   );
+  // Changes made on other pages show here without reopening.
+  useAccountChangeSync(() => void reload());
   const readOnly = useBookReadOnly();
   const chartRef = useRef<BusinessChartHandle | null>(null);
   const tabRef = useRef<HTMLDivElement>(null);

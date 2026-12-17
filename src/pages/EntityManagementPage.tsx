@@ -428,6 +428,7 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
     setMergeSource(null);
     await run(async () => {
       const result = await repos.payees.merge(survivorId, sourceId);
+      notifyAccountChange();
       setStatus(
         `Payees merged. Reassigned ${result.reassignedPayments} payment${
           result.reassignedPayments === 1 ? "" : "s"

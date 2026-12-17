@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useAccountChanges } from "../../account-changes";
 import {
   commitFullGnucashImport,
   planFullGnucashImport,
@@ -13,6 +14,7 @@ import { toUiErrorMessage, type OverlapChoice } from "./model";
 
 /** Full-import state: read the whole book, review the plan, back up, then commit. */
 export function useFullImport(repos: Repositories, bookPath: string | null) {
+  const { notify: notifyTransactionChange } = useAccountChanges();
   const [fullBook, setFullBook] = useState<GnucashBook | null>(null);
   const [fullPlan, setFullPlan] = useState<FullImportPlan | null>(null);
   const [accountMatches, setAccountMatches] = useState<Record<string, number | "create">>({});
@@ -92,6 +94,7 @@ export function useFullImport(repos: Repositories, bookPath: string | null) {
         { overlapActions },
         { accountMatches },
       );
+      notifyTransactionChange();
       setFullResult(
         `Imported ${result.transactions_inserted} transactions, created ${result.accounts_created} accounts and ${result.payees_created} payees, matched ${result.accounts_linked} existing accounts, linked ${result.links_created} existing payments.`,
       );

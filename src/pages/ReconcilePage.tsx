@@ -52,6 +52,7 @@ import {
   type Repositories,
 } from "../core";
 import { parseCurrencyToCents } from "../ui-format";
+import { useAccountChangeSync } from "../account-changes";
 
 export interface ReconcilePageProps {
   repos: Repositories;
@@ -127,6 +128,9 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
   const focusBack = useRef(false);
 
   const enteredCents = parseCurrencyToCents(balanceText);
+
+  // A change made on another page reloads candidates and totals; typed date and balance stay.
+  const notifyTransactionChange = useAccountChangeSync(() => setRefresh((n) => n + 1));
 
   // An error raised by a bar action renders at the top of the page: bring it into view.
   useEffect(() => {
@@ -293,12 +297,13 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
           candidate.transaction_id,
           candidate.reconcile_state !== "c",
         );
+        notifyTransactionChange();
       } catch (e) {
         setError(errorMessage(e));
       }
       setRefresh((n) => n + 1);
     },
-    [ledger, accountId],
+    [ledger, accountId, notifyTransactionChange],
   );
 
   async function handleFinish(allowEmpty = false) {
@@ -311,6 +316,7 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
       const finished = allowEmpty
         ? await finish(ledger, accountId, { allowEmpty: true })
         : await finish(ledger, accountId);
+      notifyTransactionChange();
       const count = finished.transaction_count ?? finished.split_count;
       if (allowEmpty && count === 0) setEmptyRecorded(finished.statement_date);
       else setFinishedCount(count);

@@ -46,6 +46,14 @@ export class PayeeMergeError extends Error {
   }
 }
 
+/** A transaction changed after the caller read it, so the write was refused. */
+export class StaleTransactionError extends Error {
+  constructor(message = "This transaction was changed somewhere else.") {
+    super(message);
+    this.name = "StaleTransactionError";
+  }
+}
+
 /** Thrown by `setArchive` when the import row does not exist. */
 export class ImportRecordNotFoundError extends Error {
   constructor(message: string) {

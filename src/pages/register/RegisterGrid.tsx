@@ -330,6 +330,7 @@ export function RegisterGrid({
               </tr>
             );
           })}
+          {editingId !== null && !rows.some((row) => row.transaction_id === editingId) && editNode}
           {entryNode}
         </tbody>
       </table>

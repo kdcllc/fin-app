@@ -451,3 +451,28 @@ export function crosswalkTaxLineCode(
   if (!code.startsWith("SCH_C_")) return null;
   return defs.find((d) => d.fallback) ?? null;
 }
+
+/**
+ * The line of `treatment`'s form that a category's present line lands on when the category moves
+ * to a business with that form, or null when there is no clear match. Takes a form line key or a
+ * `tax_lines.code`; only expense and cost of goods lines of that year are returned.
+ */
+export function carryTaxLine(
+  line: { line_key: string | null; code: string | null },
+  treatment: TaxTreatment,
+  year: number,
+): string | null {
+  const usable = (def: BusinessTaxLineDef | null | undefined): string | null =>
+    def && def.kind !== "income" && def.lineNumber(year) !== null ? def.key : null;
+  if (line.line_key === null) {
+    return line.code === null ? null : usable(crosswalkTaxLineCode(treatment, line.code));
+  }
+  const [form, name] = line.line_key.split(".") as [TaxTreatment, string | undefined];
+  const from = DEFS[form]?.find((d) => d.key === line.line_key);
+  if (from === undefined) return null;
+  if (form === treatment) return usable(from);
+  const sameName = usable(DEFS[treatment].find((d) => d.key === `${treatment}.${name}`));
+  if (sameName !== null) return sameName;
+  const targets = new Set(from.codes.map((c) => usable(crosswalkTaxLineCode(treatment, c))));
+  return targets.size === 1 ? [...targets][0] : null;
+}

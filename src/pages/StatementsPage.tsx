@@ -72,6 +72,7 @@ import {
 import { HelpLink } from "../help";
 import { readStatementFile } from "../statement-file";
 import { downloadOcrModels, tauriPdfPort } from "../pdf-file";
+import { useAccountChanges } from "../account-changes";
 import { CsvMappingCard } from "./statements/CsvMappingCard";
 import { StatementLinesTable } from "./statements/StatementLinesTable";
 import { StatementOverview } from "./statements/StatementOverview";
@@ -366,6 +367,7 @@ export function StatementsPage({
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<StatementImportSummary[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  const { notify: notifyTransactionChange } = useAccountChanges();
   const [committed, setCommitted] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState<number | null>(null);
   const [reconcileOffer, setReconcileOffer] = useState<{ id: number; name: string } | null>(null);
@@ -1051,6 +1053,7 @@ export function StatementsPage({
           ? { ...plan, pdf: { ...plan.pdf, confirmed_by_user: pdf.confirmed } }
           : plan;
       const result = await commitStatementImport(repos, committedPlan, { lines });
+      notifyTransactionChange();
       setStatus(
         `Imported ${result.created_count}, linked ${result.linked_count}, skipped ${
           result.ignored_count + result.skipped_count
@@ -1124,6 +1127,7 @@ export function StatementsPage({
     showArchiveNote(null);
     try {
       await undoStatementImport(repos, id);
+      notifyTransactionChange();
       setStatus("Import undone.");
       setPlanRound((n) => n + 1);
       await reloadHistory();

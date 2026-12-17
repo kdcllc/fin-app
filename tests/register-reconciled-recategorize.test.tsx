@@ -163,7 +163,7 @@ describe("Register: recategorize a reconciled entry in place", () => {
     expect(screen.getByText(/Reconciled in another account — un-reconcile it there/)).toBeTruthy();
   });
 
-  it("shows the ledger refusal and keeps the edit open when the row became reconciled", async () => {
+  it("says the row changed and keeps the edit open when it became reconciled elsewhere", async () => {
     const user = userEvent.setup();
     await t.db.execute("UPDATE splits SET reconcile_state='n' WHERE transaction_id = ?", [tx.id]);
     await openEdit(user);
@@ -174,9 +174,7 @@ describe("Register: recategorize a reconciled entry in place", () => {
     await user.type(amount, "9.00");
     await user.click(toolbarButton("Enter"));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain(
-      "only the category, payee, memo and check number can change",
-    );
+    expect(alert.textContent).toContain("This transaction was changed somewhere else.");
     expect(screen.getByLabelText("Edit memo")).toBeTruthy();
     const stored = (await t.repos.ledger.getTransaction(tx.id))!;
     expect(stored.splits.find((s) => s.account_id === checking.id)?.amount_cents).toBe(-700);

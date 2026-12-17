@@ -44,6 +44,8 @@ export interface EntryRowProps {
   onFocus?: (event: FocusEvent<HTMLTableRowElement>) => void;
   /** Reconciled mode: opens the un-reconcile confirmation (absent when not offered). */
   onUnreconcile?: () => void;
+  /** Offered with the error row when the transaction changed elsewhere: rebuilds the row. */
+  onReload?: () => void;
 }
 
 /** Hint shown while a reconciled transaction is edited. */
@@ -78,6 +80,7 @@ export function EntryRow({
   onKeyDown,
   onFocus,
   onUnreconcile,
+  onReload,
 }: EntryRowProps) {
   const errorId = useId();
   const hintId = useId();
@@ -353,6 +356,11 @@ export function EntryRow({
           <td role="gridcell" colSpan={span}>
             <div id={errorId}>
               <InlineAlert tone="error">{error.message}</InlineAlert>
+              {onReload !== undefined && (
+                <Button size="sm" onClick={onReload}>
+                  Reload
+                </Button>
+              )}
             </div>
           </td>
         </tr>

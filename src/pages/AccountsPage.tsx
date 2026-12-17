@@ -554,6 +554,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     setBusy(true);
     try {
       await setOpeningBalance(repos.ledger, Number(openingAccountId), openingDate, cents);
+      notifyAccountChange();
       setStatus(
         cents === 0 ? "Opening balance cleared." : `Opening balance set to ${formatCents(cents)}.`,
       );

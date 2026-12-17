@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { Button, Field, InlineAlert, Select } from "../../../components";
 import {
   businessTaxLineOptions,
+  carryTaxLine,
+  findTaxLineDef,
   listBusinesses,
   listCategoryPurposes,
   listPersonalTaxLineOptions,
@@ -39,8 +41,10 @@ export function CategoryFormFields({
 }: CategoryFormFieldsProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The purpose the form was opened with: whether "Needs review" is still offered.
-  const [openedAs] = useState(value.purpose);
+  // What the form was opened with: whether "Needs review" is still offered, and the line to give
+  // back when the first purpose is chosen again.
+  const [opened] = useState(value);
+  const openedAs = opened.purpose;
 
   useEffect(() => {
     let cancelled = false;
@@ -106,7 +110,74 @@ export function CategoryFormFields({
       text: `Current: ${number ? `line ${number} · ` : ""}${label}`,
     });
   }
-  const removesLine = ownLine && value.taxLine === "";
+  const stored = row?.stored_lines ?? [];
+  /** The lines this category may bring to a business, best first: that business's own comes first. */
+  const sourcesFor = (businessId: number) => [
+    ...stored.filter((l) => l.business_id === businessId),
+    ...(ownLine && row?.tax_line != null ? [row.tax_line] : []),
+    ...stored.filter((l) => l.business_id === null),
+    ...stored.filter((l) => l.business_id !== null && l.business_id !== businessId),
+    ...(row?.tax_line != null ? [row.tax_line] : []),
+  ];
+
+  /** The line to propose for another purpose, or "" when nothing stored has a place there. */
+  function lineFor(key: string): string {
+    if (key === opened.purpose) return opened.taxLine;
+    if (loaded === null) return "";
+    const next = keyToPurpose(key);
+    if (next.kind === "business") {
+      const form = loaded.businesses.find((b) => b.id === next.business_id)?.tax_treatment;
+      if (!form) return "";
+      for (const source of sourcesFor(next.business_id)) {
+        const carried = carryTaxLine(source, form, year);
+        if (carried !== null) return carried;
+      }
+      return "";
+    }
+    const own = stored.find(
+      (l) => l.code !== null && loaded.personal.some((o) => o.code === l.code),
+    );
+    return own?.code ?? "";
+  }
+
+  // Saving with None removes every stored line, shown before or not. An unchanged form stores only
+  // the name, and a business without a tax form keeps what is stored.
+  const changed = value.purpose !== opened.purpose || value.taxLine !== opened.taxLine;
+  const formMissing = business !== null && treatment === null;
+  /** Whether a stored line is the given line of the form shown, or lands on it. */
+  const landsOn = (l: (typeof stored)[number], key: string) =>
+    key !== "" &&
+    (l.code === key ||
+      l.line_key === key ||
+      (treatment !== null && carryTaxLine(l, treatment, year) === key));
+  const removed =
+    changed && !formMissing
+      ? stored.filter(
+          (l) =>
+            !landsOn(l, value.taxLine) &&
+            (value.purpose !== opened.purpose ||
+              ((value.taxLine === "" || !landsOn(l, opened.taxLine)) &&
+                (purpose.kind === "personal" ||
+                  l.business_id === null ||
+                  (purpose.kind === "business" && l.business_id === purpose.business_id)))),
+        )
+      : [];
+  const removedText = [
+    ...new Set(removed.map((l) => `${l.number ? `line ${l.number} · ` : ""}${l.label}`)),
+  ].join("; ");
+
+  // "Deductible meals" has no line of its own on some forms: say where it goes.
+  const chosen = treatment === null ? null : findTaxLineDef(treatment, value.taxLine);
+  const landedFrom =
+    chosen?.fallback === true
+      ? stored.find(
+          (l) =>
+            l.code !== null &&
+            l.label !== chosen.label &&
+            treatment !== null &&
+            carryTaxLine(l, treatment, year) === chosen.key,
+        )
+      : undefined;
   const reviewKeepsParent =
     value.purpose === REVIEW_KEY && parent !== null && parent.purpose.kind === "business";
   const parentBusiness =
@@ -125,7 +196,10 @@ export function CategoryFormFields({
       <Field label="Purpose">
         <Select
           value={value.purpose}
-          onChange={(event) => onChange({ purpose: event.currentTarget.value, taxLine: "" })}
+          onChange={(event) => {
+            const next = event.currentTarget.value;
+            onChange({ purpose: next, taxLine: lineFor(next) });
+          }}
         >
           <option value={PERSONAL_KEY}>{PERSONAL_LABEL}</option>
           {options.map((b) => (
@@ -174,10 +248,17 @@ export function CategoryFormFields({
           </Select>
         </Field>
       )}
-      {removesLine && row?.tax_line != null && (
+      {removed.length > 0 && (
         <InlineAlert tone="warning">
-          {`Saving with None removes its tax line (${row.tax_line.number ? `line ${row.tax_line.number} · ` : ""}${row.tax_line.label}).`}
+          {`Saving ${value.taxLine === "" ? "with None" : "also"} removes its tax line (${removedText}).`}
         </InlineAlert>
+      )}
+      {landedFrom !== undefined && chosen != null && treatment !== null && (
+        <p className="category-form__note">
+          {`${taxFormLabel(treatment)} has no separate line for “${landedFrom.label}”${
+            landedFrom.number ? ` (Schedule C line ${landedFrom.number})` : ""
+          }, so it goes on line ${chosen.lineNumber(year)}, ${chosen.label}.`}
+        </p>
       )}
       {reviewKeepsParent && (
         <InlineAlert tone="warning">

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useAccountChanges } from "../account-changes";
 import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import {
@@ -346,6 +347,7 @@ export function ImportPage({
   readWorkbook = readXlsxWorkbookRaw,
   onBusyChange,
 }: ImportPageProps) {
+  const { notify: notifyTransactionChange } = useAccountChanges();
   const [step, setStep] = useState<WizardStep>("pick");
   const [filePath, setFilePath] = useState<string | null>(null);
   const [contentHash, setContentHash] = useState<string>("");
@@ -936,6 +938,7 @@ export function ImportPage({
         })),
         on_progress: setCommitProgress,
       });
+      notifyTransactionChange();
 
       setStatusMessage(
         `Imported ${result.inserted_count} rows (${result.skipped_exact_duplicates} exact duplicates skipped, ${result.skipped_potential_duplicates} potential duplicates skipped).`,

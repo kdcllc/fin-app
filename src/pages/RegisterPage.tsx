@@ -10,6 +10,7 @@ import {
   CheckCheck,
   Copy,
   Pencil,
+  SquarePen,
   Plus,
   ListChecks,
   Split,
@@ -17,7 +18,9 @@ import {
   X,
 } from "lucide-react";
 import {
+  StaleTransactionError,
   TransactionNotFoundError,
+  assertTransactionUnchanged,
   deleteTransaction,
   formatLocalIsoDate,
   getRegister,
@@ -32,6 +35,7 @@ import {
   type Payee,
   type RegisterRow,
   type RegisterSummary,
+  type Transaction,
   type Repositories,
 } from "../core";
 import {
@@ -61,6 +65,7 @@ import { useAccountChangeSync } from "../account-changes";
 import { useBookReadOnly } from "../book-access";
 import { MoveSelectionBar } from "./categories/MoveSelectionBar";
 import { useCategoryMove } from "./categories/useCategoryMove";
+import { EditTransactionDialog } from "./transactions/EditTransactionDialog";
 import { AccountDetailsDialog } from "./accounts/AccountDetailsDialog";
 import { isProtected } from "./accounts/account-utils";
 import { EntryRow } from "./register/EntryRow";
@@ -118,6 +123,29 @@ interface BlankState {
 interface EditState extends BlankState {
   /** Signature of the draft as first opened, to detect unsaved changes. */
   original: string;
+  /** The transaction as the edit was opened (reconcile states follow this page's own toggles). */
+  snapshot: Transaction;
+  /** True while the shown error is the "changed somewhere else" conflict. */
+  stale?: boolean;
+}
+
+const STALE_MESSAGE = "This transaction was changed somewhere else.";
+
+/** The snapshot with this account's splits in `from` states moved to `to` (as the core does). */
+function withStates(
+  tx: Transaction,
+  accountId: number,
+  from: string[],
+  to: "n" | "c" | "y",
+): Transaction {
+  return {
+    ...tx,
+    splits: tx.splits.map((s) =>
+      s.account_id === accountId && from.includes(s.reconcile_state)
+        ? { ...s, reconcile_state: to }
+        : s,
+    ),
+  };
 }
 
 type EntryTarget = "new" | "edit";
@@ -249,6 +277,9 @@ export function RegisterPage({
   const [unreconcileConfirm, setUnreconcileConfirm] = useState<UnreconcileConfirm | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  /** The transaction open in the standard edit dialog. */
+  const [dialogTxId, setDialogTxId] = useState<number | null>(null);
+  const dialogRowRef = useRef<number | null>(null);
   /** Open dialogs per register action id; any open one counts in `dialogOpen`. */
   const [openActions, setOpenActions] = useState<Record<string, boolean>>({});
   const toggleInFlight = useRef(false);
@@ -466,13 +497,8 @@ export function RegisterPage({
     },
   });
 
-  /** The inline edit, only while its row is on screen. */
-  const activeEdit =
-    edit !== null &&
-    rows !== null &&
-    rows.some((row) => row.transaction_id === edit.draft.transactionId)
-      ? edit
-      : null;
+  /** The inline edit; an outside delete or move never takes it off the screen. */
+  const activeEdit = edit !== null && rows !== null ? edit : null;
   useEffect(() => {
     if (!focusEditDate.current || activeEdit === null || activeEdit.draft.reconciled) return;
     focusEditDate.current = false;
@@ -637,7 +663,11 @@ export function RegisterPage({
           apply();
         },
       });
-    } else apply();
+    } else {
+      // The edited row may fall outside the new dates; it is closed with them, as before.
+      setEdit(null);
+      apply();
+    }
   }
 
   function showAllDates() {
@@ -668,16 +698,26 @@ export function RegisterPage({
     });
   }
 
+  // After the dialog is gone: closing it first returns focus to the toolbar button.
+  useEffect(() => {
+    if (dialogTxId !== null || dialogRowRef.current === null) return;
+    focusRow(dialogRowRef.current);
+    dialogRowRef.current = null;
+  }, [dialogTxId]);
+
   // ---- draft updates -------------------------------------------------------------------
 
   function updateDraft(target: EntryTarget, change: (draft: Draft) => Draft) {
     if (target === "new") setBlank((s) => ({ draft: change(s.draft), error: null }));
-    else setEdit((s) => (s === null ? s : { ...s, draft: change(s.draft), error: null }));
+    else
+      setEdit((s) =>
+        s === null ? s : { ...s, draft: change(s.draft), error: null, stale: false },
+      );
   }
 
-  function setEntryError(target: EntryTarget, entryError: EntryError | null) {
+  function setEntryError(target: EntryTarget, entryError: EntryError | null, stale = false) {
     if (target === "new") setBlank((s) => ({ ...s, error: entryError }));
-    else setEdit((s) => (s === null ? s : { ...s, error: entryError }));
+    else setEdit((s) => (s === null ? s : { ...s, error: entryError, stale }));
   }
 
   function patchSplit(target: EntryTarget, key: number, patch: Partial<SplitDraft>) {
@@ -728,7 +768,46 @@ export function RegisterPage({
     clearMessages();
     setDeleteConfirmId(null);
     const draft = buildDraft(row, { forceSplit: split });
-    setEdit({ draft, original: draftSignature(draft), error: null });
+    setEdit({
+      draft,
+      original: draftSignature(draft),
+      error: null,
+      snapshot: { ...row.transaction },
+    });
+  }
+
+  /** Rebuilds the open edit from the stored transaction after a conflict. */
+  async function reloadEdit(transactionId: number) {
+    try {
+      const [fresh, freshPayees] = await Promise.all([
+        repos.ledger.getTransaction(transactionId),
+        repos.payees.list({ includeArchived: true }),
+      ]);
+      if (!mounted.current) return;
+      setPayees(freshPayees);
+      if (fresh === null) {
+        setEdit((s) =>
+          s === null
+            ? s
+            : {
+                ...s,
+                error: { field: null, message: "That transaction no longer exists." },
+                stale: false,
+              },
+        );
+      } else {
+        const base = draftFromTransaction(fresh, selectedId ?? 0, labelOf, {
+          forceSplit: edit?.draft.splitView ?? false,
+          today,
+        });
+        const freshPayee = freshPayees.find((p) => p.id === fresh.payee_id);
+        const draft = { ...base, payeeText: freshPayee?.name ?? "" };
+        setEdit({ draft, original: draftSignature(draft), error: null, snapshot: fresh });
+      }
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      if (mounted.current) setError(toUiErrorMessage(e));
+    }
   }
 
   function requestEdit(row: RegisterRow, split = false) {
@@ -810,7 +889,13 @@ export function RegisterPage({
     }
     saveInFlight.current = true;
     clearMessages();
+    let wroteTransaction = false;
     try {
+      const expected = target === "edit" && activeEdit !== null ? activeEdit.snapshot : undefined;
+      // Check the snapshot before a first-time payee is created.
+      if (expected !== undefined && state.draft.transactionId !== null) {
+        await assertTransactionUnchanged(repos.ledger, state.draft.transactionId, expected);
+      }
       const payee_id = await resolvePayeeId(result.payeeText);
       const input = {
         date: result.date,
@@ -824,12 +909,16 @@ export function RegisterPage({
       const transactionId = state.draft.transactionId;
       if (transactionId === null) {
         await postTransaction(repos.ledger, input);
+        wroteTransaction = true;
+        notifyAccountChange();
       } else {
-        const stored = await updateTransaction(repos.ledger, transactionId, input);
+        const stored = await updateTransaction(repos.ledger, transactionId, input, { expected });
         if (stored === null) {
           setEntryError(target, { field: null, message: "That transaction no longer exists." });
           return;
         }
+        wroteTransaction = true;
+        notifyAccountChange();
       }
       if (!mounted.current) return;
       if (transactionId === null) {
@@ -843,7 +932,13 @@ export function RegisterPage({
       }
       setRefresh((n) => n + 1);
     } catch (e) {
-      if (mounted.current) setEntryError(target, { field: null, message: toUiErrorMessage(e) });
+      if (mounted.current && !wroteTransaction) {
+        if (e instanceof StaleTransactionError) {
+          setEntryError(target, { field: null, message: STALE_MESSAGE }, true);
+        } else {
+          setEntryError(target, { field: null, message: toUiErrorMessage(e) });
+        }
+      }
     } finally {
       saveInFlight.current = false;
     }
@@ -869,15 +964,42 @@ export function RegisterPage({
 
   async function handleConfirmDelete(transactionId: number) {
     clearMessages();
+    const shown = rows?.find((r) => r.transaction_id === transactionId)?.transaction;
+    const opened = edit?.draft.transactionId === transactionId ? edit.snapshot : shown;
+    const expected = opened === undefined ? undefined : { ...opened };
     try {
-      await deleteTransaction(repos.ledger, transactionId);
+      await deleteTransaction(repos.ledger, transactionId, { expected });
+      notifyAccountChange();
+      if (!mounted.current) return;
       setDeleteConfirmId(null);
+      setEdit((s) => (s !== null && s.draft.transactionId === transactionId ? null : s));
       setStatus("Transaction deleted.");
       setRefresh((n) => n + 1);
     } catch (e) {
+      if (!mounted.current) return;
       setDeleteConfirmId(null);
-      setError(toUiErrorMessage(e));
+      if (e instanceof StaleTransactionError) {
+        setError(STALE_MESSAGE);
+        keepErrorOnReload.current = true;
+        setRefresh((n) => n + 1);
+      } else {
+        setError(toUiErrorMessage(e));
+      }
     }
+  }
+
+  /** Keeps the open edit's snapshot in step with this page's own reconcile-state writes. */
+  function patchSnapshot(
+    transactionId: number,
+    accountId: number,
+    from: string[],
+    to: "n" | "c" | "y",
+  ) {
+    setEdit((current) =>
+      current !== null && current.draft.transactionId === transactionId
+        ? { ...current, snapshot: withStates(current.snapshot, accountId, from, to) }
+        : current,
+    );
   }
 
   async function handleReconcileClick(row: RegisterRow) {
@@ -901,8 +1023,12 @@ export function RegisterPage({
         });
         return;
       }
-      await setCleared(repos.ledger, startedFor, row.transaction_id, row.reconcile_state === "n");
-      if (mounted.current) setRefresh((n) => n + 1);
+      const toCleared = row.reconcile_state === "n";
+      await setCleared(repos.ledger, startedFor, row.transaction_id, toCleared);
+      notifyAccountChange();
+      if (!mounted.current) return;
+      patchSnapshot(row.transaction_id, startedFor, ["n", "c"], toCleared ? "c" : "n");
+      setRefresh((n) => n + 1);
     } catch (e) {
       if (!mounted.current) return;
       setError(toUiErrorMessage(e));
@@ -927,7 +1053,9 @@ export function RegisterPage({
     clearMessages();
     try {
       const changed = await unreconcile(repos.ledger, selectedId, confirm.transactionId);
+      notifyAccountChange();
       if (!mounted.current) return;
+      patchSnapshot(confirm.transactionId, confirm.accountId, ["y"], "c");
       setUnreconcileConfirm(null);
       // The open edit was built as reconciled (locked): rebuild it from the reloaded transaction
       // (fresh amounts, date and states, now unlocked) and carry the typed payee, memo and
@@ -966,7 +1094,7 @@ export function RegisterPage({
           ghostKey: typed.ghostKey,
         };
         focusEditDate.current = true;
-        return { draft, original: draftSignature(base), error: null };
+        return { ...current, draft, original: draftSignature(base), error: null, stale: false };
       });
       setStatus(
         changed > 0
@@ -1002,6 +1130,7 @@ export function RegisterPage({
     unreconcileConfirm !== null ||
     discardPending !== null ||
     detailsOpen ||
+    dialogTxId !== null ||
     Object.values(openActions).some(Boolean);
 
   function setActionDialog(actionId: string, open: boolean) {
@@ -1015,6 +1144,7 @@ export function RegisterPage({
     clearMessages();
     setStatus(message);
     setRefresh((n) => n + 1);
+    notifyAccountChange();
   }
 
   function handleDetailsSaved(result: {
@@ -1078,6 +1208,7 @@ export function RegisterPage({
 
   function renderEntry(target: EntryTarget, state: BlankState, onUnreconcile?: () => void) {
     const totals = splitTotals(state.draft.splits);
+    const editState = target === "edit" ? (state as EditState) : null;
     return (
       <EntryRow
         prefix={target === "new" ? "New" : "Edit"}
@@ -1101,6 +1232,11 @@ export function RegisterPage({
         onKeyDown={(event) => onEntryKeyDown(target, event)}
         onFocus={target === "new" ? () => setBlankActive(true) : undefined}
         onUnreconcile={onUnreconcile}
+        onReload={
+          editState !== null && editState.stale === true && editState.error !== null
+            ? () => void reloadEdit(editState.draft.transactionId as number)
+            : undefined
+        }
       />
     );
   }
@@ -1220,6 +1356,19 @@ export function RegisterPage({
                   icon={<Pencil size={16} />}
                   disabled={selectedRow === null}
                   onClick={() => selectedRow !== null && requestEdit(selectedRow)}
+                />
+                <ToolbarButton
+                  label="Edit in dialog"
+                  icon={<SquarePen size={16} />}
+                  disabled={selectedRow === null || bookReadOnly || dialogOpen}
+                  onClick={() => {
+                    if (selectedRow === null) return;
+                    const id = selectedRow.transaction_id;
+                    guarded(() => {
+                      setEdit(null);
+                      setDialogTxId(id);
+                    });
+                  }}
                 />
                 <ToolbarButton
                   label="Delete"
@@ -1407,6 +1556,25 @@ export function RegisterPage({
         </>
       )}
 
+      {dialogTxId !== null && (
+        <EditTransactionDialog
+          repos={repos}
+          transactionId={dialogTxId}
+          onClose={() => {
+            dialogRowRef.current = dialogTxId;
+            setDialogTxId(null);
+          }}
+          onSaved={(savedId) => {
+            setDialogTxId(null);
+            clearMessages();
+            setStatus("Transaction updated.");
+            setSelectedTxId(savedId);
+            setRefresh((n) => n + 1);
+            notifyAccountChange();
+            dialogRowRef.current = savedId;
+          }}
+        />
+      )}
       {detailsOpen && selectedAccount !== null && (
         <AccountDetailsDialog
           key={selectedAccount.id}

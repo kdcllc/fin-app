@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useAccountChanges } from "../../account-changes";
 import {
   commitGnucashImport,
   planGnucashImport,
@@ -25,6 +26,7 @@ interface ImportOptions {
 
 /** Sqlite3 import state: account selection, date window, plan review and per-row approvals. */
 export function useGnuCashImport({ db, repos, bookPath, bookState, setBookState }: ImportOptions) {
+  const { notify: notifyTransactionChange } = useAccountChanges();
   // The persisted selection is the default; a local override keeps checkbox clicks immediate.
   const [selection, setSelection] = useState<string[] | null>(null);
   const importAccountGuids = selection ?? bookState?.importAccountGuids ?? [];
@@ -122,6 +124,7 @@ export function useGnuCashImport({ db, repos, bookPath, bookState, setBookState 
         list: importList,
         options: { accountGuids: importAccountGuids },
       });
+      notifyTransactionChange();
 
       const unreadableCount = importPlan.unreadable.length;
       const updatedCount = approvedUpdates.size;

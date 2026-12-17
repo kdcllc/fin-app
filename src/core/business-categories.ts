@@ -7,7 +7,8 @@
  */
 import type { BatchStatement } from "./db";
 import type { BusinessTaxLineKind } from "./business-tax-lines";
-import { findTaxLineDef, taxFormLabel } from "./business-tax-lines";
+import { crosswalkTaxLineCode, findTaxLineDef, taxFormLabel } from "./business-tax-lines";
+import type { TaxTreatment } from "./business-types";
 import { businessTaxLineOptions, loadExpenseTaxLineLookup } from "./business-tax";
 import { listCategoryBusiness } from "./business-finance";
 import { getBusiness } from "./businesses";
@@ -33,6 +34,16 @@ export interface CategoryTaxLine {
   from_account_id: number;
 }
 
+/** A tax line row stored on the category itself, whether or not its present purpose uses it. */
+export interface StoredCategoryLine {
+  /** The business a form line was chosen for; null for a line from `tax_lines`. */
+  business_id: number | null;
+  line_key: string | null;
+  code: string | null;
+  number: string | null;
+  label: string;
+}
+
 export interface CategoryPurposeRow {
   account_id: number;
   parent_id: number | null;
@@ -46,6 +57,7 @@ export interface CategoryPurposeRow {
   inherited: boolean;
   inherited_from: number | null;
   tax_line: CategoryTaxLine | null;
+  stored_lines: StoredCategoryLine[];
 }
 
 export interface CategoryForm {
@@ -131,6 +143,32 @@ export async function listCategoryPurposes(
     return null;
   };
 
+  const storedLines = (id: number): StoredCategoryLine[] => {
+    const out: StoredCategoryLine[] = businessLines
+      .filter((l) => l.account_id === id)
+      .map((l) => {
+        const def = findTaxLineDef(l.line_key.split(".")[0] as TaxTreatment, l.line_key);
+        return {
+          business_id: l.business_id,
+          line_key: l.line_key,
+          code: null,
+          number: def?.lineNumber(year) ?? null,
+          label: def?.label ?? l.line_key,
+        };
+      });
+    const line = lineById.get(mapped.get(id) ?? -1);
+    if (line !== undefined) {
+      out.push({
+        business_id: null,
+        line_key: null,
+        code: line.code,
+        number: line.line,
+        label: line.label,
+      });
+    }
+    return out;
+  };
+
   // The Expenses root is the heading above every category, not a category: drop it, so the
   // top-level categories are depth 0 with no parent.
   const rootAccount = accounts.find((a) => a.system_role === "root_expense");
@@ -189,6 +227,7 @@ export async function listCategoryPurposes(
       inherited: r.inherited_from !== null,
       inherited_from: r.inherited_from,
       tax_line: taxLine,
+      stored_lines: storedLines(r.account_id),
     });
   }
   return out;
@@ -203,6 +242,10 @@ interface PreparedLine {
   business_key: string | null;
   /** The `tax_lines.id` to store, or null. */
   tax_line_id: number | null;
+  /** The business has no tax form, so no line could be chosen: every stored line stays. */
+  keeps_stored?: boolean;
+  /** The Schedule C `tax_lines` row to keep: the one that lands on the chosen form line. */
+  keeps_line_id?: number;
 }
 
 async function prepareForm(repos: Repositories, form: CategoryForm): Promise<PreparedLine> {
@@ -210,7 +253,9 @@ async function prepareForm(repos: Repositories, form: CategoryForm): Promise<Pre
   if (purpose.kind === "business") {
     const business = await getBusiness(repos, purpose.business_id);
     if (!business) throw new ValidationError(`Business ${purpose.business_id} does not exist.`);
-    if (taxLine === null) return { business_key: null, tax_line_id: null };
+    if (taxLine === null) {
+      return { business_key: null, tax_line_id: null, keeps_stored: !business.tax_treatment };
+    }
     if (!business.tax_treatment) {
       throw new ValidationError(
         `${business.name} has no tax treatment set, so a tax line cannot be chosen.`,
@@ -278,8 +323,10 @@ function formStatements(
   if (purpose.kind === "business") out.push(move.setRule(account, purpose.business_id));
   else if (purpose.kind === "personal") out.push(move.setRule(account, null));
   else out.push(move.clearRule(account));
+  if (line.keeps_stored) return out;
   // The form replaces the whole line: the old purpose's line, the Schedule C row and the old line.
   out.push(move.deleteBusinessLines(account), move.deleteAccountLine(account));
+  if (line.keeps_line_id !== undefined) out.push(move.setAccountLine(account, line.keeps_line_id));
   if (purpose.kind === "business" && line.business_key !== null) {
     out.push(move.setBusinessLine(purpose.business_id, account, line.business_key));
   }
@@ -328,6 +375,24 @@ export async function updateCategory(
   }
   const name = requireName(form.name);
   const line = await prepareForm(repos, form);
+  if (line.business_key !== null) {
+    // "Deductible meals" on a form without that line stays known for the report and other forms.
+    const [mappings, taxLines] = await Promise.all([
+      repos.taxLines.listMappings(),
+      repos.taxLines.list({ includeArchived: true }),
+    ]);
+    const stored = mappings.find((m) => m.accountId === id);
+    const code = taxLines.find((l) => l.id === stored?.taxLineId)?.code;
+    const treatment = line.business_key.split(".")[0] as TaxTreatment;
+    if (
+      stored !== undefined &&
+      code !== undefined &&
+      isScheduleC(code) &&
+      crosswalkTaxLineCode(treatment, code)?.key === line.business_key
+    ) {
+      line.keeps_line_id = stored.taxLineId;
+    }
+  }
   const statements: BatchStatement[] = [];
   if (name !== existing.name) {
     const accounts = await repos.ledger.listAccounts();

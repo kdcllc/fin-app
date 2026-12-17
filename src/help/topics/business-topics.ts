@@ -222,7 +222,7 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "A line comes from your own choice for the item, or else from the tax line of its account. For 2026, Forms 1120 and 1120-S use the 2025 line numbers, so check them against the 2026 forms. The report does not cover K-1s, depreciation or balance sheets.",
+        text: 'A line comes from your own choice for the item, or else from the tax line of its account. For 2026, Forms 1120 and 1120-S use the 2025 line numbers, so check them against the 2026 forms. The report does not cover K-1s, depreciation or balance sheets. The exports end with a statement that lists what makes up an "other" line, such as **Other deductions** on Form 1065. Forms other than Schedule C have no line for meals, so meals go there at the full amount.',
       },
       {
         kind: "text",

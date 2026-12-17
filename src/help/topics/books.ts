@@ -18,12 +18,16 @@ export const BOOKS_TOPICS: readonly HelpTopic[] = [
           "Open **Accounts**, select an account and click **Open**. The register opens in its own tab.",
           "It shows the current month. Use **From date** and **To date**, or **Show all dates**, to see more. Balances still count earlier transactions.",
           "To add a transaction, fill in the blank row at the bottom and press Enter, or click **Add transaction**. Esc or **Cancel** discards it.",
-          "To change one, double-click its row, or select it and click **Edit**. Then press Enter. **Delete** removes it after you confirm. **Duplicate** copies it into the blank row.",
+          "To change one, double-click its row, or select it and click **Edit**. Then press Enter. **Delete** removes it after you confirm. **Edit in dialog** opens the same fields in a larger form. **Duplicate** copies it into the blank row.",
         ],
       },
       {
         kind: "text",
         text: "The two amount columns depend on the account. A bank account has **Deposit** and **Withdrawal**. A credit card has **Payment** and **Charge**. Bank and savings registers also have a **Check #** column.",
+      },
+      {
+        kind: "text",
+        text: "If a transaction changes on another page while you are editing it, saving is refused and says **This transaction was changed somewhere else.** Your typed text stays until you click **Reload**, which shows the stored version.",
       },
       { kind: "heading", text: "Split a transaction" },
       {
@@ -108,7 +112,7 @@ export const BOOKS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Payments" },
       {
         kind: "text",
-        text: "The **Payments** page opens on the current month. Click **Quick add (N)**, fill in the **Record payment** form with the payee, account, category, date and amount, then click **Save**. Filter by account, category and amount to find one. A reconciled payment can change only its category, payee and memo, and cannot be deleted until you un-reconcile it in the register.",
+        text: "The **Payments** page opens on the current month. Click **Quick add (N)**, enter the payee, account, category, date and amount, then click **Save payment**. Choosing a payee fills in its usual account and category. **Edit** opens the same form for a payment. Filter by account, category and amount to find one. A reconciled payment can change only its category, payee and memo, and cannot be deleted until you un-reconcile it in the register.",
       },
     ],
     related: ["register", "reports"],
