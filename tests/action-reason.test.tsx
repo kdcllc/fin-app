@@ -66,32 +66,30 @@ describe("Merge payees reason", () => {
     await t.repos.payees.insert({ name: "Alpha Supply" });
     await t.repos.payees.insert({ name: "Beta Hardware" });
     render(<EntityManagementPage repos={t.repos} />);
-    await screen.findAllByRole("option", { name: "Beta Hardware" }, { timeout: 10_000 });
-    return userEvent.setup();
+    const user = userEvent.setup();
+    // Neither payee has transactions, so list entities without activity.
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Show entities without activity" }),
+    );
+    await user.click(await screen.findByRole("option", { name: "Alpha Supply" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Merge into another payee" }));
+    return user;
   }
 
   it(
-    "explains each blocked case and clears when the merge is available",
+    "explains the blocked case and clears when the merge is available",
     { timeout: 20_000 },
     async () => {
       const user = await setup();
       const button = screen.getByRole("button", { name: "Merge payees" }) as HTMLButtonElement;
       expect(button.disabled).toBe(true);
-      expect(describedBy(button)?.textContent).toBe(
-        "Choose the payee to keep and the one to merge into it.",
-      );
+      expect(describedBy(button)?.textContent).toBe("Choose the payee to merge into.");
 
-      await user.selectOptions(screen.getByLabelText("Survivor"), "Alpha Supply");
-      expect(describedBy(button)?.textContent).toBe(
-        "Choose the payee to keep and the one to merge into it.",
-      );
-      await user.selectOptions(screen.getByLabelText("Source to merge"), "Alpha Supply");
-      expect(describedBy(button)?.textContent).toBe("Choose two different payees.");
-
-      await user.selectOptions(screen.getByLabelText("Source to merge"), "Beta Hardware");
+      await user.selectOptions(screen.getByLabelText("Merge into"), "Beta Hardware");
       expect(button.disabled).toBe(false);
       expect(button.hasAttribute("aria-describedby")).toBe(false);
-      expect(screen.queryByText("Choose two different payees.")).toBeNull();
+      expect(screen.queryByText("Choose the payee to merge into.")).toBeNull();
     },
   );
 });

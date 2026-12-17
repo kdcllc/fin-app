@@ -82,7 +82,24 @@ export const START_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "You can also add categories and payees under **Manage Entities**, on the **Categories** and **Payees** tabs. A payee is the person or shop you paid or who paid you.",
+        text: "You can also add categories and payees under **Manage Entities**, on the **Categories** and **Payees** tabs. A payee is the person or shop you paid or who paid you. Select an entry to see its transactions beside the list, and double-click an entry or a transaction to edit it. To put a category inside another one, add it on the **Accounts** page.",
+      },
+      { kind: "heading", text: "Move transactions to another category" },
+      {
+        kind: "steps",
+        items: [
+          "Tick the transactions on **Payments** or in the details on **Manage Entities**. In an account's register, click **Select** first.",
+          "Click **Move to category…** and choose the category. The window shows the count, the total, the years and what will be skipped.",
+          "Confirm. **Undo** in the message puts everything back.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "Reconciled transactions move too, because only the category changes. A split payment is skipped unless you move its part from inside a category.",
+      },
+      {
+        kind: "text",
+        text: "To empty a whole category, select it on **Manage Entities** and use **Merge into…** under **More actions**. Its transactions move, it is closed, and later imports use the category you merged it into.",
       },
       {
         kind: "note",

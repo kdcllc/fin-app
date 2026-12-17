@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { cx } from "./cx";
 import { sortRows, type SortDirection } from "./sort-rows";
@@ -37,6 +37,20 @@ export interface DataTableProps<Row> {
    */
   sort?: DataTableSort | null;
   onSortChange?: (sort: DataTableSort | null) => void;
+  /**
+   * Optional checkbox column. Pass `checkedIds` and `onCheckedChange` together; checking never
+   * changes the row selection. The header box checks or clears every shown row, and Shift+click
+   * checks or clears the range from the last clicked row.
+   */
+  checkedIds?: ReadonlySet<string>;
+  onCheckedChange?: (ids: Set<string>) => void;
+  /** Accessible name of a row's checkbox. */
+  checkLabel?: (row: Row) => string;
+  /**
+   * Optional: double-click on a row, or Enter on a focused row, opens it. Clicks on a checkbox,
+   * button or link never do. Without it Enter only selects, as before.
+   */
+  onOpen?: (id: string, row: Row) => void;
 }
 
 export function DataTable<Row>({
@@ -50,6 +64,10 @@ export function DataTable<Row>({
   className,
   sort,
   onSortChange,
+  checkedIds,
+  onCheckedChange,
+  checkLabel,
+  onOpen,
   "aria-label": ariaLabel,
 }: DataTableProps<Row>) {
   const [internalSort, setInternalSort] = useState<DataTableSort | null>(null);
@@ -87,6 +105,7 @@ export function DataTable<Row>({
     else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       select(getRowId(rows[index]), rows[index]);
+      if (event.key === "Enter") onOpen?.(getRowId(rows[index]), rows[index]);
       return;
     } else return;
     event.preventDefault();
@@ -94,6 +113,42 @@ export function DataTable<Row>({
     select(getRowId(row), row);
     const tbody = event.currentTarget.parentElement;
     (tbody?.children[next] as HTMLElement | undefined)?.focus();
+  }
+
+  const checkable = checkedIds !== undefined && onCheckedChange !== undefined;
+  // The row id, not its position: a sort or filter moves rows.
+  const lastChecked = useRef<string | null>(null);
+  const allBox = useRef<HTMLInputElement>(null);
+  const shownChecked = checkable ? rows.filter((r) => checkedIds.has(getRowId(r))).length : 0;
+  const allChecked = rows.length > 0 && shownChecked === rows.length;
+  const someChecked = shownChecked > 0 && !allChecked;
+  useEffect(() => {
+    if (allBox.current) allBox.current.indeterminate = someChecked;
+  }, [someChecked]);
+
+  function toggleAll() {
+    if (!checkable) return;
+    const next = new Set(checkedIds);
+    for (const r of rows) {
+      if (allChecked) next.delete(getRowId(r));
+      else next.add(getRowId(r));
+    }
+    lastChecked.current = null;
+    onCheckedChange(next);
+  }
+
+  function toggleRow(index: number, on: boolean, range: boolean) {
+    if (!checkable) return;
+    const next = new Set(checkedIds);
+    const anchor = range ? rows.findIndex((r) => getRowId(r) === lastChecked.current) : -1;
+    const from = anchor === -1 ? index : anchor;
+    const [lo, hi] = from <= index ? [from, index] : [index, from];
+    for (let i = lo; i <= hi; i += 1) {
+      if (on) next.add(getRowId(rows[i]));
+      else next.delete(getRowId(rows[i]));
+    }
+    lastChecked.current = getRowId(rows[index]);
+    onCheckedChange(next);
   }
 
   const tabbableIndex = Math.max(
@@ -109,12 +164,25 @@ export function DataTable<Row>({
         aria-rowcount={rows.length + 1}
       >
         <colgroup>
+          {checkable && <col className="ui-col--check" />}
           {columns.map((col) => (
             <col key={col.id} className={`ui-col--${col.width ?? "fill"}`} />
           ))}
         </colgroup>
         <thead>
           <tr>
+            {checkable && (
+              <th scope="col" className="ui-table__check">
+                <input
+                  ref={allBox}
+                  type="checkbox"
+                  aria-label={`Select all rows in ${ariaLabel}`}
+                  checked={allChecked}
+                  disabled={rows.length === 0}
+                  onChange={toggleAll}
+                />
+              </th>
+            )}
             {columns.map((col) => {
               const sortable = col.sortValue !== undefined;
               const direction = activeSort?.columnId === col.id ? activeSort.direction : null;
@@ -178,8 +246,34 @@ export function DataTable<Row>({
                     return;
                   select(id, row);
                 }}
+                onDoubleClick={
+                  onOpen === undefined
+                    ? undefined
+                    : (event) => {
+                        if (
+                          (event.target as HTMLElement).closest(
+                            "button, a, input, select, textarea",
+                          )
+                        )
+                          return;
+                        onOpen(id, row);
+                      }
+                }
                 onKeyDown={(event) => onRowKeyDown(event, index)}
               >
+                {checkable && (
+                  <td className="ui-table__check">
+                    <input
+                      type="checkbox"
+                      aria-label={checkLabel ? checkLabel(row) : "Select row"}
+                      checked={checkedIds.has(id)}
+                      onChange={() => {}}
+                      onClick={(event) =>
+                        toggleRow(index, event.currentTarget.checked, event.shiftKey)
+                      }
+                    />
+                  </td>
+                )}
                 {columns.map((col) => (
                   <td key={col.id} className={`ui-align--${col.align ?? "start"}`}>
                     {col.cell(row)}

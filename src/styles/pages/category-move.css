@@ -1,0 +1,93 @@
+/* Move to category: dialog, selection bar. Tokens only. */
+.category-move-dialog {
+  inline-size: min(34rem, 94vw);
+}
+
+.category-move__label {
+  display: block;
+  margin-block-end: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.category-move__list {
+  margin-block: var(--space-2) var(--space-3);
+  max-block-size: 12rem;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.category-move__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.category-move__option:hover {
+  background: var(--color-hover);
+}
+
+.category-move__option:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.category-move__none {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--color-text-muted, inherit);
+}
+
+.category-move__plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.category-move__plan p,
+.category-move__skips {
+  margin: 0;
+}
+
+.category-move__skips {
+  padding-inline-start: var(--space-5);
+}
+
+.category-move__note {
+  font-size: var(--text-sm);
+}
+
+/* Reserves the bar's height even when empty; sticks to the top of the scrolling area. */
+.category-move-slot {
+  position: sticky;
+  top: 0;
+  /* Above the sticky table headers, which come later and would paint over it. */
+  z-index: calc(var(--z-sticky) + 1);
+  display: flex;
+  align-items: center;
+  min-block-size: 3rem;
+  padding-inline: var(--space-3);
+  margin-block-end: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.category-move-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  inline-size: 100%;
+}
+
+.category-move-bar__count {
+  font-weight: 600;
+}
+
+.category-move-bar__hint {
+  font-size: var(--text-sm);
+}

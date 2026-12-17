@@ -4,6 +4,7 @@
  * ledger; `commitFullGnucashImport` applies it in one atomic batch.
  * All SQL lives in `repositories/ledger.ts`.
  */
+import { loadMergeRedirects, mergeRedirectReason } from "./category-move";
 import { isStorableDigitCheckNumber } from "./check-number";
 import type {
   AccountSubtype,
@@ -49,6 +50,12 @@ export interface FullImportAccountPlan {
   ledger_type: AccountType | null;
   subtype: string | null;
   ledger_account_id: number | null;
+  /**
+   * The account new splits and new subcategories post to when it differs from
+   * `ledger_account_id`: the merge target of a closed, merged category. The GUID link is still
+   * written to `ledger_account_id`.
+   */
+  posting_account_id?: number | null;
   parent_guid: string | null;
   reparented: boolean;
   archived: boolean;
@@ -504,6 +511,22 @@ export async function planFullGnucashImport(
     applyMatch(account.guid, suggestion.finEntityId, "suggested", suggestion.reason);
   }
 
+  // --- Merged categories: a closed, merged category posts to its target -------------------
+  const redirects = await loadMergeRedirects(repos);
+  for (const plan of plans.values()) {
+    if (
+      (plan.action !== "reuse" && plan.action !== "match") ||
+      plan.ledger_type !== "EXPENSE" ||
+      plan.ledger_account_id === null
+    ) {
+      continue;
+    }
+    const target = redirects.get(plan.ledger_account_id);
+    if (target === undefined) continue;
+    plan.posting_account_id = target.id;
+    plan.reason = mergeRedirectReason(target);
+  }
+
   // --- R4 parents ---------------------------------------------------------------
   for (const account of bookAccounts) {
     const plan = plans.get(account.guid);
@@ -929,7 +952,7 @@ export async function commitFullGnucashImport(
     if (account.ledger_account_id === null) {
       throw new ValidationError(`Account ${account.full_path} has no fin-app account.`);
     }
-    return { account_id: account.ledger_account_id };
+    return { account_id: account.posting_account_id ?? account.ledger_account_id };
   }
 
   const accounts: GnucashBookImportInput["accounts"] = [];

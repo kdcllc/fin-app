@@ -4,6 +4,7 @@ import type {
   ModuleAssistant,
   ModuleCard,
   ModuleCategorySetting,
+  ModuleCategoryTab,
   ModulePage,
   ModuleRegisterAction,
   ModuleSettingsSection,
@@ -31,6 +32,11 @@ export function registerActions(modules: readonly AppModule[]): ModuleRegisterAc
 
 export function categorySettings(modules: readonly AppModule[]): ModuleCategorySetting[] {
   return modules.flatMap((m) => m.categorySettings ?? []);
+}
+
+/** The first module's tab support for the Categories tab of Manage Entities, or null. */
+export function categoryTab(modules: readonly AppModule[]): ModuleCategoryTab | null {
+  return categorySettings(modules).find((c) => c.tab !== undefined)?.tab ?? null;
 }
 
 export function assistants(modules: readonly AppModule[]): ModuleAssistant[] {

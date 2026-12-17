@@ -46,6 +46,9 @@ import {
   type Repositories,
 } from "../core";
 import { useAccountChangeSync } from "../account-changes";
+import { useBookReadOnly } from "../book-access";
+import { MoveSelectionBar } from "./categories/MoveSelectionBar";
+import { useCategoryMove } from "./categories/useCategoryMove";
 
 interface PaymentsPageProps {
   repos: Repositories;
@@ -213,7 +216,17 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
     }
   }, [repos, windowFrom, windowTo, windowValid]);
   // An account closed, renamed or reopened in another tab must not stay offered here.
-  useAccountChangeSync(() => void reloadAll());
+  const notifyAccountChange = useAccountChangeSync(() => void reloadAll());
+  const readOnly = useBookReadOnly();
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const categoryMove = useCategoryMove({
+    repos,
+    onChanged: async () => {
+      setChecked(new Set());
+      await reloadAll();
+      notifyAccountChange();
+    },
+  });
 
   const handleOpenQuickAdd = useCallback(async () => {
     setError(null);
@@ -355,6 +368,19 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
   const totalCents = useMemo(
     () => visiblePayments.reduce((sum, payment) => sum + payment.amount_cents, 0),
     [visiblePayments],
+  );
+  // Only rows currently shown stay selected: a filter, period or data change prunes the rest.
+  const checkedShown = useMemo(
+    () => new Set(visiblePayments.map((p) => String(p.id)).filter((id) => checked.has(id))),
+    [visiblePayments, checked],
+  );
+  if (checkedShown.size !== checked.size) setChecked(checkedShown);
+  const checkedTotalCents = useMemo(
+    () =>
+      visiblePayments
+        .filter((p) => checkedShown.has(String(p.id)))
+        .reduce((sum, p) => sum + p.amount_cents, 0),
+    [visiblePayments, checkedShown],
   );
   const periodLabel =
     period.kind === "month"
@@ -747,11 +773,32 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
               {visiblePayments.length} {visiblePayments.length === 1 ? "payment" : "payments"} ·{" "}
               <Money cents={totalCents} />
             </p>
+            {!readOnly && (
+              <MoveSelectionBar
+                count={checkedShown.size}
+                totalCents={checkedTotalCents}
+                onMove={() =>
+                  categoryMove.openMove({
+                    // A payment's id is its transaction's id.
+                    transactionIds: [...checkedShown].map(Number),
+                  })
+                }
+                onClear={() => setChecked(new Set())}
+              />
+            )}
             <DataTable
               aria-label="Payments"
               columns={columns}
               rows={visiblePayments}
               getRowId={(payment) => String(payment.id)}
+              {...(readOnly
+                ? {}
+                : {
+                    checkedIds: checkedShown,
+                    onCheckedChange: setChecked,
+                    checkLabel: (payment: Payment) =>
+                      `Select payment on ${payment.date} to ${payeeNameById.get(payment.payee_id) ?? "payee"}`,
+                  })}
               zebra
               sort={tableSort}
               onSortChange={handleSortChange}
@@ -783,6 +830,7 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
         )}
       </Card>
 
+      {categoryMove.element}
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Delete payment"

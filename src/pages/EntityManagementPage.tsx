@@ -1,5 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DatabaseLockedError,
   listActivityYears,
@@ -19,80 +18,62 @@ import {
   type Repositories,
 } from "../core";
 import {
-  ActionReason,
-  Button,
-  Card,
-  Checkbox,
   ConfirmDialog,
-  DataTable,
-  Dialog,
-  EmptyState,
-  Field,
   InlineAlert,
-  Money,
   PageHeader,
-  Select,
-  Spinner,
   TabPanel,
   Tabs,
-  TextInput,
-  Toolbar,
-  ToolbarButton,
-  type DataTableColumn,
-  type TabItem,
   Toast,
   TOAST_LONG_DURATION_MS,
+  type TabItem,
 } from "../components";
-import { formatPeriodLabel, matchesSearch } from "./entities/entity-search";
-import { EntitySearchBox } from "./entities/EntitySearchBox";
+import { formatPeriodLabel } from "./entities/entity-search";
 import { EntityPeriodControl } from "./entities/EntityPeriodControl";
-import { EntityTransactionsPane } from "./entities/EntityTransactionsPane";
+import { AccountsTab } from "./entities/AccountsTab";
+import { CategoriesTab } from "./entities/CategoriesTab";
+import { PayeesTab } from "./entities/PayeesTab";
+import {
+  CategoryFormDialog,
+  MergePayeeDialog,
+  PayeeFormDialog,
+} from "./entities/EntityFormDialogs";
+import {
+  EMPTY_CATEGORY_FORM,
+  EMPTY_PAYEE_FORM,
+  type CategoryFormState,
+  type PayeeFormState,
+} from "./entities/entity-forms";
+import { ALL_TIME, type EntityActivityView, type EntityTabCommon } from "./entities/entity-list";
+import { KIND_LABEL, type EntityKind, type EntitySortKey } from "./entities/entity-types";
 import { AccountDetailsDialog, type AccountDetailsTarget } from "./accounts/AccountDetailsDialog";
 import { CloseAccountDialog } from "./accounts/CloseAccountDialog";
 import { useBookReadOnly } from "../book-access";
 import { useAccountChangeSync } from "../account-changes";
-import { ModuleSlot } from "../modules/ModuleSlot";
 import { INSTALLED_MODULES } from "../modules/installed";
-import { categorySettings } from "../modules/registry";
+import { categorySettings, categoryTab } from "../modules/registry";
+import type { CategoryGrouping, OpenPage } from "../modules/types";
+import { useCategoryMerge } from "./categories/useCategoryMerge";
 import { useActiveModules } from "../modules/use-active-modules";
-import { describeSubtype } from "./accounts/account-utils";
 
-const READ_ONLY_TITLE = "This book is read-only.";
 const ACCOUNT_PARENT_TYPES = ["ASSET", "LIABILITY"] as const;
 
 interface EntityManagementPageProps {
   repos: Repositories;
+  /** Opens another page of the app; the form links to Business settings when it is given. */
+  onOpenPage?: OpenPage;
 }
-
-/** A list row plus its activity in the selected period (null = no activity). */
-type WithActivity<T> = T & { activity: EntityActivity | null };
 
 type ActivityState =
   | { key: string; status: "ready"; summary: EntityActivitySummary }
   | { key: string; status: "error"; message: string };
 
-const ALL_TIME: EntityPeriod = { kind: "all" };
-
 type LoadState = "idle" | "loading";
-type EntityKind = "payee" | "account" | "category";
 
 const ENTITY_TABS: TabItem[] = [
   { id: "payee", label: "Payees", pinned: true },
   { id: "account", label: "Accounts", pinned: true },
   { id: "category", label: "Categories", pinned: true },
 ];
-
-const KIND_PLURAL: Record<EntityKind, string> = {
-  payee: "payees",
-  account: "accounts",
-  category: "categories",
-};
-
-const KIND_LABEL: Record<EntityKind, string> = {
-  payee: "payee",
-  account: "account",
-  category: "category",
-};
 
 interface PendingDelete {
   kind: EntityKind;
@@ -101,24 +82,6 @@ interface PendingDelete {
 }
 
 const TABS_ID_PREFIX = "entities";
-
-function tableLabel(kind: EntityKind): string {
-  return KIND_PLURAL[kind].replace(/^./, (c) => c.toUpperCase());
-}
-
-interface PayeeFormState {
-  editingId: number | null;
-  name: string;
-  defaultAccountId: string;
-  defaultCategoryId: string;
-  notes: string;
-}
-
-interface CategoryFormState {
-  editingId: number | null;
-  name: string;
-  parentId: string;
-}
 
 function toUiErrorMessage(error: unknown): string {
   if (error instanceof ValidationError) return error.message;
@@ -133,27 +96,22 @@ function toUiErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The Uncategorized system category; a book without one simply has none to show. */
+async function loadUncategorized(repos: Repositories): Promise<LedgerAccount | null> {
+  try {
+    return await repos.ledger.getSystemAccount("uncategorized");
+  } catch {
+    return null;
+  }
+}
+
 function parseOptionalId(raw: string): number | null {
   if (raw === "") return null;
   const value = Number.parseInt(raw, 10);
   return Number.isInteger(value) ? value : null;
 }
 
-const EMPTY_PAYEE_FORM: PayeeFormState = {
-  editingId: null,
-  name: "",
-  defaultAccountId: "",
-  defaultCategoryId: "",
-  notes: "",
-};
-
-const EMPTY_CATEGORY_FORM: CategoryFormState = {
-  editingId: null,
-  name: "",
-  parentId: "",
-};
-
-export function EntityManagementPage({ repos }: EntityManagementPageProps) {
+export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPageProps) {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -164,6 +122,14 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     () => categorySettings(INSTALLED_MODULES.filter((m) => activeIds.has(m.id))),
     [activeIds],
   );
+  const moduleTab = useMemo(
+    () => categoryTab(INSTALLED_MODULES.filter((m) => activeIds.has(m.id))),
+    [activeIds],
+  );
+  const [grouping, setGrouping] = useState<{ tab: unknown; value: CategoryGrouping } | null>(null);
+  const [groupingFailed, setGroupingFailed] = useState(false);
+  const [groupVersion, setGroupVersion] = useState(0);
+  const [revealKey, setRevealKey] = useState(0);
   // Short text per setting and category id; refreshed after the list or a setting changes.
   const [settingLabels, setSettingLabels] = useState<Map<string, ReadonlyMap<number, string>>>(
     new Map(),
@@ -173,6 +139,7 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   const [formDialog, setFormDialog] = useState<Exclude<EntityKind, "account"> | null>(null);
   const [accountTarget, setAccountTarget] = useState<AccountDetailsTarget | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [mergeSource, setMergeSource] = useState<Payee | null>(null);
   const [closeTarget, setCloseTarget] = useState<{
     kind: EntityKind;
     account: LedgerAccount;
@@ -182,6 +149,8 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   const [payees, setPayees] = useState<Payee[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [uncategorized, setUncategorized] = useState<LedgerAccount | null>(null);
+  const [loadFailure, setLoadFailure] = useState<string | null>(null);
 
   const [payeeForm, setPayeeForm] = useState<PayeeFormState>(EMPTY_PAYEE_FORM);
   const [categoryForm, setCategoryForm] = useState<CategoryFormState>(EMPTY_CATEGORY_FORM);
@@ -190,6 +159,11 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     payee: "",
     account: "",
     category: "",
+  });
+  const [sortKeys, setSortKeys] = useState<Record<EntityKind, EntitySortKey>>({
+    payee: "name",
+    account: "name",
+    category: "name",
   });
   const [selectedIds, setSelectedIds] = useState<Record<EntityKind, number | null>>({
     payee: null,
@@ -217,97 +191,11 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         }
       : null;
   }, [shownActivity]);
-  const sectionRef = useRef<HTMLElement>(null);
-
-  const [mergeSurvivorId, setMergeSurvivorId] = useState<string>("");
-  const [mergeSourceId, setMergeSourceId] = useState<string>("");
-  const mergeReasonId = useId();
-  const mergeReason =
-    mergeSurvivorId === "" || mergeSourceId === ""
-      ? "Choose the payee to keep and the one to merge into it."
-      : mergeSurvivorId === mergeSourceId
-        ? "Choose two different payees."
-        : null;
-
-  const activePayees = useMemo(() => payees.filter((payee) => !payee.archived), [payees]);
-  const categoryNames = useMemo(
-    () => new Map(categories.map((category) => [category.id, category.name])),
-    [categories],
-  );
-
-  /** Period-scoped list: entities with activity first, then (optionally) the rest. */
-  function scope<T extends { id: number }>(
-    list: T[],
-    map: Map<number, EntityActivity> | undefined,
-  ): Array<WithActivity<T>> {
-    if (!map) return [];
-    const active = list.filter((e) => map.has(e.id));
-    const rest = showInactive ? list.filter((e) => !map.has(e.id)) : [];
-    return [
-      ...active.map((e) => ({ ...e, activity: map.get(e.id) ?? null })),
-      ...rest.map((e) => ({ ...e, activity: null })),
-    ];
-  }
-  const scopedPayees = useMemo(
-    () => scope(payees, activityMaps?.payee),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [payees, activityMaps, showInactive],
-  );
-  const visibleCategories = useMemo(
-    () => (showClosed.category ? categories : categories.filter((category) => !category.archived)),
-    [categories, showClosed.category],
-  );
-  const scopedCategories = useMemo(
-    () => scope(visibleCategories, activityMaps?.category),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleCategories, activityMaps, showInactive],
-  );
-  const filteredPayees = useMemo(
-    () => scopedPayees.filter((payee) => matchesSearch(queries.payee, [payee.name])),
-    [scopedPayees, queries.payee],
-  );
-  const filteredAccounts = useMemo(
-    () =>
-      accounts.filter(
-        (account) =>
-          (showClosed.account || !account.archived) &&
-          matchesSearch(queries.account, [account.name, account.last4]),
-      ),
-    [accounts, queries.account, showClosed.account],
-  );
-  const filteredCategories = useMemo(
-    () =>
-      scopedCategories.filter((category) =>
-        matchesSearch(queries.category, [
-          category.name,
-          category.parent_id === null ? null : categoryNames.get(category.parent_id),
-          ...activeSettings.map((s) => settingLabels.get(s.id)?.get(category.id) ?? null),
-        ]),
-      ),
-    [scopedCategories, categoryNames, queries.category, activeSettings, settingLabels],
-  );
-
-  /** The selected entity's name, or null when nothing is selected or it no longer exists. */
-  function selectedName(kind: EntityKind): string | null {
-    const id = selectedIds[kind];
-    if (id === null) return null;
-    const list: Array<{ id: number; name: string }> =
-      kind === "payee" ? payees : kind === "account" ? accounts : categories;
-    return list.find((entity) => entity.id === id)?.name ?? null;
-  }
-
-  function selectEntity(kind: EntityKind, id: number) {
-    setSelectedIds((current) => ({ ...current, [kind]: id }));
-  }
-
-  function closePane(kind: EntityKind) {
-    // Move focus back to the selected row before the pane unmounts.
-    const row = sectionRef.current?.querySelector<HTMLElement>(
-      `table[aria-label="${tableLabel(kind)}"] tr[aria-selected="true"]`,
-    );
-    row?.focus();
-    setSelectedIds((current) => ({ ...current, [kind]: null }));
-  }
+  const activityView = (kind: "payee" | "category"): EntityActivityView => ({
+    map: activityMaps?.[kind],
+    loading: activityNow === null,
+    error: activityNow?.status === "error" ? activityNow.message : null,
+  });
 
   /** `quiet` reloads for a change made elsewhere: no spinner, and any message stays. */
   async function reloadEntities(quiet = false) {
@@ -316,17 +204,23 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       setError(null);
     }
     try {
-      const [nextPayees, nextAccounts, nextCategories] = await Promise.all([
+      const [nextPayees, nextAccounts, nextCategories, nextUncategorized] = await Promise.all([
         repos.payees.list({ includeArchived: true }),
         repos.accounts.list({ includeArchived: true }),
         repos.categories.list({ includeArchived: true }),
+        loadUncategorized(repos),
       ]);
       setPayees(nextPayees);
       setAccounts(nextAccounts);
       setCategories(nextCategories);
+      setUncategorized(nextUncategorized);
+      setLoadFailure(null);
       setActivityVersion((n) => n + 1);
     } catch (e) {
-      if (!quiet) setError(toUiErrorMessage(e));
+      if (!quiet) {
+        setError(toUiErrorMessage(e));
+        setLoadFailure(toUiErrorMessage(e));
+      }
     } finally {
       setLoadState("idle");
     }
@@ -349,6 +243,25 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     };
   }, [activeSettings, repos, categories, settingVersion]);
 
+  // Groups and tax lines of the categories, from the module that sorts them.
+  useEffect(() => {
+    if (moduleTab === null) return;
+    let cancelled = false;
+    moduleTab.load(repos).then(
+      (value) => {
+        if (cancelled) return;
+        setGrouping({ tab: moduleTab, value });
+        setGroupingFailed(false);
+      },
+      () => {
+        if (!cancelled) setGroupingFailed(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [moduleTab, repos, categories, groupVersion]);
+
   const notifyAccountChange = useAccountChangeSync(() => void reloadEntities(true));
 
   useEffect(() => {
@@ -356,18 +269,23 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
 
     (async () => {
       try {
-        const [nextPayees, nextAccounts, nextCategories] = await Promise.all([
+        const [nextPayees, nextAccounts, nextCategories, nextUncategorized] = await Promise.all([
           repos.payees.list({ includeArchived: true }),
           repos.accounts.list({ includeArchived: true }),
           repos.categories.list({ includeArchived: true }),
+          loadUncategorized(repos),
         ]);
         if (cancelled) return;
 
         setPayees(nextPayees);
         setAccounts(nextAccounts);
         setCategories(nextCategories);
+        setUncategorized(nextUncategorized);
       } catch (e) {
-        if (!cancelled) setError(toUiErrorMessage(e));
+        if (!cancelled) {
+          setError(toUiErrorMessage(e));
+          setLoadFailure(toUiErrorMessage(e));
+        }
       } finally {
         if (!cancelled) setLoadState("idle");
       }
@@ -434,21 +352,17 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
 
   async function submitPayeeForm() {
     const ok = await run(async () => {
+      const values = {
+        name: payeeForm.name,
+        default_account_id: parseOptionalId(payeeForm.defaultAccountId),
+        default_category_id: parseOptionalId(payeeForm.defaultCategoryId),
+        notes: payeeForm.notes.trim() === "" ? null : payeeForm.notes,
+      };
       if (payeeForm.editingId === null) {
-        await repos.payees.insert({
-          name: payeeForm.name,
-          default_account_id: parseOptionalId(payeeForm.defaultAccountId),
-          default_category_id: parseOptionalId(payeeForm.defaultCategoryId),
-          notes: payeeForm.notes.trim() === "" ? null : payeeForm.notes,
-        });
+        await repos.payees.insert(values);
         setStatus("Payee created.");
       } else {
-        await repos.payees.update(payeeForm.editingId, {
-          name: payeeForm.name,
-          default_account_id: parseOptionalId(payeeForm.defaultAccountId),
-          default_category_id: parseOptionalId(payeeForm.defaultCategoryId),
-          notes: payeeForm.notes.trim() === "" ? null : payeeForm.notes,
-        });
+        await repos.payees.update(payeeForm.editingId, values);
         setStatus("Payee updated.");
       }
       setPayeeForm(EMPTY_PAYEE_FORM);
@@ -479,30 +393,39 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   }
 
   async function submitCategoryForm() {
+    let savedId: number | null = null;
     const ok = await run(async () => {
-      if (categoryForm.editingId === null) {
-        await repos.categories.insert({
-          name: categoryForm.name,
-          parent_id: parseOptionalId(categoryForm.parentId),
+      if (moduleTab !== null) {
+        const saved = await moduleTab.saveForm(repos, categoryForm.editingId, categoryForm.name, {
+          purpose: categoryForm.purpose,
+          taxLine: categoryForm.taxLine,
         });
-        setStatus("Category created.");
+        savedId = saved.accountId;
+      } else if (categoryForm.editingId === null) {
+        await repos.categories.insert({ name: categoryForm.name, parent_id: null });
       } else {
         await repos.categories.update(categoryForm.editingId, {
           name: categoryForm.name,
           parent_id: parseOptionalId(categoryForm.parentId),
         });
-        setStatus("Category updated.");
       }
+      setStatus(categoryForm.editingId === null ? "Category created." : "Category updated.");
       setCategoryForm(EMPTY_CATEGORY_FORM);
     });
-    if (ok) setFormDialog(null);
+    if (ok) {
+      setFormDialog(null);
+      setGroupVersion((n) => n + 1);
+      notifyAccountChange();
+      if (savedId !== null && categoryForm.editingId === null) {
+        const id: number = savedId;
+        setSelectedIds((current) => ({ ...current, category: id }));
+        setRevealKey((n) => n + 1);
+      }
+    }
   }
 
-  async function runPayeeMerge() {
-    const survivorId = parseOptionalId(mergeSurvivorId);
-    const sourceId = parseOptionalId(mergeSourceId);
-    if (survivorId === null || sourceId === null) return;
-
+  async function runPayeeMerge(survivorId: number, sourceId: number) {
+    setMergeSource(null);
     await run(async () => {
       const result = await repos.payees.merge(survivorId, sourceId);
       setStatus(
@@ -510,15 +433,21 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
           result.reassignedPayments === 1 ? "" : "s"
         } and archived the source payee.`,
       );
-      setMergeSourceId("");
     });
   }
 
-  function openNew(kind: Exclude<EntityKind, "account">) {
+  function openNew(kind: EntityKind) {
     setError(null);
-    if (kind === "payee") setPayeeForm(EMPTY_PAYEE_FORM);
-    else setCategoryForm(EMPTY_CATEGORY_FORM);
-    setFormDialog(kind);
+    if (kind === "account") {
+      void openNewAccount();
+      return;
+    }
+    if (kind === "payee") {
+      setPayeeForm(EMPTY_PAYEE_FORM);
+      setFormDialog(kind);
+    } else {
+      void openCategoryForm(null, EMPTY_CATEGORY_FORM);
+    }
   }
 
   function startPayeeEdit(payee: Payee) {
@@ -534,14 +463,29 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     setFormDialog("payee");
   }
 
+  /** Opens the category form; a module's own fields are loaded first. */
+  async function openCategoryForm(id: number | null, base: CategoryFormState) {
+    let fields = { purpose: "", taxLine: "" };
+    if (moduleTab !== null) {
+      try {
+        fields = await moduleTab.loadForm(repos, id);
+      } catch (e) {
+        setError(toUiErrorMessage(e));
+        return;
+      }
+    }
+    setCategoryForm({ ...base, ...fields });
+    setFormDialog("category");
+  }
+
   function startCategoryEdit(category: Category) {
     setError(null);
-    setCategoryForm({
+    void openCategoryForm(category.id, {
+      ...EMPTY_CATEGORY_FORM,
       editingId: category.id,
       name: category.name,
       parentId: category.parent_id === null ? "" : String(category.parent_id),
     });
-    setFormDialog("category");
   }
 
   function archivePayee(id: number) {
@@ -600,342 +544,54 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
     if (ok && target.kind === "account") notifyAccountChange();
   }
 
-  function rowActions(
-    kind: EntityKind,
-    id: number,
-    name: string,
-    archived: boolean,
-    onEdit: () => void,
-    editDisabled = false,
-  ) {
-    return (
-      <div className="entity-row-actions">
-        <Button
-          size="sm"
-          aria-label={`Edit ${name}`}
-          onClick={onEdit}
-          disabled={editDisabled}
-          title={editDisabled ? READ_ONLY_TITLE : undefined}
-        >
-          Edit
-        </Button>
-        {kind === "payee" ? (
-          !archived && (
-            <Button
-              size="sm"
-              aria-label={`Archive ${name}`}
-              onClick={() => archivePayee(id)}
-              disabled={editDisabled}
-              title={editDisabled ? READ_ONLY_TITLE : undefined}
-            >
-              Archive
-            </Button>
-          )
-        ) : (
-          <Button
-            size="sm"
-            aria-label={`${archived ? "Reopen" : "Close"} ${name}`}
-            onClick={() => (archived ? reopenEntity(kind, id) : void startClose(kind, id))}
-            disabled={editDisabled}
-            title={editDisabled ? READ_ONLY_TITLE : undefined}
-          >
-            {archived ? "Reopen" : "Close"}
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="danger"
-          aria-label={`Delete ${name}`}
-          onClick={() => setPendingDelete({ kind, id, name })}
-          disabled={editDisabled}
-          title={editDisabled ? READ_ONLY_TITLE : undefined}
-        >
-          Delete
-        </Button>
-      </div>
-    );
+  const merge = useCategoryMerge({
+    repos,
+    categories,
+    onChanged: async (targetId) => {
+      await reloadEntities(true);
+      setGroupVersion((n) => n + 1);
+      notifyAccountChange();
+      if (targetId !== null) {
+        setSelectedIds((current) => ({ ...current, category: targetId }));
+      }
+    },
+  });
+
+  const loading = loadState === "loading";
+  // Only a failed load is a load error: a form error in an empty book is not.
+  const loadError =
+    loading || loadFailure === null || payees.length + accounts.length > 0 ? null : loadFailure;
+
+  function common(kind: EntityKind): EntityTabCommon {
+    return {
+      repos,
+      period: kind === "account" ? ALL_TIME : period,
+      periodLabel: formatPeriodLabel(period),
+      onShowAllTime: () => changePeriod(ALL_TIME),
+      loading,
+      loadError,
+      onRetry: () => void reloadEntities(),
+      readOnly,
+      query: queries[kind],
+      onQuery: (value) => setQueries((q) => ({ ...q, [kind]: value })),
+      selectedId: selectedIds[kind],
+      onSelect: (id) => setSelectedIds((current) => ({ ...current, [kind]: id })),
+      sortKey: sortKeys[kind],
+      onSortKey: (key) => setSortKeys((current) => ({ ...current, [kind]: key })),
+      onNew: () => openNew(kind),
+      // Open registers hold their own rows: a stale one would save the old category back.
+      onChanged: () => {
+        void reloadEntities(true);
+        notifyAccountChange();
+      },
+    };
   }
 
-  const statusText = (archived: boolean, closedWord = false) =>
-    archived ? (closedWord ? "Closed" : "Archived") : "Active";
-
-  const activityColumns = <T extends { activity: EntityActivity | null }>(): Array<
-    DataTableColumn<T>
-  > => [
-    {
-      id: "txCount",
-      header: "Transactions",
-      width: "sm",
-      align: "end",
-      cell: (row) =>
-        row.activity ? (
-          row.activity.txCount
-        ) : (
-          <span className="entity-no-activity">No activity</span>
-        ),
-      sortValue: (row) => row.activity?.txCount ?? null,
-    },
-    {
-      id: "total",
-      header: "Total",
-      width: "md",
-      align: "end",
-      cell: (row) => (row.activity ? <Money cents={row.activity.totalCents} /> : "-"),
-      sortValue: (row) => row.activity?.totalCents ?? null,
-    },
-  ];
-
-  const payeeColumns: Array<DataTableColumn<WithActivity<Payee>>> = [
-    { id: "name", header: "Name", cell: (payee) => payee.name },
-    ...activityColumns<WithActivity<Payee>>(),
-    { id: "status", header: "Status", width: "sm", cell: (payee) => statusText(payee.archived) },
-    {
-      id: "actions",
-      header: "Actions",
-      width: "lg",
-      cell: (payee) =>
-        rowActions("payee", payee.id, payee.name, payee.archived, () => startPayeeEdit(payee)),
-    },
-  ];
-
-  const accountColumns: Array<DataTableColumn<Account>> = [
-    { id: "name", header: "Name", cell: (account) => account.name },
-    {
-      id: "subtype",
-      header: "Subtype",
-      width: "sm",
-      cell: (account) => (account.subtype === null ? "Not set" : describeSubtype(account.subtype)),
-    },
-    { id: "status", header: "Status", width: "sm", cell: (a) => statusText(a.archived, true) },
-    {
-      id: "actions",
-      header: "Actions",
-      width: "lg",
-      cell: (account) =>
-        rowActions(
-          "account",
-          account.id,
-          account.name,
-          account.archived,
-          () => {
-            setError(null);
-            setAccountTarget({ mode: "edit", accountId: account.id });
-          },
-          readOnly,
-        ),
-    },
-  ];
-
-  const categoryColumns: Array<DataTableColumn<WithActivity<Category>>> = [
-    { id: "name", header: "Name", cell: (category) => category.name },
-    {
-      id: "parent",
-      header: "Parent",
-      cell: (category) =>
-        category.parent_id === null ? "-" : (categoryNames.get(category.parent_id) ?? "-"),
-    },
-    ...activeSettings.map((setting): DataTableColumn<WithActivity<Category>> => ({
-      id: `setting-${setting.id}`,
-      header: setting.label,
-      width: "lg",
-      cell: (category) => settingLabels.get(setting.id)?.get(category.id) ?? "",
-      sortValue: (category) => settingLabels.get(setting.id)?.get(category.id) ?? null,
-    })),
-    ...activityColumns<WithActivity<Category>>(),
-    { id: "status", header: "Status", width: "sm", cell: (c) => statusText(c.archived, true) },
-    {
-      id: "actions",
-      header: "Actions",
-      width: "lg",
-      cell: (category) =>
-        rowActions("category", category.id, category.name, category.archived, () =>
-          startCategoryEdit(category),
-        ),
-    },
-  ];
-
-  function newButton(kind: EntityKind) {
-    return (
-      <Toolbar aria-label={`${KIND_LABEL[kind]} actions`}>
-        <ToolbarButton
-          label={`New ${KIND_LABEL[kind]}`}
-          icon={<Plus size={16} />}
-          variant="primary"
-          onClick={() => (kind === "account" ? void openNewAccount() : openNew(kind))}
-          disabled={kind === "account" && readOnly}
-          title={kind === "account" && readOnly ? READ_ONLY_TITLE : undefined}
-        />
-      </Toolbar>
-    );
-  }
-
-  function emptyList(kind: EntityKind) {
-    return (
-      <EmptyState
-        title={`No ${KIND_PLURAL[kind]} yet.`}
-        description={`Create your first ${KIND_LABEL[kind]} to get started.`}
-        action={
-          <Button
-            variant="primary"
-            onClick={() => (kind === "account" ? void openNewAccount() : openNew(kind))}
-            disabled={kind === "account" && readOnly}
-            title={kind === "account" && readOnly ? READ_ONLY_TITLE : undefined}
-          >
-            {`New ${KIND_LABEL[kind]}`}
-          </Button>
-        }
-      />
-    );
-  }
-
-  const showEmpty = loadState === "idle" && !error;
-
-  function totalEntities(kind: EntityKind): number {
-    return kind === "payee" ? payees.length : kind === "category" ? categories.length : 0;
-  }
-
-  function noActivity(kind: EntityKind, periodLabel: string) {
-    const allTime = period.kind === "all";
-    return (
-      <EmptyState
-        title={
-          allTime
-            ? `No ${KIND_PLURAL[kind]} with transactions.`
-            : `No ${KIND_PLURAL[kind]} with transactions in ${periodLabel}.`
-        }
-        action={
-          allTime ? undefined : (
-            <Button onClick={() => changePeriod(ALL_TIME)}>Show all time</Button>
-          )
-        }
-      />
-    );
-  }
-
-  function searchEmpty(kind: EntityKind) {
-    return (
-      <EmptyState
-        title={`No ${KIND_PLURAL[kind]} match “${queries[kind]}”`}
-        action={
-          <Button onClick={() => setQueries((q) => ({ ...q, [kind]: "" }))}>Clear search</Button>
-        }
-      />
-    );
-  }
-
-  /** Search box + table (+ optional extras) with the transactions pane beside or below it. */
-  function entityTab<Row extends { id: number }>(
-    kind: EntityKind,
-    all: Row[],
-    filtered: Row[],
-    columns: Array<DataTableColumn<Row>>,
-    extra?: ReactNode,
-  ) {
-    const name = selectedName(kind);
-    const selectedId = selectedIds[kind];
-    const scoped = kind !== "account";
-    const periodLabel = formatPeriodLabel(period);
-    const activityLoading = scoped && activityNow === null;
-    const showActivitySpinner = activityLoading && loadState === "idle";
-    return (
-      <div className={`entity-split${name !== null ? " entity-split--open" : ""}`}>
-        <div className="entity-tab-stack">
-          <Card
-            title={scoped ? `${tableLabel(kind)} · ${periodLabel}` : tableLabel(kind)}
-            actions={newButton(kind)}
-          >
-            {kind !== "payee" && (
-              <Checkbox
-                label={kind === "account" ? "Show closed accounts" : "Show closed categories"}
-                checked={showClosed[kind]}
-                onChange={(event) => {
-                  const { checked } = event.currentTarget;
-                  setShowClosed((current) => ({ ...current, [kind]: checked }));
-                }}
-              />
-            )}
-            {scoped && (
-              <Checkbox
-                label="Show entities without activity"
-                checked={showInactive}
-                onChange={(event) => setShowInactive(event.currentTarget.checked)}
-              />
-            )}
-            {showActivitySpinner && <Spinner label="Loading activity…" />}
-            {scoped && activityNow?.status === "error" && (
-              <InlineAlert tone="error">{activityNow.message}</InlineAlert>
-            )}
-            <EntitySearchBox
-              noun={KIND_PLURAL[kind]}
-              value={queries[kind]}
-              onChange={(value) => setQueries((q) => ({ ...q, [kind]: value }))}
-              matchCount={filtered.length}
-              totalCount={all.length}
-            />
-            <div aria-busy={activityLoading ? "true" : undefined}>
-              <DataTable
-                aria-label={tableLabel(kind)}
-                columns={columns}
-                rows={filtered}
-                getRowId={(row) => String(row.id)}
-                zebra
-                className={
-                  kind === "category" && activeSettings.length > 0
-                    ? "entity-table--settings"
-                    : undefined
-                }
-                selectedId={selectedId === null ? null : String(selectedId)}
-                onSelect={(_id, row) => selectEntity(kind, row.id)}
-                emptyState={
-                  !showEmpty || activityLoading || (scoped && activityNow?.status === "error")
-                    ? undefined
-                    : all.length === 0
-                      ? scoped && totalEntities(kind) > 0
-                        ? noActivity(kind, periodLabel)
-                        : emptyList(kind)
-                      : queries[kind].trim() !== ""
-                        ? searchEmpty(kind)
-                        : undefined
-                }
-              />
-            </div>
-          </Card>
-          {extra}
-        </div>
-        {name !== null && selectedId !== null && (
-          <EntityTransactionsPane
-            repos={repos}
-            kind={kind}
-            id={selectedId}
-            name={name}
-            period={scoped ? period : ALL_TIME}
-            onClose={() => closePane(kind)}
-          />
-        )}
-      </div>
-    );
-  }
   const dialogError = formDialog !== null && error ? error : null;
   const pageError = formDialog === null ? error : null;
 
-  function formFooter(formId: string, submitLabel: string) {
-    return (
-      <>
-        <Button onClick={() => setFormDialog(null)}>Cancel</Button>
-        <Button type="submit" form={formId} variant="primary">
-          {submitLabel}
-        </Button>
-      </>
-    );
-  }
-
   return (
-    <section
-      ref={sectionRef}
-      className={`page entity-management-page${
-        selectedName(activeTab) !== null ? " entity-management-page--pane" : ""
-      }`}
-    >
+    <section className="page entity-management-page">
       <PageHeader
         title="Manage Entities"
         subtitle="Create, edit, close or archive, delete, and merge your payees/accounts/categories."
@@ -951,7 +607,6 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
           {pageError}
         </InlineAlert>
       )}
-      {loadState === "loading" && <Spinner label="Refreshing entities…" />}
 
       {/* Stays mounted (hidden on Accounts) so the chosen period survives tab switches. */}
       <div hidden={activeTab === "account"}>
@@ -972,152 +627,85 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       />
 
       <TabPanel idPrefix={TABS_ID_PREFIX} id="payee" selected={activeTab === "payee"}>
-        {entityTab(
-          "payee",
-          scopedPayees,
-          filteredPayees,
-          payeeColumns,
-          <Card title="Merge payees">
-            <div className="entity-merge">
-              <Field label="Survivor">
-                <Select
-                  value={mergeSurvivorId}
-                  onChange={(event) => setMergeSurvivorId(event.currentTarget.value)}
-                >
-                  <option value="">Select payee</option>
-                  {activePayees.map((payee) => (
-                    <option key={payee.id} value={payee.id}>
-                      {payee.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Source to merge">
-                <Select
-                  value={mergeSourceId}
-                  onChange={(event) => setMergeSourceId(event.currentTarget.value)}
-                >
-                  <option value="">Select payee</option>
-                  {activePayees.map((payee) => (
-                    <option key={payee.id} value={payee.id}>
-                      {payee.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Button
-                variant="primary"
-                disabled={
-                  mergeSurvivorId === "" ||
-                  mergeSourceId === "" ||
-                  mergeSurvivorId === mergeSourceId
-                }
-                aria-describedby={mergeReason !== null ? mergeReasonId : undefined}
-                onClick={() => void runPayeeMerge()}
-              >
-                Merge payees
-              </Button>
-              <ActionReason id={mergeReasonId}>{mergeReason}</ActionReason>
-            </div>
-          </Card>,
-        )}
+        <PayeesTab
+          {...common("payee")}
+          payees={payees}
+          categories={categories}
+          activity={activityView("payee")}
+          showInactive={showInactive}
+          onShowInactive={setShowInactive}
+          onEdit={startPayeeEdit}
+          onArchive={archivePayee}
+          onMerge={setMergeSource}
+          onDelete={(id, name) => setPendingDelete({ kind: "payee", id, name })}
+        />
       </TabPanel>
 
       <TabPanel idPrefix={TABS_ID_PREFIX} id="account" selected={activeTab === "account"}>
-        {entityTab("account", accounts, filteredAccounts, accountColumns)}
+        <AccountsTab
+          {...common("account")}
+          accounts={accounts}
+          showClosed={showClosed.account}
+          onShowClosed={(value) => setShowClosed((c) => ({ ...c, account: value }))}
+          onEdit={(id) => {
+            setError(null);
+            setAccountTarget({ mode: "edit", accountId: id });
+          }}
+          onClose={(id) => void startClose("account", id)}
+          onReopen={(id) => reopenEntity("account", id)}
+          onDelete={(id, name) => setPendingDelete({ kind: "account", id, name })}
+        />
       </TabPanel>
 
       <TabPanel idPrefix={TABS_ID_PREFIX} id="category" selected={activeTab === "category"}>
         {settingLabelsFailed && activeSettings.length > 0 ? (
           <InlineAlert tone="error">Some category settings couldn&apos;t be loaded.</InlineAlert>
         ) : null}
-        {entityTab("category", scopedCategories, filteredCategories, categoryColumns)}
+        <CategoriesTab
+          {...common("category")}
+          categories={categories}
+          uncategorized={uncategorized}
+          moduleTab={moduleTab}
+          grouping={grouping?.tab === moduleTab ? grouping.value : null}
+          groupingLoading={moduleTab !== null && grouping?.tab !== moduleTab && !groupingFailed}
+          revealKey={revealKey}
+          onOpenPage={onOpenPage}
+          onMerge={merge.openMerge}
+          onModuleChanged={() => {
+            setGroupVersion((n) => n + 1);
+            notifyAccountChange();
+          }}
+          onCategoriesAdded={(message, ids) => {
+            setStatus(message);
+            void reloadEntities(true);
+            setGroupVersion((n) => n + 1);
+            if (ids.length > 0) setSelectedIds((current) => ({ ...current, category: ids[0] }));
+            setRevealKey((n) => n + 1);
+          }}
+          activity={activityView("category")}
+          activeSettings={activeSettings}
+          settingLabels={settingLabels}
+          showClosed={showClosed.category}
+          onShowClosed={(value) => setShowClosed((c) => ({ ...c, category: value }))}
+          showInactive={showInactive}
+          onShowInactive={setShowInactive}
+          onEdit={startCategoryEdit}
+          onClose={(id) => void startClose("category", id)}
+          onReopen={(id) => reopenEntity("category", id)}
+          onDelete={(id, name) => setPendingDelete({ kind: "category", id, name })}
+        />
       </TabPanel>
 
-      <Dialog
+      <PayeeFormDialog
         open={formDialog === "payee"}
-        title={payeeForm.editingId === null ? "New payee" : "Edit payee"}
+        form={payeeForm}
+        setForm={setPayeeForm}
+        accounts={accounts}
+        categories={categories}
+        error={dialogError}
+        onSubmit={() => void submitPayeeForm()}
         onClose={() => setFormDialog(null)}
-        footer={formFooter(
-          "payee-form",
-          payeeForm.editingId === null ? "Create payee" : "Save payee",
-        )}
-      >
-        <form
-          id="payee-form"
-          className="entity-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submitPayeeForm();
-          }}
-        >
-          {dialogError && <InlineAlert tone="error">{dialogError}</InlineAlert>}
-          <Field label="Name">
-            <TextInput
-              autoComplete="off"
-              value={payeeForm.name}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setPayeeForm((current) => ({ ...current, name: value }));
-              }}
-            />
-          </Field>
-          <Field label="Default account">
-            <Select
-              value={payeeForm.defaultAccountId}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setPayeeForm((current) => ({ ...current, defaultAccountId: value }));
-              }}
-            >
-              <option value="">(none)</option>
-              {accounts
-                .filter(
-                  (account) =>
-                    !account.archived || String(account.id) === payeeForm.defaultAccountId,
-                )
-                .map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                    {account.archived ? " (closed)" : ""}
-                  </option>
-                ))}
-            </Select>
-          </Field>
-          <Field label="Default category">
-            <Select
-              value={payeeForm.defaultCategoryId}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setPayeeForm((current) => ({ ...current, defaultCategoryId: value }));
-              }}
-            >
-              <option value="">(none)</option>
-              {categories
-                .filter(
-                  (category) =>
-                    !category.archived || String(category.id) === payeeForm.defaultCategoryId,
-                )
-                .map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                    {category.archived ? " (closed)" : ""}
-                  </option>
-                ))}
-            </Select>
-          </Field>
-          <Field label="Notes">
-            <TextInput
-              autoComplete="off"
-              value={payeeForm.notes}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setPayeeForm((current) => ({ ...current, notes: value }));
-              }}
-            />
-          </Field>
-        </form>
-      </Dialog>
+      />
 
       {accountTarget !== null && (
         <AccountDetailsDialog
@@ -1129,79 +717,28 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         />
       )}
 
-      <Dialog
+      <CategoryFormDialog
         open={formDialog === "category"}
-        title={categoryForm.editingId === null ? "New category" : "Edit category"}
+        form={categoryForm}
+        setForm={setCategoryForm}
+        moduleTab={moduleTab}
+        onOpenPage={onOpenPage}
+        activeSettings={activeSettings}
+        repos={repos}
+        error={dialogError}
+        onSubmit={() => void submitCategoryForm()}
         onClose={() => setFormDialog(null)}
-        footer={formFooter(
-          "category-form",
-          categoryForm.editingId === null ? "Create category" : "Save category",
-        )}
-      >
-        <form
-          id="category-form"
-          className="entity-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submitCategoryForm();
-          }}
-        >
-          {dialogError && <InlineAlert tone="error">{dialogError}</InlineAlert>}
-          <Field label="Name">
-            <TextInput
-              autoComplete="off"
-              value={categoryForm.name}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setCategoryForm((current) => ({ ...current, name: value }));
-              }}
-            />
-          </Field>
-          <Field label="Parent category">
-            <Select
-              value={categoryForm.parentId}
-              onChange={(event) => {
-                const { value } = event.currentTarget;
-                setCategoryForm((current) => ({ ...current, parentId: value }));
-              }}
-            >
-              <option value="">(none)</option>
-              {categories
-                .filter(
-                  (category) =>
-                    category.id !== categoryForm.editingId &&
-                    (!category.archived || String(category.id) === categoryForm.parentId),
-                )
-                .map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                    {category.archived ? " (closed)" : ""}
-                  </option>
-                ))}
-            </Select>
-          </Field>
-        </form>
-        {activeSettings.length > 0 ? (
-          <div className="entity-category-settings">
-            {categoryForm.editingId === null ? (
-              <p className="entity-category-settings__note">
-                {activeSettings.map((s) => s.label).join(", ")} can be set after the category is
-                saved.
-              </p>
-            ) : (
-              activeSettings.map((setting) => (
-                <ModuleSlot key={setting.id} modules={INSTALLED_MODULES} slot={setting}>
-                  <setting.component
-                    repos={repos}
-                    accountId={categoryForm.editingId as number}
-                    onChanged={() => setSettingVersion((n) => n + 1)}
-                  />
-                </ModuleSlot>
-              ))
-            )}
-          </div>
-        ) : null}
-      </Dialog>
+        onSettingChanged={() => setSettingVersion((n) => n + 1)}
+      />
+
+      {merge.element}
+
+      <MergePayeeDialog
+        source={mergeSource}
+        payees={payees}
+        onMerge={runPayeeMerge}
+        onClose={() => setMergeSource(null)}
+      />
 
       {closeTarget !== null && (
         <CloseAccountDialog

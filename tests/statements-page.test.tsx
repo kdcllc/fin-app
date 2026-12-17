@@ -2043,7 +2043,8 @@ ${rows.join("\n")}
       await choose(user, "csv/inline.csv");
       await waitFor(() => expect(lineRows()).toHaveLength(2));
       expect(checkSelect().value).toBe("2");
-      expect(lineRows()[0].textContent).toContain("0012");
+      // The preview rows come first; check numbers show once the import plan has loaded.
+      await waitFor(() => expect(lineRows()[0].textContent).toContain("0012"));
     });
 
     it("preselects for a saved mapping without the field, on choosing the account", async () => {

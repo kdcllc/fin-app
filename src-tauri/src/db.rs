@@ -100,6 +100,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0025_check_numbers_business_tax.sql"),
     ),
     (26, include_str!("../migrations/0026_category_business.sql")),
+    (27, include_str!("../migrations/0027_category_merges.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1163,7 +1164,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0026).
+    /// Tables after all shipped migrations (0001–0027).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1176,6 +1177,7 @@ mod tests {
         "business_tax_lines",
         "business_transaction_overrides",
         "businesses",
+        "category_merges",
         "change_set_items",
         "change_sets",
         "chat_conversations",
@@ -1311,7 +1313,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 26, "latest migration should be version 26");
+        assert_eq!(LATEST_VERSION, 27, "latest migration should be version 27");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2295,6 +2297,38 @@ mod tests {
             "deleting a transaction should cascade to its quickbooks_import_txns row"
         );
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_27_adds_category_merges_that_cascade_and_reject_self_merge() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..26]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, name, type, parent_id)
+                VALUES (301, 'Tools', 'EXPENSE', (SELECT id FROM accounts WHERE system_role = 'root_expense')),
+                       (302, 'Gear', 'EXPENSE', (SELECT id FROM accounts WHERE system_role = 'root_expense'));",
+        )
+        .unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[26..27]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 27);
+        let count = |c: &Connection| -> i64 {
+            c.query_row("SELECT COUNT(*) FROM category_merges", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(&conn), 0);
+        assert!(conn
+            .execute(
+                "INSERT INTO category_merges (source_id, target_id) VALUES (301, 301)",
+                []
+            )
+            .is_err());
+        conn.execute_batch("INSERT INTO category_merges (source_id, target_id) VALUES (301, 302);")
+            .unwrap();
+        assert_eq!(count(&conn), 1);
+        conn.execute_batch("DELETE FROM accounts WHERE id = 302;")
+            .unwrap();
+        assert_eq!(count(&conn), 0);
     }
 
     #[test]

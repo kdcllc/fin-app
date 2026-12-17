@@ -1,11 +1,26 @@
-/* Entity management page (fintech card layout). */
+/* Manage Entities: a fixed two-pane workspace (list + details), each pane scrolls on its own. */
 
 .entity-management-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-3);
   width: 100%;
   min-width: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+.entity-management-page .ui-page-header {
+  margin-bottom: 0;
+}
+
+/* The selected tab panel takes the rest of the page height. */
+.entity-management-page > .ui-tabpanel:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
 }
 
 .entity-form {
@@ -13,26 +28,323 @@
   gap: var(--space-3);
 }
 
-.entity-merge {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-  gap: var(--space-3);
-  align-items: end;
-}
-
-.entity-row-actions {
+/* Container for the width query: one pane below 760px of content width, two from there. */
+.entity-host {
+  flex: 1;
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
+  min-height: 16rem;
+  container-type: inline-size;
+  container-name: entities;
 }
 
-.entity-tab-stack {
+.entity-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.entity-list,
+.entity-details {
+  grid-area: 1 / 1;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
 }
 
-/* Search box above each entity table. */
+/* The hidden pane keeps its layout, so the list keeps its scroll position. */
+.entity-workspace[data-view="list"] .entity-details,
+.entity-workspace[data-view="details"] .entity-list {
+  visibility: hidden;
+}
+
+@container entities (min-width: 760px) {
+  .entity-workspace {
+    grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .entity-workspace[data-view] .entity-list,
+  .entity-workspace[data-view] .entity-details {
+    grid-area: auto;
+    visibility: visible;
+  }
+
+  .entity-details__back {
+    display: none;
+  }
+}
+
+/* List pane */
+.entity-list {
+  position: relative;
+}
+
+/* The refresh spinner sits beside the title, so the rows do not move. */
+.entity-list > .ui-spinner {
+  position: absolute;
+  inset-block-start: var(--space-3);
+  inset-inline-end: var(--space-3);
+}
+
+.entity-list__head {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.entity-list__head .entity-search {
+  margin-block-end: 0;
+  gap: var(--space-2);
+}
+
+.entity-list__tools {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.entity-list__sort {
+  min-width: 0;
+}
+
+.entity-list__sort .ui-select {
+  width: 100%;
+}
+
+/* The summary is a shared button; only the disclosure marker is removed. */
+.entity-filters > summary {
+  list-style: none;
+}
+
+.entity-filters > summary::-webkit-details-marker {
+  display: none;
+}
+
+.entity-filters[open] > summary {
+  background: var(--color-hover);
+}
+
+/* Opens over the list, like the overflow menu, so the list does not move. */
+.entity-filters__panel {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  z-index: 20;
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-md);
+}
+
+.entity-list__scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Keeps a focused row clear of the sticky group header. */
+  scroll-padding-block: var(--space-7) var(--space-2);
+}
+
+.entity-list__status {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-end: var(--space-3);
+}
+
+.entity-list__skeleton {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.entity-list__group {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding: var(--space-1) var(--space-3);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.entity-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid transparent;
+  border-block-end: 1px solid var(--color-border);
+  cursor: pointer;
+  user-select: none;
+}
+
+.entity-row:hover {
+  background: var(--color-hover);
+}
+
+.entity-row--selected,
+.entity-row--selected:hover {
+  border-inline-start-color: var(--color-accent);
+  background: var(--color-row-selected);
+}
+
+.entity-row:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.entity-row--closed .entity-row__name {
+  color: var(--color-text-muted);
+}
+
+.entity-row__main {
+  display: grid;
+  min-width: 0;
+}
+
+.entity-row__name,
+.entity-row__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entity-row__sub {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.entity-row__figures {
+  display: grid;
+  flex: none;
+  justify-items: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.entity-row__count {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Details pane */
+.entity-details__header {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.entity-details__back {
+  justify-self: start;
+}
+
+.entity-details__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.entity-details__titles {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.entity-details__kind {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.entity-details__title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entity-details__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-height: 1.5rem;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.entity-details__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.entity-details__body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.entity-details:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.entity-details--empty {
+  align-items: center;
+  justify-content: center;
+}
+
+.entity-pane__skeleton {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.entity-tx {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.entity-tx__cell {
+  display: grid;
+}
+
+.entity-tx__sub {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Long memos and names wrap instead of widening the pane. */
+.entity-tx .ui-table td {
+  overflow-wrap: anywhere;
+}
+
+/* Search box above the list. */
 .entity-search {
   display: flex;
   flex-wrap: wrap;
@@ -42,8 +354,8 @@
 }
 
 .entity-search__field {
-  flex: 1 1 14rem;
-  max-width: 24rem;
+  flex: 1 1 10rem;
+  min-width: 0;
 }
 
 .entity-search__count {
@@ -51,76 +363,6 @@
   padding-block-end: var(--space-2);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
-}
-
-/* List column plus transactions pane: stacked by default, side by side on wide windows. */
-.entity-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-}
-
-.entity-pane {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-
-.entity-pane__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.entity-pane__titles {
-  min-width: 0;
-}
-
-.entity-pane__kind {
-  margin: 0;
-  color: var(--color-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.entity-pane__title {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.entity-pane__skeleton {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.entity-pane__footer {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-@media (min-width: 1200px) {
-  .entity-management-page--pane {
-    max-width: none;
-  }
-
-  .entity-split--open {
-    grid-template-columns: minmax(0, 1fr) minmax(28rem, 42rem);
-  }
-}
-
-/* Long memos and names wrap instead of widening the pane. */
-.entity-pane .ui-table td {
-  overflow-wrap: anywhere;
 }
 
 .entity-management-page .ui-page-header__subtitle,
@@ -191,12 +433,6 @@
   font-style: italic;
 }
 
-.entity-pane__period {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .entity-period__option {
     transition: none;
@@ -216,62 +452,130 @@
   color: var(--color-text-muted, inherit);
 }
 
-/*
- * With setting columns the table scrolls inside its wrapper instead of squeezing the text, and
- * the actions column stays at the right edge. Every row state gets an opaque background so
- * scrolled cells never show through.
- */
-.entity-table--settings .ui-table {
-  min-inline-size: 56.75rem;
+@media (prefers-reduced-motion: reduce) {
+  .entity-row,
+  .entity-filters > summary {
+    transition: none;
+  }
 }
 
-/* The wrapper scrolls: keep a focused header or button out from under the pinned actions column. */
-.entity-table--settings {
-  scroll-padding-inline-end: 14rem;
+.entity-list__title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
 }
 
-.entity-table--settings .ui-table th:last-child,
-.entity-table--settings .ui-table td:last-child {
-  position: sticky;
-  inset-inline-end: 0;
-  /* A collapsed table border does not move with a sticky cell, so the edge is a shadow. */
-  box-shadow: inset 1px 0 0 var(--color-border);
+/* Categories by purpose: collapsible groups, ticks, starter picker, form notes. */
+.entity-list__group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.entity-list__group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 1.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.entity-list__group-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.entity-list__group-count {
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
+  font-variant-numeric: tabular-nums;
 }
 
-/* The setting column (third) is narrower than the default so names keep their width. */
-.entity-table--settings .ui-table col:nth-child(3),
-.entity-table--settings .ui-table th:nth-child(3) {
-  width: 10rem;
+.entity-list__group-action {
+  text-transform: none;
+  letter-spacing: normal;
 }
 
-/* A focused row's ring continues on the pinned cell, which covers the row's right end. */
-.entity-table--settings .ui-table .ui-table__row:focus-visible td:last-child {
-  box-shadow:
-    inset 1px 0 0 var(--color-border),
-    inset -2px 0 0 var(--color-focus-ring),
-    inset 0 2px 0 var(--color-focus-ring),
-    inset 0 -2px 0 var(--color-focus-ring);
+.entity-list__group-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-block-end: 1px solid var(--color-border);
+  color: var(--color-text-muted);
 }
 
-.entity-table--settings .ui-table td:last-child {
-  z-index: var(--z-sticky);
+.entity-list__group-empty p {
+  margin: 0;
 }
 
-/* The header cell is already sticky at the top; it must also sit above the body cells. */
-.entity-table--settings .ui-table th:last-child {
-  z-index: calc(var(--z-sticky) + 1);
-  background: var(--color-surface-sunken);
+.entity-row__check {
+  flex: none;
+  margin: 0;
 }
 
-.entity-table--settings .ui-table--zebra .ui-table__row:nth-child(even) td:last-child {
-  background: var(--color-row-band);
+.category-move-bar[hidden] {
+  display: none;
 }
 
-.entity-table--settings .ui-table__row:hover td:last-child {
-  background: var(--color-hover);
+.category-form__note {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 
-.entity-table--settings .ui-table .ui-table__row--selected td:last-child {
-  background: var(--color-row-selected);
+.tax-starter__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-block-size: 18rem;
+  margin: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+
+.tax-starter__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.tax-starter__done {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.edit-transaction-dialog {
+  inline-size: min(36rem, 94vw);
+}
+
+.edit-transaction__amounts,
+.edit-transaction__split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+}
+
+.edit-transaction__splits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
 }

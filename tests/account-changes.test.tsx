@@ -96,7 +96,7 @@ async function startOnEntitiesAccounts(user: User) {
   await goTo(user, "Manage Entities");
   await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
   await user.click(screen.getByRole("tab", { name: "Accounts" }));
-  await screen.findByRole("button", { name: `Edit ${OLD}` });
+  await screen.findByRole("option", { name: OLD });
 }
 
 async function saveNewName(user: User, name: string) {
@@ -158,8 +158,8 @@ describe("account changes show everywhere at once", () => {
     await expectTabAndHeading("Renamed Two");
 
     await goTo(user, "Manage Entities");
-    await screen.findByRole("button", { name: "Edit Renamed Two" });
-    expect(screen.queryByRole("button", { name: `Edit ${OLD}` })).toBeNull();
+    await screen.findByRole("option", { name: "Renamed Two" });
+    expect(screen.queryByRole("option", { name: OLD })).toBeNull();
   });
 
   // Fails if the mounted Accounts page does not reload when the register changes an account.
@@ -200,11 +200,12 @@ describe("account changes show everywhere at once", () => {
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await openRegisterFromAccounts(user);
     await startOnEntitiesAccounts(user);
+    await user.click(screen.getByRole("option", { name: OLD }));
     await user.click(screen.getByRole("button", { name: `Edit ${OLD}` }));
     await saveNewName(user, "Renamed Five");
 
     await expectTabAndHeading("Renamed Five");
-    await screen.findByRole("button", { name: "Edit Renamed Five" });
+    await screen.findByRole("option", { name: "Renamed Five" });
   });
 });
 

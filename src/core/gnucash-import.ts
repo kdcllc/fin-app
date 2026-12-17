@@ -1,12 +1,13 @@
 import type { BatchStatement } from "./db";
 import type { Database } from "./db";
-import type { Account, Category, Payee, Payment } from "./entities";
+import type { Account, Category, LedgerAccount, Payee, Payment } from "./entities";
 import type {
   GnucashSplit,
   GnucashTransaction,
   GnucashTransactionError,
   GnucashTransactionList,
 } from "./gnucash-types";
+import { loadMergeRedirects, mergeRedirectReason } from "./category-move";
 import type { Repositories } from "./index";
 import { memoMatchesBook, memoToWrite } from "./check-number";
 import { normalizePayeeLabel } from "./payee-normalization";
@@ -24,7 +25,10 @@ export interface GnucashImportPlanNewRow {
   amount_cents: number;
   memo: string;
   accountId: number;
+  /** Where the expense split posts: a merged category's target, else the mapped category. */
   categoryId: number;
+  /** Set when the mapped category was merged: names the category the row posts to. */
+  reason?: string;
   payeeId?: number;
   payeeCreateSuggestion?: string;
 }
@@ -91,6 +95,8 @@ export interface GnucashImportResult {
 interface MappedEntities {
   accountsByGnucashGuid: Map<string, Account>;
   categoriesByGnucashGuid: Map<string, Category>;
+  /** Closed merged categories by id, with the open category new postings go to. */
+  redirects: Map<number, LedgerAccount>;
   payees: Payee[];
 }
 
@@ -100,6 +106,7 @@ interface MappableTxn {
   expenseSplit: GnucashSplit;
   accountId: number;
   categoryId: number;
+  reason?: string;
   amount_cents: number;
   payeeId?: number;
   payeeCreateSuggestion?: string;
@@ -163,7 +170,8 @@ async function loadMappedEntities(repos: Repositories): Promise<MappedEntities> 
     }
   }
 
-  return { accountsByGnucashGuid, categoriesByGnucashGuid, payees };
+  const redirects = await loadMergeRedirects(repos);
+  return { accountsByGnucashGuid, categoriesByGnucashGuid, redirects, payees };
 }
 
 function resolvePayee(
@@ -233,12 +241,15 @@ function buildMappableTxn(
     entities.categoriesByGnucashGuid.has(split.account_guid),
   )!;
 
+  const mappedCategory = entities.categoriesByGnucashGuid.get(expenseSplit.account_guid)!;
+  const redirect = entities.redirects.get(mappedCategory.id);
   return {
     txn,
     fundingSplit,
     expenseSplit,
     accountId: entities.accountsByGnucashGuid.get(fundingSplit.account_guid)!.id,
-    categoryId: entities.categoriesByGnucashGuid.get(expenseSplit.account_guid)!.id,
+    categoryId: redirect?.id ?? mappedCategory.id,
+    ...(redirect === undefined ? {} : { reason: mergeRedirectReason(redirect) }),
     amount_cents: expenseSplit.value_cents,
     ...resolvePayee(txn.description, entities.payees),
   };
@@ -364,6 +375,7 @@ export async function planGnucashImport(
       memo: txn.description,
       accountId: mapped.accountId,
       categoryId: mapped.categoryId,
+      ...(mapped.reason === undefined ? {} : { reason: mapped.reason }),
       payeeId: mapped.payeeId,
       payeeCreateSuggestion: mapped.payeeCreateSuggestion,
     });

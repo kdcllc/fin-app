@@ -210,14 +210,12 @@ describe("ux-polish flows", () => {
     await screen.findByRole("heading", { level: 2, name: /^Payees · 2026/ });
     await waitFor(() => expect(screen.queryByText("Loading activity…")).toBeNull());
     await user.click(screen.getByRole("tab", { name: "Categories" }));
-    const cats = screen.getByRole("table", { name: "Categories" });
-    const groceriesRow = within(cats).getByRole("cell", { name: "Groceries" }).closest("tr")!;
-    const cells = within(groceriesRow)
-      .getAllByRole("cell")
-      .map((c) => c.textContent)
-      .join("|");
-    expect(cells).toContain(`1|${formatCents(9000)}`);
-    expect(within(cats).queryByRole("cell", { name: "Utilities" })).toBeNull();
+    const cats = screen.getByRole("listbox", { name: "Categories" });
+    const groceriesRow = within(cats).getByRole("option", { name: "Groceries" });
+    const figures = groceriesRow.querySelector(".entity-row__figures")!.textContent;
+    expect(figures).toContain("1 tx");
+    expect(figures).toContain(formatCents(9000));
+    expect(within(cats).queryByRole("option", { name: "Utilities" })).toBeNull();
   });
 
   it("flow B: an Ask request survives navigating to Payments and its answer is shown on return", async () => {

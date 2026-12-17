@@ -1,5 +1,5 @@
 /** The Register ledger grid: banded, keyboard-navigable rows with an R (reconcile state) cell. */
-import { Fragment, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { naturalBalance, type AccountType, type Payee, type RegisterRow } from "../../core";
 import { Button, Money, type SortDirection } from "../../components";
@@ -28,6 +28,12 @@ export interface RegisterGridProps {
   editNode: ReactNode;
   /** The blank entry row, always rendered last. */
   entryNode: ReactNode;
+  /**
+   * Select mode: a checkbox in the Date cell of every row (the columns stay as they are, so the
+   * entry row lines up). Shift+click checks a range; the header box checks all shown rows.
+   */
+  checkedIds?: ReadonlySet<number>;
+  onCheckedChange?: (ids: Set<number>) => void;
 }
 
 export function RegisterGrid({
@@ -47,6 +53,8 @@ export function RegisterGrid({
   editingId,
   editNode,
   entryNode,
+  checkedIds,
+  onCheckedChange,
 }: RegisterGridProps) {
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const columns = amountColumns(accountType, accountSubtype);
@@ -60,6 +68,42 @@ export function RegisterGrid({
   const firstFutureIndex = sorted ? -1 : rows.findIndex((row) => row.date > today);
   const selectedIndex = rows.findIndex((row) => row.transaction_id === selectedId);
   const tabbableIndex = Math.max(0, selectedIndex);
+
+  const selecting = checkedIds !== undefined && onCheckedChange !== undefined;
+  // The transaction id, not its position: a sort or date change moves rows.
+  const lastChecked = useRef<number | null>(null);
+  const allBox = useRef<HTMLInputElement>(null);
+  const shownChecked = selecting ? rows.filter((r) => checkedIds.has(r.transaction_id)).length : 0;
+  const allChecked = rows.length > 0 && shownChecked === rows.length;
+  const someChecked = shownChecked > 0 && !allChecked;
+  useEffect(() => {
+    if (allBox.current) allBox.current.indeterminate = someChecked;
+  }, [someChecked]);
+
+  function toggleAll() {
+    if (!selecting) return;
+    const next = new Set(checkedIds);
+    for (const r of rows) {
+      if (allChecked) next.delete(r.transaction_id);
+      else next.add(r.transaction_id);
+    }
+    lastChecked.current = null;
+    onCheckedChange(next);
+  }
+
+  function toggleRow(index: number, on: boolean, range: boolean) {
+    if (!selecting) return;
+    const next = new Set(checkedIds);
+    const anchor = range ? rows.findIndex((r) => r.transaction_id === lastChecked.current) : -1;
+    const from = anchor === -1 ? index : anchor;
+    const [lo, hi] = from <= index ? [from, index] : [index, from];
+    for (let i = lo; i <= hi; i += 1) {
+      if (on) next.add(rows[i].transaction_id);
+      else next.delete(rows[i].transaction_id);
+    }
+    lastChecked.current = rows[index].transaction_id;
+    onCheckedChange(next);
+  }
 
   function onRowKeyDown(event: KeyboardEvent<HTMLTableRowElement>, index: number) {
     if (event.target !== event.currentTarget) return;
@@ -92,7 +136,13 @@ export function RegisterGrid({
         role="grid"
         aria-label="Register"
         aria-rowcount={rows.length + 2}
-        className={showCheck ? "register-grid register-grid--check" : "register-grid"}
+        className={[
+          "register-grid",
+          showCheck ? "register-grid--check" : "",
+          selecting ? "register-grid--select" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
         <colgroup>
           <col className="register-col register-col--date" />
@@ -108,7 +158,21 @@ export function RegisterGrid({
         <thead>
           <tr role="row">
             <th role="columnheader" scope="col">
-              Date
+              {selecting ? (
+                <span className="register-select-cell">
+                  <input
+                    ref={allBox}
+                    type="checkbox"
+                    aria-label="Select all transactions shown"
+                    checked={allChecked}
+                    disabled={rows.length === 0}
+                    onChange={toggleAll}
+                  />
+                  Date
+                </span>
+              ) : (
+                "Date"
+              )}
             </th>
             {showCheck && (
               <th
@@ -202,10 +266,30 @@ export function RegisterGrid({
                   if (selected) onEdit(row);
                   else onSelect(row.transaction_id);
                 }}
-                onDoubleClick={() => onEdit(row)}
+                onDoubleClick={(event) => {
+                  // Two quick clicks on the select box are two ticks, not an edit.
+                  if (!(event.target as HTMLElement).closest("input")) onEdit(row);
+                }}
                 onKeyDown={(event) => onRowKeyDown(event, index)}
               >
-                <td role="gridcell">{row.date}</td>
+                <td role="gridcell">
+                  {selecting ? (
+                    <span className="register-select-cell">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select transaction on ${row.date}`}
+                        checked={checkedIds.has(row.transaction_id)}
+                        onChange={() => {}}
+                        onClick={(event) =>
+                          toggleRow(index, event.currentTarget.checked, event.shiftKey)
+                        }
+                      />
+                      {row.date}
+                    </span>
+                  ) : (
+                    row.date
+                  )}
+                </td>
                 {showCheck && <td role="gridcell">{row.check_number ?? ""}</td>}
                 <td role="gridcell">{payee?.name ?? ""}</td>
                 <td role="gridcell">{row.memo ?? ""}</td>

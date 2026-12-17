@@ -277,18 +277,22 @@ The rest of this section describes every page in detail.
   without the vision model. The Statements and Import pages keep their state when you
   switch to another page and back; a running OCR continues meanwhile, and Statements
   refreshes its accounts and history on return.
-- **Manage Entities** — manage payees, accounts, and categories on tabs, each with a
-  search box (case- and accent-insensitive, shows "N of M", Esc clears). Adding or editing
-  an account uses the same form as the Accounts page, with a parent and a subtype, and the
-  accounts list shows each account's subtype. Selecting a row
-  opens a transactions pane (date, account, payee, category, memo, check number, amount; sortable, with
-  count and total, and a notice when the list is truncated). The page opens on
-  This year; a period control (This year, Year, Custom range, All time) scopes the payee
-  and category lists to entities with activity in that period, each with its transaction
-  count and total, and their transactions pane to the same period (the accounts list is
-  not period-scoped). "Show entities without activity" adds the rest. Once you have an active
-  business, the Categories tab has a **Business use** column and a setting in the
-  category editor (see Business below).
+- **Manage Entities** — payees, accounts and categories on tabs. Each tab has a compact list
+  and a details pane side by side that scroll on their own (one at a time in a narrow window, with
+  Back). Arrow keys, Home and End move through the list, Enter goes to the details, Escape returns.
+  The list has a search box (case- and accent-insensitive, shows "N of M", Esc clears), sorting and
+  Filters (closed, without activity). Details show the count and total, the transactions, and the
+  actions for that entry. Double-click an entry or a transaction to edit it. A period control
+  (This year, Year, Custom range, All time) scopes payees and categories. Once you have an active
+  business, categories are grouped by purpose: each business, Personal, and Needs review for ones
+  without a setting; that view lists every open category. New category asks for name, purpose and tax
+  line, Add tax categories creates categories from the lines of a business's tax form, and Set
+  purpose sorts several at once. Merge into moves everything from a category to another and closes
+  it; later GnuCash, QuickBooks and workbook imports use the other one.
+- **Move to category** — tick transactions on Payments, in an account register (Select in the
+  toolbar) or in Manage Entities and move them together. A window shows the count, total, years,
+  reconciled count and what is skipped, and Undo reverses the whole move. Reconciled transactions
+  move too, because only the category changes; a split payment moves only from inside a category.
 - **Payments page** — opens on the current month, with a month stepper (previous and
   next month), This month, and Custom range. Search matches payee, memo or check number; Account,
   Category and Status filters and Min and Max amounts narrow the list; columns are
@@ -328,7 +332,7 @@ The rest of this section describes every page in detail.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26; 0.21.0 adds merged categories, schema version 27), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and

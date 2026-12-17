@@ -167,7 +167,20 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
           "**Business settings**, **Categories** tab. Search, filter with **Show**, tick several rows and use **Set selected to…**. Changes save at once, and **Undo** appears in the message.",
           "**Accounts**: select a category and click **Details**. The setting is **Business use of** and the category name.",
           "**Business Reports**, **Expenses** tab: the **Business setting** column.",
-          "**Manage Entities**, **Categories** tab: the **Business use** column. Click **Edit** on a category to change it.",
+          "**Manage Entities**, **Categories** tab. Choose a **Purpose** when you add or edit a category, or tick several and use **Set purpose…**.",
+        ],
+      },
+      { kind: "heading", text: "Categories by purpose" },
+      {
+        kind: "text",
+        text: "Once you have a business, **Manage Entities**, **Categories** tab groups your categories: one group for each business, then **Personal**, then **Needs review**. **Personal** is the same as **Never business**. **Needs review** holds categories that are still Automatic, such as ones you imported. They stay there until you sort them, and your reports do not change before that.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Choose the business's tax treatment in **Business settings**, **Tax & accounts**.",
+          "On **Manage Entities**, **Categories** tab, click **Add tax categories…** and tick the lines of its tax form you need. Each one becomes a category on that line.",
+          "Tick categories under **Needs review** and click **Set purpose…** to sort them together.",
         ],
       },
       { kind: "heading", text: "Suggestions" },

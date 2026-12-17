@@ -14,6 +14,7 @@ import {
   TextInput,
   Toast,
 } from "../components";
+import { useAccountChangeSync } from "../account-changes";
 import { parseCurrencyToCents } from "../ui-format";
 import {
   DatabaseLockedError,
@@ -164,6 +165,8 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
       clearTimeout(timeoutId);
     };
   }, [refreshGrid]);
+  // A move made in a register tab: saving a stale payment here would put the old category back.
+  useAccountChangeSync(() => void refreshGrid());
 
   const selectedRow = useMemo(() => {
     if (!grid || !selectedCell) return null;

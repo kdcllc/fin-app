@@ -3,6 +3,27 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.21.0] - 2026-12-17
+
+### What's new
+- **Manage Entities shows details beside the list.** Select a payee, account or category and its transactions appear next to it, without scrolling to the top of the page. The list and the details scroll on their own, and the arrow keys move through the list. Double-click an entry to edit it.
+- **Categories are grouped by purpose.** Once you have a business, you see one group for each business, then **Personal**, then **Needs review** for categories you have not sorted, such as imported ones. One form sets the name, purpose and tax line.
+- **Add tax categories from a list.** **Add tax categories…** shows the expense lines of a business's tax form. Tick the ones you need, and each becomes a category on that line.
+- **Move transactions to another category together.** Tick them on **Payments**, in an account's register (click **Select** first) or in **Manage Entities**, then use **Move to category…**. You see the count, total, years and what is skipped before you confirm, and **Undo** reverses the whole move.
+- **Merge categories.** **Merge into…** moves everything to another category and closes the old one. Later GnuCash, QuickBooks and workbook imports use the category you kept.
+- **Edit a transaction in a dialog.** Double-click a transaction in **Manage Entities**. Split payments can be edited there too.
+
+### Improvements
+- **Set purpose…** sorts several categories at once, with **Undo**.
+- **Filters** and the other buttons above the lists share one look.
+- Merging payees moved from a card to **More actions** on the payee.
+- Even rows in tables now show when you point at them.
+
+### Upgrade note
+- **This version upgrades your book.** Other computers sharing the book need this version before they can edit it.
+- Your figures do not change until you sort, move or merge something. Once you do, past years can change too.
+- The category form in **Manage Entities** no longer has a parent. To put a category inside another one, add it on the **Accounts** page.
+
 ## [0.20.0] - 2026-12-16
 
 ### What's new

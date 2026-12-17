@@ -45,8 +45,8 @@ afterEach(() => {
 const radio = (name: string) => screen.getByRole("radio", { name });
 
 function payeeRow(name: string): HTMLElement | null {
-  const rows = within(screen.getByRole("table", { name: "Payees" })).getAllByRole("row");
-  return rows.find((r) => within(r).queryByRole("cell", { name }) !== null) ?? null;
+  const list = screen.queryByRole("listbox", { name: "Payees" });
+  return list ? within(list).queryByRole("option", { name }) : null;
 }
 
 async function loaded() {
@@ -55,11 +55,11 @@ async function loaded() {
   await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
 }
 
+/** "count|total" of a list row, from its figures (for example "2|$30.50"). */
 function countsOf(row: HTMLElement): string {
-  return within(row)
-    .getAllByRole("cell")
-    .map((c) => c.textContent)
-    .join("|");
+  const count = row.querySelector(".entity-row__count")?.textContent ?? "";
+  const total = row.querySelector(".entity-row__total")?.textContent ?? "";
+  return `${parseInt(count, 10)}|${total}`;
 }
 
 describe("Manage Entities period scope", () => {
@@ -109,12 +109,12 @@ describe("Manage Entities period scope", () => {
     render(<EntityManagementPage repos={t.repos} />);
     await loaded();
     await user.click(screen.getByRole("tab", { name: "Categories" }));
-    const cats = screen.getByRole("table", { name: "Categories" });
-    expect(within(cats).getByRole("cell", { name: "Food" })).toBeTruthy();
-    expect(within(cats).queryByRole("cell", { name: "Fun" })).toBeNull();
+    const cats = screen.getByRole("listbox", { name: "Categories" });
+    expect(within(cats).getByRole("option", { name: "Food" })).toBeTruthy();
+    expect(within(cats).queryByRole("option", { name: "Fun" })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "Accounts" }));
     expect(
-      within(screen.getByRole("table", { name: "Accounts" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Accounts" })).getByRole("option", {
         name: "Checking",
       }),
     ).toBeTruthy();
@@ -157,18 +157,20 @@ describe("Manage Entities period scope", () => {
     expect(idle).not.toBeNull();
     expect(within(idle).getByText("No activity")).toBeTruthy();
     expect(payeeRow("Old Co")).not.toBeNull();
-    expect(within(idle).getByRole("button", { name: "Edit Idle Inc" })).toBeTruthy();
-    expect(within(idle).getByRole("button", { name: "Delete Idle Inc" })).toBeTruthy();
+    // Edit, Archive and Delete are in the details header once the row is selected.
+    await user.click(idle);
+    expect(screen.getByRole("button", { name: "Edit Idle Inc" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Delete" })).toBeTruthy();
 
-    await user.click(within(idle).getByRole("button", { name: "Archive Idle Inc" }));
+    await user.click(screen.getByRole("menuitem", { name: "Archive" }));
     expect(await screen.findByText("Payee archived.")).toBeTruthy();
-    await waitFor(() => expect(within(payeeRow("Idle Inc")!).getByText("Archived")).toBeTruthy());
-    // Active entities come first, the inactive ones follow.
-    const names = within(screen.getByRole("table", { name: "Payees" }))
-      .getAllByRole("row")
-      .slice(1)
-      .map((r) => within(r).getAllByRole("cell")[0].textContent);
-    expect(names[0]).toBe("Acme");
+    await waitFor(() => expect(within(payeeRow("Idle Inc")!).getByText(/Archived/)).toBeTruthy());
+    // Sorted by name, with the ones that have activity shown among them.
+    const names = within(screen.getByRole("listbox", { name: "Payees" }))
+      .getAllByRole("option")
+      .map((r) => r.querySelector(".entity-row__name")?.textContent);
+    expect(names).toEqual(["Acme", "Idle Inc", "Old Co"]);
   });
 
   it("filters the search within the period-scoped list", async () => {
@@ -220,7 +222,7 @@ describe("Manage Entities period scope", () => {
     const query = vi.spyOn(t.repos.entityTransactions, "query");
     render(<EntityManagementPage repos={t.repos} />);
     await loaded();
-    await user.click(within(payeeRow("Acme")!).getByRole("cell", { name: "Acme" }));
+    await user.click(payeeRow("Acme")!);
     const pane = await screen.findByRole("complementary", { name: "Acme transactions" });
     await within(pane).findByText("2 transactions");
     expect(within(pane).getByText("2026")).toBeTruthy();
@@ -305,7 +307,7 @@ describe("Manage Entities period scope", () => {
 
   const busyOf = () =>
     screen
-      .getByRole("table", { name: "Payees" })
+      .getByRole("listbox", { name: "Payees" })
       .closest("[aria-busy]")
       ?.getAttribute("aria-busy") ?? null;
 

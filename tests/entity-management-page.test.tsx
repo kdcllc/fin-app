@@ -280,6 +280,12 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         return [];
       },
     },
+    // Selecting a row loads its transactions; none here keeps the details quiet.
+    entityTransactions: {
+      async query() {
+        return { rows: [], total_cents: 0, count: 0, truncated: false };
+      },
+    },
     importLog: {} as Repositories["importLog"],
     ledger: {} as Repositories["ledger"],
     payments: {} as Repositories["payments"],
@@ -293,20 +299,34 @@ function createMockRepos(config: MockConfig = {}): Repositories {
 }
 
 async function waitForEntitiesReady() {
-  await screen.findByRole("cell", { name: "Acme Power" }, { timeout: 10_000 });
+  await screen.findByRole("option", { name: "Acme Power" }, { timeout: 10_000 });
 }
 
 async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole("tab", { name }));
 }
 
-function rowFor(tableName: string, text: string): HTMLElement {
-  const table = screen.getByRole("table", { name: tableName });
-  const row = within(table)
-    .getAllByRole("row")
-    .find((candidate) => within(candidate).queryByText(text, { selector: "td" }) !== null);
-  if (!row) throw new Error(`Could not locate row with text: ${text}`);
-  return row;
+/** The list row (option) of one entity; its actions live in the details header. */
+function rowFor(listName: string, text: string): HTMLElement {
+  return within(screen.getByRole("listbox", { name: listName })).getByRole("option", {
+    name: text,
+  });
+}
+
+/** Selects the entity, then uses its details header: Edit is a button, the rest are in the menu. */
+async function rowAction(
+  user: ReturnType<typeof userEvent.setup>,
+  listName: string,
+  entity: string,
+  action: string,
+) {
+  await user.click(rowFor(listName, entity));
+  if (action === "Edit") {
+    await user.click(screen.getByRole("button", { name: `Edit ${entity}` }));
+    return;
+  }
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: action }));
 }
 
 describe("EntityManagementPage", () => {
@@ -326,8 +346,8 @@ describe("EntityManagementPage", () => {
       "Categories",
     ]);
     expect(screen.getByRole("tab", { name: "Payees" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("table", { name: "Payees" })).toBeTruthy();
-    expect(screen.queryByRole("table", { name: "Accounts" })).toBeNull();
+    expect(screen.getByRole("listbox", { name: "Payees" })).toBeTruthy();
+    expect(screen.queryByRole("listbox", { name: "Accounts" })).toBeNull();
   });
 
   it("shows a loading status, then an error alert when the load fails", async () => {
@@ -434,8 +454,8 @@ describe("EntityManagementPage", () => {
         parent_id: root?.id ?? null,
       });
       await openNewAccountDialog(t.repos, user);
-      const row = await waitFor(() => rowFor("Accounts", "Savings"));
-      await user.click(within(row).getByRole("button", { name: "Edit Savings" }));
+      await waitFor(() => rowFor("Accounts", "Savings"));
+      await rowAction(user, "Accounts", "Savings", "Edit");
       const dialog = await screen.findByRole("dialog", { name: "Edit account" });
       const name = (await within(dialog).findByLabelText("Name")) as HTMLInputElement;
       expect(name.value).toBe("Savings");
@@ -519,8 +539,8 @@ describe("EntityManagementPage", () => {
       const button = await openNewAccountDialog(t.repos, user, true);
       expect((button as HTMLButtonElement).disabled).toBe(true);
       expect(button.getAttribute("title")).toBe("This book is read-only.");
-      const row = await waitFor(() => rowFor("Accounts", "Savings"));
-      const edit = within(row).getByRole("button", { name: "Edit Savings" }) as HTMLButtonElement;
+      await user.click(await waitFor(() => rowFor("Accounts", "Savings")));
+      const edit = screen.getByRole("button", { name: "Edit Savings" }) as HTMLButtonElement;
       expect(edit.disabled).toBe(true);
       expect(edit.getAttribute("title")).toBe("This book is read-only.");
       // Payee actions stay available.
@@ -557,11 +577,7 @@ describe("EntityManagementPage", () => {
     await user.type(within(payeeDialog).getByLabelText("Notes"), "monthly");
     await user.click(within(payeeDialog).getByRole("button", { name: "Create payee" }));
     await screen.findByText("Payee created.");
-    await user.click(
-      within(await waitFor(() => rowFor("Payees", "Water Co"))).getByRole("button", {
-        name: "Edit Water Co",
-      }),
-    );
+    await rowAction(user, "Payees", "Water Co", "Edit");
     const editPayee = screen.getByRole("dialog", { name: "Edit payee" });
     expect((within(editPayee).getByLabelText("Notes") as HTMLInputElement).value).toBe("monthly");
     await user.click(within(editPayee).getByRole("button", { name: "Save payee" }));
@@ -571,17 +587,19 @@ describe("EntityManagementPage", () => {
     await user.click(screen.getByRole("button", { name: "New category" }));
     const categoryDialog = screen.getByRole("dialog", { name: "New category" });
     await user.type(within(categoryDialog).getByLabelText("Name"), "Fuel");
-    await user.selectOptions(within(categoryDialog).getByLabelText("Parent category"), "1");
+    expect(within(categoryDialog).queryByLabelText("Parent category")).toBeNull();
     await user.click(within(categoryDialog).getByRole("button", { name: "Create category" }));
     await screen.findByText("Category created.");
-    const fuelRow = await waitFor(() => rowFor("Categories", "Fuel"));
-    expect(within(fuelRow).getByText("Utilities")).toBeTruthy();
 
-    await user.click(within(fuelRow).getByRole("button", { name: "Edit Fuel" }));
-    const parentSelect = within(
-      screen.getByRole("dialog", { name: "Edit category" }),
-    ).getByLabelText("Parent category");
-    expect(within(parentSelect).queryByRole("option", { name: "Fuel" })).toBeNull();
+    // A new category has no activity yet: show those too, then edit it.
+    await user.click(screen.getByRole("checkbox", { name: "Show entities without activity" }));
+    await screen.findByRole("option", { name: "Fuel" });
+    await rowAction(user, "Categories", "Fuel", "Edit");
+    expect(
+      within(screen.getByRole("dialog", { name: "Edit category" })).queryByLabelText(
+        "Parent category",
+      ),
+    ).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save category" }));
     await screen.findByText("Category updated.");
   });
@@ -592,29 +610,21 @@ describe("EntityManagementPage", () => {
     await waitForEntitiesReady();
     await openTab(user, "Accounts");
 
-    await user.click(
-      within(rowFor("Accounts", "Cash Wallet")).getByRole("button", { name: "Delete Cash Wallet" }),
-    );
+    await rowAction(user, "Accounts", "Cash Wallet", "Delete");
     const confirm = screen.getByRole("dialog", { name: "Delete account?" });
     expect(within(confirm).getByText(/Cash Wallet/)).toBeTruthy();
     await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(rowFor("Accounts", "Cash Wallet")).toBeTruthy();
 
-    await user.click(
-      within(rowFor("Accounts", "Cash Wallet")).getByRole("button", { name: "Delete Cash Wallet" }),
-    );
+    await rowAction(user, "Accounts", "Cash Wallet", "Delete");
     await user.click(
       within(screen.getByRole("dialog", { name: "Delete account?" })).getByRole("button", {
         name: "Delete",
       }),
     );
     await screen.findByText("Account deleted.");
-    await waitFor(() =>
-      expect(
-        within(screen.getByRole("table", { name: "Accounts" })).queryByText("Cash Wallet"),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Cash Wallet" })).toBeNull());
   });
 
   it("shows user-facing delete-blocked error when account delete throws EntityInUseError", async () => {
@@ -623,9 +633,7 @@ describe("EntityManagementPage", () => {
     await waitForEntitiesReady();
     await openTab(user, "Accounts");
 
-    await user.click(
-      within(rowFor("Accounts", "Checking")).getByRole("button", { name: "Delete Checking" }),
-    );
+    await rowAction(user, "Accounts", "Checking", "Delete");
     await user.click(
       within(screen.getByRole("dialog", { name: "Delete account?" })).getByRole("button", {
         name: "Delete",
@@ -642,11 +650,7 @@ describe("EntityManagementPage", () => {
     render(<EntityManagementPage repos={createMockRepos()} />);
     await waitForEntitiesReady();
 
-    await user.click(
-      within(rowFor("Payees", "ACME Power LLC")).getByRole("button", {
-        name: "Delete ACME Power LLC",
-      }),
-    );
+    await rowAction(user, "Payees", "ACME Power LLC", "Delete");
     await user.click(
       within(screen.getByRole("dialog", { name: "Delete payee?" })).getByRole("button", {
         name: "Delete",
@@ -655,9 +659,7 @@ describe("EntityManagementPage", () => {
     await screen.findByText("Payee deleted.");
 
     await openTab(user, "Categories");
-    await user.click(
-      within(rowFor("Categories", "Groceries")).getByRole("button", { name: "Delete Groceries" }),
-    );
+    await rowAction(user, "Categories", "Groceries", "Delete");
     await user.click(
       within(screen.getByRole("dialog", { name: "Delete category?" })).getByRole("button", {
         name: "Delete",
@@ -670,9 +672,7 @@ describe("EntityManagementPage", () => {
     const user = userEvent.setup();
     render(<EntityManagementPage repos={createMockRepos()} />);
     await waitForEntitiesReady();
-    await user.click(
-      within(rowFor("Payees", "Acme Power")).getByRole("button", { name: "Archive Acme Power" }),
-    );
+    await rowAction(user, "Payees", "Acme Power", "Archive");
     await screen.findByText("Payee archived.");
   });
 
@@ -681,26 +681,25 @@ describe("EntityManagementPage", () => {
     render(<EntityManagementPage repos={createMockRepos()} />);
     await waitForEntitiesReady();
 
-    const mergeButton = screen.getByRole("button", { name: "Merge payees" });
+    await rowAction(user, "Payees", "ACME Power LLC", "Merge into another payee");
+    const mergeDialog = screen.getByRole("dialog", { name: "Merge payee" });
+    const mergeButton = within(mergeDialog).getByRole("button", { name: "Merge payees" });
     expect((mergeButton as HTMLButtonElement).disabled).toBe(true);
-    await user.selectOptions(screen.getByLabelText("Survivor"), "1");
-    await user.selectOptions(screen.getByLabelText("Source to merge"), "2");
+    await user.selectOptions(within(mergeDialog).getByLabelText("Merge into"), "1");
+    expect(
+      within(mergeDialog).getByText(/Merge “ACME Power LLC” into “Acme Power”\?/),
+    ).toBeTruthy();
     await user.click(mergeButton);
 
     await screen.findByText("Payees merged. Reassigned 2 payments and archived the source payee.");
     await waitFor(() =>
-      expect(within(rowFor("Payees", "ACME Power LLC")).getByText("Archived")).toBeTruthy(),
+      expect(within(rowFor("Payees", "ACME Power LLC")).getByText(/Archived/)).toBeTruthy(),
     );
-    await waitFor(() => {
-      expect(
-        within(screen.getByLabelText("Survivor")).queryByRole("option", { name: "ACME Power LLC" }),
-      ).toBeNull();
-      expect(
-        within(screen.getByLabelText("Source to merge")).queryByRole("option", {
-          name: "ACME Power LLC",
-        }),
-      ).toBeNull();
-    });
+    // The archived payee is not offered as a merge target any more.
+    await rowAction(user, "Payees", "Acme Power", "Merge into another payee");
+    expect(
+      within(screen.getByLabelText("Merge into")).queryByRole("option", { name: "ACME Power LLC" }),
+    ).toBeNull();
   });
 
   it("shows merge failure message when payee merge throws", async () => {
@@ -712,8 +711,8 @@ describe("EntityManagementPage", () => {
     );
     await waitForEntitiesReady();
 
-    await user.selectOptions(screen.getByLabelText("Survivor"), "1");
-    await user.selectOptions(screen.getByLabelText("Source to merge"), "2");
+    await rowAction(user, "Payees", "ACME Power LLC", "Merge into another payee");
+    await user.selectOptions(screen.getByLabelText("Merge into"), "1");
     await user.click(screen.getByRole("button", { name: "Merge payees" }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(
@@ -739,17 +738,19 @@ describe("EntityManagementPage", () => {
     );
   });
 
-  it("keeps Merge payees disabled when survivor and source are the same payee", async () => {
+  it("never offers the payee itself as its merge target and keeps Merge disabled until one is chosen", async () => {
     const user = userEvent.setup();
     render(<EntityManagementPage repos={createMockRepos()} />);
     await waitForEntitiesReady();
 
-    await user.selectOptions(screen.getByLabelText("Survivor"), "1");
-    await user.selectOptions(screen.getByLabelText("Source to merge"), "1");
+    await rowAction(user, "Payees", "Acme Power", "Merge into another payee");
+    const target = screen.getByLabelText("Merge into");
+    expect(within(target).queryByRole("option", { name: "Acme Power" })).toBeNull();
+    expect(within(target).getByRole("option", { name: "ACME Power LLC" })).toBeTruthy();
     expect(
       (screen.getByRole("button", { name: "Merge payees" }) as HTMLButtonElement).disabled,
     ).toBe(true);
-    await user.selectOptions(screen.getByLabelText("Source to merge"), "2");
+    await user.selectOptions(target, "2");
     expect(
       (screen.getByRole("button", { name: "Merge payees" }) as HTMLButtonElement).disabled,
     ).toBe(false);
@@ -760,7 +761,7 @@ describe("EntityManagementPage", () => {
     render(<EntityManagementPage repos={createMockRepos()} />);
     await waitForEntitiesReady();
 
-    await user.click(screen.getByRole("button", { name: "Edit Acme Power" }));
+    await rowAction(user, "Payees", "Acme Power", "Edit");
     const dialog = screen.getByRole("dialog", { name: "Edit payee" });
     const category = within(dialog).getByLabelText("Default category") as HTMLSelectElement;
     expect(category.value).toBe("1");
@@ -768,7 +769,7 @@ describe("EntityManagementPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save payee" }));
     await screen.findByText("Payee updated.");
 
-    await user.click(screen.getByRole("button", { name: "Edit Acme Power" }));
+    await rowAction(user, "Payees", "Acme Power", "Edit");
     expect(
       (
         within(screen.getByRole("dialog", { name: "Edit payee" })).getByLabelText(
@@ -841,16 +842,11 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await seed("Main Card", "credit_card");
     render(<EntityManagementPage repos={t.repos} />);
     await showAccounts(user);
-    const table = screen.getByRole("table", { name: "Accounts" });
-    expect(within(table).getByRole("columnheader", { name: "Subtype" })).toBeTruthy();
-    expect(within(table).queryByRole("columnheader", { name: "Kind" })).toBeNull();
-    const cells = (name: string) =>
-      within(rowFor("Accounts", name))
-        .getAllByRole("cell")
-        .map((c) => c.textContent);
-    expect(cells("Plain Asset")[1]).toBe("Not set");
-    expect(cells("Main Bank")[1]).toBe("Bank");
-    expect(cells("Main Card")[1]).toBe("Credit card");
+    const second = (name: string) =>
+      rowFor("Accounts", name).querySelector(".entity-row__sub")?.textContent;
+    expect(second("Plain Asset")).toBe("Not set");
+    expect(second("Main Bank")).toBe("Bank");
+    expect(second("Main Card")).toBe("Credit card");
   });
 
   // Fails if Close or Delete stay enabled on a read-only book.
@@ -859,11 +855,14 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await seed("Read Only Bank", "bank");
     render(<Host onBump={() => {}} readOnly />);
     await showAccounts(user);
-    const row = await waitFor(() => rowFor("Accounts", "Read Only Bank"));
-    for (const name of ["Close Read Only Bank", "Delete Read Only Bank"]) {
-      const button = within(row).getByRole("button", { name }) as HTMLButtonElement;
-      expect(button.disabled).toBe(true);
-      expect(button.getAttribute("title")).toBe("This book is read-only.");
+    await user.click(await waitFor(() => rowFor("Accounts", "Read Only Bank")));
+    // The reason is written next to the actions, and each menu item is disabled with it.
+    expect(screen.getByText("This book is read-only.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    for (const name of ["Close", "Delete"]) {
+      const item = screen.getByRole("menuitem", { name }) as HTMLButtonElement;
+      expect(item.disabled).toBe(true);
+      expect(item.getAttribute("title")).toBe("This book is read-only.");
     }
   });
 
@@ -875,19 +874,11 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     const notify = vi.fn();
     render(<Host onBump={() => {}} notify={notify} />);
     await showAccounts(user);
-    await user.click(
-      within(await waitFor(() => rowFor("Accounts", "Announce Bank"))).getByRole("button", {
-        name: "Close Announce Bank",
-      }),
-    );
+    await rowAction(user, "Accounts", "Announce Bank", "Close");
     await confirmClose(user);
     await screen.findByText("Account closed.");
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-    await user.click(
-      within(rowFor("Accounts", "Announce Card")).getByRole("button", {
-        name: "Delete Announce Card",
-      }),
-    );
+    await rowAction(user, "Accounts", "Announce Card", "Delete");
     await user.click(
       within(screen.getByRole("dialog", { name: "Delete account?" })).getByRole("button", {
         name: "Delete",
@@ -906,11 +897,7 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     let bump = () => {};
     render(<Host onBump={(b) => (bump = b)} />);
     await showAccounts(user);
-    await user.click(
-      within(await waitFor(() => rowFor("Accounts", "Other Account"))).getByRole("button", {
-        name: "Close Other Account",
-      }),
-    );
+    await rowAction(user, "Accounts", "Other Account", "Close");
     await confirmClose(user);
     await screen.findByText("Account closed.");
     await user.click(rowFor("Accounts", "Before Rename"));
@@ -927,34 +914,24 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await seed("Wallet Two", "bank");
     render(<Host onBump={() => {}} />);
     await showAccounts(user);
-    await user.click(
-      within(await waitFor(() => rowFor("Accounts", "Wallet Two"))).getByRole("button", {
-        name: "Close Wallet Two",
-      }),
-    );
+    await rowAction(user, "Accounts", "Wallet Two", "Close");
     const dialog = await screen.findByRole("dialog", { name: "Close account" });
     expect(dialog.textContent).toMatch(/hidden from lists, keeps its history/);
     await user.click(within(dialog).getByRole("button", { name: "Keep open" }));
     expect(rowFor("Accounts", "Wallet Two")).toBeTruthy();
 
-    await user.click(
-      within(rowFor("Accounts", "Wallet Two")).getByRole("button", { name: "Close Wallet Two" }),
-    );
+    await rowAction(user, "Accounts", "Wallet Two", "Close");
     await confirmClose(user);
     await screen.findByText("Account closed.");
-    await waitFor(() =>
-      expect(
-        within(screen.getByRole("table", { name: "Accounts" })).queryByText("Wallet Two"),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Wallet Two" })).toBeNull());
 
     await user.click(screen.getByRole("checkbox", { name: "Show closed accounts" }));
     const row = await waitFor(() => rowFor("Accounts", "Wallet Two"));
-    expect(within(row).getByText("Closed")).toBeTruthy();
-    await user.click(within(row).getByRole("button", { name: "Reopen Wallet Two" }));
+    expect(within(row).getByText(/Closed/)).toBeTruthy();
+    await rowAction(user, "Accounts", "Wallet Two", "Reopen");
     await screen.findByText("Account reopened.");
     await waitFor(() =>
-      expect(within(rowFor("Accounts", "Wallet Two")).getByText("Active")).toBeTruthy(),
+      expect(within(rowFor("Accounts", "Wallet Two")).queryByText(/Closed/)).toBeNull(),
     );
   });
 
@@ -970,11 +947,7 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     });
     render(<Host onBump={() => {}} />);
     await showAccounts(user);
-    await user.click(
-      within(await waitFor(() => rowFor("Accounts", "Parent Bank"))).getByRole("button", {
-        name: "Close Parent Bank",
-      }),
-    );
+    await rowAction(user, "Accounts", "Parent Bank", "Close");
     await confirmClose(user);
     expect((await screen.findByRole("alert")).textContent).toMatch(
       /Close its open subaccounts first: Child Bank/,
@@ -993,25 +966,20 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await openTab(user, "Categories");
     await user.click(screen.getByRole("checkbox", { name: "Show entities without activity" }));
 
-    await user.click(await screen.findByRole("button", { name: "Close Parent Cat" }));
+    await screen.findByRole("option", { name: "Parent Cat" });
+    await rowAction(user, "Categories", "Parent Cat", "Close");
     await confirmClose(user, "category");
     expect((await screen.findByRole("alert")).textContent).toMatch(
       /Close its open subcategories first: Child Cat/,
     );
 
-    await user.click(
-      within(rowFor("Categories", "Solo Cat")).getByRole("button", { name: "Close Solo Cat" }),
-    );
+    await rowAction(user, "Categories", "Solo Cat", "Close");
     await confirmClose(user, "category");
     await screen.findByText("Category closed.");
-    await waitFor(() =>
-      expect(
-        within(screen.getByRole("table", { name: "Categories" })).queryByText("Solo Cat"),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Solo Cat" })).toBeNull());
     await user.click(screen.getByRole("checkbox", { name: "Show closed categories" }));
     expect(
-      within(await waitFor(() => rowFor("Categories", "Solo Cat"))).getByText("Closed"),
+      within(await waitFor(() => rowFor("Categories", "Solo Cat"))).getByText(/Closed/),
     ).toBeTruthy();
     expect((await t.repos.ledger.getAccount(solo.id))?.archived).toBe(true);
   });
@@ -1029,10 +997,8 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await user.click(
       await screen.findByRole("checkbox", { name: "Show entities without activity" }),
     );
-    await screen.findByRole("cell", { name: "Sample Payee" });
-    await user.click(
-      within(rowFor("Payees", "Sample Payee")).getByRole("button", { name: "Edit Sample Payee" }),
-    );
+    await screen.findByRole("option", { name: "Sample Payee" });
+    await rowAction(user, "Payees", "Sample Payee", "Edit");
     const picker = within(screen.getByRole("dialog", { name: "Edit payee" })).getByLabelText(
       "Default account",
     ) as HTMLSelectElement;
@@ -1049,11 +1015,7 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     };
     render(<Host onBump={() => {}} />);
     await showAccounts(user);
-    await user.click(
-      within(await waitFor(() => rowFor("Accounts", "Locked Bank"))).getByRole("button", {
-        name: "Close Locked Bank",
-      }),
-    );
+    await rowAction(user, "Accounts", "Locked Bank", "Close");
     await confirmClose(user);
     expect((await screen.findByRole("alert")).textContent).toMatch(
       /^Database is locked by another program/,

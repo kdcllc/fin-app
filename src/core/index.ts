@@ -74,6 +74,7 @@ import { createPayeeAliasesRepo, type PayeeAliasesRepo } from "./repositories/pa
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
 import { createBusinessFinanceRepo } from "./repositories/business-finance";
+import { createCategoryMoveRepo, type CategoryMoveRepo } from "./repositories/category-move";
 import type { BusinessFinanceRepo } from "./business-finance-types";
 import { createInvoicesRepo } from "./repositories/invoices";
 import { createInvoicePaymentsRepo } from "./repositories/invoice-payments";
@@ -331,6 +332,16 @@ export * from "./business-reports";
 export * from "./business-finance";
 export * from "./business-tax-lines";
 export * from "./business-tax";
+export * from "./category-move";
+export * from "./business-categories";
+export type {
+  AccountRef,
+  BusinessTaxLineRow,
+  CategoryMergeRow,
+  CategoryMoveRepo,
+  PayeeDefaultRow,
+  SplitMoveRow,
+} from "./repositories/category-move";
 export * from "./statements";
 export * from "./invoice-xlsx-import";
 export * from "./business-action-types";
@@ -613,6 +624,7 @@ export interface Repositories {
   taxLines: TaxLinesRepo;
   accountViews: AccountViewsRepo;
   categories: CategoriesRepo;
+  categoryMove: CategoryMoveRepo;
   entityActivity: EntityActivityRepo;
   entityTransactions: EntityTransactionsRepo;
   importLog: ImportLogRepo;
@@ -656,6 +668,7 @@ export function createRepositories(db: Database): Repositories {
       taxLines: createTaxLinesRepo(database),
       accountViews: createAccountViewsRepo(database),
       categories: createCategoriesRepo(database, ledger),
+      categoryMove: createCategoryMoveRepo(database),
       entityActivity: createEntityActivityRepo(database),
       entityTransactions: createEntityTransactionsRepo(database),
       importLog: createImportLogRepo(database),

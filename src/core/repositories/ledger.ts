@@ -701,7 +701,13 @@ export function createLedgerRepo(db: Database): LedgerRepo {
         },
         id,
       );
-      if (update !== null) await db.batch([update]);
+      const statements: BatchStatement[] = update === null ? [] : [update];
+      // Reopening a merged category makes imports use it again: a later plain close must not
+      // revive the old merge.
+      if (patch.archived === false) {
+        statements.push({ sql: "DELETE FROM category_merges WHERE source_id = ?", params: [id] });
+      }
+      if (statements.length > 0) await db.batch(statements);
       return getAccount(id);
     },
 

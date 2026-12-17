@@ -106,9 +106,9 @@ Sidebar (`--sidebar-width`) on the left, a tab strip above the content (the pinn
 
 - **Dense ledger** (register, reconcile, bills grid, import review, statements): tables fill the width, rows use `--row-height`, banded with `--color-row-band`, selection `--color-row-selected`, editing `--color-row-editing`; few cards, many rows; keyboard first.
 - **Fintech card** (dashboard, reports, accounts overview, settings): `--color-surface-raised` cards with `--radius-lg` and `--shadow-sm`, KPI tiles, generous spacing.
-- **Two panes** (ask): not a card page. A chat list and one conversation column with one composer, no page scroll (`src/styles/pages/chat.css`).
+- **Two panes** (ask, manage entities): not a card page, and the page does not scroll. Ask has a chat list and one conversation column with one composer (`src/styles/pages/chat.css`). Manage Entities has a list and a details pane that scroll on their own, and one pane at a time below 760 px of content width (`src/styles/pages/entities.css`).
 
-A table with setting columns scrolls inside its wrapper, keeps a minimum width and pins the actions column to the right edge with `position: sticky`. Give every row state an opaque background, mark the edge with a shadow, and set `scroll-padding-inline-end` so a focused cell stays clear of the column (`.entity-table--settings` in `src/styles/pages/entities.css`).
+Buttons in a list header share the toolbar button style, height and an icon, including ones that open a panel (`src/pages/entities/EntityFilters.tsx`). Button text uses sentence case.
 
 ## Money display
 
