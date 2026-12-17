@@ -78,7 +78,10 @@ export interface CategoryMoveRepo {
   deleteMergeRows(sourceIds: readonly number[]): BatchStatement[];
   repointMergeTargets(fromIds: readonly number[], targetId: number): BatchStatement[];
   upsertMerge(sourceId: number, targetId: number): BatchStatement;
-  insertCategory(name: string): BatchStatement;
+  /** `parentId` null = top level. */
+  insertCategory(name: string, parentId?: number | null): BatchStatement;
+  /** Put a category inside another one, or at the top level for null. Rules are the caller's. */
+  setCategoryParent(accountId: number, parentId: number | null): BatchStatement;
   renameAccount(accountId: number, name: string): BatchStatement;
   /** Set (business id) or clear (`undefined`) the account's own business rule; `null` = never. */
   setRule(account: AccountRef, businessId: number | null): BatchStatement;
@@ -257,10 +260,17 @@ export function createCategoryMoveRepo(db: Database): CategoryMoveRepo {
       };
     },
 
-    insertCategory(name) {
+    insertCategory(name, parentId = null) {
       return {
-        sql: "INSERT INTO accounts (name, type, parent_id) VALUES (?, 'EXPENSE', (SELECT id FROM accounts WHERE system_role = 'root_expense'))",
-        params: [name],
+        sql: "INSERT INTO accounts (name, type, parent_id) VALUES (?, 'EXPENSE', COALESCE(?, (SELECT id FROM accounts WHERE system_role = 'root_expense')))",
+        params: [name, parentId],
+      };
+    },
+
+    setCategoryParent(accountId, parentId) {
+      return {
+        sql: "UPDATE accounts SET parent_id = COALESCE(?, (SELECT id FROM accounts WHERE system_role = 'root_expense')) WHERE id = ?",
+        params: [parentId, accountId],
       };
     },
 

@@ -2,7 +2,7 @@
  * The purpose and tax line fields of the category form (Business module). Options follow the
  * purpose; the notes say where the purpose comes from and what saving would take away.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Field, InlineAlert, Select } from "../../../components";
 import {
   businessTaxLineOptions,
@@ -24,6 +24,7 @@ import {
   REVIEW_LABEL,
   businessKey,
   keyToPurpose,
+  purposeToKey,
 } from "./purpose-text";
 
 interface Loaded {
@@ -35,6 +36,7 @@ interface Loaded {
 export function CategoryFormFields({
   repos,
   accountId,
+  parentId,
   value,
   onChange,
   onOpenPage,
@@ -45,6 +47,7 @@ export function CategoryFormFields({
   // back when the first purpose is chosen again.
   const [opened] = useState(value);
   const openedAs = opened.purpose;
+  const purposePicked = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -64,6 +67,14 @@ export function CategoryFormFields({
       cancelled = true;
     };
   }, [repos]);
+
+  // A new subcategory starts with its parent's purpose, until one is chosen by hand.
+  const proposed = loaded?.rows.find((r) => r.account_id === parentId)?.purpose;
+  const proposedKey = proposed === undefined ? opened.purpose : purposeToKey(proposed);
+  useEffect(() => {
+    if (accountId !== null || loaded === null || purposePicked.current) return;
+    if (value.purpose !== proposedKey) onChange({ purpose: proposedKey, taxLine: "" });
+  }, [accountId, loaded, proposedKey, value.purpose, onChange]);
 
   if (error !== null) return <InlineAlert tone="error">{error}</InlineAlert>;
   if (loaded === null) return null;
@@ -89,9 +100,21 @@ export function CategoryFormFields({
 
   const row = accountId === null ? null : loaded.rows.find((r) => r.account_id === accountId);
   const parent =
-    row?.parent_id == null
-      ? null
-      : (loaded.rows.find((r) => r.account_id === row.parent_id) ?? null);
+    parentId === null ? null : (loaded.rows.find((r) => r.account_id === parentId) ?? null);
+  const moved = row !== undefined && row !== null && row.parent_id !== parentId;
+  // Without a purpose of its own it takes the new parent's, or none at the top level.
+  const followsMove =
+    moved &&
+    value.purpose === opened.purpose &&
+    value.taxLine === opened.taxLine &&
+    (row.inherited || row.purpose.kind === "review");
+  const nextPurpose = parent?.purpose ?? { kind: "review" as const };
+  const nextPurposeText =
+    nextPurpose.kind === "business"
+      ? (loaded.businesses.find((b) => b.id === nextPurpose.business_id)?.name ?? "a business")
+      : nextPurpose.kind === "personal"
+        ? PERSONAL_LABEL
+        : REVIEW_LABEL;
   const inheritedFrom =
     row?.inherited && row.inherited_from !== null
       ? (loaded.rows.find((r) => r.account_id === row.inherited_from) ?? null)
@@ -198,6 +221,7 @@ export function CategoryFormFields({
           value={value.purpose}
           onChange={(event) => {
             const next = event.currentTarget.value;
+            purposePicked.current = true;
             onChange({ purpose: next, taxLine: lineFor(next) });
           }}
         >
@@ -212,7 +236,14 @@ export function CategoryFormFields({
           )}
         </Select>
       </Field>
-      {inheritedFrom !== null && (
+      {followsMove && (
+        <p className="category-form__note">
+          {`It has no purpose of its own, so ${
+            parent === null ? "at the top level" : `inside “${parent.name}”`
+          } its purpose is ${nextPurposeText}. Choosing one here sets it on this category itself.`}
+        </p>
+      )}
+      {inheritedFrom !== null && !moved && (
         <p className="category-form__note">
           {`Its purpose comes from “${inheritedFrom.name}”. Choosing one here sets it on this category itself.`}
         </p>

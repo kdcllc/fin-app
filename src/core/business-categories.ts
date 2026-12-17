@@ -68,6 +68,8 @@ export interface CategoryForm {
    * deduction line for a personal or review one; null for none.
    */
   taxLine: string | null;
+  /** The category it is inside; null = top level. Left out: a new one is top level, else it stays. */
+  parent_id?: number | null;
 }
 
 export interface CategoryWriteResult {
@@ -310,6 +312,82 @@ function requireName(name: string): string {
   return trimmed;
 }
 
+/** The account id of a chosen parent (the Expenses root for null). */
+function resolveParentId(
+  accounts: readonly LedgerAccount[],
+  rootId: number,
+  parentId: number | null,
+  child: LedgerAccount | null,
+): number {
+  if (parentId === null) return rootId;
+  if (child !== null && parentId === child.parent_id) return parentId;
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const parent = byId.get(parentId);
+  if (parent === undefined || parent.type !== "EXPENSE" || parent.system_role !== null) {
+    throw new ValidationError("A category's parent must be another expense category.");
+  }
+  if (parent.archived) {
+    throw new ValidationError(`"${parent.name}" is closed, so a category cannot be put inside it.`);
+  }
+  const seen = new Set<number>();
+  for (let a: LedgerAccount | undefined = parent; a !== undefined && !seen.has(a.id);) {
+    if (a.id === child?.id) {
+      throw new ValidationError("A category cannot be inside itself or its own subcategories.");
+    }
+    seen.add(a.id);
+    a = a.parent_id === null ? undefined : byId.get(a.parent_id);
+  }
+  return parentId;
+}
+
+/**
+ * Change only a category's name and parent, in one atomic write. Its own purpose and lines stay;
+ * what it takes from a parent then comes from the new one.
+ */
+export async function moveOrRenameCategory(
+  repos: Repositories,
+  id: number,
+  change: { name: string; parent_id?: number | null },
+): Promise<LedgerAccount> {
+  const statements = await placeStatements(repos, id, change);
+  if (statements.length > 0) await repos.batch(statements);
+  const account = await repos.ledger.getAccount(id);
+  if (account === null) throw new Error("Category update did not persist.");
+  return account;
+}
+
+/** Statements for a changed name or parent, checked against the names already there. */
+async function placeStatements(
+  repos: Repositories,
+  id: number,
+  change: { name: string; parent_id?: number | null },
+): Promise<BatchStatement[]> {
+  const [accounts, rootId] = await Promise.all([repos.ledger.listAccounts(), expenseRootId(repos)]);
+  const existing = accounts.find((a) => a.id === id);
+  if (existing === undefined || existing.type !== "EXPENSE" || existing.system_role !== null) {
+    throw new ValidationError(`Category ${id} does not exist.`);
+  }
+  const name = requireName(change.name);
+  const parentId =
+    change.parent_id === undefined
+      ? existing.parent_id
+      : resolveParentId(accounts, rootId, change.parent_id, existing);
+  const renamed = name !== existing.name;
+  const moved = parentId !== existing.parent_id;
+  if (
+    (renamed || moved) &&
+    openSiblingNames(accounts, parentId, id).has(name.trim().toLowerCase())
+  ) {
+    throw new ValidationError(`A category named "${name}" already exists.`);
+  }
+  const out: BatchStatement[] = [];
+  if (renamed) out.push(repos.categoryMove.renameAccount(id, name));
+  if (moved) {
+    out.push(repos.categoryMove.setCategoryParent(id, parentId === rootId ? null : parentId));
+  }
+  return out;
+}
+
 /** Statements that make the stored rule and lines say what the form says. */
 function formStatements(
   repos: Repositories,
@@ -337,8 +415,8 @@ function formStatements(
 }
 
 /**
- * Create a top-level expense category with its purpose and line, in one atomic write.
- * @throws ValidationError for a blank or duplicate open top-level name, a line not on the form,
+ * Create an expense category with its purpose and line, in one atomic write.
+ * @throws ValidationError for a blank or duplicate open name, an unusable parent, a line not on the form,
  *   or a line given for a business with no tax treatment (nothing is written)
  */
 export async function createCategory(
@@ -348,11 +426,12 @@ export async function createCategory(
   const name = requireName(form.name);
   const line = await prepareForm(repos, form);
   const [accounts, rootId] = await Promise.all([repos.ledger.listAccounts(), expenseRootId(repos)]);
-  if (openSiblingNames(accounts, rootId, null).has(name.toLowerCase())) {
+  const parentId = resolveParentId(accounts, rootId, form.parent_id ?? null, null);
+  if (openSiblingNames(accounts, parentId, null).has(name.toLowerCase())) {
     throw new ValidationError(`A category named "${name}" already exists.`);
   }
   const results = await repos.batch([
-    repos.categoryMove.insertCategory(name),
+    repos.categoryMove.insertCategory(name, form.parent_id ?? null),
     ...formStatements(repos, "new", form, line),
   ]);
   const account = await repos.ledger.getAccount(results[0].lastInsertId);
@@ -361,8 +440,8 @@ export async function createCategory(
 }
 
 /**
- * Change a category's name, purpose and line in one atomic write; its parent stays. The name is
- * checked only when it changes.
+ * Change a category's name, parent, purpose and line in one atomic write. The name is checked only
+ * when it or the parent changes.
  */
 export async function updateCategory(
   repos: Repositories,
@@ -393,14 +472,7 @@ export async function updateCategory(
       line.keeps_line_id = stored.taxLineId;
     }
   }
-  const statements: BatchStatement[] = [];
-  if (name !== existing.name) {
-    const accounts = await repos.ledger.listAccounts();
-    if (openSiblingNames(accounts, existing.parent_id, id).has(name.toLowerCase())) {
-      throw new ValidationError(`A category named "${name}" already exists.`);
-    }
-    statements.push(repos.categoryMove.renameAccount(id, name));
-  }
+  const statements = await placeStatements(repos, id, { name, parent_id: form.parent_id });
   statements.push(...formStatements(repos, id, form, line));
   const before = (await listCategoryPurposes(repos)).find((r) => r.account_id === id)?.purpose;
   const business = form.purpose.kind === "business" ? form.purpose.business_id : null;

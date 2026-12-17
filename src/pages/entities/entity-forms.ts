@@ -9,7 +9,7 @@ export interface PayeeFormState {
 export interface CategoryFormState {
   editingId: number | null;
   name: string;
-  /** Kept as it is when a category is edited without module fields. */
+  /** The category it is inside; empty = top level. */
   parentId: string;
   /** Module fields (opaque text); empty without a module. */
   purpose: string;

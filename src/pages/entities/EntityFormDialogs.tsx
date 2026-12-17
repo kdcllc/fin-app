@@ -1,4 +1,4 @@
-import { useId, useState, type Dispatch, type SetStateAction } from "react";
+import { useId, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import {
   ActionReason,
   Button,
@@ -140,10 +140,38 @@ export function PayeeFormDialog({
   );
 }
 
+/** The categories one may be put inside, by full path: open ones, never itself or its children. */
+function parentOptions(
+  categories: readonly Category[],
+  editingId: number | null,
+  selected: string,
+): { id: number; label: string }[] {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const out: { id: number; label: string }[] = [];
+  for (const category of categories) {
+    const names: string[] = [];
+    const seen = new Set<number>();
+    for (let c: Category | undefined = category; c !== undefined && !seen.has(c.id);) {
+      seen.add(c.id);
+      names.unshift(c.name);
+      c = c.parent_id === null ? undefined : byId.get(c.parent_id);
+    }
+    if (editingId !== null && seen.has(editingId)) continue;
+    if (category.archived && String(category.id) !== selected) continue;
+    out.push({
+      id: category.id,
+      label: `${names.join(" : ")}${category.archived ? " (closed)" : ""}`,
+    });
+  }
+  return out.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+}
+
 interface CategoryFormDialogProps {
   open: boolean;
   form: CategoryFormState;
   setForm: Dispatch<SetStateAction<CategoryFormState>>;
+  /** Every category, closed ones included. */
+  categories: Category[];
   activeSettings: ReadonlyArray<ModuleCategorySetting>;
   /** What an active module adds to the form: purpose and tax line. Name only without. */
   moduleTab: ModuleCategoryTab | null;
@@ -159,6 +187,7 @@ export function CategoryFormDialog({
   open,
   form,
   setForm,
+  categories,
   activeSettings,
   moduleTab,
   repos,
@@ -168,6 +197,10 @@ export function CategoryFormDialog({
   onSettingChanged,
   onOpenPage,
 }: CategoryFormDialogProps) {
+  const parents = useMemo(
+    () => parentOptions(categories, form.editingId, form.parentId),
+    [categories, form.editingId, form.parentId],
+  );
   return (
     <Dialog
       open={open}
@@ -200,6 +233,25 @@ export function CategoryFormDialog({
             }}
           />
         </Field>
+        <Field label="Parent category">
+          <Select
+            value={form.parentId}
+            onChange={(event) => {
+              const { value } = event.currentTarget;
+              setForm((current) => ({ ...current, parentId: value }));
+            }}
+          >
+            <option value="">None (top level)</option>
+            {form.parentId !== "" && !parents.some((p) => String(p.id) === form.parentId) && (
+              <option value={form.parentId}>Current parent</option>
+            )}
+            {parents.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
         {open && moduleTab !== null ? (
           <ModuleSlot
             modules={INSTALLED_MODULES}
@@ -208,6 +260,7 @@ export function CategoryFormDialog({
             <moduleTab.FormFields
               repos={repos}
               accountId={form.editingId}
+              parentId={form.parentId === "" ? null : Number(form.parentId)}
               value={{ purpose: form.purpose, taxLine: form.taxLine }}
               onChange={(value) => setForm((current) => ({ ...current, ...value }))}
               onOpenPage={onOpenPage}

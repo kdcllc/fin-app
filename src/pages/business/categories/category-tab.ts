@@ -3,11 +3,11 @@
  * the form's purpose and tax line, and saving them. No UI here (see the components next to it).
  */
 import {
-  ValidationError,
   createCategory,
   listBusinesses,
   listCategoryPurposes,
   listPersonalTaxLineOptions,
+  moveOrRenameCategory,
   taxFormLabel,
   updateCategory,
   type Business,
@@ -124,43 +124,24 @@ export async function loadCategoryForm(
   };
 }
 
-/** Only the name changed: an inherited purpose stays inherited and every stored line stays. */
-async function renameOnly(
-  repos: Repositories,
-  accountId: number,
-  name: string,
-): Promise<{ accountId: number }> {
-  const wanted = name.trim();
-  const rows = await listCategoryPurposes(repos);
-  const row = rows.find((r) => r.account_id === accountId);
-  if (row === undefined) throw new ValidationError(`Category ${accountId} does not exist.`);
-  if (wanted === row.name) return { accountId };
-  const taken = rows.some(
-    (r) =>
-      r.account_id !== accountId &&
-      r.parent_id === row.parent_id &&
-      !r.archived &&
-      r.name.trim().toLowerCase() === wanted.toLowerCase(),
-  );
-  if (taken) throw new ValidationError(`A category named "${wanted}" already exists.`);
-  await repos.categories.update(accountId, { name: wanted });
-  return { accountId };
-}
-
 export async function saveCategoryForm(
   repos: Repositories,
   accountId: number | null,
-  name: string,
+  place: { name: string; parentId: number | null },
   value: CategoryFormValue,
 ): Promise<{ accountId: number }> {
+  const { name, parentId } = place;
   if (accountId !== null) {
     const before = await loadCategoryForm(repos, accountId);
     if (before.purpose === value.purpose && before.taxLine === value.taxLine) {
-      return renameOnly(repos, accountId, name);
+      // Only its place or name changed: an inherited purpose stays inherited, stored lines stay.
+      await moveOrRenameCategory(repos, accountId, { name, parent_id: parentId });
+      return { accountId };
     }
   }
   const form = {
     name,
+    parent_id: parentId,
     purpose: keyToPurpose(value.purpose),
     taxLine: value.taxLine === "" ? null : value.taxLine,
   };

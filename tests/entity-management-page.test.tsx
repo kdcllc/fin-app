@@ -587,7 +587,7 @@ describe("EntityManagementPage", () => {
     await user.click(screen.getByRole("button", { name: "New category" }));
     const categoryDialog = screen.getByRole("dialog", { name: "New category" });
     await user.type(within(categoryDialog).getByLabelText("Name"), "Fuel");
-    expect(within(categoryDialog).queryByLabelText("Parent category")).toBeNull();
+    expect(within(categoryDialog).getByLabelText("Parent category")).toBeTruthy();
     await user.click(within(categoryDialog).getByRole("button", { name: "Create category" }));
     await screen.findByText("Category created.");
 
@@ -596,10 +596,10 @@ describe("EntityManagementPage", () => {
     await screen.findByRole("option", { name: "Fuel" });
     await rowAction(user, "Categories", "Fuel", "Edit");
     expect(
-      within(screen.getByRole("dialog", { name: "Edit category" })).queryByLabelText(
+      within(screen.getByRole("dialog", { name: "Edit category" })).getByLabelText(
         "Parent category",
       ),
-    ).toBeNull();
+    ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Save category" }));
     await screen.findByText("Category updated.");
   });

@@ -109,6 +109,8 @@ export interface CategoryFormFieldsProps {
   repos: Repositories;
   /** Null while creating. */
   accountId: number | null;
+  /** The parent chosen in the form; null = top level. */
+  parentId: number | null;
   value: CategoryFormValue;
   onChange: (value: CategoryFormValue) => void;
   /** Opens a page of the app, when the host can; used to link to settings. */
@@ -144,11 +146,11 @@ export interface ModuleCategoryTab {
   load(repos: Repositories): Promise<CategoryGrouping>;
   /** Form values of a category being edited, or the blank ones when `accountId` is null. */
   loadForm(repos: Repositories, accountId: number | null): Promise<CategoryFormValue>;
-  /** Creates or updates the category with its module fields; returns its id. */
+  /** Creates or updates the category, with its name, parent and module fields; returns its id. */
   saveForm(
     repos: Repositories,
     accountId: number | null,
-    name: string,
+    place: { name: string; parentId: number | null },
     value: CategoryFormValue,
   ): Promise<{ accountId: number }>;
   FormFields: ComponentType<CategoryFormFieldsProps>;
