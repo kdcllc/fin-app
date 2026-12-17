@@ -210,7 +210,9 @@ describe("useCategoryMove", () => {
     await move("first");
     await act(() => vi.advanceTimersByTimeAsync(12000));
     await move("second");
-    await act(() => vi.advanceTimersByTimeAsync(10000));
+    // 12 s + 8 s is past the first move's 15 s window; 8 s leaves room for slow machines, where
+    // real time also passes (shouldAdvanceTime).
+    await act(() => vi.advanceTimersByTimeAsync(8000));
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await screen.findByText("Undone: 1 transaction restored.");
     const rows = await t.db.select<{ account_id: number }>(
