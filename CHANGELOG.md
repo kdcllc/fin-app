@@ -3,6 +3,28 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.22.0] - 2026-12-17
+
+### What's new
+- **Send invoices from Outlook.** Invoices, estimates, reminders and customer statements open a review window: **To** (one or more addresses, starting with the customer's billing emails), **Cc**, subject, message and the PDF. With an Outlook account connected, **Send** sends it with the PDF attached, and the invoice is marked sent only after Microsoft accepted the email. Without one, **Open in mail program** works as before.
+- **Connect Outlook in Business settings, Email tab.** Enter the application (client) ID once on each computer, click **Connect Outlook…** and sign in in your browser. **Send test email** sends a short message to your own address. The sign-in stays in the computer's password store, never in the book.
+- **Send reminder** is a button on an overdue invoice. **Receivables** and **Customers** still send reminders too, and Customers has **Email statement**.
+- **One dialog to add and edit a transaction.** **Quick add (N)** and **Edit** on **Payments** open the same dialog as **Manage Entities**, and the register has **Edit in dialog**.
+- **Business tax exports list what makes up Other deductions.** The CSV, Excel and PDF exports end with a statement of that line, and meals on a form without a meals line are named in a note.
+- **Choose a category's parent again** in **Manage Entities**. A new subcategory starts with its parent's purpose.
+
+### Fixes
+- Open pages stay in step: a change in the register, on Payments or elsewhere reloads the other open pages, and saving a transaction that changed somewhere else is refused with **Reload**, so one page can no longer undo another page's change.
+- Changing a category's purpose no longer drops its tax line. A Schedule C line moves to the same line of the business's own form, or to **Other deductions** when that form has no such line, and the form names any line that saving would remove.
+- Moving a category says first when the purpose or tax line it takes from its parent changes.
+- The personal TXF export no longer includes categories of a business that files its own return, such as a partnership on Form 1065.
+- **Add tax categories** is readable again: each box sits next to its line.
+- An email is never marked sent when Microsoft did not accept it. If the result is unknown, fin-app says to check **Sent Items** and never sends again by itself.
+
+### Upgrade note
+- This version does not upgrade your book.
+- To send with Outlook, the organization registers fin-app once with Microsoft and enters its application (client) ID on each computer. An administrator may need to approve fin-app once.
+
 ## [0.21.0] - 2026-12-17
 
 ### What's new

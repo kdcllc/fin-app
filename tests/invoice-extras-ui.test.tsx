@@ -368,8 +368,9 @@ describe("send", () => {
     const inv = await issued(10000, "2026-12-01");
     expect((await getInvoiceDetail(repos, inv.id))!.sent_at).toBeNull();
     await openDetail(inv.id);
-    expect(screen.getByText(/Attach the generated PDF manually/)).toBeTruthy();
+    expect(screen.getByText(/Send opens a review/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     expect(await screen.findByText(/Email opened/)).toBeTruthy();
     expect(opener.openUrl).toHaveBeenCalledTimes(1);
     const url = opener.openUrl.mock.calls[0][0];
@@ -381,6 +382,7 @@ describe("send", () => {
     // already marked sent: Send only opens the email again
     vi.setSystemTime(new Date(2026, 11, 15, 13, 0, 0));
     await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await waitFor(() => expect(opener.openUrl).toHaveBeenCalledTimes(2));
     expect((await getInvoiceDetail(repos, inv.id))!.sent_at).toBe(sentAt);
   });
@@ -391,6 +393,7 @@ describe("send", () => {
     opener.openUrl.mockRejectedValueOnce(new Error("no mail handler"));
     await openDetail(inv.id);
     await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     expect(await screen.findByText(/no mail handler/)).toBeTruthy();
     expect(screen.queryByText(/Email opened/)).toBeNull();
     expect((await getInvoiceDetail(repos, inv.id))!.sent_at).toBeNull();
@@ -403,6 +406,7 @@ describe("send", () => {
     await openDetail(inv.id, gatedRepos(gate));
     gate.armed = true;
     await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await waitFor(() => expect(gate.hits).toBeGreaterThan(0));
     expect(opener.openUrl).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/Email opened/)).toBeNull();
@@ -415,12 +419,10 @@ describe("send", () => {
     await recordManualPayment(repos, paid.id, { amount_cents: 10000, paid_date: "2026-10-05" });
     const voided = await issued(5000, "2026-10-02");
     await voidInvoice(repos, voided.id, "mistake");
-    const user = userEvent.setup();
     for (const id of [paid.id, voided.id]) {
       await openDetail(id);
       expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
-      await user.click(screen.getByRole("button", { name: "More actions" }));
-      expect(screen.queryByRole("menuitem", { name: "Remind" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Send reminder" })).toBeNull();
       cleanup();
     }
   });
@@ -430,22 +432,21 @@ describe("remind", () => {
   it("remind: due today is not remindable, due yesterday is", async () => {
     const today = await issued(10000, "2026-11-15"); // due 2026-12-15
     const yesterday = await issued(10000, "2026-11-14"); // due 2026-12-14
-    const user = userEvent.setup();
     await openDetail(today.id);
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "More actions" }));
-    expect(screen.queryByRole("menuitem", { name: "Remind" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send reminder" })).toBeNull();
+    expect(screen.getByText(/Send reminder appears here once the invoice is overdue/)).toBeTruthy();
     cleanup();
     await openDetail(yesterday.id);
-    await user.click(screen.getByRole("button", { name: "More actions" }));
-    expect(screen.getByRole("menuitem", { name: "Remind" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send reminder" })).toBeTruthy();
   });
 
   it("remind: records one reminder after a resolved openUrl and shows the history", async () => {
     const user = userEvent.setup();
     const inv = await issued(10000, "2026-11-14");
     await openDetail(inv.id);
-    await menuAction(user, "Remind");
+    await user.click(screen.getByRole("button", { name: "Send reminder" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     expect(await screen.findByText(/Reminder email opened/)).toBeTruthy();
     const url = decodeURIComponent(opener.openUrl.mock.calls[0][0]);
     expect(url).toContain("1 days overdue");
@@ -460,7 +461,8 @@ describe("remind", () => {
     const inv = await issued(10000, "2026-11-14");
     opener.openUrl.mockRejectedValueOnce(new Error("blocked"));
     await openDetail(inv.id);
-    await menuAction(user, "Remind");
+    await user.click(screen.getByRole("button", { name: "Send reminder" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     expect(await screen.findByText(/blocked/)).toBeTruthy();
     expect(await listReminders(repos, inv.id)).toHaveLength(0);
     expect(screen.queryByText(/Last reminded/)).toBeNull();
@@ -472,7 +474,8 @@ describe("remind", () => {
     const gate = makeGate();
     await openDetail(inv.id, gatedRepos(gate));
     gate.armed = true;
-    await menuAction(user, "Remind");
+    await user.click(screen.getByRole("button", { name: "Send reminder" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await waitFor(() => expect(gate.hits).toBeGreaterThan(0));
     expect(screen.queryByText(/Reminder email opened/)).toBeNull();
     gate.release();

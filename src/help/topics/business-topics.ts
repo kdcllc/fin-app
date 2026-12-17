@@ -61,7 +61,7 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
           "Choose the **Customer**. Add lines with **Add hourly line**, **Add item line** or **Add expense line**. Set the **Tax (%)** and a **Discount** if needed.",
           "Click **Save draft**. A draft can still be changed with **Edit draft**.",
           "Open the invoice and click **Issue**. It gets its number.",
-          "Click **Generate PDF + XLSX** to make the files. Click **Send** to open an email draft in your mail app. fin-app does not send it, so attach the PDF yourself, then click **Mark sent**.",
+          "Click **Send**. A review window opens with the customer's billing emails in **To** (add more, separated by commas), the subject, the message and the PDF. With an Outlook account connected in **Business settings**, **Email** tab, **Send** sends it and marks the invoice sent. Otherwise **Open in mail program** opens a draft; attach the PDF yourself, then click **Mark sent**.",
         ],
       },
       { kind: "heading", text: "Get paid" },
@@ -71,7 +71,21 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "**More actions** has Duplicate, Credit note, Write off, Void, Remind, Make recurring and Delete invoice. Delete invoice works only when the invoice has no payments or credit notes. **Receivables** shows what is overdue and suggests late fees.",
+        text: "**More actions** has Duplicate, Credit note, Write off, Void, Make recurring and Delete invoice. Delete invoice works only when the invoice has no payments or credit notes. **Receivables** shows what is overdue and suggests late fees.",
+      },
+      { kind: "heading", text: "Remind customers" },
+      {
+        kind: "steps",
+        items: [
+          "On an overdue invoice, click **Send reminder** next to **Send**.",
+          "On **Receivables**, click **Remind** on an overdue invoice.",
+          "On **Customers**, click **Remind all overdue** to send one email that lists all of a customer's overdue invoices with their PDFs, or **Email statement** to send the statement.",
+          "Each one opens the same review window. A reminder is recorded on the invoice only after it was sent, or after you open it in your mail program.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "To send with Outlook, open **Business settings**, choose the business, open the **Email** tab, enter the application (client) ID and click **Connect Outlook…**. Click **Send test email** to check the connection: it sends a short email to your own address.",
       },
       {
         kind: "note",

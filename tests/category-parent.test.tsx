@@ -3,7 +3,12 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createCategory, listCategoryPurposes, moveOrRenameCategory } from "../src/core";
+import {
+  createCategory,
+  listCategoryPurposes,
+  moveOrRenameCategory,
+  setBusinessTaxLine,
+} from "../src/core";
 import { EntityManagementPage } from "../src/pages/EntityManagementPage";
 import { addAccount, addBusiness, setRule } from "./support/entities-fixture";
 import { openTestDb, type TestDb } from "./support/test-db";
@@ -133,6 +138,68 @@ describe("the parent in the category form", () => {
     expect((await t.repos.categories.list()).find((c) => c.name === "Garden")?.parent_id).toBe(
       home,
     );
+  });
+});
+
+describe("tax lines that come from the parent", () => {
+  it("warns before a move changes the line a category takes from its parent", async () => {
+    const user = userEvent.setup();
+    const { alpha, office, loose } = await seed();
+    await setRule(t, loose, alpha);
+    await setBusinessTaxLine(t.repos, alpha, office, "schedule_c.office");
+    const form = await edit(user, "Loose Ends");
+    await user.selectOptions(form.parent, "Office Things");
+    expect(
+      within(form.dialog).getByText(
+        /Without a tax line of its own it uses its parent’s: line 18 · Office expense \(now none\)/,
+      ),
+    ).toBeTruthy();
+    expect(
+      within(form.dialog).getByRole("option", { name: /None \(uses its parent’s: line 18/ }),
+    ).toBeTruthy();
+    await form.save();
+    expect((await rowNamed("Loose Ends"))?.tax_line?.line_key).toBe("schedule_c.office");
+  });
+
+  it("says which line a new subcategory takes", async () => {
+    const user = userEvent.setup();
+    const { alpha, office } = await seed();
+    await setBusinessTaxLine(t.repos, alpha, office, "schedule_c.office");
+    await openCategories(user);
+    await screen.findByRole("option", { name: "Loose Ends" });
+    await user.click(screen.getByRole("button", { name: "New category" }));
+    const dialog = await screen.findByRole("dialog", { name: "New category" });
+    await within(dialog).findByLabelText("Purpose");
+    await user.selectOptions(within(dialog).getByLabelText("Parent category"), "Office Things");
+    expect(
+      within(dialog).getByText(/uses its parent’s: line 18 · Office expense\. Choose a line/),
+    ).toBeTruthy();
+  });
+
+  it("says nothing when a category keeps a purpose of its own that differs from the parent's", async () => {
+    const user = userEvent.setup();
+    const { alpha, office, loose } = await seed();
+    await setRule(t, loose, null);
+    await setBusinessTaxLine(t.repos, alpha, office, "schedule_c.office");
+    const form = await edit(user, "Loose Ends");
+    await user.selectOptions(form.parent, "Office Things");
+    expect(within(form.dialog).queryByText(/Without a tax line of its own/)).toBeNull();
+    await form.save();
+    expect(await rowNamed("Loose Ends")).toMatchObject({
+      purpose: { kind: "personal" },
+      tax_line: null,
+    });
+  });
+
+  it("says nothing when a category with its own line moves", async () => {
+    const user = userEvent.setup();
+    const { alpha, office, loose } = await seed();
+    await setRule(t, loose, alpha);
+    await setBusinessTaxLine(t.repos, alpha, loose, "schedule_c.supplies");
+    await setBusinessTaxLine(t.repos, alpha, office, "schedule_c.office");
+    const form = await edit(user, "Loose Ends");
+    await user.selectOptions(form.parent, "Office Things");
+    expect(within(form.dialog).queryByText(/Without a tax line of its own/)).toBeNull();
   });
 });
 

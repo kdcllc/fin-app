@@ -17,7 +17,7 @@ import { ValidationError } from "./errors";
 import type { Repositories } from "./index";
 import { addDaysIso } from "./invoice-math";
 import { createDraft, getInvoiceDetail, issueInvoice, listInvoices } from "./invoices";
-import { daysPastDue, isOpenInvoice } from "./receivables";
+import { customerBalances, daysPastDue, isOpenInvoice } from "./receivables";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -250,6 +250,26 @@ export async function buildEstimateEmail(
     fillTemplate(template.subject, values),
     fillTemplate(template.body, values),
   );
+}
+
+/** A statement email: the customer's open balance as of `today`, to their billing addresses. */
+export async function buildStatementEmail(
+  repos: Repositories,
+  customerId: number,
+  today: string,
+): Promise<EmailDraft> {
+  const customer = await getCustomer(repos, customerId);
+  if (!customer) throw new ValidationError(`customer ${customerId} does not exist`);
+  const business = await getBusiness(repos, customer.business_id);
+  if (!business) throw new ValidationError("customer business is missing");
+  const balances = await customerBalances(repos, business.id, today);
+  const open = balances.find((b) => b.customer_id === customerId)?.open_cents ?? 0;
+  const subject = `Statement from ${business.name}`;
+  const body =
+    `Hello ${customer.name},\n\n` +
+    `Your open balance with ${business.name} as of ${today} is ${formatMoney(open, business.currency)}.\n\n` +
+    `Thank you,\n${business.name}`;
+  return draftOf(parseEmailList(customer.billing_emails), subject, body);
 }
 
 // ---------------------------------------------------------------- late fees

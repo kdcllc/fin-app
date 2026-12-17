@@ -4,7 +4,7 @@
  * `src/core`; money is integer cents and rates are entered as dollar text.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Plus } from "lucide-react";
 import {
   Button,
@@ -25,7 +25,7 @@ import {
 import {
   archiveCustomer,
   buildCustomerReminderEmail,
-  buildStatementSpec,
+  buildStatementEmail,
   createCustomer,
   customerBalances,
   effectiveTermsDays,
@@ -44,9 +44,9 @@ import {
   type NewCustomer,
 } from "../../core";
 import type { BusinessPageProps } from "../../modules/business/page-props";
-import { archiveStatementPdf } from "../../invoice-files";
 import { BusinessPicker } from "./BusinessPicker";
 import { CustomFieldsEditor } from "./CustomFieldsEditor";
+import { archiveCustomerStatement, invoicePdfs, useEmailReview } from "./use-email-review";
 
 const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 
@@ -365,7 +365,7 @@ function CustomerEditor({
         </Field>
         <Field
           label="Billing emails"
-          hint="Separate addresses with commas or new lines."
+          hint="Separate addresses with commas or new lines. Invoices, estimates, reminders and statements go to all of them; you can change them before sending."
           error={fieldErrors.billingEmails}
         >
           <textarea
@@ -411,7 +411,7 @@ function CustomerEditor({
   );
 }
 
-export function CustomersPage({ repos }: BusinessPageProps) {
+export function CustomersPage({ repos, onOpenPage }: BusinessPageProps) {
   const [businessId, setBusinessId] = useState<number | null>(null);
   const [business, setBusiness] = useState<Business | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -430,6 +430,26 @@ export function CustomersPage({ repos }: BusinessPageProps) {
 
   const [reloadTick, setReloadTick] = useState(0);
   const reload = useCallback(() => setReloadTick((n) => n + 1), []);
+
+  const emailReview = useEmailReview({
+    onDone: (text) => {
+      setPageError(null);
+      setNotice(null);
+      setNotePath(null);
+      pendingNotice.current = { text, path: null };
+      reload();
+    },
+    onChanged: reload,
+    onError: (message) => {
+      setNotice(null);
+      setPageError(message);
+    },
+    onOpenSettings: () =>
+      onOpenPage("business-settings", {
+        businessTab: "email",
+        businessId: businessId ?? undefined,
+      }),
+  });
 
   useEffect(() => {
     if (businessId === null) return;
@@ -495,12 +515,7 @@ export function CustomersPage({ repos }: BusinessPageProps) {
   function statement(c: Customer) {
     void run(async () => {
       const today = formatLocalIsoDate(new Date());
-      const spec = await buildStatementSpec(repos, c.id, { asOf: today });
-      const file = await archiveStatementPdf({
-        spec,
-        customerLabel: c.name,
-        year: Number(today.slice(0, 4)),
-      });
+      const file = await archiveCustomerStatement(repos, c.id, c.name, today);
       return {
         text: file.deduplicated
           ? "Statement already archived."
@@ -510,14 +525,50 @@ export function CustomersPage({ repos }: BusinessPageProps) {
     });
   }
 
+  function emailStatement(c: Customer) {
+    const today = formatLocalIsoDate(new Date());
+    void emailReview.start({
+      businessId: c.business_id,
+      title: `Email statement to ${c.name}`,
+      load: () => buildStatementEmail(repos, c.id, today),
+      prepare: async () => {
+        const file = await archiveCustomerStatement(repos, c.id, c.name, today);
+        return [
+          {
+            name: file.archivedPath.split(/[\\/]/).pop() ?? file.archivedPath,
+            path: file.archivedPath,
+          },
+        ];
+      },
+      record: async () => {},
+      notices: {
+        sent: (to) => `Statement sent with Outlook to ${to}.`,
+        mail: () => "Statement email opened. Attach the statement PDF manually in your mail app.",
+      },
+    });
+  }
+
   function remindAll(c: Customer) {
-    void run(async () => {
-      const today = formatLocalIsoDate(new Date());
-      const draft = await buildCustomerReminderEmail(repos, c.id, today);
-      await openUrl(draft.mailto);
-      for (const id of draft.invoice_ids) await recordReminder(repos, id, today);
-      const n = draft.invoice_ids.length;
-      return { text: `Reminder email opened for ${n} overdue invoice${n === 1 ? "" : "s"}.` };
+    const today = formatLocalIsoDate(new Date());
+    let ids: number[] = [];
+    void emailReview.start({
+      businessId: c.business_id,
+      title: `Remind ${c.name} of overdue invoices`,
+      load: async () => {
+        const draft = await buildCustomerReminderEmail(repos, c.id, today);
+        ids = draft.invoice_ids;
+        return draft;
+      },
+      prepare: () => invoicePdfs(repos, ids, today),
+      record: async () => {
+        for (const id of ids) await recordReminder(repos, id, today);
+      },
+      notices: {
+        sent: (to) =>
+          `Reminder sent with Outlook to ${to} for ${ids.length} overdue invoice${ids.length === 1 ? "" : "s"}.`,
+        mail: () =>
+          `Reminder email opened for ${ids.length} overdue invoice${ids.length === 1 ? "" : "s"}.`,
+      },
     });
   }
 
@@ -598,7 +649,15 @@ export function CustomersPage({ repos }: BusinessPageProps) {
           </Button>
           <Button
             size="sm"
-            disabled={busy || !canRemind(c)}
+            disabled={busy || emailReview.starting}
+            aria-label={`Email statement to ${c.name}`}
+            onClick={() => emailStatement(c)}
+          >
+            Email statement
+          </Button>
+          <Button
+            size="sm"
+            disabled={busy || emailReview.starting || !canRemind(c)}
             title={remindTitle(c)}
             aria-label={`Remind all overdue for ${c.name}`}
             onClick={() => remindAll(c)}
@@ -704,6 +763,7 @@ export function CustomersPage({ repos }: BusinessPageProps) {
         onConfirm={() => void confirmArchive()}
         onCancel={() => setArchiveTarget(null)}
       />
+      {emailReview.dialog}
     </section>
   );
 }

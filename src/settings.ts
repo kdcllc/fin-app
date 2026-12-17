@@ -21,6 +21,20 @@ export interface BackupPreferences {
 /** `local`: book opened in place; `shared`: book on a network share, worked on as a local copy. */
 export type BookMode = "local" | "shared";
 
+/** One signed-in Outlook account of a business. No token is ever kept here (they live in the OS password store). */
+export interface OutlookConnection {
+  connectionId: string;
+  address: string;
+  name: string | null;
+}
+
+/** Outlook sending settings; read and written by `src/outlook.ts` under the `outlook` key. */
+export interface OutlookSettings {
+  clientId: string | null;
+  /** Keyed by book path and business id (see `outlookKey`). */
+  connections: Record<string, OutlookConnection>;
+}
+
 export interface AppSettings {
   /** Absolute path to the SQLite book file; null until first run completes. In shared mode, the shared `fin-app.db`. */
   bookPath: string | null;
@@ -30,6 +44,8 @@ export interface AppSettings {
   backups: BackupPreferences;
   /** Theme and density; `loadSettings` always fills it. */
   ui?: UiPreferences;
+  /** Outlook settings; `loadOutlookSettings` in `src/outlook.ts` reads them, so `loadSettings` leaves it unset. */
+  outlook?: OutlookSettings;
 }
 
 export const DEFAULT_BACKUPS: BackupPreferences = {

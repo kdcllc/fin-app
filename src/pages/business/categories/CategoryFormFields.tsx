@@ -120,6 +120,22 @@ export function CategoryFormFields({
       ? (loaded.rows.find((r) => r.account_id === row.inherited_from) ?? null)
       : null;
   const ownLine = row?.tax_line != null && row.tax_line.from_account_id === accountId;
+  // With None it uses the tax line of the nearest category above it that has one.
+  const lineText = (l: { number: string | null; label: string } | null | undefined) =>
+    l == null ? null : `${l.number ? `line ${l.number} · ` : ""}${l.label}`;
+  const linePlaced = moved || (accountId === null && parentId !== null);
+  const lineNow = ownLine ? null : lineText(row?.tax_line);
+  // The parent's line applies only when the category ends up with the parent's purpose.
+  const parentLineApplies =
+    parent !== null && (followsMove || value.purpose === purposeToKey(parent.purpose));
+  const lineAfter = linePlaced ? (parentLineApplies ? lineText(parent?.tax_line) : null) : lineNow;
+  const hasChildren = row != null && loaded.rows.some((r) => r.parent_id === row.account_id);
+  const lineChange =
+    linePlaced && parentLineApplies && value.taxLine === "" && !ownLine && lineAfter !== lineNow
+      ? `Without a tax line of its own it uses its parent’s${hasChildren ? ", and so do its subcategories" : ""}: ${
+          lineAfter ?? "none"
+        }${accountId !== null ? ` (now ${lineNow ?? "none"})` : ""}. Choose a line here to keep one of its own.`
+      : null;
   // A line the purpose no longer offers, such as a Schedule C line without a business, still shows.
   if (
     ownLine &&
@@ -270,7 +286,9 @@ export function CategoryFormFields({
             value={value.taxLine}
             onChange={(event) => onChange({ ...value, taxLine: event.currentTarget.value })}
           >
-            <option value="">None</option>
+            <option value="">
+              {lineAfter === null ? "None" : `None (uses its parent’s: ${lineAfter})`}
+            </option>
             {lines.map((l) => (
               <option key={l.value} value={l.value}>
                 {l.text}
@@ -279,6 +297,7 @@ export function CategoryFormFields({
           </Select>
         </Field>
       )}
+      {lineChange !== null && <InlineAlert tone="warning">{lineChange}</InlineAlert>}
       {removed.length > 0 && (
         <InlineAlert tone="warning">
           {`Saving ${value.taxLine === "" ? "with None" : "also"} removes its tax line (${removedText}).`}

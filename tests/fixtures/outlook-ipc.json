@@ -1,0 +1,42 @@
+{
+  "commands": {
+    "outlook_connect": {
+      "args": { "clientId": "0a1b2c3d-4e5f-6789-abcd-ef0123456789", "connectionId": "c0123456789abcdef" },
+      "result": { "address": "pat@example.com", "name": "Pat Example" }
+    },
+    "outlook_cancel_connect": { "args": null, "result": null },
+    "outlook_send": {
+      "args": {
+        "clientId": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+        "connectionId": "c0123456789abcdef",
+        "message": {
+          "to": ["client@example.com"],
+          "cc": ["boss@example.com"],
+          "subject": "Invoice 7",
+          "body": "Hello,\nplease find it attached.",
+          "attachments": ["/books/invoices/Alpha Co/2026/INV-0007-v1.pdf"]
+        }
+      },
+      "result": null
+    },
+    "outlook_disconnect": { "args": { "connectionId": "c0123456789abcdef" }, "result": null },
+    "outlook_has_sign_in": { "args": { "connectionId": "c0123456789abcdef" }, "result": true }
+  },
+  "errors": [
+    { "code": "invalid_client_id", "message": "The application (client) ID is not valid. It looks like 00000000-0000-0000-0000-000000000000." },
+    { "code": "cancelled", "message": "Sign-in was cancelled." },
+    { "code": "timeout", "message": "Sign-in took too long. Try again." },
+    { "code": "denied", "message": "Sign-in was declined." },
+    { "code": "admin_approval", "message": "Your organization needs an administrator to approve this app." },
+    { "code": "sign_in_expired", "message": "The Outlook sign-in has expired. Connect again." },
+    { "code": "no_password_store", "message": "This computer has no unlocked password store to keep the sign-in in." },
+    { "code": "offline", "message": "Could not reach Microsoft. Check the internet connection." },
+    { "code": "busy", "message": "Microsoft asks to try again later." },
+    { "code": "too_large", "message": "The message and its files are too large to send." },
+    { "code": "bad_attachment", "message": "A file to attach is not in the invoice archive or cannot be read." },
+    { "code": "bad_address", "message": "An email address is not valid." },
+    { "code": "send_unknown", "message": "The message may have been sent. Check Sent Items before trying again." },
+    { "code": "rejected", "message": "Microsoft refused the request." }
+  ],
+  "busyWithWait": { "code": "busy", "message": "Microsoft asks to try again later.", "retryAfterSecs": 30 }
+}

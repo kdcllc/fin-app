@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   Button,
   Card,
@@ -28,7 +28,6 @@ import {
 import {
   buildInvoiceEmail,
   buildReminderEmail,
-  buildRenderSpec,
   canDeleteInvoice,
   createCreditNote,
   createLateFeeInvoice,
@@ -63,7 +62,6 @@ import {
   writeOffInvoice,
   type Business,
   type Customer,
-  type ExistingInvoiceDocument,
   type InvoiceDetail as InvoiceDetailData,
   type InvoicePaymentWithDeposit,
   type InvoiceReminder,
@@ -72,14 +70,11 @@ import {
   type RecurringSchedule,
   type Repositories,
 } from "../../core";
-import {
-  archiveInvoiceDocuments,
-  attachInvoiceFile,
-  deleteInvoiceFiles,
-} from "../../invoice-files";
+import { attachInvoiceFile, deleteInvoiceFiles } from "../../invoice-files";
 import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
 import { centsToDollarText, milliToText } from "./invoice-format";
 import { LinkDepositDialog } from "./LinkDepositDialog";
+import { generateInvoiceDocuments, PartialArchiveError, useEmailReview } from "./use-email-review";
 
 function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -102,17 +97,6 @@ const FREQUENCY_LABEL: Record<RecurringFrequency, string> = {
   biweekly: "Biweekly",
   monthly: "Monthly",
 };
-
-/** A recording failure part-way through archiving; earlier documents stay recorded. */
-class PartialArchiveError extends Error {
-  constructor(
-    readonly recorded: number,
-    total: number,
-    cause: unknown,
-  ) {
-    super(`Archived ${recorded} of ${total} documents: ${errorMessage(cause)}`);
-  }
-}
 
 const STATUS_LABEL: Record<string, string> = {
   draft: "Draft",
@@ -180,6 +164,8 @@ export interface InvoiceDetailProps {
   onOpenInvoice?: (id: number) => void;
   /** Opens the Customers page; the header link is shown only when provided. */
   onOpenCustomers?: () => void;
+  /** Opens the Email tab of a business's settings; the review dialog links to it when provided. */
+  onOpenEmailSettings?: (businessId: number) => void;
   /** Called after an invoice was deleted (after `onChanged` and `onBack`) with a success message. */
   onDeleted?: (message: string) => void;
 }
@@ -192,6 +178,7 @@ export function InvoiceDetail({
   onChanged,
   onOpenInvoice,
   onOpenCustomers,
+  onOpenEmailSettings,
   onDeleted,
 }: InvoiceDetailProps) {
   const [detail, setDetail] = useState<InvoiceDetailData | null>(null);
@@ -232,6 +219,28 @@ export function InvoiceDetail({
   const pendingNotice = useRef<string | null>(null);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
+
+  const emailReview = useEmailReview({
+    onOpenSettings:
+      onOpenEmailSettings === undefined || detail === null
+        ? undefined
+        : () => onOpenEmailSettings(detail.business_id),
+    onDone: (message) => {
+      pendingNotice.current = message;
+      setError(null);
+      setNotice(null);
+      reload();
+      onChanged?.();
+    },
+    onChanged: () => {
+      reload();
+      onChanged?.();
+    },
+    onError: (message) => {
+      setNotice(null);
+      setError(message);
+    },
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -402,48 +411,7 @@ export function InvoiceDetail({
   async function generate() {
     if (!detail) return;
     const d = detail;
-    await run(async () => {
-      const spec = await buildRenderSpec(repos, d.id);
-      const existing: ExistingInvoiceDocument[] = [];
-      for (const kind of ["pdf", "xlsx"] as const) {
-        const newest = d.documents.find((doc) => doc.kind === kind);
-        if (newest) {
-          existing.push({
-            kind,
-            specSha256: newest.spec_sha256,
-            archivedPath: newest.archived_path,
-          });
-        }
-      }
-      const year = Number((d.issue_date ?? today).slice(0, 4));
-      const files = await archiveInvoiceDocuments({
-        spec,
-        formats: ["pdf", "xlsx"],
-        customerLabel: d.customer_name,
-        year,
-        existing,
-      });
-      const known = new Set(d.documents.map((doc) => doc.archived_path));
-      const fresh = files.filter((file) => !known.has(file.archivedPath));
-      let recorded = 0;
-      for (const file of fresh) {
-        try {
-          await recordInvoiceDocument(repos, d.id, {
-            kind: file.kind,
-            archived_path: file.archivedPath,
-            sha256: file.sha256,
-            version: file.version,
-            original_name: null,
-            spec_sha256: file.specSha256,
-          });
-        } catch (e) {
-          throw new PartialArchiveError(recorded, fresh.length, e);
-        }
-        recorded += 1;
-      }
-      if (recorded === 0 && files.every((f) => f.deduplicated)) return "Already archived.";
-      return recorded === 1 ? "Archived 1 document." : `Archived ${recorded} documents.`;
-    });
+    await run(async () => (await generateInvoiceDocuments(repos, d.id, today)).message);
   }
 
   async function attach() {
@@ -570,25 +538,45 @@ export function InvoiceDetail({
     });
   }
 
-  async function sendEmail() {
+  function sendEmail() {
     if (!detail) return;
     const d = detail;
-    await run(async () => {
-      const draft = await buildInvoiceEmail(repos, d.id, today);
-      await openUrl(draft.mailto);
-      if (d.sent_at === null) await markSent(repos, d.id);
-      return "Email opened. Attach the generated PDF manually in your mail app.";
+    void emailReview.start({
+      businessId: d.business_id,
+      title: "Send invoice by email",
+      load: () => buildInvoiceEmail(repos, d.id, today),
+      prepare: async () => {
+        const { pdf } = await generateInvoiceDocuments(repos, d.id, today);
+        if (!pdf) throw new Error("The PDF could not be made, so nothing was sent.");
+        return [pdf];
+      },
+      record: async () => {
+        if (d.sent_at === null) await markSent(repos, d.id);
+      },
+      notices: {
+        sent: (to) => `Email sent with Outlook to ${to}.`,
+        mail: () => "Email opened. Attach the generated PDF manually in your mail app.",
+      },
     });
   }
 
-  async function remind() {
+  function remind() {
     if (!detail) return;
     const d = detail;
-    await run(async () => {
-      const draft = await buildReminderEmail(repos, d.id, today);
-      await openUrl(draft.mailto);
-      await recordReminder(repos, d.id, today);
-      return "Reminder email opened and recorded.";
+    void emailReview.start({
+      businessId: d.business_id,
+      title: "Send reminder by email",
+      load: () => buildReminderEmail(repos, d.id, today),
+      prepare: async () => {
+        const { pdf } = await generateInvoiceDocuments(repos, d.id, today);
+        if (!pdf) throw new Error("The PDF could not be made, so nothing was sent.");
+        return [pdf];
+      },
+      record: () => recordReminder(repos, d.id, today).then(() => undefined),
+      notices: {
+        sent: (to) => `Reminder sent with Outlook to ${to} and recorded.`,
+        mail: () => "Reminder email opened and recorded.",
+      },
     });
   }
 
@@ -669,9 +657,6 @@ export function InvoiceDetail({
   const menuItems: OverflowMenuItem[] = [
     { label: "Attach file", disabled: !isIssued || busy, onSelect: () => void attach() },
   ];
-  if (isOpen && isOverdue) {
-    menuItems.push({ label: "Remind", disabled: busy, onSelect: () => void remind() });
-  }
   menuItems.push(
     { label: "Duplicate", disabled: !isInvoice || busy, onSelect: doDuplicate },
     {
@@ -830,15 +815,26 @@ export function InvoiceDetail({
           Generate PDF + XLSX
         </Button>
         {isOpen && (
-          <Button disabled={busy} onClick={() => void sendEmail()}>
+          <Button disabled={busy || emailReview.starting} onClick={() => sendEmail()}>
             Send
+          </Button>
+        )}
+        {isOpen && isOverdue && (
+          <Button disabled={busy || emailReview.starting} onClick={() => remind()}>
+            Send reminder
           </Button>
         )}
         <OverflowMenu label="More actions" items={menuItems} />
       </div>
       {isOpen && (
         <p className="invoice-extras__hint">
-          Send opens your mail app. Attach the generated PDF manually (see Documents below).
+          Send opens a review: it sends with Outlook when an account is connected (Business
+          settings, Email tab), or opens your mail app, where you attach the PDF by hand (see
+          Documents below).{" "}
+          {isOverdue
+            ? "Send reminder asks for payment of the balance."
+            : "Send reminder appears here once the invoice is overdue."}{" "}
+          Receivables and Customers also send reminders, for one invoice or all of a customer's.
         </p>
       )}
       {lateFeeReason !== null && <p className="invoice-extras__hint">{lateFeeReason}</p>}
@@ -1359,6 +1355,7 @@ export function InvoiceDetail({
           }}
         />
       )}
+      {emailReview.dialog}
     </section>
   );
 }
