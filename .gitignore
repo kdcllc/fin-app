@@ -46,3 +46,6 @@ _memory/loop/attempts/
 
 # PDFium shared library (fetched by scripts/fetch-pdfium.mjs) — never commit
 src-tauri/pdfium/
+
+# Python bytecode cache
+__pycache__/
