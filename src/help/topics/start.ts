@@ -82,7 +82,7 @@ export const START_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "You can also add categories and payees under **Manage Entities**, on the **Categories** and **Payees** tabs. To put a category inside another one, choose its **Parent category**. A payee is the person or shop you paid or who paid you. Select an entry to see its transactions beside the list, and double-click an entry or a transaction to edit it. To put a category inside another one, add it on the **Accounts** page.",
+        text: "You can also add categories and payees under **Manage Entities**, on the **Categories** and **Payees** tabs. To put a category inside another one, choose its **Parent category**. A payee is the person or shop you paid or who paid you. Select an entry to see its transactions beside the list, and double-click an entry or a transaction to edit it.",
       },
       { kind: "heading", text: "Move transactions to another category" },
       {
