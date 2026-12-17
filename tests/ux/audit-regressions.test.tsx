@@ -234,7 +234,7 @@ describe("page fix classes", () => {
     expect(unnamedButtons(entities.container)).toEqual([]);
   });
 
-  it("08#1 (class, seeded): every Entities tab's row action buttons have names", async () => {
+  it("08#1 (class, seeded): every Entities tab's details actions have names", async () => {
     const checking = await t.repos.accounts.insert({ name: "Everyday", kind: "checking" });
     const groceries = await t.repos.categories.insert({ name: "Groceries" });
     await t.repos.payees.insert({
@@ -248,21 +248,22 @@ describe("page fix classes", () => {
     await user.click(
       await screen.findByRole("checkbox", { name: "Show entities without activity" }),
     );
-    await screen.findByRole("cell", { name: "Corner Shop" });
+    await screen.findByRole("option", { name: "Corner Shop" });
     for (const [tab, rowName] of [
       ["Payees", "Corner Shop"],
       ["Accounts", "Everyday"],
       ["Categories", "Groceries"],
     ] as const) {
       await user.click(screen.getByRole("tab", { name: tab }));
-      const table = await screen.findByRole("table", { name: tab });
-      const row = within(table)
-        .getAllByRole("row")
-        .find((r) => within(r).queryByText(rowName) !== null);
-      expect(row, `${tab} row for ${rowName}`).toBeDefined();
-      // Rows really render actions, and none of them is unnamed.
-      expect(within(row!).getAllByRole("button").length).toBeGreaterThan(0);
-      expect(unnamedButtons(table)).toEqual([]);
+      const list = await screen.findByRole("listbox", { name: tab });
+      const row = within(list).getByRole("option", { name: rowName });
+      await user.click(row);
+      // The details really render actions, and none of the buttons is unnamed.
+      const details = await screen.findByRole("complementary", {
+        name: `${rowName} transactions`,
+      });
+      expect(within(details).getAllByRole("button").length).toBeGreaterThan(0);
+      expect(unnamedButtons(view.container)).toEqual([]);
       expect(unlabelledControls(view.container)).toEqual([]);
     }
   });

@@ -205,18 +205,16 @@ describe("category business setting through the app", () => {
     // --- Manage Entities: send the category to Alpha instead
     await goTo(user, "Manage Entities");
     await user.click(await screen.findByRole("tab", { name: "Categories" }));
+    await user.click(await screen.findByRole("option", { name: "Business Travel" }));
     await user.click(await screen.findByRole("button", { name: "Edit Business Travel" }));
-    await user.selectOptions(
-      await screen.findByLabelText("Business use of Business Travel"),
-      "Always Alpha Works",
-    );
+    await user.selectOptions(await screen.findByLabelText("Purpose"), "Alpha Works");
+    await user.click(screen.getByRole("button", { name: "Save category" }));
     await waitFor(async () =>
       expect(
         (await repos.businessFinance.listCategoryRules()).find((r) => r.account_id === travel)
           ?.business_id,
       ).toBe(alpha),
     );
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     // --- The Expenses report of Alpha shows it, the one of Beta no longer does
     await goTo(user, "Business Reports");

@@ -88,6 +88,11 @@ saves at once; it renders nothing for accounts it does not cover. `loadLabels(re
 text of the current setting for every category the module covers, by account id, so a page can show
 it without loading each component. Pages read the slot through `categorySettings(modules)`.
 
+An optional `tab` (`ModuleCategoryTab`) shapes the Categories tab of Manage Entities: `load` returns the
+groups and each category's group and tax line, `loadForm`, `saveForm` and `FormFields` add fields to the
+category form, `BulkAction` acts on the ticked categories and `AddAction` creates starter categories.
+Without a tab from an active module the page shows one plain list.
+
 "Active" means `isActive` returned true; a rejected `isActive` counts as not active.
 A dashboard card, settings section or register action that throws while rendering
 is caught by `ModuleSlot` and shows an error alert. Pages and chat action cards have no such guard:

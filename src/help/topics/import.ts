@@ -331,7 +331,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
         kind: "list",
         items: [
           "When you change a payee or category, a button such as **Apply to 3 similar lines** appears. It copies your choice to the other lines with the same name.",
-          "On **Manage Entities**, **Payees** tab, the **Merge payees** card joins two payees. The name of the payee you merge away is remembered for later imports.",
+          "On **Manage Entities**, **Payees** tab, select a payee and use **More actions**, **Merge into another payee** to join two payees. The name of the payee you merge away is remembered for later imports.",
         ],
       },
     ],

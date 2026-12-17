@@ -73,6 +73,91 @@ export interface CategorySettingProps {
   onChanged?: () => void;
 }
 
+/** A heading the Categories tab of Manage Entities groups categories under. */
+export interface CategoryGroupInfo {
+  key: string;
+  label: string;
+  /** Groups show in ascending order. */
+  rank: number;
+  /** Categories can be added to the group from a starter list. */
+  canAdd: boolean;
+}
+
+/** Where one category belongs and what to show under its name. */
+export interface CategoryRowInfo {
+  groupKey: string;
+  /** The parent chain, for a subcategory; null for a top-level one. */
+  parentPath: string | null;
+  /** Short text of its tax line, or that it has none. */
+  line: string;
+}
+
+export interface CategoryGrouping {
+  /** The group of categories not sorted yet; system categories such as Uncategorized sit there. */
+  unsortedGroupKey: string;
+  groups: CategoryGroupInfo[];
+  rows: ReadonlyMap<number, CategoryRowInfo>;
+}
+
+/** The module-owned fields of the category form; the page treats both as opaque text. */
+export interface CategoryFormValue {
+  purpose: string;
+  taxLine: string;
+}
+
+export interface CategoryFormFieldsProps {
+  repos: Repositories;
+  /** Null while creating. */
+  accountId: number | null;
+  value: CategoryFormValue;
+  onChange: (value: CategoryFormValue) => void;
+  /** Opens a page of the app, when the host can; used to link to settings. */
+  onOpenPage?: OpenPage;
+  disabled?: boolean;
+}
+
+export interface CategoryBulkActionProps {
+  repos: Repositories;
+  accountIds: number[];
+  /** Called after the module changed the categories (or undid it): reload the list. */
+  onChanged: () => void;
+  /** Names a reason the action is off, such as a read-only book. */
+  disabledReason?: string;
+}
+
+export interface CategoryAddActionProps {
+  repos: Repositories;
+  /** The group the action sits in; null beside New category (the module asks which). */
+  groupKey: string | null;
+  /** Where it sits: the list header (a toolbar button) or inside a group (a small button). */
+  placement: "toolbar" | "group";
+  /** Opens a page of the app, when the host can; used to link to settings. */
+  onOpenPage?: OpenPage;
+  /** Called after saving, with a sentence for the page and the created category ids. */
+  onChanged: (message: string, createdIds: number[]) => void;
+  /** Names a reason the action is off, such as a read-only book. */
+  disabledReason?: string;
+}
+
+/** What a module adds to the Categories tab of Manage Entities: groups, form fields, actions. */
+export interface ModuleCategoryTab {
+  load(repos: Repositories): Promise<CategoryGrouping>;
+  /** Form values of a category being edited, or the blank ones when `accountId` is null. */
+  loadForm(repos: Repositories, accountId: number | null): Promise<CategoryFormValue>;
+  /** Creates or updates the category with its module fields; returns its id. */
+  saveForm(
+    repos: Repositories,
+    accountId: number | null,
+    name: string,
+    value: CategoryFormValue,
+  ): Promise<{ accountId: number }>;
+  FormFields: ComponentType<CategoryFormFieldsProps>;
+  /** Button for the ticked categories that are not yet sorted. */
+  BulkAction: ComponentType<CategoryBulkActionProps>;
+  /** Button that creates the starter categories of a group. */
+  AddAction: ComponentType<CategoryAddActionProps>;
+}
+
 /** A per-category setting a module adds to pages that show categories. */
 export interface ModuleCategorySetting {
   /** Unique across modules. */
@@ -81,6 +166,8 @@ export interface ModuleCategorySetting {
   component: ComponentType<CategorySettingProps>;
   /** Short text of the current setting for every category the module covers, by account id. */
   loadLabels(repos: Repositories): Promise<ReadonlyMap<number, string>>;
+  /** Groups and actions for the Categories tab of Manage Entities; the tab is a plain list without. */
+  tab?: ModuleCategoryTab;
 }
 
 export interface ModuleActionCall {

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import React from "react";
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -134,18 +133,27 @@ describe("Manage Entities categories", () => {
     return user;
   }
 
-  it("has a Shop column, saves from the edit dialog and refreshes the column", async () => {
+  /** The muted second line of a category's list row. */
+  async function secondLine(name: string): Promise<string> {
+    const row = await screen.findByRole("option", { name });
+    return row.querySelector(".entity-row__sub")?.textContent ?? "";
+  }
+
+  async function editCategory(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(await screen.findByRole("option", { name }));
+    await user.click(await screen.findByRole("button", { name: `Edit ${name}` }));
+  }
+
+  it("shows the Shop on the row, saves from the edit dialog and refreshes the row", async () => {
     const user = await openCategories();
-    const table = await screen.findByRole("table", { name: /categor/i }).catch(() => null);
-    const scope = table ?? document.body;
-    await waitFor(() => expect(within(scope).getByText("Shop")).toBeTruthy());
-    await user.click(await screen.findByRole("button", { name: "Edit Groceries" }));
+    expect(await secondLine("Groceries")).toBe("Top level");
+    await editCategory(user, "Groceries");
     await user.click(await screen.findByRole("button", { name: "Pick shop" }));
-    await waitFor(() => expect(within(scope).getByText("Shop A")).toBeTruthy());
+    await waitFor(async () => expect(await secondLine("Groceries")).toContain("Shop A"));
     // Cancelling the form leaves the saved setting alone.
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(chosen.get(groceries)).toBe("Shop A");
-    expect(within(scope).getByText("Shop A")).toBeTruthy();
+    expect(await secondLine("Groceries")).toContain("Shop A");
   });
 
   it("says the setting comes after saving in the new-category form", async () => {
@@ -159,7 +167,7 @@ describe("Manage Entities categories", () => {
     active = false;
     const user = await openCategories();
     await screen.findByText("Groceries");
-    expect(screen.queryByRole("columnheader", { name: /Shop/ })).toBeNull();
+    expect(await secondLine("Groceries")).toBe("Top level");
     await user.click(screen.getByRole("button", { name: "New category" }));
     expect(screen.queryByText(/can be set after/)).toBeNull();
   });
@@ -168,68 +176,50 @@ describe("Manage Entities categories", () => {
     labelsFail = true;
     await openCategories();
     expect(await screen.findByText("Some category settings couldn't be loaded.")).toBeTruthy();
-    const row = screen.getByText("Groceries").closest("tr") as HTMLElement;
-    expect(screen.getByRole("columnheader", { name: /Shop/ })).toBeTruthy();
-    // The Shop cell is there and empty: Name, Parent, Shop, ...
-    expect(row.querySelectorAll("td")[2].textContent).toBe("");
+    // The row is there without a setting text.
+    expect(await secondLine("Groceries")).toBe("Top level");
   });
 
   function rowNames(): string[] {
-    return screen
-      .getAllByRole("row")
-      .slice(1)
-      .map((r) => r.querySelector("td")?.textContent ?? "");
+    return within(screen.getByRole("listbox", { name: "Categories" }))
+      .getAllByRole("option")
+      .map((r) => r.querySelector(".entity-row__name")?.textContent ?? "");
   }
 
-  it("marks the table for a sticky actions column only while a setting is shown", async () => {
-    const user = await openCategories();
-    await screen.findByText("Groceries");
-    expect(document.querySelector(".entity-table--settings")).not.toBeNull();
-    // The stylesheet pins the last column with an opaque background.
-    const css = readFileSync("src/styles/pages/entities.css", "utf8");
-    expect(css).toMatch(/\.entity-table--settings[^{]*td:last-child[^{]*\{[^}]*position: sticky/);
-    expect(css).toMatch(/td:last-child\s*\{[^}]*background: var\(--color-surface\)/);
-    await user.click(screen.getByRole("tab", { name: "Payees" }));
-    expect(document.querySelectorAll(".entity-table--settings").length).toBe(0);
-  });
-
-  it("leaves the table unmarked when no module is active", async () => {
-    active = false;
-    await openCategories();
-    await screen.findByText("Groceries");
-    expect(document.querySelector(".entity-table--settings")).toBeNull();
-  });
-
-  it("sorts by the Shop column", async () => {
+  it("lists categories by name and offers sorting by name, total and count", async () => {
     const bakery = (await t.repos.categories.insert({ name: "Bakery" })).id;
     chosen.set(bakery, "Shop B");
     chosen.set(groceries, "Shop A");
-    const user = await openCategories();
-    await waitFor(() => expect(screen.getByText("Shop B")).toBeTruthy());
+    await openCategories();
+    await waitFor(() => expect(screen.getByText(/Shop B/)).toBeTruthy());
     expect(rowNames()).toEqual(["Bakery", "Groceries"]);
-    await user.click(screen.getByRole("button", { name: /Shop/ }));
-    expect(rowNames()).toEqual(["Groceries", "Bakery"]);
+    const sort = screen.getByRole("combobox", { name: "Sort categories by" });
+    expect(
+      within(sort)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Sort: Name", "Sort: Total", "Sort: Count"]);
   });
 
   it("searches the setting text", async () => {
     const bakery = (await t.repos.categories.insert({ name: "Bakery" })).id;
     chosen.set(bakery, "Fernlight");
     const user = await openCategories();
-    await waitFor(() => expect(screen.getByText("Fernlight")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Fernlight/)).toBeTruthy());
     await user.type(screen.getByRole("searchbox"), "fernl");
     expect(rowNames()).toEqual(["Bakery"]);
   });
 
   it("keeps the setting when the form is saved, and does not write it again", async () => {
     const user = await openCategories();
-    await user.click(await screen.findByRole("button", { name: "Edit Groceries" }));
+    await editCategory(user, "Groceries");
     await user.click(await screen.findByRole("button", { name: "Pick shop" }));
     const name = screen.getByLabelText("Name");
     await user.clear(name);
     await user.type(name, "Food");
     await user.click(screen.getByRole("button", { name: "Save category" }));
     await screen.findByText("Category updated.");
-    await waitFor(() => expect(screen.getByText("Shop A")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Shop A/)).toBeTruthy());
     expect(chosen.get(groceries)).toBe("Shop A");
     expect(writes).toBe(1);
   });
@@ -258,9 +248,9 @@ describe("Manage Entities categories", () => {
     await user.click(await screen.findByRole("tab", { name: "Categories" }));
     await user.click(await screen.findByLabelText("Show entities without activity"));
     await user.click(await screen.findByRole("button", { name: "Pick shop" }));
-    await waitFor(() => expect(screen.getAllByText("Shop A").length).toBeGreaterThan(0));
-    const row = screen.getByRole("row", { name: /Groceries/ });
-    expect(within(row).getByText("Shop A")).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/Shop A/).length).toBeGreaterThan(0));
+    const row = screen.getByRole("option", { name: "Groceries" });
+    expect(within(row).getByText(/Shop A/)).toBeTruthy();
     // The dialog stays open and usable.
     expect(screen.getByRole("button", { name: "Pick shop" })).toBeTruthy();
   });

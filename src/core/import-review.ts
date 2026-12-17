@@ -124,6 +124,18 @@ async function loadEntityMaps(repos: Repositories): Promise<EntityMaps> {
   }
   addUniqueByName(accountsByName, accounts);
   addUniqueByName(categoriesByName, categories);
+  // A closed, merged category found by name posts to its merge target while that is open
+  // (one extra read, and only when the book has a closed category at all).
+  if (categories.some((c) => c.archived)) {
+    const byId = new Map(categories.map((c) => [c.id, c]));
+    const target = new Map(
+      (await repos.categoryMove.listMerges()).map((m) => [m.source_id, byId.get(m.target_id)]),
+    );
+    for (const [key, category] of categoriesByName) {
+      const merged = category.archived ? target.get(category.id) : undefined;
+      if (merged !== undefined && !merged.archived) categoriesByName.set(key, merged);
+    }
+  }
 
   return {
     payeesByName,

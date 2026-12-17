@@ -92,6 +92,86 @@ export async function setBusinessTaxLine(
   await repos.businessFinance.setTaxLineMapping(businessId, accountId, lineKey);
 }
 
+/**
+ * The one tax line rule of the business tax report, built once for a business: an account's own
+ * `business_tax_lines` row of the right direction or the nearest such row above it, else the
+ * Schedule C `account_tax_lines` crosswalk onto this business's form, else `defaultDef` when the
+ * account has no `account_tax_lines` line at all.
+ */
+export function createTaxLineLookup(data: {
+  treatment: TaxTreatment;
+  accounts: readonly { id: number; parent_id: number | null }[];
+  ownRows: readonly { account_id: number; line_key: string }[];
+  taxLines: readonly { id: number; code: string }[];
+  mappings: readonly { accountId: number; taxLineId: number }[];
+}): (
+  accountId: number,
+  direction: Direction,
+  defaultDef?: BusinessTaxLineDef | null,
+) => BusinessTaxLineDef | null {
+  const { treatment } = data;
+  const parentOf = new Map(data.accounts.map((a) => [a.id, a.parent_id]));
+  const own = new Map(data.ownRows.map((r) => [r.account_id, r.line_key]));
+  const effective = resolveEffectiveTaxLines(
+    data.accounts.map((a) => ({ id: a.id, parentId: a.parent_id })),
+    [...data.mappings],
+  );
+  const codeById = new Map(data.taxLines.map((l) => [l.id, l.code]));
+
+  const ownLine = (accountId: number, direction: Direction): BusinessTaxLineDef | null => {
+    const seen = new Set<number>();
+    let current: number | null = accountId;
+    while (current !== null && !seen.has(current)) {
+      seen.add(current);
+      const key = own.get(current);
+      const def = key === undefined ? null : findTaxLineDef(treatment, key);
+      if (def && directionOk(def, direction)) return def;
+      current = parentOf.get(current) ?? null;
+    }
+    return null;
+  };
+
+  return (accountId, direction, defaultDef = null) => {
+    let def = ownLine(accountId, direction);
+    if (!def) {
+      const lineId = effective.get(accountId) ?? null;
+      const code = lineId === null ? undefined : codeById.get(lineId);
+      if (code?.startsWith("SCH_C_")) {
+        const crossed = crosswalkTaxLineCode(treatment, code);
+        if (crossed && directionOk(crossed, direction)) def = crossed;
+      } else if (lineId === null) {
+        def = defaultDef;
+      }
+    }
+    return def;
+  };
+}
+
+/**
+ * The expense line of every account for one business: the same rule the report uses, so a
+ * screen shows the line the report will use. `null` for a business with no tax treatment.
+ */
+export async function loadExpenseTaxLineLookup(
+  repos: Repositories,
+  businessId: number,
+): Promise<{
+  treatment: TaxTreatment;
+  line: (accountId: number) => BusinessTaxLineDef | null;
+} | null> {
+  const business = await getBusiness(repos, businessId);
+  if (!business) throw new ValidationError(`business ${businessId} does not exist`);
+  const treatment = business.tax_treatment;
+  if (!treatment) return null;
+  const [accounts, ownRows, taxLines, mappings] = await Promise.all([
+    repos.ledger.listAccounts(),
+    repos.businessFinance.listTaxLineMappings(businessId),
+    repos.taxLines.list({ includeArchived: true }),
+    repos.taxLines.listMappings(),
+  ]);
+  const lookup = createTaxLineLookup({ treatment, accounts, ownRows, taxLines, mappings });
+  return { treatment, line: (accountId) => lookup(accountId, "expense") };
+}
+
 interface Bucket {
   def: BusinessTaxLineDef;
   raw_cents: number; // credit-positive for income, debit-positive for expenses
@@ -119,26 +199,13 @@ export async function businessTaxReport(
     repos.taxLines.listMappings(),
     repos.businessFinance.listAttributedSplits(businessId, year),
   ]);
-  const parentOf = new Map(accounts.map((a) => [a.id, a.parent_id]));
-  const own = new Map(ownRows.map((r) => [r.account_id, r.line_key]));
-  const effective = resolveEffectiveTaxLines(
-    accounts.map((a) => ({ id: a.id, parentId: a.parent_id })),
+  const lookup = createTaxLineLookup({
+    treatment,
+    accounts,
+    ownRows,
+    taxLines,
     mappings,
-  );
-  const codeById = new Map(taxLines.map((l) => [l.id, l.code]));
-
-  const ownLine = (accountId: number, direction: Direction): BusinessTaxLineDef | null => {
-    const seen = new Set<number>();
-    let current: number | null = accountId;
-    while (current !== null && !seen.has(current)) {
-      seen.add(current);
-      const key = own.get(current);
-      const def = key === undefined ? null : findTaxLineDef(treatment, key);
-      if (def && directionOk(def, direction)) return def;
-      current = parentOf.get(current) ?? null;
-    }
-    return null;
-  };
+  });
 
   const grossReceipts = taxLineDefs(treatment).find((d) =>
     d.codes.includes("SCH_C_GROSS_RECEIPTS"),
@@ -153,22 +220,7 @@ export async function businessTaxReport(
     direction: Direction,
     defaultDef: BusinessTaxLineDef | null,
   ): BusinessTaxLineDef | null => {
-    let def: BusinessTaxLineDef | null;
-    if (accountId !== null) {
-      def = ownLine(accountId, direction);
-      if (!def) {
-        const lineId = effective.get(accountId) ?? null;
-        const code = lineId === null ? undefined : codeById.get(lineId);
-        if (code?.startsWith("SCH_C_")) {
-          const crossed = crosswalkTaxLineCode(treatment, code);
-          if (crossed && directionOk(crossed, direction)) def = crossed;
-        } else if (lineId === null) {
-          def = defaultDef;
-        }
-      }
-    } else {
-      def = defaultDef;
-    }
+    const def = accountId === null ? defaultDef : lookup(accountId, direction, defaultDef);
     // A line missing from the form for this year leaves the item unassigned, never dropped.
     return def && def.lineNumber(year) !== null ? def : null;
   };

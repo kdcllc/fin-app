@@ -87,6 +87,7 @@ async function openEditDialogOnEntities(user: User, name: string) {
   await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
   await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
   await user.click(screen.getByRole("tab", { name: "Accounts" }));
+  await user.click(await screen.findByRole("option", { name }));
   await user.click(await screen.findByRole("button", { name: `Edit ${name}` }));
   return screen.findByRole("dialog", { name: "Edit account" });
 }
@@ -377,6 +378,7 @@ describe("account details flow: read-only book", () => {
     await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
     await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
     await user.click(screen.getByRole("tab", { name: "Accounts" }));
+    await user.click(await screen.findByRole("option", { name: "Flow Checking" }));
     const edit = (await screen.findByRole("button", {
       name: "Edit Flow Checking",
     })) as HTMLButtonElement;

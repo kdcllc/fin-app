@@ -4,6 +4,7 @@
  * in one atomic batch through `repos.quickbooks`. No SQL here — it lives in
  * `repositories/quickbooks.ts`. Money is integer cents throughout.
  */
+import { loadMergeRedirects, mergeRedirectReason } from "./category-move";
 import { isStorableDigitCheckNumber } from "./check-number";
 import type { AccountSubtype, AccountSystemRole, AccountType, LedgerAccount } from "./entities";
 import { ValidationError } from "./errors";
@@ -169,12 +170,13 @@ export async function planQuickbooksImport(
   const accountLinks = new Map(
     (await repos.quickbooks.listAccountLinks()).map((link) => [link.qb_key, link.account_id]),
   );
+  const redirects = await loadMergeRedirects(repos);
 
   // --- Accounts ---------------------------------------------------------------
   const plans = new Map<string, QuickbooksAccountPlan>();
   const accountPlans: QuickbooksAccountPlan[] = [];
   for (const account of book.accounts) {
-    const plan = planAccount(account, ledgerAccounts, ledgerById, accountLinks);
+    const plan = planAccount(account, ledgerAccounts, ledgerById, accountLinks, redirects);
     plans.set(account.key, plan);
     accountPlans.push(plan);
   }
@@ -314,6 +316,7 @@ function planAccount(
   ledgerAccounts: LedgerAccount[],
   ledgerById: Map<number, LedgerAccount>,
   accountLinks: Map<string, number>,
+  redirects: Map<number, LedgerAccount>,
 ): QuickbooksAccountPlan {
   const mapped = QUICKBOOKS_TYPE_MAP[account.qb_type];
   const plan: QuickbooksAccountPlan = {
@@ -341,7 +344,12 @@ function planAccount(
     plan.ledger_type = linked.type;
     plan.subtype = linked.subtype;
     plan.ledger_account_id = linked.id;
-    plan.reason = withInactive(null, account.hidden);
+    // A closed, merged category: new transactions post to its target, the link stays here.
+    const merged = redirects.get(linked.id);
+    plan.reason = withInactive(
+      merged === undefined ? null : mergeRedirectReason(merged),
+      account.hidden,
+    );
     return plan;
   }
   if (account.qb_type === "non_posting") {
@@ -714,6 +722,10 @@ export async function commitQuickbooksImport(
   }
 
   // --- Parents ---------------------------------------------------------------------------
+  // A closed, merged category posts to its target; links keep naming the category itself.
+  const redirects = await loadMergeRedirects(repos);
+  const postingId = (account: ResolvedAccount): number =>
+    redirects.get(account.ledger_account_id as number)?.id ?? (account.ledger_account_id as number);
   const rootIds = new Map<AccountType, number>();
   for (const type of ACCOUNT_TYPES) {
     const root = await repos.ledger.getSystemAccount(ROOT_ROLE[type]);
@@ -734,7 +746,7 @@ export async function commitQuickbooksImport(
         ancestor.ledger_type === type
       ) {
         if (ancestor.action === "create") return { qb_key: ancestor.plan.key };
-        return { account_id: ancestor.ledger_account_id as number };
+        return { account_id: postingId(ancestor) };
       }
       current = ancestor.plan.parent_key;
     }
@@ -798,7 +810,7 @@ export async function commitQuickbooksImport(
       );
     }
     if (account.action === "create") return { qb_key: account.plan.key };
-    return { account_id: account.ledger_account_id as number };
+    return { account_id: postingId(account) };
   }
 
   const isOpeningBalanceTxn = (txn: QuickbooksTxnPlan) =>

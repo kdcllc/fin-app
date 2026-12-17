@@ -24,7 +24,7 @@ afterEach(() => {
 async function ready() {
   // The fixture book's activity is not in the current year; the list defaults to This year.
   await userEvent.click(await screen.findByRole("radio", { name: "All time" }));
-  await screen.findByRole("cell", { name: "Downtown Dentist Office" }, { timeout: 10_000 });
+  await screen.findByRole("option", { name: "Downtown Dentist Office" }, { timeout: 10_000 });
 }
 
 /** Lists payees/categories with no transactions too, so "N of M" counts every entity. */
@@ -35,7 +35,7 @@ async function showInactive() {
 }
 
 function tableRows(name: string): HTMLElement[] {
-  return within(screen.getByRole("table", { name })).getAllByRole("row").slice(1);
+  return within(screen.getByRole("listbox", { name })).getAllByRole("option");
 }
 
 function withQuery(
@@ -121,7 +121,7 @@ describe("Managed Entities search", () => {
 });
 
 describe("Managed Entities transactions pane", () => {
-  it("shows a payee's transactions with count and total, and closes returning focus", async () => {
+  it("shows a payee's transactions with count and total, and Escape returns focus to the row", async () => {
     const user = userEvent.setup();
     render(<EntityManagementPage repos={t.repos} />);
     await ready();
@@ -131,7 +131,7 @@ describe("Managed Entities transactions pane", () => {
     });
 
     await user.click(
-      within(screen.getByRole("table", { name: "Payees" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Payees" })).getByRole("option", {
         name: "Downtown Dentist Office",
       }),
     );
@@ -140,34 +140,42 @@ describe("Managed Entities transactions pane", () => {
     });
     await within(pane).findByRole("table", { name: "Transactions for Downtown Dentist Office" });
     expect(within(pane).getByRole("heading", { name: "Downtown Dentist Office" })).toBeTruthy();
-    expect(pane.querySelector(".entity-pane__kind")?.textContent).toBe("Payee");
+    expect(pane.querySelector(".entity-details__kind")?.textContent).toBe("Payee");
     expect(within(pane).getByText(`${expected.count} transactions`)).toBeTruthy();
-    const footer = pane.querySelector(".entity-pane__footer") as HTMLElement;
-    expect(footer.textContent).toContain(formatCents(expected.total_cents));
+    const summary = pane.querySelector(".entity-details__summary") as HTMLElement;
+    expect(summary.textContent).toContain(formatCents(expected.total_cents));
     expect(
       within(
         screen.getByRole("table", { name: "Transactions for Downtown Dentist Office" }),
       ).getAllByRole("row"),
     ).toHaveLength(expected.rows.length + 1);
 
-    await user.click(within(pane).getByRole("button", { name: /^Close/ }));
-    expect(screen.queryByRole("complementary")).toBeNull();
-    const row = within(screen.getByRole("table", { name: "Payees" }))
-      .getByRole("cell", { name: "Downtown Dentist Office" })
-      .closest("tr");
+    pane.focus();
+    await user.keyboard("{Escape}");
+    const row = within(screen.getByRole("listbox", { name: "Payees" })).getByRole("option", {
+      name: "Downtown Dentist Office",
+    });
     expect(document.activeElement).toBe(row);
+    // The selection stays, so the details stay beside the list.
+    expect(row.getAttribute("aria-selected")).toBe("true");
+    expect(
+      screen.getByRole("complementary", { name: "Downtown Dentist Office transactions" }),
+    ).toBeTruthy();
   });
 
-  it("opens the pane from the keyboard on a row", async () => {
+  it("opens the details from the keyboard on a row and moves focus into them", async () => {
     const user = userEvent.setup();
     render(<EntityManagementPage repos={t.repos} />);
     await ready();
-    const row = within(screen.getByRole("table", { name: "Payees" }))
-      .getByRole("cell", { name: "Downtown Dentist Office" })
-      .closest("tr") as HTMLElement;
+    const row = within(screen.getByRole("listbox", { name: "Payees" })).getByRole("option", {
+      name: "Downtown Dentist Office",
+    });
     row.focus();
     await user.keyboard("{Enter}");
-    expect(await screen.findByRole("complementary")).toBeTruthy();
+    const pane = await screen.findByRole("complementary", {
+      name: "Downtown Dentist Office transactions",
+    });
+    expect(document.activeElement).toBe(pane);
   });
 
   it("shows a category's and an account's transactions", async () => {
@@ -181,15 +189,15 @@ describe("Managed Entities transactions pane", () => {
       id: fx.accounts.medical,
     });
     await user.click(
-      within(screen.getByRole("table", { name: "Categories" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Categories" })).getByRole("option", {
         name: "Medical",
       }),
     );
     const catPane = await screen.findByRole("complementary", { name: "Medical transactions" });
     await within(catPane).findByText(`${medical.count} transactions`);
-    expect((catPane.querySelector(".entity-pane__footer") as HTMLElement).textContent).toContain(
-      formatCents(medical.total_cents),
-    );
+    expect(
+      (catPane.querySelector(".entity-details__summary") as HTMLElement).textContent,
+    ).toContain(formatCents(medical.total_cents));
 
     await user.click(screen.getByRole("tab", { name: "Accounts" }));
     const checking = await listEntityTransactions(t.repos, {
@@ -197,15 +205,15 @@ describe("Managed Entities transactions pane", () => {
       id: fx.accounts.checking,
     });
     await user.click(
-      within(screen.getByRole("table", { name: "Accounts" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Accounts" })).getByRole("option", {
         name: "Checking",
       }),
     );
     const accPane = await screen.findByRole("complementary", { name: "Checking transactions" });
     await within(accPane).findByText(`${checking.count} transactions`);
-    expect((accPane.querySelector(".entity-pane__footer") as HTMLElement).textContent).toContain(
-      formatCents(checking.total_cents),
-    );
+    expect(
+      (accPane.querySelector(".entity-details__summary") as HTMLElement).textContent,
+    ).toContain(formatCents(checking.total_cents));
   });
 
   it("sorts by amount when the Amount header is clicked", async () => {
@@ -213,7 +221,7 @@ describe("Managed Entities transactions pane", () => {
     render(<EntityManagementPage repos={t.repos} />);
     await ready();
     await user.click(
-      within(screen.getByRole("table", { name: "Payees" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Payees" })).getByRole("option", {
         name: "Downtown Dentist Office",
       }),
     );
@@ -224,7 +232,7 @@ describe("Managed Entities transactions pane", () => {
       within(table)
         .getAllByRole("row")
         .slice(1)
-        .map((r) => (r.querySelectorAll("td")[6] as HTMLElement).textContent as string);
+        .map((r) => (r.querySelectorAll("td")[4] as HTMLElement).textContent as string);
     // Default is date descending (header marked), then amount ascending.
     expect(
       within(table).getByRole("columnheader", { name: /Date/ }).getAttribute("aria-sort"),
@@ -240,7 +248,7 @@ describe("Managed Entities transactions pane", () => {
     render(<EntityManagementPage repos={withQuery(async () => EMPTY)} />);
     await ready();
     await user.click(
-      within(screen.getByRole("table", { name: "Payees" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Payees" })).getByRole("option", {
         name: "Downtown Dentist Office",
       }),
     );
@@ -262,17 +270,17 @@ describe("Managed Entities transactions pane", () => {
     );
     await ready();
     await user.click(
-      within(screen.getByRole("table", { name: "Payees" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Payees" })).getByRole("option", {
         name: "Downtown Dentist Office",
       }),
     );
     expect(await screen.findByText(/Showing the first 3 of 13 transactions/)).toBeTruthy();
-    const footer = document.querySelector(".entity-pane__footer") as HTMLElement;
+    const footer = document.querySelector(".entity-details__summary") as HTMLElement;
     expect(footer.textContent).toContain("13 transactions");
     expect(footer.textContent).toContain(formatCents(real.total_cents + 12_345));
   });
 
-  it("shows a Check # column with each row's check number", async () => {
+  it("shows each row's check number on the muted second line", async () => {
     const user = userEvent.setup();
     const real = await listEntityTransactions(t.repos, { kind: "payee", id: fx.payees.dentist });
     render(
@@ -285,19 +293,20 @@ describe("Managed Entities transactions pane", () => {
     );
     await ready();
     await user.click(
-      within(screen.getByRole("table", { name: "Payees" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Payees" })).getByRole("option", {
         name: "Downtown Dentist Office",
       }),
     );
     const table = await screen.findByRole("table", {
       name: "Transactions for Downtown Dentist Office",
     });
-    expect(
-      within(table)
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).toContain("Check #");
-    expect(within(table).getByText("1042")).toBeTruthy();
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    // The payee is named in the header, so its column is left out.
+    expect(headers).not.toContain("Payee");
+    expect(headers).not.toContain("Check #");
+    expect(within(table).getByText(/Check #1042/)).toBeTruthy();
   });
 
   it("shows an error with retry that reloads", async () => {
@@ -315,7 +324,7 @@ describe("Managed Entities transactions pane", () => {
     );
     await ready();
     await user.click(
-      within(screen.getByRole("table", { name: "Payees" })).getByRole("cell", {
+      within(screen.getByRole("listbox", { name: "Payees" })).getByRole("option", {
         name: "Downtown Dentist Office",
       }),
     );
@@ -344,12 +353,11 @@ describe("Managed Entities transactions pane", () => {
       />,
     );
     await ready();
-    const payees = screen.getByRole("table", { name: "Payees" });
-    await user.click(within(payees).getByRole("cell", { name: "Downtown Dentist Office" }));
+    const payees = screen.getByRole("listbox", { name: "Payees" });
+    await user.click(within(payees).getByRole("option", { name: "Downtown Dentist Office" }));
     await waitFor(() => expect(resolvers).toHaveLength(1));
     const second = within(payees)
-      .getAllByRole("row")
-      .slice(1)
+      .getAllByRole("option")
       .find((r) => !within(r).queryByText("Downtown Dentist Office"))!;
     await user.click(second);
     await waitFor(() => expect(resolvers).toHaveLength(2));

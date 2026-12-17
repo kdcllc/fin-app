@@ -508,8 +508,23 @@ textarea {
   background: var(--color-row-band);
 }
 
-.ui-table__row:hover {
+.ui-table__row:hover,
+.ui-table--zebra .ui-table__row:nth-child(even):hover:not(.ui-table__row--selected) {
   background: var(--color-hover);
+}
+
+.ui-col--check {
+  width: 2.75rem;
+}
+
+.ui-table__check {
+  text-align: center;
+}
+
+.ui-table__check input {
+  inline-size: 1rem;
+  block-size: 1rem;
+  accent-color: var(--color-accent, currentColor);
 }
 
 .ui-table__row--selected,

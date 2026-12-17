@@ -577,7 +577,7 @@ function CorePinnedPage({
         <AccountsPage repos={repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />
       );
     case "entities":
-      return <EntityManagementPage repos={repos} />;
+      return <EntityManagementPage repos={repos} onOpenPage={onOpenPage} />;
     case "payments":
       return <PaymentsPage repos={repos} />;
     case "bills":

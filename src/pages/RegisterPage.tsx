@@ -11,6 +11,7 @@ import {
   Copy,
   Pencil,
   Plus,
+  ListChecks,
   Split,
   Trash2,
   X,
@@ -57,6 +58,9 @@ import { ModuleSlot } from "../modules/ModuleSlot";
 import { INSTALLED_MODULES } from "../modules/installed";
 import { registerActions } from "../modules/registry";
 import { useAccountChangeSync } from "../account-changes";
+import { useBookReadOnly } from "../book-access";
+import { MoveSelectionBar } from "./categories/MoveSelectionBar";
+import { useCategoryMove } from "./categories/useCategoryMove";
 import { AccountDetailsDialog } from "./accounts/AccountDetailsDialog";
 import { isProtected } from "./accounts/account-utils";
 import { EntryRow } from "./register/EntryRow";
@@ -436,6 +440,31 @@ export function RegisterPage({
   const selectedRow = rows?.find((row) => row.transaction_id === selectedTxId) ?? null;
   const summary =
     summaryState !== null && summaryState.accountId === selectedId ? summaryState : null;
+
+  // Select mode (off by default): a checkbox per row and the move bar. Selection belongs to the
+  // account and to rows still shown.
+  const bookReadOnly = useBookReadOnly();
+  const [selectMode, setSelectMode] = useState(false);
+  const [checkedState, setCheckedState] = useState<{ accountId: number | null; ids: Set<number> }>({
+    accountId: null,
+    ids: new Set(),
+  });
+  const checkedIds = useMemo(() => {
+    if (checkedState.accountId !== selectedId || rows === null) return new Set<number>();
+    return new Set(rows.map((r) => r.transaction_id).filter((id) => checkedState.ids.has(id)));
+  }, [checkedState, selectedId, rows]);
+  // Ticks of another account or of rows no longer shown are dropped, so they never come back.
+  if (checkedIds.size !== checkedState.ids.size) {
+    setCheckedState({ accountId: selectedId, ids: checkedIds });
+  }
+  const categoryMove = useCategoryMove({
+    repos,
+    onChanged: () => {
+      setCheckedState({ accountId: selectedId, ids: new Set() });
+      setRefresh((n) => n + 1);
+      notifyAccountChange();
+    },
+  });
 
   /** The inline edit, only while its row is on screen. */
   const activeEdit =
@@ -1266,6 +1295,25 @@ export function RegisterPage({
                   title={cancelEnabled ? "Discard the entry" : "Nothing to cancel"}
                   onClick={requestCancel}
                 />
+                {!bookReadOnly && (
+                  <ToolbarButton
+                    label="Select"
+                    icon={<ListChecks size={16} />}
+                    aria-pressed={selectMode}
+                    title="Tick transactions to move them to another category"
+                    onClick={() => {
+                      if (selectMode) {
+                        setSelectMode(false);
+                        setCheckedState({ accountId: selectedId, ids: new Set() });
+                      } else {
+                        guarded(() => {
+                          setEdit(null);
+                          setSelectMode(true);
+                        });
+                      }
+                    }}
+                  />
+                )}
                 <ToolbarButton
                   label="Split"
                   icon={<Split size={16} />}
@@ -1279,6 +1327,18 @@ export function RegisterPage({
                 <Spinner label="Loading register…" />
               ) : (
                 <>
+                  {selectMode && !bookReadOnly && (
+                    <MoveSelectionBar
+                      count={checkedIds.size}
+                      onMove={() =>
+                        guarded(() => {
+                          setEdit(null);
+                          categoryMove.openMove({ transactionIds: [...checkedIds] });
+                        })
+                      }
+                      onClear={() => setCheckedState({ accountId: selectedId, ids: new Set() })}
+                    />
+                  )}
                   <RegisterGrid
                     rows={rows}
                     accountType={selectedAccount.type}
@@ -1306,6 +1366,13 @@ export function RegisterPage({
                           )
                     }
                     entryNode={renderEntry("new", blank)}
+                    {...(selectMode && !bookReadOnly
+                      ? {
+                          checkedIds,
+                          onCheckedChange: (ids: Set<number>) =>
+                            setCheckedState({ accountId: selectedId, ids }),
+                        }
+                      : {})}
                   />
                   {rows.length === 0 &&
                     rowsSettled &&
@@ -1355,6 +1422,7 @@ export function RegisterPage({
           }}
         />
       )}
+      {categoryMove.element}
       <ConfirmDialog
         open={deleteConfirmId !== null}
         title="Delete transaction"

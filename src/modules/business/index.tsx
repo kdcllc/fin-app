@@ -26,6 +26,7 @@ import {
   TimeLogModulePage,
 } from "./pages";
 import { CategoryBusinessSetting } from "../../pages/business/CategoryBusinessSetting";
+import { businessCategoryTab } from "../../pages/business/categories";
 import { loadCategoryBusinessLabels } from "../../pages/business/category-business-label";
 import { ReceivablesCard } from "./ReceivablesCard";
 
@@ -80,6 +81,7 @@ export const businessModule: AppModule = {
       label: "Business use",
       component: CategoryBusinessSetting,
       loadLabels: loadCategoryBusinessLabels,
+      tab: businessCategoryTab,
     },
   ],
   assistant: businessAssistant,
