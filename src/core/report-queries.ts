@@ -4,6 +4,7 @@ import { ValidationError } from "./errors";
 import type { BillPayGrid } from "./payment-grid";
 import { getReportDatabase } from "./report-db-link";
 import type { Repositories } from "./index";
+import { formatLocalIsoDate } from "./local-date";
 
 const UTF8_BOM = "\uFEFF";
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -125,10 +126,6 @@ function parseIsoDate(value: string): { year: number; month: number; day: number
   if (month < 1 || month > 12 || day < 1) return null;
   if (day > daysInMonth(year, month)) return null;
   return { year, month, day };
-}
-
-function formatLocalIsoDate(date: Date): string {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
 export function validateReportFilter(filter: ReportFilter): void {

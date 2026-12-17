@@ -1,6 +1,7 @@
 import {
   DatabaseLockedError,
   GnucashMappingConflictError,
+  localToday,
   SUPPORTED_GNUCASH_RESAVE,
   type FullImportPlan,
   type GnucashAccount,
@@ -49,9 +50,8 @@ export function toUiErrorMessage(error: unknown): string {
 }
 
 export function defaultYearDateWindow(): { from: string; to: string } {
-  const year = new Date().getFullYear();
-  const today = new Date().toISOString().slice(0, 10);
-  return { from: `${year}-01-01`, to: today };
+  const today = localToday();
+  return { from: `${today.slice(0, 4)}-01-01`, to: today };
 }
 
 export function probeBlockingMessage(probe: GnucashBookProbe): string {

@@ -1,6 +1,7 @@
 import type { Payment } from "./entities";
 import { ValidationError } from "./errors";
 import type { Repositories } from "./index";
+import { formatLocalIsoDate } from "./local-date";
 
 export interface PaymentQuickAddDraft {
   payee_id: number | null;
@@ -18,14 +19,6 @@ export interface ManualPaymentInput {
   date: string;
   amount_cents: number;
   memo?: string | null;
-}
-
-function pad2(value: number): string {
-  return value.toString().padStart(2, "0");
-}
-
-export function formatLocalIsoDate(now: Date): string {
-  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 }
 
 function isValidIsoDate(value: string): boolean {

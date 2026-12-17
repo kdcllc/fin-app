@@ -96,6 +96,13 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "software-design": {
+      "commit": "05b05636d83e16ef265e231bd2140aaebb3c063f",
+      "computedHash": "d0e6f761af2b259ffe16a0930a371d2615ecf86d30fd74b61a80feae14762c5a",
+      "skillPath": "skills/software-design/SKILL.md",
+      "source": "kdcllc/skills",
+      "sourceType": "github"
+    },
     "tauri-v2": {
       "commit": "35e7f7deae689e12b94f9c242b8f59efe0f66476",
       "computedHash": "785f2858f21d8d6757c136dded755da9ebb16d292391defcb7171e445c03e77d",

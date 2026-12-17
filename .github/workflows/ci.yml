@@ -10,12 +10,13 @@ on:
     branches:
       - main
 
+# Read-only by default; only the jobs that need it ask for contents: write.
 # Creating a GitHub Release requires write. Repo Settings → Actions → General
 # → Workflow permissions must also be "Read and write permissions"; otherwise
 # GITHUB_TOKEN stays read-only and tauri-action fails with
 # "Resource not accessible by integration".
 permissions:
-  contents: write
+  contents: read
 
 # Pushes to main run one at a time so two merges can never race to publish the same
 # version; superseded PR runs are cancelled.
@@ -27,6 +28,9 @@ jobs:
   release-meta:
     name: Release metadata
     runs-on: ubuntu-latest
+    permissions:
+      # GitHub's generate-notes endpoint (the release-notes fallback) requires write.
+      contents: write
     outputs:
       is_release: ${{ steps.meta.outputs.is_release }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -34,7 +38,7 @@ jobs:
       notes: ${{ steps.notes.outputs.notes }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Full history and tags: the release-notes fallback needs the previous v* tag.
           fetch-depth: 0
@@ -176,10 +180,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -211,15 +215,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: clippy
 
       - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             src-tauri -> target
@@ -255,7 +260,7 @@ jobs:
           exit 1
 
       - name: Cache PDFium
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: src-tauri/pdfium
           key: pdfium-linux-x64-${{ hashFiles('scripts/fetch-pdfium.mjs') }}
@@ -264,7 +269,7 @@ jobs:
         run: node scripts/fetch-pdfium.mjs
 
       - name: Cache OCR models
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/ocr-models
           key: ocr-models-${{ hashFiles('scripts/fetch-ocr-models.mjs') }}
@@ -321,19 +326,21 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # rust-cache's default key doesn't include the distro version — an
           # ubuntu-latest (24.04/glibc 2.39) cache restored onto the pinned
@@ -413,7 +420,7 @@ jobs:
           EOF
 
       - name: Cache PDFium
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: src-tauri/pdfium
           key: pdfium-${{ matrix.platform }}-${{ hashFiles('scripts/fetch-pdfium.mjs') }}
@@ -423,7 +430,7 @@ jobs:
 
       - name: Build Tauri app
         id: tauri
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           # Releases publish to this repo (kdcllc/fin-app) with the workflow's own
           # GITHUB_TOKEN (contents: write); tauri-action@v0 reads it from env.
@@ -447,7 +454,7 @@ jobs:
 
       - name: Upload OS installers
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fin-app-${{ matrix.platform }}
           if-no-files-found: error
@@ -471,7 +478,7 @@ jobs:
     steps:
       - name: Download installer artifacts (non-release builds)
         if: needs.release-meta.outputs.is_release != 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: fin-app-*
           path: installers

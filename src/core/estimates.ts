@@ -24,16 +24,10 @@ import { addDaysIso, computeTotals, lineAmountCents } from "./invoice-math";
 import { formatInvoiceNumber } from "./invoice-numbering";
 import type { EstimateFieldMap, EstimateRow } from "./repositories/estimates";
 import type { StoredLine } from "./repositories/invoices";
+import { localToday } from "./local-date";
 
 const LINE_KINDS: readonly LineKind[] = ["hourly", "item", "expense"];
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-function todayIso(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
-}
 
 function isInt(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value);
@@ -85,7 +79,7 @@ async function loadDetail(
 }
 
 async function requireDetail(repos: Repositories, id: number): Promise<EstimateDetail> {
-  const detail = await loadDetail(repos, id, todayIso());
+  const detail = await loadDetail(repos, id, localToday());
   if (!detail) throw new ValidationError(`estimate ${id} does not exist`);
   return detail;
 }

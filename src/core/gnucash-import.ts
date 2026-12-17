@@ -11,6 +11,7 @@ import type { Repositories } from "./index";
 import { memoMatchesBook, memoToWrite } from "./check-number";
 import { normalizePayeeLabel } from "./payee-normalization";
 import type { TransactionRefRow } from "./repositories/ledger";
+import { localToday } from "./local-date";
 
 export interface GnucashImportOptions {
   /** Mapped GnuCash account GUIDs selected for import. */
@@ -131,7 +132,7 @@ function calendarDaysApart(a: string, b: string): number {
 function dateWindow(list: GnucashTransactionList): { from: string; to: string } {
   const dates = list.transactions.map((txn) => txn.post_date);
   if (dates.length === 0) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localToday();
     return { from: addCalendarDays(today, -3), to: addCalendarDays(today, 3) };
   }
   const sorted = [...dates].sort();

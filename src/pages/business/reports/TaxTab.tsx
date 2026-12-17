@@ -26,6 +26,7 @@ import {
   exportBusinessTxf,
   getBusiness,
   listCategoryBusiness,
+  localToday,
   setBusinessTaxLine,
   type AccountingBasis,
   type BusinessReportTable,
@@ -94,13 +95,6 @@ const SECTIONS: Array<{ kind: BusinessTaxLineTotal["kind"]; title: string }> = [
 ];
 
 const BASIS_NAME: Record<AccountingBasis, string> = { cash: "Cash", accrual: "Accrual" };
-
-function todayIso(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
-}
 
 const reportTitle = (r: BusinessTaxReport) =>
   `${r.form_label}, year ${r.year}, ${BASIS_NAME[r.basis]} basis`;
@@ -341,7 +335,7 @@ export function TaxTab({
         "txf",
       );
       if (path === null) return;
-      const result = await exportBusinessTxf(repos, report, { generated_on: todayIso() });
+      const result = await exportBusinessTxf(repos, report, { generated_on: localToday() });
       await writeTxfFileFn(path, result.text);
       const labelOf = new Map(
         report.lines.map((l) => [

@@ -16,6 +16,7 @@ import type {
 } from "./entities";
 import { ForeignKeyViolationError, ValidationError } from "./errors";
 import type { LedgerRepo, RegisterQuery } from "./repositories/ledger";
+import { localToday } from "./local-date";
 
 /** Thrown when a transaction's splits do not sum to 0. */
 export class UnbalancedTransactionError extends Error {
@@ -131,13 +132,6 @@ function assertIsoDate(date: string, label = "date"): void {
   ) {
     throw new ValidationError(`${label} ${date} is not a real calendar date.`);
   }
-}
-
-function localToday(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 function assertPositiveCents(amount: number): void {

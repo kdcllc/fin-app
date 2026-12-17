@@ -1,5 +1,6 @@
 import type { BillFrequency, RecurringBill } from "./entities";
 import type { Repositories } from "./index";
+import { localToday } from "./local-date";
 
 export interface RecurringDashboardOptions {
   year: number;
@@ -330,7 +331,7 @@ export async function getRecurringBillSuggestions(
     throw new Error("lookbackMonths must be an integer >= 2.");
   }
 
-  const throughDate = options?.throughDate ?? new Date().toISOString().slice(0, 10);
+  const throughDate = options?.throughDate ?? localToday();
   const throughYear = Number.parseInt(throughDate.slice(0, 4), 10);
   const throughMonth = Number.parseInt(throughDate.slice(5, 7), 10);
   if (!Number.isInteger(throughYear) || !Number.isInteger(throughMonth)) {

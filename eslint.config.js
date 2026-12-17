@@ -65,6 +65,13 @@ const BUSINESS_FROM_CORE_NESTED = {
   message: BUSINESS_MESSAGE,
 };
 
+/** The UTC day of "now" is tomorrow on a US evening; today must be the local date. */
+const NO_UTC_TODAY = {
+  selector:
+    "CallExpression[callee.property.name=/^(slice|split|substring)$/][callee.object.callee.property.name='toISOString'][callee.object.callee.object.type='NewExpression'][callee.object.callee.object.arguments.length=0]",
+  message: "This is the UTC date. Use localToday() from src/core instead.",
+};
+
 function restrict(patterns) {
   return { "no-restricted-imports": ["error", { patterns }] };
 }
@@ -83,6 +90,7 @@ export default tseslint.config(
       ecmaVersion: 2022,
       globals: globals.browser,
     },
+    rules: { "no-restricted-syntax": ["error", NO_UTC_TODAY] },
   },
   {
     files: ["tests/**/*.{ts,tsx}"],
