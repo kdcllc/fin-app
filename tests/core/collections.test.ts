@@ -8,6 +8,7 @@ import {
   buildInvoiceEmail,
   buildMailto,
   buildReminderEmail,
+  buildStatementEmail,
   createBusiness,
   createCreditNote,
   createCustomer,
@@ -129,6 +130,27 @@ describe("email builders", () => {
     await expect(buildCustomerReminderEmail(repos, other.id, "2026-01-01")).rejects.toThrow(
       "nothing overdue",
     );
+  });
+
+  it("builds a statement email with the open balance and the billing addresses", async () => {
+    await updateCustomer(repos, cust.id, { billing_emails: "ap@example.com, boss@example.com" });
+    await issuedDue(100050, "2026-02-01");
+    const paid = await issuedDue(2000, "2026-03-05");
+    await recordManualPayment(repos, paid.id, { amount_cents: 2000, paid_date: "2026-03-06" });
+    const other = await createCustomer(repos, { business_id: biz.id, name: "Initech" });
+    await issuedDue(7777, "2026-02-01", other.id);
+    const email = await buildStatementEmail(repos, cust.id, "2026-03-11");
+    expect(email.subject).toBe(`Statement from ${biz.name}`);
+    expect(email.to).toEqual(["ap@example.com", "boss@example.com"]);
+    expect(email.body).toContain("$1,000.50");
+    expect(email.body).not.toContain("77.77");
+    expect(email.body).not.toContain("$20.00");
+    expect(email.mailto).toBe(
+      buildMailto({ to: email.to, subject: email.subject, body: email.body }),
+    );
+    const none = await buildStatementEmail(repos, other.id, "2026-03-11");
+    expect(none.body).toContain("$77.77");
+    await expect(buildStatementEmail(repos, 9999, "2026-03-11")).rejects.toThrow(ValidationError);
   });
 
   it("renders estimate number, total and valid_until (AC5)", async () => {

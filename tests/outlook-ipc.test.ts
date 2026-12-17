@@ -1,0 +1,117 @@
+// Both sides of the Tauri boundary read tests/fixtures/outlook-ipc.json (the Rust side is
+// src-tauri/src/outlook_ipc_tests.rs), so a renamed command, argument, field or code fails here
+// or there.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import fixture from "./fixtures/outlook-ipc.json";
+
+const invokeMock = vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
+vi.mock("@tauri-apps/plugin-store", () => ({
+  LazyStore: vi.fn(function LazyStoreMock() {
+    return { get: async () => undefined, set: async () => undefined, save: async () => undefined };
+  }),
+}));
+
+import {
+  OutlookError,
+  outlookCancelConnect,
+  outlookConnect,
+  outlookDisconnect,
+  outlookHasSignIn,
+  outlookSend,
+  toOutlookError,
+  type OutlookMessage,
+} from "../src/outlook";
+
+const C = fixture.commands;
+
+beforeEach(() => invokeMock.mockReset());
+
+function lastCall() {
+  expect(invokeMock).toHaveBeenCalledTimes(1);
+  return invokeMock.mock.calls[0];
+}
+
+describe("outlook commands against the shared fixture", () => {
+  it("outlook_connect sends the fixture arguments and returns the fixture result", async () => {
+    invokeMock.mockResolvedValue(C.outlook_connect.result);
+    const out = await outlookConnect(
+      C.outlook_connect.args.clientId,
+      C.outlook_connect.args.connectionId,
+    );
+    expect(out).toEqual(C.outlook_connect.result);
+    expect(lastCall()).toEqual(["outlook_connect", C.outlook_connect.args]);
+  });
+
+  it("outlook_cancel_connect takes no arguments", async () => {
+    invokeMock.mockResolvedValue(C.outlook_cancel_connect.result);
+    await outlookCancelConnect();
+    const [cmd, args] = lastCall();
+    expect(cmd).toBe("outlook_cancel_connect");
+    expect(args).toBeUndefined();
+    expect(C.outlook_cancel_connect.args).toBeNull();
+  });
+
+  it("outlook_send sends the message with exactly the fixture fields", async () => {
+    invokeMock.mockResolvedValue(C.outlook_send.result);
+    await outlookSend(
+      C.outlook_send.args.clientId,
+      C.outlook_send.args.connectionId,
+      C.outlook_send.args.message as OutlookMessage,
+    );
+    expect(lastCall()).toEqual(["outlook_send", C.outlook_send.args]);
+    expect(Object.keys(C.outlook_send.args.message).sort()).toEqual([
+      "attachments",
+      "body",
+      "cc",
+      "subject",
+      "to",
+    ]);
+  });
+
+  it("outlook_disconnect and outlook_has_sign_in send connectionId and return the fixture", async () => {
+    invokeMock.mockResolvedValue(C.outlook_disconnect.result);
+    await outlookDisconnect(C.outlook_disconnect.args.connectionId);
+    expect(lastCall()).toEqual(["outlook_disconnect", C.outlook_disconnect.args]);
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(C.outlook_has_sign_in.result);
+    expect(await outlookHasSignIn(C.outlook_has_sign_in.args.connectionId)).toBe(true);
+    expect(lastCall()).toEqual(["outlook_has_sign_in", C.outlook_has_sign_in.args]);
+  });
+});
+
+describe("outlook error codes against the shared fixture", () => {
+  it("the fixture lists 14 distinct codes", () => {
+    const codes = fixture.errors.map((e) => e.code);
+    expect(new Set(codes).size).toBe(14);
+  });
+
+  for (const e of fixture.errors) {
+    it(`${e.code} arrives as an OutlookError with its code and message`, async () => {
+      invokeMock.mockRejectedValueOnce({ ...e });
+      let err: unknown = null;
+      try {
+        await outlookDisconnect("c0123456789abcdef");
+      } catch (x) {
+        err = x;
+      }
+      expect(err instanceof OutlookError).toBe(true);
+      expect((err as OutlookError).code).toBe(e.code);
+      expect((err as OutlookError).message).toBe(e.message);
+      expect((err as OutlookError).retryAfterSecs).toBeNull();
+    });
+  }
+
+  it("busy carries the wait in retryAfterSecs", () => {
+    const err = toOutlookError(fixture.busyWithWait);
+    expect(err.code).toBe("busy");
+    expect(err.retryAfterSecs).toBe(30);
+  });
+
+  it("a code the fixture does not know becomes rejected", () => {
+    const err = toOutlookError({ code: "renamed_code", message: "x" });
+    expect(err.code).toBe("rejected");
+  });
+});

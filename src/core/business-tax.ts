@@ -330,6 +330,26 @@ export async function businessTaxReport(
   const notes: string[] = [];
   if (buckets.has(`${treatment}.meals`)) {
     notes.push("Meals are shown at the full amount; the deductible share may be lower.");
+  } else {
+    // A form without a meals line: name the categories, so the limit can be applied by hand.
+    const codeById = new Map(taxLines.map((l) => [l.id, l.code]));
+    const codeOf = new Map(mappings.map((m) => [m.accountId, codeById.get(m.taxLineId)]));
+    const meals = lines
+      .filter(isOtherLine)
+      .flatMap((l) =>
+        l.items
+          .filter(
+            (i) =>
+              (i.account_id !== null && codeOf.get(i.account_id) === "SCH_C_MEALS") ||
+              /\bmeals?\b/i.test(i.label),
+          )
+          .map((i) => `${i.label} (line ${l.line})`),
+      );
+    if (meals.length > 0) {
+      notes.push(
+        `Meals are shown at the full amount; the deductible share may be lower: ${meals.join(", ")}.`,
+      );
+    }
   }
   if (pl.sales_tax_cents !== 0) notes.push("Sales tax collected is included in income.");
   if (pl.unlinked_payments.count > 0) {
@@ -362,6 +382,30 @@ export async function businessTaxReport(
 const text = (value: string) => ({ kind: "text", value }) as const;
 const cents = (amountCents: number) => ({ kind: "cents", amountCents }) as const;
 
+/** The catch-all expense line of a form, which the return asks to itemize. */
+function isOtherLine(line: BusinessTaxLineTotal): boolean {
+  return /\.(other_deductions|other_expenses)$/.test(line.line_key);
+}
+
+export interface TaxLineStatement {
+  title: string;
+  line: string;
+  items: { label: string; total_cents: number }[];
+  total_cents: number;
+}
+
+/** What makes up each "other" expense line; the items add up to the line. */
+export function taxLineStatements(report: BusinessTaxReport): TaxLineStatement[] {
+  return report.lines
+    .filter((l) => isOtherLine(l) && l.items.length > 0)
+    .map((l) => ({
+      title: `Statement for line ${l.line}, ${l.label}`,
+      line: l.line,
+      items: l.items.map((i) => ({ label: i.label, total_cents: i.total_cents })),
+      total_cents: l.total_cents,
+    }));
+}
+
 export function businessTaxTable(report: BusinessTaxReport): BusinessReportTable {
   const section = (kind: BusinessTaxLineTotal["kind"]) =>
     kind === "income" ? "Income" : kind === "cogs" ? "Cost of goods sold" : "Expense";
@@ -381,6 +425,21 @@ export function businessTaxTable(report: BusinessTaxReport): BusinessReportTable
     cells: [text("Total"), text(""), text("Total expenses"), cents(report.expense_cents)],
   });
   rows.push({ cells: [text("Total"), text(""), text("Net"), cents(report.net_cents)] });
+  for (const s of taxLineStatements(report)) {
+    for (const i of s.items) {
+      rows.push({
+        cells: [text("Statement"), text(s.line), text(i.label), cents(i.total_cents)],
+      });
+    }
+    rows.push({
+      cells: [
+        text("Statement"),
+        text(s.line),
+        text(`Total of line ${s.line}`),
+        cents(s.total_cents),
+      ],
+    });
+  }
   for (const note of report.notes)
     rows.push({ cells: [text("Note"), text(""), text(note), text("")] });
   return {

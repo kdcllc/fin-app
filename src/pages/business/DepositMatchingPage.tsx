@@ -3,6 +3,7 @@
  * by hand, ignore deposits that are not invoice payments, and attach deposits to payments that
  * were recorded without one. All persistence goes through `src/core`; money is integer cents.
  */
+import { useAccountChangeSync } from "../../account-changes";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActionReason,
@@ -108,6 +109,8 @@ export function DepositMatchingPage({ repos, onOpenPage }: BusinessPageProps) {
   // Success messages wait for the reload so the message and the data are always consistent.
   const pendingNotice = useRef<string | null>(null);
   const reload = useCallback(() => setReloadTick((n) => n + 1), []);
+  // Changes made on other pages show here without reopening; typed input is kept.
+  useAccountChangeSync(reload);
 
   useEffect(() => {
     if (businessId === null) return;

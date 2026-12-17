@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAccountChanges } from "../../account-changes";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   commitQuickbooksImport,
@@ -116,6 +117,7 @@ export function useQuickbooksImport({
   readFile,
   backup,
 }: UseQuickbooksImportOptions) {
+  const { notify: notifyTransactionChange } = useAccountChanges();
   const [step, setStep] = useState<QuickbooksStep>("pick");
   const [files, setFiles] = useState<ChosenFile[]>([]);
   const [mode, setMode] = useState<QuickbooksImportMode>("full_history");
@@ -300,6 +302,7 @@ export function useQuickbooksImport({
         return;
       }
       const result = await commitQuickbooksImport(repos, plan, decisions);
+      notifyTransactionChange();
       setSummary(result);
       setStep("done");
     } catch (err) {

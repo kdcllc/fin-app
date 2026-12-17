@@ -93,6 +93,8 @@ Every action button is a `Button` or a `ToolbarButton`. Tabs, menu items, filter
 - Every `ToolbarButton` has an icon (lucide-react, `size={16}`).
 - "Back" and "Back to …" buttons that leave a page or view have an `ArrowLeft` icon, including the Back step button inside an import wizard.
 - Dialog footers put Cancel or Close first and the main action last.
+- Adding or editing one transaction outside the register row uses `src/pages/transactions/EditTransactionDialog.tsx` (Payments, Manage Entities, the register's **Edit in dialog**). Do not add another inline form for it.
+- A page that changes transactions announces it through `src/account-changes.ts`, once and only after success; a page that shows transactions listens to it. Pass the transaction as it was opened as `expected` when saving.
 - Never put two buttons that do the same thing in one toolbar or action bar. Show the one that fits the current state. An empty list may repeat the page's create button.
 - A main action that is disabled for a reason the user can fix says why in visible text next to it, in a `role="status"` element that stays mounted. Link it with `aria-describedby`, using an id from `useId()` because several tabs can be open at once. Use the `ActionReason` component for this on new and changed screens. Register's Enter is linked to the imbalance text in the split view instead. Some older screens do not say why yet, for example Link deposit, Plan import (GnuCash), Commit accepted (Proposals) and Confirm billing (Time Log).
 

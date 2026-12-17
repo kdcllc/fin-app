@@ -141,6 +141,8 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
 
   const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
   const [editPaymentState, setEditPaymentState] = useState<CellEditorState | null>(null);
+  /** The payment as the open edit first showed it: a save never overwrites a later change. */
+  const [editOpened, setEditOpened] = useState<BillPayGridCellPayment | null>(null);
 
   const refreshGrid = useCallback(async () => {
     setLoadState("loading");
@@ -166,7 +168,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     };
   }, [refreshGrid]);
   // A move made in a register tab: saving a stale payment here would put the old category back.
-  useAccountChangeSync(() => void refreshGrid());
+  const notifyAccountChange = useAccountChangeSync(() => void refreshGrid());
 
   const selectedRow = useMemo(() => {
     if (!grid || !selectedCell) return null;
@@ -213,6 +215,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
         memo: newPaymentState.memo,
       });
 
+      notifyAccountChange();
       setStatus("Payment saved.");
       setNewPaymentState(makeNewPaymentState(year, selectedCell.month));
       await refreshGrid();
@@ -223,6 +226,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
 
   function beginEdit(payment: BillPayGridCellPayment) {
     setEditingPaymentId(payment.id);
+    setEditOpened(payment);
     setEditPaymentState({
       date: payment.date,
       amountText: toAmountText(payment.amount_cents),
@@ -246,6 +250,26 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     }
 
     try {
+      const stored = await repos.payments.get(payment.id);
+      const same = (key: "payee_id" | "account_id" | "category_id" | "date" | "amount_cents") =>
+        stored?.[key] === editOpened?.[key];
+      if (
+        stored !== null &&
+        !(
+          same("payee_id") &&
+          same("account_id") &&
+          same("category_id") &&
+          same("date") &&
+          same("amount_cents") &&
+          (stored.memo ?? "") === (editOpened?.memo ?? "")
+        )
+      ) {
+        await refreshGrid();
+        setError(
+          "This transaction was changed somewhere else. Click Cancel, then Edit, to see the stored version.",
+        );
+        return;
+      }
       const updated = await updateManualPayment(repos, payment.id, {
         payee_id: payment.payee_id,
         account_id: payment.account_id,
@@ -258,6 +282,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
         setError("Payment no longer exists. Refresh and try again.");
         return;
       }
+      notifyAccountChange();
       setStatus("Payment updated.");
       setEditingPaymentId(null);
       setEditPaymentState(null);
@@ -275,6 +300,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
         setError("Payment no longer exists. Refresh and try again.");
         return;
       }
+      notifyAccountChange();
       setStatus("Payment deleted.");
       if (editingPaymentId === paymentId) {
         setEditingPaymentId(null);

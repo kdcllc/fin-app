@@ -442,6 +442,9 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
         onChanged={reload}
         onOpenInvoice={(id) => setView({ kind: "detail", id })}
         onOpenCustomers={() => onOpenPage("customers")}
+        onOpenEmailSettings={(businessId) =>
+          onOpenPage("business-settings", { businessId, businessTab: "email" })
+        }
         onDeleted={(message) => {
           pendingNotice.current = message;
           reload();

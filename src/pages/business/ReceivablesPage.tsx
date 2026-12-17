@@ -3,7 +3,7 @@
  * balances for the active business. Read-only; all data comes from `src/core`.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   Button,
   Card,
@@ -20,7 +20,6 @@ import {
 import {
   agingReport,
   buildReminderEmail,
-  buildStatementSpec,
   createLateFeeInvoice,
   customerBalances,
   daysPastDue,
@@ -39,9 +38,13 @@ import {
   type LateFeeSuggestion,
   type ReceivablesSummary,
 } from "../../core";
-import { archiveStatementPdf } from "../../invoice-files";
 import type { BusinessPageProps } from "../../modules/business/page-props";
 import { BusinessPicker } from "./BusinessPicker";
+import {
+  archiveCustomerStatement,
+  generateInvoiceDocuments,
+  useEmailReview,
+} from "./use-email-review";
 
 const BUCKETS: AgingBucket[] = ["current", "1-30", "31-60", "61-90", "90+"];
 const BUCKET_LABELS: Record<AgingBucket, string> = {
@@ -91,6 +94,25 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
   const [tick, setTick] = useState(0);
   /** A success notice waits here until the reload that follows the action commits. */
   const pendingNotice = useRef<PageNotice | null>(null);
+
+  const emailReview = useEmailReview({
+    onDone: (text) => {
+      setError(null);
+      setNotice(null);
+      pendingNotice.current = { text };
+      setTick((n) => n + 1);
+    },
+    onChanged: () => setTick((n) => n + 1),
+    onError: (message) => {
+      setNotice(null);
+      setError(message);
+    },
+    onOpenSettings: () =>
+      onOpenPage("business-settings", {
+        businessTab: "email",
+        businessId: businessId ?? undefined,
+      }),
+  });
 
   useEffect(() => {
     if (businessId === null) return;
@@ -151,12 +173,22 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
   }
 
   function remind(invoice: InvoiceWithBalance) {
-    void run(async () => {
-      const today = formatLocalIsoDate(new Date());
-      const draft = await buildReminderEmail(repos, invoice.id, today);
-      await openUrl(draft.mailto);
-      await recordReminder(repos, invoice.id, today);
-      return { text: `Reminder email opened for ${invoice.number ?? `draft #${invoice.id}`}.` };
+    const today = formatLocalIsoDate(new Date());
+    const label = invoice.number ?? `draft #${invoice.id}`;
+    void emailReview.start({
+      businessId: invoice.business_id,
+      title: `Send reminder for ${label}`,
+      load: () => buildReminderEmail(repos, invoice.id, today),
+      prepare: async () => {
+        const { pdf } = await generateInvoiceDocuments(repos, invoice.id, today);
+        if (!pdf) throw new Error("The PDF could not be made, so nothing was sent.");
+        return [pdf];
+      },
+      record: () => recordReminder(repos, invoice.id, today).then(() => undefined),
+      notices: {
+        sent: (to) => `Reminder sent with Outlook to ${to} for ${label}.`,
+        mail: () => `Reminder email opened for ${label}.`,
+      },
     });
   }
 
@@ -171,12 +203,7 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
   function statement(customerId: number, customerName: string) {
     void run(async () => {
       const today = formatLocalIsoDate(new Date());
-      const spec = await buildStatementSpec(repos, customerId, { asOf: today });
-      const file = await archiveStatementPdf({
-        spec,
-        customerLabel: customerName,
-        year: Number(today.slice(0, 4)),
-      });
+      const file = await archiveCustomerStatement(repos, customerId, customerName, today);
       if (file.deduplicated)
         return { text: "Statement already archived.", path: file.archivedPath };
       return { text: `Statement archived: ${file.archivedPath}`, path: file.archivedPath };
@@ -263,7 +290,7 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
         isOpenInvoice(r.invoice) ? (
           <Button
             size="sm"
-            disabled={busy}
+            disabled={busy || emailReview.starting}
             aria-label={`Remind ${r.invoice.number ?? `draft #${r.invoice.id}`}`}
             onClick={() => remind(r.invoice)}
           >
@@ -465,6 +492,7 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
           </Card>
         </>
       )}
+      {emailReview.dialog}
     </section>
   );
 }

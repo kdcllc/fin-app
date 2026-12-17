@@ -396,13 +396,18 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
     let savedId: number | null = null;
     const ok = await run(async () => {
       if (moduleTab !== null) {
-        const saved = await moduleTab.saveForm(repos, categoryForm.editingId, categoryForm.name, {
-          purpose: categoryForm.purpose,
-          taxLine: categoryForm.taxLine,
-        });
+        const saved = await moduleTab.saveForm(
+          repos,
+          categoryForm.editingId,
+          { name: categoryForm.name, parentId: parseOptionalId(categoryForm.parentId) },
+          { purpose: categoryForm.purpose, taxLine: categoryForm.taxLine },
+        );
         savedId = saved.accountId;
       } else if (categoryForm.editingId === null) {
-        await repos.categories.insert({ name: categoryForm.name, parent_id: null });
+        await repos.categories.insert({
+          name: categoryForm.name,
+          parent_id: parseOptionalId(categoryForm.parentId),
+        });
       } else {
         await repos.categories.update(categoryForm.editingId, {
           name: categoryForm.name,
@@ -428,6 +433,7 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
     setMergeSource(null);
     await run(async () => {
       const result = await repos.payees.merge(survivorId, sourceId);
+      notifyAccountChange();
       setStatus(
         `Payees merged. Reassigned ${result.reassignedPayments} payment${
           result.reassignedPayments === 1 ? "" : "s"
@@ -721,6 +727,7 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
         open={formDialog === "category"}
         form={categoryForm}
         setForm={setCategoryForm}
+        categories={categories}
         moduleTab={moduleTab}
         onOpenPage={onOpenPage}
         activeSettings={activeSettings}

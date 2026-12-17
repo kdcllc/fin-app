@@ -106,6 +106,7 @@ describe("remind (Receivables)", () => {
     const row = await overdueRow(inv.number as string);
     expect(within(row).getByText("Never")).toBeTruthy();
     await user.click(within(row).getByRole("button", { name: `Remind ${inv.number}` }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await screen.findByText(`Reminder email opened for ${inv.number}.`);
     expect(opener.openUrl).toHaveBeenCalledTimes(1);
     expect(decodeURIComponent(opener.openUrl.mock.calls[0][0])).toContain("5 days");
@@ -122,6 +123,7 @@ describe("remind (Receivables)", () => {
     receivables();
     const row = await overdueRow(inv.number as string);
     await user.click(within(row).getByRole("button", { name: `Remind ${inv.number}` }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await screen.findByText("no mail client");
     expect(within(await overdueRow(inv.number as string)).getByText("Never")).toBeTruthy();
     expect((await lastReminderByInvoice(repos, [inv.id])).size).toBe(0);
@@ -146,6 +148,7 @@ describe("remind (Receivables)", () => {
       return original(ids);
     };
     await user.click(within(row).getByRole("button", { name: `Remind ${inv.number}` }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await waitFor(() => expect(reloadStarted).toBe(true));
     expect(screen.queryByText(/Reminder email opened/)).toBeNull();
     release();
@@ -161,6 +164,7 @@ describe("remind (Receivables)", () => {
       throw new Error("reload failed");
     };
     await user.click(within(row).getByRole("button", { name: `Remind ${inv.number}` }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await screen.findByText("reload failed");
     expect(screen.queryByText(/Reminder email opened/)).toBeNull();
   });
@@ -190,6 +194,7 @@ describe("remind all (Customers)", () => {
     const btn = await screen.findByRole("button", { name: "Remind all overdue for Alpha Co" });
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
     await user.click(btn);
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await screen.findByText("Reminder email opened for 2 overdue invoices.");
     expect(opener.openUrl).toHaveBeenCalledTimes(1);
     const url = decodeURIComponent(opener.openUrl.mock.calls[0][0]);
@@ -222,6 +227,7 @@ describe("remind all (Customers)", () => {
     const btn = await screen.findByRole("button", { name: "Remind all overdue for Alpha Co" });
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
     await user.click(btn);
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await screen.findByText("no mail client");
     expect((await lastReminderByInvoice(repos, [a1.id])).size).toBe(0);
   });

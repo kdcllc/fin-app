@@ -344,13 +344,14 @@ describe("Reconciled payments", () => {
     expect(del.getAttribute("aria-describedby")).toBeTruthy();
 
     await user.click(within(row).getByRole("button", { name: "Edit" }));
-    await screen.findByText("Reconciled — only the category, payee and memo can change.");
-    expect((screen.getByLabelText("Amount") as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByLabelText("Date") as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByLabelText("Account") as HTMLSelectElement).disabled).toBe(true);
+    const dialog = await screen.findByRole("dialog", { name: "Edit transaction" });
+    await within(dialog).findByText(/Reconciled — only the category, payee, memo/);
+    expect((within(dialog).getByLabelText("Withdrawal") as HTMLInputElement).disabled).toBe(true);
+    expect((within(dialog).getByLabelText("Date") as HTMLInputElement).disabled).toBe(true);
+    expect((within(dialog).getByLabelText("Account") as HTMLSelectElement).disabled).toBe(true);
 
-    await user.selectOptions(screen.getByLabelText("Category"), String(s.groceries.id));
-    await user.click(screen.getByRole("button", { name: "Save payment" }));
+    await user.selectOptions(within(dialog).getByLabelText("Category"), "Groceries");
+    await user.click(within(dialog).getByRole("button", { name: "Save transaction" }));
     await screen.findByText("Payment updated.");
 
     const saved = await t.repos.payments.get(s.power1.id);
@@ -375,13 +376,15 @@ describe("Reconciled payments", () => {
     render(<PaymentsPage repos={repos} />);
     const row = (await table().findByText("electric")).closest("tr") as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit" }));
-    await screen.findByText("Reconciled — only the category, payee and memo can change.");
+    const dialog = await screen.findByRole("dialog", { name: "Edit transaction" });
+    await within(dialog).findByText(/Reconciled — only the category, payee, memo/);
 
-    await user.selectOptions(screen.getByLabelText("Payee"), String(s.grocer.id));
-    const memo = screen.getByLabelText("Memo (optional)");
+    await user.clear(within(dialog).getByLabelText("Payee"));
+    await user.type(within(dialog).getByLabelText("Payee"), "Grocer");
+    const memo = within(dialog).getByLabelText("Memo");
     await user.clear(memo);
     await user.type(memo, "new memo");
-    await user.click(screen.getByRole("button", { name: "Save payment" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save transaction" }));
     await screen.findByText("Payment updated.");
 
     const saved = await t.repos.payments.get(s.power1.id);

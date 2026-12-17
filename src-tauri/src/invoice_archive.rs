@@ -116,6 +116,16 @@ fn invoice_dir(
     section_dir(shared_path, book_path, customer_label, None, year)
 }
 
+/// The open book's invoice archive folder (`<book dir>/invoices`); `None` without a book.
+pub(crate) fn invoice_archive_root(state: &OpenBookState) -> Option<PathBuf> {
+    let shared = match db::book_kind(state).ok()? {
+        Some((BookKind::Shared { shared_path }, _)) => Some(shared_path),
+        _ => None,
+    };
+    let book = db::open_book_path(state);
+    resolve_book_dir(shared.as_deref(), book.as_deref()).map(|d| d.join("invoices"))
+}
+
 fn current_section_dir(
     state: &OpenBookState,
     customer_label: &str,

@@ -88,9 +88,10 @@ describe("toast adoption on other pages", () => {
     render(<PaymentsPage repos={t.repos} />);
     await screen.findByRole("heading", { level: 1, name: "Payments" });
     await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
-    await user.clear(screen.getByLabelText("Amount"));
-    await user.type(screen.getByLabelText("Amount"), "40.05");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "New payment" });
+    await user.type(within(dialog).getByLabelText("Payee"), "Power Co");
+    await user.type(within(dialog).getByLabelText("Amount"), "40.05");
+    await user.click(within(dialog).getByRole("button", { name: "Save payment" }));
     await screen.findByText("Payment saved.");
     pass(4000);
     expect(screen.queryByText("Payment saved.")).not.toBeNull();
@@ -99,14 +100,18 @@ describe("toast adoption on other pages", () => {
   });
 
   it("Payments: a page error can be closed with its Dismiss button", async () => {
+    const failing = {
+      ...t.repos,
+      payments: {
+        ...t.repos.payments,
+        list: async () => {
+          throw new Error("payments unavailable");
+        },
+      },
+    } as typeof t.repos;
     const user = setup();
-    render(<PaymentsPage repos={t.repos} />);
-    await screen.findByRole("heading", { level: 1, name: "Payments" });
-    await user.click(screen.getByRole("button", { name: "Quick add (N)" }));
-    await user.clear(screen.getByLabelText("Amount"));
-    await user.type(screen.getByLabelText("Amount"), "abc");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    const message = "Enter amount as currency (for example: 45.67).";
+    render(<PaymentsPage repos={failing} />);
+    const message = "payments unavailable";
     const alert = (await screen.findByText(message)).closest('[role="alert"]') as HTMLElement;
     await user.click(within(alert).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(message)).toBeNull();

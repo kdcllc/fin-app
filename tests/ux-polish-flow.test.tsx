@@ -193,8 +193,9 @@ describe("ux-polish flows", () => {
     expect(screen.getByText("December 2026")).toBeTruthy();
     const row = (await table().findByText("electric")).closest("tr") as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit" }));
-    await user.selectOptions(screen.getByLabelText("Category"), String(s.groceries.id));
-    await user.click(screen.getByRole("button", { name: "Save payment" }));
+    const editDialog = await screen.findByRole("dialog", { name: "Edit transaction" });
+    await user.selectOptions(within(editDialog).getByLabelText("Category"), "Groceries");
+    await user.click(within(editDialog).getByRole("button", { name: "Save transaction" }));
     await screen.findByText("Payment updated.");
 
     const saved = await t.repos.payments.get(s.payment.id);

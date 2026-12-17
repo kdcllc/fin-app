@@ -209,6 +209,7 @@ describe("EstimatesPage send", () => {
       statusAtOpen = (await getEstimateDetail(repos, est.id, TODAY))!.status;
     });
     await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     expect(await screen.findByText(/Attach the generated PDF manually/)).toBeTruthy();
     expect(opener.openUrl).toHaveBeenCalledTimes(1);
     const url = decodeURIComponent(opener.openUrl.mock.calls[0][0] as string);
@@ -225,6 +226,7 @@ describe("EstimatesPage send", () => {
     const user = await openDetail(est);
     opener.openUrl.mockRejectedValueOnce(new Error("no mail client"));
     await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/no mail client/);
     expect((await getEstimateDetail(repos, est.id, TODAY))!.status).toBe("draft");
     expect(screen.queryByText(/Attach the generated PDF manually/)).toBeNull();
@@ -234,6 +236,7 @@ describe("EstimatesPage send", () => {
     const est = await makeEstimate({ status: "sent" });
     const user = await openDetail(est);
     await user.click(screen.getByRole("button", { name: "Re-send" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await waitFor(() => expect(opener.openUrl).toHaveBeenCalledTimes(1));
     expect((await getEstimateDetail(repos, est.id, TODAY))!.status).toBe("sent");
   });

@@ -152,3 +152,24 @@
 .business-categories__table .business-categories__depth-6 {
   padding-inline-start: calc(var(--space-3) * 7);
 }
+
+/* Outlook connection (Email tab). */
+.outlook-connection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.outlook-connection__row,
+.outlook-connection__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.outlook-connection__reason {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

@@ -7,7 +7,8 @@
  */
 import type { BatchStatement } from "./db";
 import type { BusinessTaxLineKind } from "./business-tax-lines";
-import { findTaxLineDef, taxFormLabel } from "./business-tax-lines";
+import { crosswalkTaxLineCode, findTaxLineDef, taxFormLabel } from "./business-tax-lines";
+import type { TaxTreatment } from "./business-types";
 import { businessTaxLineOptions, loadExpenseTaxLineLookup } from "./business-tax";
 import { listCategoryBusiness } from "./business-finance";
 import { getBusiness } from "./businesses";
@@ -33,6 +34,16 @@ export interface CategoryTaxLine {
   from_account_id: number;
 }
 
+/** A tax line row stored on the category itself, whether or not its present purpose uses it. */
+export interface StoredCategoryLine {
+  /** The business a form line was chosen for; null for a line from `tax_lines`. */
+  business_id: number | null;
+  line_key: string | null;
+  code: string | null;
+  number: string | null;
+  label: string;
+}
+
 export interface CategoryPurposeRow {
   account_id: number;
   parent_id: number | null;
@@ -46,6 +57,7 @@ export interface CategoryPurposeRow {
   inherited: boolean;
   inherited_from: number | null;
   tax_line: CategoryTaxLine | null;
+  stored_lines: StoredCategoryLine[];
 }
 
 export interface CategoryForm {
@@ -56,6 +68,8 @@ export interface CategoryForm {
    * deduction line for a personal or review one; null for none.
    */
   taxLine: string | null;
+  /** The category it is inside; null = top level. Left out: a new one is top level, else it stays. */
+  parent_id?: number | null;
 }
 
 export interface CategoryWriteResult {
@@ -131,6 +145,32 @@ export async function listCategoryPurposes(
     return null;
   };
 
+  const storedLines = (id: number): StoredCategoryLine[] => {
+    const out: StoredCategoryLine[] = businessLines
+      .filter((l) => l.account_id === id)
+      .map((l) => {
+        const def = findTaxLineDef(l.line_key.split(".")[0] as TaxTreatment, l.line_key);
+        return {
+          business_id: l.business_id,
+          line_key: l.line_key,
+          code: null,
+          number: def?.lineNumber(year) ?? null,
+          label: def?.label ?? l.line_key,
+        };
+      });
+    const line = lineById.get(mapped.get(id) ?? -1);
+    if (line !== undefined) {
+      out.push({
+        business_id: null,
+        line_key: null,
+        code: line.code,
+        number: line.line,
+        label: line.label,
+      });
+    }
+    return out;
+  };
+
   // The Expenses root is the heading above every category, not a category: drop it, so the
   // top-level categories are depth 0 with no parent.
   const rootAccount = accounts.find((a) => a.system_role === "root_expense");
@@ -189,6 +229,7 @@ export async function listCategoryPurposes(
       inherited: r.inherited_from !== null,
       inherited_from: r.inherited_from,
       tax_line: taxLine,
+      stored_lines: storedLines(r.account_id),
     });
   }
   return out;
@@ -203,6 +244,10 @@ interface PreparedLine {
   business_key: string | null;
   /** The `tax_lines.id` to store, or null. */
   tax_line_id: number | null;
+  /** The business has no tax form, so no line could be chosen: every stored line stays. */
+  keeps_stored?: boolean;
+  /** The Schedule C `tax_lines` row to keep: the one that lands on the chosen form line. */
+  keeps_line_id?: number;
 }
 
 async function prepareForm(repos: Repositories, form: CategoryForm): Promise<PreparedLine> {
@@ -210,7 +255,9 @@ async function prepareForm(repos: Repositories, form: CategoryForm): Promise<Pre
   if (purpose.kind === "business") {
     const business = await getBusiness(repos, purpose.business_id);
     if (!business) throw new ValidationError(`Business ${purpose.business_id} does not exist.`);
-    if (taxLine === null) return { business_key: null, tax_line_id: null };
+    if (taxLine === null) {
+      return { business_key: null, tax_line_id: null, keeps_stored: !business.tax_treatment };
+    }
     if (!business.tax_treatment) {
       throw new ValidationError(
         `${business.name} has no tax treatment set, so a tax line cannot be chosen.`,
@@ -265,6 +312,82 @@ function requireName(name: string): string {
   return trimmed;
 }
 
+/** The account id of a chosen parent (the Expenses root for null). */
+function resolveParentId(
+  accounts: readonly LedgerAccount[],
+  rootId: number,
+  parentId: number | null,
+  child: LedgerAccount | null,
+): number {
+  if (parentId === null) return rootId;
+  if (child !== null && parentId === child.parent_id) return parentId;
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const parent = byId.get(parentId);
+  if (parent === undefined || parent.type !== "EXPENSE" || parent.system_role !== null) {
+    throw new ValidationError("A category's parent must be another expense category.");
+  }
+  if (parent.archived) {
+    throw new ValidationError(`"${parent.name}" is closed, so a category cannot be put inside it.`);
+  }
+  const seen = new Set<number>();
+  for (let a: LedgerAccount | undefined = parent; a !== undefined && !seen.has(a.id);) {
+    if (a.id === child?.id) {
+      throw new ValidationError("A category cannot be inside itself or its own subcategories.");
+    }
+    seen.add(a.id);
+    a = a.parent_id === null ? undefined : byId.get(a.parent_id);
+  }
+  return parentId;
+}
+
+/**
+ * Change only a category's name and parent, in one atomic write. Its own purpose and lines stay;
+ * what it takes from a parent then comes from the new one.
+ */
+export async function moveOrRenameCategory(
+  repos: Repositories,
+  id: number,
+  change: { name: string; parent_id?: number | null },
+): Promise<LedgerAccount> {
+  const statements = await placeStatements(repos, id, change);
+  if (statements.length > 0) await repos.batch(statements);
+  const account = await repos.ledger.getAccount(id);
+  if (account === null) throw new Error("Category update did not persist.");
+  return account;
+}
+
+/** Statements for a changed name or parent, checked against the names already there. */
+async function placeStatements(
+  repos: Repositories,
+  id: number,
+  change: { name: string; parent_id?: number | null },
+): Promise<BatchStatement[]> {
+  const [accounts, rootId] = await Promise.all([repos.ledger.listAccounts(), expenseRootId(repos)]);
+  const existing = accounts.find((a) => a.id === id);
+  if (existing === undefined || existing.type !== "EXPENSE" || existing.system_role !== null) {
+    throw new ValidationError(`Category ${id} does not exist.`);
+  }
+  const name = requireName(change.name);
+  const parentId =
+    change.parent_id === undefined
+      ? existing.parent_id
+      : resolveParentId(accounts, rootId, change.parent_id, existing);
+  const renamed = name !== existing.name;
+  const moved = parentId !== existing.parent_id;
+  if (
+    (renamed || moved) &&
+    openSiblingNames(accounts, parentId, id).has(name.trim().toLowerCase())
+  ) {
+    throw new ValidationError(`A category named "${name}" already exists.`);
+  }
+  const out: BatchStatement[] = [];
+  if (renamed) out.push(repos.categoryMove.renameAccount(id, name));
+  if (moved) {
+    out.push(repos.categoryMove.setCategoryParent(id, parentId === rootId ? null : parentId));
+  }
+  return out;
+}
+
 /** Statements that make the stored rule and lines say what the form says. */
 function formStatements(
   repos: Repositories,
@@ -278,8 +401,10 @@ function formStatements(
   if (purpose.kind === "business") out.push(move.setRule(account, purpose.business_id));
   else if (purpose.kind === "personal") out.push(move.setRule(account, null));
   else out.push(move.clearRule(account));
+  if (line.keeps_stored) return out;
   // The form replaces the whole line: the old purpose's line, the Schedule C row and the old line.
   out.push(move.deleteBusinessLines(account), move.deleteAccountLine(account));
+  if (line.keeps_line_id !== undefined) out.push(move.setAccountLine(account, line.keeps_line_id));
   if (purpose.kind === "business" && line.business_key !== null) {
     out.push(move.setBusinessLine(purpose.business_id, account, line.business_key));
   }
@@ -290,8 +415,8 @@ function formStatements(
 }
 
 /**
- * Create a top-level expense category with its purpose and line, in one atomic write.
- * @throws ValidationError for a blank or duplicate open top-level name, a line not on the form,
+ * Create an expense category with its purpose and line, in one atomic write.
+ * @throws ValidationError for a blank or duplicate open name, an unusable parent, a line not on the form,
  *   or a line given for a business with no tax treatment (nothing is written)
  */
 export async function createCategory(
@@ -301,11 +426,12 @@ export async function createCategory(
   const name = requireName(form.name);
   const line = await prepareForm(repos, form);
   const [accounts, rootId] = await Promise.all([repos.ledger.listAccounts(), expenseRootId(repos)]);
-  if (openSiblingNames(accounts, rootId, null).has(name.toLowerCase())) {
+  const parentId = resolveParentId(accounts, rootId, form.parent_id ?? null, null);
+  if (openSiblingNames(accounts, parentId, null).has(name.toLowerCase())) {
     throw new ValidationError(`A category named "${name}" already exists.`);
   }
   const results = await repos.batch([
-    repos.categoryMove.insertCategory(name),
+    repos.categoryMove.insertCategory(name, form.parent_id ?? null),
     ...formStatements(repos, "new", form, line),
   ]);
   const account = await repos.ledger.getAccount(results[0].lastInsertId);
@@ -314,8 +440,8 @@ export async function createCategory(
 }
 
 /**
- * Change a category's name, purpose and line in one atomic write; its parent stays. The name is
- * checked only when it changes.
+ * Change a category's name, parent, purpose and line in one atomic write. The name is checked only
+ * when it or the parent changes.
  */
 export async function updateCategory(
   repos: Repositories,
@@ -328,14 +454,25 @@ export async function updateCategory(
   }
   const name = requireName(form.name);
   const line = await prepareForm(repos, form);
-  const statements: BatchStatement[] = [];
-  if (name !== existing.name) {
-    const accounts = await repos.ledger.listAccounts();
-    if (openSiblingNames(accounts, existing.parent_id, id).has(name.toLowerCase())) {
-      throw new ValidationError(`A category named "${name}" already exists.`);
+  if (line.business_key !== null) {
+    // "Deductible meals" on a form without that line stays known for the report and other forms.
+    const [mappings, taxLines] = await Promise.all([
+      repos.taxLines.listMappings(),
+      repos.taxLines.list({ includeArchived: true }),
+    ]);
+    const stored = mappings.find((m) => m.accountId === id);
+    const code = taxLines.find((l) => l.id === stored?.taxLineId)?.code;
+    const treatment = line.business_key.split(".")[0] as TaxTreatment;
+    if (
+      stored !== undefined &&
+      code !== undefined &&
+      isScheduleC(code) &&
+      crosswalkTaxLineCode(treatment, code)?.key === line.business_key
+    ) {
+      line.keeps_line_id = stored.taxLineId;
     }
-    statements.push(repos.categoryMove.renameAccount(id, name));
   }
+  const statements = await placeStatements(repos, id, { name, parent_id: form.parent_id });
   statements.push(...formStatements(repos, id, form, line));
   const before = (await listCategoryPurposes(repos)).find((r) => r.account_id === id)?.purpose;
   const business = form.purpose.kind === "business" ? form.purpose.business_id : null;

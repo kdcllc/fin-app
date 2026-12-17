@@ -14,7 +14,7 @@ import type {
   ReconcileState,
   Transaction,
 } from "./entities";
-import { ForeignKeyViolationError, ValidationError } from "./errors";
+import { ForeignKeyViolationError, StaleTransactionError, ValidationError } from "./errors";
 import type { LedgerRepo, RegisterQuery } from "./repositories/ledger";
 import { localToday } from "./local-date";
 
@@ -334,6 +334,45 @@ export async function postTransaction(
   return ledger.insertTransaction(toStore);
 }
 
+/** Optional guard for `updateTransaction` / `deleteTransaction`. */
+export interface StaleGuardOptions {
+  /** The transaction as the caller last saw it; a difference from the stored one refuses the write. */
+  expected?: Transaction;
+}
+
+function transactionShape(t: Transaction): string {
+  const splits = t.splits
+    .map((s) => [s.account_id, s.amount_cents, s.memo ?? null, s.reconcile_state])
+    .map((a) => JSON.stringify(a))
+    .sort();
+  return JSON.stringify([
+    t.date,
+    t.payee_id ?? null,
+    t.memo ?? null,
+    t.check_number ?? null,
+    splits,
+  ]);
+}
+
+function assertNotStale(stored: Transaction, expected: Transaction | undefined): void {
+  if (expected !== undefined && transactionShape(stored) !== transactionShape(expected)) {
+    throw new StaleTransactionError();
+  }
+}
+
+/**
+ * Throws `StaleTransactionError` when the stored transaction differs from `expected`; does
+ * nothing for an unknown id. Lets a caller check before it creates anything else (a payee).
+ */
+export async function assertTransactionUnchanged(
+  ledger: LedgerRepo,
+  id: number,
+  expected: Transaction,
+): Promise<void> {
+  const stored = await ledger.getTransaction(id);
+  if (stored !== null) assertNotStale(stored, expected);
+}
+
 /**
  * Replace a transaction's fields and splits atomically (one batch).
  * xlsx provenance columns (and `source`, `external_ref`) are preserved unless
@@ -345,16 +384,19 @@ export async function postTransaction(
  * @returns the stored transaction, or `null` for an unknown id
  * @throws ReconciledTransactionError when a reconciled (`y`) transaction's date, amounts, split count or reconciled account would change
  * @throws UnbalancedTransactionError when the splits do not sum to 0
+ * @throws StaleTransactionError when `options.expected` differs from the stored transaction
  */
 export async function updateTransaction(
   ledger: LedgerRepo,
   id: number,
   input: NewTransaction,
+  options: StaleGuardOptions = {},
 ): Promise<Transaction | null> {
   validateShape(input);
   const accounts = await validateReferences(ledger, input);
   const existing = await ledger.getTransaction(id);
   if (existing === null) return null;
+  assertNotStale(existing, options.expected);
   let toStore = input;
   if (existing.splits.some((split) => split.reconcile_state === "y")) {
     const match = matchReconciledEdit(existing, input);
@@ -379,10 +421,16 @@ export async function updateTransaction(
  * @param id transaction id
  * @returns `false` for an unknown id
  * @throws ReconciledTransactionError when a split is reconciled (`y`)
+ * @throws StaleTransactionError when `options.expected` differs from the stored transaction
  */
-export async function deleteTransaction(ledger: LedgerRepo, id: number): Promise<boolean> {
+export async function deleteTransaction(
+  ledger: LedgerRepo,
+  id: number,
+  options: StaleGuardOptions = {},
+): Promise<boolean> {
   const existing = await ledger.getTransaction(id);
   if (existing === null) return false;
+  assertNotStale(existing, options.expected);
   assertNotReconciled(existing, "deleted");
   return ledger.deleteTransaction(id);
 }

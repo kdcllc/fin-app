@@ -11,6 +11,14 @@ export { Field, TextInput, Select, Checkbox } from "./Field";
 export type { CheckboxProps, FieldControlProps, FieldProps } from "./Field";
 export { Dialog, ConfirmDialog } from "./Dialog";
 export type { ConfirmDialogProps, DialogProps } from "./Dialog";
+export { EmailReviewDialog, outlookErrorText } from "./EmailReviewDialog";
+export type {
+  EmailAttachment,
+  EmailReviewAccount,
+  EmailReviewDialogProps,
+  EmailReviewDraft,
+  EmailReviewOutcome,
+} from "./EmailReviewDialog";
 export { DataTable } from "./DataTable";
 export type { ColumnWidth, DataTableColumn, DataTableProps, DataTableSort } from "./DataTable";
 export type { SortDirection } from "./sort-rows";

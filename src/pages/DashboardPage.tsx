@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useAccountChangeSync } from "../account-changes";
 import {
   Button,
   Card,
@@ -253,6 +254,8 @@ export function DashboardPage({
       clearTimeout(timeoutId);
     };
   }, [refreshData]);
+  // Changes made on other pages show without reopening; typed input is kept.
+  useAccountChangeSync(() => void refreshData());
 
   async function handleRecurringSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

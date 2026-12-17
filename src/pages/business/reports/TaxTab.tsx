@@ -26,6 +26,7 @@ import {
   exportBusinessTxf,
   getBusiness,
   listCategoryBusiness,
+  taxLineStatements,
   localToday,
   setBusinessTaxLine,
   type AccountingBasis,
@@ -149,6 +150,15 @@ function pdfSections(report: BusinessTaxReport): PdfSection[] {
         cents: l.total_cents,
         count: hasUncounted(l) ? null : l.transaction_count,
       })),
+    });
+  }
+  for (const s of taxLineStatements(report)) {
+    sections.push({
+      heading: s.title,
+      rows: [
+        ...s.items.map((i) => ({ label: i.label, cents: i.total_cents })),
+        { label: `Total of line ${s.line}`, cents: s.total_cents },
+      ],
     });
   }
   return sections;

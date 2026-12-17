@@ -261,7 +261,8 @@ describe("settings to reports to tax lines to the register (R2)", () => {
     const tax = await businessTaxReport(repos, biz, { year: 2026, basis: "cash" });
     expect([pl.expense_cents, tax.expense_cents]).toEqual([8000, 8000]);
     expect([pl.profit_cents, tax.net_cents]).toEqual([82000, 82000]);
-  });
+    // A long flow through several pages: under a loaded full run it can pass 5 s.
+  }, 15_000);
 });
 
 describe("Go to Settings through the real app and the real Settings page (B2)", () => {

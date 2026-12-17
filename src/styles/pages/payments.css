@@ -8,19 +8,6 @@
   min-width: 0;
 }
 
-.payment-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: var(--space-3);
-  align-items: end;
-}
-
-.payment-form-actions {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
 .payments-page .ui-page-header__subtitle,
 .payments-page .ui-empty-state__description {
   max-inline-size: 70ch;
@@ -74,10 +61,4 @@
   color: var(--color-text-muted);
   font-size: 0.75rem;
   white-space: nowrap;
-}
-
-.payment-form__hint {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--color-text-muted);
 }

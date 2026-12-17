@@ -66,15 +66,29 @@ interface TaxSplit {
 }
 
 async function loadTaxAccounts(repos: Repositories) {
-  const [accounts, mappings, lines] = await Promise.all([
+  const [accounts, mappings, lines, rules, businesses] = await Promise.all([
     repos.ledger.listAccounts(),
     repos.taxLines.listMappings(),
     repos.taxLines.list({ includeArchived: true }),
+    repos.businessFinance.listCategoryRules(),
+    repos.businesses.listBusinesses(true),
   ]);
-  const effective = resolveEffectiveTaxLines(
-    accounts.map((a) => ({ id: a.id, parentId: a.parent_id })),
-    mappings,
+  const tree = accounts.map((a) => ({ id: a.id, parentId: a.parent_id }));
+  const effective = resolveEffectiveTaxLines(tree, mappings);
+  // A business that files its own return is not on the owner's Schedule C.
+  const ownReturn = new Set(
+    businesses.filter((b) => (b.tax_treatment ?? "schedule_c") !== "schedule_c").map((b) => b.id),
   );
+  const scheduleC = new Set(lines.filter((l) => l.code.startsWith("SCH_C_")).map((l) => l.id));
+  const owners = resolveEffectiveTaxLines(
+    tree,
+    rules.map((r) => ({ accountId: r.account_id, taxLineId: r.business_id ?? 0 })),
+  );
+  for (const [accountId, lineId] of effective) {
+    if (lineId !== null && scheduleC.has(lineId) && ownReturn.has(owners.get(accountId) ?? 0)) {
+      effective.set(accountId, null);
+    }
+  }
   return { effective, lines };
 }
 

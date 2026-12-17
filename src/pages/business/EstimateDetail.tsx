@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   Button,
   ConfirmDialog,
@@ -17,22 +17,19 @@ import {
 import {
   acceptEstimate,
   buildEstimateEmail,
-  buildEstimateRenderSpec,
   convertEstimateToInvoice,
   declineEstimate,
   deleteEstimate,
   formatLocalIsoDate,
   getEstimateDetail,
   markEstimateSent,
-  recordEstimateDocument,
   type EstimateDetail as EstimateDetailData,
   type EstimateDisplayStatus,
-  type ExistingInvoiceDocument,
   type Repositories,
 } from "../../core";
-import { archiveEstimateDocuments } from "../../invoice-files";
 import type { BusinessPageId } from "../../modules/business/page-props";
 import { milliToText } from "./invoice-format";
+import { generateEstimateDocuments, PartialArchiveError, useEmailReview } from "./use-email-review";
 
 function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -75,7 +72,10 @@ export interface EstimateDetailProps {
   onDeleted: (message: string) => void;
   /** Called after any action changed the estimate (so a parent list can refresh). */
   onChanged?: () => void;
-  onOpenPage: (id: BusinessPageId, opts?: { invoiceId?: number }) => void;
+  onOpenPage: (
+    id: BusinessPageId,
+    opts?: { invoiceId?: number; businessId?: number; businessTab?: string },
+  ) => void;
   /** Shown once the first load commits (e.g. "Estimate created."). */
   initialNotice?: string | null;
 }
@@ -101,6 +101,26 @@ export function EstimateDetail({
   const pendingNotice = useRef<string | null>(initialNotice);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
+
+  const emailReview = useEmailReview({
+    onDone: (message) => {
+      pendingNotice.current = message;
+      setError(null);
+      setNotice(null);
+      reload();
+      onChanged?.();
+    },
+    onChanged: () => {
+      reload();
+      onChanged?.();
+    },
+    onError: (message) => {
+      setNotice(null);
+      setError(message);
+    },
+    onOpenSettings: () =>
+      onOpenPage("business-settings", { businessId: d.business_id, businessTab: "email" }),
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -160,61 +180,34 @@ export function EstimateDetail({
     }
   }
 
-  async function send() {
-    await run(async () => {
-      const draft = await buildEstimateEmail(repos, d.id, today);
-      await openUrl(draft.mailto);
-      if (d.status === "draft") await markEstimateSent(repos, d.id, today);
-      return "Email opened. Attach the generated PDF manually in your mail app.";
+  function send() {
+    void emailReview.start({
+      businessId: d.business_id,
+      title: "Send estimate by email",
+      load: () => buildEstimateEmail(repos, d.id, today),
+      prepare: async () => {
+        const { pdf } = await generateEstimateDocuments(repos, d.id, today);
+        if (!pdf) throw new Error("The PDF could not be made, so nothing was sent.");
+        return [pdf];
+      },
+      record: async () => {
+        if (d.status === "draft") await markEstimateSent(repos, d.id, today);
+      },
+      notices: {
+        sent: (to) => `Estimate sent with Outlook to ${to}.`,
+        mail: () => "Email opened. Attach the generated PDF manually in your mail app.",
+      },
     });
   }
 
   async function generate() {
     await run(async () => {
-      const spec = await buildEstimateRenderSpec(repos, d.id);
-      const existing: ExistingInvoiceDocument[] = [];
-      for (const kind of ["pdf", "xlsx"] as const) {
-        const newest = d.documents.find((doc) => doc.kind === kind);
-        if (newest) {
-          existing.push({
-            kind,
-            specSha256: newest.spec_sha256,
-            archivedPath: newest.archived_path,
-          });
-        }
-      }
-      const year = Number((d.issue_date ?? today).slice(0, 4));
-      const files = await archiveEstimateDocuments({
-        spec,
-        formats: ["pdf", "xlsx"],
-        customerLabel: d.customer_name,
-        year,
-        existing,
-      });
-      const known = new Set(d.documents.map((doc) => doc.archived_path));
-      let recorded = 0;
       try {
-        for (const file of files) {
-          if (file.kind === "attachment" || known.has(file.archivedPath)) continue;
-          await recordEstimateDocument(repos, d.id, {
-            kind: file.kind,
-            archived_path: file.archivedPath,
-            sha256: file.sha256,
-            version: file.version,
-            spec_sha256: file.specSha256,
-          });
-          recorded += 1;
-        }
+        return (await generateEstimateDocuments(repos, d.id, today)).message;
       } catch (e) {
-        if (recorded > 0) reload();
-        const failure = new Error(
-          `Recorded ${recorded} of ${files.length} documents: ${errorMessage(e)}`,
-        );
-        (failure as { cause?: unknown }).cause = e;
-        throw failure;
+        if (e instanceof PartialArchiveError && e.recorded > 0) reload();
+        throw e;
       }
-      if (recorded === 0 && files.every((f) => f.deduplicated)) return "Already archived.";
-      return recorded === 1 ? "Archived 1 document." : `Archived ${recorded} documents.`;
     });
   }
 
@@ -272,7 +265,7 @@ export function EstimateDetail({
           </>
         )}
         {(isDraft || isSent) && (
-          <Button variant="primary" disabled={busy} onClick={() => void send()}>
+          <Button variant="primary" disabled={busy || emailReview.starting} onClick={() => send()}>
             {isDraft ? "Send" : "Re-send"}
           </Button>
         )}
@@ -426,6 +419,7 @@ export function EstimateDetail({
         onConfirm={doDelete}
         onCancel={() => setConfirmDelete(false)}
       />
+      {emailReview.dialog}
     </section>
   );
 }

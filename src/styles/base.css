@@ -137,7 +137,7 @@ select {
   margin: 0;
 }
 
-.entity-form input,
+.entity-form input:not(:where([type="checkbox"], [type="radio"])),
 .entity-form select {
   width: 100%;
   box-sizing: border-box;

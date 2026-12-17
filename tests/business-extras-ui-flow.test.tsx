@@ -97,12 +97,6 @@ async function issued(cents: number, issueDate: string, customerId = alpha.id) {
 
 const iso = (offsetFromToday: number) => addDaysIso(TODAY, offsetFromToday);
 
-/** Opens "More actions" and picks the menu item by its (unchanged) accessible name. */
-async function menuAction(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(screen.getByRole("button", { name: "More actions" }));
-  await user.click(await screen.findByRole("menuitem", { name }));
-}
-
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 15, 12, 0, 0));
@@ -155,6 +149,7 @@ describe("estimate walk: create, send, convert, open the invoice", () => {
 
     // send: opens the mailto, then the estimate is sent
     await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     expect(await screen.findByText(/Attach the generated PDF manually/)).toBeTruthy();
     expect(opener.openUrl).toHaveBeenCalledTimes(1);
     expect(decodeURIComponent(opener.openUrl.mock.calls[0][0])).toContain("Q-20260001");
@@ -215,7 +210,8 @@ describe("invoices page walk: recurring drafts, drafts first, remind", () => {
     // remind the overdue invoice from its detail
     await user.click(within(table).getByText(overdue.number as string));
     await screen.findByRole("region", { name: "Invoice detail" });
-    await menuAction(user, "Remind");
+    await user.click(screen.getByRole("button", { name: "Send reminder" }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     expect(await screen.findByText(/Reminder email opened/)).toBeTruthy();
     expect(decodeURIComponent(opener.openUrl.mock.calls[0][0])).toContain("1 days overdue");
     const reminders = await listReminders(repos, overdue.id);
@@ -307,6 +303,7 @@ describe("receivables walk: remind, late fee, statement", () => {
     ).closest("tr") as HTMLElement;
     expect(within(row).getByText("Never")).toBeTruthy();
     await user.click(within(row).getByRole("button", { name: `Remind ${number}` }));
+    await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
     await screen.findByText(`Reminder email opened for ${number}.`);
     expect(opener.openUrl).toHaveBeenCalledTimes(1);
     expect(decodeURIComponent(opener.openUrl.mock.calls[0][0])).toContain("10 days");

@@ -285,8 +285,10 @@ The rest of this section describes every page in detail.
   actions for that entry. Double-click an entry or a transaction to edit it. A period control
   (This year, Year, Custom range, All time) scopes payees and categories. Once you have an active
   business, categories are grouped by purpose: each business, Personal, and Needs review for ones
-  without a setting; that view lists every open category. New category asks for name, purpose and tax
-  line, Add tax categories creates categories from the lines of a business's tax form, and Set
+  without a setting; that view lists every open category. New category asks for name, parent
+  category, purpose and tax line (a new subcategory starts with its parent's purpose; moving a
+  category says first when the purpose or tax line it takes from a parent changes, and changing the
+  purpose keeps or carries the tax line, naming any line that saving would remove), Add tax categories creates categories from the lines of a business's tax form, and Set
   purpose sorts several at once. Merge into moves everything from a category to another and closes
   it; later GnuCash, QuickBooks and workbook imports use the other one.
 - **Move to category** — tick transactions on Payments, in an account register (Select in the
@@ -298,7 +300,13 @@ The rest of this section describes every page in detail.
   Category and Status filters and Min and Max amounts narrow the list; columns are
   sortable; a summary shows the count and total. Reconciled payments show a Reconciled
   badge, their account, date and amount are locked while payee, category and memo can
-  change, and they cannot be deleted (un-reconcile in the Register first). The payments CSV and Excel export on the Reports page has a check number column.
+  change, and they cannot be deleted (un-reconcile in the Register first). Quick add (N, only while
+  Payments is shown) and Edit open the same transaction dialog as Manage Entities; the register's
+  Edit in dialog opens it too. The payments CSV and Excel export on the Reports page has a check number column.
+- **Open pages stay in step** — a change to transactions on one page (register, Payments, Bills,
+  Reconcile, imports, proposals, payee merge) reloads the other open pages. Saving a transaction
+  that changed elsewhere since it was opened is refused with "This transaction was changed somewhere
+  else." and a Reload, so an open page never undoes another page's change.
 - **Bills Grid** — hides payees with no payments in the selected year; the "Show all
   payees" checkbox (remembered) shows them.
 - **Dates and window** — every date field is typed or picked, shows yyyy-mm-dd, and
@@ -373,6 +381,9 @@ The rest of this section describes every page in detail.
   can export a TXF file: choose Summary or Detail and a year, preview the records and any
   skipped lines, then write the file. The TXF codes come from a migration; the HSA lines
   have no code. A business's own Schedule C TXF file is exported from Business Reports → Tax.
+  The personal TXF leaves out categories of a business that files its own return. The Tax tab's
+  CSV, Excel and PDF exports end with a statement of the "other deductions" line, and meals on a
+  form without a meals line are named in a note.
 - **Business** — a sidebar section (hidden until an active business exists) with Invoices,
   Estimates, Customers, Time Log, Deposits & Matching, Receivables, and Business Reports;
   the Business settings page (also opened from the Settings → Business card, whose button reads
@@ -412,10 +423,17 @@ The rest of this section describes every page in detail.
   cells before anything is written. Estimates have their own numbering, are sent by email,
   marked accepted or declined, and converted to an invoice draft. An invoice can be set to
   recur weekly, biweekly, or monthly, which generates the due drafts when the Invoices page opens. The Time Log records
-  hours per customer and bills unbilled time into invoice drafts. Invoices and estimates are
-  sent by opening a `mailto:` draft in your mail app (attach the generated PDF yourself).
-  Receivables lists overdue invoices with the last reminder date, opens reminder emails
-  (recorded per invoice), suggests late fees, and archives a customer statement PDF.
+  hours per customer and bills unbilled time into invoice drafts. Invoices, estimates, reminders
+  (Send reminder on an overdue invoice, Remind on Receivables, Remind all overdue on Customers) and
+  customer statements open a review window: To (one or more addresses, starting with the customer's
+  billing emails), Cc, subject, message and the PDF. With an Outlook account connected in Business
+  settings → Email (enter the app registration's application (client) ID once per computer, then
+  Connect Outlook…; Send test email checks it), Send sends it with the PDF attached and marks it
+  only after Microsoft accepted it; an unknown result says to check Sent Items and is never sent
+  again by itself. The sign-in stays in the computer's password store, never in the book. Without a
+  connection, Open in mail program opens a `mailto:` draft (attach the PDF yourself).
+  Receivables lists overdue invoices with the last reminder date, suggests late fees, and archives a
+  customer statement PDF.
   Business Reports has tabs: Profit & loss (the default; cash or accrual, with a chart and
   totals by source, category and month), Expenses (top categories chart, totals by category and
   payee, a **Business setting** column in the category table, and the transactions behind them, each

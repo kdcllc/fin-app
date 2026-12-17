@@ -13,6 +13,11 @@ mod invoice_render;
 mod llm_ollama;
 mod llm_types;
 mod ocr;
+mod outlook;
+#[cfg(test)]
+mod outlook_ipc_tests;
+mod outlook_auth;
+mod outlook_store;
 mod pdf;
 #[cfg(test)]
 mod pdf_fixtures_tests;
@@ -32,7 +37,8 @@ mod tracker_reader;
 mod txf_file;
 mod window_layout;
 mod xlsx_reader;
-#[cfg(test)] mod xlsx_upgrade_regression_tests;
+#[cfg(test)]
+mod xlsx_upgrade_regression_tests;
 
 use std::fs::OpenOptions;
 use std::path::Path;
@@ -194,6 +200,7 @@ pub fn run() {
         .manage(db::OpenBookState::new())
         .manage(shared_book::SharedSession::new())
         .manage(llm_ollama::LlmState::default())
+        .manage(outlook::OutlookState::default())
         .setup(|app| {
             #[cfg(desktop)]
             if cfg!(target_os = "macos") {
@@ -257,7 +264,12 @@ pub fn run() {
             invoice_archive::read_logo_png,
             tracker_reader::read_tracker_workbook,
             invoice_archive::archive_estimate_documents,
-            invoice_archive::archive_statement_pdf
+            invoice_archive::archive_statement_pdf,
+            outlook::outlook_connect,
+            outlook::outlook_cancel_connect,
+            outlook::outlook_send,
+            outlook::outlook_disconnect,
+            outlook::outlook_has_sign_in
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

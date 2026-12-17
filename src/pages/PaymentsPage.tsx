@@ -1,18 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Card,
   ConfirmDialog,
   DataTable,
   EmptyState,
-  DateInput,
-  Field,
   InlineAlert,
   Money,
   PageHeader,
-  Select,
   Spinner,
-  TextInput,
   type DataTableColumn,
   type DataTableSort,
   Toast,
@@ -30,13 +26,8 @@ import {
   DEFAULT_PAYMENT_SORT,
   ValidationError,
   applyPaymentQuery,
-  buildQuickAddDraft,
-  createManualPayment,
   deletePayment,
-  formatLocalIsoDate,
   monthWindow,
-  resolvePayeeDefaults,
-  updateManualPayment,
   type Account,
   type Category,
   type Payment,
@@ -47,20 +38,12 @@ import {
 } from "../core";
 import { useAccountChangeSync } from "../account-changes";
 import { useBookReadOnly } from "../book-access";
+import { EditTransactionDialog } from "./transactions/EditTransactionDialog";
 import { MoveSelectionBar } from "./categories/MoveSelectionBar";
 import { useCategoryMove } from "./categories/useCategoryMove";
 
 interface PaymentsPageProps {
   repos: Repositories;
-}
-
-interface PaymentFormState {
-  payeeId: string;
-  accountId: string;
-  categoryId: string;
-  date: string;
-  amountText: string;
-  memo: string;
 }
 
 function toUiErrorMessage(error: unknown): string {
@@ -72,18 +55,6 @@ function toUiErrorMessage(error: unknown): string {
     return "Database is locked by another program — most likely an external SQLite tool (for example the sqlite3 CLI or DB Browser) has this book file open. Close it, then try again.";
   }
   return error instanceof Error ? error.message : String(error);
-}
-
-function centsToAmountInput(amountCents: number): string {
-  const sign = amountCents < 0 ? "-" : "";
-  const abs = Math.abs(amountCents);
-  const dollars = Math.floor(abs / 100);
-  const cents = (abs % 100).toString().padStart(2, "0");
-  return `${sign}${dollars}.${cents}`;
-}
-
-function toSelectId(value: number | null): string {
-  return value === null ? "" : String(value);
 }
 
 function buildEntityNameMap<T extends { id: number; name: string }>(
@@ -108,8 +79,6 @@ function amountBoundError(text: string): string | null {
   return parseCurrencyToCents(text) === null ? "Enter an amount such as 45.67." : null;
 }
 
-const RECONCILED_HINT = "Reconciled — only the category, payee and memo can change.";
-
 function isReconciled(payment: Payment | undefined | null): boolean {
   return payment?.reconcile_state === "y";
 }
@@ -117,17 +86,6 @@ function isReconciled(payment: Payment | undefined | null): boolean {
 function toOptionalId(text: string): number | null {
   const id = Number.parseInt(text, 10);
   return Number.isInteger(id) ? id : null;
-}
-
-function makeCreateForm(now: Date): PaymentFormState {
-  return {
-    payeeId: "",
-    accountId: "",
-    categoryId: "",
-    date: formatLocalIsoDate(now),
-    amountText: "",
-    memo: "",
-  };
 }
 
 export function PaymentsPage({ repos }: PaymentsPageProps) {
@@ -151,30 +109,12 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Payment | null>(null);
 
-  const [isFormOpen, setIsFormOpen] = useState(false);
-  const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
-  const [formState, setFormState] = useState<PaymentFormState>(makeCreateForm(new Date()));
-
-  const payeeSelectRef = useRef<HTMLSelectElement | null>(null);
+  /** The dialog: a payment id to edit, `null` for a new payment, `undefined` when closed. */
+  const [dialogFor, setDialogFor] = useState<number | null | undefined>(undefined);
 
   const payeeNameById = useMemo(() => buildEntityNameMap(payees), [payees]);
   const accountNameById = useMemo(() => buildEntityNameMap(accounts), [accounts]);
   const categoryNameById = useMemo(() => buildEntityNameMap(categories), [categories]);
-
-  /** A payee's closed default account or category is never filled in for a new payment. */
-  const openAccountId = (id: number | null): number | null =>
-    id !== null && accounts.some((account) => account.id === id && !account.archived) ? id : null;
-  const openCategoryId = (id: number | null): number | null =>
-    id !== null && categories.some((category) => category.id === id && !category.archived)
-      ? id
-      : null;
-  const activePayees = useMemo(() => payees.filter((payee) => !payee.archived), [payees]);
-
-  const isEditing = editingPaymentId !== null;
-  const editingPayment = isEditing
-    ? payments.find((payment) => payment.id === editingPaymentId)
-    : undefined;
-  const editingReconciled = isReconciled(editingPayment);
 
   // A custom range only queries once it is complete and ordered.
   const rangeFrom = period.kind === "range" ? period.from : "";
@@ -228,34 +168,12 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
     },
   });
 
-  const handleOpenQuickAdd = useCallback(async () => {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const handleOpenQuickAdd = useCallback(() => {
     setError(null);
     setStatus(null);
-    setEditingPaymentId(null);
-
-    const firstPayee = activePayees[0] ?? null;
-    if (!firstPayee) {
-      setFormState(makeCreateForm(new Date()));
-      setIsFormOpen(true);
-      return;
-    }
-
-    try {
-      const draft = await buildQuickAddDraft(repos, firstPayee.id);
-      setFormState({
-        payeeId: String(draft.payee_id ?? ""),
-        accountId: toSelectId(openAccountId(draft.account_id)),
-        categoryId: toSelectId(openCategoryId(draft.category_id)),
-        date: draft.date,
-        amountText: "",
-        memo: draft.memo,
-      });
-      setIsFormOpen(true);
-    } catch (e) {
-      setError(toUiErrorMessage(e));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePayees, repos, accounts, categories]);
+    if (!readOnly) setDialogFor(null);
+  }, [readOnly]);
 
   useEffect(() => {
     let cancelled = false;
@@ -269,39 +187,27 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
   }, [reloadAll]);
 
   useEffect(() => {
-    if (!isFormOpen) return;
-    payeeSelectRef.current?.focus();
-  }, [isFormOpen, editingPaymentId]);
-
-  useEffect(() => {
     const listener = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "n" || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target;
-      const isTypingTarget =
+      if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement;
-
-      if (event.key.toLowerCase() === "n" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        if (isTypingTarget) return;
-        event.preventDefault();
-        setError(null);
-        setStatus(null);
-        void handleOpenQuickAdd();
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
         return;
       }
-
-      if (event.key === "Escape" && isFormOpen) {
-        event.preventDefault();
-        setIsFormOpen(false);
-        setEditingPaymentId(null);
-      }
+      // The page stays mounted behind other tabs: only the visible one answers.
+      const section = sectionRef.current;
+      if (section === null || section.closest("[hidden], [inert]") !== null) return;
+      if (dialogFor !== undefined || document.querySelector("dialog[open]") !== null) return;
+      event.preventDefault();
+      handleOpenQuickAdd();
     };
-
     window.addEventListener("keydown", listener);
-    return () => {
-      window.removeEventListener("keydown", listener);
-    };
-  }, [handleOpenQuickAdd, isFormOpen]);
+    return () => window.removeEventListener("keydown", listener);
+  }, [handleOpenQuickAdd, dialogFor]);
 
   const [showClosedFilters, setShowClosedFilters] = useState(false);
   const accountOptions = useMemo(() => {
@@ -387,98 +293,18 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
       ? formatMonthYear(period.year, period.month)
       : `${period.from || "…"} to ${period.to || "…"}`;
 
-  async function handlePayeeChange(payeeIdText: string) {
-    setError(null);
-    const payeeId = Number.parseInt(payeeIdText, 10);
-    if (!Number.isInteger(payeeId)) {
-      setFormState((current) => ({ ...current, payeeId: "", accountId: "", categoryId: "" }));
-      return;
-    }
-
-    if (editingReconciled) {
-      // The account is locked on a reconciled payment, so do not apply payee defaults.
-      setFormState((current) => ({ ...current, payeeId: String(payeeId) }));
-      return;
-    }
-
-    try {
-      const defaults = await resolvePayeeDefaults(repos, payeeId);
-      setFormState((current) => ({
-        ...current,
-        payeeId: String(defaults.payee_id),
-        accountId: toSelectId(openAccountId(defaults.account_id)),
-        categoryId: toSelectId(openCategoryId(defaults.category_id)),
-      }));
-    } catch (e) {
-      setError(toUiErrorMessage(e));
-    }
-  }
-
   function prepareEdit(payment: Payment) {
     setError(null);
     setStatus(null);
-    setEditingPaymentId(payment.id);
-    setFormState({
-      payeeId: String(payment.payee_id),
-      accountId: String(payment.account_id),
-      categoryId: toSelectId(payment.category_id),
-      date: payment.date,
-      amountText: centsToAmountInput(payment.amount_cents),
-      memo: payment.memo ?? "",
-    });
-    setIsFormOpen(true);
+    setDialogFor(payment.id);
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    setStatus(null);
-
-    const payeeId = Number.parseInt(formState.payeeId, 10);
-    const accountId = Number.parseInt(formState.accountId, 10);
-    const categoryId =
-      formState.categoryId === "" ? null : Number.parseInt(formState.categoryId, 10);
-    const amountCents = parseCurrencyToCents(formState.amountText);
-
-    if (amountCents === null) {
-      setError("Enter amount as currency (for example: 45.67).");
-      return;
-    }
-
-    try {
-      if (isEditing && editingPaymentId !== null) {
-        const updated = await updateManualPayment(repos, editingPaymentId, {
-          payee_id: payeeId,
-          account_id: accountId,
-          category_id: categoryId,
-          date: formState.date,
-          amount_cents: amountCents,
-          memo: formState.memo,
-        });
-        if (!updated) {
-          setError("Payment no longer exists. Refresh and try again.");
-          return;
-        }
-        setStatus("Payment updated.");
-      } else {
-        await createManualPayment(repos, {
-          payee_id: payeeId,
-          account_id: accountId,
-          category_id: categoryId,
-          date: formState.date,
-          amount_cents: amountCents,
-          memo: formState.memo,
-        });
-        setStatus("Payment saved.");
-      }
-
-      await reloadAll();
-      setIsFormOpen(false);
-      setEditingPaymentId(null);
-      setFormState(makeCreateForm(new Date()));
-    } catch (e) {
-      setError(toUiErrorMessage(e));
-    }
+  function handleDialogSaved() {
+    const wasNew = dialogFor === null;
+    setDialogFor(undefined);
+    notifyAccountChange();
+    setStatus(wasNew ? "Payment saved." : "Payment updated.");
+    void reloadAll();
   }
 
   async function handleDelete(payment: Payment) {
@@ -491,6 +317,7 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
         setError("Payment no longer exists. Refresh and try again.");
         return;
       }
+      notifyAccountChange();
       setStatus("Payment deleted.");
       await reloadAll();
     } catch (e) {
@@ -601,12 +428,12 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
   const emptyForFilters = payments.length > 0 && visiblePayments.length === 0;
 
   return (
-    <section className="page payments-page">
+    <section className="page payments-page" ref={sectionRef}>
       <PageHeader
         title="Payments"
         subtitle="Record and edit bill payments quickly. Press N to quick-add."
         actions={
-          <Button variant="primary" onClick={() => void handleOpenQuickAdd()}>
+          <Button variant="primary" onClick={handleOpenQuickAdd}>
             Quick add (N)
           </Button>
         }
@@ -624,126 +451,6 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
         </div>
       )}
       {loadState === "loading" && <Spinner label="Refreshing payments…" />}
-
-      {isFormOpen && (
-        <Card title={isEditing ? "Edit payment" : "Record payment"}>
-          <form className="payment-form" onSubmit={(event) => void handleSubmit(event)}>
-            {editingReconciled && (
-              <p className="payment-form__hint" role="note">
-                {RECONCILED_HINT}
-              </p>
-            )}
-            <Field label="Payee">
-              <Select
-                ref={payeeSelectRef}
-                value={formState.payeeId}
-                onChange={(event) => {
-                  const { value } = event.currentTarget;
-                  void handlePayeeChange(value);
-                }}
-              >
-                <option value="">Select payee</option>
-                {activePayees.map((payee) => (
-                  <option key={payee.id} value={payee.id}>
-                    {payee.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-
-            <Field label="Account">
-              <Select
-                value={formState.accountId}
-                disabled={editingReconciled}
-                onChange={(event) => {
-                  const { value } = event.currentTarget;
-                  setFormState((current) => ({ ...current, accountId: value }));
-                }}
-              >
-                <option value="">Select account</option>
-                {accounts
-                  .filter(
-                    (account) => !account.archived || String(account.id) === formState.accountId,
-                  )
-                  .map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
-                      {account.archived ? " (closed)" : ""}
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-
-            <Field label="Category">
-              <Select
-                value={formState.categoryId}
-                onChange={(event) => {
-                  const { value } = event.currentTarget;
-                  setFormState((current) => ({ ...current, categoryId: value }));
-                }}
-              >
-                <option value="">(none)</option>
-                {categories
-                  .filter(
-                    (category) =>
-                      !category.archived || String(category.id) === formState.categoryId,
-                  )
-                  .map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                      {category.archived ? " (closed)" : ""}
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-
-            <Field label="Date">
-              <DateInput
-                value={formState.date}
-                disabled={editingReconciled}
-                onChange={(value) => setFormState((current) => ({ ...current, date: value }))}
-              />
-            </Field>
-
-            <Field label="Amount">
-              <TextInput
-                value={formState.amountText}
-                disabled={editingReconciled}
-                inputMode="decimal"
-                placeholder="0.00"
-                onChange={(event) => {
-                  const { value } = event.currentTarget;
-                  setFormState((current) => ({ ...current, amountText: value }));
-                }}
-              />
-            </Field>
-
-            <Field label="Memo (optional)">
-              <TextInput
-                value={formState.memo}
-                onChange={(event) => {
-                  const { value } = event.currentTarget;
-                  setFormState((current) => ({ ...current, memo: value }));
-                }}
-              />
-            </Field>
-
-            <div className="payment-form-actions">
-              <Button type="submit" variant="primary">
-                {isEditing ? "Save payment" : "Save"}
-              </Button>
-              <Button
-                onClick={() => {
-                  setIsFormOpen(false);
-                  setEditingPaymentId(null);
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-          </form>
-        </Card>
-      )}
 
       <Card title="Payments">
         <PaymentsToolbar
@@ -818,7 +525,7 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
                     title={`No payments in ${periodLabel}.`}
                     description="Record a payment to see it listed here."
                     action={
-                      <Button variant="primary" onClick={() => void handleOpenQuickAdd()}>
+                      <Button variant="primary" onClick={handleOpenQuickAdd}>
                         Add your first payment
                       </Button>
                     }
@@ -831,6 +538,15 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
       </Card>
 
       {categoryMove.element}
+      {dialogFor !== undefined && (
+        <EditTransactionDialog
+          repos={repos}
+          transactionId={dialogFor}
+          requirePayee
+          onClose={() => setDialogFor(undefined)}
+          onSaved={handleDialogSaved}
+        />
+      )}
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Delete payment"

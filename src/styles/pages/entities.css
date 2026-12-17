@@ -534,6 +534,16 @@
   font-size: var(--text-sm);
 }
 
+.entity-form.tax-starter {
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: min(28rem, 86vw);
+  max-inline-size: 100%;
+}
+
+.entity-form > :is(.ui-alert, .category-form__note) {
+  grid-column: 1 / -1;
+}
+
 .tax-starter__list {
   display: flex;
   flex-direction: column;
@@ -556,12 +566,19 @@
 }
 
 .tax-starter__done {
+  padding-inline-start: 1.75rem;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
 
 .edit-transaction-dialog {
   inline-size: min(36rem, 94vw);
+}
+
+.edit-transaction-dialog
+  .entity-form
+  > :is(.ui-alert, .ui-action-reason, .edit-transaction__amounts, .edit-transaction__splits) {
+  grid-column: 1 / -1;
 }
 
 .edit-transaction__amounts,
