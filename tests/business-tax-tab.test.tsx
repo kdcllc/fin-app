@@ -12,6 +12,7 @@ import {
   createBusiness,
   setBusinessAccounts,
   setBusinessTaxLine,
+  setCategoryBusiness,
   type AccountingBasis,
   type Repositories,
   type TaxTreatment,
@@ -411,6 +412,28 @@ describe("fix cycle 1", () => {
     expect(screen.getByRole("button", { name: /^Reset the line for .*Sales$/ })).toBeTruthy();
   });
 
+  it("does not warn about missing accounts when a category rule points to this business", async () => {
+    const biz = (
+      await createBusiness(repos, {
+        name: "Gamma",
+        legal_structure: "sole_proprietor",
+        tax_treatment: "schedule_c",
+      })
+    ).id;
+    const other = (await createBusiness(repos, { name: "Delta" })).id;
+    await invoiceIncome(biz, 500000);
+    const postage = await account("Postage", "EXPENSE", "root_expense");
+    await setCategoryBusiness(repos, [{ account_id: postage, choice: other }]);
+    const first = render(<Harness businessId={biz} />);
+    expect(await screen.findByText(/This business has no business accounts\./)).toBeTruthy();
+    expect(screen.getByText(/mark expense categories as business/)).toBeTruthy();
+    first.unmount();
+    await setCategoryBusiness(repos, [{ account_id: postage, choice: biz }]);
+    render(<Harness businessId={biz} />);
+    await screen.findByRole("table", { name: "Income" });
+    expect(screen.queryByText(/This business has no business accounts\./)).toBeNull();
+  });
+
   it("shows no transaction count for lines with invoices, and warns when there are no business accounts", async () => {
     const biz = (
       await createBusiness(repos, {
@@ -429,8 +452,12 @@ describe("fix cycle 1", () => {
         /This business has no business accounts\. Some expenses may be missing, so the net may be too high\./,
       ),
     ).toBeTruthy();
+    expect(screen.getByText(/in the Categories tab/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Open Business settings" }));
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
+    expect(onOpenPage).toHaveBeenCalledWith("business-settings", {
+      businessId: biz,
+      businessTab: "categories",
+    });
   });
 
   it("keeps the unassigned table inside a narrow window", () => {

@@ -26,6 +26,7 @@ import {
   type TrackerSheetScore,
   type TrackerWorkbook,
 } from "../../core";
+import { HelpLink } from "../../help";
 import { readTrackerWorkbook } from "../../invoice-files";
 import { WizardSteps, type WizardStepItem } from "../statements/WizardSteps";
 
@@ -386,7 +387,17 @@ function WizardBody({
   }
 
   return (
-    <Dialog open={open} title="Import invoices from tracker" onClose={close} footer={footer}>
+    <Dialog
+      open={open}
+      title="Import invoices from tracker"
+      onClose={close}
+      footer={
+        <>
+          <HelpLink topic="import-invoices" />
+          {footer}
+        </>
+      }
+    >
       <WizardSteps steps={STEPS} current={step} ariaLabel="Tracker import progress" />
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {busy && step !== "review" && <Spinner label="Working…" />}

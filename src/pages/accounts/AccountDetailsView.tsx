@@ -6,7 +6,11 @@ import {
   type BankDetails,
   type BankDetailsField,
   type LedgerAccount,
+  type Repositories,
 } from "../../core";
+import { ModuleSlot } from "../../modules/ModuleSlot";
+import { INSTALLED_MODULES } from "../../modules/installed";
+import type { ModuleCategorySetting } from "../../modules/types";
 import { TYPE_LABELS, accountPath, describeSubtype } from "./account-utils";
 import {
   BANK_GROUP_FIELDS,
@@ -30,6 +34,11 @@ export interface AccountDetailsViewProps {
   /** Why closing or reopening failed, or `null`. */
   closeError?: string | null;
   onAddDetails: () => void;
+  /** Settings of the active modules for an expense category; each renders nothing it cannot set. */
+  categorySettings?: readonly ModuleCategorySetting[];
+  repos?: Repositories;
+  /** Called after a category setting was saved. */
+  onCategorySettingChanged?: () => void;
 }
 
 const COPYABLE: readonly BankDetailsField[] = [
@@ -93,6 +102,9 @@ export function AccountDetailsView({
   readOnly,
   closeError = null,
   onAddDetails,
+  categorySettings = [],
+  repos,
+  onCategorySettingChanged,
 }: AccountDetailsViewProps): JSX.Element {
   const [shown, setShown] = useState(false);
   const [announcement, setAnnouncement] = useState({ text: "", seq: 0 });
@@ -266,6 +278,19 @@ export function AccountDetailsView({
         </Row>
         <Row label="Tax line">{taxLineText ?? <NotSet />}</Row>
       </Group>
+      {account.type === "EXPENSE" && repos !== undefined && categorySettings.length > 0 ? (
+        <div className="account-details__settings">
+          {categorySettings.map((setting) => (
+            <ModuleSlot key={setting.id} modules={INSTALLED_MODULES} slot={setting}>
+              <setting.component
+                repos={repos}
+                accountId={account.id}
+                onChanged={onCategorySettingChanged}
+              />
+            </ModuleSlot>
+          ))}
+        </div>
+      ) : null}
       {bankArea}
       <div role="status" aria-live="polite" className="ui-visually-hidden">
         {announcement.text !== "" ? <span key={announcement.seq}>{announcement.text}</span> : null}

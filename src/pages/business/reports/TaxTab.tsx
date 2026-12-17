@@ -25,6 +25,7 @@ import {
   businessTaxTable,
   exportBusinessTxf,
   getBusiness,
+  listCategoryBusiness,
   setBusinessTaxLine,
   type AccountingBasis,
   type BusinessReportTable,
@@ -182,16 +183,18 @@ export function TaxTab({
     const business = await getBusiness(repos, businessId);
     if (business === null) throw new Error("The business could not be loaded");
     if (!business.tax_treatment) return { kind: "not-set" };
-    const [report, own, businessAccounts] = await Promise.all([
+    const [report, own, businessAccounts, categoryList] = await Promise.all([
       businessTaxReport(repos, businessId, { year, basis }),
       repos.businessFinance.listTaxLineMappings(businessId),
       repos.businessFinance.listBusinessAccounts(businessId),
+      listCategoryBusiness(repos),
     ]);
     return {
       kind: "ready",
       report,
       ownAccountIds: new Set(own.map((m) => m.account_id)),
-      hasBusinessAccounts: businessAccounts.length > 0,
+      hasBusinessAccounts:
+        businessAccounts.length > 0 || categoryList.some((r) => r.choice === businessId),
     };
   }, [repos, businessId, year, basis]);
   const { data, error, loading, refreshing, reload, hold, release } = useGuardedLoad(
@@ -418,7 +421,15 @@ export function TaxTab({
     const accountsNotice = data.hasBusinessAccounts ? null : (
       <InlineAlert tone="warning">
         This business has no business accounts. Some expenses may be missing, so the net may be too
-        high. Choose its accounts in Business settings. {settingsButton}
+        high. Choose its accounts in the Tax & accounts tab, or mark expense categories as business
+        in the Categories tab, in Business settings.{" "}
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onOpenPage("business-settings", { businessId, businessTab: "categories" })}
+        >
+          Open Business settings
+        </Button>
       </InlineAlert>
     );
     if (r.lines.length === 0 && r.unassigned.length === 0) {

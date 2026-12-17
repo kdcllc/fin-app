@@ -115,6 +115,20 @@ describe("command palette", () => {
     expect(names).not.toContain("Assets:Old Account");
   });
 
+  it("lists Help and Settings as the last two pages and selects Help", async () => {
+    const user = userEvent.setup();
+    render(<Host />);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await screen.findByRole("option", { name: "Assets:Checking" });
+    const names = screen
+      .getAllByRole("option")
+      .map((o) => o.querySelector(".palette__label")?.textContent);
+    const settings = names.indexOf("Settings");
+    expect(names[settings - 1]).toBe("Help");
+    await user.click(screen.getByRole("option", { name: "Help" }));
+    expect(onSelectPage).toHaveBeenCalledWith("help");
+  });
+
   it("filters case-insensitively and shows an empty message", async () => {
     const user = userEvent.setup();
     render(<Host />);

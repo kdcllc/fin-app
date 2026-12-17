@@ -137,11 +137,12 @@ export function createChatRepo(db: Database): ChatRepo {
       return rows.map(toConversation);
     },
 
+    /** Keeps `updated_at`: renaming is not new activity, so the chat stays in its date group. */
     async renameConversation(id, title) {
-      const result = await db.execute(
-        "UPDATE chat_conversations SET title = ?, updated_at = datetime('now') WHERE id = ?",
-        [title, id],
-      );
+      const result = await db.execute("UPDATE chat_conversations SET title = ? WHERE id = ?", [
+        title,
+        id,
+      ]);
       return result.rowsAffected > 0;
     },
 

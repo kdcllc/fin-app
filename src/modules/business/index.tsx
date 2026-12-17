@@ -25,6 +25,8 @@ import {
   ReceivablesModulePage,
   TimeLogModulePage,
 } from "./pages";
+import { CategoryBusinessSetting } from "../../pages/business/CategoryBusinessSetting";
+import { loadCategoryBusinessLabels } from "../../pages/business/category-business-label";
 import { ReceivablesCard } from "./ReceivablesCard";
 
 export const businessModule: AppModule = {
@@ -71,6 +73,14 @@ export const businessModule: AppModule = {
   registerActions: [
     { id: "apply-to-invoices", component: ApplyToInvoicesAction },
     { id: "assign-business", component: AssignBusinessAction },
+  ],
+  categorySettings: [
+    {
+      id: "business-use",
+      label: "Business use",
+      component: CategoryBusinessSetting,
+      loadLabels: loadCategoryBusinessLabels,
+    },
   ],
   assistant: businessAssistant,
 };

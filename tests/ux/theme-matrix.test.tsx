@@ -92,6 +92,7 @@ import { ImportPage } from "../../src/pages/ImportPage";
 import { StatementsPage } from "../../src/pages/StatementsPage";
 import { EntityManagementPage } from "../../src/pages/EntityManagementPage";
 import { GnuCashPage } from "../../src/pages/GnuCashPage";
+import { HelpPage } from "../../src/pages/HelpPage";
 import { SettingsPage } from "../../src/pages/SettingsPage";
 import { ReconcilePage } from "../../src/pages/ReconcilePage";
 
@@ -140,6 +141,7 @@ const pages: PageCase[] = [
   },
   { name: "Manage Entities", render: () => <EntityManagementPage repos={repos} /> },
   { name: "GnuCash", render: () => <GnuCashPage db={t.db} repos={repos} /> },
+  { name: "Help", render: () => <HelpPage repos={repos} params={null} onOpenPage={noop} /> },
   {
     name: "Settings",
     render: () => (

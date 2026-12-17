@@ -19,7 +19,7 @@ Feature work runs through the orchestrator/worker/evaluator system — see
 research-first topics with `/research`; distill session transcripts with `/memory-capture`.
 <!-- orchestration-kit:pointer -->
 
-The orchestration kit (`agent-kit` v2.6.0, compiler at `.claude/skills/agent-kit/`, manifest:
+The orchestration kit (`agent-kit` v2.7.0, compiler at `.claude/skills/agent-kit/`, manifest:
 `orchestration-kit.manifest.json`) is installed for **Claude Code only**:
 
 - `.claude/agents/` (`evaluator`, `qa-evaluator`, `diagnostician`,
@@ -34,11 +34,25 @@ The orchestration kit (`agent-kit` v2.6.0, compiler at `.claude/skills/agent-kit
 
 - Orchestrator reads kit docs (`ORCHESTRATION.md`, skill `reference/*.md`) by section, once per session; never re-reads a file already in context.
 - Context packages point to task files and reports by path instead of pasting them; spawn prompts are one line pointing to `spawns/NN-context.md`.
-- Re-evaluations resume the same evaluator with a delta and re-run only the criteria the change could affect; `[line-patch]` fixes resume or reuse one light-tier implementer.
+- Re-evaluations get a delta and re-run only the criteria the change could affect; `[line-patch]` fixes go to one light-tier implementer. The hard limits below decide who re-checks.
 - Subagent reports stay short (verdict, per-criterion one-liners, required fixes, ≤ ~60 lines); never echo file contents or full command output. Noisy commands go through `terminal`.
 - Run independent tasks, evaluators and read-only checks in parallel; batch tool calls.
 - Workers format and lint only files inside their write fence (e.g. `npx prettier --write <fenced files>`), never a directory or the repo.
 - Never skip to save tokens: evaluator gates, acceptance criteria, regression proofs, the rung-3 full suite, or fence checks.
+
+**Hard token limits (permanent user rule, 2026-12-16)**: the 0.20.0 goal used 66 agent runs and hit the usage limit; the user called that not acceptable. These limits win over the kit's skills and `ORCHESTRATION.md` wherever they differ:
+
+1. **Estimate first.** Before Phase 4, tell the user the planned number of agent runs and a rough token total, and wait for a yes. Ask even when told to work autonomously.
+2. **Budget: 20 agent runs per goal** (resumes count) unless the user agrees to another number. At 15 runs, or about 1M tokens of agent context, stop and ask before going on.
+3. **Few, larger tasks.** At most 5 tasks per goal; group related screens. No corrective task for optional notes.
+4. **One evaluation per task.** Only a `[structural]` blocking fix gets one re-evaluation. The orchestrator checks `[line-patch]` fixes itself with the diff and the named tests, without an agent.
+5. **Fix only what blocks.** Optional notes, polish and `[backlog]` items go to `follow-ups.md` and the PR, never into another round.
+6. **Never resume an agent above 100k tokens of context**; start a fresh one with a short delta.
+7. **One browser check per screen**, in that task's evaluation, with at most 6 screenshots. The QA walk-through (`qa: run`) only when the user asks for it.
+8. **One final audit and one doc check.** After that the orchestrator verifies fixes itself.
+9. Inline work before agents: if the orchestrator can do it in a few commands (docs, version bump, changelog, log entries), no agent.
+
+Still required: acceptance criteria, regression proofs for blocking fixes, one independent evaluation per task, the full test suite, and fence checks.
 
 **Model tiers** are configuration with a single source:
 `.claude/skills/agent-kit-models.map.md`.

@@ -1,0 +1,261 @@
+import type { HelpTopic } from "../types";
+
+export const BUSINESS_TOPICS: readonly HelpTopic[] = [
+  {
+    id: "business-start",
+    title: "Business: first steps",
+    section: "Business",
+    summary: "Turn on the Business module and set up your first business.",
+    keywords: [
+      "business",
+      "module",
+      "setup",
+      "turn on",
+      "company",
+      "freelance",
+      "enable",
+      "profile",
+    ],
+    body: [
+      {
+        kind: "text",
+        text: "The Business module adds invoices, estimates, customers, a time log, receivables and business reports to fin-app. Its pages are hidden until you add a business.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Open **Settings** and the **Business** tab, and click **Set up your business**. This opens **Business settings**.",
+          "On the **Profile** tab enter the **Business name**, and add the legal name, address and logo if you want them on invoices.",
+          "On the **Tax & accounts** tab choose the **Legal structure**, which sets the tax form. Then choose the **Business accounts**, the bank and card accounts that belong to this business, and the **Deposit accounts**, where customers pay you.",
+          "Use the other tabs when you need them: **Invoices & estimates** for numbering and terms, **Email**, **Late fees** and **Custom fields**.",
+          "Click **Create business**. The business pages appear in the sidebar.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "Business settings has a **Categories** tab too. It appears once the business is saved. It decides which spending categories count as business. See Business categories.",
+      },
+      {
+        kind: "note",
+        text: "Spending from a business account counts as a business expense, unless the category or the transaction has its own setting. Check the accounts you choose.",
+      },
+    ],
+    related: ["business-invoices", "business-expenses", "business-categories"],
+    page: { id: "settings", label: "Settings" },
+  },
+  {
+    id: "business-invoices",
+    title: "Invoices",
+    section: "Business",
+    summary: "Make, send and track invoices, and link their payments to deposits.",
+    keywords: ["invoice", "customer", "estimate", "paid", "bill", "receivable", "send", "pdf"],
+    body: [
+      {
+        kind: "text",
+        text: "An invoice is a bill you send to a customer. Add the customer on the **Customers** page first.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Open **Invoices** and click **New invoice**.",
+          "Choose the **Customer**. Add lines with **Add hourly line**, **Add item line** or **Add expense line**. Set the **Tax (%)** and a **Discount** if needed.",
+          "Click **Save draft**. A draft can still be changed with **Edit draft**.",
+          "Open the invoice and click **Issue**. It gets its number.",
+          "Click **Generate PDF + XLSX** to make the files. Click **Send** to open an email draft in your mail app. fin-app does not send it, so attach the PDF yourself, then click **Mark sent**.",
+        ],
+      },
+      { kind: "heading", text: "Get paid" },
+      {
+        kind: "text",
+        text: "When money arrives, click **Link a deposit** to tie the invoice to the deposit in your bank account, or **Record payment** when there is no deposit to link. The **Deposits & Matching** page suggests matches. Link every payment to its deposit. Without the link the same income can be counted twice in your reports.",
+      },
+      {
+        kind: "text",
+        text: "**More actions** has Duplicate, Credit note, Write off, Void, Remind, Make recurring and Delete invoice. Delete invoice works only when the invoice has no payments or credit notes. **Receivables** shows what is overdue and suggests late fees.",
+      },
+      {
+        kind: "note",
+        text: "An invoice number is never reused after you delete an invoice.",
+      },
+    ],
+    related: ["import-invoices", "business-start", "business-expenses"],
+    page: { id: "invoices", label: "Invoices" },
+  },
+  {
+    id: "business-expenses",
+    title: "Business expenses",
+    section: "Business",
+    summary: "Which spending counts as business expenses, and how to fix one.",
+    keywords: ["expense", "spend", "cost", "receipt", "personal", "not business", "deduct"],
+    body: [
+      {
+        kind: "text",
+        text: "**Business Reports** shows a business's expenses on the **Profit & loss** and **Expenses** tabs, and on the **Tax** tab by form line. Each expense counts for one business, decided in this order.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "A choice on the transaction itself. In a register, select the transaction and click **Business…**. Choose **Automatic**, **Not business** or a business. The choice covers the whole payment.",
+          "The business setting of the category. See Business categories.",
+          "The account that paid. A payment from one of the business's accounts counts for that business.",
+        ],
+      },
+      { kind: "heading", text: "The Expenses tab" },
+      {
+        kind: "text",
+        text: "It shows the top categories as a chart, totals by category and by payee, and the transactions behind them. Click **Not business** on a transaction to take it out. A message with **Undo** lets you put it back. The **Business setting** column changes a category's setting right there.",
+      },
+      {
+        kind: "text",
+        text: "If a business has no accounts and no marked categories, the tab says so and offers **Open Business settings**. Choose its accounts on **Tax & accounts**, or mark categories on **Categories**.",
+      },
+    ],
+    related: ["business-categories", "business-tax"],
+    page: { id: "business-reports", label: "Business Reports" },
+  },
+  {
+    id: "business-categories",
+    title: "Business categories",
+    section: "Business",
+    summary: "Mark which expense categories count as business.",
+    keywords: [
+      "category",
+      "categories",
+      "sort",
+      "group",
+      "mark",
+      "personal",
+      "automatic",
+      "never",
+      "always",
+    ],
+    body: [
+      {
+        kind: "text",
+        text: "A category is a group for spending, such as Office supplies. You can say that a category always belongs to a business, never does, or follows its parent. The setting is only for expense categories. Income categories are not changed.",
+      },
+      { kind: "heading", text: "The three settings" },
+      {
+        kind: "list",
+        items: [
+          "**Automatic**: the category follows the nearest parent category that has a setting. If none has one, the account that paid decides.",
+          "**Always** followed by a business name: spending in this category counts for that business, whichever account paid.",
+          "**Never business**: spending in this category counts for no business, even when a business account paid.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "Subcategories are Automatic at first, so marking a parent covers everything inside it. **Uncategorized** takes no setting, because money coming in on it counts as income.",
+      },
+      { kind: "heading", text: "What wins when settings disagree" },
+      {
+        kind: "steps",
+        items: [
+          "A choice on the transaction (**Business…** in the register) beats everything and covers the whole payment.",
+          "Then the category's own setting. If that is Automatic, the setting of the nearest parent category that has one.",
+          "Then the account that paid.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "A payment split between categories is decided line by line. One part can be business while another is personal.",
+      },
+      { kind: "heading", text: "Where to change it" },
+      {
+        kind: "list",
+        items: [
+          "**Business settings**, **Categories** tab. Search, filter with **Show**, tick several rows and use **Set selected to…**. Changes save at once, and **Undo** appears in the message.",
+          "**Accounts**: select a category and click **Details**. The setting is **Business use of** and the category name.",
+          "**Business Reports**, **Expenses** tab: the **Business setting** column.",
+          "**Manage Entities**, **Categories** tab: the **Business use** column. Click **Edit** on a category to change it.",
+        ],
+      },
+      { kind: "heading", text: "Suggestions" },
+      {
+        kind: "text",
+        text: "On the **Categories** tab, categories with the word business in their name are listed as suggestions. Nothing changes until you click **Mark as business**. **Not now** hides the list for this session.",
+      },
+      {
+        kind: "note",
+        text: "These settings cover the whole book, and they change past years too. Profit & loss, Expenses and Tax for every year follow the setting you have now.",
+      },
+    ],
+    related: ["business-expenses", "business-tax", "accounts-and-categories"],
+    page: { id: "business-settings", label: "Business settings" },
+  },
+  {
+    id: "business-tax",
+    title: "Business tax",
+    section: "Business",
+    summary: "Tax lines and tax reports for the business. This is not tax advice.",
+    keywords: ["tax", "schedule", "txf", "line", "return", "form", "1099", "deduction"],
+    body: [
+      {
+        kind: "note",
+        text: "This helps you prepare a return. It is not a tax return and not tax advice. Ask a tax professional about your own situation.",
+      },
+      {
+        kind: "text",
+        text: "The **Tax** tab in **Business Reports** sorts a year's income and expenses onto the lines of your tax form. Profit is the same as on Profit & loss.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "In **Business settings**, on **Tax & accounts**, choose the **Legal structure** and, if it offers a choice, **Taxed as**. Together they set the form that is filed: Schedule C, Form 1065, Form 1120-S or Form 1120.",
+          "Open **Business Reports** and the **Tax** tab. Choose the year and the **Basis**, **Cash** or **Accrual**.",
+          "Look at **Needs a tax line**. These items have no line yet. Choose a line for each and click **Set line**. Choosing alone saves nothing.",
+          "Export with **Export CSV**, **Export XLSX** or **Export PDF**. **Export TXF** is offered for Schedule C only.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "A line comes from your own choice for the item, or else from the tax line of its account. For 2026, Forms 1120 and 1120-S use the 2025 line numbers, so check them against the 2026 forms. The report does not cover K-1s, depreciation or balance sheets.",
+      },
+      {
+        kind: "text",
+        text: "Business Reports also has **Revenue**, **1099**, **Year-End Income** and **Tracker export** tabs.",
+      },
+    ],
+    related: ["business-categories", "reports"],
+    page: { id: "business-reports", label: "Business Reports" },
+  },
+  {
+    id: "import-invoices",
+    title: "Import invoices",
+    section: "Business",
+    summary: "Bring in past invoices or an invoice tracker workbook.",
+    keywords: ["import", "invoice", "tracker", "xlsx", "past", "workbook", "excel", "history"],
+    body: [
+      {
+        kind: "text",
+        text: "Two importers on the **Invoices** page bring in invoices you made elsewhere. Both need a business and nothing is saved until you confirm.",
+      },
+      { kind: "heading", text: "Import a tracker workbook" },
+      {
+        kind: "steps",
+        items: [
+          "Click **Import tracker…**, then **Choose .xlsx file…** and pick the workbook. Choose the **Customer**.",
+          "Tick the sheets to include. The best match is ticked for you. Click **Next**.",
+          "On **Columns**, check which column holds the invoice date, number, paid date and amounts, and click **Next**.",
+          "On **Review**, read the rows and the **Unparsed cells** list. Every cell is either imported or listed there.",
+          "Click **Commit import**. It suggests links to your deposits and can be run again safely.",
+        ],
+      },
+      { kind: "heading", text: "Import past invoices (xlsx)" },
+      {
+        kind: "steps",
+        items: [
+          "Click **Import past invoices (xlsx)**, then **Choose invoice files…**. Each file holds one invoice. Click **Next**.",
+          "On **Review**, check the invoice number, date, customer and lines. Choose a customer if it says it is excluded. An invoice number that already exists is skipped.",
+          "Click **Import**.",
+        ],
+      },
+      {
+        kind: "note",
+        text: "Neither importer has an Undo button. **Delete invoice** removes an imported invoice once its payments are deleted. This cannot be undone.",
+      },
+    ],
+    related: ["business-invoices", "import-fix"],
+    page: { id: "invoices", label: "Invoices" },
+  },
+];

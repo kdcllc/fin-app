@@ -40,7 +40,8 @@ bring your history with you.
 | **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
 | **Reports** | Spending by category, payee, account and year, plus trends over time |
 | **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, and profit & loss, expense, tax and 1099 reports |
-| **Ask** | Chat with a local AI model about your book and files you attach; any change it proposes waits for your approval |
+| **Ask** | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; any change it proposes waits for your approval |
+| **Help** | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module |
 | **Safety** | Automatic timestamped backups, restore, and an optional shared book on a network drive |
 
 ## Download and install
@@ -80,6 +81,10 @@ is signature-checked before it installs. Details are in
 4. **Reconcile.** Open **Reconcile** for that account, enter the statement's ending
    balance, and tick transactions until the difference is $0.00.
 5. **See where it went.** Open **Reports** for spending by category, payee and month.
+
+Stuck at any step? Open **Help** in the sidebar, or use the **Help** button on an import
+screen. While your book has no transactions, the Dashboard shows a **Start here** card with the ways to
+begin and a link to the getting started guide.
 
 Optional: install [Ollama](https://ollama.com) and pick a model under **Settings → AI
 assistant** to use the **Ask** page and AI-assisted PDF statement reading.
@@ -281,7 +286,9 @@ The rest of this section describes every page in detail.
   This year; a period control (This year, Year, Custom range, All time) scopes the payee
   and category lists to entities with activity in that period, each with its transaction
   count and total, and their transactions pane to the same period (the accounts list is
-  not period-scoped). "Show entities without activity" adds the rest.
+  not period-scoped). "Show entities without activity" adds the rest. Once you have an active
+  business, the Categories tab has a **Business use** column and a setting in the
+  category editor (see Business below).
 - **Payments page** — opens on the current month, with a month stepper (previous and
   next month), This month, and Custom range. Search matches payee, memo or check number; Account,
   Category and Status filters and Min and Max amounts narrow the list; columns are
@@ -321,12 +328,14 @@ The rest of this section describes every page in detail.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and
   backing up, restoring or moving the book is refused.
-- **Ask page** — a local chat over the open book. It uses only a local Ollama model over
+- **Ask page** — a local chat over the open book, laid out as a list of chats (grouped by date,
+  with search and rename; renaming keeps a chat in its date group) next to the conversation,
+  with one box for your question and attached files. It uses only a local Ollama model over
   loopback; cloud models are refused. Answers cite the transactions they come from, and
   amounts are checked against the tool results (a figure check, plus one repair turn when
   a figure is not found). Tax answers carry a "not tax advice" disclaimer. Chat history is
@@ -339,7 +348,9 @@ The rest of this section describes every page in detail.
   Confirm/Cancel card in the chat and is written only when you click Confirm. The outcome
   is kept with the chat and the assistant remembers it. The chat, and any request in flight, survive switching
   to other pages; reopening restores the last conversation, and an "interrupted" notice
-  appears if a request could not finish. Searching payments in Ask also matches check numbers. Account bank details (routing and account
+  appears if a request could not finish. Searching payments in Ask also matches check numbers. Ask also answers how-to questions
+  about fin-app: it answers from the Help topics and links to them,
+  and those topics open without a model. Tables in answers show as tables. Account bank details (routing and account
   numbers included) are never available to the assistant or its SQL tool.
 - **Proposals page** — a Staged view and a History view of change sets. Accept or reject
   each item, or use Accept all and Reject all; Commit and Undo ask for confirmation. If
@@ -403,21 +414,33 @@ The rest of this section describes every page in detail.
   (recorded per invoice), suggests late fees, and archives a customer statement PDF.
   Business Reports has tabs: Profit & loss (the default; cash or accrual, with a chart and
   totals by source, category and month), Expenses (top categories chart, totals by category and
-  payee, and the transactions behind them, each with Not business and Undo), Tax, Revenue
+  payee, a **Business setting** column in the category table, and the transactions behind them, each
+  with **Why it counts** (By category, By account or Chosen) and Not business with Undo), Tax, Revenue
   (invoiced vs collected), 1099 (a reconciliation), Year-End Income, and Tracker export (the
   tracker layout). Profit & loss, Expenses and Tax export CSV, XLSX and PDF; Revenue, 1099 and
   Year-End Income export CSV and XLSX; Tracker export is XLSX only. PDF reports continue over as many
   pages as they need. Which transactions count as a business's is decided by its business
-  accounts (an account belongs to one business), and a single transaction can be overridden with
-  Business… in the register. Link each invoice payment to its bank deposit on the Deposits & Matching page; without the link the same income can be counted twice. In
+  accounts (an account belongs to one business) and by category rules, and a single transaction
+  can be overridden with Business… in the register. A choice on the transaction wins, then the
+  category's rule, then the account. Each expense category except Uncategorized is set to
+  Automatic, Always (a named business) or Never business; subcategories follow their parent unless
+  they have their own setting, and a split payment counts line by line. The setting is in four
+  places: Business settings → Categories, an expense account's details, the Expenses report, and
+  Manage Entities → Categories. Changing a category also changes past years. Link each invoice payment to its bank deposit on the Deposits & Matching page; without the link the same income can be counted twice. In
   Business settings each business also gets a legal structure and tax treatment (Schedule C,
   1065, 1120-S or 1120); the Tax tab sorts its income and expenses onto that form's lines for
   2022 to 2026 (2025 is the last edition for 1120-S and 1120), using the business's own choice of
   line, else the account's tax line translated to the form, and lists items still without a
   line. It is a preparation aid, not a tax return or tax advice, and a TXF file is available for
   Schedule C only. The Business settings page is tabs (Profile, Tax & accounts, Invoices &
-  estimates, Email, Late fees, Custom fields) with one Save; switching business with unsaved
+  estimates, Email, Late fees, Custom fields, Categories) with one Save. The Categories tab saves
+  at once instead; it can search, change several categories together, and suggest those with "business" in their name. Switching business with unsaved
   edits asks first.
+- **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
+  grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
+  import. A **Help** button on every import screen (Statements, Import, GnuCash, QuickBooks and the
+  two invoice importers) and on Ask opens the topic in a dialog over the screen, so an import in
+  progress is kept. Ask answers how-to questions from the same topics.
 - **Auto-updates** — Settings → Updates checks for updates, downloads and installs them, and
   prompts to restart; release publishing is documented in
   [docs/RELEASING.md](docs/RELEASING.md).
@@ -519,6 +542,7 @@ lookup error above and restart using the command in this section.
 ## Project layout
 
 - `src/` — React + TypeScript frontend
+- `src/help/` — the Help topics, search and the `HelpLink` button
 - `src/modules/` — built-in modules (see its [README](src/modules/README.md)); the Business module's wiring is in `src/modules/business/`, its pages in `src/pages/business/`, and its logic and SQL in `src/core`
 - `src-tauri/` — Rust backend (Tauri commands, config in `src-tauri/tauri.conf.json`)
 - `scripts/` — the PDFium and OCR model fetch scripts

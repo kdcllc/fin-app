@@ -21,6 +21,7 @@ import { checkForUpdate } from "./updater";
 import { FirstRun } from "./FirstRun";
 import { ImportPage } from "./pages/ImportPage";
 import { StatementsPage } from "./pages/StatementsPage";
+import { HelpPage } from "./pages/HelpPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { EntityManagementPage } from "./pages/EntityManagementPage";
 import { PaymentsPage } from "./pages/PaymentsPage";
@@ -561,6 +562,8 @@ function CorePinnedPage({
           params={params}
         />
       );
+    case "help":
+      return <HelpPage repos={repos} params={params} onOpenPage={onOpenPage} />;
     case "dashboard":
       return (
         <DashboardPage

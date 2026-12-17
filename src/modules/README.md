@@ -77,10 +77,16 @@ In `installed.ts`, import `helloModule` and list it: `[businessModule, helloModu
 | `dashboardCards`      | Dashboard                                  | No                      |
 | `settingsSections`    | Settings page, one tab each                | No                      |
 | `registerActions`     | Register toolbar                           | No                      |
+| `categorySettings`    | Pages that show expense categories         | No                      |
 | `assistant` tools     | Ask (chat): tools, prompt, example hint    | Its `isAvailable` true  |
 | `assistant` card/line | Ask (chat): action cards and history lines | No                      |
 
 A settings section is a tab of Settings, named by its `id`. A page opens Settings at that tab by passing `{ settingsTab: <section id> }` with `onOpenPage("settings", ...)`; an unknown tab is ignored.
+
+A category setting adds one per-category control. `component` gets `{ repos, accountId, onChanged? }` and
+saves at once; it renders nothing for accounts it does not cover. `loadLabels(repos)` returns a short
+text of the current setting for every category the module covers, by account id, so a page can show
+it without loading each component. Pages read the slot through `categorySettings(modules)`.
 
 "Active" means `isActive` returned true; a rejected `isActive` counts as not active.
 A dashboard card, settings section or register action that throws while rendering
@@ -89,8 +95,7 @@ an error there can take down the whole window.
 
 ## Rules
 
-- Ids: module ids, page ids (also against core pages), nav group labels and
-  settings section ids must be unique.
+- Ids: module ids, page ids (also against core pages), nav group labels, settings section ids and category setting ids must be unique.
 - `assistant.toolPrefix` must be non-empty, and no prefix may start another or a
   core tool name. Every successful call to a prefixed tool is stored as pending, but a card
   shows only when `isAction` returns true, so give read-only tools another name.

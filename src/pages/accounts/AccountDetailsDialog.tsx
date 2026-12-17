@@ -11,6 +11,10 @@ import {
   type TaxLine,
 } from "../../core";
 import { useBookReadOnly } from "../../book-access";
+import { useAccountChanges } from "../../account-changes";
+import { INSTALLED_MODULES } from "../../modules/installed";
+import { categorySettings } from "../../modules/registry";
+import { useActiveModules } from "../../modules/use-active-modules";
 import { isProtected, taxLineOptionText, toUiErrorMessage } from "./account-utils";
 import {
   ALL_ACCOUNT_TYPES,
@@ -115,6 +119,13 @@ export function AccountDetailsDialog({
   onClosedChange,
 }: AccountDetailsDialogProps): JSX.Element {
   const readOnly = useBookReadOnly();
+  const { activeIds } = useActiveModules(repos);
+  // Other open pages (a category list) show the setting too, so they must hear about a change.
+  const { notify: notifyAccountChange } = useAccountChanges();
+  const activeSettings = useMemo(
+    () => categorySettings(INSTALLED_MODULES.filter((m) => activeIds.has(m.id))),
+    [activeIds],
+  );
   const formId = useId();
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [mode, setMode] = useState<Mode>(target.mode);
@@ -399,6 +410,9 @@ export function AccountDetailsDialog({
         readOnly={readOnly}
         closeError={closeError}
         onAddDetails={() => startEdit("bank_name")}
+        categorySettings={activeSettings}
+        repos={repos}
+        onCategorySettingChanged={notifyAccountChange}
       />
     );
     footer = (

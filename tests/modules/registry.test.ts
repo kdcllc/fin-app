@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   assistantForTool,
   assistants,
+  categorySettings,
   dashboardCards,
   findModulePage,
   modulePages,
@@ -9,7 +10,12 @@ import {
   settingsSections,
   validateModules,
 } from "../../src/modules/registry";
-import type { AppModule, ModuleAssistant, ModulePage } from "../../src/modules/types";
+import type {
+  AppModule,
+  ModuleAssistant,
+  ModuleCategorySetting,
+  ModulePage,
+} from "../../src/modules/types";
 
 const Stub = () => null;
 const icon = Stub as unknown as ModulePage["icon"];
@@ -174,5 +180,27 @@ describe("validateModules", () => {
     expect(() =>
       validateModules([mod("a", { assistant: assistant("query_") })], [], ["query_transactions"]),
     ).toThrow(/query_/);
+  });
+});
+
+describe("categorySettings", () => {
+  const setting = (id: string): ModuleCategorySetting => ({
+    id,
+    label: id,
+    component: Stub,
+    loadLabels: async () => new Map(),
+  });
+
+  it("flattens the settings in module order", () => {
+    const a = mod("a", { categorySettings: [setting("a1")] });
+    const b = mod("b", { categorySettings: [setting("b1"), setting("b2")] });
+    expect(categorySettings([a, mod("c"), b]).map((s) => s.id)).toEqual(["a1", "b1", "b2"]);
+  });
+
+  it("rejects a duplicate id, also across modules", () => {
+    const a = mod("a", { categorySettings: [setting("same")] });
+    const b = mod("b", { categorySettings: [setting("same")] });
+    expect(() => validateModules([a, b], [])).toThrow("Duplicate category setting id: same");
+    expect(() => validateModules([a], [])).not.toThrow();
   });
 });

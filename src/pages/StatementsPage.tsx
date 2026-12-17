@@ -69,6 +69,7 @@ import {
   TOAST_LONG_DURATION_MS,
   type DataTableColumn,
 } from "../components";
+import { HelpLink } from "../help";
 import { readStatementFile } from "../statement-file";
 import { downloadOcrModels, tauriPdfPort } from "../pdf-file";
 import { CsvMappingCard } from "./statements/CsvMappingCard";
@@ -1291,12 +1292,21 @@ export function StatementsPage({
         checking={pdf.checking}
       />
     ) : null;
+  const pdfSetupWithHelp =
+    aiSetupHelp !== null ? (
+      <>
+        {aiSetupHelp}
+        <div>
+          <HelpLink topic="import-statement-pdf" label="Help with PDF statements" />
+        </div>
+      </>
+    ) : null;
 
   /** What the PDF read left behind: a failure, a cancel, setup help, Read again. */
   function pdfNotice() {
     if (format !== "pdf" || pdfBusy) return null;
     const keptMethod = outcome?.method ?? "text";
-    const setupHelp = aiSetupHelp;
+    const setupHelp = pdfSetupWithHelp;
     if (pdfBlocked) {
       return (
         <>
@@ -1345,6 +1355,7 @@ export function StatementsPage({
       <PageHeader
         title="Statements"
         subtitle="Choose a bank statement, pick the account, then import."
+        actions={<HelpLink topic="import-statement" />}
       />
 
       {error !== null && (
@@ -1448,6 +1459,11 @@ export function StatementsPage({
         </StatementOverview>
       )}
 
+      {!committed && format === "csv" && table !== null && (
+        <div>
+          <HelpLink topic="import-statement-csv" label="Help with CSV columns" />
+        </div>
+      )}
       {!committed && format === "csv" && table !== null && (
         <CsvMappingCard
           key={contentHash}
@@ -1582,7 +1598,7 @@ export function StatementsPage({
           canReadAgain={pdf.canReadAgain}
           onReadAgain={() => void pdf.readAgain()}
           busy={pdfBusy}
-          {...(aiSetupHelp !== null && !pdfBlocked ? { setupHelp: aiSetupHelp } : {})}
+          {...(pdfSetupWithHelp !== null && !pdfBlocked ? { setupHelp: pdfSetupWithHelp } : {})}
           {...(readOutcome?.status === "ok" && readOutcome.method !== "vision"
             ? { saveLayout: { checked: saveLayout, onChange: setSaveLayout } }
             : {})}

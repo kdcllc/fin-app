@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 const PAGES: Array<[string, string]> = [
   ["payments", ".payments-page"],
   ["entities", ".entity-management-page"],
-  ["chat", ".chat-page"],
   ["reports", ".reports-page"],
   ["dashboard", ".dashboard-page"],
   ["statements", ".statements-page"],
@@ -22,12 +21,15 @@ function rootRule(file: string, selector: string): string {
 }
 
 describe("fluid page layout", () => {
-  it.each(PAGES)("%s page root fills the width with no max-width", (file, selector) => {
-    const rule = rootRule(file, selector);
-    expect(rule).toMatch(/min-width:\s*0;/);
-    expect(rule).toMatch(/width:\s*100%;/);
-    expect(rule).not.toMatch(/max-width/);
-  });
+  it.each([...PAGES, ["chat", ".chat-page"]])(
+    "%s page root fills the width with no max-width",
+    (file, selector) => {
+      const rule = rootRule(file, selector);
+      expect(rule).toMatch(/min-width:\s*0;/);
+      expect(rule).toMatch(/width:\s*100%;/);
+      expect(rule).not.toMatch(/max-width/);
+    },
+  );
 
   it.each(PAGES)("%s page caps subtitle and empty-state prose", (file, selector) => {
     const css = readFileSync(`src/styles/pages/${file}.css`, "utf8");
@@ -36,6 +38,14 @@ describe("fluid page layout", () => {
         `${selector.replace(".", "\\.")} \\.${part}[^{]*\\{[^}]*max-inline-size:`,
       );
       expect(css, `${file}.css ${part} cap`).toMatch(re);
+    }
+  });
+
+  it("chat page caps the welcome lead and muted prose", () => {
+    const css = readFileSync("src/styles/pages/chat.css", "utf8");
+    for (const part of [".chat-welcome-lead", ".chat-muted"]) {
+      const re = new RegExp(`${part.replace(".", "\\.")}\\s*\\{[^}]*max-inline-size:`);
+      expect(css, `chat.css ${part} cap`).toMatch(re);
     }
   });
 

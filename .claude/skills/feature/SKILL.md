@@ -75,9 +75,10 @@ Decision gate: multiple approaches → present tradeoffs and **wait**.
 | Layer touched | Skills | Rule files to cite |
 |---------------|--------|---------------------|
 | SQLite schema/migrations (src-tauri/migrations) | `gnucash-data-model` (when GnuCash data is involved); `src/core/README.md` | — |
-| TypeScript core (src/core) | `tdd`; `vitest` for tests; `src/core/README.md` | `.claude/rules/typescript-ui.md`; `.claude/rules/tests.md` for tests |
-| Rust commands (src-tauri/src) | `gnucash-data-model` (MANDATORY for any GnuCash file access); `tdd`; `tauri-v2`; `rust-best-practices` | `.claude/rules/rust-backend.md`; `.claude/rules/tests.md` for tests |
+| TypeScript core (src/core) | `tdd`; `vitest` for tests; `typescript-advanced-types` (complex type logic only); `src/core/README.md` | `.claude/rules/typescript-ui.md`; `.claude/rules/tests.md` for tests |
+| Rust commands (src-tauri/src) | `gnucash-data-model` (MANDATORY for any GnuCash file access); `tdd`; `tauri-v2`; `rust-best-practices`; `rust-async-patterns` (async code only) | `.claude/rules/rust-backend.md`; `.claude/rules/tests.md` for tests |
 | React UI (src/pages, src/App.tsx) | `tauri-qa-testing` (behavioral evidence capture); `vercel-react-best-practices`; `vitest` for tests | `.claude/rules/typescript-ui.md`; `.claude/rules/tests.md` for tests |
+| CI workflows (.github/workflows) | `github-actions-hardening` | — |
 
 Plus the `gnucash-data-model` skill + the ground-truth doc (docs/RESEARCH.md) for any domain task.
 

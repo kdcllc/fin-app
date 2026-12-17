@@ -5,6 +5,7 @@ import {
   BookOpen,
   Banknote,
   Calculator,
+  CircleHelp,
   FileText,
   Grid3x3,
   Landmark,
@@ -29,6 +30,7 @@ export type CorePageId =
   | "entities"
   | "gnucash"
   | "quickbooks"
+  | "help"
   | "settings";
 
 /** Core ids plus the ids of installed module pages. */
@@ -59,6 +61,7 @@ export const PAGES: PageDef[] = [
   { id: "entities", label: "Manage Entities", icon: Users, group: "Data" },
   { id: "gnucash", label: "GnuCash", icon: BookOpen, group: "Data" },
   { id: "quickbooks", label: "QuickBooks", icon: Calculator, group: "Data" },
+  { id: "help", label: "Help", icon: CircleHelp, group: "Settings" },
   { id: "settings", label: "Settings", icon: Settings, group: "Settings" },
 ];
 

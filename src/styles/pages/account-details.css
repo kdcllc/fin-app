@@ -213,6 +213,10 @@
   font: inherit;
 }
 
+.account-details__settings:empty {
+  display: none;
+}
+
 @media (max-width: 40rem) {
   .account-details__list,
   .account-details-form__grid {

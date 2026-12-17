@@ -110,6 +110,11 @@ export interface AgentLoopDeps {
    * successful call whose name starts with the prefix is stored as a pending action.
    */
   actionTools?: readonly { prefix: string; prompt: string }[];
+  /**
+   * Read-only tools with their own prompt: it is added while a tool with exactly that name is
+   * offered. Calls of these tools are ordinary calls, never stored as pending actions.
+   */
+  toolPrompts?: readonly { tool: string; prompt: string }[];
 }
 
 export type AgentEvent =
@@ -398,11 +403,16 @@ export async function runAgentTurn(
     .filter((a) => deps.tools.some((t) => t.spec.name.startsWith(a.prefix)))
     .map((a) => `\n${a.prompt}`)
     .join("");
+  const toolPrompts = deps.toolPrompts ?? [];
+  const toolPromptText = toolPrompts
+    .filter((p) => deps.tools.some((t) => t.spec.name === p.tool))
+    .map((p) => `\n${p.prompt}`)
+    .join("");
   const system: LlmMessage = {
     role: "system",
     content: `${AGENT_SYSTEM_PROMPT}\nToday's date is ${deps.toolContext.today}.${
       proposalsOn ? `\n${PROPOSAL_PROMPT}` : ""
-    }${actionPrompts}${hasAttachments ? `\n${ATTACHMENT_PROMPT}` : ""}`,
+    }${actionPrompts}${toolPromptText}${hasAttachments ? `\n${ATTACHMENT_PROMPT}` : ""}`,
   };
   const interpretation = escapeAngles(
     (input.interpretation ?? "").replace(/[\p{Cc}\s]+/gu, " ").trim(),
@@ -568,7 +578,9 @@ export async function runAgentTurn(
             ok: r.result.ok,
             transactionIds: r.result.ok ? r.result.provenance.transactionIds : [],
             actionStatus:
-              r.result.ok && actionTools.some((a) => r.name.startsWith(a.prefix))
+              r.result.ok &&
+              !toolPrompts.some((p) => p.tool === r.name) &&
+              actionTools.some((a) => r.name.startsWith(a.prefix))
                 ? "pending"
                 : null,
           });

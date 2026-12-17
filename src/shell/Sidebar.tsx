@@ -52,7 +52,7 @@ export function Sidebar({
   onOpenSearch,
   activeModuleIds = NO_MODULES,
 }: SidebarProps) {
-  const settingsPage = pageDef("settings");
+  const bottomPages = [pageDef("help"), pageDef("settings")];
   return (
     // The whole sidebar is the primary navigation landmark (not a complementary <aside>), so
     // the Search entry point sits inside it alongside the page links.
@@ -109,12 +109,15 @@ export function Sidebar({
           </div>
         ))}
         <div className="nav-group nav-group--bottom">
-          <NavItem
-            page={settingsPage}
-            active={settingsPage.id === activePageId}
-            collapsed={collapsed}
-            onSelect={onSelectPage}
-          />
+          {bottomPages.map((p) => (
+            <NavItem
+              key={p.id}
+              page={p}
+              active={p.id === activePageId}
+              collapsed={collapsed}
+              onSelect={onSelectPage}
+            />
+          ))}
         </div>
       </div>
     </nav>

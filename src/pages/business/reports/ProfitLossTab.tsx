@@ -169,9 +169,13 @@ export function ProfitLossTab({
   const body = (): React.ReactNode => {
     if (error !== null) return null;
     if (loading || report === null) return <Spinner />;
-    const noAccounts = !report.has_business_accounts;
+    const noAccounts = !report.has_business_accounts && !report.has_business_categories;
     const settingsLink = (
-      <Button variant="secondary" size="sm" onClick={() => onOpenPage("business-settings")}>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => onOpenPage("business-settings", { businessId, businessTab: "categories" })}
+      >
         Open Business settings
       </Button>
     );
@@ -180,9 +184,10 @@ export function ProfitLossTab({
       <>
         {noAccounts ? (
           <InlineAlert tone="warning">
-            Expenses need business accounts. This business has none yet, so only invoice income and
-            transactions you assign to it are counted. Choose its accounts in Business settings.{" "}
-            {settingsLink}
+            Expenses need business accounts, or categories marked as business. This business has
+            neither yet, so only invoice income and transactions you assign to it are counted.
+            Choose its accounts in the Tax & accounts tab, or mark categories as business in the
+            Categories tab, in Business settings. {settingsLink}
           </InlineAlert>
         ) : null}
         {!hasData ? (

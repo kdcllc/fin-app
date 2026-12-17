@@ -3,6 +3,22 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.20.0] - 2026-12-16
+
+### What's new
+- **You choose which expense categories count as business.** This works for every expense category except **Uncategorized**. Choose **Automatic**, **Always** followed by a business name, or **Never business**. Set it in **Business settings** under **Categories** (search, change several at once, and see suggestions for names with "business"), in an account's details, in the Expenses report, and in **Manage Entities** under **Categories** (edit a category; the new **Business use** column shows the setting). Subcategories follow their parent unless they have their own setting. A split payment counts line by line. The Expenses report shows why each payment counts.
+- **A Help page in the sidebar.** It is searchable, works offline and covers every import. **Help** buttons on the import screens open the topic without losing your import. An empty book shows how to start.
+- **Ask is redesigned.** It has example questions, chats grouped by date with search and rename, one box for your question and files, and clear setup steps. Ask answers how-to questions from the same help and links to the topic. Topics open without a model.
+
+### Improvements
+- Tables in answers show as tables.
+- The **Business…** dialog explains what **Automatic** does.
+
+### Upgrade note
+- **This version upgrades your book.** Other computers sharing the book need this version before they can edit it.
+- Your figures do not change until you set a category. Once you do, past years change too.
+- A choice you made on a single transaction still wins.
+
 ## [0.19.0] - 2026-12-16
 
 ### What's new

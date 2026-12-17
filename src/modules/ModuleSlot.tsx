@@ -49,6 +49,7 @@ export interface SlotOwner {
   dashboardCards?: readonly object[];
   settingsSections?: readonly object[];
   registerActions?: readonly object[];
+  categorySettings?: readonly object[];
 }
 
 /** Id of the module that owns a slot object returned by the registry functions. */
@@ -57,7 +58,8 @@ function slotModuleId(modules: readonly SlotOwner[], slot: object): string {
     (m) =>
       m.dashboardCards?.includes(slot) ||
       m.settingsSections?.includes(slot) ||
-      m.registerActions?.includes(slot),
+      m.registerActions?.includes(slot) ||
+      m.categorySettings?.includes(slot),
   );
   return owner?.id ?? "unknown";
 }

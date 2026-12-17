@@ -180,3 +180,17 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+.business-reports__setting-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.business-reports__setting {
+  max-width: 16rem;
+}
+
+.business-reports__setting-hint {
+  font-size: var(--text-sm);
+}

@@ -30,6 +30,18 @@ describe("chat repo", () => {
     expect((await chat.listConversations()).map((c) => c.id)).toEqual([a.id]);
   });
 
+  it("renaming keeps updated_at, so the chat stays in its date group", async () => {
+    const { chat } = t.repos;
+    const c = await chat.createConversation("Old title", null);
+    await t.db.execute(
+      "UPDATE chat_conversations SET updated_at = '2001-02-03 04:05:06' WHERE id = ?",
+      [c.id],
+    );
+    expect(await chat.renameConversation(c.id, "New title")).toBe(true);
+    const [after] = await chat.listConversations();
+    expect(after).toMatchObject({ title: "New title", updatedAt: "2001-02-03 04:05:06" });
+  });
+
   it("assigns seq per conversation across 3 appends and maps booleans", async () => {
     const { chat } = t.repos;
     const c1 = await chat.createConversation("one", null);

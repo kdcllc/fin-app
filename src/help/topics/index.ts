@@ -1,0 +1,22 @@
+import type { HelpTopic, HelpTopicId } from "../types";
+import { ASK_TOPICS } from "./ask";
+import { BOOKS_TOPICS } from "./books";
+import { BUSINESS_TOPICS } from "./business-topics";
+import { IMPORT_TOPICS } from "./import";
+import { START_TOPICS } from "./start";
+
+/** Every topic in section order. */
+export const HELP_TOPICS: readonly HelpTopic[] = [
+  ...START_TOPICS,
+  ...IMPORT_TOPICS,
+  ...BOOKS_TOPICS,
+  ...BUSINESS_TOPICS,
+  ...ASK_TOPICS,
+];
+
+/** The topic for an id; every id in `HELP_TOPIC_IDS` has one. */
+export function helpTopic(id: HelpTopicId): HelpTopic {
+  const topic = HELP_TOPICS.find((t) => t.id === id);
+  if (!topic) throw new Error(`Unknown help topic: ${id}`);
+  return topic;
+}

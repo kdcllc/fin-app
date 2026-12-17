@@ -17,7 +17,7 @@ export interface AttributedSplitRow {
   /** Debit-positive integer cents. */
   amount_cents: number;
   linked_invoice_cents: number;
-  source: "override" | "account";
+  source: "override" | "category" | "account";
 }
 
 export interface TransactionBusinessInfo {
@@ -27,6 +27,39 @@ export interface TransactionBusinessInfo {
   /** Business by account only, ignoring the override. */
   account_business_id: number | null;
   effective_business_id: number | null;
+  /** Splits the category rule would decide (expense splits under a rule), in split order, whatever the override. */
+  category_lines: {
+    split_id: number;
+    account_id: number;
+    account_name: string;
+    business_id: number | null;
+  }[];
+}
+
+/** "auto" = no rule, "never" = not a business, number = always that business. */
+export type CategoryBusinessChoice = "auto" | "never" | number;
+
+export interface CategoryBusinessRow {
+  account_id: number;
+  parent_id: number | null;
+  name: string;
+  path: string;
+  depth: number;
+  archived: boolean;
+  /** The account's own rule. */
+  choice: CategoryBusinessChoice;
+  /** The nearest rule (own or an ancestor's), else "auto". */
+  effective: CategoryBusinessChoice;
+  /** The ancestor that supplied `effective`, else null. */
+  inherited_from: number | null;
+  /** Name has the word "business" and nothing above is suggested or has a rule. */
+  suggested: boolean;
+}
+
+export interface CategoryRuleRow {
+  account_id: number;
+  /** null = never a business. */
+  business_id: number | null;
 }
 
 export interface InvoiceMonthRow {
@@ -50,6 +83,13 @@ export interface BusinessFinanceRepo {
     transactionId: number,
     businessId: number | null | undefined,
   ): Promise<void>;
+  listCategoryRules(): Promise<CategoryRuleRow[]>;
+  /** business_id undefined removes the rule; null = never; number = always that business. One batch. */
+  setCategoryRules(
+    changes: readonly { account_id: number; business_id: number | null | undefined }[],
+  ): Promise<void>;
+  /** True when a category rule points to this business. */
+  hasCategoryRules(businessId: number): Promise<boolean>;
   listAttributedSplits(businessId: number, year: number): Promise<AttributedSplitRow[]>;
   /** Years with attributed splits, payments or issued invoices, newest first. */
   listActivityYears(businessId: number): Promise<number[]>;

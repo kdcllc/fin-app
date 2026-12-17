@@ -53,6 +53,7 @@ import {
   type TaxTreatment,
 } from "../../../core";
 import { readLogoPng } from "../../../invoice-files";
+import { CategoriesTab } from "./CategoriesTab";
 import { CustomFieldsEditor } from "../CustomFieldsEditor";
 import {
   blankToNull,
@@ -549,10 +550,13 @@ export function BusinessEditor({
     saveError !== null && scope === "customer" && !pattern.includes("{CUST}") ? saveError : null;
   if (scopeGuardError !== null) markedTabs.add("invoices");
 
-  const tabItems = EDITOR_TABS.map((t) => ({
-    id: t.id,
-    label: markedTabs.has(t.id) ? `${t.label} (has errors)` : t.label,
-  }));
+  // The Categories tab covers the whole book and saves at once, so it needs a saved business.
+  const tabItems = EDITOR_TABS.filter((t) => t.id !== "categories" || business !== null).map(
+    (t) => ({
+      id: t.id,
+      label: markedTabs.has(t.id) ? `${t.label} (has errors)` : t.label,
+    }),
+  );
   const panel = (id: EditorTabId, children: ReactNode) => (
     <TabPanel idPrefix={EDITOR_TABS_PREFIX} id={id} selected={tab === id}>
       <div className="settings-stack">{children}</div>
@@ -1041,6 +1045,8 @@ export function BusinessEditor({
           )}
         </fieldset>,
       )}
+
+      {business !== null && panel("categories", <CategoriesTab repos={repos} />)}
 
       {saveError !== null && scopeGuardError === null && (
         <InlineAlert tone="error">{saveError}</InlineAlert>

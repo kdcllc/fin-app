@@ -1316,3 +1316,52 @@ describe("agent loop: interpretation", () => {
     expect(stored[0].content).not.toContain("fuel");
   });
 });
+
+describe("toolPrompts", () => {
+  const lookup = constTool("look_up_note", okResult({ topics: [] }));
+
+  async function systemFor(over: Partial<AgentLoopDeps>, tools: AgentTool[]): Promise<string> {
+    const p = new FakeProvider([{ content: "Done." }]);
+    await runAgentTurn(input(), makeDeps(p, tools, over), () => {});
+    return p.requests[0].messages[0].content;
+  }
+
+  it("adds the prompt only while the named tool is offered", async () => {
+    const toolPrompts = [{ tool: "look_up_note", prompt: "INVENTED-TOOL-PROMPT" }];
+    expect(await systemFor({ toolPrompts }, [lookup])).toContain("\nINVENTED-TOOL-PROMPT");
+    expect(await systemFor({ toolPrompts }, [constTool("other_tool", okResult({}))])).not.toContain(
+      "INVENTED-TOOL-PROMPT",
+    );
+  });
+
+  it("matches the exact name, not a prefix", async () => {
+    const toolPrompts = [{ tool: "look_up", prompt: "INVENTED-TOOL-PROMPT" }];
+    expect(await systemFor({ toolPrompts }, [lookup])).not.toContain("INVENTED-TOOL-PROMPT");
+  });
+
+  it("leaves the system prompt unchanged by default", async () => {
+    const plain = await systemFor({}, [lookup]);
+    expect(await systemFor({ toolPrompts: [] }, [lookup])).toBe(plain);
+  });
+
+  it("never stores a call of such a tool as a pending action", async () => {
+    const chat = t.repos.chat;
+    const p = new FakeProvider([
+      { toolCalls: [call("look_up_note")] },
+      { content: "Here is the answer." },
+    ]);
+    const answer = await runAgentTurn(
+      input({ persist: true }),
+      makeDeps(p, [lookup], {
+        chat,
+        toolPrompts: [{ tool: "look_up_note", prompt: "P" }],
+        actionTools: [{ prefix: "look_", prompt: "A" }],
+      }),
+      () => {},
+    );
+    const messages = await chat.getMessages(answer.conversationId as number);
+    const assistant = messages.find((m) => m.role === "assistant");
+    const calls = await chat.listToolCalls((assistant as { id: number }).id);
+    expect(calls.map((c) => [c.toolName, c.actionStatus])).toEqual([["look_up_note", null]]);
+  });
+});

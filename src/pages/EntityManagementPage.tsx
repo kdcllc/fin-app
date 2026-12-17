@@ -51,6 +51,10 @@ import { AccountDetailsDialog, type AccountDetailsTarget } from "./accounts/Acco
 import { CloseAccountDialog } from "./accounts/CloseAccountDialog";
 import { useBookReadOnly } from "../book-access";
 import { useAccountChangeSync } from "../account-changes";
+import { ModuleSlot } from "../modules/ModuleSlot";
+import { INSTALLED_MODULES } from "../modules/installed";
+import { categorySettings } from "../modules/registry";
+import { useActiveModules } from "../modules/use-active-modules";
 import { describeSubtype } from "./accounts/account-utils";
 
 const READ_ONLY_TITLE = "This book is read-only.";
@@ -155,6 +159,17 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
   const [status, setStatus] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<EntityKind>("payee");
   const readOnly = useBookReadOnly();
+  const { activeIds } = useActiveModules(repos);
+  const activeSettings = useMemo(
+    () => categorySettings(INSTALLED_MODULES.filter((m) => activeIds.has(m.id))),
+    [activeIds],
+  );
+  // Short text per setting and category id; refreshed after the list or a setting changes.
+  const [settingLabels, setSettingLabels] = useState<Map<string, ReadonlyMap<number, string>>>(
+    new Map(),
+  );
+  const [settingLabelsFailed, setSettingLabelsFailed] = useState(false);
+  const [settingVersion, setSettingVersion] = useState(0);
   const [formDialog, setFormDialog] = useState<Exclude<EntityKind, "account"> | null>(null);
   const [accountTarget, setAccountTarget] = useState<AccountDetailsTarget | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
@@ -266,9 +281,10 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
         matchesSearch(queries.category, [
           category.name,
           category.parent_id === null ? null : categoryNames.get(category.parent_id),
+          ...activeSettings.map((s) => settingLabels.get(s.id)?.get(category.id) ?? null),
         ]),
       ),
-    [scopedCategories, categoryNames, queries.category],
+    [scopedCategories, categoryNames, queries.category, activeSettings, settingLabels],
   );
 
   /** The selected entity's name, or null when nothing is selected or it no longer exists. */
@@ -315,6 +331,23 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       setLoadState("idle");
     }
   }
+
+  useEffect(() => {
+    if (activeSettings.length === 0) return;
+    let cancelled = false;
+    void Promise.allSettled(activeSettings.map((s) => s.loadLabels(repos))).then((results) => {
+      if (cancelled) return;
+      const next = new Map<string, ReadonlyMap<number, string>>();
+      results.forEach((r, i) => {
+        if (r.status === "fulfilled") next.set(activeSettings[i].id, r.value);
+      });
+      setSettingLabels(next);
+      setSettingLabelsFailed(results.some((r) => r.status === "rejected"));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSettings, repos, categories, settingVersion]);
 
   const notifyAccountChange = useAccountChangeSync(() => void reloadEntities(true));
 
@@ -701,6 +734,13 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       cell: (category) =>
         category.parent_id === null ? "-" : (categoryNames.get(category.parent_id) ?? "-"),
     },
+    ...activeSettings.map((setting): DataTableColumn<WithActivity<Category>> => ({
+      id: `setting-${setting.id}`,
+      header: setting.label,
+      width: "lg",
+      cell: (category) => settingLabels.get(setting.id)?.get(category.id) ?? "",
+      sortValue: (category) => settingLabels.get(setting.id)?.get(category.id) ?? null,
+    })),
     ...activityColumns<WithActivity<Category>>(),
     { id: "status", header: "Status", width: "sm", cell: (c) => statusText(c.archived, true) },
     {
@@ -839,6 +879,11 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
                 rows={filtered}
                 getRowId={(row) => String(row.id)}
                 zebra
+                className={
+                  kind === "category" && activeSettings.length > 0
+                    ? "entity-table--settings"
+                    : undefined
+                }
                 selectedId={selectedId === null ? null : String(selectedId)}
                 onSelect={(_id, row) => selectEntity(kind, row.id)}
                 emptyState={
@@ -983,6 +1028,9 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
       </TabPanel>
 
       <TabPanel idPrefix={TABS_ID_PREFIX} id="category" selected={activeTab === "category"}>
+        {settingLabelsFailed && activeSettings.length > 0 ? (
+          <InlineAlert tone="error">Some category settings couldn&apos;t be loaded.</InlineAlert>
+        ) : null}
         {entityTab("category", scopedCategories, filteredCategories, categoryColumns)}
       </TabPanel>
 
@@ -1133,6 +1181,26 @@ export function EntityManagementPage({ repos }: EntityManagementPageProps) {
             </Select>
           </Field>
         </form>
+        {activeSettings.length > 0 ? (
+          <div className="entity-category-settings">
+            {categoryForm.editingId === null ? (
+              <p className="entity-category-settings__note">
+                {activeSettings.map((s) => s.label).join(", ")} can be set after the category is
+                saved.
+              </p>
+            ) : (
+              activeSettings.map((setting) => (
+                <ModuleSlot key={setting.id} modules={INSTALLED_MODULES} slot={setting}>
+                  <setting.component
+                    repos={repos}
+                    accountId={categoryForm.editingId as number}
+                    onChanged={() => setSettingVersion((n) => n + 1)}
+                  />
+                </ModuleSlot>
+              ))
+            )}
+          </div>
+        ) : null}
       </Dialog>
 
       {closeTarget !== null && (

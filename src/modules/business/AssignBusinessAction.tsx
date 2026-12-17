@@ -100,10 +100,33 @@ export function AssignBusinessAction({
     info?.account_business_id == null
       ? null
       : ((businesses ?? []).find((b) => b.id === info.account_business_id) ?? null);
-  const automaticLabel =
+  const businessName = (b: Business) => (b.archived ? `${b.name} (archived)` : b.name);
+  const nameOf = (id: number | null) => {
+    const found = (businesses ?? []).find((b) => b.id === id);
+    return found ? businessName(found) : "a business";
+  };
+  // When categories decide lines, say what Automatic really does: each category once, then
+  // what the other lines do.
+  const categoryLines = [
+    ...new Map((info?.category_lines ?? []).map((l) => [l.account_id, l])).values(),
+  ];
+  const otherLines =
     accountBusiness === null
-      ? "Automatic (not business: no business account is involved)"
-      : `Automatic (${accountBusiness.name}, from the account)`;
+      ? "any other line not business"
+      : `any other line to ${businessName(accountBusiness)} (from the account)`;
+  const automaticLabel =
+    categoryLines.length > 0
+      ? `Automatic: ${[
+          ...categoryLines.map((l) =>
+            l.business_id === null
+              ? `${l.account_name} not business`
+              : `${l.account_name} to ${nameOf(l.business_id)}`,
+          ),
+          otherLines,
+        ].join(", ")}`
+      : accountBusiness === null
+        ? "Automatic (not business: no business account is involved)"
+        : `Automatic (${businessName(accountBusiness)}, from the account)`;
 
   // No button without a business (archived ones count) and none before the lookup answered;
   // a failed lookup keeps it, disabled with its reason.
@@ -165,7 +188,10 @@ export function AssignBusinessAction({
           }
         >
           {error !== null ? <InlineAlert tone="error">{error}</InlineAlert> : null}
-          <Field label="Business">
+          <Field
+            label="Business"
+            hint="A choice here applies to the whole payment, not to single lines."
+          >
             <Select value={choice} onChange={(e) => setChoice(e.target.value)}>
               <option value="auto">{automaticLabel}</option>
               <option value="none">Not business</option>

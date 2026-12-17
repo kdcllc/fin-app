@@ -73,6 +73,7 @@ vi.mock("../../src/pages/ChatPage", () => ({ ChatPage: stub("Ask") }));
 vi.mock("../../src/pages/EntityManagementPage", () => ({
   EntityManagementPage: stub("Manage Entities"),
 }));
+vi.mock("../../src/pages/HelpPage", () => ({ HelpPage: stub("Help") }));
 vi.mock("../../src/pages/GnuCashPage", () => ({ GnuCashPage: stub("GnuCash") }));
 vi.mock("../../src/pages/QuickBooksPage", () => ({ QuickBooksPage: stub("QuickBooks") }));
 vi.mock("../../src/pages/ImportPage", () => ({
@@ -232,7 +233,24 @@ describe("sidebar", () => {
     const all = within(nav())
       .getAllByRole("button")
       .map((b) => b.textContent);
-    expect(all[all.length - 1]).toBe("Settings");
+    expect(all.slice(-2)).toEqual(["Help", "Settings"]);
+  });
+
+  it("opens the Help page from the sidebar", async () => {
+    const user = userEvent.setup();
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Help" }));
+    await screen.findByRole("heading", { level: 1, name: "Help" });
+  });
+
+  it("keeps Help above Settings in the collapsed sidebar", async () => {
+    const user = userEvent.setup();
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    const all = within(nav())
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+    expect(all.slice(-2)).toEqual(["Help", "Settings"]);
   });
 
   it("marks only the active page with aria-current and moves it on selection", async () => {
