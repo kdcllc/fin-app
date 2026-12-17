@@ -41,18 +41,12 @@ import type {
   InvoiceRow,
   StoredLine,
 } from "./repositories/invoices";
+import { localToday } from "./local-date";
 
 export type { InvoicePaymentWithDeposit } from "./repositories/invoices";
 
 const LINE_KINDS: readonly LineKind[] = ["hourly", "item", "expense"];
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-function todayIso(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
-}
 
 function isInt(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value);
@@ -100,7 +94,7 @@ async function loadDetail(repos: Repositories, id: number): Promise<InvoiceDetai
     repos.invoices.listCreditNotes(id),
   ]);
   return {
-    ...withBalance(row, todayIso()),
+    ...withBalance(row, localToday()),
     lines,
     custom_fields: customFields,
     payments,
@@ -443,7 +437,7 @@ export function issueInvoice(
     if (lines.length === 0) throw new ValidationError("an invoice needs at least one line");
     if (inv.total_cents <= 0) throw new ValidationError("invoice total must be greater than zero");
 
-    const issueDate = opts?.issueDate ?? inv.issue_date ?? todayIso();
+    const issueDate = opts?.issueDate ?? inv.issue_date ?? localToday();
     assertIsoDate(issueDate, "issue date");
     const business = await requireBusiness(tx, inv.business_id);
     const customer = await requireCustomerOf(tx, inv.customer_id, inv.business_id);
@@ -583,7 +577,7 @@ function issueCreditNote(
   description: string,
 ): Promise<InvoiceDetail> {
   return repos.withTransaction(async (tx) => {
-    const id = await insertCreditNote(tx, invoiceId, reason, amountOf, description, todayIso());
+    const id = await insertCreditNote(tx, invoiceId, reason, amountOf, description, localToday());
     return requireDetail(tx, id);
   });
 }
@@ -741,7 +735,7 @@ export async function listInvoices(
   repos: Repositories,
   filter: InvoiceFilter,
 ): Promise<InvoiceWithBalance[]> {
-  const today = todayIso();
+  const today = localToday();
   const rows = await repos.invoices.listInvoiceRows(filter);
   const statuses = filter.statuses?.length ? new Set(filter.statuses) : null;
   return rows

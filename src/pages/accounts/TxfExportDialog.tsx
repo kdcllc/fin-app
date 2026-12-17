@@ -14,6 +14,7 @@ import {
 import {
   buildTxfExport,
   listTxfTaxYears,
+  localToday,
   type Repositories,
   type TaxLine,
   type TxfExportResult,
@@ -43,13 +44,6 @@ async function defaultPickSavePath(defaultName: string): Promise<string | null> 
     defaultPath: defaultName,
     filters: [{ name: "TXF", extensions: ["txf"] }],
   })) as string | null;
-}
-
-function todayIso(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
 function fileName(path: string): string {
@@ -100,7 +94,7 @@ export function TxfExportDialog({
   useEffect(() => {
     if (year === null) return;
     let cancelled = false;
-    void buildTxfExport(repos, { tax_year: year, mode, generated_on: todayIso() }).then(
+    void buildTxfExport(repos, { tax_year: year, mode, generated_on: localToday() }).then(
       (result) => {
         if (!cancelled) setPreview(result);
       },

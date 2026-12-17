@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   commitQuickbooksImport,
   parseQuickbooksFiles,
+  localToday,
   planQuickbooksImport,
   summarizeQuickbooksImport,
   type AccountSubtype,
@@ -76,14 +77,6 @@ async function defaultBackup(): Promise<void> {
 function baseName(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
-}
-
-/** Today's date in the user's local time zone, `YYYY-MM-DD`. */
-function localToday(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 function readErrorMessage(name: string, error: unknown): string {

@@ -43,7 +43,6 @@ import {
   buildQuickAddDraft,
   createManualPayment,
   deletePayment,
-  formatLocalIsoDate,
   resolvePayeeDefaults,
   updateManualPayment,
   type ManualPaymentInput,
@@ -483,7 +482,6 @@ export {
   buildQuickAddDraft,
   createManualPayment,
   deletePayment,
-  formatLocalIsoDate,
   listPaymentsForReport,
   resolvePayeeDefaults,
   runReportQuery,
@@ -517,6 +515,7 @@ export type {
   ReviewedImportCommitResult,
 };
 export { openRustSqliteDatabase } from "./adapters/rust-sqlite";
+export { formatLocalIsoDate, localToday } from "./local-date";
 export { SUPPORTED_GNUCASH_RESAVE } from "./gnucash-types";
 export type {
   GnucashAccount,

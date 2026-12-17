@@ -548,6 +548,11 @@ pub(crate) fn open_book_impl(state: &OpenBookState, path: &str) -> Result<String
     let mut guard = lock_book(state);
     if let Some(book) = guard.as_ref() {
         if book.path == book_path {
+            // Attaching again means the page reloaded. A transaction it left open
+            // can never be committed, and later writes would be lost with it.
+            if !book.conn.is_autocommit() {
+                book.conn.execute_batch("ROLLBACK")?;
+            }
             return Ok(path.to_string());
         }
         return Err(BackendError::BookAlreadyOpen {
@@ -1371,6 +1376,34 @@ mod tests {
         let state = open_session(&book.path_str());
         open_book_impl(&state, &book.path_str())
             .expect("re-opening the same path in one session should be a no-op success");
+    }
+
+    #[test]
+    fn open_book_reattach_rolls_back_a_transaction_left_open_by_a_reload() {
+        let book = TempBook::new("orphan-tx");
+        let state = open_session(&book.path_str());
+        let insert = |name: &str| {
+            db_execute_impl(&state, "INSERT INTO payees (name) VALUES (?)", &[json!(name)])
+                .expect("insert payee")
+        };
+        db_execute_impl(&state, "BEGIN IMMEDIATE", &[]).expect("begin");
+        insert("half-done");
+
+        // The page reloads here: its COMMIT never arrives and the new page attaches.
+        open_book_impl(&state, &book.path_str()).expect("reattach");
+        insert("after-reload");
+        db_execute_impl(&state, "BEGIN IMMEDIATE", &[]).expect("a new transaction can start");
+        db_execute_impl(&state, "COMMIT", &[]).expect("commit");
+        backup_now_impl(&state, None).expect("backup works after the reload");
+        drop(state);
+
+        let state = open_session(&book.path_str());
+        let rows = with_conn(&state, |conn| {
+            select_impl(conn, "SELECT name FROM payees ORDER BY id", &[])
+        })
+        .expect("select payees");
+        let names: Vec<_> = rows.iter().map(|row| row["name"].clone()).collect();
+        assert_eq!(names, vec![json!("after-reload")]);
     }
 
     #[test]
