@@ -8,6 +8,11 @@
  *
  * Usage: node seed.cjs <book.db> <today YYYY-MM-DD>
  * Dates are relative to <today>, so the screenshots always show "recent" activity.
+ *
+ * Beyond the ledger, statement import and invoices, the book exercises the 0.18–0.22 features:
+ * check numbers on checking payments, expense categories sorted by purpose (Sample Studio LLC,
+ * Personal, and one imported category left in Needs review), business spending for the
+ * Business Reports profit and loss, and one saved Ask chat (stored messages only; no model).
  */
 import BetterSqlite3 from "better-sqlite3";
 import {
@@ -15,6 +20,7 @@ import {
   commitStatementImport,
   confirmMatch,
   createBusiness,
+  createCategory,
   createCustomer,
   createDraft,
   finish,
@@ -26,7 +32,7 @@ import {
   parseStatementFile,
   planStatementImport,
   postTransaction,
-  recordManualPayment,
+  setCategoriesPurpose,
   setCleared,
   setDepositAccounts,
   setOpeningBalance,
@@ -248,8 +254,47 @@ async function main(): Promise<void> {
   const pBank = await payee("Sample Bank", interest);
   const pAcmeAch = await payee("ACME CO ACH", consulting);
   const pGlobexAch = await payee("GLOBEX EXAMPLE INC", consulting);
+  const pInitechCheck = await payee("INITECH DEMO LTD", consulting);
   await payee("Bluebird Bakery", dining);
   await payee("Hilltop Hardware", household);
+
+  // ---------------------------------------------------------------- business + category purposes
+  // Created before the transactions so its expense categories can carry their spending.
+  const biz = await createBusiness(repos, {
+    name: "Sample Studio LLC",
+    legal_name: "Sample Studio LLC",
+    address: "100 Example Avenue\nSpringfield, ST 00000",
+    email: "billing@example.com",
+    payment_terms_days: 30,
+    payment_instructions: "ACH to Sample Bank, account ending 0101.",
+    thank_you_message: "Thank you for your business!",
+    legal_structure: "single_member_llc",
+    tax_treatment: "schedule_c",
+  });
+  await setDepositAccounts(repos, biz.id, [checking.id]);
+  const bizCategory = async (name: string, taxLine: string) =>
+    (
+      await createCategory(repos, {
+        name,
+        purpose: { kind: "business", business_id: biz.id },
+        taxLine,
+      })
+    ).account;
+  const coworking = await bizCategory("Coworking Space", "schedule_c.rent_other");
+  const software = await bizCategory("Software Subscriptions", "schedule_c.office");
+  const supplies = await bizCategory("Studio Supplies", "schedule_c.supplies");
+  const travel = await bizCategory("Client Travel", "schedule_c.travel");
+  // Personal categories; Household Supplies (fed by the imported card statement) stays in
+  // Needs review so that group shows.
+  await setCategoriesPurpose(
+    repos,
+    [housing, groceries, dining, fuel, insurance, phone, loanInterest].map((a) => a.id),
+    { kind: "personal" },
+  );
+  const pCowork = await payee("Hive Example Coworking", coworking);
+  const pSoftware = await payee("Cloudnine Demo Software", software);
+  const pSupplies = await payee("Paperclip Sample Supply", supplies);
+  const pAirline = await payee("Sample Air", travel);
 
   // Opening balances on the first day of the month three months back.
   const start = dayOf(today, -3, 1);
@@ -258,8 +303,23 @@ async function main(): Promise<void> {
   await setOpeningBalance(ledger, visa.id, start, 380_25);
   await setOpeningBalance(ledger, autoLoan.id, start, 18_500_00);
 
-  const post = (date: string, payeeId: number | null, splits: NewSplit[], memo?: string) =>
-    postTransaction(ledger, { date, payee_id: payeeId, memo: memo ?? null, splits });
+  const post = (
+    date: string,
+    payeeId: number | null,
+    splits: NewSplit[],
+    memo?: string,
+    checkNumber?: string,
+  ) =>
+    postTransaction(ledger, {
+      date,
+      payee_id: payeeId,
+      memo: memo ?? null,
+      check_number: checkNumber ?? null,
+      splits,
+    });
+  /** Paper checks from the checking account, numbered in date order. */
+  let nextCheck = 1041;
+  const checkNo = () => String(nextCheck++);
   /** Money out of `from` into expense/asset `to` (natural amount, positive cents). */
   const spend = (
     date: string,
@@ -268,6 +328,7 @@ async function main(): Promise<void> {
     to: LedgerAccount,
     cents: number,
     memo?: string,
+    checkNumber?: string,
   ) =>
     post(
       date,
@@ -277,6 +338,7 @@ async function main(): Promise<void> {
         { account_id: from.id, amount_cents: -cents },
       ],
       memo,
+      checkNumber,
     );
   const income = (
     date: string,
@@ -301,6 +363,7 @@ async function main(): Promise<void> {
   ];
   const diningAmounts = [24_50, 41_80, 18_75, 36_20, 29_95, 52_10];
   const utilityAmounts = [112_40, 98_75, 131_20, 127_85];
+  const supplyAmounts = [64_18, 38_90, 112_45, 47_30];
   let g = 0;
   let d = 0;
   // Months -3, -2, -1 in full; the current month only up to today. The latest full month's
@@ -316,7 +379,12 @@ async function main(): Promise<void> {
       if (date !== null) await fn(date);
     };
     await run(1, (dt) => income(dt, pPayroll, checking, salary, 2_850_00, "Semi-monthly pay"));
-    await run(3, (dt) => spend(dt, pLandlord, checking, rent, 1_650_00, "Monthly rent"));
+    // Paid by check: the register's Check # column shows these numbers.
+    await run(2, (dt) =>
+      spend(dt, pCowork, checking, coworking, 275_00, "Desk membership", checkNo()),
+    );
+    await run(3, (dt) => spend(dt, pLandlord, checking, rent, 1_650_00, "Monthly rent", checkNo()));
+    await run(6, (dt) => spend(dt, pSoftware, checking, software, 89_00, "Design suite plan"));
     await run(5, (dt) =>
       post(
         dt,
@@ -328,8 +396,20 @@ async function main(): Promise<void> {
         "Transfer to savings",
       ),
     );
-    await run(9, (dt) => spend(dt, pPower, checking, utilities, utilityAmounts[(m + 3) % 4]));
-    await run(12, (dt) => spend(dt, pInsure, checking, insurance, 142_00, "Auto + renters"));
+    await run(9, (dt) =>
+      spend(dt, pPower, checking, utilities, utilityAmounts[(m + 3) % 4], undefined, checkNo()),
+    );
+    await run(12, (dt) =>
+      spend(dt, pInsure, checking, insurance, 142_00, "Auto + renters", checkNo()),
+    );
+    await run(17, (dt) =>
+      spend(dt, pSupplies, checking, supplies, supplyAmounts[(m + 3) % 4], "Studio supplies"),
+    );
+    if (m === -2) {
+      await run(23, (dt) =>
+        spend(dt, pAirline, checking, travel, 386_40, "Flight to client workshop"),
+      );
+    }
     await run(15, (dt) => income(dt, pPayroll, checking, salary, 2_850_00, "Semi-monthly pay"));
     // Loan payment: one split transaction (principal + interest).
     await run(20, (dt) =>
@@ -450,17 +530,7 @@ async function main(): Promise<void> {
   }
   const imported = await commitStatementImport(repos, plan, { lines: decisions });
 
-  // ---------------------------------------------------------------- business + invoices
-  const biz = await createBusiness(repos, {
-    name: "Sample Studio LLC",
-    legal_name: "Sample Studio LLC",
-    address: "100 Example Avenue\nSpringfield, ST 00000",
-    email: "billing@example.com",
-    payment_terms_days: 30,
-    payment_instructions: "ACH to Sample Bank, account ending 0101.",
-    thank_you_message: "Thank you for your business!",
-  });
-  await setDepositAccounts(repos, biz.id, [checking.id]);
+  // ---------------------------------------------------------------- customers + invoices
   const customer = (name: string, rate: number, terms: number, payer: string, email: string) =>
     createCustomer(repos, {
       business_id: biz.id,
@@ -556,10 +626,20 @@ async function main(): Promise<void> {
   const inv3 = await invoice(initech.id, addDays(today, -20), [
     { description: "Reporting dashboard sprint", hours: 30, rate: 110_00 },
   ]);
-  await recordManualPayment(repos, inv3.id, {
-    amount_cents: 1_500_00,
-    paid_date: addDays(today, -4),
-    note: "Partial payment by check",
+  // Partial payment by check, deposited to checking and linked to the invoice (stays Partial).
+  const dep3 = await income(
+    addDays(today, -4),
+    pInitechCheck,
+    checking,
+    consulting,
+    1_500_00,
+    "Mobile check deposit",
+  );
+  await confirmMatch(repos, {
+    transaction_id: dep3.id,
+    allocations: [{ invoice_id: inv3.id, amount_cents: 1_500_00 }],
+    rule: "exact",
+    confidence: "high",
   });
   // Open, not yet due.
   await invoice(globex.id, addDays(today, -6), [
@@ -594,6 +674,33 @@ async function main(): Promise<void> {
   for (const c of await listCandidates(ledger, checking.id, { statementDate: secondEnd })) {
     if (!leaveOpen.has(c.date)) await setCleared(ledger, checking.id, c.transaction_id, true);
   }
+
+  // ---------------------------------------------------------------- one saved Ask chat
+  // Stored messages only: the capture opens this chat and never sends a question to a model.
+  // The answer's figures come from the imported statement lines above, so they match the book.
+  const groceryLines = csvLines.filter(([, desc]) => desc.startsWith("FRESH MARKET"));
+  const groceryTotal = groceryLines.reduce((sum, [, , c]) => sum + c, 0);
+  const lastMonth = parseIso(m1(1)).toLocaleString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const dollars = (c: number) => `$${cents(c).replace(/\B(?=(\d{3})+(?!\d))/, ",")}`;
+  const chat = await repos.chat.createConversation("Groceries last month", null);
+  await repos.chat.appendMessage({
+    conversationId: chat.id,
+    role: "user",
+    content: "How much did I spend on groceries last month?",
+  });
+  await repos.chat.appendMessage({
+    conversationId: chat.id,
+    role: "assistant",
+    content:
+      `You spent **${dollars(groceryTotal)}** on Groceries in ${lastMonth}, across ` +
+      `${groceryLines.length} purchases at Fresh Market on the Example Visa card:\n\n` +
+      groceryLines.map(([dt, , c]) => `- ${dt}: ${dollars(c)}`).join("\n") +
+      `\n\nThey all came from the card statement you imported.`,
+  });
 
   const counts = await file.db.select<{ t: number; s: number; i: number }>(
     `SELECT (SELECT COUNT(*) FROM transactions) AS t, (SELECT COUNT(*) FROM splits) AS s,

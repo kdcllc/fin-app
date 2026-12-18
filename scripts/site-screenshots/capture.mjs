@@ -1,5 +1,5 @@
 // Drive the real fin-app window over WebDriver (tauri-driver -> WebKitWebDriver) and save the
-// six site screenshots. Started by capture.sh, which owns the display, the isolated HOME/XDG
+// nine site screenshots. Started by capture.sh, which owns the display, the isolated HOME/XDG
 // dirs, the demo book and every process; this file only talks HTTP to tauri-driver.
 //
 // Usage: node capture.mjs <tauri-driver url> <app binary> <output dir>
@@ -15,6 +15,8 @@ if (!driverUrl || !appBinary || !outDir) {
 const WIDTH = 1600;
 const HEIGHT = 1000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Page-side test: the element is rendered and not inside a hidden (mounted) page. */
+const VISIBLE = `const shown = (el) => !!el && el.offsetParent !== null;`;
 
 async function wd(method, path, body) {
   const response = await fetch(driverUrl + path, {
@@ -72,6 +74,19 @@ async function clickButton(label) {
     label,
   );
   if (!ok) throw new Error(`no enabled button "${label}"`);
+}
+
+/** Click the visible tab (role="tab") with this label. */
+async function clickTab(label) {
+  const ok = await js(
+    `${HELPERS}
+     const tab = [...document.querySelectorAll('[role="tab"]')]
+       .find((t) => t.offsetParent !== null && text(t) === arguments[0]);
+     if (!tab) return false;
+     tab.click(); return true;`,
+    label,
+  );
+  if (!ok) throw new Error(`no visible tab "${label}"`);
 }
 
 async function shot(name) {
@@ -144,6 +159,15 @@ async function main() {
   await clickButton("Split");
   await waitFor("the split editor", `return document.body.innerText.includes("Imbalance");`);
   await js(`document.activeElement && document.activeElement.blur(); return true;`);
+  // The Check # column, with a seeded check number in view.
+  await waitFor(
+    "the Check # column with numbers",
+    `${VISIBLE}
+     const grid = [...document.querySelectorAll(".register-grid--check")].find(shown);
+     if (!grid || !grid.textContent.includes("Check #")) return false;
+     return [...grid.querySelectorAll("tr.register-row td")].some(
+       (td) => shown(td) && /^10[4-9][0-9]$/.test(td.textContent.trim()));`,
+  );
   await shot("register");
   await clickButton("Cancel");
 
@@ -173,6 +197,101 @@ async function main() {
     `return document.body.innerText.includes("Acme Co") && document.body.innerText.includes("Overdue");`,
   );
   await shot("invoices");
+
+  // Business Reports: the Profit & loss tab (the default) with its monthly chart.
+  await sidebar("Business Reports");
+  await waitFor(
+    "the profit and loss chart",
+    `${VISIBLE}
+     const table = [...document.querySelectorAll('[aria-label="Expenses by category"]')].find(shown);
+     const chart = [...document.querySelectorAll("canvas")].find(shown);
+     return !!table && table.textContent.includes("Software Subscriptions") && !!chart;`,
+  );
+  await shot("business-reports");
+
+  // Manage Entities: Categories grouped by purpose, one business category's transactions open.
+  await sidebar("Manage Entities");
+  await clickTab("Categories");
+  await waitFor(
+    "the category groups",
+    `${VISIBLE}
+     const list = [...document.querySelectorAll('section.entity-list')].find(shown);
+     return !!list && list.textContent.includes("Sample Studio LLC") &&
+       list.textContent.includes("Personal") && list.textContent.includes("Needs review");`,
+  );
+  await js(
+    `${HELPERS}
+     const row = [...document.querySelectorAll('[role="option"].entity-row')].find(
+       (r) => r.offsetParent !== null && text(r.querySelector(".entity-row__name")) === arguments[0]);
+     if (!row) throw new Error("no category row " + arguments[0]);
+     row.click(); return true;`,
+    "Software Subscriptions",
+  );
+  await waitFor(
+    "the category's transactions",
+    `${VISIBLE}
+     const table = [...document.querySelectorAll('[aria-label="Transactions for Software Subscriptions"]')].find(shown);
+     return !!table && table.textContent.includes("Cloudnine Demo Software");`,
+  );
+  // Fold Personal so the Needs review group shows too, then scroll the list to the groups.
+  await js(
+    `${HELPERS}
+     const list = [...document.querySelectorAll("section.entity-list")].find((l) => l.offsetParent !== null);
+     const toggle = [...list.querySelectorAll(".entity-list__group-toggle")]
+       .find((b) => text(b).toLowerCase().startsWith("personal"));
+     if (!toggle) throw new Error("no Personal group toggle");
+     if (toggle.getAttribute("aria-expanded") !== "false") toggle.click();
+     return true;`,
+  );
+  await waitFor(
+    "the Needs review group",
+    `${VISIBLE}
+     const list = [...document.querySelectorAll("section.entity-list")].find(shown);
+     return [...list.querySelectorAll(".entity-row__name")].some(
+       (n) => shown(n) && n.textContent.trim() === "Household Supplies");`,
+  );
+  await js(
+    `const list = [...document.querySelectorAll("section.entity-list")].find((l) => l.offsetParent !== null);
+     for (const el of [list, ...list.querySelectorAll("*")]) {
+       if (el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY !== "visible") {
+         el.scrollTop = el.scrollHeight;
+       }
+     }
+     return true;`,
+  );
+  await shot("manage-entities");
+
+  // Ask: open the saved chat (stored messages; nothing is sent to a model).
+  await sidebar("Ask");
+  await waitFor(
+    "the saved chat in the list",
+    `${VISIBLE}
+     return [...document.querySelectorAll(".chat-conversation-open")].some(
+       (b) => shown(b) && b.textContent.includes("Groceries last month"));`,
+  );
+  await js(`const b = [...document.querySelectorAll(".chat-conversation-open")]
+      .find((x) => x.offsetParent !== null && x.textContent.includes("Groceries last month"));
+    b.click(); return true;`);
+  await waitFor(
+    "the saved answer",
+    `${VISIBLE}
+     const page = [...document.querySelectorAll(".chat-page")].find(shown);
+     return !!page && page.innerText.includes("How much did I spend on groceries") &&
+       page.innerText.includes("Fresh Market on the Example Visa card");`,
+  );
+  // The loopback stub (ollama-stub.mjs) offers one demo model: wait for the ready badge and no
+  // setup notice. Only metadata is read; no question is sent.
+  await waitFor(
+    "Ask ready with the demo model",
+    `${VISIBLE}
+     const page = [...document.querySelectorAll(".chat-page")].find(shown);
+     if (!page) return false;
+     const badge = [...page.querySelectorAll(".chat-badge")].find(shown);
+     return !!badge && badge.textContent.includes("demo-model") &&
+       !page.innerText.includes("needs a local Ollama model");`,
+  );
+  await js(`document.activeElement && document.activeElement.blur(); return true;`);
+  await shot("ask");
 
   await wd("DELETE", s("")).catch(() => {});
   session = null;
