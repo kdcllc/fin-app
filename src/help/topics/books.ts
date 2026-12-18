@@ -137,7 +137,7 @@ export const BOOKS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Bills Grid" },
       {
         kind: "text",
-        text: "Each row is a payee and each column is a month, with totals. Use **Previous year**, **Next year** or **Year** to move. Payees with no payments that year are hidden. Tick **Show all payees** to see them all.",
+        text: "Each row is a payee and each column is a month, with totals. Use **Previous year**, **Next year** or **Year** to move. Payees with no payments that year are hidden, unless they have a bill that year. Tick **Show all payees** to see them all. A cell with a bill also shows its amount due and whether it is Due, Paid, Partly paid or Overdue; click that status, or **Bill** in the panel of a selected cell, to see its files and linked payments. Bill files and insurance policies are explained in **Bill files and insurance**.",
       },
       {
         kind: "steps",
