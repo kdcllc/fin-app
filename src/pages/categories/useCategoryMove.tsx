@@ -91,6 +91,7 @@ export function useCategoryMove({ repos, onChanged }: UseCategoryMoveOptions): U
   }
 
   const undoValue = notice?.undo;
+  const noticeIdShown = notice?.id;
   const element = (
     <>
       {selection !== null && (
@@ -107,7 +108,8 @@ export function useCategoryMove({ repos, onChanged }: UseCategoryMoveOptions): U
         message={notice?.message ?? null}
         tone={notice?.tone}
         durationMs={CATEGORY_MOVE_UNDO_MS}
-        onDismiss={() => setNotice(null)}
+        // An older toast whose timer fires late must not clear a newer notice.
+        onDismiss={() => setNotice((current) => (current?.id === noticeIdShown ? null : current))}
         action={
           undoValue === undefined
             ? undefined
