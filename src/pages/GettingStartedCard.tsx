@@ -11,24 +11,9 @@ interface StartChoice {
 // Labels differ from the sidebar page names on purpose.
 const CHOICES: readonly StartChoice[] = [
   {
-    page: "statements",
-    label: "Import a bank statement",
-    when: "Use this when you have a file from your bank.",
-  },
-  {
     page: "import",
-    label: "Import a spreadsheet",
-    when: "Use this when your records are in an Excel workbook.",
-  },
-  {
-    page: "gnucash",
-    label: "Bring in a GnuCash book",
-    when: "Use this when you keep your books in GnuCash.",
-  },
-  {
-    page: "quickbooks",
-    label: "Bring in QuickBooks files",
-    when: "Use this when you have files exported from QuickBooks.",
+    label: "Import a file",
+    when: "Use this when you have a bank statement, an Excel workbook, QuickBooks exports or a GnuCash book.",
   },
   {
     page: "accounts",

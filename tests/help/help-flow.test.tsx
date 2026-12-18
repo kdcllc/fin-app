@@ -155,14 +155,14 @@ describe("help through the app shell", () => {
     expect(screen.queryByRole("region", { name: "Help topic" })).toBeNull();
   });
 
-  it("shows the start card on an empty book and leads to Statements", async () => {
+  it("shows the start card on an empty book and leads to Import", async () => {
     const user = userEvent.setup();
     const { App, render } = await freshApp();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await screen.findByRole("heading", { name: "Start here" });
-    await user.click(screen.getByRole("button", { name: "Import a bank statement" }));
-    await screen.findByRole("heading", { level: 1, name: "Statements" });
+    await user.click(screen.getByRole("button", { name: "Import a file" }));
+    await screen.findByRole("heading", { level: 1, name: "Import" });
   });
 
   it("opens the getting started topic from the start card", async () => {

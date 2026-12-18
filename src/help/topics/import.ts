@@ -10,15 +10,15 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
     body: [
       {
         kind: "text",
-        text: "Importing reads a file and adds its lines to your book. Pick the way that matches the file you have.",
+        text: "Importing reads a file and adds its lines to your book. Open **Import**, click **Choose file** and pick the file. fin-app works out what kind of file it is and shows it above the review. If it guessed wrong, click **Not right?** and choose the right kind.",
       },
       {
         kind: "list",
         items: [
-          "A statement from your bank or card (PDF, OFX, QFX or CSV): use **Statements**.",
-          "An Excel workbook of bills, one sheet per year: use **Import** and choose a workbook.",
-          "A GnuCash book: use **GnuCash**.",
-          "Files exported from QuickBooks: use **QuickBooks**.",
+          "A statement from your bank or card (PDF, OFX, QFX or CSV): use **Import**.",
+          "An Excel workbook of bills, one sheet per year: use **Import**.",
+          "Files exported from QuickBooks: use **Import**. Pick all of them together.",
+          "A GnuCash book: use **Import**. Linking the book and matching its accounts are in Settings, on the **GnuCash** tab.",
           "Past invoices or an invoice tracker workbook: use **Invoices**, then **Import past invoices (xlsx)** or **Import tracker…**. This needs the Business module.",
         ],
       },
@@ -33,7 +33,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "Start with a small file or one month, so you see how the review screen works. The **Full import** on the GnuCash page and the QuickBooks import back up your book first. The other imports do not, so click **Back up now** in Settings, on the **Backups** tab, before a big one.",
+        text: "Start with a small file or one month, so you see how the review screen works. A GnuCash **Full import** and the QuickBooks import back up your book first. The other imports do not, so click **Back up now** in Settings, on the **Backups** tab, before a big one.",
       },
     ],
     related: ["import-statement", "import-spreadsheet", "import-gnucash", "import-quickbooks"],
@@ -69,8 +69,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Statements** and click **Choose statement file…**.",
-          "Pick the file. Files are read on this computer. The lines appear as soon as the file is read. A CSV file may first ask you to map its columns (see Import a CSV statement).",
+          "Open **Import**, click **Choose file** and pick the statement. Files are read on this computer. The lines appear as soon as the file is read. A CSV file may first ask you to map its columns (see Import a CSV statement).",
           "In **Import into**, choose the account the statement belongs to. fin-app suggests the account it used before.",
           "Check each line in the **Transactions** table. Choose the payee and category, or leave the suggestion. The **Action** column lets you **Import** a line, **Skip** it, or **Link to existing** when it matches a transaction you already have.",
           "Each line says **Money in** or **Money out**. If a line is marked **Check direction**, make sure it is right. Click **Switch** to change it.",
@@ -95,11 +94,11 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "After the import" },
       {
         kind: "text",
-        text: "Imported lines are marked cleared. A copy of the file is kept next to your book, in a folder named statements. The original is never moved. **Import history** at the bottom of the page lists every import. Use **Undo** there to take one back. The **Undo** button is not shown while any transaction of that import is reconciled. See Fix an import.",
+        text: "Imported lines are marked cleared. A copy of the file is kept next to your book, in a folder named statements. The original is never moved. **Import history** at the bottom of the Import page lists every statement import. Use **Undo** there to take one back. The **Undo** button is not shown while any transaction of that import is reconciled. See Fix an import.",
       },
     ],
     related: ["import-statement-pdf", "import-statement-csv", "import-payees", "import-fix"],
-    page: { id: "statements", label: "Statements" },
+    page: { id: "import", label: "Import" },
   },
   {
     id: "import-statement-pdf",
@@ -116,7 +115,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "Download the PDF from your bank. It can be up to 25 MB and 60 pages.",
-          "Open **Statements**, click **Choose statement file…** and pick the PDF. It is read as soon as you choose it. A line under the file name shows the step, such as **Reading the text layer…** or **Running OCR**. You can click **Cancel** during OCR.",
+          "Open **Import**, click **Choose file** and pick the PDF. It is read as soon as you choose it. A line under the file name shows the step, such as **Reading the text layer…** or **Running OCR**. You can click **Cancel** during OCR.",
           "Read the overview. It says **Balances match**, **Balances don't match** or **Balances not found**, and shows the lines it found.",
           "In **Import into**, choose the account, check the lines, and import as for any statement.",
         ],
@@ -145,7 +144,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       },
     ],
     related: ["import-statement", "import-fix", "ask-setup"],
-    page: { id: "statements", label: "Statements" },
+    page: { id: "import", label: "Import" },
   },
   {
     id: "import-statement-csv",
@@ -162,7 +161,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "Download the CSV file from your bank. It can be up to 10 MB.",
-          "Open **Statements**, click **Choose statement file…** and pick it.",
+          "Open **Import**, click **Choose file** and pick it. It should show as **Bank statement**. If it shows as **QuickBooks export**, click **Not right?** and choose **Bank statement**.",
           "Open the **Column mapping** section if it is not open. Check the preview, then set the **Delimiter**, the sign between two columns (comma, semicolon or tab), and tick **First row is a header** if the first row holds titles.",
           "Choose the **Date column** and the **Date format**, such as MM/DD/YYYY or DD/MM/YYYY. Choose the **Description column**. The **Memo column** and **Check number column** are optional.",
           "If the file has one column of amounts, choose **One signed amount column** and then the **Amount column**. If money out and money in are in two columns, choose **Separate debit and credit columns**, then the **Debit column** (money out) and the **Credit column** (money in). Tick **Invert sign** if your money in shows as negative.",
@@ -179,7 +178,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       },
     ],
     related: ["import-statement", "import-fix"],
-    page: { id: "statements", label: "Statements" },
+    page: { id: "import", label: "Import" },
   },
   {
     id: "import-spreadsheet",
@@ -190,7 +189,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
     body: [
       {
         kind: "text",
-        text: "The **Import** page reads an Excel workbook (.xlsx) of bill payments. It expects one layout, so check yours first.",
+        text: "The **Import** page reads an Excel workbook (.xlsx) of bill payments. It expects one layout, so check yours first. A workbook exported from QuickBooks is read as QuickBooks instead.",
       },
       { kind: "heading", text: "The layout it reads" },
       {
@@ -207,7 +206,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Import** and click **Choose workbook**.",
+          "Open **Import**, click **Choose file** and pick the workbook. It shows as **Excel bills workbook**. If it shows as **QuickBooks export**, click **Not right?** and choose **Excel bills workbook**.",
           "If **Unparsed cells** is shown, correct the text in **Fix** and click **Reparse**, or click **Skip cell**. All of them must be fixed or skipped before you can import.",
           "Look at **Editable payment rows**. Each row has a payee, account, category, date and amount. Change what is wrong. An account or category name that is not in your book yet is added to it, so check the spelling.",
           "In the **Duplicate review** column, choose **keep row** or **skip row** for each **Possible duplicate**. Exact duplicates are skipped for you.",
@@ -242,8 +241,8 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **GnuCash**. On the **Link book** tab click **Choose / re-link book** and pick the file.",
-          "Open the **Full import** tab and click **Load book**.",
+          "Open **Import**, click **Choose file** and pick the book. If another book is linked, fin-app asks before it links this one.",
+          "Click **Full import**, then **Load book**.",
           "Read the **Preview**. It counts the accounts to create or match and the transactions that are new, already imported or overlapping. Use **Match accounts** to match a GnuCash account to one you have or **Create new**.",
           "Under **Overlaps**, choose **Link to existing** or **Import as new** for each. Anything the app could not bring in is listed under **Not imported** with the reason.",
           "Click **Back up and import** and confirm. fin-app backs up your book first.",
@@ -251,7 +250,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "Running the full import again adds only what is new. The **Account mapping** and **Import** tabs are another way: they bring in only the transactions between two dates, from a SQLite book and not an XML one. They do not back up your book, so click **Back up now** in Settings first.",
+        text: "Running the full import again adds only what is new. **Import a date range** is another way: it brings in only the transactions between two dates, from a SQLite book and not an XML one. It needs your accounts matched first: in Settings, on the **GnuCash** tab, link the book on **Link book** and match accounts on **Account mapping**. It does not back up your book, so click **Back up now** in Settings first.",
       },
       {
         kind: "note",
@@ -259,7 +258,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       },
     ],
     related: ["import-overview", "backup-shared", "import-fix"],
-    page: { id: "gnucash", label: "GnuCash" },
+    page: { id: "import", label: "Import" },
   },
   {
     id: "import-quickbooks",
@@ -284,7 +283,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **QuickBooks** and click **Choose files**. Pick the .iif, .csv or .xlsx files together. Use **Remove** for a wrong one.",
+          "Open **Import**, click **Choose file** and pick the .iif, .csv or .xlsx files together. They show as **QuickBooks export**. If a file is wrong, click **Choose another file** and pick the right set.",
           "Under **What to import**, choose **Full history** (every account and transaction) or **Accounts + opening balances** (the accounts and one starting balance for each, on a date you choose).",
           "Click **Review import**. Each account is created or matched to one you have. Possible duplicates offer **Link to existing** or **Import as new**. Lines it could not use are listed with the reason.",
           "Click the **Back up and import** button. fin-app backs up your book first and imports in one step.",
@@ -300,7 +299,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       },
     ],
     related: ["import-overview", "backup-shared", "import-fix"],
-    page: { id: "quickbooks", label: "QuickBooks" },
+    page: { id: "import", label: "Import" },
   },
   {
     id: "import-payees",
@@ -363,7 +362,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Statements** and find the import in **Import history**.",
+          "Open **Import** and find the import in **Import history** at the bottom of the page.",
           "Click **Undo** and confirm. The transactions it created are deleted and the ones it linked are restored.",
           "Import the file again with the right choices.",
         ],
@@ -376,8 +375,8 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       {
         kind: "list",
         items: [
-          "Spreadsheet imports from the **Import** page have no **Undo** button.",
-          "GnuCash and QuickBooks imports have no **Undo** button either. **Full import** on the GnuCash page and the QuickBooks import make a backup first, which you can restore in Settings, on the **Backups** tab. The **Import** tab on the GnuCash page makes no backup.",
+          "Excel workbook imports have no **Undo** button.",
+          "GnuCash and QuickBooks imports have no **Undo** button either. A GnuCash **Full import** and the QuickBooks import make a backup first, which you can restore in Settings, on the **Backups** tab. A GnuCash **Import a date range** makes no backup.",
           "A restore replaces the current book, so changes made after the backup are lost.",
         ],
       },

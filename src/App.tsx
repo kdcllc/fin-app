@@ -19,8 +19,7 @@ import { openBook } from "./book";
 import { runScheduledBackupIfDue } from "./backup";
 import { checkForUpdate } from "./updater";
 import { FirstRun } from "./FirstRun";
-import { ImportPage } from "./pages/ImportPage";
-import { StatementsPage } from "./pages/StatementsPage";
+import { ImportHubPage } from "./pages/import-hub/ImportHubPage";
 import { HelpPage } from "./pages/HelpPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { EntityManagementPage } from "./pages/EntityManagementPage";
@@ -30,8 +29,6 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ChatPage } from "./pages/ChatPage";
 import { ProposalsPage } from "./pages/ProposalsPage";
-import { GnuCashPage } from "./pages/GnuCashPage";
-import { QuickBooksPage } from "./pages/QuickBooksPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SearchPage } from "./pages/SearchPage";
@@ -62,7 +59,7 @@ import { Sidebar } from "./shell/Sidebar";
 import { TabStrip } from "./shell/TabStrip";
 import { CommandPalette } from "./shell/CommandPalette";
 import { useShortcuts } from "./shell/use-shortcuts";
-import { isCorePageId, type CorePageId, type PageId } from "./shell/pages";
+import { isCorePageId, resolvePageId, type CorePageId, type PageId } from "./shell/pages";
 import { INSTALLED_MODULES } from "./modules/installed";
 import { findModulePage } from "./modules/registry";
 import { useActiveModules } from "./modules/use-active-modules";
@@ -536,7 +533,7 @@ interface PinnedPageProps {
 }
 
 /** Pages that stay mounted (hidden) in the pinned tab once visited, so wizard state survives navigation. */
-const KEEP_ALIVE_PAGES: ReadonlySet<string> = new Set<string>(["statements", "import", "ask"]);
+const KEEP_ALIVE_PAGES: ReadonlySet<string> = new Set<string>(["import", "ask"]);
 
 function CorePinnedPage({
   pageId,
@@ -598,10 +595,9 @@ function CorePinnedPage({
     case "bills":
       return <BillsGridPage repos={repos} />;
     case "import":
-      return <ImportPage repos={repos} onBusyChange={onBusyChange} />;
-    case "statements":
       return (
-        <StatementsPage
+        <ImportHubPage
+          db={db}
           repos={repos}
           onBusyChange={onBusyChange}
           onReconcile={onReconcile}
@@ -622,10 +618,6 @@ function CorePinnedPage({
       );
     case "proposals":
       return <ProposalsPage repos={repos} focusChangeSetId={focusChangeSetId} />;
-    case "gnucash":
-      return <GnuCashPage db={db} repos={repos} />;
-    case "quickbooks":
-      return <QuickBooksPage repos={repos} />;
   }
 }
 
@@ -799,7 +791,7 @@ function ReadyShell({
   const { activeIds: activeModuleIds, refresh: refreshModules } = useActiveModules(repos);
   const openPage = useCallback((pageId: PageId, params?: PageParams) => {
     setPageParams(params ?? null);
-    dispatch({ type: "selectPage", pageId });
+    dispatch({ type: "selectPage", pageId: resolvePageId(pageId) });
   }, []);
   const handleOpenProposals = useCallback((changeSetId: number) => {
     setFocusChangeSetId(changeSetId);

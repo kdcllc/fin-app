@@ -96,7 +96,7 @@ describe("QuickBooksPage", () => {
     return screen.getByRole("button", { name: /^Back up and import/ }) as HTMLButtonElement;
   }
 
-  it("lists QuickBooks under Data, right after GnuCash, in the sidebar", () => {
+  it("has no QuickBooks entry in the sidebar; QuickBooks files go through Import", () => {
     render(
       <Sidebar
         activePageId="dashboard"
@@ -111,7 +111,7 @@ describe("QuickBooksPage", () => {
     const labels = within(data)
       .getAllByRole("button")
       .map((b) => b.textContent);
-    expect(labels).toEqual(["Import", "Statements", "Manage Entities", "GnuCash", "QuickBooks"]);
+    expect(labels).toEqual(["Import", "Manage Entities"]);
   });
 
   it("picks files, reviews the plan and imports after a backup", async () => {

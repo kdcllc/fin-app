@@ -15,7 +15,8 @@ import {
   type PdfTextDocument,
 } from "../../src/core";
 import { helpTopic, type HelpTopicId } from "../../src/help";
-import { GnuCashPage } from "../../src/pages/GnuCashPage";
+import { GnuCashSetupSection } from "../../src/pages/gnucash/GnuCashSetupSection";
+import { ImportHubPage } from "../../src/pages/import-hub/ImportHubPage";
 import { ImportPage } from "../../src/pages/ImportPage";
 import { QuickBooksPage } from "../../src/pages/QuickBooksPage";
 import { StatementsPage } from "../../src/pages/StatementsPage";
@@ -98,10 +99,17 @@ describe("help on the import pages", () => {
     await openHelp(user, "import-spreadsheet");
   });
 
-  it("GnuCash opens its topic", async () => {
+  it("the Import page opens the overview topic", async () => {
     const user = userEvent.setup();
-    render(<GnuCashPage db={t.db} repos={t.repos} />);
-    await screen.findByRole("heading", { name: "GnuCash" });
+    render(<ImportHubPage db={t.db} repos={t.repos} pickPaths={async () => null} />);
+    await screen.findByRole("heading", { level: 1, name: "Import" });
+    await openHelp(user, "import-overview");
+  });
+
+  it("GnuCash setup opens its topic", async () => {
+    const user = userEvent.setup();
+    render(<GnuCashSetupSection repos={t.repos} />);
+    await screen.findByRole("heading", { name: "GnuCash book" });
     await openHelp(user, "import-gnucash");
   });
 
@@ -176,7 +184,7 @@ describe("a half-done import survives help", () => {
     expect(screen.getByRole("list", { name: "Chosen files" })).toBeTruthy();
   });
 
-  it("GnuCash keeps the linked book note", async () => {
+  it("GnuCash setup keeps the linked book note", async () => {
     const user = userEvent.setup();
     gnucash.gnucashProbeBook.mockResolvedValue({ status: "xml" });
     gnucash.updateGnucashBookState.mockResolvedValue({
@@ -184,9 +192,7 @@ describe("a half-done import survives help", () => {
       importAccountGuids: [],
       lastImportAt: null,
     });
-    render(
-      <GnuCashPage db={t.db} repos={t.repos} pickBookPath={async () => "/tmp/book.gnucash"} />,
-    );
+    render(<GnuCashSetupSection repos={t.repos} pickBookPath={async () => "/tmp/book.gnucash"} />);
     await user.click(await screen.findByRole("button", { name: "Choose / re-link book" }));
     const note =
       "XML book linked — use Full import. Account mapping and Import need a sqlite3 book.";

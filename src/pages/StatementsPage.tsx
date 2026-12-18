@@ -1384,9 +1384,7 @@ export function StatementsPage({
       {showOverview && (
         <StatementOverview
           fileName={fileName}
-          onChangeFile={() => {
-            if (!isEmbedded) void handleChoose();
-          }}
+          onChangeFile={isEmbedded ? undefined : () => void handleChoose()}
           changeDisabled={busy || isEmbedded}
           lineCount={statement === null ? null : statement.lines.length}
           period={

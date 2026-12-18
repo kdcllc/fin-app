@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * App-level statement import flow over a real temp book (better-sqlite3 + production migrations):
- * Statements nav -> choose file -> review -> Import n lines -> success -> Reconcile -> prefill.
+ * Import nav -> choose file -> review -> Import n lines -> success -> Reconcile -> prefill.
  * The file dialog returns a fixture path and the Rust file read returns the fixture bytes.
  */
 import React from "react";
@@ -129,11 +129,11 @@ describe("statement import flow", () => {
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
 
-    await user.click(screen.getByRole("button", { name: "Statements" }));
-    await screen.findByRole("heading", { level: 1, name: "Statements" });
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await screen.findByRole("heading", { level: 1, name: "Import" });
     expect(await screen.findByText("No statements imported yet.")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+    await user.click(screen.getByRole("button", { name: "Choose file" }));
     await screen.findByText("checking-jan.ofx");
     expect(readStatementFileMock).toHaveBeenCalledWith(DIALOG_PATH);
 
@@ -160,7 +160,7 @@ describe("statement import flow", () => {
          JOIN accounts a ON a.id = s.account_id WHERE a.name = 'Checking'`,
     );
     expect(stored[0]).toEqual({ n: 5, total: 224433 });
-    expect(screen.getByText("checking-jan.ofx", { selector: "td" })).toBeTruthy();
+    expect(await screen.findByText("checking-jan.ofx", { selector: "td" })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Reconcile Checking" }));
 
@@ -178,10 +178,10 @@ describe("statement import flow", () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    await user.click(screen.getByRole("button", { name: "Statements" }));
-    await screen.findByRole("heading", { level: 1, name: "Statements" });
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await screen.findByRole("heading", { level: 1, name: "Import" });
 
-    await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+    await user.click(screen.getByRole("button", { name: "Choose file" }));
 
     await waitFor(() => expect(dialogOpenMock).toHaveBeenCalledTimes(1));
     expect(readStatementFileMock).not.toHaveBeenCalled();
