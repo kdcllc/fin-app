@@ -1,5 +1,8 @@
 mod archive_files;
 mod backup;
+mod bill_files;
+#[cfg(test)]
+mod bill_files_tests;
 #[cfg(test)]
 mod business_ux_scenarios;
 mod db;
@@ -250,6 +253,12 @@ pub fn run() {
             ocr::ocr_pdf_page,
             txf_file::write_txf_file,
             import_archive::archive_import_file,
+            bill_files::bills_archive_file,
+            bill_files::bills_scan_source,
+            bill_files::bills_scan_library,
+            bill_files::bills_write_index,
+            bill_files::bills_open_file,
+            bill_files::bills_reveal_file,
             archive_files::rename_archived_statements,
             archive_files::delete_invoice_files,
             llm_ollama::llm_status,

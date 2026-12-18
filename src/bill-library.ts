@@ -1,0 +1,420 @@
+/**
+ * Bill and insurance library: typed wrappers over the `bills_*` Rust commands and the
+ * pipelines built on them (store a file, backfill scan, unindexed-file scan, index rewrite).
+ * No SQL here; all database access goes through the core repositories.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import {
+  BILLS_COMMANDS,
+  buildBillsIndexCsv,
+  buildInsuranceIndexCsv,
+  canonicalBillName,
+  canonicalInsuranceName,
+  classifySourceFile,
+  insuranceFolder,
+} from "./core";
+import type {
+  Bill,
+  BillArchiveRequest,
+  BillArchiveResult,
+  BillDocument,
+  BillDocumentKind,
+  BillDocumentSource,
+  BillFieldsUpdate,
+  DocumentPageText,
+  InsuranceDocument,
+  InsuranceDocumentKind,
+  LibraryScanEntry,
+  PdfTextDocument,
+  PdfTextPage,
+  Repositories,
+  SourceClassification,
+  SourceScanEntry,
+} from "./core";
+
+/** Pages OCR'd per document; the rest are reported as unread. */
+export const MAX_OCR_PAGES = 40;
+const OCR_DPI = 200;
+
+export type LibraryArea = "bills" | "insurance";
+
+export type LibraryRepos = Pick<Repositories, "bills" | "insurance" | "payees" | "withTransaction">;
+
+export class BillLibraryError extends Error {
+  constructor(
+    message: string,
+    readonly stage: "archive" | "record",
+  ) {
+    super(message);
+    this.name = "BillLibraryError";
+  }
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+// ---------------------------------------------------------------------------
+// Command wrappers
+
+export interface WriteIndexArgs {
+  area: LibraryArea;
+  csvText: string;
+}
+
+export function archiveFile(request: BillArchiveRequest): Promise<BillArchiveResult> {
+  return invoke<BillArchiveResult>(BILLS_COMMANDS.archiveFile, { request });
+}
+
+export function scanSource(root: string): Promise<SourceScanEntry[]> {
+  return invoke<SourceScanEntry[]>(BILLS_COMMANDS.scanSource, { root });
+}
+
+export function scanLibrary(): Promise<LibraryScanEntry[]> {
+  return invoke<LibraryScanEntry[]>(BILLS_COMMANDS.scanLibrary);
+}
+
+export async function writeIndex(args: WriteIndexArgs): Promise<void> {
+  await invoke<void>(BILLS_COMMANDS.writeIndex, { area: args.area, csvText: args.csvText });
+}
+
+/** Open a library file with the OS default app (allowlisted document types only). */
+export async function openLibraryFile(relativePath: string): Promise<void> {
+  await invoke<void>(BILLS_COMMANDS.openFile, { relativePath });
+}
+
+/** Show a library file in the OS file manager. */
+export async function revealLibraryFile(relativePath: string): Promise<void> {
+  await invoke<void>(BILLS_COMMANDS.revealFile, { relativePath });
+}
+
+// ---------------------------------------------------------------------------
+// Page text
+
+export interface DocumentPages {
+  pages: DocumentPageText[];
+  pageCount: number | null;
+  /** Pages whose text could not be read (no text after OCR, OCR unavailable, past the cap). */
+  pagesUnread: number;
+  /** Set when the PDF text could not be extracted at all ("text not read": pagesUnread is 1, pageCount null). */
+  error?: string;
+}
+
+function runsText(page: PdfTextPage): string {
+  const runs = [...page.runs].sort((a, b) => a.y - b.y || a.x - b.x);
+  const lines: string[] = [];
+  let lastY: number | null = null;
+  let line: string[] = [];
+  for (const run of runs) {
+    const text = run.text.trim();
+    if (text === "") continue;
+    if (lastY !== null && Math.abs(run.y - lastY) > Math.max(run.font_size, 1) / 2) {
+      lines.push(line.join(" "));
+      line = [];
+    }
+    line.push(text);
+    lastY = run.y;
+  }
+  if (line.length > 0) lines.push(line.join(" "));
+  return lines.join("\n");
+}
+
+/** Text of each page of a PDF (OCR for empty pages, capped); other file types have no pages. */
+export async function readDocumentPages(absolutePath: string): Promise<DocumentPages> {
+  if (!/\.pdf$/i.test(absolutePath)) return { pages: [], pageCount: null, pagesUnread: 0 };
+  let doc: PdfTextDocument;
+  try {
+    doc = await invoke<PdfTextDocument>("pdf_extract_text", { path: absolutePath });
+  } catch (e) {
+    // Text not read: pagesUnread 1 with a null page count is stored so the document never
+    // looks fully read (UI shows `pages_unread > 0 && page_count == null` as "Text not read").
+    return { pages: [], pageCount: null, pagesUnread: 1, error: messageOf(e) };
+  }
+  const pages: DocumentPageText[] = [];
+  let unread = 0;
+  let ocrUsed = 0;
+  let ocrAvailable = true;
+  for (let i = 0; i < doc.pages.length; i += 1) {
+    const text = runsText(doc.pages[i]);
+    if (text.trim() !== "") {
+      pages.push({ page_no: i + 1, text });
+      continue;
+    }
+    if (!ocrAvailable || ocrUsed >= MAX_OCR_PAGES) {
+      unread += 1;
+      continue;
+    }
+    ocrUsed += 1;
+    try {
+      const ocr = await invoke<PdfTextPage>("ocr_pdf_page", {
+        path: absolutePath,
+        pageIndex: i,
+        dpi: OCR_DPI,
+      });
+      const ocrText = runsText(ocr);
+      if (ocrText.trim() === "") unread += 1;
+      else pages.push({ page_no: i + 1, text: ocrText });
+    } catch {
+      ocrAvailable = false;
+      unread += 1;
+    }
+  }
+  return { pages, pageCount: doc.page_count, pagesUnread: unread };
+}
+
+// ---------------------------------------------------------------------------
+// Index files
+
+/** Rewrite `bills/index.csv` from the database. */
+export async function rewriteBillsIndex(repos: Pick<Repositories, "bills">): Promise<void> {
+  const rows = await repos.bills.indexRows();
+  await writeIndex({ area: "bills", csvText: buildBillsIndexCsv(rows) });
+}
+
+/** Rewrite `insurance/index.csv` from the database. */
+export async function rewriteInsuranceIndex(repos: Pick<Repositories, "insurance">): Promise<void> {
+  const rows = await repos.insurance.indexRows();
+  await writeIndex({ area: "insurance", csvText: buildInsuranceIndexCsv(rows) });
+}
+
+/** Rewrite both index files; for callers that edit or delete documents. */
+export async function rewriteIndexes(
+  repos: Pick<Repositories, "bills" | "insurance">,
+): Promise<void> {
+  await rewriteBillsIndex(repos);
+  await rewriteInsuranceIndex(repos);
+}
+
+// ---------------------------------------------------------------------------
+// Store
+
+export type StoredFileInput = { path: string } | { base64: string; name: string };
+
+function fileParts(file: StoredFileInput): { source: BillArchiveRequest["source"]; name: string } {
+  if ("path" in file) {
+    const name = file.path.split(/[\\/]/).pop() ?? file.path;
+    return { source: { path: file.path }, name };
+  }
+  return { source: { base64: file.base64 }, name: file.name };
+}
+
+function extOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1) : "";
+}
+
+export interface StoreBillInput {
+  payeeId: number;
+  /** `YYYY-MM`. */
+  period: string;
+  kind: BillDocumentKind;
+  source: BillDocumentSource;
+  file: StoredFileInput;
+  fields?: BillFieldsUpdate;
+}
+
+export interface StoreBillResult {
+  bill: Bill;
+  document: BillDocument;
+  added: boolean;
+  archive: BillArchiveResult;
+  /** Pages with no readable text, or a text-extraction problem; shown to the user. */
+  pagesUnread: number;
+  /** Non-fatal problem (index.csv could not be written, text could not be read). */
+  warning?: string;
+}
+
+async function archiveOrThrow(request: BillArchiveRequest): Promise<BillArchiveResult> {
+  try {
+    return await archiveFile(request);
+  } catch (e) {
+    throw new BillLibraryError(messageOf(e), "archive");
+  }
+}
+
+function joinWarnings(...parts: Array<string | undefined>): string | undefined {
+  const text = parts.filter((p): p is string => p !== undefined).join(" ");
+  return text === "" ? undefined : text;
+}
+
+/** Archive a bill file, read its text, record bill + document + pages, rewrite bills/index.csv. */
+export async function storeBillDocument(
+  repos: LibraryRepos,
+  input: StoreBillInput,
+): Promise<StoreBillResult> {
+  const payee = await repos.payees.get(input.payeeId);
+  if (payee === null) throw new BillLibraryError("That payee no longer exists.", "record");
+  const m = /^(\d{4})-(\d{2})$/.exec(input.period);
+  if (m === null) throw new BillLibraryError("Bill period must look like 2026-03.", "record");
+  const { source, name } = fileParts(input.file);
+  const archive = await archiveOrThrow({
+    source,
+    area: "bills",
+    folder: [payee.name, m[1]],
+    targetName: canonicalBillName(Number(m[2]), Number(m[1]), input.kind, extOf(name)),
+  });
+  const text = await readDocumentPages(archive.absolutePath);
+  let recorded: { bill: Bill; document: BillDocument; added: boolean };
+  try {
+    recorded = await repos.withTransaction(async (tx) => {
+      const bill = await tx.bills.upsertBill(input.payeeId, input.period);
+      const { document, added } = await tx.bills.addDocument(bill.id, {
+        kind: input.kind,
+        archived_path: archive.relativePath,
+        sha256: archive.sha256,
+        original_name: name,
+        source: input.source,
+        page_count: text.pageCount,
+        pages_unread: text.pagesUnread,
+        pages: text.pages,
+      });
+      const saved =
+        input.fields === undefined ? bill : await tx.bills.updateFields(bill.id, input.fields);
+      return { bill: saved ?? bill, document, added };
+    });
+  } catch (e) {
+    throw new BillLibraryError(
+      `The file was copied to ${archive.relativePath} but could not be recorded: ${messageOf(e)}`,
+      "record",
+    );
+  }
+  let indexWarning: string | undefined;
+  try {
+    await rewriteBillsIndex(repos);
+  } catch (e) {
+    indexWarning = `The bill was saved but bills/index.csv could not be updated: ${messageOf(e)}`;
+  }
+  const textWarning =
+    text.error === undefined ? undefined : `The text of the PDF could not be read: ${text.error}`;
+  return {
+    ...recorded,
+    archive,
+    pagesUnread: text.pagesUnread,
+    warning: joinWarnings(textWarning, indexWarning),
+  };
+}
+
+export interface StoreInsuranceInput {
+  policyId: number;
+  kind: InsuranceDocumentKind;
+  source: "upload" | "sync";
+  file: StoredFileInput;
+}
+
+export interface StoreInsuranceResult {
+  document: InsuranceDocument;
+  added: boolean;
+  archive: BillArchiveResult;
+  pagesUnread: number;
+  warning?: string;
+}
+
+/** Archive an insurance document under `insurance/<insurer>/<policy term>/` and record it. */
+export async function storeInsuranceDocument(
+  repos: LibraryRepos,
+  input: StoreInsuranceInput,
+): Promise<StoreInsuranceResult> {
+  const policy = await repos.insurance.getPolicy(input.policyId);
+  if (policy === null) throw new BillLibraryError("That policy no longer exists.", "record");
+  const { source, name } = fileParts(input.file);
+  const archive = await archiveOrThrow({
+    source,
+    area: "insurance",
+    folder: insuranceFolder(policy.insurer, policy.label, policy.term_start, policy.term_end),
+    targetName: canonicalInsuranceName(input.kind, extOf(name)),
+  });
+  const text = await readDocumentPages(archive.absolutePath);
+  let recorded: { document: InsuranceDocument; added: boolean };
+  try {
+    recorded = await repos.withTransaction((tx) =>
+      tx.insurance.addDocument(input.policyId, {
+        kind: input.kind,
+        archived_path: archive.relativePath,
+        sha256: archive.sha256,
+        original_name: name,
+        source: input.source,
+        page_count: text.pageCount,
+        pages_unread: text.pagesUnread,
+        pages: text.pages,
+      }),
+    );
+  } catch (e) {
+    throw new BillLibraryError(
+      `The file was copied to ${archive.relativePath} but could not be recorded: ${messageOf(e)}`,
+      "record",
+    );
+  }
+  let indexWarning: string | undefined;
+  try {
+    await rewriteInsuranceIndex(repos);
+  } catch (e) {
+    indexWarning = `The document was saved but insurance/index.csv could not be updated: ${messageOf(e)}`;
+  }
+  const textWarning =
+    text.error === undefined ? undefined : `The text of the PDF could not be read: ${text.error}`;
+  return {
+    ...recorded,
+    archive,
+    pagesUnread: text.pagesUnread,
+    warning: joinWarnings(textWarning, indexWarning),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scans
+
+export interface RecognisedSource {
+  entry: SourceScanEntry;
+  classification: Extract<SourceClassification, { status: "recognised" }>;
+}
+export interface UnrecognisedSource {
+  entry: SourceScanEntry;
+  classification: Extract<SourceClassification, { status: "unrecognised" }>;
+}
+
+export interface BackfillScan {
+  recognised: RecognisedSource[];
+  unrecognised: UnrecognisedSource[];
+  /** Symlinks, unreadable, too deep and system files: never imported, always listed. */
+  skipped: SourceScanEntry[];
+}
+
+/** Scan a backfill folder and classify every entry; `recognised + unrecognised + skipped` = all entries. */
+export async function scanBackfillSource(root: string): Promise<BackfillScan> {
+  const entries = await scanSource(root);
+  const out: BackfillScan = { recognised: [], unrecognised: [], skipped: [] };
+  for (const entry of entries) {
+    if (entry.skippedReason !== undefined) {
+      out.skipped.push(entry);
+      continue;
+    }
+    const classification = classifySourceFile(entry.relativeSegments);
+    if (classification.status === "recognised") out.recognised.push({ entry, classification });
+    else out.unrecognised.push({ entry, classification });
+  }
+  return out;
+}
+
+export interface UnindexedLibraryFile extends LibraryScanEntry {
+  /** Bill files named like `MM-YYYY-<kind>.ext`; null for insurance files and other names. */
+  classification: SourceClassification | null;
+}
+
+/** Library files on disk that no document row points at. */
+export async function findUnindexedLibraryFiles(
+  repos: Pick<Repositories, "bills" | "insurance">,
+): Promise<UnindexedLibraryFile[]> {
+  const [files, billPaths, insurancePaths] = await Promise.all([
+    scanLibrary(),
+    repos.bills.listIndexedPaths(),
+    repos.insurance.listIndexedPaths(),
+  ]);
+  const indexed = new Set([...billPaths, ...insurancePaths]);
+  return files
+    .filter((f) => !indexed.has(f.relativePath))
+    .map((f) => ({
+      ...f,
+      classification:
+        f.area === "bills" ? classifySourceFile(f.relativePath.split("/").slice(1)) : null,
+    }));
+}
