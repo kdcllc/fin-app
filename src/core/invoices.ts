@@ -884,6 +884,7 @@ export async function buildRenderSpec(repos: Repositories, id: number): Promise<
     taxCents: detail.tax_cents,
     totalCents: detail.total_cents,
     paidCents: detail.paid_cents,
+    ...(detail.donated_cents > 0 ? { donatedCents: detail.donated_cents } : {}),
     balanceCents: detail.balance_cents,
     paymentInstructions: business.payment_instructions,
     remitTo: business.remit_to,

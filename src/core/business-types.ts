@@ -1099,6 +1099,8 @@ export interface InvoiceRenderSpec {
   taxCents: number;
   totalCents: number;
   paidCents: number;
+  /** Donated services credited to the invoice; present only when > 0 (invoices only). */
+  donatedCents?: number;
   balanceCents: number;
   paymentInstructions: string | null;
   remitTo: string | null;
