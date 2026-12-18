@@ -50,6 +50,7 @@ import {
   Select,
   Spinner,
   StatusBar,
+  TextInput,
   Toast,
   Toolbar,
   ToolbarButton,
@@ -90,6 +91,7 @@ import {
   amountColumns,
   firstOfMonth,
   hasCheckColumn,
+  registerRowMatches,
   toUiErrorMessage,
 } from "./register/helpers";
 import { accountOptions } from "./account-options";
@@ -105,7 +107,18 @@ export interface RegisterPageProps {
   onOpenRegister?: (accountId: number) => void;
   /** Called whenever unsaved entry (blank-row input or a changed inline edit) appears or clears. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Each new number focuses the find box and selects its text. */
+  findRequest?: number;
+  /**
+   * Each new `seq` shows, selects and focuses that transaction: dates outside it are cleared and
+   * the find text too. Refused while an entry is open; a transaction of another account is
+   * reported as not found here.
+   */
+  focusRequest?: { transactionId: number; seq: number };
 }
+
+const FINISH_ENTRY_MESSAGE = "Finish or cancel the open entry first.";
+const NOT_IN_ACCOUNT_MESSAGE = "That transaction was not found in this account.";
 
 /** An open un-reconcile confirm; stores the account it was opened for (transaction ids are shared across registers). */
 interface UnreconcileConfirm {
@@ -224,6 +237,8 @@ export function RegisterPage({
   onReconcile,
   onOpenRegister,
   onDirtyChange,
+  findRequest,
+  focusRequest,
 }: RegisterPageProps) {
   const showAllReasonId = useId();
   const newImbalanceId = useId();
@@ -295,6 +310,11 @@ export function RegisterPage({
   const blankDateRef = useRef<HTMLInputElement>(null);
   const fromRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLElement>(null);
+  /** Find text of this register tab; never saved, cleared when the account changes. */
+  const [findText, setFindText] = useState("");
+  const findRef = useRef<HTMLInputElement>(null);
+  /** A transaction to focus once its row is shown (a focus request waiting on a reload). */
+  const pendingFocusRef = useRef<number | null>(null);
   const notifyAccountChange = useAccountChangeSync(() => {
     // A warning already on screen survives the reload another page caused.
     if (selectedIdRef.current !== null) keepErrorOnReload.current = true;
@@ -382,6 +402,7 @@ export function RegisterPage({
     setDefaultFrom(firstOfMonth(today));
     setTo("");
     setCheckSort(null);
+    setFindText("");
   }
 
   useEffect(() => {
@@ -468,7 +489,21 @@ export function RegisterPage({
     : anyTx !== null && anyTx.accountId === selectedId && anyTx.refresh === refresh
       ? anyTx.any
       : null;
-  const selectedRow = rows?.find((row) => row.transaction_id === selectedTxId) ?? null;
+  const findActive = findText.trim() !== "";
+  const editingTxId = edit?.draft.transactionId ?? null;
+  /** The rows the find text leaves; the row being edited inline always stays. */
+  const shownRows = useMemo(
+    () =>
+      rows === null || !findActive
+        ? rows
+        : rows.filter(
+            (row) =>
+              row.transaction_id === editingTxId ||
+              registerRowMatches(row, findText, payeesById, accountsById),
+          ),
+    [rows, findActive, findText, editingTxId, payeesById, accountsById],
+  );
+  const selectedRow = shownRows?.find((row) => row.transaction_id === selectedTxId) ?? null;
   const summary =
     summaryState !== null && summaryState.accountId === selectedId ? summaryState : null;
 
@@ -481,9 +516,9 @@ export function RegisterPage({
     ids: new Set(),
   });
   const checkedIds = useMemo(() => {
-    if (checkedState.accountId !== selectedId || rows === null) return new Set<number>();
-    return new Set(rows.map((r) => r.transaction_id).filter((id) => checkedState.ids.has(id)));
-  }, [checkedState, selectedId, rows]);
+    if (checkedState.accountId !== selectedId || shownRows === null) return new Set<number>();
+    return new Set(shownRows.map((r) => r.transaction_id).filter((id) => checkedState.ids.has(id)));
+  }, [checkedState, selectedId, shownRows]);
   // Ticks of another account or of rows no longer shown are dropped, so they never come back.
   if (checkedIds.size !== checkedState.ids.size) {
     setCheckedState({ accountId: selectedId, ids: checkedIds });
@@ -692,11 +727,90 @@ export function RegisterPage({
 
   function focusRow(transactionId: number) {
     requestAnimationFrame(() => {
-      rootRef.current
-        ?.querySelector<HTMLElement>(`tr[data-transaction-id="${transactionId}"][tabindex]`)
-        ?.focus();
+      const row = rootRef.current?.querySelector<HTMLElement>(
+        `tr[data-transaction-id="${transactionId}"][tabindex]`,
+      );
+      row?.focus();
+      row?.scrollIntoView?.({ block: "nearest" });
     });
   }
+
+  function clearFind() {
+    setFindText("");
+  }
+
+  // ---- find and focus requests ------------------------------------------------------------
+
+  const handledFindRef = useRef<number | undefined>(undefined);
+  const findBoxShown = accountsLoaded && selectedAccount !== null;
+  useEffect(() => {
+    if (findRequest === undefined || findRequest === handledFindRef.current) return;
+    const input = findRef.current;
+    if (input === null) return; // waits until the register (and its find box) is shown
+    handledFindRef.current = findRequest;
+    input.focus();
+    input.select();
+  }, [findRequest, findBoxShown]);
+
+  const handledFocusSeqRef = useRef<number | undefined>(undefined);
+  /** Shows, selects and focuses one transaction of this account (a focus request). */
+  async function showTransaction(transactionId: number, seq: number) {
+    if (activeEdit !== null || blankDirty) {
+      setStatus(FINISH_ENTRY_MESSAGE);
+      return;
+    }
+    const accountId = selectedId;
+    if (accountId === null) return;
+    let date: string | null =
+      rows?.find((row) => row.transaction_id === transactionId)?.date ?? null;
+    if (date === null) {
+      try {
+        const tx = await repos.ledger.getTransaction(transactionId);
+        date = tx !== null && tx.splits.some((sp) => sp.account_id === accountId) ? tx.date : null;
+      } catch (e) {
+        if (mounted.current && handledFocusSeqRef.current === seq) setError(toUiErrorMessage(e));
+        return;
+      }
+      // A newer request, another account or a closed page makes this answer stale.
+      if (!mounted.current || handledFocusSeqRef.current !== seq) return;
+      if (selectedIdRef.current !== accountId) return;
+      if (date === null) {
+        setSelectedTxId(null);
+        setStatus(NOT_IN_ACCOUNT_MESSAGE);
+        return;
+      }
+    }
+    if ((from !== "" && date < from) || (to !== "" && date > to)) {
+      setFrom("");
+      setTo("");
+    }
+    setFindText("");
+    setBlankActive(false);
+    setSelectedTxId(transactionId);
+    pendingFocusRef.current = transactionId;
+  }
+
+  const showTransactionRef = useRef(showTransaction);
+  useEffect(() => {
+    showTransactionRef.current = showTransaction;
+  });
+  const focusReady = rows !== null && rowsSettled;
+  const focusSeq = focusRequest?.seq;
+  const focusTxId = focusRequest?.transactionId;
+  useEffect(() => {
+    if (focusSeq === undefined || focusTxId === undefined) return;
+    if (focusSeq === handledFocusSeqRef.current || !focusReady) return;
+    handledFocusSeqRef.current = focusSeq;
+    void showTransactionRef.current(focusTxId, focusSeq);
+  }, [focusSeq, focusTxId, focusReady]);
+  // Focus waits until the requested row is on screen (after a date reload or the find clears).
+  useEffect(() => {
+    const id = pendingFocusRef.current;
+    if (id === null || shownRows === null || !shownRows.some((r) => r.transaction_id === id))
+      return;
+    pendingFocusRef.current = null;
+    focusRow(id);
+  });
 
   // After the dialog is gone: closing it first returns focus to the toolbar button.
   useEffect(() => {
@@ -1470,7 +1584,36 @@ export function RegisterPage({
                   title="Split the selected, edited or new transaction across accounts"
                   onClick={toggleSplit}
                 />
+                <span className="register-find">
+                  <TextInput
+                    ref={findRef}
+                    type="search"
+                    name="register-find"
+                    autoComplete="off"
+                    aria-label="Find in register"
+                    placeholder="Find payee, memo, amount…"
+                    value={findText}
+                    onChange={(event) => setFindText(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape" || findText === "") return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      clearFind();
+                    }}
+                  />
+                </span>
               </Toolbar>
+
+              {findActive && rows !== null && !(rows.length > 0 && shownRows?.length === 0) && (
+                <p className="register-find-count" aria-live="polite">
+                  <span>
+                    Showing {shownRows?.length ?? 0} of {rows.length} transactions
+                  </span>
+                  <Button size="sm" onClick={clearFind}>
+                    Clear
+                  </Button>
+                </p>
+              )}
 
               {rows === null ? (
                 <Spinner label="Loading register…" />
@@ -1489,7 +1632,7 @@ export function RegisterPage({
                     />
                   )}
                   <RegisterGrid
-                    rows={rows}
+                    rows={shownRows ?? rows}
                     accountType={selectedAccount.type}
                     accountSubtype={selectedAccount.subtype}
                     showCheck={showCheck}
@@ -1523,6 +1666,12 @@ export function RegisterPage({
                         }
                       : {})}
                   />
+                  {findActive && rows.length > 0 && shownRows?.length === 0 && (
+                    <EmptyState
+                      title={`No transactions match “${findText.trim()}”.`}
+                      action={<Button onClick={clearFind}>Clear</Button>}
+                    />
+                  )}
                   {rows.length === 0 &&
                     rowsSettled &&
                     hasOtherDates !== null &&

@@ -16,6 +16,7 @@ import {
   type ImportCommitStage,
   type ImportLogEntry,
   type ImportReviewRow,
+  type ImportStage,
   type LedgerAccount,
   type Payee,
   type PayeeMatch,
@@ -47,6 +48,7 @@ import { formatCents, parseCurrencyToCents } from "../ui-format";
 import { accountOptions } from "./account-options";
 import { WizardSteps } from "./import/WizardSteps";
 import { archiveFeedback, archiveSource } from "./import/archive-source";
+import type { EmbeddedImporterProps } from "./import-hub/embedded";
 import { readXlsxWorkbookRaw, type RawWorkbookPayload } from "../xlsx-reader";
 
 interface ImportPageProps {
@@ -55,6 +57,11 @@ interface ImportPageProps {
   readWorkbook?: (path: string) => Promise<RawWorkbookPayload>;
   /** Optional hook for app-level busy-guard during import commit. */
   onBusyChange?: (busy: boolean) => void;
+  /**
+   * Runs the page inside the Import page: reads `paths[0]` at once, shows no page header, step
+   * indicator or workbook picker, and reports its stage. Its `onBusyChange` wins over the page's.
+   */
+  embedded?: EmbeddedImporterProps;
 }
 
 interface UnparsedReviewCell {
@@ -345,8 +352,11 @@ export function ImportPage({
   repos,
   pickWorkbookPath,
   readWorkbook = readXlsxWorkbookRaw,
-  onBusyChange,
+  onBusyChange: onBusyChangeProp,
+  embedded,
 }: ImportPageProps) {
+  const isEmbedded = embedded !== undefined;
+  const onBusyChange = embedded?.onBusyChange ?? onBusyChangeProp;
   const { notify: notifyTransactionChange } = useAccountChanges();
   const [step, setStep] = useState<WizardStep>("pick");
   const [filePath, setFilePath] = useState<string | null>(null);
@@ -389,6 +399,8 @@ export function ImportPage({
   const [categorySetIds, setCategorySetIds] = useState<ReadonlySet<string>>(new Set());
   /** Search text in one category field while the user types. */
   const [categoryDraft, setCategoryDraft] = useState<{ id: string; text: string } | null>(null);
+  /** Bumped by every workbook read, so a slower earlier read never replaces a newer one. */
+  const loadSeq = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -593,14 +605,19 @@ export function ImportPage({
     return true;
   }
 
-  async function chooseWorkbook() {
+  function clearMessages() {
     setError(null);
     setCheckError(null);
     setStatusMessage(null);
     setArchiveNote(null);
     setWorkbookWarnings([]);
     setPreviousImportByHash(null);
+  }
+
+  async function chooseWorkbook() {
+    clearMessages();
     setLoading(true);
+    const seq = (loadSeq.current += 1);
 
     try {
       const chosenPath =
@@ -618,119 +635,164 @@ export function ImportPage({
         return;
       }
 
-      const payload = await readWorkbook(chosenPath);
-      const semanticPayloadHash = await hashWorkbookSemanticPayload(payload);
-      const nextContentHash = payload.fileSha256 || semanticPayloadHash;
-      const priorImport = await repos.importLog.findLatestByContentHash(nextContentHash);
-      const nextRows: ImportReviewRow[] = [];
-      const nextUnparsed: UnparsedReviewCell[] = [];
-
-      for (const sheet of payload.sheets) {
-        for (const cell of sheet.nonEmptyCells) {
-          if (cell.row <= 1 || cell.col <= 1) continue;
-
-          const rowCells = sheet.rows[cell.row - 1] ?? [];
-          const rawPayeeLabel = (rowCells[0] ?? "").trim();
-          if (rawPayeeLabel.length === 0) {
-            nextUnparsed.push({
-              id: `${sheet.name}:${cell.row}:${cell.col}:missing-payee`,
-              sheet: sheet.name,
-              row: cell.row,
-              col: cell.col,
-              payee_label: "",
-              raw_text: cell.value,
-              edited_text: cell.value,
-              state: "pending",
-              error:
-                "Missing payee label for non-empty payment cell. Skip or fix in source workbook.",
-            });
-            continue;
-          }
-
-          const normalized = normalizePayeeLabel(rawPayeeLabel);
-          const parsed = parsePaymentCells([
-            {
-              sheet: sheet.name,
-              row: cell.row,
-              col: cell.col,
-              text: cell.value,
-            },
-          ]);
-
-          if (parsed.unparsed.length > 0) {
-            const unparsed = parsed.unparsed[0];
-            nextUnparsed.push({
-              id: `${unparsed.sheet}:${unparsed.row}:${unparsed.col}`,
-              sheet: unparsed.sheet,
-              row: unparsed.row,
-              col: unparsed.col,
-              payee_label: rawPayeeLabel,
-              raw_text: unparsed.raw_text,
-              edited_text: unparsed.raw_text,
-              state: "pending",
-              error: null,
-            });
-            continue;
-          }
-
-          for (const record of parsed.parsed) {
-            nextRows.push({
-              id: `${record.sheet}:${record.row}:${record.col}:${record.occurrence_index}`,
-              payee_name: normalized.payee,
-              account_name:
-                normalized.account_hint.payment_method ??
-                (normalized.account_hint.last4
-                  ? `Account ${normalized.account_hint.last4}`
-                  : "Checking"),
-              account_kind: "checking",
-              category_name: normalized.category_suggestion,
-              date: record.date,
-              amount_cents: record.amount_cents,
-              source_sheet: record.sheet,
-              source_row: record.row,
-              source_col: record.col,
-              occurrence_index: record.occurrence_index,
-              memo: null,
-              dedup: { kind: "new" },
-            });
-          }
-        }
-      }
-
-      const matched = await matchParsedRows(nextRows);
-      const dedupedRows = await annotateMatchedRows(
-        repos,
-        matched.rows,
-        matched.payees,
-        matched.matches,
-      );
-
-      const nextWorkbookWarnings = payload.warnings.map((warning) => {
-        if (warning.kind === "skipped_non_year_sheet") {
-          return `Skipped sheet "${warning.sheet_name}": ${warning.reason}.`;
-        }
-        return "Workbook warning detected during read.";
-      });
-
-      setMatching(matched.payees, matched.matches);
-      setAccounts(matched.accounts);
-      setCategorySetIds(new Set());
-      setCategoryDraft(null);
-      checkedKeys.current = new Map();
-      markChecked(dedupedRows);
-      updateRows(() => dedupedRows);
-      setUnparsedCells(nextUnparsed);
-      setFilePath(chosenPath);
-      setContentHash(nextContentHash);
-      setWorkbookWarnings(nextWorkbookWarnings);
-      setPreviousImportByHash(priorImport);
-      setStep("review");
+      await readChosenWorkbook(chosenPath, seq);
     } catch (e) {
-      setError(toUiErrorMessage(e));
+      if (seq === loadSeq.current) setError(toUiErrorMessage(e));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }
+
+  /** Reads and checks a workbook, then shows its rows for review. Throws when it cannot be read. */
+  async function readChosenWorkbook(path: string, seq: number) {
+    const payload = await readWorkbook(path);
+    const semanticPayloadHash = await hashWorkbookSemanticPayload(payload);
+    const nextContentHash = payload.fileSha256 || semanticPayloadHash;
+    const priorImport = await repos.importLog.findLatestByContentHash(nextContentHash);
+    const nextRows: ImportReviewRow[] = [];
+    const nextUnparsed: UnparsedReviewCell[] = [];
+
+    for (const sheet of payload.sheets) {
+      for (const cell of sheet.nonEmptyCells) {
+        if (cell.row <= 1 || cell.col <= 1) continue;
+
+        const rowCells = sheet.rows[cell.row - 1] ?? [];
+        const rawPayeeLabel = (rowCells[0] ?? "").trim();
+        if (rawPayeeLabel.length === 0) {
+          nextUnparsed.push({
+            id: `${sheet.name}:${cell.row}:${cell.col}:missing-payee`,
+            sheet: sheet.name,
+            row: cell.row,
+            col: cell.col,
+            payee_label: "",
+            raw_text: cell.value,
+            edited_text: cell.value,
+            state: "pending",
+            error:
+              "Missing payee label for non-empty payment cell. Skip or fix in source workbook.",
+          });
+          continue;
+        }
+
+        const normalized = normalizePayeeLabel(rawPayeeLabel);
+        const parsed = parsePaymentCells([
+          {
+            sheet: sheet.name,
+            row: cell.row,
+            col: cell.col,
+            text: cell.value,
+          },
+        ]);
+
+        if (parsed.unparsed.length > 0) {
+          const unparsed = parsed.unparsed[0];
+          nextUnparsed.push({
+            id: `${unparsed.sheet}:${unparsed.row}:${unparsed.col}`,
+            sheet: unparsed.sheet,
+            row: unparsed.row,
+            col: unparsed.col,
+            payee_label: rawPayeeLabel,
+            raw_text: unparsed.raw_text,
+            edited_text: unparsed.raw_text,
+            state: "pending",
+            error: null,
+          });
+          continue;
+        }
+
+        for (const record of parsed.parsed) {
+          nextRows.push({
+            id: `${record.sheet}:${record.row}:${record.col}:${record.occurrence_index}`,
+            payee_name: normalized.payee,
+            account_name:
+              normalized.account_hint.payment_method ??
+              (normalized.account_hint.last4
+                ? `Account ${normalized.account_hint.last4}`
+                : "Checking"),
+            account_kind: "checking",
+            category_name: normalized.category_suggestion,
+            date: record.date,
+            amount_cents: record.amount_cents,
+            source_sheet: record.sheet,
+            source_row: record.row,
+            source_col: record.col,
+            occurrence_index: record.occurrence_index,
+            memo: null,
+            dedup: { kind: "new" },
+          });
+        }
+      }
+    }
+
+    const matched = await matchParsedRows(nextRows);
+    const dedupedRows = await annotateMatchedRows(
+      repos,
+      matched.rows,
+      matched.payees,
+      matched.matches,
+    );
+
+    const nextWorkbookWarnings = payload.warnings.map((warning) => {
+      if (warning.kind === "skipped_non_year_sheet") {
+        return `Skipped sheet "${warning.sheet_name}": ${warning.reason}.`;
+      }
+      return "Workbook warning detected during read.";
+    });
+
+    // A newer read (another file chosen meanwhile) wins.
+    if (seq !== loadSeq.current || !mounted.current) return;
+    setMatching(matched.payees, matched.matches);
+    setAccounts(matched.accounts);
+    setCategorySetIds(new Set());
+    setCategoryDraft(null);
+    checkedKeys.current = new Map();
+    markChecked(dedupedRows);
+    updateRows(() => dedupedRows);
+    setUnparsedCells(nextUnparsed);
+    setFilePath(path);
+    setContentHash(nextContentHash);
+    setWorkbookWarnings(nextWorkbookWarnings);
+    setPreviousImportByHash(priorImport);
+    setStep("review");
+  }
+
+  /** Embedded: forgets the earlier workbook at once and reads the newly chosen one. */
+  function readEmbeddedWorkbook(path: string | null) {
+    clearMessages();
+    setStep("pick");
+    setFilePath(null);
+    setContentHash("");
+    setUnparsedCells([]);
+    setCategorySetIds(new Set());
+    setCategoryDraft(null);
+    checkedKeys.current = new Map();
+    updateRows(() => []);
+    const seq = (loadSeq.current += 1);
+    if (path === null) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    void readChosenWorkbook(path, seq)
+      .catch((e: unknown) => {
+        if (seq === loadSeq.current && mounted.current) setError(toUiErrorMessage(e));
+      })
+      .finally(() => {
+        if (seq === loadSeq.current && mounted.current) setLoading(false);
+      });
+  }
+
+  // The newest read function, for the effect below that runs only when the chosen paths change.
+  const readEmbeddedRef = useRef<(path: string | null) => void>(() => {});
+  useEffect(() => {
+    readEmbeddedRef.current = readEmbeddedWorkbook;
+  });
+  const embeddedKey = embedded === undefined ? null : embedded.paths.join("\n");
+  const embeddedPath = embedded?.paths[0] ?? null;
+  useEffect(() => {
+    if (embeddedKey === null) return;
+    readEmbeddedRef.current(embeddedPath);
+  }, [embeddedKey, embeddedPath]);
 
   function patchRow(id: string, patch: Partial<ImportReviewRow>) {
     if (commitWaits.current) return;
@@ -1260,22 +1322,41 @@ export function ImportPage({
     },
   ];
 
-  return (
-    <section className="page import-page">
-      <PageHeader
-        title="Import"
-        subtitle="Pick a workbook, review parsed rows, resolve issues, then commit atomically."
-        actions={<HelpLink topic="import-spreadsheet" />}
-      />
+  // Embedded: the Import page's step bar follows the read, the review and the commit.
+  const stage: ImportStage =
+    step === "done" ? "done" : step === "review" && !loading ? "review" : "check";
+  const onStageChange = embedded?.onStageChange;
+  const onStageChangeRef = useRef(onStageChange);
+  useEffect(() => {
+    onStageChangeRef.current = onStageChange;
+  });
+  const reportedStage = useRef<ImportStage | null>(null);
+  useEffect(() => {
+    if (!isEmbedded || reportedStage.current === stage) return;
+    reportedStage.current = stage;
+    onStageChangeRef.current?.(stage);
+  }, [isEmbedded, stage]);
 
-      <WizardSteps
-        current={step}
-        steps={[
-          { id: "pick", label: "Choose file" },
-          { id: "review", label: "Review" },
-          { id: "done", label: "Result" },
-        ]}
-      />
+  return (
+    <section className={isEmbedded ? "import-page" : "page import-page"}>
+      {!isEmbedded && (
+        <>
+          <PageHeader
+            title="Import"
+            subtitle="Pick a workbook, review parsed rows, resolve issues, then commit atomically."
+            actions={<HelpLink topic="import-spreadsheet" />}
+          />
+
+          <WizardSteps
+            current={step}
+            steps={[
+              { id: "pick", label: "Choose file" },
+              { id: "review", label: "Review" },
+              { id: "done", label: "Result" },
+            ]}
+          />
+        </>
+      )}
 
       {error !== null && (
         <InlineAlert tone="error" onDismiss={() => setError(null)}>
@@ -1303,13 +1384,15 @@ export function ImportPage({
 
       <Card title="Workbook">
         <div className="import-actions">
-          <Button
-            variant={step === "review" ? "secondary" : "primary"}
-            disabled={busyOrWaiting}
-            onClick={() => void chooseWorkbook()}
-          >
-            {loading ? "Loading workbook…" : "Choose workbook"}
-          </Button>
+          {!isEmbedded && (
+            <Button
+              variant={step === "review" ? "secondary" : "primary"}
+              disabled={busyOrWaiting}
+              onClick={() => void chooseWorkbook()}
+            >
+              {loading ? "Loading workbook…" : "Choose workbook"}
+            </Button>
+          )}
           {step === "review" && (
             <Button disabled={busyOrWaiting} onClick={() => void checkDuplicates()}>
               Refresh duplicate check

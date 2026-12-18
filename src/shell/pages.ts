@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   ListChecks,
   MessageSquare,
+  Search,
   Settings,
   Upload,
   Users,
@@ -22,6 +23,7 @@ export type CorePageId =
   | "accounts"
   | "bills"
   | "payments"
+  | "search"
   | "reports"
   | "ask"
   | "proposals"
@@ -53,6 +55,7 @@ export const PAGES: PageDef[] = [
   { id: "accounts", label: "Accounts", icon: Landmark, group: "Books" },
   { id: "bills", label: "Bills Grid", icon: Grid3x3, group: "Books" },
   { id: "payments", label: "Payments", icon: Banknote, group: "Books" },
+  { id: "search", label: "Search", icon: Search, group: "Books" },
   { id: "reports", label: "Reports", icon: BarChart3, group: "Insights" },
   { id: "ask", label: "Ask", icon: MessageSquare, group: "Insights" },
   { id: "proposals", label: "Proposals", icon: ListChecks, group: "Insights" },

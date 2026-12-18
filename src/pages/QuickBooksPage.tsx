@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type RefObject } from "react";
 import { ArrowLeft } from "lucide-react";
-import type { QuickbooksFileInput, QuickbooksSourceFile, Repositories } from "../core";
+import type { ImportStage, QuickbooksFileInput, QuickbooksSourceFile, Repositories } from "../core";
 import {
   ActionReason,
   Button,
@@ -12,6 +12,7 @@ import {
   Spinner,
 } from "../components";
 import { HelpLink } from "../help";
+import type { EmbeddedImporterProps } from "./import-hub/embedded";
 import { AccountsReview } from "./quickbooks/AccountsReview";
 import { TransactionsReview } from "./quickbooks/TransactionsReview";
 import {
@@ -28,6 +29,12 @@ export interface QuickBooksPageProps {
   readFile?: (path: string) => Promise<QuickbooksFileInput>;
   /** Injectable backup (tests); default backs up the open book with the saved retention. */
   backup?: () => Promise<void>;
+  /**
+   * Runs the page inside the Import page: reads every path in `paths` together at once, shows no
+   * page header, step headings or file picker, and reports its stage. The review still waits for
+   * the import mode (and the opening balance date).
+   */
+  embedded?: EmbeddedImporterProps;
 }
 
 const DETECTED_LABELS: Record<QuickbooksSourceFile["detected"], string> = {
@@ -46,17 +53,33 @@ function plural(count: number, one: string, many = `${one}s`): string {
 interface StepProps {
   qb: QuickbooksImportState;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** Inside the Import page: no step heading, and the files come from that page. */
+  embedded: boolean;
 }
 
-function PickStep({ qb, headingRef }: StepProps) {
+/** A step's heading; the Import page shows its own step bar instead. */
+function StepHeading({
+  headingRef,
+  embedded,
+  children,
+}: Pick<StepProps, "headingRef" | "embedded"> & { children: string }) {
+  if (embedded) return null;
+  return (
+    <h2 className="quickbooks-step-heading" ref={headingRef} tabIndex={-1}>
+      {children}
+    </h2>
+  );
+}
+
+function PickStep({ qb, headingRef, embedded }: StepProps) {
   const reading = qb.busy === "reading";
   const openingMode = qb.mode === "opening_balances";
   const dateMissing = openingMode && qb.openingDate === "";
   return (
     <div className="quickbooks-stack">
-      <h2 className="quickbooks-step-heading" ref={headingRef} tabIndex={-1}>
+      <StepHeading headingRef={headingRef} embedded={embedded}>
         Choose files
-      </h2>
+      </StepHeading>
       <p className="quickbooks-note">{ONE_COMPANY_NOTE}</p>
 
       <Card title="How to export from QuickBooks">
@@ -81,9 +104,11 @@ function PickStep({ qb, headingRef }: StepProps) {
       <Card
         title="Files"
         actions={
-          <Button disabled={reading} onClick={() => void qb.chooseFiles()}>
-            Choose files
-          </Button>
+          embedded ? undefined : (
+            <Button disabled={reading} onClick={() => void qb.chooseFiles()}>
+              Choose files
+            </Button>
+          )
         }
       >
         {qb.files.length === 0 ? (
@@ -93,15 +118,17 @@ function PickStep({ qb, headingRef }: StepProps) {
             {qb.files.map((file) => (
               <li key={file.path} className="quickbooks-files__item">
                 <span className="quickbooks-files__name">{file.name}</span>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={`Remove ${file.name}`}
-                  disabled={reading}
-                  onClick={() => qb.removeFile(file.path)}
-                >
-                  Remove
-                </Button>
+                {!embedded && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    aria-label={`Remove ${file.name}`}
+                    disabled={reading}
+                    onClick={() => qb.removeFile(file.path)}
+                  >
+                    Remove
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -180,7 +207,7 @@ function PickStep({ qb, headingRef }: StepProps) {
   );
 }
 
-function ReviewStep({ qb, headingRef }: StepProps) {
+function ReviewStep({ qb, headingRef, embedded }: StepProps) {
   const reasonId = useId();
   const review = qb.review;
   if (review === null) return null;
@@ -201,9 +228,9 @@ function ReviewStep({ qb, headingRef }: StepProps) {
 
   return (
     <div className="quickbooks-stack">
-      <h2 className="quickbooks-step-heading" ref={headingRef} tabIndex={-1}>
+      <StepHeading headingRef={headingRef} embedded={embedded}>
         Review import
-      </h2>
+      </StepHeading>
       <p className="quickbooks-note">
         {plan.mode === "opening_balances"
           ? `Accounts + opening balances on ${plan.opening_balance_date ?? ""}. ${ONE_COMPANY_NOTE}`
@@ -274,13 +301,13 @@ function ReviewStep({ qb, headingRef }: StepProps) {
   );
 }
 
-function DoneStep({ qb, headingRef }: StepProps) {
+function DoneStep({ qb, headingRef, embedded }: StepProps) {
   const summary = qb.summary;
   return (
     <div className="quickbooks-stack">
-      <h2 className="quickbooks-step-heading" ref={headingRef} tabIndex={-1}>
+      <StepHeading headingRef={headingRef} embedded={embedded}>
         Import complete
-      </h2>
+      </StepHeading>
       {summary !== null && (
         <Card title="Summary">
           <ul className="quickbooks-list" aria-label="Import summary">
@@ -293,19 +320,28 @@ function DoneStep({ qb, headingRef }: StepProps) {
           </ul>
         </Card>
       )}
-      <div className="quickbooks-actions">
-        <Button variant="primary" onClick={qb.reset}>
-          Import more files
-        </Button>
-      </div>
+      {!embedded && (
+        <div className="quickbooks-actions">
+          <Button variant="primary" onClick={qb.reset}>
+            Import more files
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
-export function QuickBooksPage({ repos, pickFiles, readFile, backup }: QuickBooksPageProps) {
+export function QuickBooksPage({
+  repos,
+  pickFiles,
+  readFile,
+  backup,
+  embedded,
+}: QuickBooksPageProps) {
   const qb = useQuickbooksImport({ repos, pickFiles, readFile, backup });
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const shownStep = useRef(qb.step);
+  const isEmbedded = embedded !== undefined;
 
   useEffect(() => {
     if (shownStep.current === qb.step) return;
@@ -313,16 +349,51 @@ export function QuickBooksPage({ repos, pickFiles, readFile, backup }: QuickBook
     headingRef.current?.focus();
   }, [qb.step]);
 
+  // Embedded: read the chosen files together whenever the Import page chooses others.
+  const loadPathsRef = useRef(qb.loadPaths);
+  useEffect(() => {
+    loadPathsRef.current = qb.loadPaths;
+  });
+  const embeddedKey = embedded === undefined ? null : embedded.paths.join("\n");
+  useEffect(() => {
+    if (embeddedKey === null) return;
+    void loadPathsRef.current(embeddedKey === "" ? [] : embeddedKey.split("\n"));
+  }, [embeddedKey]);
+
+  // Embedded: the Import page's step bar follows the mode choice, the review and the commit.
+  const stage: ImportStage = qb.step === "pick" ? "check" : qb.step;
+  const onStageChange = embedded?.onStageChange;
+  const onBusyChange = embedded?.onBusyChange;
+  const callbacks = useRef({ onStageChange, onBusyChange });
+  useEffect(() => {
+    callbacks.current = { onStageChange, onBusyChange };
+  });
+  const reportedStage = useRef<ImportStage | null>(null);
+  useEffect(() => {
+    if (!isEmbedded || reportedStage.current === stage) return;
+    reportedStage.current = stage;
+    callbacks.current.onStageChange?.(stage);
+  }, [isEmbedded, stage]);
+  const busy = qb.busy !== null;
+  const reportedBusy = useRef(false);
+  useEffect(() => {
+    if (!isEmbedded || reportedBusy.current === busy) return;
+    reportedBusy.current = busy;
+    callbacks.current.onBusyChange?.(busy);
+  }, [isEmbedded, busy]);
+
   return (
-    <section className="page quickbooks-page">
-      <PageHeader
-        title="QuickBooks"
-        subtitle="Bring your QuickBooks accounts and transactions into fin-app from exported files."
-        actions={<HelpLink topic="import-quickbooks" />}
-      />
-      {qb.step === "pick" && <PickStep qb={qb} headingRef={headingRef} />}
-      {qb.step === "review" && <ReviewStep qb={qb} headingRef={headingRef} />}
-      {qb.step === "done" && <DoneStep qb={qb} headingRef={headingRef} />}
+    <section className={isEmbedded ? "quickbooks-page" : "page quickbooks-page"}>
+      {!isEmbedded && (
+        <PageHeader
+          title="QuickBooks"
+          subtitle="Bring your QuickBooks accounts and transactions into fin-app from exported files."
+          actions={<HelpLink topic="import-quickbooks" />}
+        />
+      )}
+      {qb.step === "pick" && <PickStep qb={qb} headingRef={headingRef} embedded={isEmbedded} />}
+      {qb.step === "review" && <ReviewStep qb={qb} headingRef={headingRef} embedded={isEmbedded} />}
+      {qb.step === "done" && <DoneStep qb={qb} headingRef={headingRef} embedded={isEmbedded} />}
     </section>
   );
 }

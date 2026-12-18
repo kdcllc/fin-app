@@ -34,6 +34,7 @@ import { GnuCashPage } from "./pages/GnuCashPage";
 import { QuickBooksPage } from "./pages/QuickBooksPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { SearchPage } from "./pages/SearchPage";
 import { ReconcilePage } from "./pages/ReconcilePage";
 import { startStatementArchiveRenames } from "./statement-archive-renames";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
@@ -517,6 +518,10 @@ interface PinnedPageProps {
   onBusyChange: (busy: boolean) => void;
   onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
   onOpenRegister: (accountId: number) => void;
+  /** Opens an account's register at one transaction (Search results). */
+  onOpenRegisterAt?: (accountId: number, transactionId: number) => void;
+  /** Each new value focuses the Search page's search box. */
+  searchFocusRequest?: number;
   onReconcile: (accountId: number) => void;
   onOpenProposals: (changeSetId: number) => void;
   focusChangeSetId: number | null;
@@ -542,6 +547,8 @@ function CorePinnedPage({
   onBusyChange,
   onSettingsUpdate,
   onOpenRegister,
+  onOpenRegisterAt = () => {},
+  searchFocusRequest,
   onReconcile,
   onOpenProposals,
   focusChangeSetId,
@@ -580,6 +587,14 @@ function CorePinnedPage({
       return <EntityManagementPage repos={repos} onOpenPage={onOpenPage} />;
     case "payments":
       return <PaymentsPage repos={repos} />;
+    case "search":
+      return (
+        <SearchPage
+          repos={repos}
+          onOpenRegister={onOpenRegisterAt}
+          focusRequest={searchFocusRequest}
+        />
+      );
     case "bills":
       return <BillsGridPage repos={repos} />;
     case "import":
@@ -764,14 +779,11 @@ function ReadyShell({
   }, []);
   const pendingTab = tabState.tabs.find((t) => t.id === pendingClose);
 
-  useShortcuts({
-    activeTabId: tabState.activeId,
-    dispatch: guardedDispatch,
-    onOpenPalette: openPalette,
-  });
-
   const handleOpenRegister = useCallback((accountId: number) => {
     dispatch({ type: "openRegister", accountId });
+  }, []);
+  const handleOpenRegisterAt = useCallback((accountId: number, transactionId: number) => {
+    dispatch({ type: "openRegister", accountId, transactionId });
   }, []);
   const handleReconcile = useCallback((accountId: number) => {
     dispatch({ type: "openReconcile", accountId });
@@ -797,6 +809,36 @@ function ReadyShell({
     dispatch({ type: "close", id: reconcileTabId(accountId) });
     dispatch({ type: "openRegister", accountId });
   }, []);
+
+  // Ctrl/Cmd+F: a register tab focuses its find box; anywhere else opens Search.
+  // A register tab's counter stays undefined until its first Ctrl+F, because the register
+  // also answers a number it receives on mount; a closed tab's counter is dropped.
+  const [findRequests, setFindRequests] = useState<Readonly<Record<string, number>>>({});
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
+  const staleFindIds = Object.keys(findRequests).filter(
+    (id) => !tabState.tabs.some((t) => t.id === id),
+  );
+  if (staleFindIds.length > 0) {
+    setFindRequests((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([id]) => !staleFindIds.includes(id))),
+    );
+  }
+  const handleFind = useCallback(() => {
+    const active = tabState.tabs.find((t) => t.id === tabState.activeId);
+    if (active?.kind === "register") {
+      setFindRequests((prev) => ({ ...prev, [active.id]: (prev[active.id] ?? 0) + 1 }));
+      return;
+    }
+    setSearchFocusRequest((n) => n + 1);
+    openPage("search");
+  }, [tabState, openPage]);
+
+  useShortcuts({
+    activeTabId: tabState.activeId,
+    dispatch: guardedDispatch,
+    onOpenPalette: openPalette,
+    onFind: handleFind,
+  });
 
   const focusMain = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
@@ -918,6 +960,8 @@ function ReadyShell({
                       onBusyChange={onBusyChange}
                       onSettingsUpdate={onSettingsUpdate}
                       onOpenRegister={handleOpenRegister}
+                      onOpenRegisterAt={handleOpenRegisterAt}
+                      searchFocusRequest={searchFocusRequest}
                       onReconcile={handleReconcile}
                       onOpenProposals={handleOpenProposals}
                       focusChangeSetId={focusChangeSetId}
@@ -932,6 +976,8 @@ function ReadyShell({
                       onReconcile={handleReconcile}
                       onOpenRegister={handleOpenRegister}
                       onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+                      findRequest={findRequests[tab.id]}
+                      focusRequest={tab.focus}
                     />
                   ) : (
                     <ReconcilePage

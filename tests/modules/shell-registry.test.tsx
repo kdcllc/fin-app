@@ -29,6 +29,7 @@ describe("core pages", () => {
       "accounts",
       "bills",
       "payments",
+      "search",
       "reports",
       "ask",
       "proposals",
@@ -67,9 +68,9 @@ describe("page registry", () => {
 
   it("lists every page in palette order with Help and Settings last", () => {
     const ids = allPages().map((p) => p.id);
-    expect(ids.slice(0, 4)).toEqual(["dashboard", "accounts", "bills", "payments"]);
-    expect(ids.slice(4, 12)).toEqual(BUSINESS_IDS);
-    expect(ids.slice(12)).toEqual([
+    expect(ids.slice(0, 5)).toEqual(["dashboard", "accounts", "bills", "payments", "search"]);
+    expect(ids.slice(5, 13)).toEqual(BUSINESS_IDS);
+    expect(ids.slice(13)).toEqual([
       "reports",
       "ask",
       "proposals",

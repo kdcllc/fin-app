@@ -35,7 +35,7 @@ bring your history with you.
 
 | Area | Highlights |
 | --- | --- |
-| **Ledger** | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks |
+| **Ledger** | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction |
 | **Statements** | Import OFX, QFX, CSV and PDF statements (with OCR for scans), match payees you already have, review every line, skip duplicates |
 | **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
 | **Reports** | Spending by category, payee, account and year, plus trends over time |
@@ -192,6 +192,9 @@ The rest of this section describes every page in detail.
   the amount, date and reconciled split stay locked, and delete is still blocked. The
   row offers "Un-reconcile" (typed values are kept), or says to un-reconcile it in the
   other account when it is reconciled there. Asset and liability accounts have a Reconcile button.
+  A **Find in register** box in the toolbar (Ctrl/Cmd+F inside a register tab) narrows the shown
+  rows by payee, memo, split memo, check number, account or amount, says "Showing N of M
+  transactions" with Clear, and leaves running balances and totals unchanged.
 - **Reconciliation** — reconcile an asset or liability account (bank, cash, credit card)
   against a statement: enter the statement date and ending balance, then tick transactions
   dated on or before the statement date until the difference is $0.00 (later-dated
@@ -303,6 +306,11 @@ The rest of this section describes every page in detail.
   change, and they cannot be deleted (un-reconcile in the Register first). Quick add (N, only while
   Payments is shown) and Edit open the same transaction dialog as Manage Entities; the register's
   Edit in dialog opens it too. The payments CSV and Excel export on the Reports page has a check number column.
+- **Search page** — in the Books group (Ctrl/Cmd+F on any page that is not a register) searches
+  every transaction in the book by text (payee, memo, split memo, check number, account or category
+  name and path, or an amount), From/To dates, Account or category, Amount from/to (without sign)
+  and Status. Results come newest first, up to 500 with a note when there are more; double-click,
+  Enter or Open in register opens the account's register at that transaction.
 - **Open pages stay in step** — a change to transactions on one page (register, Payments, Bills,
   Reconcile, imports, proposals, payee merge) reloads the other open pages. Saving a transaction
   that changed elsewhere since it was opened is refused with "This transaction was changed somewhere

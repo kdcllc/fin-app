@@ -6,7 +6,7 @@ const ids = (q: string, limit?: number) => searchHelp(q, limit).map((t) => t.id)
 describe("help library", () => {
   it("has one topic per id, in section order", () => {
     expect(HELP_TOPICS.map((t) => t.id)).toEqual([...HELP_TOPIC_IDS]);
-    expect(HELP_TOPICS).toHaveLength(25);
+    expect(HELP_TOPICS).toHaveLength(26);
     expect(helpTopic("register").title).toBe("The register");
     const order = ["Start", "Import", "Books", "Business", "Ask"];
     const seq = HELP_TOPICS.map((t) => order.indexOf(t.section));
