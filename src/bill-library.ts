@@ -70,8 +70,8 @@ export function scanSource(root: string): Promise<SourceScanEntry[]> {
   return invoke<SourceScanEntry[]>(BILLS_COMMANDS.scanSource, { root });
 }
 
-export function scanLibrary(): Promise<LibraryScanEntry[]> {
-  return invoke<LibraryScanEntry[]>(BILLS_COMMANDS.scanLibrary);
+export function scanLibrary(): Promise<LibraryFileEntry[]> {
+  return invoke<LibraryFileEntry[]>(BILLS_COMMANDS.scanLibrary);
 }
 
 export async function writeIndex(args: WriteIndexArgs): Promise<void> {
@@ -211,6 +211,8 @@ export interface StoreBillInput {
   source: BillDocumentSource;
   file: StoredFileInput;
   fields?: BillFieldsUpdate;
+  /** Amount and date of the file itself (a payment confirmation), saved on the document row. */
+  documentFields?: { amountCents: number | null; docDate: string | null };
 }
 
 export interface StoreBillResult {
@@ -264,6 +266,8 @@ export async function storeBillDocument(
         sha256: archive.sha256,
         original_name: name,
         source: input.source,
+        amount_cents: input.documentFields?.amountCents ?? null,
+        doc_date: input.documentFields?.docDate ?? null,
         page_count: text.pageCount,
         pages_unread: text.pagesUnread,
         pages: text.pages,
@@ -395,7 +399,10 @@ export async function scanBackfillSource(root: string): Promise<BackfillScan> {
   return out;
 }
 
-export interface UnindexedLibraryFile extends LibraryScanEntry {
+/** A library scan entry as the Rust command returns it: the core type plus the absolute path. */
+export type LibraryFileEntry = LibraryScanEntry & { absolutePath: string };
+
+export interface UnindexedLibraryFile extends LibraryFileEntry {
   /** Bill files named like `MM-YYYY-<kind>.ext`; null for insurance files and other names. */
   classification: SourceClassification | null;
 }
@@ -417,4 +424,79 @@ export async function findUnindexedLibraryFiles(
       classification:
         f.area === "bills" ? classifySourceFile(f.relativePath.split("/").slice(1)) : null,
     }));
+}
+
+// ---------------------------------------------------------------------------
+// Index a file already in the library (no copy)
+
+export interface IndexedInPlaceResult {
+  added: boolean;
+  pagesUnread: number;
+  /** Non-fatal problem (text could not be read, index.csv could not be written). */
+  warning?: string;
+}
+
+function baseNameOf(path: string): string {
+  return path.split("/").pop() ?? path;
+}
+
+/** Record a bill file that is already in the bills folder, read its text, rewrite bills/index.csv. */
+export async function indexLibraryBillFile(
+  repos: LibraryRepos,
+  entry: LibraryFileEntry,
+  target: { payeeId: number; period: string; kind: BillDocumentKind },
+): Promise<IndexedInPlaceResult> {
+  const text = await readDocumentPages(entry.absolutePath);
+  const { added } = await repos.withTransaction(async (tx) => {
+    const bill = await tx.bills.upsertBill(target.payeeId, target.period);
+    return tx.bills.addDocument(bill.id, {
+      kind: target.kind,
+      archived_path: entry.relativePath,
+      sha256: entry.sha256,
+      original_name: baseNameOf(entry.relativePath),
+      source: "sync",
+      page_count: text.pageCount,
+      pages_unread: text.pagesUnread,
+      pages: text.pages,
+    });
+  });
+  let indexWarning: string | undefined;
+  try {
+    await rewriteBillsIndex(repos);
+  } catch (e) {
+    indexWarning = `bills/index.csv could not be updated: ${messageOf(e)}`;
+  }
+  const textWarning =
+    text.error === undefined ? undefined : `The text of the PDF could not be read: ${text.error}`;
+  return { added, pagesUnread: text.pagesUnread, warning: joinWarnings(textWarning, indexWarning) };
+}
+
+/** Record an insurance file that is already in the insurance folder, read its text, rewrite insurance/index.csv. */
+export async function indexLibraryInsuranceFile(
+  repos: LibraryRepos,
+  entry: LibraryFileEntry,
+  target: { policyId: number; kind: InsuranceDocumentKind },
+): Promise<IndexedInPlaceResult> {
+  const text = await readDocumentPages(entry.absolutePath);
+  const { added } = await repos.withTransaction((tx) =>
+    tx.insurance.addDocument(target.policyId, {
+      kind: target.kind,
+      archived_path: entry.relativePath,
+      sha256: entry.sha256,
+      original_name: baseNameOf(entry.relativePath),
+      source: "sync",
+      page_count: text.pageCount,
+      pages_unread: text.pagesUnread,
+      pages: text.pages,
+    }),
+  );
+  let indexWarning: string | undefined;
+  try {
+    await rewriteInsuranceIndex(repos);
+  } catch (e) {
+    indexWarning = `insurance/index.csv could not be updated: ${messageOf(e)}`;
+  }
+  const textWarning =
+    text.error === undefined ? undefined : `The text of the PDF could not be read: ${text.error}`;
+  return { added, pagesUnread: text.pagesUnread, warning: joinWarnings(textWarning, indexWarning) };
 }

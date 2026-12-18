@@ -25,10 +25,18 @@ import {
   getBillPayGridForYear,
   updateManualPayment,
   resolvePayeeDefaults,
+  type BillMonthStatus,
   type BillPayGrid,
   type BillPayGridCellPayment,
   type Repositories,
 } from "../core";
+import { BackfillWizard } from "./bills/BackfillWizard";
+import { BillMonthPanel } from "./bills/BillMonthPanel";
+import { BillStatusMarker } from "./bills/BillStatusMarker";
+import { BillUploadDialog } from "./bills/BillUploadDialog";
+import { MatchAllView } from "./bills/BillMatching";
+import { NewFilesNotice } from "./bills/NewFilesNotice";
+import { periodOf, todayIso } from "./bills/bill-ui-helpers";
 
 interface BillsGridPageProps {
   repos: Repositories;
@@ -43,6 +51,11 @@ interface CellEditorState {
 
 interface SelectedCell {
   payeeId: number;
+  month: number;
+}
+
+interface UploadTarget {
+  payeeId: number | null;
   month: number;
 }
 
@@ -137,6 +150,16 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     makeNewPaymentState(year, 1),
   );
 
+  /** Bill status per payee and month; stays empty when the repos have no bills repository. */
+  const [statuses, setStatuses] = useState<Map<string, BillMonthStatus>>(new Map());
+  const [billPanel, setBillPanel] = useState<SelectedCell | null>(null);
+  const [panelVersion, setPanelVersion] = useState(0);
+  const [uploadTarget, setUploadTarget] = useState<UploadTarget | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [matchAllOpen, setMatchAllOpen] = useState(false);
+  const [checkSignal, setCheckSignal] = useState(0);
+  const billsRepo = (repos as { bills?: Repositories["bills"] }).bills;
+
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
   const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
@@ -144,11 +167,54 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   /** The payment as the open edit first showed it: a save never overwrites a later change. */
   const [editOpened, setEditOpened] = useState<BillPayGridCellPayment | null>(null);
 
+  const refreshStatuses = useCallback(async () => {
+    if (!billsRepo) return [];
+    try {
+      const list = await billsRepo.getStatusForYear(year, todayIso());
+      setStatuses(new Map(list.map((st) => [`${st.payee_id}:${st.period}`, st])));
+      return list;
+    } catch {
+      // Status markers are an extra: a failure here never blocks the payment grid.
+      setStatuses(new Map());
+      return [];
+    }
+  }, [billsRepo, year]);
+
   const refreshGrid = useCallback(async () => {
     setLoadState("loading");
     try {
       const nextGrid = await getBillPayGridForYear(repos, year, { hideEmpty: !showAll });
-      setGrid(nextGrid);
+      const billStatuses = await refreshStatuses();
+      let shown = nextGrid;
+      if (!showAll) {
+        // A payee with a bill this year but no payments still gets a row (zero totals).
+        const have = new Set(nextGrid.rows.map((r) => r.payee_id));
+        const missing = new Set(
+          billStatuses.map((st) => st.payee_id).filter((id) => !have.has(id)),
+        );
+        if (missing.size > 0) {
+          const extra = (await repos.payees.list())
+            .filter((p) => missing.has(p.id))
+            .map((p) => ({
+              payee_id: p.id,
+              payee_name: p.name,
+              payee_archived: p.archived,
+              row_total_cents: 0,
+              cells: Array.from({ length: 12 }, (_, i) => ({
+                month: i + 1,
+                total_cents: 0,
+                payments: [],
+              })),
+            }));
+          shown = {
+            ...nextGrid,
+            rows: [...nextGrid.rows, ...extra].sort(
+              (a, b) => a.payee_name.localeCompare(b.payee_name) || a.payee_id - b.payee_id,
+            ),
+          };
+        }
+      }
+      setGrid(shown);
       setError(null);
     } catch (e) {
       setGrid(null);
@@ -156,7 +222,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     } finally {
       setLoadState("idle");
     }
-  }, [repos, year, showAll]);
+  }, [repos, year, showAll, refreshStatuses]);
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
@@ -325,6 +391,16 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   function changeYear(next: number) {
     setYear(next);
     setSelectedCell(null);
+    setBillPanel(null);
+    setMatchAllOpen(false);
+  }
+
+  function billChanged() {
+    void refreshStatuses();
+  }
+
+  function billNotice(message: string, warning?: string) {
+    setStatus(warning ? `${message} ${warning}` : message);
   }
 
   return (
@@ -356,6 +432,29 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
           </div>
         }
       />
+
+      {billsRepo && (
+        <div className="bills-toolbar" role="group" aria-label="Bill files">
+          <Button
+            onClick={() => setUploadTarget({ payeeId: null, month: new Date().getMonth() + 1 })}
+          >
+            Upload bill file
+          </Button>
+          <Button onClick={() => setWizardOpen(true)}>Import from folder</Button>
+          <Button onClick={() => setCheckSignal((n) => n + 1)}>Check for new files</Button>
+          <Button onClick={() => setMatchAllOpen((v) => !v)}>Match all</Button>
+        </div>
+      )}
+      {billsRepo && (
+        <NewFilesNotice
+          repos={repos}
+          checkSignal={checkSignal}
+          onImported={(message) => {
+            billNotice(message);
+            billChanged();
+          }}
+        />
+      )}
 
       <Toast message={status} onDismiss={() => setStatus(null)} />
       {error && (
@@ -432,6 +531,25 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                             ))
                           )}
                         </button>
+                        {(() => {
+                          const st = statuses.get(
+                            `${row.payee_id}:${periodOf(grid.year, cell.month)}`,
+                          );
+                          if (!st) return null;
+                          return (
+                            <button
+                              type="button"
+                              className="bills-status-trigger"
+                              aria-label={`Bill ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}`}
+                              onClick={() => {
+                                setBillPanel({ payeeId: row.payee_id, month: cell.month });
+                                setMatchAllOpen(false);
+                              }}
+                            >
+                              <BillStatusMarker status={st} />
+                            </button>
+                          );
+                        })()}
                       </td>
                     );
                   })}
@@ -548,6 +666,19 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
             </ul>
           )}
 
+          {billsRepo && (
+            <div className="entity-actions-cell">
+              <Button
+                onClick={() => {
+                  setBillPanel({ payeeId: selectedCell.payeeId, month: selectedCell.month });
+                  setMatchAllOpen(false);
+                }}
+              >
+                Bill
+              </Button>
+            </div>
+          )}
+
           <form className="grid-cell-form" onSubmit={(event) => void handleAddPayment(event)}>
             <h3 className="grid-cell-form__title">Add payment</h3>
             <Field label="Date">
@@ -583,6 +714,60 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
             </div>
           </form>
         </Card>
+      )}
+
+      {billsRepo && matchAllOpen && (
+        <MatchAllView
+          repos={repos}
+          year={year}
+          onChanged={() => {
+            billChanged();
+            setPanelVersion((v) => v + 1);
+          }}
+          onClose={() => setMatchAllOpen(false)}
+        />
+      )}
+
+      {billsRepo && billPanel && grid && (
+        <BillMonthPanel
+          key={`${billPanel.payeeId}-${billPanel.month}-${year}-${panelVersion}`}
+          repos={repos}
+          payeeId={billPanel.payeeId}
+          payeeName={grid.rows.find((r) => r.payee_id === billPanel.payeeId)?.payee_name ?? "Payee"}
+          year={year}
+          month={billPanel.month}
+          onChanged={billChanged}
+          onNotice={(message) => setStatus(message)}
+          onUpload={() => setUploadTarget({ payeeId: billPanel.payeeId, month: billPanel.month })}
+          onClose={() => setBillPanel(null)}
+        />
+      )}
+
+      {billsRepo && uploadTarget && (
+        <BillUploadDialog
+          repos={repos}
+          initialPayeeId={uploadTarget.payeeId}
+          initialYear={year}
+          initialMonth={uploadTarget.month}
+          onClose={() => setUploadTarget(null)}
+          onSaved={(message, warning) => {
+            setUploadTarget(null);
+            billNotice(message, warning);
+            billChanged();
+            setPanelVersion((v) => v + 1);
+          }}
+        />
+      )}
+
+      {billsRepo && wizardOpen && (
+        <BackfillWizard
+          repos={repos}
+          onClose={() => setWizardOpen(false)}
+          onImported={() => {
+            billChanged();
+            setPanelVersion((v) => v + 1);
+          }}
+        />
       )}
 
       <ConfirmDialog

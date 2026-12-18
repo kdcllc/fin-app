@@ -182,6 +182,9 @@ describe("bank details privacy: agent tools", () => {
     get_transaction: { id: -1 }, // replaced with the real id below
     account_balance: { account_id: -1 }, // replaced with the real id below
     recurring_bills: {},
+    bills_list: {},
+    documents_search: { query: "x" },
+    insurance_policies_list: {},
     find_anomalies: { date_range: { year: 2025 } },
     run_readonly_sql: { sql: "SELECT * FROM v_ai_accounts" },
     list_customers: {},

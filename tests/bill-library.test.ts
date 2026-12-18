@@ -9,6 +9,8 @@ import {
   BillLibraryError,
   MAX_OCR_PAGES,
   findUnindexedLibraryFiles,
+  indexLibraryBillFile,
+  indexLibraryInsuranceFile,
   readDocumentPages,
   rewriteIndexes,
   scanBackfillSource,
@@ -264,6 +266,144 @@ describe("storeInsuranceDocument", () => {
     expect(r.document.page_count).toBe(2);
     expect(r.document.pages_unread).toBe(1);
     expect(r.warning).toBeUndefined();
+  });
+});
+
+describe("document fields and in-place indexing", () => {
+  let t: TestDb;
+  beforeEach(() => {
+    t = openTestDb();
+  });
+  afterEach(() => t.close());
+
+  it("storeBillDocument saves documentFields on the document row", async () => {
+    const payee = await t.repos.payees.insert({ name: "Northwind Power" });
+    route({
+      bills_archive_file: () => archived("bills/Northwind Power/2026/03-2026-payment.pdf"),
+      pdf_extract_text: () => pdfDoc(["Paid 45.67"]),
+      bills_write_index: () => undefined,
+    });
+    const r = await storeBillDocument(t.repos, {
+      payeeId: payee.id,
+      period: "2026-03",
+      kind: "payment",
+      source: "upload",
+      file: { path: "/in/paid.pdf" },
+      documentFields: { amountCents: 4567, docDate: "2026-03-12" },
+    });
+    expect(r.document.amount_cents).toBe(4567);
+    expect(r.document.doc_date).toBe("2026-03-12");
+  });
+
+  it("indexLibraryBillFile reads pages from the absolute path and records in place", async () => {
+    const payee = await t.repos.payees.insert({ name: "Northwind Power" });
+    const entry = {
+      area: "bills" as const,
+      relativePath: "bills/Northwind Power/2026/03-2026-statement.pdf",
+      sha256: SHA,
+      absolutePath: "/book/bills/Northwind Power/2026/03-2026-statement.pdf",
+    };
+    let readPath: unknown;
+    route({
+      pdf_extract_text: (a) => {
+        readPath = a?.path;
+        return pdfDoc(["Total due 12.00", "Second page"]);
+      },
+      bills_write_index: (a) => expect(a?.area).toBe("bills"),
+    });
+    const r = await indexLibraryBillFile(t.repos, entry, {
+      payeeId: payee.id,
+      period: "2026-03",
+      kind: "statement",
+    });
+    expect(readPath).toBe(entry.absolutePath);
+    expect(r.added).toBe(true);
+    expect(invokeMock.mock.calls.some(([cmd]) => cmd === "bills_archive_file")).toBe(false);
+    const [doc] = await t.db.select<{
+      source: string;
+      sha256: string;
+      archived_path: string;
+      page_count: number | null;
+    }>("SELECT source, sha256, archived_path, page_count FROM bill_documents");
+    expect(doc).toEqual({
+      source: "sync",
+      sha256: SHA,
+      archived_path: entry.relativePath,
+      page_count: 2,
+    });
+    const id = (await t.db.select<{ id: number }>("SELECT id FROM bill_documents"))[0].id;
+    expect(await t.repos.bills.listPages("bill", id)).toHaveLength(2);
+  });
+
+  it("indexLibraryBillFile still records the file as Text not read when reading fails", async () => {
+    const payee = await t.repos.payees.insert({ name: "Northwind Power" });
+    route({
+      pdf_extract_text: () => {
+        throw new Error("corrupt pdf");
+      },
+      bills_write_index: () => undefined,
+    });
+    const r = await indexLibraryBillFile(
+      t.repos,
+      {
+        area: "bills",
+        relativePath: "bills/Northwind Power/2026/03-2026-statement.pdf",
+        sha256: SHA,
+        absolutePath: "/book/bills/Northwind Power/2026/03-2026-statement.pdf",
+      },
+      { payeeId: payee.id, period: "2026-03", kind: "statement" },
+    );
+    expect(r.warning).toContain("corrupt pdf");
+    const rows = await t.db.select<{ pages_unread: number; page_count: number | null }>(
+      "SELECT pages_unread, page_count FROM bill_documents",
+    );
+    expect(rows).toEqual([{ pages_unread: 1, page_count: null }]);
+  });
+
+  it("indexLibraryInsuranceFile stores pages in place and a read failure still records the file", async () => {
+    const policy = await t.repos.insurance.createPolicy({
+      insurer: "Acme Mutual",
+      label: "Home",
+      term_start: "2026-01-01",
+      term_end: "2026-12-31",
+    });
+    route({
+      pdf_extract_text: (a) => {
+        if (String(a?.path).endsWith("bad.pdf")) throw new Error("corrupt pdf");
+        return pdfDoc(["Policy text"]);
+      },
+      bills_write_index: (a) => expect(a?.area).toBe("insurance"),
+    });
+    const base = { area: "insurance" as const, sha256: SHA };
+    await indexLibraryInsuranceFile(
+      t.repos,
+      {
+        ...base,
+        relativePath: "insurance/Acme Mutual/Home/policy.pdf",
+        absolutePath: "/book/insurance/Acme Mutual/Home/policy.pdf",
+      },
+      { policyId: policy.id, kind: "policy" },
+    );
+    const r = await indexLibraryInsuranceFile(
+      t.repos,
+      {
+        ...base,
+        sha256: "b".repeat(64),
+        relativePath: "insurance/Acme Mutual/Home/bad.pdf",
+        absolutePath: "/book/insurance/Acme Mutual/Home/bad.pdf",
+      },
+      { policyId: policy.id, kind: "other" },
+    );
+    expect(r.warning).toContain("corrupt pdf");
+    const rows = await t.db.select<{
+      source: string;
+      page_count: number | null;
+      pages_unread: number;
+    }>("SELECT source, page_count, pages_unread FROM insurance_documents ORDER BY id");
+    expect(rows).toEqual([
+      { source: "sync", page_count: 1, pages_unread: 0 },
+      { source: "sync", page_count: null, pages_unread: 1 },
+    ]);
   });
 });
 

@@ -88,6 +88,8 @@ pub struct LibraryScanEntry {
     pub area: &'static str,
     pub relative_path: String,
     pub sha256: String,
+    /// Canonical absolute path (checked by `guard_library_path`), so the app can read the text.
+    pub absolute_path: String,
 }
 
 /// The book folder, or the "No book is open" error.
@@ -306,6 +308,7 @@ fn walk_library(
                 area,
                 relative_path: rel_string(&rel),
                 sha256: sha,
+                absolute_path: String::new(),
             });
         }
     }
@@ -317,6 +320,16 @@ pub(crate) fn scan_library_in(book_dir: &Path) -> Result<Vec<LibraryScanEntry>, 
     for area in AREAS {
         walk_library(area, &book_dir.join(area), &mut Vec::new(), &mut out)?;
     }
+    // Same guard as opening a file: only paths inside the area folder get an absolute path.
+    out.retain_mut(
+        |entry| match guard_library_path(book_dir, &entry.relative_path) {
+            Ok(abs) => {
+                entry.absolute_path = abs.to_string_lossy().into_owned();
+                true
+            }
+            Err(_) => false,
+        },
+    );
     Ok(out)
 }
 

@@ -386,6 +386,7 @@ export * from "./agent-business-tools";
 export * from "./business-actions";
 export * from "./statement-archive-names";
 export * from "./bank-details";
+export * from "./agent-bill-tools";
 export { createBankDetailsRepo };
 export type { BankDetailsRepo };
 export { createTaxLinesRepo, resolveEffectiveTaxLines };

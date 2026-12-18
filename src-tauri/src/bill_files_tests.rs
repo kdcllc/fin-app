@@ -208,6 +208,15 @@ fn scan_library_excludes_index_and_lists_hashes() {
         ]
     );
     assert_eq!(got[0].sha256.len(), 64);
+    let book_canon = fs::canonicalize(&book).unwrap();
+    for e in &got {
+        let abs = Path::new(&e.absolute_path);
+        assert!(abs.is_absolute() && abs.is_file(), "{abs:?}");
+        assert!(abs.starts_with(&book_canon), "{abs:?}");
+        assert!(e
+            .absolute_path
+            .ends_with(e.relative_path.rsplit('/').next().unwrap()));
+    }
     assert!(scan_library_in(&root.join("empty")).unwrap().is_empty());
     let _ = fs::remove_dir_all(root);
 }

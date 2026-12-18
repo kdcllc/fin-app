@@ -165,3 +165,130 @@
   margin: 0;
   font-size: var(--text-base);
 }
+
+.bills-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.bills-status-trigger {
+  display: block;
+  margin-top: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bills-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: baseline;
+}
+
+.bills-status--overdue {
+  color: var(--color-negative);
+  font-weight: 600;
+}
+
+.bills-status--paid {
+  color: var(--color-positive);
+}
+
+.bills-status__docs {
+  color: var(--color-text-muted);
+}
+
+.bills-panel {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: var(--space-3);
+}
+
+.bills-panel__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.bills-panel__title,
+.bills-panel-section__title {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.bills-panel__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.bills-panel__fields dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bills-panel__fields dd {
+  margin: 0;
+}
+
+.bills-doc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.bills-doc-list__item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.bills-suggestions {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.bills-suggestions th,
+.bills-suggestions td {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.bills-confidence--high {
+  font-weight: 600;
+}
+
+.bills-snippet {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bills-upload,
+.bills-upload__review {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.bills-wizard__row {
+  margin: 0 0 var(--space-3);
+}
