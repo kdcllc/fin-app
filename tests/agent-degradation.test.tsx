@@ -159,6 +159,7 @@ const PAGE_HEADINGS: [nav: string, heading: string][] = [
   ["Accounts", "Accounts"],
   ["Bills Grid", "Bills Grid"],
   ["Payments", "Payments"],
+  ["Search", "Search"],
   ["Reports", "Reports"],
   ["Ask", "Ask"],
   ["Proposals", "Proposals"],
