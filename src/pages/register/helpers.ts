@@ -6,9 +6,14 @@ import {
   TransactionNotFoundError,
   UnbalancedTransactionError,
   ValidationError,
+  matchesSearchWords,
+  parseSearchAmount,
   type AccountType,
   type LedgerAccount,
+  type Payee,
+  type RegisterRow,
 } from "../../core";
+import { formatCents } from "../../ui-format";
 
 export function toUiErrorMessage(error: unknown): string {
   if (error instanceof DatabaseLockedError) {
@@ -85,4 +90,36 @@ export function hasCheckColumn(account: { type: AccountType; subtype: string | n
 /** First day of the month of an ISO date (`YYYY-MM-DD`). */
 export function firstOfMonth(isoDate: string): string {
   return `${isoDate.slice(0, 7)}-01`;
+}
+
+/**
+ * True when a register row matches the find text: every word must be in the payee, the
+ * transaction or split memos, the check number, the Transfer label, the name or path of an
+ * account on its splits, or the shown amount; text that is a whole amount also matches a row
+ * whose amount column equals it. Case- and accent-insensitive; blank text matches every row.
+ */
+export function registerRowMatches(
+  row: RegisterRow,
+  text: string,
+  payeesById: ReadonlyMap<number, Payee>,
+  accountsById: Map<number, LedgerAccount>,
+): boolean {
+  if (text.trim() === "") return true;
+  const amount = parseSearchAmount(text);
+  if (amount !== null && Math.abs(amount) === Math.abs(row.amount_cents)) return true;
+  const fields: Array<string | null | undefined> = [
+    row.payee_id === null ? null : payeesById.get(row.payee_id)?.name,
+    row.memo,
+    row.check_number,
+    row.counterpart,
+    formatCents(Math.abs(row.amount_cents)),
+  ];
+  for (const split of row.transaction.splits) {
+    fields.push(split.memo);
+    const account = accountsById.get(split.account_id);
+    if (account === undefined) continue;
+    const path = accountPath(account, accountsById);
+    fields.push(account.name, path, path.replace(/ : /g, ":"));
+  }
+  return matchesSearchWords(text, fields);
 }
