@@ -1,5 +1,5 @@
 // Drive the real fin-app window over WebDriver (tauri-driver -> WebKitWebDriver) and save the
-// nine site screenshots. Started by capture.sh, which owns the display, the isolated HOME/XDG
+// ten site screenshots. Started by capture.sh, which owns the display, the isolated HOME/XDG
 // dirs, the demo book and every process; this file only talks HTTP to tauri-driver.
 //
 // Usage: node capture.mjs <tauri-driver url> <app binary> <output dir>
@@ -87,6 +87,13 @@ async function clickTab(label) {
     label,
   );
   if (!ok) throw new Error(`no visible tab "${label}"`);
+}
+
+/** Type into the field that matches a CSS selector (WebDriver keys, so React sees input events). */
+async function typeInto(css, text) {
+  const found = await wd("POST", s("/element"), { using: "css selector", value: css });
+  const id = Object.values(found)[0];
+  await wd("POST", s(`/element/${id}/value`), { text });
 }
 
 async function shot(name) {
@@ -179,7 +186,22 @@ async function main() {
   );
   await shot("reconcile");
 
-  // Reports, Statements (import history), Invoices.
+  // Search: every transaction for one invented payee, newest first.
+  await sidebar("Search");
+  await waitFor(
+    "the search box",
+    `${VISIBLE} return shown(document.querySelector('input[name="transaction-search"]'));`,
+  );
+  await typeInto('input[name="transaction-search"]', "Fresh Market");
+  await waitFor(
+    "search results",
+    `${VISIBLE}
+     const grid = document.querySelector('[aria-label="Search results"]');
+     return shown(grid) && grid.innerText.includes("Fresh Market");`,
+  );
+  await shot("search");
+
+  // Reports, Import (the one Import page with the statement history), Invoices.
   await sidebar("Reports");
   await waitFor(
     "the report chart",
@@ -187,9 +209,12 @@ async function main() {
   );
   await shot("reports");
 
-  await sidebar("Statements");
-  await waitFor("the import history", `return document.body.innerText.includes("example-visa-");`);
-  await shot("statements");
+  await sidebar("Import");
+  await waitFor(
+    "the Import page with its history",
+    `return document.body.innerText.includes("Choose file") && document.body.innerText.includes("example-visa-");`,
+  );
+  await shot("import");
 
   await sidebar("Invoices");
   await waitFor(

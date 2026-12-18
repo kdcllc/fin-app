@@ -11,8 +11,9 @@ for prerequisites and options.
 | `accounts.png`         | Accounts                                                               |
 | `register.png`         | Register (Sample Bank Checking, a split loan payment expanded)         |
 | `reconcile.png`        | Reconcile (a statement in progress)                                    |
+| `search.png`           | Search (every transaction for one payee)                               |
 | `reports.png`          | Reports                                                                |
-| `statements.png`       | Statements (import history with an imported card statement)            |
+| `import.png`           | Import (the one Import page with the statement import history)         |
 | `invoices.png`         | Invoices                                                               |
 | `business-reports.png` | Business Reports (Profit & loss for Sample Studio LLC)                 |
 | `manage-entities.png`  | Manage Entities (Categories grouped by purpose, details pane)          |

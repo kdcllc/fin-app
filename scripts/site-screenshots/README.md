@@ -1,6 +1,6 @@
 # Site screenshots
 
-Regenerates the nine screenshots the website shows (`site/screenshots/*.png`) from the real
+Regenerates the ten screenshots the website shows (`site/screenshots/*.png`) from the real
 fin-app desktop app, running on a **fictitious demo book** that the script builds from
 scratch. It never opens a real book.
 
@@ -13,7 +13,7 @@ npm ci                                   # once
 scripts/site-screenshots/capture.sh
 ```
 
-That overwrites these nine files in `site/screenshots/` (1600×1000, light theme), in the order
+That overwrites these ten files in `site/screenshots/` (1600×1000, light theme), in the order
 they are captured:
 
 | File                   | What it shows                                                                                                                                                            |
@@ -21,8 +21,9 @@ they are captured:
 | `accounts.png`         | Accounts: the account tree and balances, Sample Bank Checking selected.                                                                                                  |
 | `register.png`         | The checking Register with the Check # column (numbered checks) and a split auto-loan payment open in the split editor.                                                  |
 | `reconcile.png`        | Reconcile: the in-progress checking statement, most lines ticked, two still open.                                                                                        |
+| `search.png`           | Search: every transaction for the payee Fresh Market across the book, newest first.                                                                                      |
 | `reports.png`          | Reports: "Where the money goes" for the calendar year, with its chart.                                                                                                   |
-| `statements.png`       | Statements: the import history with the Example Visa CSV statement.                                                                                                      |
+| `import.png`           | Import: the one Import page with Choose file and the statement import history (the Example Visa CSV statement) below it.                                                 |
 | `invoices.png`         | Invoices: Sample Studio LLC's invoices, paid, partly paid, overdue, open, void and draft.                                                                                |
 | `business-reports.png` | Business Reports, Profit & loss (cash basis): income and expense bars by month, income by source, expenses by category.                                                  |
 | `manage-entities.png`  | Manage Entities, Categories: grouped by purpose (Sample Studio LLC, Personal folded, Needs review), with the transactions of Software Subscriptions in the details pane. |
@@ -84,11 +85,11 @@ everything in it:
    produces an answer. The run fails if the port is already taken (for example by a real
    Ollama); the stub is stopped with the other process groups.
 5. **Capture** (`capture.mjs`) — `tauri-driver` + `WebKitWebDriver` drive the real app window
-   at 1600×1000 and takes the nine screenshots in the table above. Each step waits for content
+   at 1600×1000 and takes the ten screenshots in the table above. Each step waits for content
    from its own page (pages left open in tabs stay mounted but hidden, so it checks that the
    element is visible). Ask only opens the saved chat and waits for the ready badge with the
    demo model; nothing is typed or sent.
-6. **Publish** — only when all nine captures succeed are they copied to `site/screenshots/`.
+6. **Publish** — only when all ten captures succeed are they copied to `site/screenshots/`.
 
 On exit the script stops only the process groups it started (Xvfb, the Ollama stub, the app,
 tauri-driver and its WebKitWebDriver) and deletes the temp dir unless `--keep` was given. If a capture fails it

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate the nine site screenshots (site/screenshots/*.png) from a FICTITIOUS demo book.
+# Regenerate the ten site screenshots (site/screenshots/*.png) from a FICTITIOUS demo book.
 #
 #   scripts/site-screenshots/capture.sh [--book <path>] [--rebuild] [--keep]
 #
@@ -14,7 +14,7 @@
 #      answer) so Ask shows its ready state; it fails if that port is already taken.
 #   5. Relaunches the app under tauri-driver + WebKitWebDriver at 1600x1000, light theme,
 #      visits each page and saves the PNGs, then copies them to site/screenshots/ only when
-#      all nine were captured (a failure leaves site/screenshots/ untouched).
+#      all ten were captured (a failure leaves site/screenshots/ untouched).
 #
 # Options:
 #   --book <path>  Book file to create. Relative paths are taken inside the temp dir; any
@@ -33,7 +33,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$REPO/scripts/site-screenshots"
 APP_BIN="$REPO/src-tauri/target/debug/fin-app"
 OUT_DIR="$REPO/site/screenshots"
-SHOTS=(accounts register reconcile reports statements invoices business-reports manage-entities ask)
+SHOTS=(accounts register reconcile search reports import invoices business-reports manage-entities ask)
 
 BOOK_ARG=""
 REBUILD=0
