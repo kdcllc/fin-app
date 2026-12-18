@@ -39,6 +39,7 @@ import { ModuleSlot } from "../modules/ModuleSlot";
 import { INSTALLED_MODULES } from "../modules/installed";
 import { settingsSections } from "../modules/registry";
 import type { OpenPage, PageParams } from "../modules/types";
+import { GnuCashSetupSection } from "./gnucash/GnuCashSetupSection";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import {
   closeSharedBook,
@@ -58,6 +59,7 @@ const SETTINGS_TABS: TabItem[] = [
   { id: "updates", label: "Updates" },
   { id: "shared-book", label: "Shared book" },
   { id: "ai", label: "AI assistant" },
+  { id: "gnucash", label: "GnuCash" },
 ];
 
 /** Reads the tab a page-open request names; null when it names none. */
@@ -898,6 +900,21 @@ export function SettingsPage({
             aria-label="AI assistant"
           >
             <AiSettingsSection />
+          </section>
+        </TabPanel>
+
+        <TabPanel idPrefix={TABS_PREFIX} id="gnucash" selected={tab === "gnucash"}>
+          <section
+            id="settings-gnucash"
+            className="settings-section"
+            tabIndex={-1}
+            aria-label="GnuCash"
+          >
+            {repos !== undefined ? (
+              <GnuCashSetupSection repos={repos} />
+            ) : (
+              <InlineAlert tone="info">GnuCash setup needs an open book.</InlineAlert>
+            )}
           </section>
         </TabPanel>
 
