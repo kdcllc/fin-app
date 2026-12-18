@@ -6,11 +6,15 @@ captured from the real app running on a fictitious demo book (never a real one) 
 the repository root — see [scripts/site-screenshots/README.md](../../scripts/site-screenshots/README.md)
 for prerequisites and options.
 
-| File             | Page                                                           |
-| ---------------- | -------------------------------------------------------------- |
-| `accounts.png`   | Accounts                                                       |
-| `register.png`   | Register (Sample Bank Checking, a split loan payment expanded) |
-| `reconcile.png`  | Reconcile (a statement in progress)                            |
-| `reports.png`    | Reports                                                        |
-| `statements.png` | Statements (import history with an imported card statement)    |
-| `invoices.png`   | Invoices                                                       |
+| File                   | Page                                                                   |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `accounts.png`         | Accounts                                                               |
+| `register.png`         | Register (Sample Bank Checking, a split loan payment expanded)         |
+| `reconcile.png`        | Reconcile (a statement in progress)                                    |
+| `search.png`           | Search (every transaction for one payee)                               |
+| `reports.png`          | Reports                                                                |
+| `import.png`           | Import (the one Import page with the statement import history)         |
+| `invoices.png`         | Invoices                                                               |
+| `business-reports.png` | Business Reports (Profit & loss for Sample Studio LLC)                 |
+| `manage-entities.png`  | Manage Entities (Categories grouped by purpose, details pane)          |
+| `ask.png`              | Ask (a saved chat about the demo book; local model stub, nothing sent) |

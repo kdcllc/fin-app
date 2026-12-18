@@ -100,8 +100,9 @@
             <div>
               <h3>Bring your history</h3>
               <p>
-                Import bank statements, QuickBooks exports, an old tracker workbook and GnuCash
-                books. Lines that can't be read are listed, never dropped.
+                Open the Import page and choose a bank statement, QuickBooks exports, an old tracker
+                workbook or a GnuCash book. fin-app works out what the file is, and lines that can't
+                be read are listed, never dropped.
               </p>
               <p class="pillar__more">
                 <a href="switch-from-quickbooks.html">Switching from QuickBooks?</a>
@@ -122,14 +123,34 @@
                   <h4>Ledger and register</h4>
                   <p>
                     Bank, card and loan accounts in one tree, with a register for splits, running
-                    balances and cleared or reconciled marks.
+                    balances and cleared or reconciled marks. Bank registers have a check number
+                    column, and you can close an account you no longer use and reopen it later.
+                  </p>
+                </li>
+                <li>
+                  <h4>Search every transaction</h4>
+                  <p>
+                    The Search page looks through every account by payee, memo, check number,
+                    category or amount, with date and amount filters, and opens a result in its
+                    register. Find in register narrows one account's lines, and Ctrl+F (Cmd+F on a
+                    Mac) gets you to either.
                   </p>
                 </li>
                 <li>
                   <h4>Statement import</h4>
                   <p>
-                    OFX, QFX, CSV and PDF statements, with OCR for scans. Review every line first;
-                    duplicates are flagged and can be linked instead of imported twice.
+                    One Import page for every file: choose an OFX, QFX, CSV or PDF statement, with
+                    OCR for scans, and fin-app shows what it found. Review every line first;
+                    duplicates are flagged and can be linked instead of imported twice. Payees are
+                    matched to the ones you already have, and each line shows money in or out.
+                  </p>
+                </li>
+                <li>
+                  <h4>Categories and payees</h4>
+                  <p>
+                    Manage Entities shows a payee, account or category with its transactions beside
+                    the list. Categories are grouped by purpose, personal or one of your businesses,
+                    and you can move transactions to another category or merge two, with Undo.
                   </p>
                 </li>
                 <li>
@@ -164,6 +185,9 @@
                   <p>
                     Hourly, item and expense lines with tax and discount, generated as PDF and XLSX.
                     Credit notes, write-offs and recurring invoices, for one or more businesses.
+                    Send invoices, estimates, reminders and statements from Outlook with the PDF
+                    attached, after a one-time setup with Microsoft, or open them in your own mail
+                    program.
                   </p>
                 </li>
                 <li>
@@ -189,10 +213,11 @@
                   </p>
                 </li>
                 <li>
-                  <h4>1099 and business reports</h4>
+                  <h4>Business reports</h4>
                   <p>
-                    Revenue invoiced vs collected, a 1099 reconciliation and a year-end income
-                    summary, exported to CSV or XLSX.
+                    Profit and loss and expenses for each business, with graphs and CSV, Excel and
+                    PDF export. Also revenue invoiced vs collected, a 1099 reconciliation and a
+                    year-end income summary, exported to CSV or XLSX.
                   </p>
                 </li>
               </ul>
@@ -205,19 +230,28 @@
               <h4>Ask, privately</h4>
               <p>
                 Chat with a local <a href="https://ollama.com">Ollama</a> model about your book.
-                Cloud models are refused, and any change it proposes waits for your approval.
+                Start from an example question or attach PDF, Excel, CSV and other files, which are
+                read on your computer. Cloud models are refused, and any change it proposes waits
+                for your approval.
               </p>
             </article>
             <article class="card">
               <h4>GnuCash friendly</h4>
               <p>
-                Import a whole GnuCash book once, or link one and map its accounts. GnuCash books
-                are only ever read.
+                Choose a GnuCash book on the Import page for a full import or a date range, or link
+                one and map its accounts in Settings → GnuCash. GnuCash books are only ever read.
               </p>
             </article>
             <article class="card">
               <h4>Tax lines</h4>
-              <p>Assign tax lines to accounts and export a TXF file for the year.</p>
+              <p>
+                Choose which expense categories count as business, add tax categories from your
+                business's tax form, and export a TXF file for the year.
+              </p>
+            </article>
+            <article class="card">
+              <h4>Help built in</h4>
+              <p>A searchable Help page in the sidebar works offline and covers every import.</p>
             </article>
           </div>
         </div>
@@ -230,12 +264,14 @@
             <figure class="shot">
               <img
                 src="screenshots/register.png"
-                alt="The Register page: one account's transactions with a running balance and a split expanded"
+                alt="The Register page: a checking account's transactions with check numbers, a running balance and a split expanded"
                 width="1600"
                 height="1000"
                 loading="lazy"
               />
-              <figcaption>Register: inline editing, splits and a running balance.</figcaption>
+              <figcaption>
+                Register: inline editing, splits, check numbers and a running balance.
+              </figcaption>
             </figure>
             <figure class="shot">
               <img
@@ -249,6 +285,16 @@
             </figure>
             <figure class="shot">
               <img
+                src="screenshots/search.png"
+                alt="The Search page listing every Fresh Market transaction across the book, newest first"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>Search: every transaction for a payee, across all accounts.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img
                 src="screenshots/reports.png"
                 alt="The Reports page showing spending by category"
                 width="1600"
@@ -259,13 +305,15 @@
             </figure>
             <figure class="shot">
               <img
-                src="screenshots/statements.png"
-                alt="The Statements page at the review step of a bank statement import"
+                src="screenshots/import.png"
+                alt="The Import page with a Choose file button and the history of imported statements"
                 width="1600"
                 height="1000"
                 loading="lazy"
               />
-              <figcaption>Statements: review every line before it's committed.</figcaption>
+              <figcaption>
+                Import: one page for every file, with each import kept in a history.
+              </figcaption>
             </figure>
             <figure class="shot">
               <img
@@ -276,6 +324,40 @@
                 loading="lazy"
               />
               <figcaption>Invoices: issue, track and record payments.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img
+                src="screenshots/business-reports.png"
+                alt="The Business Reports page: profit and loss by month with income, expenses and profit"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>
+                Business Reports: profit and loss, with CSV, Excel and PDF export.
+              </figcaption>
+            </figure>
+            <figure class="shot">
+              <img
+                src="screenshots/manage-entities.png"
+                alt="Manage Entities: categories grouped by business, Personal and Needs review, with one category's transactions beside the list"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>
+                Manage Entities: categories by purpose, with their transactions.
+              </figcaption>
+            </figure>
+            <figure class="shot">
+              <img
+                src="screenshots/ask.png"
+                alt="The Ask page: a saved chat answering how much was spent on groceries last month"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>Ask: questions about your book, answered by a local model.</figcaption>
             </figure>
           </div>
         </div>
@@ -370,16 +452,15 @@
               <p>
                 On the Accounts page, add your bank, card and loan accounts with their opening
                 balances. You can also keep each account's routing and account numbers there. Coming
-                from GnuCash? Use GnuCash → Full import instead. Coming from QuickBooks? Use the
-                QuickBooks page (see
+                from GnuCash or QuickBooks? Choose its file on the Import page instead (see
                 <a href="switch-from-quickbooks.html">Switching from QuickBooks</a>).
               </p>
             </li>
             <li>
               <h3>Import a statement</h3>
               <p>
-                On the Statements page, pick the OFX, QFX, CSV or PDF file from your bank, review
-                the lines, and commit them.
+                On the Import page, click Choose file and pick the OFX, QFX, CSV or PDF file from
+                your bank. fin-app works out what it is; review the lines and import them.
               </p>
             </li>
             <li>

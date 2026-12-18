@@ -1,6 +1,6 @@
 # Site screenshots
 
-Regenerates the six screenshots the website shows (`site/screenshots/*.png`) from the real
+Regenerates the ten screenshots the website shows (`site/screenshots/*.png`) from the real
 fin-app desktop app, running on a **fictitious demo book** that the script builds from
 scratch. It never opens a real book.
 
@@ -13,9 +13,23 @@ npm ci                                   # once
 scripts/site-screenshots/capture.sh
 ```
 
-That overwrites `accounts.png`, `register.png`, `reconcile.png`, `reports.png`,
-`statements.png` and `invoices.png` in `site/screenshots/` (1600×1000, light theme). It takes
-well under a minute once the debug app is built; the first run builds it
+That overwrites these ten files in `site/screenshots/` (1600×1000, light theme), in the order
+they are captured:
+
+| File                   | What it shows                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `accounts.png`         | Accounts: the account tree and balances, Sample Bank Checking selected.                                                                                                  |
+| `register.png`         | The checking Register with the Check # column (numbered checks) and a split auto-loan payment open in the split editor.                                                  |
+| `reconcile.png`        | Reconcile: the in-progress checking statement, most lines ticked, two still open.                                                                                        |
+| `search.png`           | Search: every transaction for the payee Fresh Market across the book, newest first.                                                                                      |
+| `reports.png`          | Reports: "Where the money goes" for the calendar year, with its chart.                                                                                                   |
+| `import.png`           | Import: the one Import page with Choose file and the statement import history (the Example Visa CSV statement) below it.                                                 |
+| `invoices.png`         | Invoices: Sample Studio LLC's invoices, paid, partly paid, overdue, open, void and draft.                                                                                |
+| `business-reports.png` | Business Reports, Profit & loss (cash basis): income and expense bars by month, income by source, expenses by category.                                                  |
+| `manage-entities.png`  | Manage Entities, Categories: grouped by purpose (Sample Studio LLC, Personal folded, Needs review), with the transactions of Software Subscriptions in the details pane. |
+| `ask.png`              | Ask: one saved chat about last month's groceries, opened from the chat list, ready with the stub's demo model. No question is sent.                                      |
+
+It takes well under a minute once the debug app is built; the first run builds it
 (`npx tauri build --debug --no-bundle`, several minutes).
 
 Options:
@@ -52,18 +66,32 @@ everything in it:
 3. **Seed** (`seed.ts`) — through the public core API (`src/core`), over a file-backed
    better-sqlite3 adapter: Sample Bank checking and savings, an Example Visa card, a Demo Auto
    Loan, income and expense accounts with opening balances; about three months of transactions
-   (split loan payments and grocery runs); one finished and one in-progress reconciliation of
-   the checking account; a CSV card statement imported through the statement-import pipeline;
-   and the business "Sample Studio LLC" with four customers (Acme Co, Globex Example Inc,
-   Initech Demo Ltd, Umbrella Sample Corp) and invoices that are paid, partly paid, overdue,
-   open, void and draft. Every name is made up; dates are relative to the day you run it;
+   (split loan payments and grocery runs), with check numbers (1041 onwards) on the coworking,
+   rent, utility and insurance payments from checking; one finished and one in-progress
+   reconciliation of the checking account; a CSV card statement imported through the
+   statement-import pipeline; the business "Sample Studio LLC" (single-member LLC, Schedule C)
+   with four expense categories set to it with their Schedule C lines (Coworking Space,
+   Software Subscriptions, Studio Supplies, Client Travel) and monthly spending on them, the
+   household categories set to Personal, and Household Supplies (fed by the imported
+   statement) left in Needs review; four customers (Acme Co, Globex Example Inc, Initech Demo
+   Ltd, Umbrella Sample Corp) and invoices that are paid, partly paid, overdue, open, void and
+   draft, every payment linked to a deposit in checking; and one saved Ask chat (a question and an answer whose figures come from the
+   imported statement). Every name is made up; dates are relative to the day you run it;
    money is integer cents.
-4. **Capture** (`capture.mjs`) — `tauri-driver` + `WebKitWebDriver` drive the real app window
-   at 1600×1000: Accounts, the checking Register with a split transaction expanded, Reconcile
-   (the in-progress statement), Reports, Statements (import history) and Invoices.
-5. **Publish** — only when all six captures succeed are they copied to `site/screenshots/`.
+4. **Ollama stub** (`ollama-stub.mjs`) — a Node built-ins server bound to `127.0.0.1:11434`
+   that answers only the metadata calls Ask's readiness check makes (`/api/version`,
+   `/api/tags`, `/api/show`, `/api/ps`) with one fictitious tool-capable model,
+   `demo-model:latest`. `/api/chat`, `/api/generate` and every other path get 404, so it never
+   produces an answer. The run fails if the port is already taken (for example by a real
+   Ollama); the stub is stopped with the other process groups.
+5. **Capture** (`capture.mjs`) — `tauri-driver` + `WebKitWebDriver` drive the real app window
+   at 1600×1000 and takes the ten screenshots in the table above. Each step waits for content
+   from its own page (pages left open in tabs stay mounted but hidden, so it checks that the
+   element is visible). Ask only opens the saved chat and waits for the ready badge with the
+   demo model; nothing is typed or sent.
+6. **Publish** — only when all ten captures succeed are they copied to `site/screenshots/`.
 
-On exit the script stops only the process groups it started (Xvfb, the app, tauri-driver and
-its WebKitWebDriver) and deletes the temp dir unless `--keep` was given. If a capture fails it
+On exit the script stops only the process groups it started (Xvfb, the Ollama stub, the app,
+tauri-driver and its WebKitWebDriver) and deletes the temp dir unless `--keep` was given. If a capture fails it
 leaves the existing screenshots alone and saves the page it got stuck on as `failure.png`
 (rerun with `--keep` to see it).
