@@ -68,8 +68,8 @@ export function useLinkBook(pickBookPath?: () => Promise<string | null>) {
   const clearLinkNotice = useCallback(() => setLinkNotice(null), []);
   const clearLinkError = useCallback(() => setLinkError(null), []);
 
-  /** Resolves true when a new book (sqlite3 or XML) was linked. */
-  async function chooseBook(): Promise<boolean> {
+  /** Opens the book picker; resolves the chosen path, or null when none was chosen or it failed. */
+  async function pickBook(): Promise<string | null> {
     setLinkError(null);
     setLinkNotice(null);
     setLinkLoading(true);
@@ -81,13 +81,25 @@ export function useLinkBook(pickBookPath?: () => Promise<string | null>) {
               multiple: false,
               directory: false,
               title: "Choose GnuCash book",
-              filters: [{ name: "GnuCash book", extensions: ["gnucash", "sqlite", "db", "sql"] }],
+              filters: [
+                { name: "GnuCash book", extensions: ["gnucash", "sqlite", "db", "sql", "xml"] },
+              ],
             })) as string | null);
+      return chosenPath ? chosenPath : null;
+    } catch (error) {
+      setLinkError(toUiErrorMessage(error));
+      return null;
+    } finally {
+      setLinkLoading(false);
+    }
+  }
 
-      if (!chosenPath) {
-        return false;
-      }
-
+  /** Probes the book at `chosenPath` and links it; resolves true when it (sqlite3 or XML) was linked. */
+  async function linkBook(chosenPath: string): Promise<boolean> {
+    setLinkError(null);
+    setLinkNotice(null);
+    setLinkLoading(true);
+    try {
       const nextProbe = await gnucashProbeBook(chosenPath);
       if (nextProbe.status === "xml") {
         const state = await updateGnucashBookState({ bookPath: chosenPath });
@@ -128,6 +140,12 @@ export function useLinkBook(pickBookPath?: () => Promise<string | null>) {
     }
   }
 
+  /** Picks and links a book in one step; resolves true when a new book was linked. */
+  async function chooseBook(): Promise<boolean> {
+    const chosenPath = await pickBook();
+    return chosenPath === null ? false : linkBook(chosenPath);
+  }
+
   return {
     bookState,
     setBookState,
@@ -142,6 +160,8 @@ export function useLinkBook(pickBookPath?: () => Promise<string | null>) {
     clearLinkNotice,
     clearLinkError,
     probing,
+    pickBook,
+    linkBook,
     chooseBook,
   };
 }

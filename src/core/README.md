@@ -37,6 +37,7 @@ etc. are forbidden and blocked by the `no-restricted-imports` rule in
   `account_bank_details` table (migration 0023) is never joined into a `v_ai_*` view, so the
   assistant cannot read bank details.
   `transaction-search.ts` contains no SQL — it lives in `repositories/transaction-search.ts`.
+  `import-detect.ts` is pure: it picks the importer for chosen files from their names, first bytes and QuickBooks parse result, with no SQL and no file access.
 - Business logic lives in TypeScript over the app-owned Rust SQLite backend
   (`src-tauri/src/db.rs`, a dumb executor). Other Rust commands are reserved
   for what genuinely needs Rust (xlsx parsing via `calamine`, GnuCash file

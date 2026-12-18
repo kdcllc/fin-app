@@ -162,3 +162,50 @@
 .import-page .ui-empty-state__description {
   max-inline-size: 70ch;
 }
+
+/* The one Import page: file choice, detected kind, step bar, embedded importer, history. */
+.import-hub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+}
+
+.import-hub .ui-page-header__subtitle,
+.import-hub .ui-empty-state__description {
+  max-inline-size: 70ch;
+}
+
+.import-hub__choose,
+.import-hub__found,
+.import-hub__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.import-hub__found {
+  justify-content: space-between;
+}
+
+.import-hub__line {
+  margin: 0;
+  min-width: 0;
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.import-hub__reason {
+  display: block;
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The embedded importer keeps its own layout; it only has to fit the page width. */
+.import-hub__importer {
+  min-width: 0;
+}

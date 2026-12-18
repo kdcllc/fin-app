@@ -95,8 +95,8 @@ describe("DashboardPage", () => {
         onOpenPage={onOpenPage}
       />,
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Import a bank statement" }));
-    expect(onOpenPage).toHaveBeenCalledWith("statements");
+    await userEvent.click(await screen.findByRole("button", { name: "Import a file" }));
+    expect(onOpenPage).toHaveBeenCalledWith("import");
   });
 
   it("hides the card once the book has a transaction, whatever year is shown", async () => {
@@ -117,7 +117,7 @@ describe("DashboardPage", () => {
       <DashboardPage repos={t.repos} initialYear={2026} initialMonth={1} onOpenPage={vi.fn()} />,
     );
     await screen.findByText(NO_DEFINITIONS);
-    expect(screen.queryByRole("button", { name: "Import a bank statement" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import a file" })).toBeNull();
   });
 
   async function addTransaction(t: TestDb) {
@@ -140,12 +140,10 @@ describe("DashboardPage", () => {
     render(
       <DashboardPage repos={t.repos} initialYear={2026} initialMonth={1} onOpenPage={vi.fn()} />,
     );
-    await screen.findByRole("button", { name: "Import a bank statement" });
+    await screen.findByRole("button", { name: "Import a file" });
     await addTransaction(t);
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Import a bank statement" })).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Import a file" })).toBeNull());
   });
 
   it("drops the card when the Dashboard is shown again", async () => {
@@ -159,12 +157,10 @@ describe("DashboardPage", () => {
         container: holder.appendChild(document.createElement("div")),
       },
     );
-    await screen.findByRole("button", { name: "Import a bank statement", hidden: true });
+    await screen.findByRole("button", { name: "Import a file", hidden: true });
     await addTransaction(t);
     holder.hidden = false;
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Import a bank statement" })).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Import a file" })).toBeNull());
     holder.remove();
   });
 
@@ -183,7 +179,7 @@ describe("DashboardPage", () => {
       <DashboardPage repos={repos} initialYear={2026} initialMonth={1} onOpenPage={vi.fn()} />,
     );
     await screen.findByText(NO_DEFINITIONS);
-    expect(screen.queryByRole("button", { name: "Import a bank statement" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import a file" })).toBeNull();
   });
 
   it("warns when there is no active payee to attach a recurring bill to", async () => {

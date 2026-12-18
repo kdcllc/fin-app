@@ -8,7 +8,8 @@ import { Button, Card, Money } from "../../components";
 
 export interface StatementOverviewProps {
   fileName: string;
-  onChangeFile: () => void;
+  /** Absent hides **Change file…** (the Import page chooses files itself). */
+  onChangeFile?: () => void;
   changeDisabled: boolean;
   /** null: nothing read yet. */
   lineCount: number | null;
@@ -57,11 +58,12 @@ export function StatementOverview({
       {fileName}
     </span>
   );
-  const changeButton = (
-    <Button disabled={changeDisabled} onClick={onChangeFile}>
-      Change file…
-    </Button>
-  );
+  const changeButton =
+    onChangeFile === undefined ? undefined : (
+      <Button disabled={changeDisabled} onClick={onChangeFile}>
+        Change file…
+      </Button>
+    );
 
   if (busy !== null) {
     return (

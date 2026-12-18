@@ -3,6 +3,16 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.24.0] - 2026-12-18
+
+### What's new
+- **One Import page for every file.** Click **Choose file** on **Import** and pick a bank statement (PDF, OFX, QFX or CSV), an Excel bills workbook, QuickBooks exports or a GnuCash book. fin-app works out what the file is and shows it, such as "Bank statement · PDF". If it guessed wrong, click **Not right?** and choose the right kind.
+- **The right importer runs on the same page**, under one step bar: Choose file, Check, Review, Done. Nothing is saved until you confirm, as before. Your statement import history and Undo are at the bottom of the page.
+- **Statements, GnuCash and QuickBooks are no longer in the sidebar.** Everything they did is on Import, and old links to those pages open Import.
+- **GnuCash setup moved to Settings.** **Link book** and **Account mapping** are on the new **GnuCash** tab in Settings. A GnuCash book picked on Import offers **Full import** or **Import a date range**.
+- **fin-app asks before you switch GnuCash books.** Picking a different book from the one already linked asks first, because your saved mappings and earlier imports belong to the linked book.
+- **Several QuickBooks exports can be picked together.** Other files are imported one at a time. Invoice imports stay on the Invoices page.
+
 ## [0.23.0] - 2026-12-18
 
 ### What's new

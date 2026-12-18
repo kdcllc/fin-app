@@ -91,7 +91,8 @@ import { ChatPage } from "../../src/pages/ChatPage";
 import { ImportPage } from "../../src/pages/ImportPage";
 import { StatementsPage } from "../../src/pages/StatementsPage";
 import { EntityManagementPage } from "../../src/pages/EntityManagementPage";
-import { GnuCashPage } from "../../src/pages/GnuCashPage";
+import { GnuCashImportPanel } from "../../src/pages/gnucash/GnuCashImportPanel";
+import { GnuCashSetupSection } from "../../src/pages/gnucash/GnuCashSetupSection";
 import { HelpPage } from "../../src/pages/HelpPage";
 import { SettingsPage } from "../../src/pages/SettingsPage";
 import { ReconcilePage } from "../../src/pages/ReconcilePage";
@@ -140,7 +141,29 @@ const pages: PageCase[] = [
     render: () => <StatementsPage repos={repos} onBusyChange={noop} onReconcile={noop} />,
   },
   { name: "Manage Entities", render: () => <EntityManagementPage repos={repos} /> },
-  { name: "GnuCash", render: () => <GnuCashPage db={t.db} repos={repos} /> },
+  {
+    name: "GnuCash settings",
+    render: () => (
+      <section>
+        <h1>GnuCash settings</h1>
+        <GnuCashSetupSection repos={repos} />
+      </section>
+    ),
+  },
+  {
+    name: "GnuCash import",
+    render: () => (
+      <section>
+        <h1>Import</h1>
+        <GnuCashImportPanel
+          db={t.db}
+          repos={repos}
+          paths={["/tmp/sample-book.gnucash"]}
+          onStageChange={noop}
+        />
+      </section>
+    ),
+  },
   { name: "Help", render: () => <HelpPage repos={repos} params={null} onOpenPage={noop} /> },
   {
     name: "Settings",

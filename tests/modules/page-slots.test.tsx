@@ -290,7 +290,16 @@ describe("settings slots", () => {
       within(tabs())
         .getAllByRole("tab")
         .map((a) => a.textContent),
-    ).toEqual(["Appearance", "Backups", "Updates", "Shared book", "AI assistant", "Alpha", "Beta"]);
+    ).toEqual([
+      "Appearance",
+      "Backups",
+      "Updates",
+      "Shared book",
+      "AI assistant",
+      "GnuCash",
+      "Alpha",
+      "Beta",
+    ]);
     await user.click(within(tabs()).getByRole("tab", { name: "Beta" }));
     const section = screen.getByRole("region", { name: "Beta" });
     expect(section.id).toBe("settings-beta");

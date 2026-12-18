@@ -1,6 +1,8 @@
 /* GnuCash page (fintech card layout). */
 
-.gnucash-page {
+.gnucash-page,
+.gnucash-setup,
+.gnucash-import-panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -80,6 +82,8 @@
 }
 
 .gnucash-page .ui-page-header__subtitle,
-.gnucash-page .ui-empty-state__description {
+.gnucash-page .ui-empty-state__description,
+.gnucash-setup .ui-empty-state__description,
+.gnucash-import-panel .ui-empty-state__description {
   max-inline-size: 70ch;
 }
