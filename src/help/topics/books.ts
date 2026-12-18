@@ -62,7 +62,7 @@ export const BOOKS_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "Click **Search** in the sidebar, or press Ctrl+F (Cmd+F on a Mac) on any page that is not a register.",
-          "Type in **Search transactions**. It matches the payee, memo, check number, account or category name, and amounts such as 42.50. Every word you type must match somewhere. Capitals and accents do not matter.",
+          "Type in **Search transactions**. It matches the payee, memo, check number and account or category name. Every word you type must match somewhere. Capitals and accents do not matter. To find an amount, type only the amount, such as 42.50.",
           "Narrow the list with **From** and **To** dates, **Account or category**, **Amount from** and **Amount to**, and **Status**. **Clear** resets the text and every filter.",
           "To open a result, double-click its row, or select it and press Enter or click **Open in register**. The register of that account opens at the transaction.",
         ],

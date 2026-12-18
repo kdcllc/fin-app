@@ -3,6 +3,14 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.23.0] - 2026-12-18
+
+### What's new
+- **Search every transaction.** A new **Search** page in the Books group looks through all accounts and categories by payee, memo, split memo, check number, account or category name, or an amount such as 42.50. Narrow it with From and To dates, Account or category, Amount from and Amount to, and Status. The newest matches come first.
+- **Open a result where it lives.** Double-click a result, or press Enter or **Open in register**, and that account's register opens at the transaction, even when it is outside the register's dates.
+- **Find in register.** Each register has a **Find in register** box that narrows the lines of that account and says how many it shows. Running balances and totals stay the same.
+- **Ctrl+F (Cmd+F on a Mac)** opens Search, or goes to the register's find box inside a register tab.
+
 ## [0.22.0] - 2026-12-17
 
 ### What's new
