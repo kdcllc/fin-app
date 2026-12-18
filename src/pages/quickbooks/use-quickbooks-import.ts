@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useAccountChanges } from "../../account-changes";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -80,6 +80,11 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
+/** One key for a list of chosen files, in order. */
+function filesKey(files: ChosenFile[]): string {
+  return files.map((file) => file.path).join("\n");
+}
+
 function readErrorMessage(name: string, error: unknown): string {
   const message = toUiErrorMessage(error);
   return message.includes(name) ? message : `Could not read ${name}: ${message}`;
@@ -128,6 +133,12 @@ export function useQuickbooksImport({
   const [accountChoices, setAccountChoices] = useState<Record<string, AccountChoice>>({});
   const [duplicateActions, setDuplicateActions] = useState<Record<string, "import" | "link">>({});
   const [summary, setSummary] = useState<QuickbooksImportSummary | null>(null);
+  /** Files read before the review was asked for (`loadPaths`), with the files they belong to. */
+  const [preread, setPreread] = useState<{ key: string; inputs: QuickbooksFileInput[] } | null>(
+    null,
+  );
+  /** Bumped by every `loadPaths`, so a slower earlier read never lands on newer files. */
+  const loadSeq = useRef(0);
 
   const plan = review?.plan ?? null;
   const accountsByKey = new Map((plan?.accounts ?? []).map((account) => [account.key, account]));
@@ -240,13 +251,17 @@ export function useQuickbooksImport({
     setError(null);
     setBusy("reading");
     try {
-      const inputs: QuickbooksFileInput[] = [];
-      for (const file of files) {
-        try {
-          inputs.push(await (readFile ?? readQuickbooksFile)(file.path));
-        } catch (err) {
-          setError(readErrorMessage(file.name, err));
-          return;
+      let inputs: QuickbooksFileInput[] = [];
+      if (preread !== null && preread.key === filesKey(files)) {
+        inputs = preread.inputs;
+      } else {
+        for (const file of files) {
+          try {
+            inputs.push(await (readFile ?? readQuickbooksFile)(file.path));
+          } catch (err) {
+            setError(readErrorMessage(file.name, err));
+            return;
+          }
         }
       }
       const book = parseQuickbooksFiles(inputs);
@@ -327,6 +342,34 @@ export function useQuickbooksImport({
     setStep("pick");
   }
 
+  /**
+   * Starts over with these files and reads them at once (the Import page chose them). The review
+   * still waits for the mode and the date; it plans with the files read here.
+   */
+  async function loadPaths(paths: string[]) {
+    reset();
+    const seq = (loadSeq.current += 1);
+    setPreread(null);
+    const chosen = paths.map((path) => ({ path, name: baseName(path) }));
+    setFiles(chosen);
+    if (chosen.length === 0) return;
+    setBusy("reading");
+    try {
+      const inputs: QuickbooksFileInput[] = [];
+      for (const file of chosen) {
+        try {
+          inputs.push(await (readFile ?? readQuickbooksFile)(file.path));
+        } catch (err) {
+          if (seq === loadSeq.current) setError(readErrorMessage(file.name, err));
+          return;
+        }
+      }
+      if (seq === loadSeq.current) setPreread({ key: filesKey(chosen), inputs });
+    } finally {
+      if (seq === loadSeq.current) setBusy(null);
+    }
+  }
+
   return {
     step,
     files,
@@ -346,6 +389,7 @@ export function useQuickbooksImport({
     canLink,
     duplicateActionFor,
     chooseFiles,
+    loadPaths,
     removeFile,
     startReview,
     setAccountChoice,
