@@ -48,6 +48,44 @@ export const BOOKS_TOPICS: readonly HelpTopic[] = [
     page: { id: "accounts", label: "Accounts" },
   },
   {
+    id: "search",
+    title: "Search transactions",
+    section: "Books",
+    summary: "Find any transaction in your book and open it in its register.",
+    keywords: ["search", "find", "look up", "payee", "memo", "amount", "check number", "filter"],
+    body: [
+      {
+        kind: "text",
+        text: "The **Search** page looks through every transaction in your book, in all accounts and categories. It finds payments, deposits, transfers and splits. The newest come first.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Click **Search** in the sidebar, or press Ctrl+F (Cmd+F on a Mac) on any page that is not a register.",
+          "Type in **Search transactions**. It matches the payee, memo, check number, account or category name, and amounts such as 42.50. Every word you type must match somewhere. Capitals and accents do not matter.",
+          "Narrow the list with **From** and **To** dates, **Account or category**, **Amount from** and **Amount to**, and **Status**. **Clear** resets the text and every filter.",
+          "To open a result, double-click its row, or select it and press Enter or click **Open in register**. The register of that account opens at the transaction.",
+        ],
+      },
+      {
+        kind: "list",
+        items: [
+          "Amount filters compare amounts without their sign, so 100 finds both a 100.00 payment and a 100.00 deposit.",
+          "**Account or category** lists open accounts. Tick **Show closed** to pick a closed one too.",
+          "**Status** finds lines that are not cleared, cleared or reconciled.",
+          "Up to 500 of the newest matches are shown. When there are more, the page says so. Narrow your search to see the rest.",
+        ],
+      },
+      { kind: "heading", text: "Find in a register" },
+      {
+        kind: "text",
+        text: "In a register tab, Ctrl+F (Cmd+F on a Mac) goes to the register's own **Find in register** box instead. It filters the lines of that account only. **Clear** shows every line again.",
+      },
+    ],
+    related: ["register", "reconcile", "accounts-and-categories"],
+    page: { id: "search", label: "Search" },
+  },
+  {
     id: "reconcile",
     title: "Reconcile an account",
     section: "Books",

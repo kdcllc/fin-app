@@ -1,0 +1,61 @@
+/* Search page (dense ledger results under a wrapping filter bar). */
+
+.search-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+}
+
+.search-page .ui-page-header__subtitle,
+.search-page .ui-empty-state__description {
+  max-inline-size: 70ch;
+}
+
+.search-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.search-filters__text {
+  max-inline-size: 40rem;
+}
+
+.search-filters__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+
+.search-filters__row > .ui-field {
+  flex: 1 1 9rem;
+  min-inline-size: 0;
+}
+
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.search-results[aria-busy="true"] {
+  opacity: 0.7;
+}
+
+.search-results__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.search-results__count {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}

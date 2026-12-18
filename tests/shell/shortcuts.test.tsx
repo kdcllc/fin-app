@@ -7,6 +7,7 @@ import { initialTabState, tabReducer } from "../../src/shell/tab-model";
 import { useShortcuts } from "../../src/shell/use-shortcuts";
 
 let opened = 0;
+let found = 0;
 
 function Harness({ confirm = false }: { confirm?: boolean }) {
   const [state, dispatch] = useReducer(tabReducer, undefined, () => {
@@ -21,6 +22,9 @@ function Harness({ confirm = false }: { confirm?: boolean }) {
     dispatch,
     onOpenPalette: () => {
       opened += 1;
+    },
+    onFind: () => {
+      found += 1;
     },
   });
   return (
@@ -45,6 +49,7 @@ const press = (init: KeyboardEventInit) => fireEvent.keyDown(window, init);
 afterEach(() => {
   cleanup();
   opened = 0;
+  found = 0;
 });
 
 describe("shortcuts", () => {
@@ -104,6 +109,8 @@ describe("shortcuts", () => {
     expect(press({ key: "Tab", ctrlKey: true })).toBe(true);
     expect(press({ key: "w", ctrlKey: true })).toBe(true);
     expect(press({ key: "k", ctrlKey: true })).toBe(true);
+    expect(press({ key: "f", ctrlKey: true })).toBe(true);
+    expect(found).toBe(0);
     expect(active()).toBe("register:3");
     expect(count()).toBe(3);
     expect(opened).toBe(0);
@@ -117,5 +124,30 @@ describe("shortcuts", () => {
     unmount();
     expect(press({ key: "k", ctrlKey: true })).toBe(true);
     expect(opened).toBe(0);
+  });
+  it("Ctrl+F and Cmd+F call onFind and are prevented", () => {
+    render(<Harness />);
+    expect(press({ key: "f", ctrlKey: true })).toBe(false);
+    expect(press({ key: "F", metaKey: true })).toBe(false);
+    expect(found).toBe(2);
+    expect(active()).toBe("register:3");
+    expect(count()).toBe(3);
+  });
+
+  it("Ctrl+F with Alt or Shift, or plain F, is not handled", () => {
+    render(<Harness />);
+    expect(press({ key: "f", ctrlKey: true, altKey: true })).toBe(true);
+    expect(press({ key: "F", ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(press({ key: "f" })).toBe(true);
+    expect(found).toBe(0);
+  });
+
+  it("Ctrl+F is not handled or prevented without onFind", () => {
+    function NoFind() {
+      useShortcuts({ activeTabId: "page", dispatch: () => {}, onOpenPalette: () => {} });
+      return null;
+    }
+    render(<NoFind />);
+    expect(press({ key: "f", ctrlKey: true })).toBe(true);
   });
 });

@@ -226,7 +226,7 @@ describe("sidebar", () => {
       }));
     expect(groups.slice(0, 4)).toEqual([
       { name: "Overview", items: ["Dashboard"] },
-      { name: "Books", items: ["Accounts", "Bills Grid", "Payments"] },
+      { name: "Books", items: ["Accounts", "Bills Grid", "Payments", "Search"] },
       { name: "Insights", items: ["Reports", "Ask", "Proposals"] },
       { name: "Data", items: ["Import", "Statements", "Manage Entities", "GnuCash", "QuickBooks"] },
     ]);

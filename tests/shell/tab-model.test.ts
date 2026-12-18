@@ -128,4 +128,52 @@ describe("tab model", () => {
   it("cycle on a single tab stays put", () => {
     expect(tabReducer(initialTabState(), { type: "cycle", delta: 1 }).activeId).toBe(PINNED_TAB_ID);
   });
+  describe("openRegister with a transaction to focus", () => {
+    it("a new tab gets focus with seq 1", () => {
+      const s = run([{ type: "openRegister", accountId: 5, transactionId: 40 }]);
+      expect(s.tabs[1]).toEqual({
+        id: "register:5",
+        kind: "register",
+        accountId: 5,
+        focus: { transactionId: 40, seq: 1 },
+      });
+      expect(s.activeId).toBe("register:5");
+    });
+
+    it("an existing tab without focus gets seq 1 and is activated, not duplicated", () => {
+      const s = run([
+        { type: "openRegister", accountId: 5 },
+        { type: "openRegister", accountId: 6 },
+        { type: "openRegister", accountId: 5, transactionId: 41 },
+      ]);
+      expect(ids(s)).toEqual([PINNED_TAB_ID, "register:5", "register:6"]);
+      expect(s.activeId).toBe("register:5");
+      expect(s.tabs[1].focus).toEqual({ transactionId: 41, seq: 1 });
+      expect(s.tabs[2].focus).toBeUndefined();
+    });
+
+    it("each request bumps seq, even for the same transaction", () => {
+      const s = run([
+        { type: "openRegister", accountId: 5, transactionId: 40 },
+        { type: "openRegister", accountId: 5, transactionId: 40 },
+        { type: "openRegister", accountId: 5, transactionId: 42 },
+      ]);
+      expect(s.tabs[1].focus).toEqual({ transactionId: 42, seq: 3 });
+    });
+
+    it("openRegister without a transaction keeps an existing tab's focus", () => {
+      const s = run([
+        { type: "openRegister", accountId: 5, transactionId: 40 },
+        { type: "selectPage", pageId: "search" },
+        { type: "openRegister", accountId: 5 },
+      ]);
+      expect(s.activeId).toBe("register:5");
+      expect(s.tabs[1].focus).toEqual({ transactionId: 40, seq: 1 });
+    });
+
+    it("a plain openRegister on a new tab sets no focus", () => {
+      const s = run([{ type: "openRegister", accountId: 7 }]);
+      expect(s.tabs[1]).not.toHaveProperty("focus");
+    });
+  });
 });
