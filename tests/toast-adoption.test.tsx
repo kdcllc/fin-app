@@ -11,7 +11,8 @@ import { AccountsPage } from "../src/pages/AccountsPage";
 import { PaymentsPage } from "../src/pages/PaymentsPage";
 import { ProposalsPage } from "../src/pages/ProposalsPage";
 import { ReportsPage } from "../src/pages/ReportsPage";
-import { GnuCashPage } from "../src/pages/GnuCashPage";
+import { GnuCashImportPanel } from "../src/pages/gnucash/GnuCashImportPanel";
+import { GnuCashSetupSection } from "../src/pages/gnucash/GnuCashSetupSection";
 import { FullImportTab } from "../src/pages/gnucash/FullImportTab";
 import { ImportTab } from "../src/pages/gnucash/ImportTab";
 import { LinkTab } from "../src/pages/gnucash/LinkTab";
@@ -360,7 +361,7 @@ const FIXTURE = JSON.parse(
   ),
 ) as { probe: unknown; accounts: unknown[] };
 
-describe("GnuCash tab messages through the page", () => {
+describe("GnuCash tab messages through the setup section and import panel", () => {
   beforeEach(() => {
     const linked = {
       bookPath: "/tmp/sample-book.gnucash",
@@ -415,60 +416,95 @@ describe("GnuCash tab messages through the page", () => {
     });
   });
 
-  async function openPage() {
+  function openSetup() {
     const user = setup();
     render(
-      <GnuCashPage db={t.db} repos={t.repos} pickBookPath={async () => "/tmp/new-book.gnucash"} />,
+      <GnuCashSetupSection repos={t.repos} pickBookPath={async () => "/tmp/new-book.gnucash"} />,
     );
-    await screen.findByRole("heading", { name: "GnuCash" });
+    return user;
+  }
+  async function openPanel() {
+    const user = setup();
+    // A date-range import needs a saved account mapping (invented guid, used by no row).
+    await t.repos.accounts.insert({
+      name: "Mapped Sample",
+      kind: "checking",
+      gnucash_guid: "f0000000000000000000000000000001",
+    });
+    render(
+      <GnuCashImportPanel
+        db={t.db}
+        repos={t.repos}
+        paths={["/tmp/sample-book.gnucash"]}
+        onStageChange={() => {}}
+      />,
+    );
     return user;
   }
   const tab = (name: string) => screen.getByRole("tab", { name });
+  const choice = async (name: string) => screen.findByRole("button", { name });
 
-  const CASES: Array<[string, string, string, (user: ReturnType<typeof setup>) => Promise<void>]> =
-    [
-      [
-        "Link",
-        "Link book",
-        "GnuCash book linked successfully.",
-        async (user) => {
-          const choose = await screen.findByRole("button", { name: "Choose / re-link book" });
-          await vi.waitFor(() => expect((choose as HTMLButtonElement).disabled).toBe(false));
-          await user.click(choose);
-        },
-      ],
-      [
-        "Full import",
-        "Full import",
-        "Imported 0 transactions",
-        async (user) => {
-          await user.click(tab("Full import"));
-          await user.click(screen.getByRole("button", { name: "Load book" }));
-          await screen.findByRole("heading", { name: "Preview" });
-          await user.click(screen.getByRole("button", { name: "Back up and import" }));
-          await user.click(screen.getByRole("button", { name: "Confirm" }));
-        },
-      ],
-      [
-        "Import",
-        "Import",
-        "Import complete:",
-        async (user) => {
-          await user.click(tab("Import"));
-          await user.click(screen.getByRole("button", { name: "Plan import" }));
-          await user.click(await screen.findByRole("button", { name: "Commit import" }));
-        },
-      ],
-    ];
+  type User = ReturnType<typeof setup>;
+  interface Case {
+    name: string;
+    text: string;
+    open: () => Promise<User> | User;
+    produce: (user: User) => Promise<void>;
+    /** Shows something else, then the message's own place again. */
+    away: (user: User) => Promise<void>;
+    back: (user: User) => Promise<void>;
+  }
 
-  for (const [name, tabName, text, produce] of CASES) {
-    it(`${name}: the message does not come back when the tab is opened again`, async () => {
-      const user = await openPage();
+  const CASES: Case[] = [
+    {
+      name: "Link",
+      text: "GnuCash book linked successfully.",
+      open: openSetup,
+      produce: async (user) => {
+        const choose = await screen.findByRole("button", { name: "Choose / re-link book" });
+        await vi.waitFor(() => expect((choose as HTMLButtonElement).disabled).toBe(false));
+        await user.click(choose);
+        await user.click(await screen.findByRole("button", { name: "Use this book" }));
+      },
+      away: async (user) => user.click(tab("Account mapping")),
+      back: async (user) => user.click(tab("Link book")),
+    },
+    {
+      name: "Full import",
+      text: "Imported 0 transactions",
+      open: openPanel,
+      produce: async (user) => {
+        await user.click(await choice("Full import"));
+        await user.click(screen.getByRole("button", { name: "Load book" }));
+        await screen.findByRole("heading", { name: "Preview" });
+        await user.click(screen.getByRole("button", { name: "Back up and import" }));
+        await user.click(screen.getByRole("button", { name: "Confirm" }));
+      },
+      away: async (user) => user.click(await choice("Import a date range")),
+      back: async (user) => user.click(await choice("Full import")),
+    },
+    {
+      name: "Import",
+      text: "Import complete:",
+      open: openPanel,
+      produce: async (user) => {
+        await user.click(await choice("Import a date range"));
+        await user.click(await screen.findByRole("button", { name: "Plan import" }));
+        await user.click(await screen.findByRole("button", { name: "Commit import" }));
+      },
+      away: async (user) => user.click(await choice("Full import")),
+      back: async (user) => user.click(await choice("Import a date range")),
+    },
+  ];
+
+  for (const { name, text, open, produce, away, back } of CASES) {
+    it(`${name}: the message does not come back when its place is opened again`, async () => {
+      const user = await open();
       await produce(user);
       expect(await screen.findByText(new RegExp(`^${text}`))).toBeTruthy();
-      await user.click(tab("Account mapping"));
+      await away(user);
       expect(screen.queryByText(new RegExp(`^${text}`))).toBeNull();
-      await user.click(tab(tabName));
+      await back(user);
       expect(screen.queryByText(new RegExp(`^${text}`))).toBeNull();
     });
   }

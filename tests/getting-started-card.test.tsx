@@ -10,10 +10,7 @@ afterEach(cleanup);
 
 describe("GettingStartedCard", () => {
   it.each([
-    ["Import a bank statement", "statements"],
-    ["Import a spreadsheet", "import"],
-    ["Bring in a GnuCash book", "gnucash"],
-    ["Bring in QuickBooks files", "quickbooks"],
+    ["Import a file", "import"],
     ["Set up your accounts", "accounts"],
   ])("%s opens %s", async (name, page) => {
     const onOpenPage = vi.fn();
@@ -29,9 +26,21 @@ describe("GettingStartedCard", () => {
     expect(onOpenPage).toHaveBeenCalledWith("help", { topic: "getting-started" });
   });
 
+  it("offers one import choice that names every kind of file", () => {
+    render(<GettingStartedCard onOpenPage={vi.fn()} />);
+    expect(
+      screen.queryByRole("button", { name: /statement|spreadsheet|GnuCash|QuickBooks/ }),
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        "Use this when you have a bank statement, an Excel workbook, QuickBooks exports or a GnuCash book.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("says when to use each choice and never names a button like a sidebar page", () => {
     render(<GettingStartedCard onOpenPage={vi.fn()} />);
-    expect(screen.getAllByText(/^Use this/)).toHaveLength(5);
+    expect(screen.getAllByText(/^Use this/)).toHaveLength(2);
     const sidebarNames = new Set(PAGES.map((p) => p.label));
     for (const button of screen.getAllByRole("button")) {
       expect(sidebarNames.has(button.textContent ?? "")).toBe(false);

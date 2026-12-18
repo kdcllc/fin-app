@@ -28,6 +28,28 @@
   gap: var(--space-2);
 }
 
+/* Find box at the end of the register toolbar, and the "Showing N of M" line under it. */
+.register-find {
+  display: inline-flex;
+  margin-inline-start: auto;
+  min-width: 12rem;
+  flex: 0 1 18rem;
+}
+
+.register-find .ui-input {
+  width: 100%;
+}
+
+.register-find-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 .register-grid-wrap {
   overflow: auto;
   max-height: 60vh;

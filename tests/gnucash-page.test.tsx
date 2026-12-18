@@ -12,7 +12,17 @@ import type {
   GnucashBookTransaction,
   GnucashTransactionList,
 } from "../src/core/gnucash-types";
-import { GnuCashPage } from "../src/pages/GnuCashPage";
+import { FullImportTab } from "../src/pages/gnucash/FullImportTab";
+import {
+  GnuCashImportPanel,
+  type GnuCashImportPanelProps,
+} from "../src/pages/gnucash/GnuCashImportPanel";
+import {
+  GnuCashSetupSection,
+  type GnuCashSetupSectionProps,
+} from "../src/pages/gnucash/GnuCashSetupSection";
+import { BOOK_CHANGE_WARNING } from "../src/pages/gnucash/model";
+import type { FullImportState } from "../src/pages/gnucash/use-full-import";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const FIXTURE_PATH = resolve(
@@ -89,7 +99,61 @@ async function clickTab(user: ReturnType<typeof userEvent.setup>, label: string)
   await user.click(screen.getByRole("tab", { name: label }));
 }
 
-describe("GnuCashPage", () => {
+const LINKED_PATH = "/tmp/fixture-book.gnucash";
+/** An invented GnuCash guid no fixture uses: a saved mapping that touches no planned row. */
+const UNUSED_MAPPED_GUID = "f0000000000000000000000000000001";
+
+/** Settings' GnuCash section: Link book and Account mapping. */
+async function renderSetup(db: TestDb, props: Partial<GnuCashSetupSectionProps> = {}) {
+  render(<GnuCashSetupSection repos={db.repos} {...props} />);
+  await screen.findByRole("tablist", { name: "GnuCash setup" });
+}
+
+function panelElement(db: TestDb, props: Partial<GnuCashImportPanelProps> = {}) {
+  return (
+    <GnuCashImportPanel
+      db={db.db}
+      repos={db.repos}
+      paths={[LINKED_PATH]}
+      onStageChange={() => {}}
+      {...props}
+    />
+  );
+}
+
+/** Picks Full import or Import a date range once the panel offers the choice. */
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  label: "Full import" | "Import a date range",
+) {
+  await user.click(await screen.findByRole("button", { name: label }));
+}
+
+/** A date-range import needs at least one saved account mapping. */
+async function ensureMapping(db: TestDb) {
+  const accounts = await db.repos.accounts.list({ includeArchived: true });
+  if (accounts.some((account) => account.gnucash_guid !== null)) return;
+  await db.repos.accounts.insert({
+    name: "Mapped elsewhere",
+    kind: "checking",
+    gnucash_guid: UNUSED_MAPPED_GUID,
+  });
+}
+
+/** The Import page's GnuCash panel on its date-range import, for the linked book. */
+async function openDateRange(
+  db: TestDb,
+  user: ReturnType<typeof userEvent.setup>,
+  props: Partial<GnuCashImportPanelProps> = {},
+  strict = false,
+) {
+  await ensureMapping(db);
+  const element = panelElement(db, props);
+  render(strict ? <StrictMode>{element}</StrictMode> : element);
+  await choose(user, "Import a date range");
+}
+
+describe("GnuCash setup section and import panel", () => {
   let t: TestDb;
   let fixture: ReaderFixture;
 
@@ -118,12 +182,11 @@ describe("GnuCashPage", () => {
     t.close();
   });
 
-  async function renderPage(props: Partial<React.ComponentProps<typeof GnuCashPage>> = {}) {
-    render(<GnuCashPage db={t.db} repos={t.repos} {...props} />);
-    await screen.findByRole("heading", { name: "GnuCash" });
+  async function renderPage(props: Partial<GnuCashSetupSectionProps> = {}) {
+    await renderSetup(t, props);
   }
 
-  it("renders each tab with tab-specific controls", async () => {
+  it("renders each tab and choice with its own controls", async () => {
     const user = userEvent.setup();
     await renderPage();
 
@@ -133,21 +196,26 @@ describe("GnuCashPage", () => {
     await clickTab(user, "Account mapping");
     await screen.findByRole("heading", { name: "Fin-app accounts" });
 
-    await clickTab(user, "Import");
-    expect(screen.getByRole("button", { name: "Plan import" })).toBeTruthy();
+    cleanup();
+    await openDateRange(t, user);
+    expect(await screen.findByRole("button", { name: "Plan import" })).toBeTruthy();
   });
 
-  it("renders exactly the Link book, Account mapping, Import and Full import tabs", async () => {
+  it("setup has exactly the Link book and Account mapping tabs; the panel offers two imports", async () => {
     await renderPage();
 
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Link book",
       "Account mapping",
-      "Import",
-      "Full import",
     ]);
     expect(screen.queryByRole("tab", { name: "Export" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Reconcile" })).toBeNull();
+
+    cleanup();
+    render(panelElement(t));
+    expect(await screen.findByRole("button", { name: "Full import" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Import a date range" })).toBeTruthy();
+    expect(screen.queryByRole("tab")).toBeNull();
   });
 
   it("links an XML book and shows the Full import note", async () => {
@@ -185,12 +253,18 @@ describe("GnuCashPage", () => {
 
     await renderPage();
 
-    await clickTab(user, "Import");
+    await clickTab(user, "Account mapping");
     expect(screen.getByText(/linked GnuCash book file could not be found/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Re-link book" })).toBeTruthy();
 
     await clickTab(user, "Link book");
     expect(await screen.findByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
+
+    cleanup();
+    render(panelElement(t, { paths: ["/tmp/missing.gnucash"] }));
+    await choose(user, "Import a date range");
+    expect(screen.getByText(/linked GnuCash book file could not be found/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open GnuCash settings" })).toBeTruthy();
   });
 
   it("persists account mapping when Apply is clicked on a suggestion", async () => {
@@ -338,8 +412,7 @@ describe("GnuCashPage", () => {
 
     gnucashListTransactionsMock.mockResolvedValue(reviewList);
 
-    await renderPage();
-    await clickTab(user, "Import");
+    await openDateRange(t, user);
     await user.click(screen.getByRole("button", { name: "Plan import" }));
 
     await screen.findByRole("heading", { name: /^New \(1\)$/ });
@@ -392,8 +465,7 @@ describe("GnuCashPage", () => {
       errors: [],
     });
 
-    await renderPage();
-    await clickTab(user, "Import");
+    await openDateRange(t, user);
     await user.click(screen.getByRole("button", { name: "Plan import" }));
     await screen.findByText("Suggested: Totally New Vendor");
 
@@ -474,8 +546,7 @@ describe("GnuCashPage", () => {
       errors: [],
     });
 
-    await renderPage();
-    await clickTab(user, "Import");
+    await openDateRange(t, user);
     await user.click(screen.getByRole("button", { name: "Plan import" }));
     await screen.findByText("Suggested: Totally New Vendor");
     expect(screen.getByText(/Confirm or select a payee for 1 new row/i)).toBeTruthy();
@@ -531,8 +602,7 @@ describe("GnuCashPage", () => {
     ]);
     loadGnucashBookStateMock.mockResolvedValue(linkedBookState([]));
 
-    await renderPage();
-    await clickTab(user, "Import");
+    await openDateRange(t, user);
 
     const checking = await screen.findByRole("checkbox", { name: "Assets:Checking" });
     const sub = screen.getByRole("checkbox", { name: "Assets:Checking:Checking Sub" });
@@ -645,7 +715,7 @@ function makeBook(
   };
 }
 
-describe("GnuCashPage Full import tab", () => {
+describe("GnuCash Full import choice", () => {
   let t: TestDb;
   const user = () => userEvent.setup();
 
@@ -691,9 +761,8 @@ describe("GnuCashPage Full import tab", () => {
 
   async function openFullImport(book?: GnucashBook) {
     if (book !== undefined) gnucashReadBookMock.mockResolvedValue(book);
-    render(<GnuCashPage db={t.db} repos={t.repos} />);
-    await screen.findByRole("heading", { name: "GnuCash" });
-    await clickTab(userEventInstance, "Full import");
+    render(panelElement(t));
+    await choose(userEventInstance, "Full import");
   }
   let userEventInstance: ReturnType<typeof userEvent.setup>;
   beforeEach(() => {
@@ -741,28 +810,25 @@ describe("GnuCashPage Full import tab", () => {
   }
 
   it("shows the Link a book message and no actions when nothing is linked", async () => {
-    loadGnucashBookStateMock.mockResolvedValue({
-      bookPath: null,
-      importAccountGuids: [],
-      lastImportAt: null,
-    });
-    await openFullImport();
+    // The panel always links its book first; the tab's own empty state is checked directly.
+    render(<FullImportTab full={{} as FullImportState} bookPath={null} onOpenLink={() => {}} />);
     expect(screen.getByText("Link a GnuCash book first.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Load book" })).toBeNull();
   });
 
   it("keeps Mapping and Import blocked for XML books with the reworded message", async () => {
     gnucashProbeBookMock.mockResolvedValue({ status: "xml" });
-    render(<GnuCashPage db={t.db} repos={t.repos} />);
-    await screen.findByRole("heading", { name: "GnuCash" });
+    await renderSetup(t);
     await screen.findByText(/XML book linked — use Full import/);
     const message =
       "The linked file is a GnuCash XML book. Use Full import, or open it in GnuCash, choose File → Save As, save as sqlite3, and link that file for mapping or import.";
     await clickTab(userEventInstance, "Account mapping");
     expect(screen.getByText(message)).toBeTruthy();
-    await clickTab(userEventInstance, "Import");
+    cleanup();
+    render(panelElement(t));
+    await choose(userEventInstance, "Import a date range");
     expect(screen.getByText(message)).toBeTruthy();
-    await clickTab(userEventInstance, "Full import");
+    await choose(userEventInstance, "Full import");
     expect(screen.getByRole("button", { name: "Load book" })).toBeTruthy();
   });
 
@@ -972,8 +1038,7 @@ describe("GnuCashPage Full import tab", () => {
 
   async function openMapping(accounts: ReturnType<typeof gcAcct>[]) {
     gnucashListAccountsMock.mockResolvedValue(accounts);
-    render(<GnuCashPage db={t.db} repos={t.repos} />);
-    await screen.findByRole("heading", { name: "GnuCash" });
+    await renderSetup(t);
     await clickTab(userEventInstance, "Account mapping");
     await screen.findByRole("heading", { name: "Fin-app accounts" });
   }
@@ -1209,10 +1274,12 @@ describe("GnuCashPage Full import tab", () => {
 
   it("shows the book path on the Link tab for an XML book and on the Full import tab", async () => {
     gnucashProbeBookMock.mockResolvedValue({ status: "xml" });
-    render(<GnuCashPage db={t.db} repos={t.repos} />);
+    render(<GnuCashSetupSection repos={t.repos} />);
     await screen.findByText(/XML book linked — use Full import/);
     expect(screen.getByText("/tmp/fixture-book.gnucash")).toBeTruthy();
-    await clickTab(userEventInstance, "Full import");
+    cleanup();
+    render(panelElement(t));
+    await choose(userEventInstance, "Full import");
     expect(screen.getByText("Book: /tmp/fixture-book.gnucash")).toBeTruthy();
   });
 
@@ -1232,16 +1299,12 @@ describe("GnuCashPage Full import tab", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("shows the Go to Link book action when nothing is linked and it returns to the Link tab", async () => {
-    loadGnucashBookStateMock.mockResolvedValue({
-      bookPath: null,
-      importAccountGuids: [],
-      lastImportAt: null,
-    });
-    await openFullImport();
+  it("shows the Go to Link book action when nothing is linked and it calls back", async () => {
+    // The panel always links its book first; the tab's own action is checked directly.
+    const onOpenLink = vi.fn();
+    render(<FullImportTab full={{} as FullImportState} bookPath={null} onOpenLink={onOpenLink} />);
     await userEventInstance.click(screen.getByRole("button", { name: "Go to Link book" }));
-    expect(screen.getByRole("tab", { name: "Link book", selected: true })).toBeTruthy();
-    expect(screen.getByText("No GnuCash book linked")).toBeTruthy();
+    expect(onOpenLink).toHaveBeenCalledTimes(1);
   });
 
   it("shows the loading spinner while the book is read and the result as a status", async () => {
@@ -1383,7 +1446,7 @@ describe("GnuCashPage Full import tab", () => {
 // Link states, import review decisions, mapping errors (PS1 inventory rows)
 // ---------------------------------------------------------------------------
 
-describe("GnuCashPage link, mapping and import review", () => {
+describe("GnuCash link, mapping and date-range import review", () => {
   let t: TestDb;
   let fixture: ReaderFixture;
   const user = () => userEvent.setup();
@@ -1416,9 +1479,8 @@ describe("GnuCashPage link, mapping and import review", () => {
     t.close();
   });
 
-  async function renderPage(props: Partial<React.ComponentProps<typeof GnuCashPage>> = {}) {
-    render(<GnuCashPage db={t.db} repos={t.repos} {...props} />);
-    await screen.findByRole("heading", { name: "GnuCash" });
+  async function renderPage(props: Partial<GnuCashSetupSectionProps> = {}) {
+    await renderSetup(t, props);
   }
 
   const split = (guid: string, account: string, cents: number) => ({
@@ -1478,8 +1540,7 @@ describe("GnuCashPage link, mapping and import review", () => {
 
   async function planReview(u: ReturnType<typeof userEvent.setup>) {
     await reviewScenario();
-    await renderPage();
-    await clickTab(u, "Import");
+    await openDateRange(t, u);
     await u.click(screen.getByRole("button", { name: "Plan import" }));
     await screen.findByRole("heading", { name: /^New \(1\)$/ });
   }
@@ -1511,7 +1572,6 @@ describe("GnuCashPage link, mapping and import review", () => {
     expect(
       screen.getByText("Link a GnuCash sqlite3 book before using mapping or import."),
     ).toBeTruthy();
-    await clickTab(u, "Import");
     expect(screen.getByRole("button", { name: "Re-link book" })).toBeTruthy();
   });
 
@@ -1571,13 +1631,15 @@ describe("GnuCashPage link, mapping and import review", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("picker exploded");
   });
 
-  it("shows the probe failure of an unsupported linked book on the Link and Import tabs", async () => {
+  it("shows the probe failure of an unsupported linked book on Link book and the date-range import", async () => {
     const u = user();
     gnucashProbeBookMock.mockResolvedValue({ status: "unknown-schema", detail: "v99" });
     await renderPage();
     const message = (await screen.findByRole("alert")).textContent ?? "";
     expect(message).toMatch(/unsupported schema \(v99\)\. Re-save the book in GnuCash/);
-    await clickTab(u, "Import");
+    cleanup();
+    render(panelElement(t));
+    await choose(u, "Import a date range");
     expect(screen.getByText(message)).toBeTruthy();
   });
 
@@ -1639,8 +1701,7 @@ describe("GnuCashPage link, mapping and import review", () => {
   it("persists the import account selection and plans with the chosen date window", async () => {
     const u = user();
     loadGnucashBookStateMock.mockResolvedValue(linkedBookState([]));
-    await renderPage();
-    await clickTab(u, "Import");
+    await openDateRange(t, u);
     await u.click(await screen.findByRole("checkbox", { name: "Assets:Checking …9002" }));
     expect(updateGnucashBookStateMock).toHaveBeenCalledWith({
       importAccountGuids: [CHECKING_GUID],
@@ -1665,8 +1726,7 @@ describe("GnuCashPage link, mapping and import review", () => {
   it("lets either date move past the other and checks the order only when planning", async () => {
     const u = user();
     loadGnucashBookStateMock.mockResolvedValue(linkedBookState([]));
-    await renderPage();
-    await clickTab(u, "Import");
+    await openDateRange(t, u);
     await u.click(await screen.findByRole("checkbox", { name: "Assets:Checking …9002" }));
     const from = screen.getByLabelText("Import from date") as HTMLInputElement;
     const to = screen.getByLabelText("Import to date") as HTMLInputElement;
@@ -1698,8 +1758,7 @@ describe("GnuCashPage link, mapping and import review", () => {
   it("shows a planning failure as an alert and stays on the setup step", async () => {
     const u = user();
     gnucashListTransactionsMock.mockRejectedValue(new Error("cannot list transactions"));
-    await renderPage();
-    await clickTab(u, "Import");
+    await openDateRange(t, u);
     await u.click(screen.getByRole("button", { name: "Plan import" }));
     expect((await screen.findByRole("alert")).textContent).toBe("cannot list transactions");
     expect(screen.getByRole("button", { name: "Plan import" })).toBeTruthy();
@@ -1708,8 +1767,7 @@ describe("GnuCashPage link, mapping and import review", () => {
   it("shows an empty state when the plan has nothing to review", async () => {
     const u = user();
     gnucashListTransactionsMock.mockResolvedValue({ transactions: [], errors: [] });
-    await renderPage();
-    await clickTab(u, "Import");
+    await openDateRange(t, u);
     await u.click(screen.getByRole("button", { name: "Plan import" }));
     await screen.findByText("Nothing to review");
     await u.click(screen.getByRole("button", { name: "Back" }));
@@ -1797,8 +1855,7 @@ describe("GnuCashPage link, mapping and import review", () => {
       ],
       errors: [],
     });
-    await renderPage();
-    await clickTab(u, "Import");
+    await openDateRange(t, u);
     await u.click(screen.getByRole("button", { name: "Plan import" }));
     await screen.findByText("Suggested: Totally New Vendor");
     const before = await t.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM payees");
@@ -1814,7 +1871,7 @@ describe("GnuCashPage link, mapping and import review", () => {
   });
 });
 
-describe("GnuCashPage messages and dismissable errors", () => {
+describe("GnuCash messages and dismissable errors", () => {
   let t: TestDb;
   let fixture: ReaderFixture;
   const user = () => userEvent.setup();
@@ -1871,13 +1928,18 @@ describe("GnuCashPage messages and dismissable errors", () => {
     t.close();
   });
 
-  async function renderStrict(props: Partial<React.ComponentProps<typeof GnuCashPage>> = {}) {
+  async function renderStrict(props: Partial<GnuCashSetupSectionProps> = {}) {
     render(
       <StrictMode>
-        <GnuCashPage db={t.db} repos={t.repos} {...props} />
+        <GnuCashSetupSection repos={t.repos} {...props} />
       </StrictMode>,
     );
-    await screen.findByRole("heading", { name: "GnuCash" });
+    await screen.findByRole("tablist", { name: "GnuCash setup" });
+  }
+
+  async function renderStrictPanel(u: ReturnType<typeof userEvent.setup>, choice: "Full import") {
+    render(<StrictMode>{panelElement(t)}</StrictMode>);
+    await choose(u, choice);
   }
 
   it("closes the Link book error with its Dismiss button", async () => {
@@ -1893,8 +1955,7 @@ describe("GnuCashPage messages and dismissable errors", () => {
   it("closes the Full import error with its Dismiss button", async () => {
     const u = user();
     gnucashReadBookMock.mockRejectedValue(new Error("Book read failed."));
-    await renderStrict();
-    await clickTab(u, "Full import");
+    await renderStrictPanel(u, "Full import");
     await u.click(screen.getByRole("button", { name: "Load book" }));
     await screen.findByText("Book read failed.");
     await u.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -1904,8 +1965,7 @@ describe("GnuCashPage messages and dismissable errors", () => {
   it("closes the Import error with its Dismiss button", async () => {
     const u = user();
     gnucashListTransactionsMock.mockRejectedValue(new Error("Listing failed."));
-    await renderStrict();
-    await clickTab(u, "Import");
+    await openDateRange(t, u, {}, true);
     await u.click(screen.getByRole("button", { name: "Plan import" }));
     await screen.findByText("Listing failed.");
     await u.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -1923,16 +1983,17 @@ describe("GnuCashPage messages and dismissable errors", () => {
       ).toBe(false),
     );
     await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
-    await clickTab(u, "Import");
+    await clickTab(u, "Account mapping");
     expect(screen.queryByText("GnuCash book linked successfully.")).toBeNull();
     pick.resolve("/tmp/other-book.gnucash");
+    await u.click(await screen.findByRole("button", { name: "Use this book" }));
     await waitFor(() =>
       expect(gnucashListAccountsMock).toHaveBeenCalledWith("/tmp/other-book.gnucash"),
     );
     await settle();
     await clickTab(u, "Link book");
     expect(screen.getByText("GnuCash book linked successfully.")).toBeTruthy();
-    await clickTab(u, "Import");
+    await clickTab(u, "Account mapping");
     await clickTab(u, "Link book");
     expect(screen.queryByText("GnuCash book linked successfully.")).toBeNull();
   });
@@ -1947,46 +2008,209 @@ describe("GnuCashPage messages and dismissable errors", () => {
       ).toBe(false),
     );
     await u.click(screen.getByRole("button", { name: "Choose / re-link book" }));
+    await u.click(await screen.findByRole("button", { name: "Use this book" }));
     await screen.findByText("GnuCash book linked successfully.");
     await clickTab(u, "Link book");
     expect(screen.getByText("GnuCash book linked successfully.")).toBeTruthy();
   });
 
-  it("shows a Full import result set while the tab is hidden once, under StrictMode", async () => {
+  it("shows a Full import result set while the other choice is shown once, under StrictMode", async () => {
     const u = user();
     const backup = deferred<unknown>();
     backupNowMock.mockReturnValue(backup.promise);
-    await renderStrict();
-    await clickTab(u, "Full import");
+    await renderStrictPanel(u, "Full import");
     await u.click(screen.getByRole("button", { name: "Load book" }));
     await screen.findByRole("heading", { name: "Preview" });
     await u.click(screen.getByRole("button", { name: "Back up and import" }));
     await u.click(screen.getByRole("button", { name: "Confirm" }));
-    await clickTab(u, "Link book");
+    await choose(u, "Import a date range");
     backup.resolve({ fileName: "b", path: "/b", createdAt: "x", sizeBytes: 1 });
     await settle();
-    await clickTab(u, "Full import");
+    await choose(u, "Full import");
     expect(screen.getByText(/^Imported /)).toBeTruthy();
-    await clickTab(u, "Link book");
-    await clickTab(u, "Full import");
+    await choose(u, "Import a date range");
+    await choose(u, "Full import");
     expect(screen.queryByText(/^Imported /)).toBeNull();
   });
 
-  it("shows an Import status set while the tab is hidden once, under StrictMode", async () => {
+  it("shows an Import status set while the other choice is shown once, under StrictMode", async () => {
     const u = user();
     const commit = deferred<unknown>();
     commitHook.override = () => commit.promise;
-    await renderStrict();
-    await clickTab(u, "Import");
-    await u.click(screen.getByRole("button", { name: "Plan import" }));
+    await openDateRange(t, u, {}, true);
+    await u.click(await screen.findByRole("button", { name: "Plan import" }));
     await u.click(await screen.findByRole("button", { name: "Commit import" }));
-    await clickTab(u, "Link book");
+    await choose(u, "Full import");
     commit.resolve({ inserted: 1, merged: 0, skipped: 0 });
     await settle();
-    await clickTab(u, "Import");
-    expect(screen.getByText(/^Import complete:/)).toBeTruthy();
-    await clickTab(u, "Link book");
-    await clickTab(u, "Import");
+    await choose(u, "Import a date range");
+    expect(await screen.findByText(/^Import complete:/)).toBeTruthy();
+    await choose(u, "Full import");
+    await choose(u, "Import a date range");
     expect(screen.queryByText(/^Import complete:/)).toBeNull();
+  });
+});
+
+describe("GnuCashImportPanel book choice, settings link and stages", () => {
+  let t: TestDb;
+  let fixture: ReaderFixture;
+  const user = () => userEvent.setup();
+  const OTHER_PATH = "/tmp/other-book.gnucash";
+
+  beforeEach(() => {
+    fixture = loadFixture();
+    t = openTestDb();
+    for (const m of [
+      loadGnucashBookStateMock,
+      updateGnucashBookStateMock,
+      gnucashProbeBookMock,
+      gnucashListAccountsMock,
+      gnucashListTransactionsMock,
+      gnucashReadBookMock,
+      backupNowMock,
+      loadSettingsMock,
+    ]) {
+      m.mockReset();
+    }
+    commitHook.override = null;
+    loadGnucashBookStateMock.mockResolvedValue(linkedBookState());
+    updateGnucashBookStateMock.mockImplementation(async (patch) => ({
+      ...linkedBookState(),
+      ...patch,
+    }));
+    gnucashProbeBookMock.mockResolvedValue(fixture.probe);
+    gnucashListAccountsMock.mockResolvedValue(fixture.accounts);
+    gnucashListTransactionsMock.mockResolvedValue({ transactions: [], errors: [] });
+    gnucashReadBookMock.mockResolvedValue(makeBook([bookAcct("Savings", "BANK")]));
+    backupNowMock.mockResolvedValue({ fileName: "b", path: "/b", createdAt: "x", sizeBytes: 1 });
+    loadSettingsMock.mockResolvedValue({
+      bookPath: null,
+      defaultYear: null,
+      backups: { enabled: true, retention: 7, intervalDays: 7, lastBackupAt: null },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    t.close();
+  });
+
+  const bookPathWrites = () =>
+    updateGnucashBookStateMock.mock.calls.filter(
+      ([patch]) => (patch as { bookPath?: string }).bookPath !== undefined,
+    );
+
+  it("asks with the book-change warning and links a different book only after Use this book", async () => {
+    const u = user();
+    const onStageChange = vi.fn();
+    render(panelElement(t, { paths: [OTHER_PATH], onStageChange }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(BOOK_CHANGE_WARNING)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Full import" })).toBeNull();
+    expect(bookPathWrites()).toEqual([]);
+    expect(onStageChange.mock.calls.at(-1)).toEqual(["check"]);
+
+    await u.click(within(dialog).getByRole("button", { name: "Use this book" }));
+    await waitFor(() => expect(bookPathWrites()).toEqual([[{ bookPath: OTHER_PATH }]]));
+    expect(gnucashProbeBookMock).toHaveBeenCalledWith(OTHER_PATH);
+    expect(await screen.findByRole("button", { name: "Full import" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Cancel keeps the linked book and reports the choose stage", async () => {
+    const u = user();
+    const onStageChange = vi.fn();
+    render(panelElement(t, { paths: [OTHER_PATH], onStageChange }));
+    const dialog = await screen.findByRole("dialog");
+    await u.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(bookPathWrites()).toEqual([]);
+    expect(gnucashProbeBookMock).not.toHaveBeenCalledWith(OTHER_PATH);
+    expect(onStageChange.mock.calls.at(-1)).toEqual(["choose"]);
+    expect(screen.queryByRole("button", { name: "Full import" })).toBeNull();
+  });
+
+  it("links the picked book without asking when none is linked, then offers both imports", async () => {
+    loadGnucashBookStateMock.mockResolvedValue({
+      bookPath: null,
+      importAccountGuids: [],
+      lastImportAt: null,
+    });
+    render(panelElement(t, { paths: [OTHER_PATH] }));
+    expect(await screen.findByRole("button", { name: "Import a date range" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(bookPathWrites()).toEqual([[{ bookPath: OTHER_PATH }]]);
+  });
+
+  it("goes straight to the choice for the book that is already linked", async () => {
+    render(panelElement(t));
+    expect(await screen.findByRole("button", { name: "Full import" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(bookPathWrites()).toEqual([]);
+  });
+
+  it("an XML book blocks the date-range import and points to GnuCash settings", async () => {
+    const u = user();
+    const onOpenPage = vi.fn();
+    gnucashProbeBookMock.mockResolvedValue({ status: "xml" });
+    render(panelElement(t, { onOpenPage }));
+    await choose(u, "Import a date range");
+    expect(screen.getByText(/The linked file is a GnuCash XML book/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Plan import" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Open GnuCash settings" }));
+    expect(onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "gnucash" });
+  });
+
+  it("no saved account mapping blocks the date-range import and points to GnuCash settings", async () => {
+    const u = user();
+    const onOpenPage = vi.fn();
+    await t.repos.accounts.insert({ name: "Unmapped Checking", kind: "checking" });
+    render(panelElement(t, { onOpenPage }));
+    await choose(u, "Import a date range");
+    expect(
+      await screen.findByText(
+        "Map at least one fin-app account to a GnuCash account before importing a date range.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Plan import" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Open GnuCash settings" }));
+    expect(onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "gnucash" });
+  });
+
+  it("reports check, review and done once each for a date-range import", async () => {
+    const u = user();
+    const onStageChange = vi.fn();
+    const onBusyChange = vi.fn();
+    await openDateRange(t, u, { onStageChange, onBusyChange });
+    await u.click(await screen.findByRole("button", { name: "Plan import" }));
+    await screen.findByText("Nothing to review");
+    expect(onStageChange.mock.calls.map(([stage]) => stage)).toEqual(["check", "review"]);
+    await u.click(screen.getByRole("button", { name: "Commit import" }));
+    await screen.findByText(/^Import complete:/);
+    expect(onStageChange.mock.calls.map(([stage]) => stage)).toEqual(["check", "review", "done"]);
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+    expect(onBusyChange.mock.calls.at(-1)).toEqual([false]);
+  });
+
+  it("reports check, review and done once each for a full import", async () => {
+    const u = user();
+    const onStageChange = vi.fn();
+    render(panelElement(t, { onStageChange }));
+    await choose(u, "Full import");
+    await u.click(screen.getByRole("button", { name: "Load book" }));
+    await screen.findByRole("heading", { name: "Preview" });
+    expect(onStageChange.mock.calls.map(([stage]) => stage)).toEqual(["check", "review"]);
+    await u.click(screen.getByRole("button", { name: "Back up and import" }));
+    await u.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText(/^Imported /);
+    expect(onStageChange.mock.calls.map(([stage]) => stage)).toEqual(["check", "review", "done"]);
+    expect(backupNowMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the GnuCash help topic", async () => {
+    const u = user();
+    render(panelElement(t));
+    await u.click(await screen.findByRole("button", { name: "Help: Use a GnuCash book" }));
+    expect(await screen.findByRole("dialog", { name: "Help" })).toBeTruthy();
   });
 });

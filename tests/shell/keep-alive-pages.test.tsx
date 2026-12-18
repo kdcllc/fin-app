@@ -94,10 +94,8 @@ vi.mock("../../src/ai-settings", () => ({
 vi.mock("../../src/pages/ChatPage", () => ({ ChatPage: stub("Ask") }));
 vi.mock("../../src/pages/DashboardPage", () => ({ DashboardPage: stub("Dashboard") }));
 vi.mock("../../src/pages/AccountsPage", () => ({ AccountsPage: stub("Accounts") }));
-vi.mock("../../src/pages/ImportPage", () => ({
-  ImportPage: stub("Import", () => <input aria-label="Import scratch" />),
-}));
-// The real StatementsPage, wrapped only to count mounts and capture props.
+// The real StatementsPage, wrapped only to count mounts and capture props; the Import page
+// mounts it for the statement it detects.
 vi.mock("../../src/pages/StatementsPage", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/pages/StatementsPage")>();
   return {
@@ -145,51 +143,38 @@ afterEach(() => {
   cleanup();
 });
 
-describe("keep-alive Statements and Import pages", () => {
-  it("keeps the real Statements page state and instance across navigation", async () => {
+describe("keep-alive Import and Ask pages", () => {
+  it("keeps the real Import page, its statement importer state and instance across navigation", async () => {
     const user = await ready();
-    await go(user, "Statements");
-    await user.click(await screen.findByRole("button", { name: "Choose statement file…" }));
+    await go(user, "Import");
+    await user.click(await screen.findByRole("button", { name: "Choose file" }));
+    await screen.findByText("Bank statement · OFX · checking-v1.ofx");
     const select = (await screen.findByLabelText("Import into")) as HTMLSelectElement;
     await user.selectOptions(select, "Checking Z");
     expect(select.selectedOptions[0]?.textContent).toBe("Checking Z");
     await waitFor(() => expect(mounts.Statements).toBe(1));
     expect(pageProps.Statements?.active).toBe(true);
 
-    await go(user, "Import");
-    await screen.findByRole("heading", { level: 1, name: "Import" });
-    // Statements is still mounted but hidden and told it is inactive.
+    await go(user, "Dashboard");
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    // The Import page is still mounted but hidden, and its importer is told it is inactive.
     expect(pageProps.Statements?.active).toBe(false);
     const hiddenSelect = document.querySelector("[hidden] select") as HTMLSelectElement | null;
     expect(hiddenSelect).not.toBeNull();
     expect(hiddenSelect?.closest("[hidden]")).not.toBeNull();
     expect(screen.queryByRole("combobox", { name: "Import into" })).toBeNull();
-    expect(screen.queryByRole("heading", { level: 1, name: "Statements" })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1, name: "Import" })).toBeNull();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
-    await go(user, "Statements");
-    await screen.findByRole("heading", { level: 1, name: "Statements" });
+    await go(user, "Import");
+    await screen.findByRole("heading", { level: 1, name: "Import" });
     expect(pageProps.Statements?.active).toBe(true);
     await waitFor(() => expect(mounts.Statements).toBe(1));
+    expect(screen.getByText("Bank statement · OFX · checking-v1.ofx")).toBeTruthy();
     expect(
       (screen.getByLabelText("Import into") as HTMLSelectElement).selectedOptions[0]?.textContent,
     ).toBe("Checking Z");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-  });
-
-  it("keeps Import state too, with exactly one visible page", async () => {
-    const user = await ready();
-    await go(user, "Import");
-    await user.type(await screen.findByLabelText("Import scratch"), "abc");
-    await go(user, "Dashboard");
-    expect(screen.queryByRole("textbox", { name: "Import scratch" })).toBeNull();
-    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    await go(user, "Import");
-    expect((await screen.findByLabelText("Import scratch")) as HTMLInputElement).toHaveProperty(
-      "value",
-      "abc",
-    );
-    await waitFor(() => expect(mounts.Import).toBe(1));
   });
 
   it("keeps the Ask page mounted (hidden) after first visit", async () => {

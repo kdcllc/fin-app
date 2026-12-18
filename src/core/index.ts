@@ -27,6 +27,10 @@ import {
   type EntityTransactionsRepo,
 } from "./repositories/entity-transactions";
 import { createEntityActivityRepo, type EntityActivityRepo } from "./repositories/entity-activity";
+import {
+  createTransactionSearchRepo,
+  type TransactionSearchRepo,
+} from "./repositories/transaction-search";
 import { createCategoriesRepo, type CategoriesRepo } from "./repositories/categories";
 import {
   annotateImportRowsWithDedup,
@@ -283,6 +287,27 @@ export { listEntityActivity, listActivityYears, periodBounds } from "./entity-ac
 export type { EntityPeriod, EntityActivity, EntityActivitySummary } from "./entity-activity";
 export { createEntityActivityRepo } from "./repositories/entity-activity";
 export type { EntityActivityRepo } from "./repositories/entity-activity";
+export {
+  TRANSACTION_SEARCH_DEFAULT_LIMIT,
+  TRANSACTION_SEARCH_MAX_LIMIT,
+  hasSearchCriteria,
+  matchesSearchWords,
+  normalizeSearchText,
+  parseSearchAmount,
+  searchTransactions,
+} from "./transaction-search";
+export type {
+  TransactionSearchQuery,
+  TransactionSearchResult,
+  TransactionSearchRow,
+  TransactionSearchStatus,
+} from "./transaction-search";
+export { createTransactionSearchRepo } from "./repositories/transaction-search";
+export type {
+  SearchAccountRow,
+  SearchCandidateRow,
+  TransactionSearchRepo,
+} from "./repositories/transaction-search";
 export { DEFAULT_PAYMENT_SORT, applyPaymentQuery, monthWindow, shiftMonth } from "./payment-query";
 export type {
   PaymentNameLookup,
@@ -595,6 +620,7 @@ export type {
 } from "./gnucash-import";
 export * from "./quickbooks-types";
 export { normalizeQuickbooksType, parseQuickbooksFiles } from "./quickbooks-parse";
+export * from "./import-detect";
 export {
   commitQuickbooksImport,
   planQuickbooksImport,
@@ -630,6 +656,7 @@ export interface Repositories {
   categoryMove: CategoryMoveRepo;
   entityActivity: EntityActivityRepo;
   entityTransactions: EntityTransactionsRepo;
+  transactionSearch: TransactionSearchRepo;
   importLog: ImportLogRepo;
   ledger: LedgerRepo;
   payees: PayeesRepo;
@@ -674,6 +701,7 @@ export function createRepositories(db: Database): Repositories {
       categoryMove: createCategoryMoveRepo(database),
       entityActivity: createEntityActivityRepo(database),
       entityTransactions: createEntityTransactionsRepo(database),
+      transactionSearch: createTransactionSearchRepo(database),
       importLog: createImportLogRepo(database),
       ledger,
       payees: createPayeesRepo(database, ledger),

@@ -65,7 +65,13 @@ function stub(name: string, extra?: (props: Record<string, unknown>) => React.Re
   };
 }
 
-vi.mock("../../src/pages/DashboardPage", () => ({ DashboardPage: stub("Dashboard") }));
+vi.mock("../../src/pages/DashboardPage", () => ({
+  DashboardPage: stub("Dashboard", (p) => (
+    <button type="button" onClick={() => (p.onOpenPage as (id: string) => void)("statements")}>
+      Open old Statements page
+    </button>
+  )),
+}));
 vi.mock("../../src/pages/BillsGridPage", () => ({ BillsGridPage: stub("Bills Grid") }));
 vi.mock("../../src/pages/PaymentsPage", () => ({ PaymentsPage: stub("Payments") }));
 vi.mock("../../src/pages/ReportsPage", () => ({ ReportsPage: stub("Reports") }));
@@ -74,20 +80,16 @@ vi.mock("../../src/pages/EntityManagementPage", () => ({
   EntityManagementPage: stub("Manage Entities"),
 }));
 vi.mock("../../src/pages/HelpPage", () => ({ HelpPage: stub("Help") }));
-vi.mock("../../src/pages/GnuCashPage", () => ({ GnuCashPage: stub("GnuCash") }));
-vi.mock("../../src/pages/QuickBooksPage", () => ({ QuickBooksPage: stub("QuickBooks") }));
-vi.mock("../../src/pages/ImportPage", () => ({
-  ImportPage: stub("Import", (p) => (
-    <button type="button" onClick={() => (p.onBusyChange as (b: boolean) => void)(true)}>
-      Start import
-    </button>
-  )),
-}));
-vi.mock("../../src/pages/StatementsPage", () => ({
-  StatementsPage: stub("Statements", (p) => (
-    <button type="button" onClick={() => (p.onReconcile as (id: number) => void)(3)}>
-      Reconcile from statements
-    </button>
+vi.mock("../../src/pages/import-hub/ImportHubPage", () => ({
+  ImportHubPage: stub("Import", (p) => (
+    <>
+      <button type="button" onClick={() => (p.onBusyChange as (b: boolean) => void)(true)}>
+        Start import
+      </button>
+      <button type="button" onClick={() => (p.onReconcile as (id: number) => void)(3)}>
+        Reconcile from statements
+      </button>
+    </>
   )),
 }));
 vi.mock("../../src/pages/SettingsPage", () => ({
@@ -226,14 +228,27 @@ describe("sidebar", () => {
       }));
     expect(groups.slice(0, 4)).toEqual([
       { name: "Overview", items: ["Dashboard"] },
-      { name: "Books", items: ["Accounts", "Bills Grid", "Payments"] },
+      { name: "Books", items: ["Accounts", "Bills Grid", "Payments", "Search"] },
       { name: "Insights", items: ["Reports", "Ask", "Proposals"] },
-      { name: "Data", items: ["Import", "Statements", "Manage Entities", "GnuCash", "QuickBooks"] },
+      { name: "Data", items: ["Import", "Manage Entities"] },
     ]);
     const all = within(nav())
       .getAllByRole("button")
       .map((b) => b.textContent);
     expect(all.slice(-2)).toEqual(["Help", "Settings"]);
+  });
+
+  it("opens the Import page for an old Statements page id", async () => {
+    const user = userEvent.setup();
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Open old Statements page" }));
+    await screen.findByRole("heading", { level: 1, name: "Import" });
+    expect(pageProps["Import"].repos).toBe(reposStub);
+    expect(pageProps["Import"].db).toBe(dbStub);
+    expect(screen.getByRole("button", { name: "Import" }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+    expect(screen.queryByRole("heading", { level: 1, name: "Statements" })).toBeNull();
   });
 
   it("opens the Help page from the sidebar", async () => {
@@ -597,7 +612,7 @@ describe("tab strip", () => {
     );
   });
 
-  it("reconcile opens a labelled tab from Accounts, Register and Statements, de-duplicated", async () => {
+  it("reconcile opens a labelled tab from Accounts, Register and Import, de-duplicated", async () => {
     const user = userEvent.setup();
     await ready();
     await openAccounts(user);
@@ -605,7 +620,7 @@ describe("tab strip", () => {
     await screen.findByRole("heading", { level: 1, name: "Reconcile page 3" });
     expect(await screen.findByRole("tab", { name: "Reconcile · Savings Z" })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Statements" }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
     await user.click(screen.getByRole("button", { name: "Reconcile from statements" }));
     await screen.findByRole("heading", { level: 1, name: "Reconcile page 3" });
     expect(screen.getAllByRole("tab", { name: "Reconcile · Savings Z" })).toHaveLength(1);

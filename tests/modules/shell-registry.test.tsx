@@ -7,7 +7,7 @@ import type { Repositories } from "../../src/core";
 import type { AppModule } from "../../src/modules/types";
 import { useActiveModules } from "../../src/modules/use-active-modules";
 import { allPages, pageDef, sidebarGroups } from "../../src/shell/page-registry";
-import { PAGES, isCorePageId } from "../../src/shell/pages";
+import { LEGACY_IMPORT_PAGE_IDS, PAGES, isCorePageId, resolvePageId } from "../../src/shell/pages";
 
 afterEach(cleanup);
 
@@ -29,20 +29,48 @@ describe("core pages", () => {
       "accounts",
       "bills",
       "payments",
+      "search",
       "reports",
       "ask",
       "proposals",
       "import",
-      "statements",
       "entities",
-      "gnucash",
-      "quickbooks",
       "help",
       "settings",
     ]);
     expect(PAGES.some((p) => p.group === "Business")).toBe(false);
     expect(isCorePageId("dashboard")).toBe(true);
     expect(isCorePageId("invoices")).toBe(false);
+  });
+
+  it("drops the old import pages from the sidebar and keeps the Import label", () => {
+    const labels = PAGES.map((p) => p.label);
+    for (const gone of ["Statements", "GnuCash", "QuickBooks"]) expect(labels).not.toContain(gone);
+    expect(PAGES.find((p) => p.id === "import")?.label).toBe("Import");
+    for (const id of ["statements", "gnucash", "quickbooks"]) expect(isCorePageId(id)).toBe(false);
+  });
+});
+
+describe("resolvePageId", () => {
+  it("opens Import for the old Statements, GnuCash and QuickBooks page ids", () => {
+    expect([...LEGACY_IMPORT_PAGE_IDS].sort()).toEqual(["gnucash", "quickbooks", "statements"]);
+    expect(resolvePageId("statements")).toBe("import");
+    expect(resolvePageId("gnucash")).toBe("import");
+    expect(resolvePageId("quickbooks")).toBe("import");
+  });
+
+  it("leaves every other id unchanged", () => {
+    for (const id of [
+      "import",
+      "dashboard",
+      "search",
+      "settings",
+      "invoices",
+      "nope",
+      "Statements",
+    ]) {
+      expect(resolvePageId(id)).toBe(id);
+    }
   });
 });
 
@@ -67,17 +95,14 @@ describe("page registry", () => {
 
   it("lists every page in palette order with Help and Settings last", () => {
     const ids = allPages().map((p) => p.id);
-    expect(ids.slice(0, 4)).toEqual(["dashboard", "accounts", "bills", "payments"]);
-    expect(ids.slice(4, 12)).toEqual(BUSINESS_IDS);
-    expect(ids.slice(12)).toEqual([
+    expect(ids.slice(0, 5)).toEqual(["dashboard", "accounts", "bills", "payments", "search"]);
+    expect(ids.slice(5, 13)).toEqual(BUSINESS_IDS);
+    expect(ids.slice(13)).toEqual([
       "reports",
       "ask",
       "proposals",
       "import",
-      "statements",
       "entities",
-      "gnucash",
-      "quickbooks",
       "help",
       "settings",
     ]);

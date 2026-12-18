@@ -37,7 +37,7 @@ import { DashboardPage } from "../src/pages/DashboardPage";
 import { TaxLinesDialog } from "../src/pages/accounts/TaxLinesDialog";
 import { ImportPage } from "../src/pages/ImportPage";
 import { StatementsPage } from "../src/pages/StatementsPage";
-import { GnuCashPage } from "../src/pages/GnuCashPage";
+import { GnuCashImportPanel } from "../src/pages/gnucash/GnuCashImportPanel";
 import { QuickBooksPage } from "../src/pages/QuickBooksPage";
 import { ChatPage } from "../src/pages/ChatPage";
 import { forgetChat } from "../src/pages/chat-session";
@@ -433,9 +433,15 @@ describe("import entry buttons", () => {
       counts: { accounts: 2, transactions: 0, prices: 0, scheduled_transactions: 0, budgets: 0 },
     } as unknown as GnucashBook;
     gnu.gnucashReadBook.mockResolvedValue(book);
-    render(<GnuCashPage db={t.db} repos={repos} />);
-    await screen.findByRole("heading", { name: "GnuCash" });
-    await user.click(screen.getByRole("tab", { name: "Full import" }));
+    render(
+      <GnuCashImportPanel
+        db={t.db}
+        repos={repos}
+        paths={["/tmp/fixture-book.gnucash"]}
+        onStageChange={() => {}}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Full import" }));
     expect(variantOf(await screen.findByRole("button", { name: "Load book" }))).toBe("primary");
     await user.click(btn("Load book"));
     await screen.findByRole("heading", { name: "Preview" });

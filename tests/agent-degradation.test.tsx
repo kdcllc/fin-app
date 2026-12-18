@@ -159,14 +159,12 @@ const PAGE_HEADINGS: [nav: string, heading: string][] = [
   ["Accounts", "Accounts"],
   ["Bills Grid", "Bills Grid"],
   ["Payments", "Payments"],
+  ["Search", "Search"],
   ["Reports", "Reports"],
   ["Ask", "Ask"],
   ["Proposals", "Proposals"],
   ["Import", "Import"],
-  ["Statements", "Statements"],
   ["Manage Entities", "Manage Entities"],
-  ["GnuCash", "GnuCash"],
-  ["QuickBooks", "QuickBooks"],
   ["Help", "Help"],
   ["Settings", "Settings"],
 ];
@@ -262,7 +260,7 @@ describe("app without Ollama", () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    for (const label of ["Accounts", "Bills Grid", "Import", "Statements"]) {
+    for (const label of ["Accounts", "Bills Grid", "Import"]) {
       await user.click(screen.getByRole("button", { name: label }));
       await screen.findByRole("heading", { level: 1, name: label });
     }

@@ -36,6 +36,14 @@ export const LINK_CHANGE_WARNING =
   "Changing this link means a later Full import may create a second account for it.";
 export const LINK_CHANGE_WARNING_ORPHAN = `${LINK_CHANGE_WARNING} This can't be undone here.`;
 
+/** Asked before a different GnuCash book replaces the linked one. */
+export const BOOK_CHANGE_WARNING =
+  "Your saved account mappings and earlier GnuCash imports refer to the book that is linked now. A different book may not match them, and a date-range import from it may add transactions twice.";
+
+/** Why a date-range import cannot start before any fin-app account is mapped. */
+export const NO_ACCOUNT_MAPPING_REASON =
+  "Map at least one fin-app account to a GnuCash account before importing a date range.";
+
 export const FULL_IMPORT_CONFIRM =
   "This backs up your fin-app book, then imports the reviewed items. Continue?";
 

@@ -8,9 +8,9 @@ const PAGES: Array<[string, string]> = [
   ["dashboard", ".dashboard-page"],
   ["statements", ".statements-page"],
   ["proposals", ".proposals-page"],
-  ["gnucash", ".gnucash-page"],
   ["quickbooks", ".quickbooks-page"],
   ["import", ".import-page"],
+  ["import", ".import-hub"],
 ];
 
 function rootRule(file: string, selector: string): string {
@@ -23,6 +23,16 @@ function rootRule(file: string, selector: string): string {
 describe("fluid page layout", () => {
   it.each([...PAGES, ["chat", ".chat-page"]])(
     "%s page root fills the width with no max-width",
+    (file, selector) => {
+      const rule = rootRule(file, selector);
+      expect(rule).toMatch(/min-width:\s*0;/);
+      expect(rule).toMatch(/width:\s*100%;/);
+      expect(rule).not.toMatch(/max-width/);
+    },
+  );
+
+  it.each([["gnucash", ".gnucash-import-panel"]])(
+    "%s %s (no page of its own any more) fills the width with no max-width",
     (file, selector) => {
       const rule = rootRule(file, selector);
       expect(rule).toMatch(/min-width:\s*0;/);

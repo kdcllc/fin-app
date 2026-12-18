@@ -35,8 +35,8 @@ bring your history with you.
 
 | Area | Highlights |
 | --- | --- |
-| **Ledger** | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks |
-| **Statements** | Import OFX, QFX, CSV and PDF statements (with OCR for scans), match payees you already have, review every line, skip duplicates |
+| **Ledger** | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction |
+| **Import** | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates |
 | **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
 | **Reports** | Spending by category, payee, account and year, plus trends over time |
 | **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, and profit & loss, expense, tax and 1099 reports |
@@ -73,11 +73,11 @@ is signature-checked before it installs. Details are in
    Documents. If a book is already there it opens as is, and **Open a shared book…** uses
    a network folder instead.
 2. **Set up accounts.** On the **Accounts** page, add your bank, card and loan accounts
-   and set their opening balances. Coming from GnuCash? Use **GnuCash → Full import**
-   instead. Coming from QuickBooks? Use the **QuickBooks** page (see
-   [Switching from QuickBooks](#switching-from-quickbooks)).
-3. **Import a statement.** On the **Statements** page, pick an OFX, QFX, CSV or PDF file
-   from your bank, review the lines, and commit them.
+   and set their opening balances. Coming from GnuCash? Open **Import**, choose your book
+   and use **Full import** instead. Coming from QuickBooks? Open **Import** and choose your
+   exported files (see [Switching from QuickBooks](#switching-from-quickbooks)).
+3. **Import a statement.** Open **Import**, click **Choose file**, pick an OFX, QFX, CSV or
+   PDF file from your bank, review the lines, and commit them.
 4. **Reconcile.** Open **Reconcile** for that account, enter the statement's ending
    balance, and tick transactions until the difference is $0.00.
 5. **See where it went.** Open **Reports** for spending by category, payee and month.
@@ -104,8 +104,8 @@ Chart of Accounts, and Reports › Accountant & Taxes › Journal › Excel (or 
 
 **Import:**
 
-1. Open the **QuickBooks** page, under Data, click **Choose files** and pick the exported
-   `.iif`, `.csv` or `.xlsx` files together.
+1. Open the **Import** page, under Data, click **Choose file** and pick the exported
+   `.iif`, `.csv` or `.xlsx` files together. They show as **QuickBooks export**.
 2. Choose **Full history** (the accounts and every transaction in the Journal or IIF
    files) or **Accounts + opening balances** (the accounts and one opening balance per
    bank, card, asset and liability account, on a date you choose).
@@ -192,6 +192,9 @@ The rest of this section describes every page in detail.
   the amount, date and reconciled split stay locked, and delete is still blocked. The
   row offers "Un-reconcile" (typed values are kept), or says to un-reconcile it in the
   other account when it is reconciled there. Asset and liability accounts have a Reconcile button.
+  A **Find in register** box in the toolbar (Ctrl/Cmd+F inside a register tab) narrows the shown
+  rows by payee, memo, split memo, check number, account or amount, says "Showing N of M
+  transactions" with Clear, and leaves running balances and totals unchanged.
 - **Reconciliation** — reconcile an asset or liability account (bank, cash, credit card)
   against a statement: enter the statement date and ending balance, then tick transactions
   dated on or before the statement date until the difference is $0.00 (later-dated
@@ -205,7 +208,18 @@ The rest of this section describes every page in detail.
   the bar says why. Save and close also saves a changed statement date or ending balance
   and keeps the session for later. Closing the tab with a changed statement date or ending balance asks first. Back shows only when no reconciliation is in progress.
   There are no adjustment entries.
-- **Statements page** — import bank and card statements (OFX 1.x/2.x, QFX, CSV, PDF) into an
+- **Import page** — one page under Data for every import. **Choose file** opens a picker for
+  PDF, OFX, QFX, CSV, XLSX, IIF and GnuCash book files (`.gnucash`, `.sqlite`, `.db`, `.sql`,
+  `.xml`). fin-app works out the kind from the extension, and for a CSV or XLSX file from
+  whether it has a QuickBooks report layout, and names it with the format: Bank statement,
+  Excel bills workbook, QuickBooks export or GnuCash book (SQLite or XML). **Not right?** offers
+  the other kinds that fit the file. Several QuickBooks exports can be picked together;
+  other files are chosen one at a time. The matching importer runs on the same page with
+  its own review and checks, and one step bar (Choose file, Check, Review, Done) shows its
+  stage. The statement import history with Undo is at the bottom of the page. Old links to
+  the Statements, GnuCash and QuickBooks pages open Import. Invoice imports stay on
+  Invoices.
+- **Statement import** — on the Import page, import bank and card statements (OFX 1.x/2.x, QFX, CSV, PDF) into an
   asset or liability account. The account is suggested and remembered (OFX bank/account
   id; for CSV, a per-account column profile). Check the lines before importing: lines
   already imported or skipped before are flagged, and a line with the same amount within
@@ -219,7 +233,7 @@ The rest of this section describes every page in detail.
   shows a warning while the import stays; statement archives are named
   `<Account> YYYY-MM.ext` (the statement period's end month; without a valid period end the original name is kept), a name collision adds a
   ` (n)` suffix, and on opening a writable book a background pass renames older statement
-  archives the same way ("Renamed N statement files"); spreadsheet imports are archived the same way (under "Spreadsheet imports" when rows span several accounts) but keep their source file names. Import history has "Show archived file", and lists past imports with undo, which is refused once any of its
+  archives the same way ("Renamed N statement files"); spreadsheet imports are archived the same way (under "Spreadsheet imports" when rows span several accounts) but keep their source file names. Import history, at the bottom of the Import page, has "Show archived file", and lists past imports with undo, which is refused once any of its
   transactions is reconciled (`y`). Reconcile is prefilled from an OFX statement balance,
   and the Reconcile page has a "Record empty statement" button. Only USD statements are
   imported, OFX/QFX/CSV files over 10 MiB are refused, PDFs over 25 MiB or 60 pages are
@@ -274,9 +288,9 @@ The rest of this section describes every page in detail.
   and shows "Cancelled", and the previous result stays. Vision model runs can also be
   cancelled when the AI provider supports it. A "Save this layout for future
   statements" checkbox remembers the column layout when a PDF passes the checks
-  without the vision model. The Statements and Import pages keep their state when you
-  switch to another page and back; a running OCR continues meanwhile, and Statements
-  refreshes its accounts and history on return.
+  without the vision model. The Import page keeps its state when you
+  switch to another page and back; a running OCR continues meanwhile, and the statement
+  import refreshes its accounts and history on return.
 - **Manage Entities** — payees, accounts and categories on tabs. Each tab has a compact list
   and a details pane side by side that scroll on their own (one at a time in a narrow window, with
   Back). Arrow keys, Home and End move through the list, Enter goes to the details, Escape returns.
@@ -303,6 +317,11 @@ The rest of this section describes every page in detail.
   change, and they cannot be deleted (un-reconcile in the Register first). Quick add (N, only while
   Payments is shown) and Edit open the same transaction dialog as Manage Entities; the register's
   Edit in dialog opens it too. The payments CSV and Excel export on the Reports page has a check number column.
+- **Search page** — in the Books group (Ctrl/Cmd+F on any page that is not a register) searches
+  every transaction in the book by text (payee, memo, split memo, check number, account or category
+  name and path, or an amount), From/To dates, Account or category, Amount from/to (without sign)
+  and Status. Results come newest first, up to 500 with a note when there are more; double-click,
+  Enter or Open in register opens the account's register at that transaction.
 - **Open pages stay in step** — a change to transactions on one page (register, Payments, Bills,
   Reconcile, imports, proposals, payee merge) reloads the other open pages. Saving a transaction
   that changed elsewhere since it was opened is refused with "This transaction was changed somewhere
@@ -314,13 +333,16 @@ The rest of this section describes every page in detail.
   The window's size, position, and maximized state are remembered; the first launch is
   about 80% of the current monitor, centered, a saved position on a disconnected monitor
   moves onto a visible one, and the minimum size is 900×600.
-- **GnuCash integration** — on the GnuCash page: link a GnuCash book; map fin-app accounts
-  and expense accounts to GnuCash accounts; import transactions (read-only) with a review
-  step. Account mapping and Import need a sqlite3 book. A **Full import** tab does a
+- **GnuCash integration** — in Settings, on the **GnuCash** tab: **Link book** links a
+  GnuCash book (changing the linked book asks first) and **Account mapping** maps fin-app
+  accounts and expense accounts to GnuCash accounts. A GnuCash book chosen on the Import
+  page offers **Full import** or **Import a date range**. **Import a date range** imports
+  transactions (read-only) with a review step and needs the account mapping first; it and
+  Account mapping need a sqlite3 book. **Full import** does a
   one-time import of a whole book (sqlite3 or XML, plain or gzip; read-only) with a
   preview in which overlaps with existing payments can be linked instead of imported
   again, and a backup is taken before commit.
-- **QuickBooks import** — on the QuickBooks page (under Data): pick QuickBooks Online or
+- **QuickBooks import** — on the Import page (under Data): pick QuickBooks Online or
   Desktop exports (`.iif`, `.csv` or `.xlsx`: an IIF chart of accounts, an Account List or
   Account Listing report, and the Journal report) and choose **Full history** or
   **Accounts + opening balances** (with an opening balance date). The review lists each file's
@@ -371,7 +393,7 @@ The rest of this section describes every page in detail.
   amount, date, and reconciled split stay locked).
 - **AI assistant settings** — in Settings → AI assistant: pick the Ollama Ask model and a separate Statements model
   ("Same as Ask model" by default; vision-capable models are labelled), with a hardware
-  profile and tier recommendation, and context size. The Statements page uses the
+  profile and tier recommendation, and context size. Statement import uses the
   Statements model. An opt-in read-only SQL tool is off by
   default; when on, queries can only read the assistant views and results are shown with
   the SQL. A "Statement OCR" subsection shows the OCR model status, downloads the models
@@ -460,7 +482,7 @@ The rest of this section describes every page in detail.
   edits asks first.
 - **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
   grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
-  import. A **Help** button on every import screen (Statements, Import, GnuCash, QuickBooks and the
+  import. A **Help** button on every import screen (Import, Settings → GnuCash and the
   two invoice importers) and on Ask opens the topic in a dialog over the screen, so an import in
   progress is kept. Ask answers how-to questions from the same topics.
 - **Auto-updates** — Settings → Updates checks for updates, downloads and installs them, and

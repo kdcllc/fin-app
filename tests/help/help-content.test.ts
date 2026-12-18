@@ -70,6 +70,30 @@ describe("help content", () => {
     }
   });
 
+  it("sends every import topic to the one Import page", () => {
+    const importTopics = HELP_TOPICS.filter((t) => t.section === "Import");
+    for (const t of importTopics) {
+      if (t.page !== undefined) expect(t.page).toEqual({ id: "import", label: "Import" });
+      const text = fullText(t);
+      expect(text).not.toMatch(/Open \*\*(Statements|GnuCash|QuickBooks)\*\*/);
+      expect(text).not.toMatch(/GnuCash page|Choose statement file|Choose workbook/);
+    }
+  });
+
+  it("says the overview's every file type uses Import and where GnuCash setup lives", () => {
+    const overview = HELP_TOPICS.find((t) => t.id === "import-overview")!;
+    const list = overview.body.find((b) => b.kind === "list");
+    const items = list?.kind === "list" ? list.items : [];
+    for (const kind of ["statement", "workbook", "QuickBooks", "GnuCash"]) {
+      const item = items.find((line) => line.includes(kind));
+      expect(item, kind).toContain("use **Import**");
+    }
+    expect(items.join("\n")).toContain("in Settings, on the **GnuCash** tab");
+    expect(
+      items.some((line) => line.startsWith("Past invoices") && line.includes("**Invoices**")),
+    ).toBe(true);
+  });
+
   it("says the tax topic is not tax advice", () => {
     const text = fullText(HELP_TOPICS.find((t) => t.id === "business-tax")!);
     expect(text).toMatch(/not tax advice/i);

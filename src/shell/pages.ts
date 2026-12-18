@@ -2,16 +2,14 @@
 import type { ComponentType } from "react";
 import {
   BarChart3,
-  BookOpen,
   Banknote,
-  Calculator,
   CircleHelp,
-  FileText,
   Grid3x3,
   Landmark,
   LayoutDashboard,
   ListChecks,
   MessageSquare,
+  Search,
   Settings,
   Upload,
   Users,
@@ -22,14 +20,12 @@ export type CorePageId =
   | "accounts"
   | "bills"
   | "payments"
+  | "search"
   | "reports"
   | "ask"
   | "proposals"
   | "import"
-  | "statements"
   | "entities"
-  | "gnucash"
-  | "quickbooks"
   | "help"
   | "settings";
 
@@ -53,14 +49,12 @@ export const PAGES: PageDef[] = [
   { id: "accounts", label: "Accounts", icon: Landmark, group: "Books" },
   { id: "bills", label: "Bills Grid", icon: Grid3x3, group: "Books" },
   { id: "payments", label: "Payments", icon: Banknote, group: "Books" },
+  { id: "search", label: "Search", icon: Search, group: "Books" },
   { id: "reports", label: "Reports", icon: BarChart3, group: "Insights" },
   { id: "ask", label: "Ask", icon: MessageSquare, group: "Insights" },
   { id: "proposals", label: "Proposals", icon: ListChecks, group: "Insights" },
   { id: "import", label: "Import", icon: Upload, group: "Data" },
-  { id: "statements", label: "Statements", icon: FileText, group: "Data" },
   { id: "entities", label: "Manage Entities", icon: Users, group: "Data" },
-  { id: "gnucash", label: "GnuCash", icon: BookOpen, group: "Data" },
-  { id: "quickbooks", label: "QuickBooks", icon: Calculator, group: "Data" },
   { id: "help", label: "Help", icon: CircleHelp, group: "Settings" },
   { id: "settings", label: "Settings", icon: Settings, group: "Settings" },
 ];
@@ -77,4 +71,16 @@ const CORE_PAGE_IDS: ReadonlySet<string> = new Set(PAGES.map((p) => p.id));
 
 export function isCorePageId(id: string): id is CorePageId {
   return CORE_PAGE_IDS.has(id);
+}
+
+/** Page ids of the import pages that the one Import page replaced; they open Import. */
+export const LEGACY_IMPORT_PAGE_IDS: ReadonlySet<string> = new Set([
+  "statements",
+  "gnucash",
+  "quickbooks",
+]);
+
+/** The page an id opens today: the old import page ids open Import, every other id is unchanged. */
+export function resolvePageId(id: string): string {
+  return LEGACY_IMPORT_PAGE_IDS.has(id) ? "import" : id;
 }

@@ -19,8 +19,7 @@ import { openBook } from "./book";
 import { runScheduledBackupIfDue } from "./backup";
 import { checkForUpdate } from "./updater";
 import { FirstRun } from "./FirstRun";
-import { ImportPage } from "./pages/ImportPage";
-import { StatementsPage } from "./pages/StatementsPage";
+import { ImportHubPage } from "./pages/import-hub/ImportHubPage";
 import { HelpPage } from "./pages/HelpPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { EntityManagementPage } from "./pages/EntityManagementPage";
@@ -30,10 +29,9 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ChatPage } from "./pages/ChatPage";
 import { ProposalsPage } from "./pages/ProposalsPage";
-import { GnuCashPage } from "./pages/GnuCashPage";
-import { QuickBooksPage } from "./pages/QuickBooksPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { SearchPage } from "./pages/SearchPage";
 import { ReconcilePage } from "./pages/ReconcilePage";
 import { startStatementArchiveRenames } from "./statement-archive-renames";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
@@ -61,7 +59,7 @@ import { Sidebar } from "./shell/Sidebar";
 import { TabStrip } from "./shell/TabStrip";
 import { CommandPalette } from "./shell/CommandPalette";
 import { useShortcuts } from "./shell/use-shortcuts";
-import { isCorePageId, type CorePageId, type PageId } from "./shell/pages";
+import { isCorePageId, resolvePageId, type CorePageId, type PageId } from "./shell/pages";
 import { INSTALLED_MODULES } from "./modules/installed";
 import { findModulePage } from "./modules/registry";
 import { useActiveModules } from "./modules/use-active-modules";
@@ -517,6 +515,10 @@ interface PinnedPageProps {
   onBusyChange: (busy: boolean) => void;
   onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
   onOpenRegister: (accountId: number) => void;
+  /** Opens an account's register at one transaction (Search results). */
+  onOpenRegisterAt?: (accountId: number, transactionId: number) => void;
+  /** Each new value focuses the Search page's search box. */
+  searchFocusRequest?: number;
   onReconcile: (accountId: number) => void;
   onOpenProposals: (changeSetId: number) => void;
   focusChangeSetId: number | null;
@@ -531,7 +533,7 @@ interface PinnedPageProps {
 }
 
 /** Pages that stay mounted (hidden) in the pinned tab once visited, so wizard state survives navigation. */
-const KEEP_ALIVE_PAGES: ReadonlySet<string> = new Set<string>(["statements", "import", "ask"]);
+const KEEP_ALIVE_PAGES: ReadonlySet<string> = new Set<string>(["import", "ask"]);
 
 function CorePinnedPage({
   pageId,
@@ -542,6 +544,8 @@ function CorePinnedPage({
   onBusyChange,
   onSettingsUpdate,
   onOpenRegister,
+  onOpenRegisterAt = () => {},
+  searchFocusRequest,
   onReconcile,
   onOpenProposals,
   focusChangeSetId,
@@ -580,13 +584,20 @@ function CorePinnedPage({
       return <EntityManagementPage repos={repos} onOpenPage={onOpenPage} />;
     case "payments":
       return <PaymentsPage repos={repos} />;
+    case "search":
+      return (
+        <SearchPage
+          repos={repos}
+          onOpenRegister={onOpenRegisterAt}
+          focusRequest={searchFocusRequest}
+        />
+      );
     case "bills":
       return <BillsGridPage repos={repos} />;
     case "import":
-      return <ImportPage repos={repos} onBusyChange={onBusyChange} />;
-    case "statements":
       return (
-        <StatementsPage
+        <ImportHubPage
+          db={db}
           repos={repos}
           onBusyChange={onBusyChange}
           onReconcile={onReconcile}
@@ -607,10 +618,6 @@ function CorePinnedPage({
       );
     case "proposals":
       return <ProposalsPage repos={repos} focusChangeSetId={focusChangeSetId} />;
-    case "gnucash":
-      return <GnuCashPage db={db} repos={repos} />;
-    case "quickbooks":
-      return <QuickBooksPage repos={repos} />;
   }
 }
 
@@ -764,14 +771,11 @@ function ReadyShell({
   }, []);
   const pendingTab = tabState.tabs.find((t) => t.id === pendingClose);
 
-  useShortcuts({
-    activeTabId: tabState.activeId,
-    dispatch: guardedDispatch,
-    onOpenPalette: openPalette,
-  });
-
   const handleOpenRegister = useCallback((accountId: number) => {
     dispatch({ type: "openRegister", accountId });
+  }, []);
+  const handleOpenRegisterAt = useCallback((accountId: number, transactionId: number) => {
+    dispatch({ type: "openRegister", accountId, transactionId });
   }, []);
   const handleReconcile = useCallback((accountId: number) => {
     dispatch({ type: "openReconcile", accountId });
@@ -787,7 +791,7 @@ function ReadyShell({
   const { activeIds: activeModuleIds, refresh: refreshModules } = useActiveModules(repos);
   const openPage = useCallback((pageId: PageId, params?: PageParams) => {
     setPageParams(params ?? null);
-    dispatch({ type: "selectPage", pageId });
+    dispatch({ type: "selectPage", pageId: resolvePageId(pageId) });
   }, []);
   const handleOpenProposals = useCallback((changeSetId: number) => {
     setFocusChangeSetId(changeSetId);
@@ -797,6 +801,36 @@ function ReadyShell({
     dispatch({ type: "close", id: reconcileTabId(accountId) });
     dispatch({ type: "openRegister", accountId });
   }, []);
+
+  // Ctrl/Cmd+F: a register tab focuses its find box; anywhere else opens Search.
+  // A register tab's counter stays undefined until its first Ctrl+F, because the register
+  // also answers a number it receives on mount; a closed tab's counter is dropped.
+  const [findRequests, setFindRequests] = useState<Readonly<Record<string, number>>>({});
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
+  const staleFindIds = Object.keys(findRequests).filter(
+    (id) => !tabState.tabs.some((t) => t.id === id),
+  );
+  if (staleFindIds.length > 0) {
+    setFindRequests((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([id]) => !staleFindIds.includes(id))),
+    );
+  }
+  const handleFind = useCallback(() => {
+    const active = tabState.tabs.find((t) => t.id === tabState.activeId);
+    if (active?.kind === "register") {
+      setFindRequests((prev) => ({ ...prev, [active.id]: (prev[active.id] ?? 0) + 1 }));
+      return;
+    }
+    setSearchFocusRequest((n) => n + 1);
+    openPage("search");
+  }, [tabState, openPage]);
+
+  useShortcuts({
+    activeTabId: tabState.activeId,
+    dispatch: guardedDispatch,
+    onOpenPalette: openPalette,
+    onFind: handleFind,
+  });
 
   const focusMain = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
@@ -918,6 +952,8 @@ function ReadyShell({
                       onBusyChange={onBusyChange}
                       onSettingsUpdate={onSettingsUpdate}
                       onOpenRegister={handleOpenRegister}
+                      onOpenRegisterAt={handleOpenRegisterAt}
+                      searchFocusRequest={searchFocusRequest}
                       onReconcile={handleReconcile}
                       onOpenProposals={handleOpenProposals}
                       focusChangeSetId={focusChangeSetId}
@@ -932,6 +968,8 @@ function ReadyShell({
                       onReconcile={handleReconcile}
                       onOpenRegister={handleOpenRegister}
                       onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+                      findRequest={findRequests[tab.id]}
+                      focusRequest={tab.focus}
                     />
                   ) : (
                     <ReconcilePage

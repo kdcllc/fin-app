@@ -8,6 +8,8 @@ export interface Tab {
   kind: "page" | "register" | "reconcile";
   pageId?: PageId;
   accountId?: number;
+  /** Register tabs only: the transaction to select, with a sequence that grows on each request. */
+  focus?: { transactionId: number; seq: number };
 }
 
 export interface TabState {
@@ -17,7 +19,7 @@ export interface TabState {
 
 export type TabAction =
   | { type: "selectPage"; pageId: PageId }
-  | { type: "openRegister"; accountId: number }
+  | { type: "openRegister"; accountId: number; transactionId?: number }
   | { type: "openReconcile"; accountId: number }
   | { type: "close"; id: string }
   | { type: "closeActive" }
@@ -40,6 +42,27 @@ function openAccountTab(state: TabState, tab: Tab): TabState {
   return { tabs: [...state.tabs, tab], activeId: tab.id };
 }
 
+/**
+ * Open or select an account's register tab. With a transaction id the tab's
+ * `focus` gets that id and the next sequence number (1 when none), so the
+ * register can tell a repeated request from the one it already handled.
+ */
+function openRegisterTab(state: TabState, accountId: number, transactionId?: number): TabState {
+  const id = registerTabId(accountId);
+  const existing = state.tabs.find((t) => t.id === id);
+  if (transactionId === undefined) {
+    return openAccountTab(state, { id, kind: "register", accountId });
+  }
+  const focus = { transactionId, seq: (existing?.focus?.seq ?? 0) + 1 };
+  if (existing) {
+    return {
+      tabs: state.tabs.map((t) => (t.id === id ? { ...t, focus } : t)),
+      activeId: id,
+    };
+  }
+  return { tabs: [...state.tabs, { id, kind: "register", accountId, focus }], activeId: id };
+}
+
 function closeTab(state: TabState, id: string): TabState {
   const index = state.tabs.findIndex((t) => t.id === id);
   if (index <= 0) return state; // unknown id, or the pinned tab (always index 0)
@@ -56,11 +79,7 @@ export function tabReducer(state: TabState, action: TabAction): TabState {
         activeId: PINNED_TAB_ID,
       };
     case "openRegister":
-      return openAccountTab(state, {
-        id: registerTabId(action.accountId),
-        kind: "register",
-        accountId: action.accountId,
-      });
+      return openRegisterTab(state, action.accountId, action.transactionId);
     case "openReconcile":
       return openAccountTab(state, {
         id: reconcileTabId(action.accountId),

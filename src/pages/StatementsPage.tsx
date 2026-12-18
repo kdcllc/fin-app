@@ -6,7 +6,6 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   applyCsvMapping,
   archiveAccountLabel,
@@ -15,7 +14,6 @@ import {
   csvMappingFitsTable,
   decodeStatementBytes,
   formatMoney,
-  listStatementImports,
   parseCsvTable,
   parseStatementFile,
   pdfBalanceGap,
@@ -32,7 +30,6 @@ import {
   suggestAccountForStatement,
   suggestCounterpart,
   suggestCsvProfile,
-  undoStatementImport,
   type AccountStatement,
   type CsvMapping,
   type CsvTable,
@@ -45,10 +42,10 @@ import {
   type PdfPort,
   type PdfSetupProbeResult,
   type PlanSuggestion,
+  type ImportStage,
   type Repositories,
   type StatementKind,
   type StatementImportPlan,
-  type StatementImportSummary,
   type UnparsedLine,
 } from "../core";
 import {
@@ -56,9 +53,6 @@ import {
   Button,
   Card,
   Checkbox,
-  ConfirmDialog,
-  DataTable,
-  EmptyState,
   Field,
   InlineAlert,
   PageHeader,
@@ -67,7 +61,6 @@ import {
   Toast,
   TOAST_DURATION_MS,
   TOAST_LONG_DURATION_MS,
-  type DataTableColumn,
 } from "../components";
 import { HelpLink } from "../help";
 import { readStatementFile } from "../statement-file";
@@ -75,6 +68,7 @@ import { downloadOcrModels, tauriPdfPort } from "../pdf-file";
 import { useAccountChanges } from "../account-changes";
 import { CsvMappingCard } from "./statements/CsvMappingCard";
 import { StatementLinesTable } from "./statements/StatementLinesTable";
+import { StatementImportHistory } from "./statements/StatementImportHistory";
 import { StatementOverview } from "./statements/StatementOverview";
 import { UnreadLines } from "./statements/UnreadLines";
 import {
@@ -104,12 +98,12 @@ import { PdfReadDetails } from "./statements/pdf-import/PdfReadDetails";
 import { PdfSetupHelp } from "./statements/pdf-import/PdfSetupHelp";
 import {
   PDF_CHECK_LABELS,
-  PDF_METHOD_LABELS,
   usePdfImport,
   type LlmConfig,
   type OcrModelsDownloader,
 } from "./statements/pdf-import/usePdfImport";
 import { archiveFeedback, archiveSource } from "./import/archive-source";
+import type { EmbeddedImporterProps } from "./import-hub/embedded";
 
 export interface StatementsPageProps {
   repos: Repositories;
@@ -142,6 +136,12 @@ export interface StatementsPageProps {
    * history and, while a PDF is open, the AI setup are re-loaded (deferred while a PDF runs).
    */
   active?: boolean;
+  /**
+   * Runs the page inside the Import page: reads `paths[0]` at once, shows no page header, file
+   * picker or import history, and reports its stage. Its `onBusyChange` and `onOpenPage` win
+   * over the page's own.
+   */
+  embedded?: EmbeddedImporterProps;
 }
 
 export type { LlmConfig };
@@ -290,7 +290,7 @@ function plural(n: number, one: string, many: string): string {
 
 export function StatementsPage({
   repos,
-  onBusyChange,
+  onBusyChange: onBusyChangeProp,
   onReconcile,
   pickStatementPath,
   readFile,
@@ -299,9 +299,13 @@ export function StatementsPage({
   pdfInstall,
   llm,
   pdfSetupProbe,
-  onOpenPage,
+  onOpenPage: onOpenPageProp,
   active = true,
+  embedded,
 }: StatementsPageProps) {
+  const isEmbedded = embedded !== undefined;
+  const onBusyChange = embedded?.onBusyChange ?? onBusyChangeProp;
+  const onOpenPage = embedded?.onOpenPage ?? onOpenPageProp;
   const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
   const [sourcePath, setSourcePath] = useState<string | null>(null);
@@ -365,11 +369,10 @@ export function StatementsPage({
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [history, setHistory] = useState<StatementImportSummary[]>([]);
-  const [historyLoaded, setHistoryLoaded] = useState(false);
+  // Bumped after an import or an archive, so the import history loads again.
+  const [historyRound, setHistoryRound] = useState(0);
   const { notify: notifyTransactionChange } = useAccountChanges();
   const [committed, setCommitted] = useState(false);
-  const [confirmUndo, setConfirmUndo] = useState<number | null>(null);
   const [reconcileOffer, setReconcileOffer] = useState<{ id: number; name: string } | null>(null);
   const pdfPort = pdfPortProp ?? tauriPdfPort;
   // The real app (no port given) downloads the OCR models itself; a fake port never reaches Tauri.
@@ -391,28 +394,17 @@ export function StatementsPage({
   const { setConfirmed } = pdf;
   const readOutcome = pdf.run?.outcome ?? null;
 
-  const reloadHistory = useCallback(async () => {
-    try {
-      setHistory(await listStatementImports(repos));
-      setHistoryLoaded(true);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }, [repos]);
+  const reloadHistory = () => setHistoryRound((n) => n + 1);
 
+  // The import history loads itself (see `StatementImportHistory`).
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const [all, hist] = await Promise.all([
-          repos.ledger.listAccounts(),
-          listStatementImports(repos),
-        ]);
+        const all = await repos.ledger.listAccounts();
         if (cancelled) return;
         accountsRef.current = all;
         setAccounts(all);
-        setHistory(hist);
-        setHistoryLoaded(true);
       } catch (e) {
         if (!cancelled) setError(errorMessage(e));
       }
@@ -696,9 +688,9 @@ export function StatementsPage({
   }
 
   async function handleChoose() {
-    let seq: number | null = null;
+    let path: string | null | undefined;
     try {
-      const path = await (pickStatementPath
+      path = await (pickStatementPath
         ? pickStatementPath()
         : open({
             multiple: false,
@@ -706,7 +698,18 @@ export function StatementsPage({
             title: "Choose a bank statement",
             filters: [{ name: "Bank statement", extensions: ["ofx", "qfx", "csv", "pdf"] }],
           }));
-      if (path === null || path === undefined) return;
+    } catch (e) {
+      if (mounted.current) setError(errorMessage(e));
+      return;
+    }
+    if (path === null || path === undefined) return;
+    await openStatementPath(path);
+  }
+
+  /** Reads a chosen statement file: PDF through the PDF import, OFX / QFX / CSV here. */
+  async function openStatementPath(path: string) {
+    let seq: number | null = null;
+    try {
       setError(null);
       setStatus(null);
       showArchiveNote(null);
@@ -805,6 +808,46 @@ export function StatementsPage({
       if (mounted.current && (seq === null || seq === fileSeq.current)) setError(errorMessage(e));
     }
   }
+
+  /** Embedded: forgets the earlier file at once, so a new one never shows the old one's lines. */
+  function resetForEmbeddedFile() {
+    fileSeq.current += 1;
+    clearPlan();
+    resetPdf();
+    setError(null);
+    setStatus(null);
+    showArchiveNote(null);
+    setRevealError(null);
+    setReconcileOffer(null);
+    setFileName(null);
+    setSourcePath(null);
+    setBytes(null);
+    setContentHash("");
+    setFormat(null);
+    setParsed(null);
+    setTable(null);
+    setApplied(null);
+    setMappingMismatch(false);
+    setStatementIndex(0);
+    setCommitted(false);
+    applyAccountId("");
+    accountPickedRef.current = false;
+  }
+
+  // The newest open function, for the effect below that runs only when the chosen paths change.
+  const openEmbeddedRef = useRef<(path: string | null) => void>(() => {});
+  useEffect(() => {
+    openEmbeddedRef.current = (path: string | null) => {
+      resetForEmbeddedFile();
+      if (path !== null) void openStatementPath(path);
+    };
+  });
+  const embeddedKey = embedded === undefined ? null : embedded.paths.join("\n");
+  const embeddedPath = embedded?.paths[0] ?? null;
+  useEffect(() => {
+    if (embeddedKey === null) return;
+    openEmbeddedRef.current(embeddedPath);
+  }, [embeddedKey, embeddedPath]);
 
   function handleStatementChange(index: number) {
     clearPlan();
@@ -1103,13 +1146,13 @@ export function StatementsPage({
         }).then(async (outcome) => {
           if (!mounted.current) return;
           if (archiveNoteSeq.current === seq) setArchiveNote(archiveFeedback(outcome));
-          if (outcome.kind === "archived") await reloadHistory();
+          if (outcome.kind === "archived") reloadHistory();
         });
       }
       // Committed first, so the cleared plan is never planned again.
       setCommitted(true);
       clearPlan();
-      await reloadHistory();
+      reloadHistory();
       // The import may have created payees.
       setPayees(await repos.payees.list());
     } catch (e) {
@@ -1117,31 +1160,6 @@ export function StatementsPage({
     } finally {
       setBusy(false);
       onBusyChange?.(false);
-    }
-  }
-
-  async function handleUndo(id: number) {
-    setConfirmUndo(null);
-    setError(null);
-    setStatus(null);
-    showArchiveNote(null);
-    try {
-      await undoStatementImport(repos, id);
-      notifyTransactionChange();
-      setStatus("Import undone.");
-      setPlanRound((n) => n + 1);
-      await reloadHistory();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  async function handleReveal(path: string) {
-    setRevealError(null);
-    try {
-      await revealItemInDir(path);
-    } catch (e) {
-      setRevealError(`Could not show the archived file: ${errorMessage(e)}`);
     }
   }
 
@@ -1188,82 +1206,6 @@ export function StatementsPage({
           .map((c) => `${PDF_CHECK_LABELS[c.id]}: ${c.detail}`)
       : [];
 
-  const historyColumns: Array<DataTableColumn<StatementImportSummary>> = [
-    { id: "imported", header: "Imported", width: "sm", cell: (h) => h.imported_at.slice(0, 10) },
-    { id: "account", header: "Account", width: "md", cell: (h) => h.account_name },
-    { id: "file", header: "File", width: "lg", cell: (h) => h.source_file },
-    {
-      id: "period",
-      header: "Period",
-      width: "md",
-      cell: (h) =>
-        h.period_start !== null && h.period_end !== null
-          ? `${h.period_start} – ${h.period_end}`
-          : "",
-    },
-    { id: "created", header: "Created", width: "xs", align: "end", cell: (h) => h.created_count },
-    { id: "linked", header: "Linked", width: "xs", align: "end", cell: (h) => h.linked_count },
-    {
-      id: "skipped",
-      header: "Skipped",
-      width: "xs",
-      align: "end",
-      cell: (h) => h.ignored_count + h.skipped_count,
-    },
-    {
-      id: "unparsed",
-      header: "Not read",
-      width: "xs",
-      align: "end",
-      cell: (h) => h.unparsed_count,
-    },
-    {
-      id: "status",
-      header: "Status",
-      width: "md",
-      cell: (h) => (h.undone_at !== null ? `Undone ${h.undone_at.slice(0, 10)}` : ""),
-    },
-    {
-      id: "format",
-      header: "Format",
-      width: "sm",
-      cell: (h) =>
-        h.format === "pdf"
-          ? `PDF (${h.extraction_method !== null ? PDF_METHOD_LABELS[h.extraction_method] : "unknown"})`
-          : h.format.toUpperCase(),
-    },
-    {
-      id: "archived",
-      header: "Archived file",
-      width: "md",
-      cell: (h) =>
-        h.archived_path !== null ? (
-          <Button
-            size="sm"
-            aria-label={`Show archived file ${basename(h.archived_path)}`}
-            onClick={() => void handleReveal(h.archived_path as string)}
-          >
-            Show archived file
-          </Button>
-        ) : (
-          <span title="Not archived">—</span>
-        ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      width: "sm",
-      cell: (h) =>
-        h.undoable ? (
-          <Button size="sm" onClick={() => setConfirmUndo(h.id)}>
-            Undo
-          </Button>
-        ) : null,
-    },
-  ];
-
-  const undoTarget = history.find((h) => h.id === confirmUndo) ?? null;
-
   const readiness = pdfReviewReadiness(outcome);
   const pdfBalance = format === "pdf" ? pdfBalanceState(outcome) : null;
   const pdfBlocked = format === "pdf" && readiness.level === "blocked";
@@ -1283,6 +1225,24 @@ export function StatementsPage({
     ((format === "csv" && table !== null) ||
       ((format === "ofx" || format === "pdf") && statement !== null));
   const showOverview = fileName !== null && !committed;
+
+  // Embedded: the Import page's step bar follows the account choice, the review and the commit.
+  const stage: ImportStage = committed
+    ? "done"
+    : statement !== null && targetId !== null && !pdfBusy
+      ? "review"
+      : "check";
+  const onStageChange = embedded?.onStageChange;
+  const onStageChangeRef = useRef(onStageChange);
+  useEffect(() => {
+    onStageChangeRef.current = onStageChange;
+  });
+  const reportedStage = useRef<ImportStage | null>(null);
+  useEffect(() => {
+    if (!isEmbedded || reportedStage.current === stage) return;
+    reportedStage.current = stage;
+    onStageChangeRef.current?.(stage);
+  }, [isEmbedded, stage]);
 
   /** The AI setup help; with rows read it sits inside Details, otherwise on the page. */
   const aiSetupHelp =
@@ -1355,12 +1315,14 @@ export function StatementsPage({
   );
 
   return (
-    <section className="page statements-page">
-      <PageHeader
-        title="Statements"
-        subtitle="Choose a bank statement, pick the account, then import."
-        actions={<HelpLink topic="import-statement" />}
-      />
+    <section className={isEmbedded ? "statements-page" : "page statements-page"}>
+      {!isEmbedded && (
+        <PageHeader
+          title="Statements"
+          subtitle="Choose a bank statement, pick the account, then import."
+          actions={<HelpLink topic="import-statement" />}
+        />
+      )}
 
       {error !== null && (
         <InlineAlert tone="error" onDismiss={() => setError(null)}>
@@ -1406,7 +1368,11 @@ export function StatementsPage({
         </div>
       )}
 
-      {!showOverview && (
+      {isEmbedded && fileName === null && !committed && error === null && (
+        <Spinner label="Reading the statement" />
+      )}
+
+      {!showOverview && !isEmbedded && (
         <Card title="Statement file">
           <div className="statements-file">
             {chooseButton}
@@ -1418,8 +1384,8 @@ export function StatementsPage({
       {showOverview && (
         <StatementOverview
           fileName={fileName}
-          onChangeFile={() => void handleChoose()}
-          changeDisabled={busy}
+          onChangeFile={isEmbedded ? undefined : () => void handleChoose()}
+          changeDisabled={busy || isEmbedded}
           lineCount={statement === null ? null : statement.lines.length}
           period={
             statement !== null && statement.period_start !== null && statement.period_end !== null
@@ -1609,41 +1575,22 @@ export function StatementsPage({
         />
       )}
 
-      <Card title="Import history">
-        {!historyLoaded && error === null ? (
-          <Spinner label="Loading import history" />
-        ) : (
-          <DataTable
-            aria-label="Import history"
-            className="statements-history"
-            columns={historyColumns}
-            rows={history}
-            getRowId={(h) => String(h.id)}
-            emptyState={
-              error === null && historyLoaded ? (
-                <EmptyState
-                  title="No statements imported yet."
-                  description="Choose a statement file above to import your first one."
-                />
-              ) : undefined
-            }
-          />
-        )}
-      </Card>
-
-      <ConfirmDialog
-        open={undoTarget !== null}
-        title="Undo import?"
-        tone="danger"
-        message={
-          undoTarget === null
-            ? ""
-            : `Undo this import? ${undoTarget.created_count} created transaction(s) will be deleted and ${undoTarget.linked_count} linked transaction(s) restored.`
-        }
-        confirmLabel="Undo import"
-        onConfirm={() => void handleUndo(undoTarget?.id ?? 0)}
-        onCancel={() => setConfirmUndo(null)}
-      />
+      {!isEmbedded && (
+        <StatementImportHistory
+          repos={repos}
+          refreshKey={refreshKey + historyRound}
+          hostError={error !== null}
+          onError={setError}
+          onStatus={setStatus}
+          onUndoStart={() => {
+            setError(null);
+            setStatus(null);
+            showArchiveNote(null);
+          }}
+          onUndone={() => setPlanRound((n) => n + 1)}
+          onRevealError={setRevealError}
+        />
+      )}
     </section>
   );
 }
