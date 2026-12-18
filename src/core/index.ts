@@ -620,6 +620,7 @@ export type {
 } from "./gnucash-import";
 export * from "./quickbooks-types";
 export { normalizeQuickbooksType, parseQuickbooksFiles } from "./quickbooks-parse";
+export * from "./import-detect";
 export {
   commitQuickbooksImport,
   planQuickbooksImport,
