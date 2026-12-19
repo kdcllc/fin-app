@@ -6,7 +6,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.26.0] - 2026-12-19
 
 ### What's new
-- **Donate an invoice to a nonprofit.** On an issued invoice, **More actions** has **Donate**, next to **Write off**. Choose how much to donate (the whole balance or part of it) and who gives it: **Me personally** or **A business**. The invoice closes with a "donation" credit note, and the hours and amounts stay on the invoice. Nothing is added to your ledger, because no money moved.
+- **Donate an invoice to a nonprofit.** On an issued invoice, **More actions** has **Donate**, next to **Write off**. Choose how much to donate (the whole balance or part of it) and who gives it: **Me personally** or **A business**. The amount you donate comes off the balance as a "donation" credit note, and the hours and amounts stay on the invoice. A donation can be voided like any credit note. Nothing is added to your ledger, because no money moved.
 - **The nonprofit's copy says no payment is due.** The invoice PDF and Excel file show a **Donated** line, and "Donated services: no payment due" when nothing is left to pay.
 - **Out-of-pocket costs.** Each donation has **Out-of-pocket costs**, where you link the expense transactions you paid for that work, or unlink them.
 - **In-kind giving report.** **Business Reports** has a new **In-kind giving** tab: for each nonprofit, the donations, hours, donated value, personal and business giving, and linked out-of-pocket costs, with CSV and Excel export.
