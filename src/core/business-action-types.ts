@@ -5,10 +5,11 @@
  * `PreparedBusinessAction`, and nothing is written until the user confirms the card and
  * `executeBusinessAction` runs the `BusinessAction`.
  */
-import type { DiscountKind, RecurringFrequency } from "./business-types";
+import type { DiscountKind, DonationGiver, RecurringFrequency } from "./business-types";
 
-/** The 18 action kinds the assistant can prepare. */
+/** The 19 action kinds the assistant can prepare. */
 export type BusinessActionKind =
+  | "donate_invoice"
   | "create_customer"
   | "update_customer"
   | "create_invoice"
@@ -142,7 +143,19 @@ export type BusinessAction =
       next_run_date: string;
     }
   | { kind: "delete_recurring_schedule"; businessId: number; scheduleId: number }
-  | { kind: "log_reminder"; businessId: number; invoiceId: number; note?: string | null };
+  | { kind: "log_reminder"; businessId: number; invoiceId: number; note?: string | null }
+  | {
+      kind: "donate_invoice";
+      businessId: number;
+      invoiceId: number;
+      amount_cents: number;
+      giver: DonationGiver;
+      /** The giving business for `giver: "business"`; null for a personal donation. */
+      giverBusinessId: number | null;
+      description?: string | null;
+      /** Out-of-pocket ledger transactions to link to the donation. */
+      expenseTransactionIds: number[];
+    };
 
 /** Human-readable card content; `value` strings are pre-formatted (Money `display`). */
 export interface BusinessActionSummary {

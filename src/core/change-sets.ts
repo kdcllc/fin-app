@@ -338,6 +338,17 @@ export async function rejectChangeSet(
   return requireSet(repos, changeSetId);
 }
 
+/**
+ * Delete proposals from the list (any status). Applied changes stay in the ledger; a deleted
+ * committed set just can no longer be undone. Returns how many sets were removed.
+ */
+export async function deleteChangeSets(
+  repos: Repositories,
+  changeSetIds: number[],
+): Promise<number> {
+  return repos.changeSets.delete(changeSetIds);
+}
+
 // ---------------------------------------------------------------------------
 // Apply (commit and undo share one routine)
 // ---------------------------------------------------------------------------

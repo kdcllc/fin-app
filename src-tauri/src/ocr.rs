@@ -462,6 +462,37 @@ fn ocr_page_in(
     ocr_image(&engine, &img, page_index, dpi)
 }
 
+/// Largest receipt photo side OCR'd at full size; bigger photos are scaled down first.
+const MAX_PHOTO_SIDE: u32 = 4000;
+/// Nominal resolution for a photo (it has no real dpi); used only to scale run geometry.
+const PHOTO_DPI: u32 = 300;
+
+/// OCR a photo or scan (PNG or JPEG) as one page.
+fn ocr_image_file_in(dir: &Path, specs: &[ModelSpec], path: &Path) -> Result<PdfTextPage, String> {
+    if !status_in(dir, specs).installed {
+        return Err(NOT_INSTALLED.to_string());
+    }
+    let decoded = image::open(path).map_err(|e| format!("Could not read the image: {e}"))?;
+    let decoded = if decoded.width().max(decoded.height()) > MAX_PHOTO_SIDE {
+        decoded.resize(MAX_PHOTO_SIDE, MAX_PHOTO_SIDE, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let engine = engine(dir)?;
+    ocr_image(&engine, &decoded.to_rgb8(), 0, PHOTO_DPI)
+}
+
+/// OCR an image file (a receipt photo); the text comes back as one page of runs.
+#[tauri::command]
+pub async fn ocr_image_file(app: tauri::AppHandle, path: String) -> Result<PdfTextPage, String> {
+    let dir = models_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        ocr_image_file_in(&dir, &pinned_models(), Path::new(&path))
+    })
+    .await
+    .map_err(|e| format!("OCR task failed: {e}"))?
+}
+
 /// Render a page for OCR; returns the image and the dpi actually rendered (the renderer
 /// clamps to 72..=300, and geometry must be scaled by that, not the requested value).
 fn render_for_ocr(

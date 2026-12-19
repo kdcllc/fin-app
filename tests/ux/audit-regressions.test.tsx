@@ -312,7 +312,7 @@ describe("page fix classes", () => {
     expect(regions()).toHaveLength(1);
     const [live] = regions();
     expect(live.textContent).toBe("");
-    await screen.findByRole("heading", { name: "Staged" });
+    await screen.findByRole("table", { name: "Proposals" });
     expect(regions()).toHaveLength(1);
     expect(regions()[0]).toBe(live);
     expect(live.textContent).toBe("");
@@ -320,12 +320,12 @@ describe("page fix classes", () => {
     await user.click(within(view.container).getByRole("button", { name: "Reject set" }));
     expect(await screen.findByText("Reject this set?")).toBeTruthy();
     // nothing rejected yet: the set is still staged
-    expect(within(view.container).getByText("Tidy memos")).toBeTruthy();
+    expect(within(view.container).getByRole("heading", { name: "Tidy memos" })).toBeTruthy();
     expect(unnamedButtons(view.container)).toEqual([]);
 
     // the message is announced by the element that was there from the start
     await user.click(screen.getByRole("button", { name: "Confirm reject" }));
-    await within(live as HTMLElement).findByText('Rejected "Tidy memos"');
+    await within(live as HTMLElement).findByText("Rejected “Tidy memos”");
     expect(live.isConnected).toBe(true);
     expect(unnamedButtons(view.container)).toEqual([]);
   });

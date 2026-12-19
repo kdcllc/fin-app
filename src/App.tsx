@@ -790,6 +790,16 @@ function ReadyShell({
     localReadOnlyReason !== null || sharedState === "read_only" || sharedState === "lock_lost";
   const { activeIds: activeModuleIds, refresh: refreshModules } = useActiveModules(repos);
   const openPage = useCallback((pageId: PageId, params?: PageParams) => {
+    // "register" is a tab, not a page: open the account's register, at a transaction if given.
+    if ((pageId as string) === "register" && typeof params?.accountId === "number") {
+      const transactionId = params.transactionId;
+      dispatch(
+        typeof transactionId === "number"
+          ? { type: "openRegister", accountId: params.accountId, transactionId }
+          : { type: "openRegister", accountId: params.accountId },
+      );
+      return;
+    }
     setPageParams(params ?? null);
     dispatch({ type: "selectPage", pageId: resolvePageId(pageId) });
   }, []);

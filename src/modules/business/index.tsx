@@ -7,6 +7,7 @@ import {
   HandCoins,
   PieChart,
   Receipt,
+  ReceiptText,
   Settings,
 } from "lucide-react";
 import { countActiveBusinesses } from "../../core";
@@ -29,6 +30,7 @@ import { CategoryBusinessSetting } from "../../pages/business/CategoryBusinessSe
 import { businessCategoryTab } from "../../pages/business/categories";
 import { loadCategoryBusinessLabels } from "../../pages/business/category-business-label";
 import { ReceivablesCard } from "./ReceivablesCard";
+import { ReceiptsPage } from "./receipts/ReceiptsPage";
 
 export const businessModule: AppModule = {
   id: "business",
@@ -50,6 +52,7 @@ export const businessModule: AppModule = {
       icon: FileSpreadsheet,
       component: ReceivablesModulePage,
     },
+    { id: "receipts", label: "Receipts", icon: ReceiptText, component: ReceiptsPage },
     {
       id: "business-reports",
       label: "Business Reports",

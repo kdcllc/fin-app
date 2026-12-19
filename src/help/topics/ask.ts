@@ -35,12 +35,22 @@ export const ASK_TOPICS: readonly HelpTopic[] = [
         kind: "text",
         text: "Where the question is unclear, the assistant may ask which meaning you intended. Choose an answer, or type your own. If a business exists, it can read customers, invoices and receivables, and prepare an action such as a new invoice. A prepared action is written only when you click **Confirm**.",
       },
+      { kind: "heading", text: "Record payments, receipts and donations" },
+      {
+        kind: "list",
+        items: [
+          "**Bill payments.** Attach a payment confirmation and say Record this bill payment. The card shows the payee, the bill month and whether it links a transaction already in your books or adds a new payment.",
+          "**Receipts.** Attach a receipt and say Record this receipt. Items are grouped by category, with tax and tips included so they add up to the total. The matching imported transaction is split, or a new one is added. Receipts kept on the **Receipts** page can be recorded too, and are linked to the transaction.",
+          "**Donations.** Name an invoice to donate to a nonprofit, say whether you give it personally or a business does, and name any out-of-pocket costs to link.",
+          "If the payee, category or paying account is not clear, the assistant asks you first instead of guessing.",
+        ],
+      },
       {
         kind: "note",
-        text: "The assistant cannot change your records on its own. A business action is written only when you click **Confirm**, and other changes only when you click **Commit accepted** on Proposals. It never sees the bank details you saved for an account.",
+        text: "The assistant cannot change your records on its own. A payment, receipt, donation or other business action is written only when you click **Confirm**, and other changes only when you click **Commit accepted** on Proposals. It never sees the bank details you saved for an account.",
       },
     ],
-    related: ["ask-setup", "proposals", "reports"],
+    related: ["ask-setup", "proposals", "receipts", "reports"],
     page: { id: "ask", label: "Ask" },
   },
   {
@@ -104,7 +114,7 @@ export const ASK_TOPICS: readonly HelpTopic[] = [
     title: "Proposals",
     section: "Ask",
     summary: "Review changes Ask suggests before they apply.",
-    keywords: ["proposal", "change", "approve", "undo", "accept", "reject", "commit", "suggest"],
+    keywords: ["proposal", "change", "approve", "undo", "accept", "reject", "commit", "delete"],
     body: [
       {
         kind: "text",
@@ -114,13 +124,19 @@ export const ASK_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "In the chat, a card shows the proposal. Click **Review**, or open **Proposals**.",
-          "Under **Staged**, go through the items. Click **Accept** or **Reject** on each, or use **Accept all** and **Reject all**.",
+          "Proposals lists every set as a row with its status (Staged, Committed, Undone or Rejected), its number of changes and its dates. Use **Show** to list one status, and click a column heading to sort.",
+          "Click a row to open it below the table. For a staged set, click **Accept** or **Reject** on each item, or use **Accept all** and **Reject all**.",
           "Click **Commit accepted** to apply the accepted items. **Reject set** throws the whole set away after you confirm.",
         ],
       },
       {
         kind: "text",
-        text: "Applied sets move to **History**. Click **Undo** there to restore the earlier values. Proposals can cover categories, payees, memos, reconcile marks and tax lines.",
+        text: "Open a committed set and click **Undo** to restore the earlier values. Proposals can cover categories, payees, memos, reconcile marks and tax lines.",
+      },
+      { kind: "heading", text: "Delete old proposals" },
+      {
+        kind: "text",
+        text: "Tick the sets you no longer need and click **Delete Selected**, or click **Delete** on the open set. Changes already applied stay in your books, but a deleted committed set can no longer be undone. A deleted staged set is thrown away without being applied.",
       },
       {
         kind: "list",

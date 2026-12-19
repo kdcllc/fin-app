@@ -3,6 +3,21 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.28.0] - 2026-12-19
+
+### What's new
+- **Receipts page.** **Business** has a new **Receipts** page. Click **Add Receipts…** to add receipt PDFs or phone photos (JPG or PNG). Each one is read (photos and scans need OCR, set up in Settings), its merchant, date and total are filled in, and the file is copied into your book folder under `receipts/<business>/<year>/` with an `index.csv` list. Filter by business (or Personal), year and whether it is linked, and search the receipt text. Open a receipt to fix its details, add the business purpose in **Notes**, open the file, or delete it (the file stays in the folder).
+- **Link each receipt to its transaction.** A receipt suggests transactions with the same total within a week, the same payee first; click **Link**. A linked receipt shows the transaction and **Open in Register**.
+- **Missing Receipts.** The **Missing Receipts** tab lists a business's expenses for a year that have no receipt, with the total. Tick **Only $75 and over** to see what the IRS generally expects a receipt for, and click **Attach Receipt…** on a row to store the receipt already linked to it.
+- **Ask records a bill payment.** Attach a payment confirmation in **Ask** and say "Record this bill payment". The card shows the payee, the bill month and whether it links a transaction already in your books or adds a new payment. Nothing is saved until you click **Confirm**.
+- **Ask records a receipt split by category.** Attach a receipt and say "Record this receipt". Ask groups the items by category (tax and tips included, so they add up to the total), then splits the matching imported transaction or adds a new one. Receipts saved on the Receipts page can be recorded the same way, and they are linked to the transaction when you confirm.
+- **Ask donates an invoice.** For example "Donate INV-2026-031 personally and link my software license as an out-of-pocket cost". Ask asks who gives it if you don't say, and the donation and its costs are saved together when you click **Confirm**.
+- **Proposals is one table.** Every proposal is a row with its status, number of changes and dates. Filter by status, sort by any column, and click a row to review it underneath.
+- **Delete old proposals.** Tick proposals and click **Delete Selected**, or **Delete** on the open one. Changes already applied stay in your books; a deleted committed proposal can no longer be undone.
+
+### Upgrade note
+- **This version upgrades your book** (it adds the receipts list). Once it has opened a shared book, the other computers need this version too before they can edit it.
+
 ## [0.27.0] - 2026-12-19
 
 ### What's new

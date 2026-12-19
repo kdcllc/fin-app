@@ -202,11 +202,11 @@ describe("toast adoption on other pages", () => {
     render(<ProposalsPage repos={t.repos} />);
     await user.click(await screen.findByRole("button", { name: "Reject set" }));
     await user.click(await screen.findByRole("button", { name: "Confirm reject" }));
-    await screen.findByText('Rejected "Tidy memos"');
+    await screen.findByText("Rejected “Tidy memos”");
     pass(9000);
-    expect(screen.queryByText('Rejected "Tidy memos"')).not.toBeNull();
+    expect(screen.queryByText("Rejected “Tidy memos”")).not.toBeNull();
     pass(1500);
-    expect(screen.queryByText('Rejected "Tidy memos"')).toBeNull();
+    expect(screen.queryByText("Rejected “Tidy memos”")).toBeNull();
   });
 
   it("Reports: an export error can be closed with its Dismiss button", async () => {

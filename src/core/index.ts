@@ -76,6 +76,7 @@ import { createPaymentsRepo, type PaymentsRepo } from "./repositories/payments";
 import { createPayeesRepo, type PayeesRepo } from "./repositories/payees";
 import { createBillsRepo, type BillsRepo } from "./repositories/bills";
 import { createInsuranceRepo, type InsuranceRepo } from "./repositories/insurance";
+import { createReceiptsRepo, type ReceiptsRepo } from "./repositories/receipts";
 import { createPayeeAliasesRepo, type PayeeAliasesRepo } from "./repositories/payee-aliases";
 import {
   createBusinessOutlookRepo,
@@ -241,7 +242,12 @@ export type { ImportLogRepo } from "./repositories/import-log";
 export type { PaymentFilter, PaymentsRepo } from "./repositories/payments";
 export type { PayeesRepo } from "./repositories/payees";
 export { statementNameKey } from "./payee-key";
-export { dropFundingTail, matchImportPayees, matchPayee } from "./payee-match";
+export {
+  dropFundingTail,
+  loadPayeeMatchContext,
+  matchImportPayees,
+  matchPayee,
+} from "./payee-match";
 export type { PayeeMatch, PayeeMatchCandidate } from "./payee-match";
 export { aliasUpsertStatement } from "./repositories/payee-aliases";
 export type { PayeeAliasMatch, PayeeAliasesRepo } from "./repositories/payee-aliases";
@@ -363,6 +369,8 @@ export * from "./bill-matching";
 export { billStatus, ftsQuery } from "./repositories/bills";
 export type { BillsRepo } from "./repositories/bills";
 export type { InsuranceRepo } from "./repositories/insurance";
+export type { ReceiptsRepo } from "./repositories/receipts";
+export { createReceiptsRepo } from "./repositories/receipts";
 export * from "./receivables";
 export * from "./tracker-import";
 export * from "./estimates";
@@ -402,6 +410,13 @@ export * from "./business-actions";
 export * from "./statement-archive-names";
 export * from "./bank-details";
 export * from "./agent-bill-tools";
+export * from "./bill-action-types";
+export * from "./bill-actions";
+export * from "./agent-receipt-tools";
+export * from "./receipt-action-types";
+export * from "./receipt-actions";
+export * from "./receipt-types";
+export * from "./receipts";
 export { createBankDetailsRepo };
 export type { BankDetailsRepo };
 export { createTaxLinesRepo, resolveEffectiveTaxLines };
@@ -664,6 +679,7 @@ export interface Repositories {
   bankDetails: BankDetailsRepo;
   bills: BillsRepo;
   insurance: InsuranceRepo;
+  receipts: ReceiptsRepo;
   businesses: ReturnType<typeof createBusinessesRepo>;
   businessFinance: BusinessFinanceRepo;
   invoices: ReturnType<typeof createInvoicesRepo>;
@@ -713,6 +729,7 @@ export function createRepositories(db: Database): Repositories {
       bankDetails: createBankDetailsRepo(database),
       bills: createBillsRepo(database),
       insurance: createInsuranceRepo(database),
+      receipts: createReceiptsRepo(database),
       businesses: createBusinessesRepo(database),
       businessFinance: createBusinessFinanceRepo(database),
       invoices: createInvoicesRepo(database),

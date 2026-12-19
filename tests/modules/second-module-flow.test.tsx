@@ -194,6 +194,7 @@ const BUSINESS_PAGE_LABELS = [
   "Time Log",
   "Deposits & Matching",
   "Receivables",
+  "Receipts",
   "Business Reports",
   "Business settings",
 ];

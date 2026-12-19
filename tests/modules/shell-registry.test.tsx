@@ -18,6 +18,7 @@ const BUSINESS_IDS = [
   "time-log",
   "deposit-matching",
   "receivables",
+  "receipts",
   "business-reports",
   "business-settings",
 ];
@@ -110,8 +111,8 @@ describe("page registry", () => {
   it("lists every page in palette order with Help and Settings last", () => {
     const ids = allPages().map((p) => p.id);
     expect(ids.slice(0, 4)).toEqual(["dashboard", "accounts", "payments", "search"]);
-    expect(ids.slice(4, 12)).toEqual(BUSINESS_IDS);
-    expect(ids.slice(12)).toEqual([
+    expect(ids.slice(4, 13)).toEqual(BUSINESS_IDS);
+    expect(ids.slice(13)).toEqual([
       "bills",
       "insurance",
       "reports",

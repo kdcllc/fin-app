@@ -1,7 +1,7 @@
-//! Bill and insurance files under `<book dir>/bills` and `<book dir>/insurance`.
+//! Bill, insurance and receipt files under `<book dir>/bills`, `/insurance` and `/receipts`.
 //!
 //! Archive (copy or decode), scan a backfill source, scan the library, write `index.csv`,
-//! open and reveal. Source files are only ever read; nothing is written outside the two
+//! open and reveal. Source files are only ever read; nothing is written outside the three
 //! area folders. Every command fails with a user-readable `Err(String)` and never panics.
 
 use std::fs;
@@ -18,7 +18,7 @@ use crate::import_archive::{
 };
 use crate::shared_types::BookKind;
 
-const AREAS: [&str; 2] = ["bills", "insurance"];
+const AREAS: [&str; 3] = ["bills", "insurance", "receipts"];
 const MAX_SCAN_DEPTH: usize = 6;
 /// Hard stop for the recursive walk so a pathological tree cannot run away.
 const MAX_WALK_DEPTH: usize = 32;
@@ -36,6 +36,7 @@ const TEMP_PREFIX: &str = ".archive-";
 pub enum Area {
     Bills,
     Insurance,
+    Receipts,
 }
 
 impl Area {
@@ -43,6 +44,7 @@ impl Area {
         match self {
             Area::Bills => "bills",
             Area::Insurance => "insurance",
+            Area::Receipts => "receipts",
         }
     }
 }

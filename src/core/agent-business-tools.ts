@@ -66,7 +66,7 @@ export const BUSINESS_PROMPT = [
   'Copy money values from the tool results\' "display" strings and the card summary; never compute them yourself.',
 ].join("\n");
 
-/** The 18 `prepare_<kind>` tool names, one per `BusinessActionKind`. */
+/** The 19 `prepare_<kind>` tool names, one per `BusinessActionKind`. */
 export const BUSINESS_ACTION_KINDS: readonly BusinessActionKind[] = [
   "create_customer",
   "update_customer",
@@ -86,6 +86,7 @@ export const BUSINESS_ACTION_KINDS: readonly BusinessActionKind[] = [
   "create_recurring_schedule",
   "delete_recurring_schedule",
   "log_reminder",
+  "donate_invoice",
 ];
 
 const INVOICE_STATUSES: readonly InvoiceDisplayStatus[] = [
@@ -1312,6 +1313,86 @@ function prepareTools(): AgentTool[] {
             row("Credit amount", money(amount).display),
             row("Reason", clean(reason ?? "Credit note")),
             row("Balance after", money(inv.balance_cents - amount).display),
+          ]),
+        );
+      },
+    ),
+  );
+
+  tools.push(
+    prepareTool(
+      "donate_invoice",
+      "Prepares donating an issued invoice balance to a nonprofit; can link out-of-pocket transactions.",
+      {
+        ...INVOICE_REF(),
+        amount: { type: "number", description: "Default: open balance." },
+        giver: text("", { enum: ["personal", "business"] }),
+        giving_business: text(""),
+        description: text(""),
+        expense_transaction_ids: list("", int("", { minimum: 1 })),
+      },
+      async (args, ctx, business) => {
+        const inv = await resolveInvoice(ctx, business, args);
+        await activeIssued(inv, "donated");
+        if (inv.balance_cents <= 0) {
+          throw new AgentToolError("invalid_state", "invoice has no open balance to donate");
+        }
+        const giver = get<"personal" | "business">(args, "giver");
+        if (giver === undefined) {
+          return needsInput("who gives the donation: the owner personally, or a business");
+        }
+        const amountArg = get<number | string>(args, "amount");
+        const cents = amountArg === undefined ? inv.balance_cents : toCents(amountArg, "amount");
+        if (cents <= 0) bad("amount must be greater than zero");
+        if (cents > inv.balance_cents) {
+          throw new AgentToolError(
+            "amount_exceeds_balance",
+            `amount exceeds the open balance of ${money(inv.balance_cents).display}`,
+          );
+        }
+        const giverBusiness =
+          giver === "business"
+            ? await resolveBusiness(ctx, get<string>(args, "giving_business") ?? business.name)
+            : null;
+        const description = get<string>(args, "description")?.trim() || null;
+
+        const ids = [...new Set(get<number[]>(args, "expense_transaction_ids") ?? [])];
+        const expenseRows: { label: string; value: string }[] = [];
+        for (const txId of ids) {
+          const tx = await ctx.repos.ledger.getTransaction(txId);
+          if (tx === null) bad(`transaction ${txId} does not exist`);
+          const t = tx as NonNullable<typeof tx>;
+          const payee = t.payee_id === null ? null : await ctx.repos.payees.get(t.payee_id);
+          const total = t.splits.reduce((s, x) => s + Math.max(0, x.amount_cents), 0);
+          const who = clean(payee?.name ?? t.memo ?? "transaction");
+          expenseRows.push(row("Out-of-pocket", `${t.date} ${who} ${money(total).display}`));
+        }
+
+        const rows = [
+          row("Invoice", invoiceLabel(inv)),
+          row("Nonprofit", clean(inv.customer_name)),
+          row("Donated", money(cents).display),
+          row(
+            "Given by",
+            giverBusiness === null ? "Me personally" : `Business: ${clean(giverBusiness.name)}`,
+          ),
+          row("Balance after", money(inv.balance_cents - cents).display),
+          ...expenseRows,
+        ];
+        if (description !== null) rows.push(row("Line text", clean(description)));
+        return prepared(
+          {
+            kind: "donate_invoice",
+            businessId: business.id,
+            invoiceId: inv.id,
+            amount_cents: cents,
+            giver,
+            giverBusinessId: giverBusiness?.id ?? null,
+            description,
+            expenseTransactionIds: ids,
+          },
+          summaryOf(`Donate ${invoiceLabel(inv)}`, rows, [
+            "The value of donated time is recorded, not deducted; nothing posts to your ledger.",
           ]),
         );
       },

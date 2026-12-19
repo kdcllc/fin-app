@@ -185,6 +185,19 @@ describe("bank details privacy: agent tools", () => {
     bills_list: {},
     documents_search: { query: "x" },
     insurance_policies_list: {},
+    receipts_list: {},
+    receipts_prepare_record: {
+      payee: "Corner Store",
+      date: "2025-06-01",
+      total: 1,
+      account: "Checking",
+    },
+    bills_prepare_record_payment: {
+      payee: "Corner Store",
+      amount: 1,
+      paid_date: "2025-06-01",
+      account: "Checking",
+    },
     find_anomalies: { date_range: { year: 2025 } },
     run_readonly_sql: { sql: "SELECT * FROM v_ai_accounts" },
     list_customers: {},
@@ -261,6 +274,7 @@ describe("bank details privacy: agent tools", () => {
     "prepare_create_recurring_schedule",
     "prepare_delete_recurring_schedule",
     "prepare_log_reminder",
+    "prepare_donate_invoice",
   ];
 
   /** The catalog the app offers: core tools plus the installed modules' tools, as ChatPage builds it. */

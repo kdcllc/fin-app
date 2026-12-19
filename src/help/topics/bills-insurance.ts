@@ -52,7 +52,7 @@ export const BILLS_INSURANCE_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Ask chat about policies" },
       {
         kind: "text",
-        text: "In **Ask**, you can ask which bills are due, search the text of your documents, or list your policies. Policy numbers are shown with only the last four characters.",
+        text: "In **Ask**, you can ask which bills are due, search the text of your documents, or list your policies. Policy numbers are shown with only the last four characters. Attach a payment confirmation and say Record this bill payment to link the payment to its bill, or add it when it is not in your books yet; nothing is saved until you click **Confirm**.",
       },
       {
         kind: "note",

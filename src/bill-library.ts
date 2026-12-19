@@ -36,7 +36,7 @@ import type {
 export const MAX_OCR_PAGES = 40;
 const OCR_DPI = 200;
 
-export type LibraryArea = "bills" | "insurance";
+export type LibraryArea = "bills" | "insurance" | "receipts";
 
 export type LibraryRepos = Pick<Repositories, "bills" | "insurance" | "payees" | "withTransaction">;
 
@@ -417,13 +417,16 @@ export async function findUnindexedLibraryFiles(
     repos.insurance.listIndexedPaths(),
   ]);
   const indexed = new Set([...billPaths, ...insurancePaths]);
-  return files
-    .filter((f) => !indexed.has(f.relativePath))
-    .map((f) => ({
-      ...f,
-      classification:
-        f.area === "bills" ? classifySourceFile(f.relativePath.split("/").slice(1)) : null,
-    }));
+  return (
+    files
+      // Receipts have their own page and index; only bill and insurance files are listed here.
+      .filter((f) => f.area !== "receipts" && !indexed.has(f.relativePath))
+      .map((f) => ({
+        ...f,
+        classification:
+          f.area === "bills" ? classifySourceFile(f.relativePath.split("/").slice(1)) : null,
+      }))
+  );
 }
 
 // ---------------------------------------------------------------------------

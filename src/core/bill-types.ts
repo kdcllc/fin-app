@@ -278,7 +278,7 @@ export interface BillArchiveRequest {
   /** Exactly one of `path` (an existing file, read only) or `base64` (uploaded bytes). */
   source: { path: string } | { base64: string };
   /** Top-level folder inside the book folder. */
-  area: "bills" | "insurance";
+  area: "bills" | "insurance" | "receipts";
   /** Sub-folder labels below the area (payee/year, insurer/policy-term), sanitised by Rust. */
   folder: string[];
   /** Canonical file name; Rust adds a ` (n)` suffix on collision and never overwrites. */
@@ -305,7 +305,7 @@ export interface SourceScanEntry {
 
 /** `bills_scan_library` entry: one file found under the book's bills/ or insurance/ folder. */
 export interface LibraryScanEntry {
-  area: "bills" | "insurance";
+  area: "bills" | "insurance" | "receipts";
   relativePath: string;
   sha256: string;
 }
