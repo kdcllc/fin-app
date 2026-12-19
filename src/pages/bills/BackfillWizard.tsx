@@ -13,7 +13,12 @@ import {
   type Repositories,
   type UnrecognisedReason,
 } from "../../core";
-import { scanBackfillSource, storeBillDocument, type BackfillScan } from "../../bill-library";
+import {
+  rewriteIndexes,
+  scanBackfillSource,
+  storeBillDocument,
+  type BackfillScan,
+} from "../../bill-library";
 import { MONTH_OPTIONS, baseName, errorText, kindLabel, periodOf } from "./bill-ui-helpers";
 
 const NEW = "new";
@@ -236,6 +241,11 @@ export function BackfillWizard({ repos, onClose, onImported }: BackfillWizardPro
       } catch (e) {
         out.failed.push({ name, reason: errorText(e) });
       }
+    }
+    try {
+      await rewriteIndexes(repos);
+    } catch (e) {
+      console.warn("Bill index files could not be updated", e);
     }
     setProgress(null);
     setReport(out);

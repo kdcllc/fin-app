@@ -1,6 +1,7 @@
 /** Create or edit one insurance policy. */
 import { useState, type FormEvent } from "react";
 import { Button, DateInput, Field, InlineAlert, Select, TextInput } from "../../components";
+import { rewriteIndexes } from "../../bill-library";
 import type { InsurancePolicy, Payee, Repositories } from "../../core";
 
 export interface PolicyFormProps {
@@ -42,6 +43,11 @@ export function PolicyForm({ repos, policy, payees, onSaved, onCancel }: PolicyF
           ? await repos.insurance.createPolicy(fields)
           : await repos.insurance.updatePolicy(policy.id, fields);
       if (saved === null) throw new Error("That policy no longer exists.");
+      try {
+        await rewriteIndexes(repos);
+      } catch (e) {
+        console.warn("Index files could not be updated", e);
+      }
       onSaved(saved);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The policy could not be saved.");

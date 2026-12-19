@@ -14,6 +14,7 @@ import {
 import {
   findUnindexedLibraryFiles,
   indexLibraryBillFile,
+  rewriteIndexes,
   type UnindexedLibraryFile,
 } from "../../bill-library";
 import { MONTH_OPTIONS, errorText, kindLabel, periodOf } from "./bill-ui-helpers";
@@ -155,6 +156,12 @@ export function NewFilesNotice({ repos, checkSignal, onImported }: NewFilesNotic
   const check = useCallback(
     async (explicit: boolean) => {
       if (!repos.bills || !repos.insurance) return;
+      // Catch-all: payee merges and transaction deletes change index rows elsewhere.
+      try {
+        await rewriteIndexes({ bills: repos.bills, insurance: repos.insurance });
+      } catch (e) {
+        console.warn("Index files could not be updated", e);
+      }
       try {
         const found = await findUnindexedLibraryFiles(repos);
         setFiles(found);

@@ -17,7 +17,10 @@ const mocks = vi.hoisted(() => ({
   revealLibraryFile: vi.fn(),
   rewriteIndexes: vi.fn(),
   rewriteBillsIndex: vi.fn(),
+  invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
 }));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: vi.fn() }));
 vi.mock("../src/ai-settings", () => ({
@@ -76,6 +79,7 @@ describe("Bills UI", () => {
     mocks.findUnindexedLibraryFiles.mockResolvedValue([]);
     mocks.rewriteIndexes.mockResolvedValue(undefined);
     mocks.rewriteBillsIndex.mockResolvedValue(undefined);
+    mocks.invoke.mockRejectedValue(new Error("not available in tests"));
   });
 
   afterEach(() => {
@@ -251,6 +255,50 @@ describe("Bills UI", () => {
       name: `Bill Northwind Power March ${YEAR}`,
     });
     await waitFor(() => expect(marker.textContent).toContain("Paid"));
+  });
+
+  it("index.csv is rewritten with the new amount due after an edit and the paid amount after a link", async () => {
+    const actual =
+      await vi.importActual<typeof import("../src/bill-library")>("../src/bill-library");
+    mocks.rewriteIndexes.mockImplementation((r: Parameters<typeof actual.rewriteIndexes>[0]) =>
+      actual.rewriteIndexes(r),
+    );
+    mocks.invoke.mockResolvedValue(undefined);
+    const { bill } = await seedMatchable();
+    await t.repos.bills.addDocument(bill.id, {
+      sha256: "c",
+      source: "upload",
+      kind: "statement",
+      archived_path: "bills/Northwind Power/2026/03-2026-statement.pdf",
+      original_name: "march.pdf",
+      page_count: 1,
+      pages_unread: 0,
+    });
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={t.repos} initialYear={YEAR} />);
+    await user.click(
+      await screen.findByRole("button", { name: `Bill Northwind Power March ${YEAR}` }),
+    );
+    const panel = await screen.findByRole("region", {
+      name: `Bill Northwind Power - March ${YEAR}`,
+    });
+    await user.click(await within(panel).findByRole("button", { name: "Edit bill" }));
+    const amount = await within(panel).findByLabelText("Amount due");
+    await user.clear(amount);
+    await user.type(amount, "124.00");
+    await user.click(within(panel).getByRole("button", { name: "Save bill" }));
+    const lastIndexCsv = () => {
+      const calls = mocks.invoke.mock.calls.filter(
+        (c) => c[0] === "bills_write_index" && (c[1] as { area?: string })?.area === "bills",
+      );
+      return String((calls[calls.length - 1]?.[1] as { csvText?: string } | undefined)?.csvText);
+    };
+    await waitFor(() => expect(lastIndexCsv()).toContain("124.00"));
+
+    await user.click(await within(panel).findByRole("button", { name: "Find payment" }));
+    await user.click(await within(panel).findByRole("button", { name: /^Accept match/ }));
+    await waitFor(() => expect(lastIndexCsv()).toContain("123.45"));
+    expect(lastIndexCsv()).toContain("124.00");
   });
 
   it("rejecting a suggestion ignores it through the repo and links nothing", async () => {

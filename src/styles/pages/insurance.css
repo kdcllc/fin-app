@@ -95,7 +95,7 @@
 
 .bills-due__overdue {
   font-weight: 700;
-  color: var(--color-negative, #b00020);
+  color: var(--color-negative);
 }
 
 .bills-due__empty {

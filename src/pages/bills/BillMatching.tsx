@@ -13,6 +13,16 @@ import {
   type SuggestionRowData,
 } from "./bill-matching-data";
 import { errorText } from "./bill-ui-helpers";
+import { rewriteIndexes } from "../../bill-library";
+
+/** Keep index.csv current after a link; failure never blocks the link itself. */
+async function refreshIndexes(repos: Repositories): Promise<void> {
+  try {
+    await rewriteIndexes(repos);
+  } catch (e) {
+    console.warn("Bill index files could not be updated", e);
+  }
+}
 
 function SuggestionTable({
   rows,
@@ -94,6 +104,7 @@ async function acceptRow(repos: Repositories, row: SuggestionRowData): Promise<v
     row.suggestion.amount_cents,
     "match",
   );
+  await refreshIndexes(repos);
 }
 
 async function rejectRow(repos: Repositories, row: SuggestionRowData): Promise<void> {
@@ -222,6 +233,7 @@ export function ManualLinkDialog({
   async function link(row: ManualCandidate) {
     try {
       await repos.bills.linkPayment(bill.id, row.transaction_id, row.amount_cents, "manual");
+      await refreshIndexes(repos);
       onLinked();
     } catch (e) {
       setError(errorText(e));

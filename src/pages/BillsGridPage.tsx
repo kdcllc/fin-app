@@ -30,6 +30,7 @@ import {
   type BillPayGridCellPayment,
   type Repositories,
 } from "../core";
+import { rewriteIndexes } from "../bill-library";
 import { BackfillWizard } from "./bills/BackfillWizard";
 import { BillMonthPanel } from "./bills/BillMonthPanel";
 import { BillStatusMarker } from "./bills/BillStatusMarker";
@@ -166,6 +167,15 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   const [editPaymentState, setEditPaymentState] = useState<CellEditorState | null>(null);
   /** The payment as the open edit first showed it: a save never overwrites a later change. */
   const [editOpened, setEditOpened] = useState<BillPayGridCellPayment | null>(null);
+
+  // Catch-all index refresh when a year loads (payee merges and deletes change index rows).
+  useEffect(() => {
+    const insuranceRepo = (repos as { insurance?: Repositories["insurance"] }).insurance;
+    if (!billsRepo || !insuranceRepo) return;
+    void rewriteIndexes({ bills: billsRepo, insurance: insuranceRepo }).catch((e: unknown) => {
+      console.warn("Index files could not be updated", e);
+    });
+  }, [repos, billsRepo, year]);
 
   const refreshStatuses = useCallback(async () => {
     if (!billsRepo) return [];

@@ -124,6 +124,15 @@ export function BillMonthPanel({
     onChanged();
   }
 
+  async function refreshIndexes(): Promise<string> {
+    try {
+      await rewriteIndexes(repos);
+      return "";
+    } catch (e) {
+      return ` The index files could not be updated: ${errorText(e)}`;
+    }
+  }
+
   function beginEdit() {
     if (bill === null) return;
     setAmountText(centsToInputText(bill.amount_due_cents));
@@ -154,7 +163,8 @@ export function BillMonthPanel({
         reviewed,
       });
       setEditing(false);
-      onNotice("Bill saved.");
+      const warn = await refreshIndexes();
+      onNotice(`Bill saved.${warn}`);
       await changed();
     } catch (e) {
       setError(errorText(e));
@@ -183,7 +193,8 @@ export function BillMonthPanel({
     if (bill === null) return;
     try {
       await repos.bills.unlinkPayment(bill.id, link.transaction_id);
-      onNotice("Payment unlinked.");
+      const warn = await refreshIndexes();
+      onNotice(`Payment unlinked.${warn}`);
       await changed();
     } catch (e) {
       setError(errorText(e));
