@@ -15,6 +15,20 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ### Upgrade note
 - **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
 
+## [0.25.0] - 2026-12-18
+
+### What's new
+- **Keep your bills in fin-app.** On **Bills**, click **Upload bill file**, pick the payee, the month and whether it is a statement or a payment confirmation. fin-app reads the amount due, due date and statement date (or the amount and date paid) and shows them for you to check before saving.
+- **Your files are stored next to your book under consistent names.** A statement for March 2026 becomes `bills/<payee>/2026/03-2026-statement.pdf` in the folder that holds your book, so it is on your shared drive too. Your original files are never renamed, moved or changed.
+- **Each month shows due and paid.** Bills grid cells show the amount due and whether the bill is Due, Paid, Partly paid or Overdue. Click the status in a cell, or **Bill** in the panel of a selected cell, to see its files (**Open**, **Show in folder**), its fields and the payments linked to it.
+- **Link bills to the payments that paid them.** **Find payment** suggests the transaction that most likely paid a bill, the same way invoices are matched to deposits. **Accept** links it and marks the bill paid; **Reject** hides that suggestion for good. **Match all** lists suggestions for every unpaid bill of the year, and **Link manually** covers card and loan bills paid by a transfer.
+- **Bring in years of bills at once.** **Import from folder** reads a folder laid out as `<payee>/<year>/MM-YYYY-statement` (or `-payment`), copies what it recognises under the standard names and lists every file it could not place, so you can assign it or leave it out.
+- **Files added to the shared folder are noticed.** When you open Bills, or click **Check for new files**, fin-app lists files in the `bills` and `insurance` folders that it does not know yet and offers to add them.
+- **An index of your files on the drive.** fin-app keeps `index.csv` in the `bills` and `insurance` folders up to date, so you can find a file without the app.
+- **Insurance policies.** The new **Insurance** page keeps your policy packages (declarations, policy booklet, endorsements) per insurer, policy and term. fin-app reads the text of every page, you can search a policy, and premium bills can be linked to their policy.
+- **Ask about your bills and policies.** On **Ask**, questions like "Which bills are unpaid?" or "What is my deductible for water damage?" are answered from your bills and policy text, with the file and page quoted. On the Bills and Insurance pages, a file whose pages could not be read says so ("Text not read" or "3 pages not read").
+- **Bills due on the dashboard.** A new **Bills due** card lists overdue bills and bills due in the next 14 days.
+
 ## [0.24.0] - 2026-12-18
 
 ### What's new

@@ -1,0 +1,218 @@
+{
+  "root": "/old-records",
+  "entries": [
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "01-2026-statement.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "pages": [
+        "Northwind Power statement January. Amount Due: $120.00"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "02-2026-statement.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+      "pages": [
+        "Northwind Power statement February. Amount Due: $131.25",
+        "Meter reading page"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "02-2026-payment.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+      "pages": [
+        "Payment received for February"
+      ]
+    },
+    {
+      "segments": [
+        "Lakeside Water",
+        "2026",
+        "03-2026-statement.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+      "pages": [
+        "Lakeside Water statement March"
+      ]
+    },
+    {
+      "segments": [
+        "Lakeside Water",
+        "2026",
+        "2026-04-statement.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+      "pages": [
+        "Lakeside Water statement April"
+      ]
+    },
+    {
+      "segments": [
+        "Lakeside Water",
+        "2025",
+        "12-2025-payment.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+      "pages": [
+        "Lakeside Water payment December"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "03-2026-statment.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+      "pages": [
+        "Northwind Power statement March, misspelled file name"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "04-2026-Statement.PDF"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+      "pages": [
+        "Northwind Power statement April"
+      ]
+    },
+    {
+      "segments": [
+        "Lakeside Water",
+        "2026",
+        "05_2026_payment.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+      "pages": [
+        "Lakeside Water payment May"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "05-2026-statement.pdf"
+      ],
+      "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+      "pages": [
+        "Northwind Power statement May",
+        ""
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2025",
+        "06-2026-statement.pdf"
+      ],
+      "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+      "pages": [
+        "wrong year folder"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "07-2026-invoice.pdf"
+      ],
+      "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+      "pages": [
+        "unknown kind"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "13-2026-statement.pdf"
+      ],
+      "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+      "pages": [
+        "invalid month"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "notes.pdf"
+      ],
+      "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+      "pages": [
+        "no month in name"
+      ]
+    },
+    {
+      "segments": [
+        "loose.pdf"
+      ],
+      "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+      "pages": [
+        "too shallow"
+      ]
+    },
+    {
+      "segments": [
+        "Northwind Power",
+        "2026",
+        "extra",
+        "06-2026-statement.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+      "pages": [
+        "extra nesting"
+      ]
+    },
+    {
+      "segments": [
+        "Thumbs.db"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+      "pages": [],
+      "skippedReason": "system"
+    },
+    {
+      "segments": [
+        ".DS_Store"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+      "pages": [],
+      "skippedReason": "system"
+    },
+    {
+      "segments": [
+        "Lakeside Water",
+        "2026",
+        "link.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+      "pages": [],
+      "skippedReason": "symlink"
+    },
+    {
+      "segments": [
+        "Lakeside Water",
+        "2026",
+        "locked.pdf"
+      ],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+      "pages": [],
+      "skippedReason": "unreadable"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
--- Migration 28 — donated invoices (goal donated-invoices, task 01).
+-- Migration 29 — donated invoices (goal donated-invoices, task 01).
 --
 -- 1. invoice_donations: a credit note (stored with credit_reason = 'credit') that records
 --    donated services, with its giver (personal, or a business of the book). Record only: no

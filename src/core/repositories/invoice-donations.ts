@@ -1,6 +1,6 @@
 /**
  * Donated invoices repository: all SQL for `invoice_donations` and `donation_expenses`
- * (migration 0028) and the In-kind giving report reads. Donations never post to the ledger;
+ * (migration 0029) and the In-kind giving report reads. Donations never post to the ledger;
  * linked expenses only read `transactions`/`splits`.
  */
 import type { Database } from "../db";

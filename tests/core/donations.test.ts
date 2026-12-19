@@ -1,5 +1,5 @@
 /**
- * Donated invoices (migration 28, donateInvoice, expense links, In-kind giving report, tax
+ * Donated invoices (migration 29, donateInvoice, expense links, In-kind giving report, tax
  * isolation). Every name, date and amount here is invented.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -145,7 +145,7 @@ async function tables(): Promise<string[]> {
 
 // ---------------------------------------------------------------- AC1
 
-describe("migration 28", () => {
+describe("migration 29", () => {
   it("creates both tables with their constraints on a fresh book", async () => {
     expect(await tables()).toEqual(
       expect.arrayContaining(["invoice_donations", "donation_expenses"]),
@@ -199,9 +199,9 @@ describe("migration 28", () => {
     expect(await count("donation_expenses")).toBe(0);
   });
 
-  it("upgrades a version-27 book with invoices", async () => {
+  it("upgrades a version-28 book with invoices", async () => {
     t.close();
-    t = openTestDb({ upToVersion: 27 });
+    t = openTestDb({ upToVersion: 28 });
     repos = t.repos;
     expect(await tables()).not.toContain("invoice_donations");
     const b = (await t.db.execute("INSERT INTO businesses (name) VALUES ('Old Co')")).lastInsertId;

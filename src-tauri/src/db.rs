@@ -101,7 +101,8 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (26, include_str!("../migrations/0026_category_business.sql")),
     (27, include_str!("../migrations/0027_category_merges.sql")),
-    (28, include_str!("../migrations/0028_invoice_donations.sql")),
+    (28, include_str!("../migrations/0028_bills_insurance.sql")),
+    (29, include_str!("../migrations/0029_invoice_donations.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1165,13 +1166,17 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0028).
+    /// Tables after all shipped migrations (0001–0029).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
         "account_view_state",
         "account_views",
         "accounts",
+        "bill_documents",
+        "bill_match_ignores",
+        "bill_payment_links",
+        "bills",
         "business_accounts",
         "business_category_rules",
         "business_deposit_accounts",
@@ -1188,6 +1193,12 @@ mod tests {
         "custom_fields",
         "customer_1099",
         "customers",
+        "document_pages",
+        "document_pages_fts",
+        "document_pages_fts_config",
+        "document_pages_fts_data",
+        "document_pages_fts_docsize",
+        "document_pages_fts_idx",
         "donation_expenses",
         "estimate_custom_fields",
         "estimate_documents",
@@ -1195,6 +1206,8 @@ mod tests {
         "estimates",
         "gnucash_import_links",
         "import_log",
+        "insurance_documents",
+        "insurance_policies",
         "invoice_deposit_ignores",
         "invoice_documents",
         "invoice_donations",
@@ -1316,7 +1329,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 28, "latest migration should be version 28");
+        assert_eq!(LATEST_VERSION, 29, "latest migration should be version 29");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),

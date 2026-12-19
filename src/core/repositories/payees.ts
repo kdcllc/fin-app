@@ -39,12 +39,62 @@ export interface PayeesRepo {
   /** Hard delete only when not referenced by any rows. */
   delete(id: number): Promise<boolean>;
   /**
-   * Reassign all payments from source payee to survivor payee, then archive
+   * Reassign all payments, bills and insurance policies from source payee to survivor payee, then archive
    * the source payee. The survivor also takes the source's aliases and its own
    * name as an alias (unless another live payee's name has the same key),
    * so a later import does not create the source again.
    */
   merge(survivorId: number, sourceId: number): Promise<{ reassignedPayments: number }>;
+}
+
+/**
+ * Move the source payee's bills to the survivor. A same-period collision keeps the survivor's
+ * fields where set (else takes the source's); documents (unless the same file is already on the
+ * survivor's bill), links and ignores move over; the source bill is then deleted.
+ */
+async function mergeBills(txDb: Database, survivorId: number, sourceId: number): Promise<void> {
+  const sourceBills = await txDb.select<{ id: number; period: string }>(
+    "SELECT id, period FROM bills WHERE payee_id = ? ORDER BY id",
+    [sourceId],
+  );
+  for (const src of sourceBills) {
+    const target = await txDb.select<{ id: number }>(
+      "SELECT id FROM bills WHERE payee_id = ? AND period = ?",
+      [survivorId, src.period],
+    );
+    if (target.length === 0) {
+      await txDb.execute("UPDATE bills SET payee_id = ? WHERE id = ?", [survivorId, src.id]);
+      continue;
+    }
+    const keep = target[0].id;
+    await txDb.execute(
+      `UPDATE bills SET
+         amount_due_cents = COALESCE(amount_due_cents, (SELECT amount_due_cents FROM bills WHERE id = ?)),
+         due_date = COALESCE(due_date, (SELECT due_date FROM bills WHERE id = ?)),
+         statement_date = COALESCE(statement_date, (SELECT statement_date FROM bills WHERE id = ?)),
+         insurance_policy_id = COALESCE(insurance_policy_id, (SELECT insurance_policy_id FROM bills WHERE id = ?)),
+         notes = COALESCE(notes, (SELECT notes FROM bills WHERE id = ?)),
+         fields_reviewed = MAX(fields_reviewed, (SELECT fields_reviewed FROM bills WHERE id = ?))
+       WHERE id = ?`,
+      [src.id, src.id, src.id, src.id, src.id, src.id, keep],
+    );
+    // Same file already on the surviving bill: drop the duplicate (its pages go with it).
+    await txDb.execute(
+      `DELETE FROM bill_documents WHERE bill_id = ?
+         AND sha256 IN (SELECT sha256 FROM bill_documents WHERE bill_id = ?)`,
+      [src.id, keep],
+    );
+    await txDb.execute("UPDATE bill_documents SET bill_id = ? WHERE bill_id = ?", [keep, src.id]);
+    await txDb.execute(`UPDATE OR IGNORE bill_payment_links SET bill_id = ? WHERE bill_id = ?`, [
+      keep,
+      src.id,
+    ]);
+    await txDb.execute("UPDATE OR IGNORE bill_match_ignores SET bill_id = ? WHERE bill_id = ?", [
+      keep,
+      src.id,
+    ]);
+    await txDb.execute("DELETE FROM bills WHERE id = ?", [src.id]);
+  }
 }
 
 export function createPayeesRepo(
@@ -184,6 +234,21 @@ export function createPayeesRepo(
         );
       }
 
+      const billRefs = await count("SELECT COUNT(*) AS count FROM bills WHERE payee_id = ?", [id]);
+      const policyRefs = await count(
+        "SELECT COUNT(*) AS count FROM insurance_policies WHERE payee_id = ?",
+        [id],
+      );
+      if (billRefs + policyRefs > 0) {
+        const parts = [
+          billRefs > 0 ? `${billRefs} bill${billRefs === 1 ? "" : "s"}` : null,
+          policyRefs > 0 ? `${policyRefs} insurance polic${policyRefs === 1 ? "y" : "ies"}` : null,
+        ].filter((p): p is string => p !== null);
+        throw new EntityInUseError(
+          `Cannot delete this payee because it has ${parts.join(" and ")}. Archive the payee instead.`,
+        );
+      }
+
       const result = await db.execute("DELETE FROM payees WHERE id = ?", [id]);
       return result.rowsAffected > 0;
     },
@@ -224,6 +289,12 @@ export function createPayeesRepo(
           survivorId,
           sourceId,
         ]);
+
+        await txDb.execute("UPDATE insurance_policies SET payee_id = ? WHERE payee_id = ?", [
+          survivorId,
+          sourceId,
+        ]);
+        await mergeBills(txDb, survivorId, sourceId);
 
         const nameKey = statementNameKey(source.name);
         const others = await txDb.select<{ name: string }>(
