@@ -89,6 +89,7 @@ import { createRecurringSchedulesRepo } from "./repositories/recurring";
 import { createTimeLogRepo } from "./repositories/time-log";
 import { createCollectionsRepo } from "./repositories/collections";
 import { createBusinessReportsRepo } from "./repositories/business-reports";
+import { createDonationsRepo, type DonationsRepo } from "./repositories/invoice-donations";
 import { linkReportDatabase } from "./report-db-link";
 import {
   allTimeWindow,
@@ -366,6 +367,14 @@ export * from "./time-log";
 export * from "./email";
 export * from "./collections";
 export * from "./business-reports";
+export * from "./invoice-donations";
+export { createDonationsRepo } from "./repositories/invoice-donations";
+export type {
+  DonatedInvoiceHoursRow,
+  DonationRecord,
+  DonationReportRow,
+  DonationsRepo,
+} from "./repositories/invoice-donations";
 export * from "./business-finance";
 export * from "./business-tax-lines";
 export * from "./business-tax";
@@ -658,6 +667,7 @@ export interface Repositories {
   timeLog: ReturnType<typeof createTimeLogRepo>;
   collections: ReturnType<typeof createCollectionsRepo>;
   businessReports: ReturnType<typeof createBusinessReportsRepo>;
+  donations: DonationsRepo;
   agentQueries: AgentQueriesRepo;
   chat: ChatRepo;
   changeSets: ChangeSetsRepo;
@@ -705,6 +715,7 @@ export function createRepositories(db: Database): Repositories {
       timeLog: createTimeLogRepo(database),
       collections: createCollectionsRepo(database),
       businessReports: createBusinessReportsRepo(database),
+      donations: createDonationsRepo(database),
       agentQueries: createAgentQueriesRepo(database),
       chat: createChatRepo(database),
       changeSets: createChangeSetsRepo(database),

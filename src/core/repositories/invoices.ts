@@ -4,6 +4,8 @@
  */
 import type { BatchStatement, Database, SqlValue } from "../db";
 import type {
+  CreditNoteRow,
+  DonationGiver,
   Invoice,
   InvoiceDocument,
   InvoiceFilter,
@@ -68,18 +70,50 @@ export interface StoredLine {
 export interface InvoiceRow extends Invoice {
   customer_name: string;
   paid_cents: number;
+  /** Non-void credit notes, donations included. */
   credited_cents: number;
+  /** Non-void donation credit notes (a part of `credited_cents`). */
+  donated_cents: number;
 }
 
 type LineRow = Omit<InvoiceLine, "taxable"> & { taxable: number };
+
+/** A raw row carries `is_donation` (0/1); `withReadReason` folds it into `credit_reason`. */
+type RawReason<T> = T & { is_donation: number };
+
+/** A donation credit note is stored as `'credit'` and reads as `"donation"`. */
+const IS_DONATION = `EXISTS (SELECT 1 FROM invoice_donations dn WHERE dn.credit_note_id = i.id)`;
 
 const ROW_SELECT = `
   SELECT i.*, c.name AS customer_name,
     COALESCE((SELECT SUM(p.amount_cents) FROM invoice_payments p WHERE p.invoice_id = i.id), 0)
       AS paid_cents,
     COALESCE((SELECT SUM(n.total_cents) FROM invoices n
-              WHERE n.credits_invoice_id = i.id AND n.status != 'void'), 0) AS credited_cents
+              WHERE n.credits_invoice_id = i.id AND n.status != 'void'), 0) AS credited_cents,
+    COALESCE((SELECT SUM(n.total_cents) FROM invoices n
+                JOIN invoice_donations d ON d.credit_note_id = n.id
+              WHERE n.credits_invoice_id = i.id AND n.status != 'void'), 0) AS donated_cents,
+    ${IS_DONATION} AS is_donation
   FROM invoices i JOIN customers c ON c.id = i.customer_id`;
+
+function withReadReason<T extends Invoice>(row: RawReason<T>): T {
+  const { is_donation: isDonation, ...rest } = row;
+  const out = rest as unknown as T;
+  return isDonation ? { ...out, credit_reason: "donation" } : out;
+}
+
+type CreditNoteRaw = RawReason<Invoice> & {
+  donation_giver: DonationGiver | null;
+  donation_giver_business_id: number | null;
+};
+
+function toCreditNoteRow(row: CreditNoteRaw): CreditNoteRow {
+  const { donation_giver: giver, donation_giver_business_id: giverBusinessId, ...rest } = row;
+  return {
+    ...withReadReason(rest),
+    donation: giver === null ? null : { giver, giver_business_id: giverBusinessId },
+  };
+}
 
 function pickColumns(fields: InvoiceFieldMap): { cols: string[]; values: SqlValue[] } {
   const cols: string[] = [];
@@ -116,7 +150,8 @@ export interface InvoicesRepo {
   /** One batch (atomic): delete the invoice's lines, insert the new set in order. */
   replaceLines(invoiceId: number, lines: StoredLine[]): Promise<void>;
   listLines(invoiceId: number): Promise<InvoiceLine[]>;
-  listCreditNotes(invoiceId: number): Promise<Invoice[]>;
+  /** Credit notes on the invoice (any status), with their donation details when donated. */
+  listCreditNotes(invoiceId: number): Promise<CreditNoteRow[]>;
   /**
    * Payments with the linked deposit: the transaction's split on one of the business's deposit
    * accounts when present, otherwise its positive ASSET split.
@@ -160,13 +195,16 @@ export function createInvoicesRepo(db: Database): InvoicesRepo {
     },
 
     async getInvoice(id) {
-      const rows = await db.select<Invoice>("SELECT * FROM invoices WHERE id = ?", [id]);
-      return rows[0] ?? null;
+      const rows = await db.select<RawReason<Invoice>>(
+        `SELECT i.*, ${IS_DONATION} AS is_donation FROM invoices i WHERE i.id = ?`,
+        [id],
+      );
+      return rows[0] ? withReadReason(rows[0]) : null;
     },
 
     async getInvoiceRow(id) {
-      const rows = await db.select<InvoiceRow>(`${ROW_SELECT} WHERE i.id = ?`, [id]);
-      return rows[0] ?? null;
+      const rows = await db.select<RawReason<InvoiceRow>>(`${ROW_SELECT} WHERE i.id = ?`, [id]);
+      return rows[0] ? withReadReason(rows[0]) : null;
     },
 
     async listInvoiceRows(filter) {
@@ -186,11 +224,12 @@ export function createInvoicesRepo(db: Database): InvoicesRepo {
         where.push("(i.number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')");
         params.push(like, like);
       }
-      return db.select<InvoiceRow>(
+      const rows = await db.select<RawReason<InvoiceRow>>(
         `${ROW_SELECT} WHERE ${where.join(" AND ")}
          ORDER BY i.issue_date DESC, i.number DESC, i.id DESC`,
         params,
       );
+      return rows.map(withReadReason);
     },
 
     async deleteInvoice(id) {
@@ -233,10 +272,15 @@ export function createInvoicesRepo(db: Database): InvoicesRepo {
       return rows.map(toLine);
     },
 
-    listCreditNotes(invoiceId) {
-      return db.select<Invoice>("SELECT * FROM invoices WHERE credits_invoice_id = ? ORDER BY id", [
-        invoiceId,
-      ]);
+    async listCreditNotes(invoiceId) {
+      const rows = await db.select<CreditNoteRaw>(
+        `SELECT i.*, (d.credit_note_id IS NOT NULL) AS is_donation,
+                d.giver AS donation_giver, d.giver_business_id AS donation_giver_business_id
+           FROM invoices i LEFT JOIN invoice_donations d ON d.credit_note_id = i.id
+          WHERE i.credits_invoice_id = ? ORDER BY i.id`,
+        [invoiceId],
+      );
+      return rows.map(toCreditNoteRow);
     },
 
     listPayments(invoiceId) {

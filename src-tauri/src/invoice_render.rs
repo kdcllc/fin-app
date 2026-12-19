@@ -104,6 +104,10 @@ pub struct InvoiceRenderSpec {
     pub tax_cents: i64,
     pub total_cents: i64,
     pub paid_cents: i64,
+    /// Donated services credited to the invoice (`donatedCents`); omitted from the JSON when 0
+    /// so specs without donations serialize exactly as before.
+    #[serde(default, skip_serializing_if = "is_zero_cents")]
+    pub donated_cents: i64,
     pub balance_cents: i64,
     pub payment_instructions: Option<String>,
     pub remit_to: Option<String>,
@@ -113,6 +117,13 @@ pub struct InvoiceRenderSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<RenderStatus>,
 }
+
+fn is_zero_cents(cents: &i64) -> bool {
+    *cents == 0
+}
+
+/// Footer line on an invoice whose whole balance was donated.
+const DONATED_NO_PAYMENT: &str = "Donated services: no payment due";
 
 /// Renderer failures.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -799,13 +810,19 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
         ));
     }
     let has_paid = spec.paid_cents > 0 && !is_estimate;
-    if has_paid {
+    let has_donated = spec.donated_cents > 0 && !is_estimate;
+    if has_paid || has_donated {
         totals.push(("Total".into(), format_money(spec.total_cents, cur)));
+    }
+    if has_paid {
         totals.push(("Paid".into(), format_money(-spec.paid_cents, cur)));
+    }
+    if has_donated {
+        totals.push(("Donated".into(), format_money(-spec.donated_cents, cur)));
     }
     let (final_label, final_cents) = if is_estimate {
         ("Total", spec.total_cents)
-    } else if has_paid {
+    } else if has_paid || has_donated {
         ("Amount due", spec.balance_cents)
     } else {
         ("Amount due", spec.total_cents)
@@ -826,6 +843,9 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
 
     // Footer sections.
     let mut blocks: Vec<(Option<&str>, String, bool)> = Vec::new();
+    if has_donated && spec.balance_cents == 0 {
+        blocks.push((None, DONATED_NO_PAYMENT.to_string(), false));
+    }
     if let Some(p) = non_empty(&spec.payment_instructions) {
         blocks.push((Some("Payment instructions"), p.to_string(), false));
     }
@@ -1218,13 +1238,26 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
     .map_err(xerr)?;
     write_formula(ws, r, 4, total_formula, spec.total_cents, &money_bold)?;
     r += 1;
-    if spec.paid_cents > 0 && spec.title != InvoiceTitle::Estimate {
-        ws.write_string_with_format(r, 3, "Paid", &right)
-            .map_err(xerr)?;
-        ws.write_number_with_format(r, 4, cents_cell_value(spec.paid_cents), &money)
-            .map_err(xerr)?;
-        let paid_row = r;
-        r += 1;
+    let xlsx_paid = spec.paid_cents > 0 && spec.title != InvoiceTitle::Estimate;
+    let xlsx_donated = spec.donated_cents > 0 && spec.title != InvoiceTitle::Estimate;
+    if xlsx_paid || xlsx_donated {
+        let mut balance_formula = format!("=E{}", total_row + 1);
+        if xlsx_paid {
+            ws.write_string_with_format(r, 3, "Paid", &right)
+                .map_err(xerr)?;
+            ws.write_number_with_format(r, 4, cents_cell_value(spec.paid_cents), &money)
+                .map_err(xerr)?;
+            balance_formula.push_str(&format!("-E{}", r + 1));
+            r += 1;
+        }
+        if xlsx_donated {
+            ws.write_string_with_format(r, 3, "Donated", &right)
+                .map_err(xerr)?;
+            ws.write_number_with_format(r, 4, cents_cell_value(spec.donated_cents), &money)
+                .map_err(xerr)?;
+            balance_formula.push_str(&format!("-E{}", r + 1));
+            r += 1;
+        }
         ws.write_string_with_format(
             r,
             3,
@@ -1232,14 +1265,7 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
             &Format::new().set_bold().set_align(FormatAlign::Right),
         )
         .map_err(xerr)?;
-        write_formula(
-            ws,
-            r,
-            4,
-            format!("=E{}-E{}", total_row + 1, paid_row + 1),
-            spec.balance_cents,
-            &money_bold,
-        )?;
+        write_formula(ws, r, 4, balance_formula, spec.balance_cents, &money_bold)?;
         r += 1;
     }
     r += 1;
@@ -1256,6 +1282,9 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
         }
         Ok::<(), RenderError>(())
     };
+    if xlsx_donated && spec.balance_cents == 0 {
+        put(ws, &mut r, DONATED_NO_PAYMENT, Some(&bold))?;
+    }
     if let Some(p) = non_empty(&spec.payment_instructions) {
         put(ws, &mut r, "Payment instructions", Some(&bold))?;
         put(ws, &mut r, p, None)?;
@@ -1767,6 +1796,156 @@ mod tests {
         let est = render_invoice_pdf(&estimate_spec()).unwrap();
         assert!(!contains(&est, "Amount due"));
         assert!(contains(&est, "ESTIMATE"));
+    }
+
+    // ------------------------------------------------------------ donated services
+
+    /// Fixture invoice with `paid` received and `donated` given; every amount is invented.
+    fn donated_spec(paid: i64, donated: i64) -> InvoiceRenderSpec {
+        let mut spec = fixture_spec();
+        spec.paid_cents = paid;
+        spec.donated_cents = donated;
+        spec.balance_cents = spec.total_cents - paid - donated;
+        spec
+    }
+
+    #[test]
+    fn spec_without_donated_cents_parses_as_zero_and_serializes_unchanged() {
+        let doc: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let part = doc["spec"].clone();
+        assert!(part.get("donatedCents").is_none());
+        let spec: InvoiceRenderSpec = serde_json::from_value(part.clone()).unwrap();
+        assert_eq!(spec.donated_cents, 0);
+        assert!(serde_json::to_value(&spec)
+            .unwrap()
+            .get("donatedCents")
+            .is_none());
+
+        let mut with = part.clone();
+        with["donatedCents"] = serde_json::json!(4321);
+        let spec: InvoiceRenderSpec = serde_json::from_value(with.clone()).unwrap();
+        assert_eq!(spec.donated_cents, 4321);
+        assert_eq!(serde_json::to_value(&spec).unwrap(), with);
+
+        let mut typo = part;
+        typo["donatedCent"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<InvoiceRenderSpec>(typo).is_err());
+    }
+
+    #[test]
+    fn fully_donated_pdf_shows_donated_and_no_payment_line() {
+        let total = fixture_spec().total_cents;
+        let spec = donated_spec(0, total);
+        let bytes = render_invoice_pdf(&spec).unwrap();
+        assert!(contains(&bytes, "Total"));
+        assert!(contains(&bytes, "Donated"));
+        assert!(!contains(&bytes, "Paid"));
+        assert!(contains(&bytes, &format_money(-total, &spec.currency)));
+        assert!(contains(&bytes, "Amount due"));
+        assert!(contains(&bytes, &format_money(0, &spec.currency)));
+        assert!(contains(&bytes, DONATED_NO_PAYMENT));
+    }
+
+    #[test]
+    fn partly_donated_pdf_shows_donated_and_amount_due_without_no_payment_line() {
+        let spec = donated_spec(1500, 2500);
+        assert!(spec.balance_cents > 0);
+        let bytes = render_invoice_pdf(&spec).unwrap();
+        assert!(contains(&bytes, "Paid"));
+        assert!(contains(&bytes, "Donated"));
+        assert!(contains(&bytes, &format_money(-2500, &spec.currency)));
+        assert!(contains(&bytes, "Amount due"));
+        assert!(contains(
+            &bytes,
+            &format_money(spec.balance_cents, &spec.currency)
+        ));
+        assert!(!contains(&bytes, DONATED_NO_PAYMENT));
+    }
+
+    #[test]
+    fn pdf_without_donation_has_no_donated_text() {
+        let bytes = render_invoice_pdf(&fixture_spec()).unwrap();
+        assert!(!contains(&bytes, "Donated"));
+        let bytes = render_invoice_xlsx(&fixture_spec()).unwrap();
+        let mut wb = open_sheet(&bytes);
+        let range = wb.worksheet_range("Invoice").unwrap();
+        assert!(!range
+            .used_cells()
+            .any(|(_, _, d)| matches!(d, Data::String(s) if s.contains("Donated"))));
+    }
+
+    #[test]
+    fn estimate_ignores_donated_cents() {
+        let mut spec = estimate_spec();
+        spec.donated_cents = 2500;
+        assert!(!contains(&render_invoice_pdf(&spec).unwrap(), "Donated"));
+        let bytes = render_invoice_xlsx(&spec).unwrap();
+        let mut wb = open_sheet(&bytes);
+        let name = wb.sheet_names()[0].clone();
+        let range = wb.worksheet_range(&name).unwrap();
+        assert!(!range
+            .used_cells()
+            .any(|(_, _, d)| matches!(d, Data::String(s) if s.contains("Donated"))));
+    }
+
+    /// Value in column E of the row whose column D reads `label`, and that row's formula.
+    fn xlsx_row(bytes: &[u8], label: &str) -> (Data, Option<String>) {
+        let mut wb = open_sheet(bytes);
+        let range = wb.worksheet_range("Invoice").unwrap();
+        let (row, col) = range
+            .cells()
+            .find(|(_, _, d)| matches!(d, Data::String(s) if s == label))
+            .map(|(r, c, _)| (r, c))
+            .unwrap_or_else(|| panic!("no {label} row"));
+        let value = range.get((row, col + 1)).cloned().unwrap_or(Data::Empty);
+        let start = range.start().unwrap();
+        let formulas = wb.worksheet_formula("Invoice").unwrap();
+        let abs = (start.0 + row as u32, start.1 + col as u32 + 1);
+        let fs = formulas.start().unwrap_or((0, 0));
+        let formula = formulas
+            .cells()
+            .find(|(r, c, _)| (fs.0 + *r as u32, fs.1 + *c as u32) == abs)
+            .map(|(_, _, f)| f.clone());
+        (value, formula)
+    }
+
+    fn sheet_has_text(bytes: &[u8], text: &str) -> bool {
+        let mut wb = open_sheet(bytes);
+        let range = wb.worksheet_range("Invoice").unwrap();
+        let found = range
+            .used_cells()
+            .any(|(_, _, d)| matches!(d, Data::String(s) if s.contains(text)));
+        found
+    }
+
+    #[test]
+    fn fully_donated_xlsx_has_donated_row_zero_balance_and_no_payment_line() {
+        let total = fixture_spec().total_cents;
+        let spec = donated_spec(0, total);
+        let bytes = render_invoice_xlsx(&spec).unwrap();
+        let (donated, _) = xlsx_row(&bytes, "Donated");
+        assert_eq!(donated, Data::Float(cents_cell_value(total)));
+        let (balance, formula) = xlsx_row(&bytes, "Balance due");
+        assert_eq!(balance, Data::Float(cents_cell_value(spec.balance_cents)));
+        let formula = formula.expect("balance formula");
+        assert_eq!(formula.matches("-E").count(), 1, "{formula}");
+        assert!(!sheet_has_text(&bytes, "Paid"));
+        assert!(sheet_has_text(&bytes, DONATED_NO_PAYMENT));
+    }
+
+    #[test]
+    fn partly_donated_xlsx_subtracts_paid_and_donated_rows() {
+        let spec = donated_spec(1500, 2500);
+        let bytes = render_invoice_xlsx(&spec).unwrap();
+        let (paid, _) = xlsx_row(&bytes, "Paid");
+        assert_eq!(paid, Data::Float(cents_cell_value(1500)));
+        let (donated, _) = xlsx_row(&bytes, "Donated");
+        assert_eq!(donated, Data::Float(cents_cell_value(2500)));
+        let (balance, formula) = xlsx_row(&bytes, "Balance due");
+        assert_eq!(balance, Data::Float(cents_cell_value(spec.balance_cents)));
+        let formula = formula.expect("balance formula");
+        assert_eq!(formula.matches("-E").count(), 2, "{formula}");
+        assert!(!sheet_has_text(&bytes, DONATED_NO_PAYMENT));
     }
 
     /// Writes visual samples for manual inspection; run with `--ignored`.

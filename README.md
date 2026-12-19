@@ -439,7 +439,9 @@ The rest of this section describes every page in detail.
   rule (none, percent or flat, after a number of days). Invoices have hourly,
   item, and expense lines with tax and discount; you can issue, mark sent, void, create a
   credit note, write off, or duplicate an invoice, and back-fill a past invoice with its
-  own number and attach its original file; a number can also be typed when issuing, with a
+  own number and attach its original file; an issued invoice for a nonprofit can be donated, all or part of its
+  balance, as your personal or business in-kind giving (a "donation" credit note, no ledger entry, with out-of-pocket
+  expense transactions linked to it and an In-kind giving report that notes donated time is not a tax deduction); a number can also be typed when issuing, with a
   preview of the next number. An invoice can be deleted after typed confirmation when it has no payments or credit notes
   and is not the source of a recurring schedule (a credit note only while draft or void); this removes its archived files that no
   other document uses; numbers are not reused. The invoices list has a summary strip, status

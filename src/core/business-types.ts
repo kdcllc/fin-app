@@ -19,7 +19,15 @@ export type InvoiceStoredStatus = "draft" | "sent" | "void";
 export type InvoiceDisplayStatus = "draft" | "sent" | "partial" | "paid" | "overdue" | "void";
 export type LineKind = "hourly" | "item" | "expense";
 export type DiscountKind = "none" | "percent" | "amount";
-export type CreditReason = "credit" | "write_off";
+/** The values the `invoices.credit_reason` column may hold (its CHECK). */
+export type StoredCreditReason = "credit" | "write_off";
+/**
+ * Read-side reason: a credit note with an `invoice_donations` row reads as `"donation"` (it is
+ * stored as `'credit'`). Never write this type to the database; writes use `StoredCreditReason`.
+ */
+export type CreditReason = StoredCreditReason | "donation";
+/** Who gives a donated invoice: the owner personally, or one of the book's businesses. */
+export type DonationGiver = "personal" | "business";
 export type InvoiceSource = "app" | "tracker_import" | "manual_backfill";
 export type PaymentRecordSource = "match" | "manual" | "tracker_import";
 export type InvoiceDocumentKind = "pdf" | "xlsx" | "attachment";
@@ -521,7 +529,10 @@ export interface InvoiceFilter {
 export interface InvoiceWithBalance extends Invoice {
   customer_name: string;
   paid_cents: number;
+  /** Non-void credit notes on the invoice, donations included (0 on a credit note). */
   credited_cents: number;
+  /** The part of `credited_cents` from non-void donation credit notes (0 on a credit note). */
+  donated_cents: number;
   balance_cents: number;
   display_status: InvoiceDisplayStatus;
 }
@@ -531,7 +542,83 @@ export interface InvoiceDetail extends InvoiceWithBalance {
   custom_fields: CustomField[];
   payments: InvoicePayment[];
   documents: InvoiceDocument[];
-  credit_notes: Invoice[];
+  credit_notes: CreditNoteRow[];
+}
+
+/** Donation details of a donation credit note. */
+export interface DonationInfo {
+  giver: DonationGiver;
+  /** The giving business when `giver` is `"business"`, otherwise null. */
+  giver_business_id: number | null;
+}
+
+/** A credit note on an invoice; `donation` is set when the note records donated services. */
+export interface CreditNoteRow extends Invoice {
+  donation: DonationInfo | null;
+}
+
+/** Input of `donateInvoice`. */
+export interface DonateInvoiceInput {
+  /** Integer cents, 1 up to the invoice balance. */
+  amount_cents: number;
+  giver: DonationGiver;
+  /** Required for `giver: "business"`; must be null or absent for `"personal"`. */
+  giver_business_id?: number | null;
+  /** Credit-note line text; defaults to "Donated services". */
+  description?: string;
+  /** YYYY-MM-DD; defaults to the local today. */
+  issue_date?: string;
+}
+
+/** An out-of-pocket ledger transaction linked to a donation. */
+export interface DonationExpense {
+  transaction_id: number;
+  date: string;
+  payee_name: string | null;
+  memo: string | null;
+  /** Outflow from the funding account(s), positive integer cents. */
+  amount_cents: number;
+}
+
+/** One nonprofit customer's in-kind giving for a year. */
+export interface InKindGivingRow {
+  customer_id: number;
+  customer_name: string;
+  donation_count: number;
+  donated_cents: number;
+  /** Hourly-line quantities (thousandths of an hour) of the invoices donated to, each once. */
+  hours_milli: number;
+  personal_cents: number;
+  business_cents: number;
+  out_of_pocket_cents: number;
+}
+
+/** One donation credit note in the In-kind giving report. */
+export interface InKindDonation {
+  credit_note_id: number;
+  credit_note_number: string | null;
+  issue_date: string;
+  invoice_id: number;
+  invoice_number: string | null;
+  customer_id: number;
+  customer_name: string;
+  giver: DonationGiver;
+  giver_business_id: number | null;
+  amount_cents: number;
+  expense_count: number;
+  out_of_pocket_cents: number;
+}
+
+/**
+ * Donated services of one business for a calendar year, by nonprofit customer. Record only:
+ * the value of donated services is not a deductible contribution (IRS Publication 526).
+ */
+export interface InKindGivingReport {
+  business_id: number;
+  year: number;
+  rows: InKindGivingRow[];
+  donations: InKindDonation[];
+  totals: Omit<InKindGivingRow, "customer_id" | "customer_name">;
 }
 
 export interface DepositCandidate {
@@ -1012,6 +1099,8 @@ export interface InvoiceRenderSpec {
   taxCents: number;
   totalCents: number;
   paidCents: number;
+  /** Donated services credited to the invoice; present only when > 0 (invoices only). */
+  donatedCents?: number;
   balanceCents: number;
   paymentInstructions: string | null;
   remitTo: string | null;

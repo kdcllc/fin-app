@@ -1,8 +1,8 @@
 /** Invoice lifecycle, listing and render-spec building. */
 import type {
   Business,
-  CreditReason,
   Customer,
+  DonateInvoiceInput,
   ImportedInvoiceInput,
   Invoice,
   InvoiceDetail,
@@ -16,6 +16,7 @@ import type {
   NewInvoiceDocument,
   NewInvoiceDraft,
   NewInvoiceLine,
+  StoredCreditReason,
 } from "./business-types";
 import { formatBpAsPercent } from "./business-parse";
 import {
@@ -66,6 +67,7 @@ function withBalance(row: InvoiceRow, today: string): InvoiceWithBalance {
       ...row,
       paid_cents: 0,
       credited_cents: 0,
+      donated_cents: 0,
       balance_cents: 0,
       display_status: row.status === "void" ? "void" : "sent",
     };
@@ -513,7 +515,7 @@ export function voidInvoice(
 async function insertCreditNote(
   tx: Repositories,
   invoiceId: number,
-  reason: CreditReason,
+  reason: StoredCreditReason,
   amountOf: (balance: number) => number,
   description: string,
   issueDate: string,
@@ -572,7 +574,7 @@ async function insertCreditNote(
 function issueCreditNote(
   repos: Repositories,
   invoiceId: number,
-  reason: CreditReason,
+  reason: StoredCreditReason,
   amountOf: (balance: number) => number,
   description: string,
 ): Promise<InvoiceDetail> {
@@ -614,6 +616,46 @@ export function issueWriteOffInTransaction(
   issueDate: string,
 ): Promise<number> {
   return insertCreditNote(tx, invoiceId, "write_off", () => amountCents, description, issueDate);
+}
+
+/**
+ * Donates `amount_cents` (1 up to the balance) of an issued invoice: one transaction issues a
+ * credit note through the shared credit-note path (stored reason `'credit'`, numbered from the
+ * credit series of its date) and records it in `invoice_donations` with its giver. Nothing posts
+ * to the ledger. Description defaults to "Donated services", the date to the local today.
+ * Returns the new credit note's detail (its `credit_reason` reads `"donation"`).
+ */
+export function donateInvoice(
+  repos: Repositories,
+  invoiceId: number,
+  input: DonateInvoiceInput,
+): Promise<InvoiceDetail> {
+  return repos.withTransaction(async (tx) => {
+    const giverBusinessId = input.giver_business_id ?? null;
+    if (input.giver === "business") {
+      if (giverBusinessId === null) {
+        throw new ValidationError("a business donation needs the giving business");
+      }
+      if (!isInt(giverBusinessId)) throw new ValidationError("giving business id is invalid");
+      await requireBusiness(tx, giverBusinessId);
+    } else if (input.giver === "personal") {
+      if (giverBusinessId !== null) {
+        throw new ValidationError("a personal donation cannot name a giving business");
+      }
+    } else {
+      throw new ValidationError("giver must be personal or business");
+    }
+    const id = await insertCreditNote(
+      tx,
+      invoiceId,
+      "credit",
+      () => input.amount_cents,
+      input.description ?? "Donated services",
+      input.issue_date ?? localToday(),
+    );
+    await tx.donations.insertDonation(id, input.giver, giverBusinessId);
+    return requireDetail(tx, id);
+  });
 }
 
 // ---------------------------------------------------------------- duplicate
@@ -842,6 +884,7 @@ export async function buildRenderSpec(repos: Repositories, id: number): Promise<
     taxCents: detail.tax_cents,
     totalCents: detail.total_cents,
     paidCents: detail.paid_cents,
+    ...(detail.donated_cents > 0 ? { donatedCents: detail.donated_cents } : {}),
     balanceCents: detail.balance_cents,
     paymentInstructions: business.payment_instructions,
     remitTo: business.remit_to,
