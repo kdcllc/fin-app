@@ -155,3 +155,92 @@
 .proposals-page .ui-empty-state__description {
   max-inline-size: 70ch;
 }
+
+/* Grid layout: toolbar, proposals grid and the selected set's detail. */
+.proposal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.proposal-toolbar__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.proposal-toolbar__count {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.proposal-grid__title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proposal-grid__num,
+.proposal-grid time,
+.proposal-set__meta time {
+  font-variant-numeric: tabular-nums;
+}
+
+.proposal-set__title {
+  margin: 0;
+  font-size: var(--text-lg);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.proposal-actions--footer {
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.proposal-actions--footer > :last-child {
+  margin-left: auto;
+}
+
+.proposal-hint {
+  margin: 0;
+}
+
+/* Status badges: text always names the status; color only reinforces it. */
+.proposal-badge {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.proposal-badge--staged {
+  color: var(--color-status-sent);
+  background: var(--color-status-sent-bg);
+  border-color: transparent;
+}
+
+.proposal-badge--committed {
+  color: var(--color-status-paid);
+  background: var(--color-status-paid-bg);
+  border-color: transparent;
+}
+
+.proposal-badge--undone {
+  color: var(--color-status-draft);
+  background: var(--color-status-draft-bg);
+  border-color: transparent;
+}
+
+.proposal-badge--rejected {
+  color: var(--color-status-void);
+  background: var(--color-status-void-bg);
+  border-color: transparent;
+}

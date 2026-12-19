@@ -7,6 +7,7 @@ import {
   Clock,
   FileSignature,
   FileSpreadsheet,
+  ReceiptText,
   HandCoins,
   PieChart,
   Receipt,
@@ -23,6 +24,7 @@ import {
 import * as core from "../../src/core";
 import { INSTALLED_MODULES } from "../../src/modules/installed";
 import { billsModule } from "../../src/modules/bills";
+import { receiptsModule } from "../../src/modules/receipts";
 import { businessModule } from "../../src/modules/business";
 import { businessAssistant } from "../../src/modules/business/assistant";
 import { ReceivablesCard } from "../../src/modules/business/ReceivablesCard";
@@ -128,10 +130,10 @@ describe("business module definition", () => {
     );
     expect(toolNames.length).toBeGreaterThan(0);
     expect(() => validateModules(INSTALLED_MODULES, corePageIds, toolNames)).not.toThrow();
-    expect(INSTALLED_MODULES).toEqual([businessModule, billsModule]);
+    expect(INSTALLED_MODULES).toEqual([businessModule, billsModule, receiptsModule]);
   });
 
-  it("has today's id, nav group and the eight pages in order with labels and icons", () => {
+  it("has today's id, nav group and the nine pages in order with labels and icons", () => {
     expect(businessModule.id).toBe("business");
     expect(businessModule.navGroup).toEqual({ label: "Business", after: "Books" });
     expect(businessModule.pages.map((p) => [p.id, p.label, p.icon])).toEqual([
@@ -141,6 +143,7 @@ describe("business module definition", () => {
       ["time-log", "Time Log", Clock],
       ["deposit-matching", "Deposits & Matching", HandCoins],
       ["receivables", "Receivables", FileSpreadsheet],
+      ["receipts", "Receipts", ReceiptText],
       ["business-reports", "Business Reports", PieChart],
       ["business-settings", "Business settings", Settings],
     ]);

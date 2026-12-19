@@ -41,6 +41,11 @@ export interface ChangeSetsRepo {
   markUndone(id: number, at: string): Promise<void>;
   /** staged -> rejected. */
   markRejected(id: number, at: string): Promise<void>;
+  /**
+   * Remove sets and their items in ONE `db.batch` (any status; the ledger is untouched, so a
+   * deleted committed set can no longer be undone). Returns how many sets existed.
+   */
+  delete(ids: number[]): Promise<number>;
 }
 
 interface SetRow {
@@ -278,6 +283,26 @@ export function createChangeSetsRepo(db: Database): ChangeSetsRepo {
         "UPDATE change_sets SET status = 'rejected' WHERE id = ? AND status = 'staged'",
         [id],
       );
+    },
+
+    async delete(ids) {
+      const unique = [...new Set(ids)].filter((id) => Number.isSafeInteger(id) && id > 0);
+      if (unique.length === 0) return 0;
+      const marks = unique.map(() => "?").join(", ");
+      const existing = await db.select<{ id: number }>(
+        `SELECT id FROM change_sets WHERE id IN (${marks})`,
+        unique,
+      );
+      if (existing.length === 0) return 0;
+      try {
+        await db.batch([
+          { sql: `DELETE FROM change_set_items WHERE change_set_id IN (${marks})`, params: unique },
+          { sql: `DELETE FROM change_sets WHERE id IN (${marks})`, params: unique },
+        ]);
+      } catch (error) {
+        throw mapSqliteError(error);
+      }
+      return existing.length;
     },
   };
   return repo;

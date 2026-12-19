@@ -187,6 +187,51 @@ const FIXTURES: Record<BusinessActionKind, () => Promise<void>> = {
     expect(cn?.total_cents).toBe(2500);
     expect(cn?.lines[0].description).toBe("Discount");
   },
+  donate_invoice: async () => {
+    const inv = await issued(30000);
+    const account = await repos.accounts.insert({ name: "Spending", kind: "checking" });
+    const vendor = await repos.payees.insert({ name: "Litware Licensing" });
+    const cost = await repos.payments.insert({
+      payee_id: vendor.id,
+      account_id: account.id,
+      category_id: null,
+      date: "2026-03-02",
+      amount_cents: 4500,
+      memo: null,
+      source: "manual",
+    });
+    const o = ok(
+      await run({
+        kind: "donate_invoice",
+        businessId: b(),
+        invoiceId: inv.id,
+        amount_cents: 20000,
+        giver: "business",
+        giverBusinessId: b(),
+        expenseTransactionIds: [cost.id],
+      }),
+    );
+    expect(o.message).toMatch(/Donated \$200\.00 .*1 out-of-pocket cost linked/);
+    const cn = await getInvoiceDetail(repos, o.invoiceId!);
+    expect(cn?.total_cents).toBe(20000);
+    expect(cn?.lines[0].description).toBe("Donated services");
+    expect(cn?.credit_reason).toBe("donation");
+    expect(await repos.donations.listExpenses(o.invoiceId!)).toHaveLength(1);
+
+    // A bad link rolls the whole donation back.
+    const before = (await getInvoiceDetail(repos, inv.id))!;
+    const failed = await run({
+      kind: "donate_invoice",
+      businessId: b(),
+      invoiceId: inv.id,
+      amount_cents: 100,
+      giver: "personal",
+      giverBusinessId: null,
+      expenseTransactionIds: [999999],
+    });
+    expect(failed.ok).toBe(false);
+    expect((await getInvoiceDetail(repos, inv.id))!.credited_cents).toBe(before.credited_cents);
+  },
   write_off_invoice: async () => {
     const inv = await issued(30000);
     const o = ok(await run({ kind: "write_off_invoice", businessId: b(), invoiceId: inv.id }));
@@ -285,8 +330,8 @@ describe("executeBusinessAction: every kind succeeds with DB effects", () => {
       await FIXTURES[kind]();
     });
   }
-  it("covers all 18 kinds", () => {
-    expect(Object.keys(FIXTURES)).toHaveLength(18);
+  it("covers all 19 kinds", () => {
+    expect(Object.keys(FIXTURES)).toHaveLength(19);
   });
 });
 

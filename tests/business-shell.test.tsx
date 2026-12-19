@@ -15,6 +15,7 @@ const BUSINESS_LABELS = [
   "Time Log",
   "Deposits & Matching",
   "Receivables",
+  "Receipts",
   "Business Reports",
   "Business settings",
 ];

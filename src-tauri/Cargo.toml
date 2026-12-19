@@ -45,7 +45,7 @@ nvml-wrapper = "0.10"
 pdfium-render = { version = "0.8.37", features = ["sync"] }
 ocrs = "0.14"
 rten = "0.28"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tauri-plugin-window-state = "2.5"
 keyring = "4"
 getrandom = "0.3"

@@ -251,6 +251,7 @@ pub fn run() {
             ocr::ocr_models_status,
             ocr::ocr_models_download,
             ocr::ocr_pdf_page,
+            ocr::ocr_image_file,
             txf_file::write_txf_file,
             import_archive::archive_import_file,
             bill_files::bills_archive_file,

@@ -3,8 +3,22 @@
  * writes. Built inside `createBillToolCatalog()` so `agent-tools.ts` stays free of this module.
  * Keep the three specs short: tool specs share the model's context window with the history.
  */
+import {
+  addDays,
+  clean,
+  dayGap,
+  display,
+  parseDate,
+  resolveActionPayee,
+  resolveCategory,
+  resolveFundingAccount,
+  toCents,
+} from "./agent-action-helpers";
 import type { AgentTool, ToolResult } from "./agent-tool-types";
 import {
+  AgentToolError,
+  bad,
+  bool,
   defineTool,
   fitRows,
   formatMoney,
@@ -13,25 +27,27 @@ import {
   makeProvenance,
   normalizeText,
   obj,
-  sanitizeUntrustedText,
   success,
   text,
   type Args,
 } from "./agent-tools";
+import type { BillAction, BillActionSummary } from "./bill-action-types";
 import { billStatus } from "./repositories/bills";
 
-/** Prefix reserved for this module's action tools; it has none, so no tool name starts with it. */
+/** Prefix of this module's action tools (`bills_prepare_record_payment`). */
 export const BILLS_TOOL_PREFIX = "bills_prepare_";
 
-export const BILLS_PROMPT =
-  "The bills tools only read. Cite the file and page of every document passage you use.";
+export const BILLS_PROMPT = [
+  "Cite the file and page of every document passage you use.",
+  "To record a bill payment from an attached receipt or what the user says, call bills_prepare_record_payment with the payee, amount and payment date copied from it; add the bill month, amount due, due date and confirmation number when shown.",
+  'It only prepares; nothing is saved until the user presses Confirm on the card. Never say the payment was recorded; say "review and confirm the card".',
+  "If it asks for a payee or account, ask the user that one question; never guess.",
+].join("\n");
 
 const MAX_BILL_ROWS = 60;
 const MAX_HITS = 8;
 const SEARCH_POOL = 100;
 const STATUSES = ["due", "paid", "partial", "overdue", "none"] as const;
-
-const clean = (value: string | null | undefined): string => sanitizeUntrustedText(value ?? "");
 
 /** Policy numbers show their last four characters only. */
 export function maskPolicyNumber(value: string | null): string | null {
@@ -179,7 +195,169 @@ const insurancePoliciesList = defineTool(
   },
 );
 
-/** The three read-only tools of the bills module. */
+// ---------------------------------------------------------------------------
+// bills_prepare_record_payment: resolves everything, writes nothing
+
+const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
+const MATCH_DAYS = 7;
+const BILL_WINDOW_DAYS = 45;
+const recordPayment = defineTool(
+  `${BILLS_TOOL_PREFIX}record_payment`,
+  "Prepares recording a bill payment (e.g. from an attached receipt or confirmation): finds or creates the payee's bill, links the matching ledger transaction or creates the payment. Saves nothing; the user confirms a card.",
+  obj(
+    {
+      payee: text("Who was paid, as written on the receipt."),
+      amount: { type: "number", description: "Amount paid, dollars." },
+      paid_date: text("Payment date.", { format: "date" }),
+      period: text("Bill month YYYY-MM. Default: the open bill due nearest the payment."),
+      amount_due: { type: "number", description: "Statement amount due, dollars." },
+      due_date: text("Statement due date.", { format: "date" }),
+      account: text("Account it was paid from (needed only when no transaction matches)."),
+      category: text("Expense category. Default: the payee's."),
+      memo: text("Short memo, e.g. a confirmation number."),
+      new_payee: bool("True only after the user said to create a new payee.", false),
+    },
+    ["payee", "amount", "paid_date"],
+  ),
+  async (args: Args, ctx): Promise<ToolResult> => {
+    const repos = ctx.repos;
+    const payeeText = (get<string>(args, "payee") ?? "").trim();
+    if (payeeText === "") bad("payee is required");
+    const cents = toCents(get<number>(args, "amount"), "amount");
+    const paidDate = parseDate(get<string>(args, "paid_date") ?? "", "paid_date");
+    const periodArg = get<string>(args, "period");
+    if (periodArg !== undefined && !PERIOD.test(periodArg)) bad("period must look like 2026-03");
+    const dueArg = get<number>(args, "amount_due");
+    const amountDue = dueArg === undefined ? null : toCents(dueArg, "amount_due");
+    const dueDateArg = get<string>(args, "due_date");
+    const dueDate = dueDateArg === undefined ? null : parseDate(dueDateArg, "due_date");
+    const memoArg = get<string>(args, "memo")?.trim();
+    const memo = memoArg === undefined || memoArg === "" ? null : memoArg;
+    const warnings: string[] = [];
+
+    // Payee: remembered alias, exact or strong match; a new one only when the user said so.
+    const payee = await resolveActionPayee(
+      ctx,
+      payeeText,
+      get<boolean>(args, "new_payee") === true,
+    );
+    if (payee === null) warnings.push(`New payee “${clean(payeeText)}” will be created.`);
+
+    // Bill: the given month, else the payee's open bill due nearest the payment, else its month.
+    const year = Number(paidDate.slice(0, 4));
+    const bills =
+      payee === null
+        ? []
+        : [
+            ...(await repos.bills.listForYear(year - 1)),
+            ...(await repos.bills.listForYear(year)),
+          ].filter((b) => b.payee_id === payee.id);
+    let period = periodArg;
+    if (period === undefined) {
+      const open = bills
+        .filter((b) => b.amount_due_cents === null || b.paid_cents < b.amount_due_cents)
+        .filter((b) => b.due_date !== null && dayGap(b.due_date, paidDate) <= BILL_WINDOW_DAYS)
+        .sort((a, b) => dayGap(a.due_date!, paidDate) - dayGap(b.due_date!, paidDate));
+      period = open[0]?.period ?? paidDate.slice(0, 7);
+    }
+    const bill = bills.find((b) => b.period === period) ?? null;
+    if (bill === null) warnings.push(`A new bill for ${period} will be created.`);
+
+    // Refuse a payment already linked to this bill.
+    for (const link of bill?.links ?? []) {
+      if (link.amount_cents !== cents) continue;
+      const linked = await repos.payments.get(link.transaction_id);
+      if (linked !== null && dayGap(linked.date, paidDate) <= MATCH_DAYS) {
+        throw new AgentToolError(
+          "already_recorded",
+          `the ${period} bill already has a ${display(cents)} payment on ${linked.date}`,
+        );
+      }
+    }
+    const effectiveDue = bill?.amount_due_cents ?? amountDue;
+    const paidBefore = bill?.paid_cents ?? 0;
+    if (effectiveDue !== null && paidBefore >= effectiveDue) {
+      warnings.push("This bill is already marked paid.");
+    } else if (effectiveDue !== null && paidBefore + cents !== effectiveDue) {
+      warnings.push(`The payment differs from the amount due of ${display(effectiveDue)}.`);
+    }
+
+    // Transaction: an unlinked outflow to this payee for the same amount near the date.
+    const candidates =
+      payee === null
+        ? []
+        : (
+            await repos.bills.listCandidateTransactions({
+              from: addDays(paidDate, -MATCH_DAYS),
+              to: addDays(paidDate, MATCH_DAYS),
+            })
+          )
+            .filter((c) => c.payee_id === payee.id && c.amount_cents === cents)
+            .sort((a, b) => dayGap(a.date, paidDate) - dayGap(b.date, paidDate));
+    const existing = candidates[0] ?? null;
+
+    const rows: { label: string; value: string }[] = [
+      { label: "Payee", value: payee === null ? `${clean(payeeText)} (new)` : clean(payee.name) },
+      { label: "Bill month", value: period },
+    ];
+    if (effectiveDue !== null) rows.push({ label: "Amount due", value: display(effectiveDue) });
+    const shownDue = bill?.due_date ?? dueDate;
+    if (shownDue !== null) rows.push({ label: "Due date", value: shownDue });
+    rows.push({ label: "Payment", value: display(cents) }, { label: "Paid on", value: paidDate });
+
+    let payment: BillAction["payment"];
+    if (existing !== null) {
+      payment = { existingTransactionId: existing.transaction_id };
+      rows.push({
+        label: "Transaction",
+        value: `Link existing ${existing.date} ${display(existing.amount_cents)}${existing.memo ? ` (${clean(existing.memo)})` : ""}`,
+      });
+    } else {
+      const account = await resolveFundingAccount(ctx, get<string>(args, "account"), payee);
+      const categoryArg = get<string>(args, "category");
+      let categoryId: number | null = payee?.default_category_id ?? null;
+      let categoryName: string | null = null;
+      if (categoryArg !== undefined) {
+        const cat = await resolveCategory(ctx, categoryArg);
+        categoryId = cat.id;
+        categoryName = cat.name;
+      } else if (categoryId !== null) {
+        categoryName = (await repos.categories.get(categoryId))?.name ?? null;
+      }
+      payment = { create: { accountId: account.id, categoryId, memo } };
+      rows.push(
+        { label: "Transaction", value: `New payment from ${clean(account.name)}` },
+        { label: "Category", value: categoryName === null ? "Uncategorized" : clean(categoryName) },
+      );
+      if (memo !== null) rows.push({ label: "Memo", value: clean(memo) });
+      warnings.push(
+        "No matching transaction is in the book yet, so one will be created. A later statement import flags it as a possible duplicate.",
+      );
+    }
+
+    const action: BillAction = {
+      kind: "record_bill_payment",
+      payee: payee === null ? { newName: payeeText } : { id: payee.id },
+      period,
+      amountDueCents: amountDue,
+      dueDate,
+      amountCents: cents,
+      paidDate,
+      payment,
+    };
+    const summary: BillActionSummary = {
+      title: `Record ${display(cents)} payment to ${payee === null ? clean(payeeText) : clean(payee.name)}`,
+      lines: rows,
+      warnings,
+    };
+    return success(
+      { action, summary } as unknown as Record<string, unknown>,
+      makeProvenance([], [], { prepared: action.kind }),
+    );
+  },
+);
+
+/** The bills module tools: three read-only tools and one prepare tool. */
 export function createBillToolCatalog(): AgentTool[] {
-  return [billsList, documentsSearch, insurancePoliciesList];
+  return [billsList, documentsSearch, insurancePoliciesList, recordPayment];
 }

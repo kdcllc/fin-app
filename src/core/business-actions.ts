@@ -16,11 +16,13 @@ import { recordReminder } from "./collections";
 import { EntityInUseError, ValidationError } from "./errors";
 import { convertEstimateToInvoice, createEstimate, getEstimateDetail } from "./estimates";
 import type { Repositories } from "./index";
+import { linkDonationExpense } from "./invoice-donations";
 import { lineAmountCents } from "./invoice-math";
 import {
   createCreditNote,
   createDraft,
   deleteInvoice,
+  donateInvoice,
   issueInvoice,
   markSent,
   updateDraft,
@@ -230,6 +232,30 @@ async function perform(repos: Repositories, action: BusinessAction, today: strin
         message: `Created credit note ${note.number} for ${await customerName(repos, note.customer_id)} — ${money(note.total_cents)}`,
         invoiceId: note.id,
       };
+    }
+    case "donate_invoice": {
+      const id = await requireInvoice(repos, action.businessId, action.invoiceId);
+      // One transaction: the donation and its expense links land together or not at all.
+      return repos.withTransaction(async (tx) => {
+        const note = await donateInvoice(tx, id, {
+          amount_cents: action.amount_cents,
+          giver: action.giver,
+          giver_business_id: action.giver === "business" ? action.giverBusinessId : null,
+          description: action.description?.trim() || undefined,
+          issue_date: today,
+        });
+        for (const txId of action.expenseTransactionIds) {
+          await linkDonationExpense(tx, note.id, txId);
+        }
+        const linked = action.expenseTransactionIds.length;
+        return {
+          ok: true as const,
+          message: `Donated ${money(note.total_cents)} with credit note ${note.number}${
+            linked > 0 ? `, ${linked} out-of-pocket cost${linked === 1 ? "" : "s"} linked` : ""
+          }`,
+          invoiceId: note.id,
+        };
+      });
     }
     case "write_off_invoice": {
       const id = await requireInvoice(repos, action.businessId, action.invoiceId);

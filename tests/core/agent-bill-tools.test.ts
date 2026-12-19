@@ -162,9 +162,9 @@ describe("bills tools", () => {
 describe("bills tool specs", () => {
   const specs = (): unknown[] => createBillToolCatalog().map((x) => x.spec);
 
-  it("keeps the three specs within 3,000 characters", () => {
-    expect(specs()).toHaveLength(3);
-    expect(JSON.stringify(specs()).length).toBeLessThanOrEqual(3000);
+  it("keeps the four specs within 4,500 characters", () => {
+    expect(specs()).toHaveLength(4);
+    expect(JSON.stringify(specs()).length).toBeLessThanOrEqual(4500);
   });
 
   it("tells the model to cite file and page, and where statuses come from", () => {
@@ -174,11 +174,17 @@ describe("bills tool specs", () => {
     expect(toolByName("bills_list").spec.description).toMatch(/linked payments/i);
   });
 
-  it("is read-only: no action tools, no action results", () => {
-    for (const tool of createBillToolCatalog()) {
-      expect(tool.spec.name.startsWith(billsAssistant.toolPrefix)).toBe(false);
-    }
+  it("has exactly one action tool, and only a bill-payment result is an action", () => {
+    const actions = createBillToolCatalog()
+      .map((tool) => tool.spec.name)
+      .filter((name) => name.startsWith(billsAssistant.toolPrefix));
+    expect(actions).toEqual(["bills_prepare_record_payment"]);
     expect(billsAssistant.isAction('{"ok":true,"data":{"action":{},"summary":{}}}')).toBe(false);
+    expect(
+      billsAssistant.isAction(
+        '{"ok":true,"data":{"action":{"kind":"record_bill_payment"},"summary":{"title":"t","lines":[],"warnings":[]}}}',
+      ),
+    ).toBe(true);
   });
 });
 

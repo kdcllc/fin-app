@@ -111,7 +111,7 @@ const values = (s: BusinessActionSummary): string => s.lines.map((l) => l.value)
 describe("catalog", () => {
   const names = (list: AgentTool[]): string[] => list.map((x) => x.spec.name);
 
-  it("is unchanged without the flag and appends exactly 8 + 18 tools with it", () => {
+  it("is unchanged without the flag and appends exactly 8 + 19 tools with it", () => {
     const base = createAgentToolCatalog({ sqlToolEnabled: false });
     expect(names(createAgentToolCatalog({ sqlToolEnabled: false, moduleTools: [] }))).toEqual(
       names(base),
@@ -121,7 +121,7 @@ describe("catalog", () => {
       sqlToolEnabled: false,
       moduleTools: createBusinessToolCatalog(),
     });
-    expect(withBiz.length - base.length).toBe(26);
+    expect(withBiz.length - base.length).toBe(27);
     expect(names(withBiz).slice(0, base.length)).toEqual(names(base));
     expect(names(withBiz).slice(base.length, base.length + 8)).toEqual([
       "list_customers",
@@ -141,7 +141,7 @@ describe("catalog", () => {
     expect(prepare.map((x) => x.spec.name).sort()).toEqual(
       BUSINESS_ACTION_KINDS.map((k) => `prepare_${k}`).sort(),
     );
-    expect(BUSINESS_ACTION_KINDS).toHaveLength(18);
+    expect(BUSINESS_ACTION_KINDS).toHaveLength(19);
     for (const tool of catalog) {
       const schema = tool.spec.parameters as unknown as {
         additionalProperties: boolean;
@@ -160,13 +160,14 @@ describe("spec size and prompt quality", () => {
 
   // Task 03a targeted 10,000, but the skeleton alone (names, property names, types, maxLength,
   // required, additionalProperties, with every description removed) is ~9,550 chars, so 10,000 is
-  // unreachable while keeping every validation rule. This bound is the achieved size (was ~21,100).
-  const SPEC_BUDGET_CHARS = 13_000;
+  // unreachable while keeping every validation rule. This bound is the achieved size (was ~21,100),
+  // raised from 13,000 for the 19th tool, prepare_donate_invoice (~630 chars, terse descriptions).
+  const SPEC_BUDGET_CHARS = 14_000;
 
   it("keeps the compacted business specs within the spec budget", () => {
     const size = JSON.stringify(catalog.map((x) => x.spec)).length;
     console.info(`business spec size: ${size}`);
-    expect(catalog).toHaveLength(26);
+    expect(catalog).toHaveLength(27);
     expect(size).toBeLessThanOrEqual(SPEC_BUDGET_CHARS);
   });
 
@@ -720,6 +721,70 @@ describe("prepare tools: happy paths", () => {
     );
   });
 
+  it("prepare_donate_invoice asks who gives, defaults to the balance and lists linked costs", async () => {
+    expect(errOf(await run("prepare_donate_invoice", { invoice: issued.number })).code).toBe(
+      "needs_input",
+    );
+    const p = prep(
+      await run("prepare_donate_invoice", { invoice: issued.number, giver: "business" }),
+    );
+    expect(p.action).toMatchObject({
+      kind: "donate_invoice",
+      amount_cents: 65_000,
+      giver: "business",
+      giverBusinessId: bizId,
+      expenseTransactionIds: [],
+    });
+    expect(p.summary.lines.find((l) => l.label === "Donated")?.value).toBe("$650.00");
+    expect(p.summary.lines.find((l) => l.label === "Balance after")?.value).toBe("$0.00");
+
+    const account = await t.repos.accounts.insert({ name: "Spending", kind: "checking" });
+    const vendor = await t.repos.payees.insert({ name: "Litware Licensing" });
+    const cost = await t.repos.payments.insert({
+      payee_id: vendor.id,
+      account_id: account.id,
+      category_id: null,
+      date: "2026-03-02",
+      amount_cents: 4500,
+      memo: null,
+      source: "manual",
+    });
+    const withCost = prep(
+      await run("prepare_donate_invoice", {
+        invoice: issued.number,
+        giver: "personal",
+        amount: 100,
+        expense_transaction_ids: [cost.id, cost.id],
+      }),
+    );
+    expect(withCost.action).toMatchObject({
+      amount_cents: 10_000,
+      giverBusinessId: null,
+      expenseTransactionIds: [cost.id],
+    });
+    expect(withCost.summary.lines.find((l) => l.label === "Out-of-pocket")?.value).toBe(
+      "2026-03-02 Litware Licensing $45.00",
+    );
+    expect(
+      errOf(
+        await run("prepare_donate_invoice", {
+          invoice: issued.number,
+          giver: "personal",
+          expense_transaction_ids: [999_999],
+        }),
+      ).code,
+    ).toBe("bad_args");
+    expect(
+      errOf(
+        await run("prepare_donate_invoice", {
+          invoice: issued.number,
+          giver: "personal",
+          amount: 700,
+        }),
+      ).code,
+    ).toBe("amount_exceeds_balance");
+  });
+
   it("prepare_create_estimate and prepare_convert_estimate", async () => {
     const p = prep(
       await run("prepare_create_estimate", {
@@ -992,6 +1057,7 @@ describe("no-write invariant", () => {
       { invoice: issued.number, frequency: "weekly", next_run_date: "2026-04-01" },
     ],
     ["prepare_log_reminder", { invoice: issued.number }],
+    ["prepare_donate_invoice", { invoice: issued.number, giver: "personal" }],
   ];
 
   it("leaves every table's row count unchanged after every prepare call", async () => {

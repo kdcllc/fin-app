@@ -1,0 +1,187 @@
+/* Receipts page: receipt library and missing business receipts. */
+.receipts-page,
+.receipts-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+}
+
+.receipts-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.receipts-toolbar__field {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.receipts-toolbar__search {
+  flex: 1 1 16rem;
+  min-width: 12rem;
+}
+
+.receipts-toolbar > .ui-button {
+  margin-left: auto;
+}
+
+.receipts-muted,
+.receipts-hint {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.receipts-hint {
+  margin: 0;
+  max-inline-size: 70ch;
+}
+
+.receipts-summary {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.receipts-grid__text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.receipts-row-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+/* Status text always names the state; color only reinforces it. */
+.receipts-badge {
+  display: inline-block;
+  white-space: nowrap;
+  border-radius: var(--radius-full);
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.receipts-badge--linked {
+  color: var(--color-status-paid);
+  background: var(--color-status-paid-bg);
+}
+
+.receipts-badge--open {
+  color: var(--color-status-sent);
+  background: var(--color-status-sent-bg);
+}
+
+.receipts-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.receipts-detail__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.receipts-detail__header h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.receipts-detail__file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.receipts-detail__file > .receipts-muted {
+  max-inline-size: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.receipts-detail__form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-3);
+}
+
+.receipts-detail__notes {
+  grid-column: 1 / -1;
+}
+
+.receipts-detail__actions,
+.receipts-detail__linked,
+.receipts-detail__danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.receipts-detail__linked p {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.receipts-detail__link h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-base);
+}
+
+.receipts-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.receipts-candidates li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.receipts-detail__text pre {
+  max-block-size: 20rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  background: var(--color-surface-sunken);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+}
+
+.receipts-detail__danger {
+  justify-content: flex-end;
+}

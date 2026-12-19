@@ -110,7 +110,7 @@ const memoOf = async (id: number) => (await t.repos.ledger.getTransaction(id))!.
 async function renderPage(repos: Repositories = t.repos, focus?: number) {
   const user = userEvent.setup();
   const view = render(<ProposalsPage repos={repos} focusChangeSetId={focus ?? null} />);
-  await screen.findByRole("heading", { name: "Staged" });
+  await screen.findByRole("table", { name: "Proposals" });
   return { user, root: within(view.container) };
 }
 
@@ -121,7 +121,7 @@ describe("ProposalsPage", () => {
   it("lists a staged set with pending rows and Commit disabled until one is accepted", async () => {
     await stageMemos();
     const { user, root } = await renderPage();
-    expect(root.getByText("Tidy memos")).toBeTruthy();
+    expect(root.getByRole("heading", { name: "Tidy memos" })).toBeTruthy();
     expect(root.getAllByText("Edit transaction memo")).toHaveLength(2);
     expect(commitBtn(root).disabled).toBe(true);
     const accept = root.getByRole("button", { name: "Accept row 1: Edit transaction memo" });
@@ -281,10 +281,81 @@ describe("ProposalsPage", () => {
     const { user, root } = await renderPage(t.repos, set.id);
     const article = root.getByRole("article", { name: "Staged: Tidy memos" });
     expect(article.className).toContain("proposal-set--focused");
+    // The status filter is the first stop, then the grid; the detail controls follow.
     await user.tab();
-    expect(document.activeElement?.tagName).toBe("BUTTON");
+    expect(document.activeElement).toBe(root.getByRole("combobox", { name: "Show" }));
     for (const name of ["Accept all", "Reject all", "Commit accepted", "Reject set"]) {
       expect(root.getByRole("button", { name })).toBeTruthy();
     }
+  });
+});
+
+async function commitAll(set: ChangeSet): Promise<void> {
+  await t.repos.changeSets.setDecisions(
+    set.id,
+    set.items.map((i) => ({ item_id: i.id, decision: "accepted" as const })),
+  );
+  await commitChangeSet(t.repos, set.id);
+}
+
+describe("ProposalsPage grid and delete", () => {
+  it("lists every set as one grid row and filters by status", async () => {
+    await stageMemos("New memos");
+    await commitAll(await stageMemos("Old memos"));
+    const { user, root } = await renderPage();
+    const grid = root.getByRole("table", { name: "Proposals" });
+    expect(within(grid).getByText("Old memos")).toBeTruthy();
+    expect(within(grid).getByText("New memos")).toBeTruthy();
+    // the newest staged set opens by default
+    expect(root.getByRole("article", { name: "Staged: New memos" })).toBeTruthy();
+
+    await user.selectOptions(root.getByRole("combobox", { name: "Show" }), "committed");
+    expect(within(grid).queryByText("New memos")).toBeNull();
+    expect(within(grid).getByText("Old memos")).toBeTruthy();
+  });
+
+  it("deletes checked sets after confirmation; Keep deletes nothing; the ledger keeps applied changes", async () => {
+    await stageMemos("New memos");
+    await commitAll(await stageMemos("Old memos"));
+    const { user, root } = await renderPage();
+    const del = () => root.getByRole("button", { name: /Delete Selected/ }) as HTMLButtonElement;
+    expect(del().disabled).toBe(true);
+
+    await user.click(root.getByRole("checkbox", { name: "Select Old memos" }));
+    await user.click(root.getByRole("checkbox", { name: "Select New memos" }));
+    expect(del().textContent).toContain("Delete Selected (2)");
+
+    await user.click(del());
+    expect(await screen.findByText("Delete 2 proposals?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(await t.repos.changeSets.list()).toHaveLength(2);
+
+    await user.click(del());
+    await user.click(await screen.findByRole("button", { name: "Delete Proposals" }));
+    await root.findByText("Deleted 2 proposals");
+    expect(await t.repos.changeSets.list()).toHaveLength(0);
+    expect(await memoOf(tx1)).toBe("ONE");
+    expect(await root.findByText("Nothing to review")).toBeTruthy();
+  });
+
+  it("deletes the open set from its detail panel", async () => {
+    await stageMemos("New memos");
+    const { user, root } = await renderPage();
+    await user.click(root.getByRole("button", { name: "Delete New memos" }));
+    expect(await screen.findByText("Delete “New memos”?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Delete Proposals" }));
+    await root.findByText("Deleted 1 proposal");
+    expect(await memoOf(tx1)).toBe("one");
+  });
+});
+
+describe("changeSets.delete", () => {
+  it("removes sets with their items, ignores unknown ids and reports the count", async () => {
+    const a = await stageMemos("A");
+    const b = await stageMemos("B");
+    expect(await t.repos.changeSets.delete([a.id, 9999, a.id])).toBe(1);
+    expect(await t.repos.changeSets.get(a.id)).toBeNull();
+    expect((await t.repos.changeSets.get(b.id))?.items).toHaveLength(2);
+    expect(await t.repos.changeSets.delete([])).toBe(0);
   });
 });
