@@ -48,7 +48,19 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
     title: "Invoices",
     section: "Business",
     summary: "Make, send and track invoices, and link their payments to deposits.",
-    keywords: ["invoice", "customer", "estimate", "paid", "bill", "receivable", "send", "pdf"],
+    keywords: [
+      "invoice",
+      "customer",
+      "estimate",
+      "paid",
+      "bill",
+      "receivable",
+      "send",
+      "pdf",
+      "donate",
+      "nonprofit",
+      "in-kind",
+    ],
     body: [
       {
         kind: "text",
@@ -71,7 +83,25 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "**More actions** has Duplicate, Credit note, Write off, Void, Make recurring and Delete invoice. Delete invoice works only when the invoice has no payments or credit notes. **Receivables** shows what is overdue and suggests late fees.",
+        text: "**More actions** has Duplicate, Credit note, Donate, Write off, Void, Make recurring and Delete invoice. Delete invoice works only when the invoice has no payments or credit notes. **Receivables** shows what is overdue and suggests late fees.",
+      },
+      { kind: "heading", text: "Donate work to a nonprofit" },
+      {
+        kind: "steps",
+        items: [
+          "Issue the invoice as usual, so the nonprofit sees the value of the work.",
+          "Open **More actions** and click **Donate**. The amount starts at the balance; enter less to give only part of it.",
+          "Under **Given by**, choose **Me personally** or **A business** and pick the business. Add a note and the date if you want, then click **Donate**.",
+          "The donation shows under **Credit notes** as a donation. Click **Out-of-pocket costs** to link transactions for money you spent on the work, such as supplies.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "A donation lowers the balance like a credit note. Nothing is added to your accounts and it is not counted as income. **Business Reports**, **In-kind giving** tab, totals your donated work for the year by customer, with hours, personal and business giving and the linked costs, and can export it.",
+      },
+      {
+        kind: "note",
+        text: "The value of your donated time is not a tax deduction (IRS Publication 526). Money you spent on the work may be. Ask your tax adviser.",
       },
       { kind: "heading", text: "Remind customers" },
       {

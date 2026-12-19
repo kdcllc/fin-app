@@ -1,7 +1,7 @@
 /**
  * Invoice detail: header, lines, payments, credit notes and documents, plus the lifecycle
  * actions (issue, mark sent, generate/attach documents, record payment, void, credit note,
- * write off, duplicate). All persistence goes through `src/core`; file work goes through the
+ * write off, donate, duplicate). All persistence goes through `src/core`; file work goes through the
  * `src/invoice-files.ts` bridge.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -46,6 +46,7 @@ import {
   isOpenInvoice,
   issueInvoice,
   listInvoicePaymentsWithDeposits,
+  listBusinesses,
   listInvoices,
   listReminders,
   markSent,
@@ -72,6 +73,8 @@ import {
 } from "../../core";
 import { attachInvoiceFile, deleteInvoiceFiles } from "../../invoice-files";
 import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
+import { DonateInvoiceDialog } from "./DonateInvoiceDialog";
+import { DonationExpensesDialog } from "./DonationExpensesDialog";
 import { centsToDollarText, milliToText } from "./invoice-format";
 import { LinkDepositDialog } from "./LinkDepositDialog";
 import { generateInvoiceDocuments, PartialArchiveError, useEmailReview } from "./use-email-review";
@@ -202,6 +205,11 @@ export function InvoiceDetail({
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<Modal>(null);
   const [linkDepositOpen, setLinkDepositOpen] = useState(false);
+  const [donateOpen, setDonateOpen] = useState(false);
+  const [expensesFor, setExpensesFor] = useState<{ id: number; number: string | null } | null>(
+    null,
+  );
+  const [businessNames, setBusinessNames] = useState<ReadonlyMap<number, string>>(new Map());
   const [tick, setTick] = useState(0);
 
   // modal form state
@@ -255,7 +263,8 @@ export function InvoiceDetail({
         }
         const todayIso = formatLocalIsoDate(new Date());
         const overdue = isOpenInvoice(d) && daysPastDue(d, todayIso) > 0;
-        const [biz, pays, sched, rems, parent, fee, cust, recSource] = await Promise.all([
+        const givers = d.credit_notes.some((c) => c.donation?.giver === "business");
+        const [biz, pays, sched, rems, parent, fee, cust, recSource, all] = await Promise.all([
           getBusiness(repos, d.business_id),
           listInvoicePaymentsWithDeposits(repos, invoiceId),
           getRecurringScheduleForInvoice(repos, invoiceId),
@@ -268,6 +277,7 @@ export function InvoiceDetail({
             : Promise.resolve<LateFeeState>({ suggestion: null, existingFee: null }),
           getCustomer(repos, d.customer_id),
           hasRecurringSource(repos, invoiceId),
+          givers ? listBusinesses(repos, { includeArchived: true }) : Promise.resolve([]),
         ]);
         if (cancelled) return;
         setDetail(d);
@@ -279,6 +289,7 @@ export function InvoiceDetail({
         setReminders(rems);
         setFeeParent(parent === null ? null : { id: parent.id, number: parent.number });
         setLateFee(fee);
+        setBusinessNames(new Map(all.map((b) => [b.id, b.name])));
         if (pendingNotice.current !== null) {
           setNotice(pendingNotice.current);
           pendingNotice.current = null;
@@ -675,6 +686,17 @@ export function InvoiceDetail({
   if (isInvoice && detail.status !== "void" && schedule === null) {
     menuItems.push({ label: "Make recurring", disabled: busy, onSelect: openRecurring });
   }
+  if (isIssued && isInvoice && detail.balance_cents > 0) {
+    menuItems.push({
+      label: "Donate",
+      disabled: busy,
+      onSelect: () => {
+        setError(null);
+        setNotice(null);
+        setDonateOpen(true);
+      },
+    });
+  }
   menuItems.push(
     {
       label: "Write off",
@@ -1001,7 +1023,37 @@ export function InvoiceDetail({
             {detail.credit_notes.map((c) => (
               <li key={c.id}>
                 {c.number} — <Money cents={c.total_cents} tone="none" /> (
-                {c.credit_reason === "write_off" ? "write-off" : "credit"})
+                {c.donation !== null
+                  ? "donation"
+                  : c.credit_reason === "write_off"
+                    ? "write-off"
+                    : "credit"}
+                )
+                {c.donation !== null && (
+                  <>
+                    {" · given "}
+                    {c.donation.giver === "business"
+                      ? `by ${businessNames.get(c.donation.giver_business_id ?? 0) ?? "a business"}`
+                      : "personally"}
+                    {c.status !== "void" && (
+                      <>
+                        {" "}
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          aria-label={`Out-of-pocket costs for ${c.number ?? `credit note ${c.id}`}`}
+                          onClick={() => {
+                            setError(null);
+                            setNotice(null);
+                            setExpensesFor({ id: c.id, number: c.number });
+                          }}
+                        >
+                          Out-of-pocket costs
+                        </Button>
+                      </>
+                    )}
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -1353,6 +1405,29 @@ export function InvoiceDetail({
             reload();
             onChanged?.();
           }}
+        />
+      )}
+      {donateOpen && (
+        <DonateInvoiceDialog
+          repos={repos}
+          invoice={detail}
+          onClose={() => setDonateOpen(false)}
+          onDonated={(message) => {
+            setDonateOpen(false);
+            setError(null);
+            setNotice(null);
+            // Shown once the balance and credit notes have reloaded, like the other actions.
+            pendingNotice.current = message;
+            reload();
+            onChanged?.();
+          }}
+        />
+      )}
+      {expensesFor !== null && (
+        <DonationExpensesDialog
+          repos={repos}
+          creditNote={expensesFor}
+          onClose={() => setExpensesFor(null)}
         />
       )}
       {emailReview.dialog}

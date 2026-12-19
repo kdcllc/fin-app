@@ -1,5 +1,5 @@
 /**
- * Business Reports: revenue (invoiced vs collected), 1099 reconciliation, year-end income and the
+ * Business Reports: revenue (invoiced vs collected), in-kind giving (donated invoices), 1099 reconciliation, year-end income and the
  * tracker export layout for the active business. All data comes from `src/core`; money is integer
  * cents. No tax-file export: ledger tax-line codes do not cover invoice income.
  */
@@ -57,6 +57,7 @@ import type { ReportPdfSpec } from "../../report-pdf";
 import { useShownAgain } from "../../use-shown-again";
 import { BusinessPicker } from "./BusinessPicker";
 import { ExpensesTab } from "./reports/ExpensesTab";
+import { InKindGivingTab } from "./reports/InKindGivingTab";
 import { ProfitLossTab } from "./reports/ProfitLossTab";
 import { TaxTab } from "./reports/TaxTab";
 
@@ -70,13 +71,18 @@ export interface BusinessReportsPageProps extends BusinessPageProps {
   writeTxfFileFn?: (path: string, contents: string) => Promise<void>;
 }
 
-type TabKey = "profit-loss" | "expenses" | "tax" | "revenue" | "1099" | "year-end" | "tracker";
+type TabKey =
+  "profit-loss" | "expenses" | "tax" | "revenue" | "in-kind" | "1099" | "year-end" | "tracker";
+
+/** Tabs that load their own data (the rest load through this page). */
+const SELF_LOADING: ReadonlySet<string> = new Set(["profit-loss", "expenses", "tax", "in-kind"]);
 
 const TABS: TabItem[] = [
   { id: "profit-loss", label: "Profit & loss" },
   { id: "expenses", label: "Expenses" },
   { id: "tax", label: "Tax" },
   { id: "revenue", label: "Revenue" },
+  { id: "in-kind", label: "In-kind giving" },
   { id: "1099", label: "1099" },
   { id: "year-end", label: "Year-End Income" },
   { id: "tracker", label: "Tracker export" },
@@ -213,8 +219,8 @@ export function BusinessReportsPage({
 
   useEffect(() => {
     if (businessId === null) return;
-    // The Profit & loss, Expenses and Tax tabs load their own data.
-    if (tab === "profit-loss" || tab === "expenses" || tab === "tax") {
+    // The Profit & loss, Expenses, Tax and In-kind giving tabs load their own data.
+    if (SELF_LOADING.has(tab)) {
       lastLoad.current = "";
       setError(null);
       return;
@@ -631,6 +637,17 @@ export function BusinessReportsPage({
               writeTxfFileFn={writeTxfFileFn}
             />
           ) : null}
+          {t.id === "in-kind" && businessId !== null ? (
+            <InKindGivingTab
+              repos={repos}
+              businessId={businessId}
+              year={year}
+              refreshKey={shownKey}
+              pickSavePath={pickSavePath}
+              exportReportCsvFn={exportReportCsvFn}
+              exportReportXlsxFn={exportReportXlsxFn}
+            />
+          ) : null}
           {t.id === "revenue" ? (
             <div className="business-reports__toolbar">
               <Field label="Group by">
@@ -647,7 +664,7 @@ export function BusinessReportsPage({
               </Field>
             </div>
           ) : null}
-          {t.id === "profit-loss" || t.id === "expenses" || t.id === "tax" ? null : renderBody()}
+          {SELF_LOADING.has(t.id) ? null : renderBody()}
         </TabPanel>
       ))}
     </section>
