@@ -1,0 +1,27 @@
+{
+  "insurer": "Example Mutual Insurance",
+  "label": "Home",
+  "policyNumber": "EX-0000-12345678",
+  "termStart": "2026-01-01",
+  "termEnd": "2026-12-31",
+  "documents": [
+    {
+      "kind": "policy",
+      "name": "policy-booklet.pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000065",
+      "pages": [
+        "Coverage summary: dwelling and contents.",
+        "Exclusions: flood damage is excluded unless endorsed."
+      ]
+    },
+    {
+      "kind": "declarations",
+      "name": "declarations.pdf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000066",
+      "pages": [
+        "Declarations page: premium schedule.",
+        "Windstorm deductible applies to roof claims."
+      ]
+    }
+  ]
+}

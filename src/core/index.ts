@@ -74,6 +74,8 @@ import { createLedgerRepo, type LedgerRepo } from "./repositories/ledger";
 import { createImportLogRepo, type ImportLogRepo } from "./repositories/import-log";
 import { createPaymentsRepo, type PaymentsRepo } from "./repositories/payments";
 import { createPayeesRepo, type PayeesRepo } from "./repositories/payees";
+import { createBillsRepo, type BillsRepo } from "./repositories/bills";
+import { createInsuranceRepo, type InsuranceRepo } from "./repositories/insurance";
 import { createPayeeAliasesRepo, type PayeeAliasesRepo } from "./repositories/payee-aliases";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
@@ -349,6 +351,13 @@ export * from "./invoice-numbering";
 export * from "./invoice-math";
 export * from "./invoices";
 export * from "./invoice-matching";
+export * from "./bill-types";
+export * from "./bill-files";
+export * from "./bill-extract";
+export * from "./bill-matching";
+export { billStatus, ftsQuery } from "./repositories/bills";
+export type { BillsRepo } from "./repositories/bills";
+export type { InsuranceRepo } from "./repositories/insurance";
 export * from "./receivables";
 export * from "./tracker-import";
 export * from "./estimates";
@@ -377,6 +386,7 @@ export * from "./agent-business-tools";
 export * from "./business-actions";
 export * from "./statement-archive-names";
 export * from "./bank-details";
+export * from "./agent-bill-tools";
 export { createBankDetailsRepo };
 export type { BankDetailsRepo };
 export { createTaxLinesRepo, resolveEffectiveTaxLines };
@@ -637,6 +647,8 @@ export type {
 export interface Repositories {
   accounts: AccountsRepo;
   bankDetails: BankDetailsRepo;
+  bills: BillsRepo;
+  insurance: InsuranceRepo;
   businesses: ReturnType<typeof createBusinessesRepo>;
   businessFinance: BusinessFinanceRepo;
   invoices: ReturnType<typeof createInvoicesRepo>;
@@ -682,6 +694,8 @@ export function createRepositories(db: Database): Repositories {
     const repos: Repositories = {
       accounts: createAccountsRepo(database, ledger),
       bankDetails: createBankDetailsRepo(database),
+      bills: createBillsRepo(database),
+      insurance: createInsuranceRepo(database),
       businesses: createBusinessesRepo(database),
       businessFinance: createBusinessFinanceRepo(database),
       invoices: createInvoicesRepo(database),

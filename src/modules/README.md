@@ -3,8 +3,9 @@
 A **module** is a feature group: pages, dashboard cards, settings sections, register
 actions and chat tools. Its pages are listed only when it applies to the open book;
 its cards, settings sections and register actions always render, so each must handle a
-book the module does not apply to. Business (invoices, estimates, customers) is the
-one module today.
+book the module does not apply to. Business (invoices, estimates, customers) and
+Bills (the Insurance page, the Bills due card and the bill and policy chat tools) are the
+installed modules.
 
 ## What a module is, and is not
 

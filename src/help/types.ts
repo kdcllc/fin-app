@@ -18,6 +18,7 @@ export const HELP_TOPIC_IDS = [
   "bills",
   "reports",
   "backup-shared",
+  "insurance",
   "business-start",
   "business-invoices",
   "business-expenses",

@@ -1,0 +1,65 @@
+import type { HelpTopic } from "../types";
+
+export const BILLS_INSURANCE_TOPICS: readonly HelpTopic[] = [
+  {
+    id: "insurance",
+    title: "Bill files and insurance",
+    section: "Books",
+    summary: "Keep bill files and insurance papers in your book folder, and ask chat about them.",
+    keywords: [
+      "bills files",
+      "backfill",
+      "index.csv",
+      "policies",
+      "insurance",
+      "upload",
+      "documents",
+      "folder",
+    ],
+    body: [
+      {
+        kind: "text",
+        text: "Bill files and insurance papers are kept in folders next to your book, so you can also find them in your file manager. The app records what each file says so you can search it later.",
+      },
+      { kind: "heading", text: "Upload bill files" },
+      {
+        kind: "steps",
+        items: [
+          "Open **Bills**, click **Upload bill file**, pick the payee, the month and whether it is a statement or a payment confirmation, and choose the file.",
+          "Check the amount and date the app read from the file, change them if needed, and save.",
+        ],
+      },
+      { kind: "heading", text: "Import from a folder" },
+      {
+        kind: "text",
+        text: "To bring in many older bill files at once, use the **Import from folder** button on the Bills page and choose a folder. Files the app recognises are sorted by payee and month; the others are listed so you can assign them or leave them out.",
+      },
+      { kind: "heading", text: "The new-files check" },
+      {
+        kind: "text",
+        text: "If you copy files into the bills folder yourself, use **Check for new files**. Files the app does not know yet are listed, and you can import each one or leave it out.",
+      },
+      { kind: "heading", text: "The index.csv file" },
+      {
+        kind: "text",
+        text: "Each folder has an **index.csv** file on the drive that lists every document, so the list stays readable without the app. The app rewrites it whenever you add, change or remove a document. Do not edit it by hand.",
+      },
+      { kind: "heading", text: "Insurance packages" },
+      {
+        kind: "text",
+        text: "On the **Insurance** page, add a policy, then upload its package: the declarations page, the policy, endorsements and other papers. Choose the kind of each file. Premium bills can be linked to the policy.",
+      },
+      { kind: "heading", text: "Ask chat about policies" },
+      {
+        kind: "text",
+        text: "In **Ask**, you can ask which bills are due, search the text of your documents, or list your policies. Policy numbers are shown with only the last four characters.",
+      },
+      {
+        kind: "note",
+        text: "Some scanned files have no readable text. They show **Text not read**, and you can still open them.",
+      },
+    ],
+    related: ["bills", "ask"],
+    page: { id: "insurance", label: "Insurance" },
+  },
+];

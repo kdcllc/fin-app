@@ -1,0 +1,104 @@
+/* Insurance page and the "Bills due" dashboard card. */
+
+.insurance-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.insurance-form,
+.insurance-upload,
+.insurance-documents,
+.insurance-premiums,
+.insurance-unindexed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.insurance-form__actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.insurance-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.insurance-table th,
+.insurance-table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.insurance-table tr[aria-selected="true"] {
+  background: var(--color-surface-muted, transparent);
+}
+
+.insurance-upload__list,
+.insurance-documents__list,
+.insurance-premiums__list,
+.insurance-search__hits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.insurance-upload__item,
+.insurance-documents__list li,
+.insurance-premiums__list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.bills-due__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bills-due__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 6px);
+  cursor: pointer;
+}
+
+.bills-due__row:focus-visible {
+  outline: 2px solid var(--color-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.bills-due__payee {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+
+.bills-due__overdue {
+  font-weight: 700;
+  color: var(--color-negative);
+}
+
+.bills-due__empty {
+  margin: 0;
+  color: var(--color-text-muted);
+}

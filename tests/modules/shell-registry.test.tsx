@@ -98,6 +98,7 @@ describe("page registry", () => {
     expect(ids.slice(0, 5)).toEqual(["dashboard", "accounts", "bills", "payments", "search"]);
     expect(ids.slice(5, 13)).toEqual(BUSINESS_IDS);
     expect(ids.slice(13)).toEqual([
+      "insurance",
       "reports",
       "ask",
       "proposals",

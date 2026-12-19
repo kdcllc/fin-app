@@ -326,8 +326,28 @@ The rest of this section describes every page in detail.
   Reconcile, imports, proposals, payee merge) reloads the other open pages. Saving a transaction
   that changed elsewhere since it was opened is refused with "This transaction was changed somewhere
   else." and a Reload, so an open page never undoes another page's change.
-- **Bills Grid** — hides payees with no payments in the selected year; the "Show all
-  payees" checkbox (remembered) shows them.
+- **Bills Grid** — hides payees with no payments in the selected year unless they have a bill
+  that year; the "Show all payees" checkbox (remembered) shows them. Each cell also shows the
+  bill's amount due and status (Due, Paid, Partly paid, Overdue); clicking the status (or **Bill** in a
+  selected cell's panel) opens a month panel with the
+  bill's fields, files (Open, Show in folder) and linked payments.
+- **Bill files** — **Upload bill file** stores a statement or payment confirmation as
+  `bills/<payee>/<YYYY>/MM-YYYY-statement.<ext>` (or `-payment`) in the folder that holds the
+  book, reads the amount due, due date and statement date (or the amount and date paid) for
+  review, and keeps `bills/index.csv` up to date. **Import from folder** copies an existing
+  `<payee>/<year>/` tree under these names, never changing the originals, and lists every file it
+  could not place. **Check for new files** (also on opening Bills) offers files in the `bills` and
+  `insurance` folders that are not indexed yet. **Find payment** and **Match all** suggest the
+  transaction that paid a bill (Accept links it, Reject hides it for good); **Link manually**
+  also offers transfers for card and loan bills. Page text is read from the PDF, with OCR for up
+  to 40 empty pages per document; unread pages are shown as "N pages not read" or "Text not read".
+- **Insurance** — a bills module page (sidebar group "Bills & insurance") keeps policy packages
+  (declarations, policy, endorsements) per insurer, policy and term under
+  `insurance/<insurer>/<policy> <years>/` with `insurance/index.csv`, searches their page text,
+  and links premium bills to a policy. The Dashboard's **Bills due** card lists overdue bills and
+  bills due in the next 14 days. On **Ask**, read-only tools (`bills_list`, `documents_search`,
+  `insurance_policies_list`) answer bill and policy questions and cite the file and page;
+  policy numbers are masked to the last 4 characters.
 - **Dates and window** — every date field is typed or picked, shows yyyy-mm-dd, and
   accepts m/d/yyyy; the calendar closes on outside click, Esc, Tab, or when focus leaves.
   The window's size, position, and maximized state are remembered; the first launch is
