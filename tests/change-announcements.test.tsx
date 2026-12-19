@@ -38,6 +38,7 @@ let versionNow = 0;
 
 beforeEach(async () => {
   window.localStorage.clear();
+  window.localStorage.setItem("finapp.bills.statusFilter", "[]"); // these tests cover other grid behavior
   window.localStorage.setItem("finapp.bills.showAll", "true");
   versionNow = 0;
   t = openTestDb();

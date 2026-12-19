@@ -41,9 +41,14 @@ function groups(isShown: (module: AppModule) => boolean): SidebarGroup[] {
   for (const label of CORE_GROUPS) {
     out.push({ label, pages: PAGES.filter((p) => p.group === label).map(corePage) });
     for (const m of INSTALLED_MODULES) {
-      if (m.navGroup.after === label && isShown(m)) {
-        out.push({ label: m.navGroup.label, pages: modulePagesOf(m) });
-      }
+      if (m.navGroup.after !== label) continue;
+      // Core pages may live in a module's group (Bills Grid sits under "Bills & insurance");
+      // they stay listed even while the module itself is not shown.
+      const pages = [
+        ...PAGES.filter((p) => p.group === m.navGroup.label).map(corePage),
+        ...(isShown(m) ? modulePagesOf(m) : []),
+      ];
+      if (pages.length > 0) out.push({ label: m.navGroup.label, pages });
     }
   }
   return out;

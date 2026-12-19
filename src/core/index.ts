@@ -77,6 +77,10 @@ import { createPayeesRepo, type PayeesRepo } from "./repositories/payees";
 import { createBillsRepo, type BillsRepo } from "./repositories/bills";
 import { createInsuranceRepo, type InsuranceRepo } from "./repositories/insurance";
 import { createPayeeAliasesRepo, type PayeeAliasesRepo } from "./repositories/payee-aliases";
+import {
+  createBusinessOutlookRepo,
+  type BusinessOutlookRepo,
+} from "./repositories/business-outlook";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
 import { createBusinessFinanceRepo } from "./repositories/business-finance";
@@ -237,7 +241,7 @@ export type { ImportLogRepo } from "./repositories/import-log";
 export type { PaymentFilter, PaymentsRepo } from "./repositories/payments";
 export type { PayeesRepo } from "./repositories/payees";
 export { statementNameKey } from "./payee-key";
-export { matchImportPayees, matchPayee } from "./payee-match";
+export { dropFundingTail, matchImportPayees, matchPayee } from "./payee-match";
 export type { PayeeMatch, PayeeMatchCandidate } from "./payee-match";
 export { aliasUpsertStatement } from "./repositories/payee-aliases";
 export type { PayeeAliasMatch, PayeeAliasesRepo } from "./repositories/payee-aliases";
@@ -366,6 +370,8 @@ export * from "./recurring";
 export * from "./time-log";
 export * from "./email";
 export * from "./collections";
+export { lateFeeNotice, type LateFeeNotice } from "./invoice-late-fee";
+export type { SharedOutlookConnection } from "./repositories/business-outlook";
 export * from "./business-reports";
 export * from "./invoice-donations";
 export { createDonationsRepo } from "./repositories/invoice-donations";
@@ -683,6 +689,7 @@ export interface Repositories {
   ledger: LedgerRepo;
   payees: PayeesRepo;
   payeeAliases: PayeeAliasesRepo;
+  outlook: BusinessOutlookRepo;
   payments: PaymentsRepo;
   quickbooks: QuickbooksRepo;
   recurringBills: RecurringBillsRepo;
@@ -731,6 +738,7 @@ export function createRepositories(db: Database): Repositories {
       ledger,
       payees: createPayeesRepo(database, ledger),
       payeeAliases: createPayeeAliasesRepo(database),
+      outlook: createBusinessOutlookRepo(database),
       payments: createPaymentsRepo(database, ledger),
       quickbooks: createQuickbooksRepo(database),
       recurringBills: createRecurringBillsRepo(database),

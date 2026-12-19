@@ -62,6 +62,20 @@ function dropMarkers(text: string): string {
   return tokens.join(" ");
 }
 
+/**
+ * A trailing "paid with <card>" phrase names how the bill was paid, not who was paid:
+ * "Payment to Riverbend Water paid with Visa card" is Riverbend Water, not the card issuer.
+ * The phrase must mention a card word so vendor names that contain "with" stay whole.
+ */
+const FUNDING_TAIL_RE =
+  /\s(?:(?:paid|pay(?:ment)?|charged)\s+)?(?:w\/|with|by|using|via|on)\s+.*\b(?:card|visa|master\s?card|amex|american express|discover|credit)\b.*$/iu;
+
+/** The text without its "paid with <card>" tail; unchanged when there is none or nothing would be left. */
+export function dropFundingTail(raw: string): string {
+  const cut = raw.replace(FUNDING_TAIL_RE, "").trim();
+  return cut === "" ? raw : cut;
+}
+
 /** At least 4 letters and not made only of generic words (uses the key rule of payee-key.ts). */
 function isStrongName(normalized: string): boolean {
   if (normalized.replace(/[^\p{L}]/gu, "").length < 4) return false;
@@ -193,8 +207,10 @@ export function matchPayee(
   }
   if (exact !== undefined) return result("exact", exact.id, exact.name);
 
-  const haystack = ` ${cleaned} `;
-  const tokens = cleaned === "" ? [] : cleaned.split(" ");
+  // The strong search skips a "paid with <card>" tail so the card issuer never wins over the vendor.
+  const payeePart = dropMarkers(normalizeName(dropFundingTail(raw)));
+  const haystack = ` ${payeePart} `;
+  const tokens = payeePart === "" ? [] : payeePart.split(" ");
   let bestLength = 0;
   let best: PreparedPayee[] = [];
   for (const p of prepared.live) {

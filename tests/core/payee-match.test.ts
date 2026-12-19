@@ -36,6 +36,37 @@ describe("text-match move", () => {
 });
 
 describe("matchPayee", () => {
+  it("matches the vendor, not the card issuer named in a 'paid with card' tail", () => {
+    const list = [
+      { id: 1, name: "Riverbend Water" },
+      { id: 2, name: "Northgate Bank" },
+    ];
+    const m = matchPayee(
+      "PAYMENT TO RIVERBEND WATER PAID WITH NORTHGATE BANK VISA CARD",
+      list,
+      noAliases,
+    );
+    expect([m.kind, m.payee_id]).toEqual(["strong", 1]);
+    const w = matchPayee("Riverbend Water w/ Northgate Bank credit card 4401", list, noAliases);
+    expect([w.kind, w.payee_id]).toEqual(["strong", 1]);
+  });
+
+  it("never falls back to the card issuer when the vendor is unknown", () => {
+    const list = [{ id: 2, name: "Northgate Bank" }];
+    const m = matchPayee(
+      "PAYMENT TO LAKESIDE PEST PAID WITH NORTHGATE BANK VISA CARD",
+      list,
+      noAliases,
+    );
+    expect(m.kind).toBe("none");
+    expect(m.payee_id).toBeNull();
+  });
+
+  it("keeps a vendor name that contains 'with' when no card word follows", () => {
+    const list = [{ id: 7, name: "Dine With Juno" }];
+    expect(matchPayee("DINE WITH JUNO 0412", list, noAliases).payee_id).toBe(7);
+  });
+
   it("prefers a remembered alias over an exact name", () => {
     const aliases = new Map([["acme", { payee_id: 4, payee_name: "Bolt Fuel" }]]);
     const m = matchPayee("ACME", payees, aliases);

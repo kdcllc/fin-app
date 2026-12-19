@@ -1,11 +1,17 @@
 /**
  * Outlook sending: typed wrappers for the Rust commands (`src-tauri/src/outlook.rs`) and the
- * persisted Outlook settings (`outlook` key of `settings.json`). No token is ever kept here:
- * the refresh token lives in the OS password store, behind the Rust commands.
+ * persisted Outlook settings (`outlook` key of `settings.json`).
+ *
+ * Shared through the book: once a book is open (`setOutlookBook`), the application ID, each
+ * business's account and the latest refresh token are also kept in the book, so any computer
+ * that opens it can send. Each computer keeps its own copy of the token in its password store;
+ * the book copy fills it when missing, and a send that rotates the token writes it back.
+ * A token passes through here only to be copied; never log it.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LazyStore } from "@tauri-apps/plugin-store";
-import type { OutlookConnection, OutlookSettings } from "./settings";
+import type { Repositories } from "./core";
+import { loadSettings, type OutlookConnection, type OutlookSettings } from "./settings";
 
 export type OutlookErrorCode =
   | "invalid_client_id"
@@ -108,20 +114,145 @@ export function outlookCancelConnect(): Promise<void> {
   return call<void>("outlook_cancel_connect");
 }
 
-export function outlookSend(
+/**
+ * Send one message. With a book open, a missing local sign-in is first filled from the book; a
+ * sign-in that expired here is tried once more with the book's newer token; afterwards the
+ * (possibly rotated) token is copied back to the book.
+ */
+export async function outlookSend(
   clientId: string,
   connectionId: string,
   message: OutlookMessage,
 ): Promise<void> {
-  return call<void>("outlook_send", { clientId, connectionId, message });
+  const send = () => call<void>("outlook_send", { clientId, connectionId, message });
+  const repo = bookRepo;
+  if (repo === null) return send();
+  await fillLocalSignIn(repo, connectionId);
+  try {
+    await send();
+  } catch (e) {
+    const err = toOutlookError(e);
+    if (err.code !== "sign_in_expired") throw err;
+    const shared = await repo.tokenFor(connectionId).catch(() => null);
+    const local = await outlookExportSignIn(connectionId).catch(() => null);
+    if (shared === null || shared === local) throw err;
+    await outlookImportSignIn(connectionId, shared);
+    await send();
+  }
+  await publishSignIn(repo, connectionId);
 }
 
 export function outlookDisconnect(connectionId: string): Promise<void> {
   return call<void>("outlook_disconnect", { connectionId });
 }
 
-export function outlookHasSignIn(connectionId: string): Promise<boolean> {
-  return call<boolean>("outlook_has_sign_in", { connectionId });
+/** Whether this computer can send for the connection; with a book open, the book's copy counts. */
+export async function outlookHasSignIn(connectionId: string): Promise<boolean> {
+  const local = await call<boolean>("outlook_has_sign_in", { connectionId });
+  if (local || bookRepo === null) return local;
+  return fillLocalSignIn(bookRepo, connectionId);
+}
+
+/** This computer's refresh token for the connection, to copy into the book; `null` when none. */
+export function outlookExportSignIn(connectionId: string): Promise<string | null> {
+  return call<string | null>("outlook_export_sign_in", { connectionId });
+}
+
+/** Put a refresh token copied from the book into this computer's password store. */
+export function outlookImportSignIn(connectionId: string, refreshToken: string): Promise<void> {
+  return call<void>("outlook_import_sign_in", { connectionId, refreshToken });
+}
+
+// ---------------------------------------------------------------- shared through the book
+
+type OutlookRepo = Repositories["outlook"];
+
+let bookRepo: OutlookRepo | null = null;
+
+/** Share Outlook through the open book from now on; `null` stops (no book open). */
+export function setOutlookBook(repo: OutlookRepo | null): void {
+  bookRepo = repo;
+}
+
+/** Copy the book's token into the password store when this computer has none. True when it can send. */
+async function fillLocalSignIn(repo: OutlookRepo, connectionId: string): Promise<boolean> {
+  if (await call<boolean>("outlook_has_sign_in", { connectionId }).catch(() => false)) return true;
+  const shared = await repo.tokenFor(connectionId).catch(() => null);
+  if (shared === null) return false;
+  await outlookImportSignIn(connectionId, shared);
+  return true;
+}
+
+/** Copy this computer's token into the book; a failure only means the book copy stays older. */
+async function publishSignIn(repo: OutlookRepo, connectionId: string): Promise<void> {
+  try {
+    const token = await outlookExportSignIn(connectionId);
+    if (token !== null) await repo.setToken(connectionId, token);
+  } catch {
+    // The send already succeeded; the next send copies it again.
+  }
+}
+
+/** Settings key prefix of the open book, or `null` when no book path is known. */
+async function bookPrefix(): Promise<string | null> {
+  try {
+    const path = (await loadSettings()).bookPath;
+    return path ? outlookKey(path, 0).slice(0, -1) : null;
+  } catch {
+    return null;
+  }
+}
+
+const MIGRATED_KEY = "outlookSharedBooks";
+
+/**
+ * The book's Outlook settings merged over this computer's. The first time a book is shared, the
+ * computer's own client ID and accounts for that book are copied into it (with their tokens);
+ * after that the book alone says who is connected, so a disconnect elsewhere is not undone.
+ */
+async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<OutlookSettings> {
+  const prefix = await bookPrefix();
+  if (prefix === null) return local;
+  let clientId = await repo.getClientId();
+  const migrated = ((await store.get<unknown>(MIGRATED_KEY).catch(() => null)) ?? []) as unknown;
+  const done = Array.isArray(migrated) && migrated.includes(prefix);
+  if (!done) {
+    if (clientId === null && local.clientId !== null) {
+      await repo.setClientId(local.clientId);
+      clientId = local.clientId;
+    }
+    const existing = new Set((await repo.list()).map((r) => r.business_id));
+    for (const [key, conn] of Object.entries(local.connections)) {
+      if (!key.startsWith(prefix)) continue;
+      const businessId = Number(key.slice(prefix.length));
+      if (!Number.isInteger(businessId) || existing.has(businessId)) continue;
+      try {
+        await repo.upsert({
+          business_id: businessId,
+          connection_id: conn.connectionId,
+          address: conn.address,
+          name: conn.name,
+        });
+        await publishSignIn(repo, conn.connectionId);
+      } catch {
+        // A business that no longer exists, or a read-only book: leave it on this computer.
+      }
+    }
+    await store.set(MIGRATED_KEY, [...(Array.isArray(migrated) ? migrated : []), prefix]);
+    await store.save();
+  }
+  const others = Object.entries(local.connections).filter(([k]) => !k.startsWith(prefix));
+  const shared = (await repo.list()).map(
+    (r) =>
+      [
+        `${prefix}${r.business_id}`,
+        { connectionId: r.connection_id, address: r.address, name: r.name },
+      ] as [string, OutlookConnection],
+  );
+  return {
+    clientId: clientId ?? local.clientId,
+    connections: Object.fromEntries([...others, ...shared]),
+  };
 }
 
 // ---------------------------------------------------------------- settings
@@ -169,6 +300,22 @@ export function normalizeOutlookSettings(stored: unknown): OutlookSettings {
 
 /** A missing field or a failed read means "not connected"; never throws. */
 export async function loadOutlookSettings(): Promise<OutlookSettings> {
+  let local: OutlookSettings;
+  try {
+    local = normalizeOutlookSettings(await store.get<unknown>(OUTLOOK_KEY));
+  } catch {
+    local = { clientId: null, connections: {} };
+  }
+  if (bookRepo === null) return local;
+  try {
+    return await withBook(bookRepo, local);
+  } catch {
+    return local;
+  }
+}
+
+/** This computer's settings only (the change queue edits these). */
+async function loadLocalOutlookSettings(): Promise<OutlookSettings> {
   try {
     return normalizeOutlookSettings(await store.get<unknown>(OUTLOOK_KEY));
   } catch {
@@ -181,7 +328,7 @@ let queue: Promise<unknown> = Promise.resolve();
 
 function change(mutate: (current: OutlookSettings) => OutlookSettings): Promise<OutlookSettings> {
   const run = async (): Promise<OutlookSettings> => {
-    const next = mutate(await loadOutlookSettings());
+    const next = mutate(await loadLocalOutlookSettings());
     await store.set(OUTLOOK_KEY, next);
     await store.save();
     return next;
@@ -192,11 +339,30 @@ function change(mutate: (current: OutlookSettings) => OutlookSettings): Promise<
 }
 
 /** Remember a signed-in account under `key`; `null` forgets it. */
-export function saveOutlookConnection(
+export async function saveOutlookConnection(
   key: string,
   connection: OutlookConnection | null,
 ): Promise<OutlookSettings> {
-  return change((current) => {
+  const repo = bookRepo;
+  const prefix = repo === null ? null : await bookPrefix();
+  if (repo !== null && prefix !== null && key.startsWith(prefix)) {
+    const businessId = Number(key.slice(prefix.length));
+    if (Number.isInteger(businessId)) {
+      const clean = connection === null ? null : cleanConnection(connection);
+      if (connection !== null && clean === null) throw new Error("invalid Outlook connection");
+      if (clean === null) await repo.remove(businessId);
+      else {
+        await repo.upsert({
+          business_id: businessId,
+          connection_id: clean.connectionId,
+          address: clean.address,
+          name: clean.name,
+        });
+        await publishSignIn(repo, clean.connectionId);
+      }
+    }
+  }
+  await change((current) => {
     const rest = Object.entries(current.connections).filter(([k]) => k !== key);
     const clean = connection === null ? null : cleanConnection(connection);
     if (connection !== null && clean === null) {
@@ -207,12 +373,13 @@ export function saveOutlookConnection(
       connections: Object.fromEntries(clean ? [...rest, [key, clean]] : rest),
     };
   });
+  return loadOutlookSettings();
 }
 
-/** Set (or clear with `null`) the application (client) id. */
-export function setOutlookClientId(clientId: string | null): Promise<OutlookSettings> {
-  return change((current) => ({
-    ...current,
-    clientId: clientId !== null && clientId.trim() !== "" ? clientId.trim() : null,
-  }));
+/** Set (or clear with `null`) the application (client) id, in the book too when one is open. */
+export async function setOutlookClientId(clientId: string | null): Promise<OutlookSettings> {
+  const next = clientId !== null && clientId.trim() !== "" ? clientId.trim() : null;
+  if (bookRepo !== null) await bookRepo.setClientId(next);
+  await change((current) => ({ ...current, clientId: next }));
+  return loadOutlookSettings();
 }

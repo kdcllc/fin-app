@@ -471,10 +471,13 @@ The rest of this section describes every page in detail.
   (Send reminder on an overdue invoice, Remind on Receivables, Remind all overdue on Customers) and
   customer statements open a review window: To (one or more addresses, starting with the customer's
   billing emails), Cc, subject, message and the PDF. With an Outlook account connected in Business
-  settings → Email (enter the app registration's application (client) ID once per computer, then
+  settings → Email (enter the app registration's application (client) ID once per book, then
   Connect Outlook…; Send test email checks it), Send sends it with the PDF attached and marks it
   only after Microsoft accepted it; an unknown result says to check Sent Items and is never sent
-  again by itself. The sign-in stays in the computer's password store, never in the book. Without a
+  again by itself. The client ID, the account and the refresh token are kept in the book (each
+  computer also keeps a copy of the token in its password store), so every computer that opens the
+  book can send without signing in again; anyone with the book file can send as the account until
+  it is disconnected. Without a
   connection, Open in mail program opens a `mailto:` draft (attach the PDF yourself).
   Receivables lists overdue invoices with the last reminder date, suggests late fees, and archives a
   customer statement PDF.

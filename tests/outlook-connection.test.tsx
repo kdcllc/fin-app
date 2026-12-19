@@ -122,7 +122,7 @@ describe("Outlook connection (Email tab)", () => {
       connectionId: args.connectionId,
     });
     expect(calls("outlook_disconnect")).toHaveLength(0);
-    expect(screen.getByText(/stays on this computer/)).toBeTruthy();
+    expect(screen.getByText(/every computer that opens this book can send/)).toBeTruthy();
   });
 
   it("Cancel stops the wait without an error", async () => {

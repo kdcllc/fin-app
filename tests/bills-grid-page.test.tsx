@@ -117,6 +117,7 @@ describe("BillsGridPage", () => {
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("finapp.bills.statusFilter", "[]"); // these tests cover other grid behavior
     // The pre-existing tests exercise payees with no payments, so they run with "Show all payees" on.
     window.localStorage.setItem("finapp.bills.showAll", "true");
     fixtureDb = openTestDb();

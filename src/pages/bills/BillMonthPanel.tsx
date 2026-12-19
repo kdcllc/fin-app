@@ -8,6 +8,7 @@ import {
   Checkbox,
   ConfirmDialog,
   DateInput,
+  Dialog,
   Field,
   InlineAlert,
   Money,
@@ -18,6 +19,7 @@ import { openLibraryFile, revealLibraryFile, rewriteIndexes } from "../../bill-l
 import { parseCurrencyToCents } from "../../ui-format";
 import { accountNamesFor } from "./bill-matching-data";
 import { FindPayment } from "./BillMatching";
+import { RecordBillPayment } from "./RecordBillPayment";
 import {
   MONTH_NAMES_LONG,
   centsToInputText,
@@ -213,197 +215,211 @@ export function BillMonthPanel({
   const title = `${payeeName} - ${MONTH_NAMES_LONG[month - 1]} ${year}`;
 
   return (
-    <section className="bills-panel" aria-label={`Bill ${title}`}>
-      <div className="bills-panel__head">
-        <h2 className="bills-panel__title">{`Bill: ${title}`}</h2>
-        <div className="entity-actions-cell">
-          <Button onClick={onUpload}>Upload file</Button>
-          <Button onClick={onClose}>Close bill</Button>
-        </div>
-      </div>
-      {error && (
-        <InlineAlert tone="error" onDismiss={() => setError(null)}>
-          {error}
-        </InlineAlert>
-      )}
-      {loaded && bill === null && (
-        <p className="muted">No bill for this month yet. Upload a statement or payment file.</p>
-      )}
-      {bill !== null && (
+    <Dialog
+      open
+      title={`Bill: ${title}`}
+      className="bills-panel-dialog"
+      onClose={onClose}
+      footer={
         <>
-          {!editing ? (
-            <dl className="bills-panel__fields">
-              <div>
-                <dt>Amount due</dt>
-                <dd>
-                  {bill.amount_due_cents === null ? (
-                    "Not set"
-                  ) : (
-                    <Money cents={bill.amount_due_cents} />
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>Due date</dt>
-                <dd>{bill.due_date ?? "Not set"}</dd>
-              </div>
-              <div>
-                <dt>Statement date</dt>
-                <dd>{bill.statement_date ?? "Not set"}</dd>
-              </div>
-              <div>
-                <dt>Fields</dt>
-                <dd>{bill.fields_reviewed ? "Reviewed" : "Not reviewed"}</dd>
-              </div>
-              {policyLabel !== null && (
-                <div>
-                  <dt>Insurance policy</dt>
-                  <dd>{policyLabel}</dd>
-                </div>
-              )}
-              <div>
-                <dt>Paid</dt>
-                <dd>
-                  <Money cents={bill.paid_cents} />
-                  {bill.amount_due_cents !== null && (
-                    <>
-                      {" of "}
-                      <Money cents={bill.amount_due_cents} />
-                    </>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>Notes</dt>
-                <dd>{bill.notes ?? "None"}</dd>
-              </div>
-              <div>
-                <Button onClick={beginEdit}>Edit bill</Button>
-              </div>
-            </dl>
-          ) : (
-            <form className="grid-cell-form" onSubmit={(e) => void save(e)}>
-              <Field label="Amount due">
-                <TextInput
-                  inputMode="decimal"
-                  value={amountText}
-                  onChange={(e) => setAmountText(e.currentTarget.value)}
-                />
-              </Field>
-              <Field label="Due date">
-                <DateInput value={dueDate} onChange={setDueDate} />
-              </Field>
-              <Field label="Statement date">
-                <DateInput value={statementDate} onChange={setStatementDate} />
-              </Field>
-              <Field label="Notes">
-                <TextInput value={notes} onChange={(e) => setNotes(e.currentTarget.value)} />
-              </Field>
-              <Checkbox
-                label="Fields reviewed"
-                checked={reviewed}
-                onChange={(e) => setReviewed(e.currentTarget.checked)}
-              />
-              <div className="entity-actions-cell">
-                <Button type="submit" variant="primary">
-                  Save bill
-                </Button>
-                <Button onClick={() => setEditing(false)}>Cancel</Button>
-              </div>
-            </form>
-          )}
-
-          <section className="bills-panel-section" aria-label="Documents">
-            <h3 className="bills-panel-section__title">Documents</h3>
-            {bill.documents.length === 0 && <p className="muted">No documents yet.</p>}
-            <ul className="bills-doc-list">
-              {bill.documents.map((doc) => (
-                <li key={doc.id} className="bills-doc-list__item">
-                  <div>
-                    <strong>{kindLabel(doc.kind)}</strong> {doc.original_name}
-                    <div className="muted">
-                      {doc.archived_path.split("/").pop()} - {pagesReadText(doc)}
-                    </div>
-                  </div>
-                  <div className="entity-actions-cell">
-                    <Button
-                      size="sm"
-                      aria-label={`Open ${doc.original_name}`}
-                      onClick={() => void fileAction("open", doc)}
-                    >
-                      Open
-                    </Button>
-                    <Button
-                      size="sm"
-                      aria-label={`Show ${doc.original_name} in folder`}
-                      onClick={() => void fileAction("reveal", doc)}
-                    >
-                      Show in folder
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      aria-label={`Remove ${doc.original_name}`}
-                      onClick={() => setPendingRemove(doc)}
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section className="bills-panel-section" aria-label="Linked payments">
-            <h3 className="bills-panel-section__title">Linked payments</h3>
-            {links.length === 0 && <p className="muted">No payments linked.</p>}
-            <ul className="bills-doc-list">
-              {links.map((l) => (
-                <li key={l.transaction_id} className="bills-doc-list__item">
-                  <span>
-                    {l.date} - {l.account} - <Money cents={l.amount_cents} />
-                  </span>
-                  <Button
-                    size="sm"
-                    aria-label={`Unlink payment ${l.date}`}
-                    onClick={() => setPendingUnlink(l)}
-                  >
-                    Unlink
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <FindPayment repos={repos} bill={bill} onChanged={() => void changed()} />
+          <Button onClick={onUpload}>Upload file</Button>
+          <Button onClick={onClose}>Close</Button>
         </>
-      )}
+      }
+    >
+      <div className="bills-panel">
+        {error && (
+          <InlineAlert tone="error" onDismiss={() => setError(null)}>
+            {error}
+          </InlineAlert>
+        )}
+        {loaded && bill === null && (
+          <p className="muted">No bill for this month yet. Upload a statement or payment file.</p>
+        )}
+        {bill !== null && (
+          <>
+            {!editing ? (
+              <dl className="bills-panel__fields">
+                <div>
+                  <dt>Amount due</dt>
+                  <dd>
+                    {bill.amount_due_cents === null ? (
+                      "Not set"
+                    ) : (
+                      <Money cents={bill.amount_due_cents} />
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Due date</dt>
+                  <dd>{bill.due_date ?? "Not set"}</dd>
+                </div>
+                <div>
+                  <dt>Statement date</dt>
+                  <dd>{bill.statement_date ?? "Not set"}</dd>
+                </div>
+                <div>
+                  <dt>Fields</dt>
+                  <dd>{bill.fields_reviewed ? "Reviewed" : "Not reviewed"}</dd>
+                </div>
+                {policyLabel !== null && (
+                  <div>
+                    <dt>Insurance policy</dt>
+                    <dd>{policyLabel}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>Paid</dt>
+                  <dd>
+                    <Money cents={bill.paid_cents} />
+                    {bill.amount_due_cents !== null && (
+                      <>
+                        {" of "}
+                        <Money cents={bill.amount_due_cents} />
+                      </>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Notes</dt>
+                  <dd>{bill.notes ?? "None"}</dd>
+                </div>
+                <div>
+                  <Button onClick={beginEdit}>Edit bill</Button>
+                </div>
+              </dl>
+            ) : (
+              <form className="grid-cell-form" onSubmit={(e) => void save(e)}>
+                <Field label="Amount due">
+                  <TextInput
+                    inputMode="decimal"
+                    value={amountText}
+                    onChange={(e) => setAmountText(e.currentTarget.value)}
+                  />
+                </Field>
+                <Field label="Due date">
+                  <DateInput value={dueDate} onChange={setDueDate} />
+                </Field>
+                <Field label="Statement date">
+                  <DateInput value={statementDate} onChange={setStatementDate} />
+                </Field>
+                <Field label="Notes">
+                  <TextInput value={notes} onChange={(e) => setNotes(e.currentTarget.value)} />
+                </Field>
+                <Checkbox
+                  label="Fields reviewed"
+                  checked={reviewed}
+                  onChange={(e) => setReviewed(e.currentTarget.checked)}
+                />
+                <div className="entity-actions-cell">
+                  <Button type="submit" variant="primary">
+                    Save bill
+                  </Button>
+                  <Button onClick={() => setEditing(false)}>Cancel</Button>
+                </div>
+              </form>
+            )}
 
-      <ConfirmDialog
-        open={pendingRemove !== null}
-        title="Remove document"
-        message={
-          pendingRemove
-            ? `Remove ${pendingRemove.original_name} from the app? The file stays in the bills folder at ${pendingRemove.archived_path}.`
-            : ""
-        }
-        confirmLabel="Remove document"
-        tone="danger"
-        onConfirm={() => {
-          if (pendingRemove) void removeDocument(pendingRemove);
-        }}
-        onCancel={() => setPendingRemove(null)}
-      />
-      <ConfirmDialog
-        open={pendingUnlink !== null}
-        title="Unlink payment"
-        message="Unlink this payment from the bill? The transaction itself is not changed."
-        confirmLabel="Unlink payment"
-        onConfirm={() => {
-          if (pendingUnlink) void unlink(pendingUnlink);
-        }}
-        onCancel={() => setPendingUnlink(null)}
-      />
-    </section>
+            <section className="bills-panel-section" aria-label="Linked payments">
+              <h3 className="bills-panel-section__title">Linked payments</h3>
+              {links.length === 0 && <p className="muted">No payments linked.</p>}
+              <ul className="bills-doc-list">
+                {links.map((l) => (
+                  <li key={l.transaction_id} className="bills-doc-list__item">
+                    <span>
+                      {l.date} - {l.account} - <Money cents={l.amount_cents} />
+                    </span>
+                    <Button
+                      size="sm"
+                      aria-label={`Unlink payment ${l.date}`}
+                      onClick={() => setPendingUnlink(l)}
+                    >
+                      Unlink
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <FindPayment repos={repos} bill={bill} onChanged={() => void changed()} />
+            <RecordBillPayment
+              repos={repos}
+              bill={bill}
+              onRecorded={(message) => {
+                onNotice(message);
+                void changed();
+              }}
+            />
+
+            <section className="bills-panel-section" aria-label="Documents">
+              <h3 className="bills-panel-section__title">Documents</h3>
+              {bill.documents.length === 0 && <p className="muted">No documents yet.</p>}
+              <ul className="bills-doc-list">
+                {bill.documents.map((doc) => (
+                  <li key={doc.id} className="bills-doc-list__item">
+                    <div>
+                      <strong>{kindLabel(doc.kind)}</strong> {doc.original_name}
+                      <div className="muted">
+                        {doc.archived_path.split("/").pop()} - {pagesReadText(doc)}
+                      </div>
+                    </div>
+                    <div className="entity-actions-cell">
+                      <Button
+                        size="sm"
+                        aria-label={`Open ${doc.original_name}`}
+                        onClick={() => void fileAction("open", doc)}
+                      >
+                        Open
+                      </Button>
+                      <Button
+                        size="sm"
+                        aria-label={`Show ${doc.original_name} in folder`}
+                        onClick={() => void fileAction("reveal", doc)}
+                      >
+                        Show in folder
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Remove ${doc.original_name}`}
+                        onClick={() => setPendingRemove(doc)}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </>
+        )}
+
+        <ConfirmDialog
+          open={pendingRemove !== null}
+          title="Remove document"
+          message={
+            pendingRemove
+              ? `Remove ${pendingRemove.original_name} from the app? The file stays in the bills folder at ${pendingRemove.archived_path}.`
+              : ""
+          }
+          confirmLabel="Remove document"
+          tone="danger"
+          onConfirm={() => {
+            if (pendingRemove) void removeDocument(pendingRemove);
+          }}
+          onCancel={() => setPendingRemove(null)}
+        />
+        <ConfirmDialog
+          open={pendingUnlink !== null}
+          title="Unlink payment"
+          message="Unlink this payment from the bill? The transaction itself is not changed."
+          confirmLabel="Unlink payment"
+          onConfirm={() => {
+            if (pendingUnlink) void unlink(pendingUnlink);
+          }}
+          onCancel={() => setPendingUnlink(null)}
+        />
+      </div>
+    </Dialog>
   );
 }

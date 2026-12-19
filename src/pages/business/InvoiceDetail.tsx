@@ -70,6 +70,8 @@ import {
   type RecurringFrequency,
   type RecurringSchedule,
   type Repositories,
+  effectiveLateFeeRule,
+  lateFeeNotice,
 } from "../../core";
 import { attachInvoiceFile, deleteInvoiceFiles } from "../../invoice-files";
 import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
@@ -650,6 +652,17 @@ export function InvoiceDetail({
     }
   }
 
+  // What the customer will owe on top of the balance once the grace days after the due date pass.
+  const feeNotice =
+    isOpen && isInvoice && detail.late_fee_for_invoice_id === null && business && customer
+      ? lateFeeNotice(
+          effectiveLateFeeRule(business, customer),
+          detail.due_date,
+          detail.balance_cents,
+          business.currency,
+        )
+      : null;
+
   const deletable = canDeleteInvoice(detail, recurringSource);
   const showMarkSent = isIssued && detail.sent_at === null && detail.display_status !== "paid";
   const canPay = isIssued && isInvoice && detail.balance_cents > 0;
@@ -960,7 +973,20 @@ export function InvoiceDetail({
             <dd className="invoice-detail__due" data-testid="detail-balance">
               <Money cents={detail.balance_cents} tone="none" />
             </dd>
+            {feeNotice !== null && (
+              <>
+                <dt className="invoice-detail__late-fee">Late fee from {feeNotice.applies_on}</dt>
+                <dd className="invoice-detail__late-fee" data-testid="detail-late-fee">
+                  +<Money cents={feeNotice.fee_cents} tone="none" />
+                </dd>
+              </>
+            )}
           </dl>
+          {feeNotice !== null && (
+            <p className="invoice-detail__late-fee-note">
+              {feeNotice.text} It prints on the invoice.
+            </p>
+          )}
         </Card>
       </div>
 

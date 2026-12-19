@@ -73,6 +73,7 @@ describe("Bills UI", () => {
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("finapp.bills.statusFilter", "[]"); // these tests cover other grid behavior
     window.localStorage.setItem("finapp.bills.showAll", "true");
     t = openTestDb();
     for (const fn of Object.values(mocks)) fn.mockReset();
@@ -229,12 +230,103 @@ describe("Bills UI", () => {
     await user.click(
       await screen.findByRole("button", { name: `Bill Northwind Power March ${YEAR}` }),
     );
-    const panel = await screen.findByRole("region", {
-      name: `Bill Northwind Power - March ${YEAR}`,
+    const panel = await screen.findByRole("dialog", {
+      name: `Bill: Northwind Power - March ${YEAR}`,
     });
     await user.click(await within(panel).findByRole("button", { name: "Find payment" }));
     return panel;
   }
+
+  it("filters by bill status like the Invoices page: due, overdue and partly paid at first", async () => {
+    window.localStorage.removeItem("finapp.bills.statusFilter");
+    const owing = await seedPayee();
+    const bill = await t.repos.bills.upsertBill(owing.id, "2026-03");
+    await t.repos.bills.updateFields(bill.id, {
+      amount_due_cents: 4500,
+      due_date: "2026-03-20",
+      reviewed: true,
+    });
+    const settled = await seedPayee("Harbor Gas");
+    const checking = await addAccount(t, "Checking", "ASSET");
+    const expense = await addAccount(t, "Utilities", "EXPENSE");
+    await addTxn(t, "2026-02-10", expense, checking, 3000, settled.id);
+
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={t.repos} initialYear={YEAR} />);
+    const chips = await screen.findByRole("group", { name: "Bill status filter" });
+    const pressed = (name: string) =>
+      within(chips).getByRole("button", { name }).getAttribute("aria-pressed");
+    expect(["Due", "Overdue", "Partly paid", "Paid"].map(pressed)).toEqual([
+      "true",
+      "true",
+      "true",
+      "false",
+    ]);
+    const table = await screen.findByRole("table", { name: `Bills grid ${YEAR}` });
+    expect(within(table).getByRole("rowheader", { name: "Northwind Power" })).toBeTruthy();
+    expect(within(table).queryByRole("rowheader", { name: "Harbor Gas" })).toBeNull();
+    expect(
+      screen.getByText(/Showing 1 payee with due, overdue, partly paid bills; 1 hidden/),
+    ).toBeTruthy();
+
+    // Only Paid: no paid bill this year, so nothing is listed.
+    await user.click(within(chips).getByRole("button", { name: "Paid" }));
+    for (const name of ["Due", "Overdue", "Partly paid"]) {
+      await user.click(within(chips).getByRole("button", { name }));
+    }
+    expect(await screen.findByText(`No paid bills in ${YEAR}.`)).toBeTruthy();
+    // Nothing selected shows every payee, as on the Invoices page.
+    await user.click(within(chips).getByRole("button", { name: "Paid" }));
+    expect(JSON.parse(window.localStorage.getItem("finapp.bills.statusFilter") ?? "null")).toEqual(
+      [],
+    );
+    expect(await screen.findByRole("rowheader", { name: "Harbor Gas" })).toBeTruthy();
+  });
+
+  it("says when no bill is left to pay and offers every payee", async () => {
+    window.localStorage.removeItem("finapp.bills.statusFilter");
+    const settled = await seedPayee("Harbor Gas");
+    const checking = await addAccount(t, "Checking", "ASSET");
+    const expense = await addAccount(t, "Utilities", "EXPENSE");
+    await addTxn(t, "2026-02-10", expense, checking, 3000, settled.id);
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={t.repos} initialYear={YEAR} />);
+    expect(await screen.findByText(`No due, overdue, partly paid bills in ${YEAR}.`)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show every payee" }));
+    expect(await screen.findByRole("rowheader", { name: "Harbor Gas" })).toBeTruthy();
+  });
+
+  it("records a payment from the bill dialog when there is no transaction, and links it", async () => {
+    const payee = await seedPayee();
+    const bill = await t.repos.bills.upsertBill(payee.id, "2026-03");
+    await t.repos.bills.updateFields(bill.id, {
+      amount_due_cents: 12345,
+      due_date: "2026-03-20",
+      reviewed: true,
+    });
+    const checking = await addAccount(t, "Checking", "ASSET");
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={t.repos} initialYear={YEAR} />);
+    await user.click(
+      await screen.findByRole("button", { name: `Bill Northwind Power March ${YEAR}` }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: `Bill: Northwind Power - March ${YEAR}`,
+    });
+    const record = within(dialog).getByRole("region", { name: "Record payment" });
+    expect((within(record).getByLabelText("Amount") as HTMLInputElement).value).toBe("123.45");
+    await user.selectOptions(await within(record).findByLabelText("Paid from"), String(checking));
+    await user.click(within(record).getByRole("button", { name: "Record payment" }));
+    await waitFor(async () => {
+      const links = await t.repos.bills.listLinks();
+      expect(links).toHaveLength(1);
+      expect(links[0].bill_id).toBe(bill.id);
+    });
+    const payments = await t.repos.payments.list({ from: "2000-01-01", to: "2100-12-31" });
+    expect(payments.map((p) => [p.payee_id, p.account_id, p.amount_cents])).toEqual([
+      [payee.id, checking, 12345],
+    ]);
+  });
 
   it("accepting a suggestion links the payment and the bill shows as paid", async () => {
     const { bill, txn } = await seedMatchable();
@@ -279,8 +371,8 @@ describe("Bills UI", () => {
     await user.click(
       await screen.findByRole("button", { name: `Bill Northwind Power March ${YEAR}` }),
     );
-    const panel = await screen.findByRole("region", {
-      name: `Bill Northwind Power - March ${YEAR}`,
+    const panel = await screen.findByRole("dialog", {
+      name: `Bill: Northwind Power - March ${YEAR}`,
     });
     await user.click(await within(panel).findByRole("button", { name: "Edit bill" }));
     const amount = await within(panel).findByLabelText("Amount due");

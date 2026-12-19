@@ -3,6 +3,23 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.27.0] - 2026-12-19
+
+### What's new
+- **Outlook works on every computer that opens the book.** The application (client) ID, each business's connected account and its sign-in are now saved in the book, so a second computer sends without connecting again. Anyone who can open or copy the book file can send as that account until you click **Disconnect** on the **Email** tab. The first time this version opens your book, the account already connected on that computer is copied into it.
+- **Invoices show the late fee.** An open invoice with a late fee rule now says what will be added after the due date, for example "1.5% of the unpaid balance ($15.00 now) is added if unpaid on 2031-05-10 (30 days after the due date)". It is printed on the invoice PDF and shown under **Amount due** on the invoice.
+- **Bills Grid is under Bills & insurance.** The sidebar's **Bills & insurance** group now lists **Bills Grid** next to **Insurance**; it is no longer under Books.
+- **See only the bills you still have to pay.** Bills Grid now has status buttons like the Invoices page: **Due**, **Overdue**, **Partly paid** and **Paid**. At first the first three are on, so only payees with a bill still to pay are listed, and the page says how many payees are hidden. Turn them all off, or click **Show every payee**, to see everyone; fin-app remembers your choice.
+- **Record a payment from the bill.** No transaction to link, for example a bill paid by check or not imported yet? **Record payment** in the bill window adds the payment (date, amount, the account it was paid from) to your books and links it to the bill in one step. The amount starts at what is still owed.
+
+### Fixes
+- **A bill paid with a credit card is filed under the vendor.** When a statement line reads like "Payment to Riverbend Water paid with Visa card", the import now suggests the vendor as the payee instead of the card issuer, so the payment shows on Bills Grid. If the vendor is not a payee yet, the suggested new payee is named after the vendor only.
+- **A bill opens in a window.** Clicking a month's status (such as "Due $84.20 · 2 docs") or **Bill** now opens the bill in a window over the grid instead of at the bottom of the page, with **Linked payments**, **Find payment** and **Link manually** first. The status is underlined so it reads as something you can click.
+- **The Upload bill file window fits without scrolling sideways.** Long payee names, file names and text read from the file now wrap or shorten, and Month and Year sit side by side.
+
+### Upgrade note
+- **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
+
 ## [0.26.0] - 2026-12-19
 
 ### What's new

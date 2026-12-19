@@ -10,6 +10,7 @@ import {
   type Database,
   type Repositories,
 } from "./core";
+import { setOutlookBook } from "./outlook";
 
 /** File name of the SQLite book inside the user-chosen folder. */
 export const BOOK_FILE_NAME = "fin-app.db";
@@ -17,5 +18,8 @@ export const BOOK_FILE_NAME = "fin-app.db";
 /** Open (creating if needed) the book at `bookPath` and wire repositories. */
 export async function openBook(bookPath: string): Promise<{ db: Database; repos: Repositories }> {
   const db = await openRustSqliteDatabase(bookPath);
-  return { db, repos: createRepositories(db) };
+  const repos = createRepositories(db);
+  // Outlook settings and sign-ins are shared through the book from here on.
+  setOutlookBook(repos.outlook);
+  return { db, repos };
 }

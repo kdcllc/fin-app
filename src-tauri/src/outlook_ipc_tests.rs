@@ -170,7 +170,7 @@ fn camel(snake: &str) -> String {
 fn each_command_exists_is_registered_and_takes_the_fixture_arguments() {
     let fx = fixture();
     let commands = fx["commands"].as_object().unwrap();
-    assert_eq!(commands.len(), 5);
+    assert_eq!(commands.len(), 7);
     for (name, spec) in commands {
         assert!(
             LIB_SOURCE.contains(&format!("outlook::{name}")),

@@ -662,6 +662,30 @@ pub async fn outlook_has_sign_in(connection_id: String) -> Result<bool, OutlookE
     blocking(&store, move |s| vault::has_token(s, &connection_id)).await
 }
 
+/// The refresh token of a connection, for the copy kept in the book so other computers can
+/// send (the user chose to share the sign-in). `None` when this computer has no sign-in.
+/// The caller stores it and never logs it.
+#[tauri::command]
+pub async fn outlook_export_sign_in(connection_id: String) -> Result<Option<String>, OutlookError> {
+    check_connection_id(&connection_id)?;
+    let store: Arc<dyn SecretStore> = Arc::new(KeyringStore);
+    blocking(&store, move |s| vault::load_token(s, &connection_id)).await
+}
+
+/// Put the book's copy of a refresh token into this computer's password store.
+#[tauri::command]
+pub async fn outlook_import_sign_in(
+    connection_id: String,
+    refresh_token: String,
+) -> Result<(), OutlookError> {
+    check_connection_id(&connection_id)?;
+    if refresh_token.trim().is_empty() {
+        return Err(OutlookError::new(ErrorCode::SignInExpired));
+    }
+    let store: Arc<dyn SecretStore> = Arc::new(KeyringStore);
+    blocking(&store, move |s| vault::save_token(s, &connection_id, &refresh_token)).await
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]

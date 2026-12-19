@@ -17,6 +17,7 @@ import { addAccount, addTxn } from "./support/entities-fixture";
 
 let t: TestDb;
 beforeEach(() => {
+  window.localStorage.setItem("finapp.bills.statusFilter", "[]"); // these tests cover other grid behavior
   t = openTestDb();
 });
 afterEach(() => {

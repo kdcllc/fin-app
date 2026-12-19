@@ -20,7 +20,12 @@
       "result": null
     },
     "outlook_disconnect": { "args": { "connectionId": "c0123456789abcdef" }, "result": null },
-    "outlook_has_sign_in": { "args": { "connectionId": "c0123456789abcdef" }, "result": true }
+    "outlook_has_sign_in": { "args": { "connectionId": "c0123456789abcdef" }, "result": true },
+    "outlook_export_sign_in": { "args": { "connectionId": "c0123456789abcdef" }, "result": "fixture-refresh-token" },
+    "outlook_import_sign_in": {
+      "args": { "connectionId": "c0123456789abcdef", "refreshToken": "fixture-refresh-token" },
+      "result": null
+    }
   },
   "errors": [
     { "code": "invalid_client_id", "message": "The application (client) ID is not valid. It looks like 00000000-0000-0000-0000-000000000000." },
