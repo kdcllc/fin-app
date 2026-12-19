@@ -157,9 +157,9 @@ const onUnhandled = (reason: unknown): void => {
 const PAGE_HEADINGS: [nav: string, heading: string][] = [
   ["Dashboard", "Dashboard"],
   ["Accounts", "Accounts"],
-  ["Bills Grid", "Bills Grid"],
   ["Payments", "Payments"],
   ["Search", "Search"],
+  ["Bills Grid", "Bills Grid"],
   ["Reports", "Reports"],
   ["Ask", "Ask"],
   ["Proposals", "Proposals"],

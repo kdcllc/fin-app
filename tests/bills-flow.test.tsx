@@ -33,6 +33,7 @@ describe("bills flow: upload, review, match, new files (real library code, mocke
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("finapp.bills.statusFilter", "[]"); // these tests cover other grid behavior
     window.localStorage.setItem("finapp.bills.showAll", "true");
     t = openTestDb();
     lib = createFakeLibrary();
@@ -88,8 +89,8 @@ describe("bills flow: upload, review, match, new files (real library code, mocke
 
     // Find payment and accept
     await user.click(cell);
-    const panel = await screen.findByRole("region", {
-      name: `Bill Northwind Power - March ${YEAR}`,
+    const panel = await screen.findByRole("dialog", {
+      name: `Bill: Northwind Power - March ${YEAR}`,
     });
     await user.click(await within(panel).findByRole("button", { name: "Find payment" }));
     expect(await within(panel).findByText("High")).toBeTruthy();

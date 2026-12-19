@@ -1,14 +1,11 @@
 /** Collections: late fees, reminders and email drafts. */
 import type {
-  Business,
-  Customer,
   CustomerReminderEmail,
   EmailDraft,
   EmailPlaceholderValues,
   InvoiceDetail,
   InvoiceReminder,
   InvoiceWithBalance,
-  LateFeeRule,
   LateFeeSuggestion,
 } from "./business-types";
 import { getBusiness, getCustomer, listCustomers } from "./businesses";
@@ -16,6 +13,10 @@ import { buildMailto, fillTemplate, parseEmailList, resolveEmailTemplate } from 
 import { ValidationError } from "./errors";
 import type { Repositories } from "./index";
 import { addDaysIso } from "./invoice-math";
+import {
+  lateFeeCentsFor as lateFeeAmountCents,
+  lateFeeRuleFor as effectiveLateFeeRule,
+} from "./invoice-late-fee";
 import { createDraft, getInvoiceDetail, issueInvoice, listInvoices } from "./invoices";
 import { customerBalances, daysPastDue, isOpenInvoice } from "./receivables";
 
@@ -43,32 +44,7 @@ function plural(n: number, unit: string): string {
 
 // ---------------------------------------------------------------- late fee rules
 
-export function effectiveLateFeeRule(business: Business, customer: Customer): LateFeeRule {
-  if (customer.late_fee_override) {
-    return {
-      kind: customer.late_fee_kind ?? "none",
-      value: customer.late_fee_value ?? 0,
-      after_days: customer.late_fee_after_days ?? business.late_fee_after_days,
-      source: "customer",
-    };
-  }
-  return {
-    kind: business.late_fee_kind,
-    value: business.late_fee_value,
-    after_days: business.late_fee_after_days,
-    source: "business",
-  };
-}
-
-/** Percent rules round half away from zero (BigInt, no float). */
-export function lateFeeAmountCents(rule: LateFeeRule, balanceCents: number): number {
-  if (rule.kind === "flat") return rule.value;
-  if (rule.kind !== "percent") return 0;
-  const negative = balanceCents < 0;
-  const product = BigInt(Math.abs(balanceCents)) * BigInt(rule.value);
-  const rounded = (product * 2n + 10000n) / 20000n;
-  return Number(negative ? -rounded : rounded);
-}
+export { effectiveLateFeeRule, lateFeeAmountCents };
 
 // ---------------------------------------------------------------- reminders
 

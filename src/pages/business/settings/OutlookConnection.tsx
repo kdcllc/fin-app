@@ -1,8 +1,8 @@
 /**
- * Outlook connection of one business (Email tab). The application (client) ID is saved for this
- * computer and shared by all businesses; each business keeps its own signed-in account. The
- * connection is saved at once, not with the form's Save button, and nothing is written to the
- * book. The refresh token stays in this computer's password store.
+ * Outlook connection of one business (Email tab). The application (client) ID is shared by all
+ * businesses; each business keeps its own signed-in account. Both, and the sign-in itself, are
+ * kept in the book (see `src/outlook.ts`), so every computer that opens the book can send. The
+ * connection is saved at once, not with the form's Save button.
  */
 import { useEffect, useRef, useState } from "react";
 import {
@@ -240,13 +240,14 @@ export function OutlookConnection({ businessId }: { businessId: number | null })
       <legend>Send with Outlook</legend>
       <p className="ui-field__hint">
         Connect an Outlook account to send invoices, estimates, reminders and statements from
-        fin-app. The sign-in stays on this computer, in its password store; nothing is written to
-        the book.
+        fin-app. The sign-in is saved in the book, so every computer that opens this book can send
+        without signing in again. Anyone who can open or copy the book file can send as this account
+        until you disconnect it.
       </p>
       <Field
         label="Application (client) ID"
         error={idError ?? undefined}
-        hint="Not a secret. It names the app registered in Microsoft Entra for fin-app, and is saved for this computer and shared by all businesses."
+        hint="Not a secret. It names the app registered in Microsoft Entra for fin-app, and is saved in the book and shared by all businesses."
       >
         <TextInput
           value={idText}

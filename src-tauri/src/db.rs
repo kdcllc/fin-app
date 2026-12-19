@@ -103,6 +103,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     (27, include_str!("../migrations/0027_category_merges.sql")),
     (28, include_str!("../migrations/0028_bills_insurance.sql")),
     (29, include_str!("../migrations/0029_invoice_donations.sql")),
+    (30, include_str!("../migrations/0030_outlook_shared.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1166,7 +1167,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0029).
+    /// Tables after all shipped migrations (0001–0030).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1216,6 +1217,8 @@ mod tests {
         "invoice_reminders",
         "invoices",
         "legacy_category_map",
+        "outlook_connections",
+        "outlook_settings",
         "payee_aliases",
         "payees",
         "pdf_layouts",
@@ -1329,7 +1332,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 29, "latest migration should be version 29");
+        assert_eq!(LATEST_VERSION, 30, "latest migration should be version 30");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),

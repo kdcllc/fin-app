@@ -12,6 +12,7 @@ import { openTestDb, type TestDb } from "./support/test-db";
 let t: TestDb;
 let announce: () => void;
 beforeEach(() => {
+  window.localStorage.setItem("finapp.bills.statusFilter", "[]"); // these tests cover other grid behavior
   t = openTestDb();
 });
 afterEach(() => {

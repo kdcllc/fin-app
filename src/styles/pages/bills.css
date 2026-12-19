@@ -186,6 +186,23 @@
   cursor: pointer;
 }
 
+/* The status opens the bill panel (files, payments, Find payment): make it read as a link. */
+.bills-status-trigger .bills-status__label {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+.bills-status-trigger:hover .bills-status__label {
+  text-decoration-style: solid;
+}
+
+.bills-status-trigger:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm, 2px);
+}
+
 .bills-status {
   display: inline-flex;
   flex-wrap: wrap;
@@ -281,14 +298,155 @@
   display: block;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* Upload dialog: a little wider than the default, and nothing inside may force a horizontal scroll. */
+.ui-dialog.bills-upload-dialog {
+  width: min(40rem, calc(100vw - var(--space-6)));
+  max-width: min(40rem, calc(100vw - var(--space-6)));
+  overflow-x: hidden;
 }
 
 .bills-upload,
 .bills-upload__review {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
+  min-width: 0;
+}
+
+/* A fieldset defaults to min-inline-size: min-content, which lets a long snippet widen the dialog. */
+.bills-upload__review {
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.bills-upload > *,
+.bills-upload__review > * {
+  min-width: 0;
+}
+
+.bills-upload .ui-select,
+.bills-upload .ui-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.bills-upload__row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.bills-upload__file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.bills-upload__file .ui-field {
+  width: 100%;
+}
+
+.bills-upload__wrap {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 30rem) {
+  .bills-upload__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .bills-wizard__row {
   margin: 0 0 var(--space-3);
+}
+
+/* The bill opens as a dialog over the grid (wider than the default dialog for its tables). */
+.ui-dialog.bills-panel-dialog {
+  width: min(52rem, calc(100vw - var(--space-6)));
+  max-width: min(52rem, calc(100vw - var(--space-6)));
+  max-height: calc(100vh - var(--space-6));
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.bills-panel-dialog .bills-panel {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.bills-panel-dialog .ui-table-wrap,
+.bills-panel-dialog table {
+  max-width: 100%;
+}
+
+.bills-record-payment {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.bills-record-payment .ui-select,
+.bills-record-payment .ui-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.bills-record-payment > * {
+  min-width: 0;
+}
+
+.bills-grid-filter-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+}
+
+/* Status filter chips: the same look and behaviour as the Invoices page's status filter. */
+.bills-status-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+
+.bills-status-chip {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bills-status-chip:hover {
+  background: var(--color-hover);
+}
+
+.bills-status-chip[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.bills-status-chip:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }

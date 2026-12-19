@@ -1,0 +1,217 @@
+// Outlook shared through the book: the repository against a real migrated test book, and the
+// `src/outlook.ts` mirror with the Rust commands and settings.json mocked. All values are made up.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { invokeMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+}));
+const mem = vi.hoisted(() => ({ data: new Map<string, unknown>() }));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/plugin-store", () => ({
+  LazyStore: vi.fn(function LazyStoreMock() {
+    return {
+      get: async (k: string) => {
+        const v = mem.data.get(k);
+        return v === undefined ? undefined : structuredClone(v);
+      },
+      set: async (k: string, v: unknown) => void mem.data.set(k, structuredClone(v)),
+      delete: async (k: string) => void mem.data.delete(k),
+      save: async () => undefined,
+    };
+  }),
+}));
+
+import {
+  loadOutlookSettings,
+  outlookHasSignIn,
+  outlookKey,
+  outlookSend,
+  saveOutlookConnection,
+  setOutlookBook,
+  setOutlookClientId,
+} from "../src/outlook";
+import { openTestDb, type TestDb } from "./support/test-db";
+
+const BOOK = "/books/sample/fin-app.db";
+const CLIENT = "0a1b2c3d-4e5f-6789-abcd-ef0123456789";
+const CONN = "c0123456789abcdef";
+const MSG = { to: ["client@example.com"], cc: [], subject: "Hi", body: "Hello", attachments: [] };
+
+/** Password store of "this computer", behind the mocked Rust commands. */
+let keyring: Map<string, string>;
+/** What `outlook_send` does with the token it finds. */
+let sendWith: (token: string | undefined) => void;
+
+let t: TestDb;
+let businessId: number;
+
+beforeEach(async () => {
+  mem.data.clear();
+  mem.data.set("bookPath", BOOK);
+  keyring = new Map();
+  sendWith = (token) => {
+    if (token === undefined) throw { code: "sign_in_expired", message: "expired" };
+  };
+  invokeMock.mockReset();
+  invokeMock.mockImplementation(async (cmd, args) => {
+    const id = args?.connectionId as string;
+    switch (cmd) {
+      case "outlook_has_sign_in":
+        return keyring.has(id);
+      case "outlook_export_sign_in":
+        return keyring.get(id) ?? null;
+      case "outlook_import_sign_in":
+        keyring.set(id, args?.refreshToken as string);
+        return null;
+      case "outlook_send":
+        sendWith(keyring.get(id));
+        return null;
+      default:
+        throw new Error(`unexpected ${cmd}`);
+    }
+  });
+  t = openTestDb();
+  businessId = (await t.db.execute("INSERT INTO businesses (name) VALUES ('Sample Studio')"))
+    .lastInsertId as number;
+  setOutlookBook(t.repos.outlook);
+});
+
+afterEach(() => {
+  setOutlookBook(null);
+  t.close();
+});
+
+describe("outlook repository", () => {
+  it("keeps the token while the connection stays the same and clears it on a new one", async () => {
+    const repo = t.repos.outlook;
+    await repo.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "a@example.com",
+      name: null,
+    });
+    await repo.setToken(CONN, "token-one");
+    await repo.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "a@example.com",
+      name: "A",
+    });
+    expect(await repo.tokenFor(CONN)).toBe("token-one");
+    await repo.upsert({
+      business_id: businessId,
+      connection_id: "c-other-000001",
+      address: "b@example.com",
+      name: null,
+    });
+    expect(await repo.get(businessId)).toMatchObject({
+      connection_id: "c-other-000001",
+      refresh_token: null,
+    });
+  });
+});
+
+describe("sharing through the book", () => {
+  it("a sign-in saved on one computer is in the book with its token", async () => {
+    keyring.set(CONN, "token-from-a");
+    await setOutlookClientId(CLIENT);
+    await saveOutlookConnection(outlookKey(BOOK, businessId), {
+      connectionId: CONN,
+      address: "pat@example.com",
+      name: "Pat",
+    });
+    expect(await t.repos.outlook.getClientId()).toBe(CLIENT);
+    expect(await t.repos.outlook.get(businessId)).toMatchObject({
+      connection_id: CONN,
+      address: "pat@example.com",
+      refresh_token: "token-from-a",
+    });
+  });
+
+  it("another computer sees the account and fills its password store from the book", async () => {
+    await t.repos.outlook.setClientId(CLIENT);
+    await t.repos.outlook.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    await t.repos.outlook.setToken(CONN, "token-from-a");
+
+    const settings = await loadOutlookSettings();
+    expect(settings.clientId).toBe(CLIENT);
+    expect(settings.connections[outlookKey(BOOK, businessId)]).toEqual({
+      connectionId: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    expect(await outlookHasSignIn(CONN)).toBe(true);
+    expect(keyring.get(CONN)).toBe("token-from-a");
+  });
+
+  it("a rotated token is written back to the book after a send", async () => {
+    await t.repos.outlook.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    await t.repos.outlook.setToken(CONN, "token-old");
+    sendWith = (token) => {
+      if (token === undefined) throw { code: "sign_in_expired", message: "expired" };
+      keyring.set(CONN, "token-rotated");
+    };
+    await outlookSend(CLIENT, CONN, MSG);
+    expect(await t.repos.outlook.tokenFor(CONN)).toBe("token-rotated");
+  });
+
+  it("an expired local sign-in is retried once with the book's newer token", async () => {
+    await t.repos.outlook.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    await t.repos.outlook.setToken(CONN, "token-new");
+    keyring.set(CONN, "token-stale");
+    sendWith = (token) => {
+      if (token !== "token-new") throw { code: "sign_in_expired", message: "expired" };
+    };
+    await outlookSend(CLIENT, CONN, MSG);
+    expect(keyring.get(CONN)).toBe("token-new");
+    expect(invokeMock.mock.calls.filter(([c]) => c === "outlook_send")).toHaveLength(2);
+  });
+
+  it("copies this computer's accounts into the book once, and a later disconnect elsewhere sticks", async () => {
+    keyring.set(CONN, "token-local");
+    mem.data.set("outlook", {
+      clientId: CLIENT,
+      connections: {
+        [outlookKey(BOOK, businessId)]: {
+          connectionId: CONN,
+          address: "pat@example.com",
+          name: null,
+        },
+      },
+    });
+    await loadOutlookSettings();
+    expect(await t.repos.outlook.get(businessId)).toMatchObject({ refresh_token: "token-local" });
+
+    await t.repos.outlook.remove(businessId); // disconnected on another computer
+    const after = await loadOutlookSettings();
+    expect(after.connections[outlookKey(BOOK, businessId)]).toBeUndefined();
+    expect(await t.repos.outlook.get(businessId)).toBeNull();
+  });
+
+  it("disconnecting removes the account from the book", async () => {
+    await t.repos.outlook.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    await saveOutlookConnection(outlookKey(BOOK, businessId), null);
+    expect(await t.repos.outlook.get(businessId)).toBeNull();
+  });
+});

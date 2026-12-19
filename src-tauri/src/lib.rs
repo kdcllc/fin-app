@@ -278,7 +278,9 @@ pub fn run() {
             outlook::outlook_cancel_connect,
             outlook::outlook_send,
             outlook::outlook_disconnect,
-            outlook::outlook_has_sign_in
+            outlook::outlook_has_sign_in,
+            outlook::outlook_export_sign_in,
+            outlook::outlook_import_sign_in
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

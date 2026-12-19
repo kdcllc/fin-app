@@ -47,7 +47,7 @@ export interface PageDef {
 export const PAGES: PageDef[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview" },
   { id: "accounts", label: "Accounts", icon: Landmark, group: "Books" },
-  { id: "bills", label: "Bills Grid", icon: Grid3x3, group: "Books" },
+  { id: "bills", label: "Bills Grid", icon: Grid3x3, group: "Bills & insurance" },
   { id: "payments", label: "Payments", icon: Banknote, group: "Books" },
   { id: "search", label: "Search", icon: Search, group: "Books" },
   { id: "reports", label: "Reports", icon: BarChart3, group: "Insights" },

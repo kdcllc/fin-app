@@ -80,6 +80,7 @@ describe("page registry", () => {
       "Overview",
       "Books",
       "Business",
+      "Bills & insurance",
       "Insights",
       "Data",
     ]);
@@ -87,17 +88,31 @@ describe("page registry", () => {
     expect(business?.pages.map((p) => p.id)).toEqual(BUSINESS_IDS);
   });
 
-  it("hides module groups by default and for inactive modules", () => {
+  it("hides module groups by default and for inactive modules, keeping a group that holds core pages", () => {
     for (const groups of [sidebarGroups(), sidebarGroups(new Set(["other"]))]) {
-      expect(groups.map((g) => g.label)).toEqual(["Overview", "Books", "Insights", "Data"]);
+      expect(groups.map((g) => g.label)).toEqual([
+        "Overview",
+        "Books",
+        "Bills & insurance",
+        "Insights",
+        "Data",
+      ]);
+      const bills = groups.find((g) => g.label === "Bills & insurance");
+      expect(bills?.pages.map((p) => p.id)).toEqual(["bills"]);
     }
+  });
+
+  it("lists Bills Grid and Insurance under Bills & insurance when the module is active", () => {
+    const bills = sidebarGroups(new Set(["bills"])).find((g) => g.label === "Bills & insurance");
+    expect(bills?.pages.map((p) => p.id)).toEqual(["bills", "insurance"]);
   });
 
   it("lists every page in palette order with Help and Settings last", () => {
     const ids = allPages().map((p) => p.id);
-    expect(ids.slice(0, 5)).toEqual(["dashboard", "accounts", "bills", "payments", "search"]);
-    expect(ids.slice(5, 13)).toEqual(BUSINESS_IDS);
-    expect(ids.slice(13)).toEqual([
+    expect(ids.slice(0, 4)).toEqual(["dashboard", "accounts", "payments", "search"]);
+    expect(ids.slice(4, 12)).toEqual(BUSINESS_IDS);
+    expect(ids.slice(12)).toEqual([
+      "bills",
       "insurance",
       "reports",
       "ask",

@@ -116,6 +116,17 @@
   font-weight: var(--font-weight-semibold);
 }
 
+.invoice-detail__late-fee {
+  color: var(--color-text-muted);
+}
+
+.invoice-detail__late-fee-note {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm, 0.875rem);
+  text-wrap: pretty;
+}
+
 .invoice-detail__list {
   margin: 0;
   padding-inline-start: var(--space-5);

@@ -226,9 +226,12 @@ describe("sidebar", () => {
           .getAllByRole("button")
           .map((b) => b.textContent),
       }));
-    expect(groups.slice(0, 4)).toEqual([
+    // The Bills module may or may not be active yet; Bills Grid is listed either way.
+    const bills = groups.find((g) => g.name === "Bills & insurance");
+    expect(bills?.items[0]).toBe("Bills Grid");
+    expect(groups.filter((g) => g !== bills).slice(0, 4)).toEqual([
       { name: "Overview", items: ["Dashboard"] },
-      { name: "Books", items: ["Accounts", "Bills Grid", "Payments", "Search"] },
+      { name: "Books", items: ["Accounts", "Payments", "Search"] },
       { name: "Insights", items: ["Reports", "Ask", "Proposals"] },
       { name: "Data", items: ["Import", "Manage Entities"] },
     ]);

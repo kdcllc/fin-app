@@ -6,7 +6,7 @@
 import { CHECK_NUMBER_MAX_LENGTH, checkNumberFromDescription } from "./check-number";
 import type { LedgerAccount, Payee } from "./entities";
 import type { Repositories } from "./index";
-import { loadPayeeMatchContext, matchMany, type PayeeMatch } from "./payee-match";
+import { dropFundingTail, loadPayeeMatchContext, matchMany, type PayeeMatch } from "./payee-match";
 import { statementNameKey } from "./payee-key";
 import { parseCsvTable } from "./statement-csv";
 import { isOfx, parseOfx } from "./statement-ofx";
@@ -479,7 +479,8 @@ export async function commitStatementImport(
         : ({
             action: "import",
             counterpart_account_id: line.suggestion.account_id,
-            payee_name: line.payee_match.name ?? line.payee,
+            payee_name:
+              line.payee_match.name ?? (line.payee === null ? null : dropFundingTail(line.payee)),
           } as const));
     if (decision.action === "ignore") {
       ignored.push({ line_key: line.line_key });

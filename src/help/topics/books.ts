@@ -137,7 +137,7 @@ export const BOOKS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Bills Grid" },
       {
         kind: "text",
-        text: "Each row is a payee and each column is a month, with totals. Use **Previous year**, **Next year** or **Year** to move. Payees with no payments that year are hidden, unless they have a bill that year. Tick **Show all payees** to see them all. A cell with a bill also shows its amount due and whether it is Due, Paid, Partly paid or Overdue; click that status, or **Bill** in the panel of a selected cell, to see its files and linked payments. Bill files and insurance policies are explained in **Bill files and insurance**.",
+        text: "Each row is a payee and each column is a month, with totals. Use **Previous year**, **Next year** or **Year** to move. The status buttons above the grid (**Due**, **Overdue**, **Partly paid**, **Paid**) filter it like the status filter on Invoices: at first Due, Overdue and Partly paid are on, so only payees with a bill still to pay are listed. Turn them all off, or click **Show every payee**, to see every payee; payees with no payments that year are then hidden, unless they have a bill that year, and **Show all payees** shows them all. A cell with a bill also shows its amount due and whether it is Due, Paid, Partly paid or Overdue; click that status, or **Bill** in the panel of a selected cell, to open the bill in a window with its files and linked payments, **Find payment**, **Link manually** and **Record payment**. Bill files and insurance policies are explained in **Bill files and insurance**.",
       },
       {
         kind: "steps",

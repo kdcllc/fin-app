@@ -26,6 +26,7 @@ import {
   updateManualPayment,
   resolvePayeeDefaults,
   type BillMonthStatus,
+  type BillStatus,
   type BillPayGrid,
   type BillPayGridCellPayment,
   type Repositories,
@@ -37,7 +38,7 @@ import { BillStatusMarker } from "./bills/BillStatusMarker";
 import { BillUploadDialog } from "./bills/BillUploadDialog";
 import { MatchAllView } from "./bills/BillMatching";
 import { NewFilesNotice } from "./bills/NewFilesNotice";
-import { periodOf, todayIso } from "./bills/bill-ui-helpers";
+import { STATUS_LABEL, periodOf, todayIso } from "./bills/bill-ui-helpers";
 
 interface BillsGridPageProps {
   repos: Repositories;
@@ -67,6 +68,26 @@ function readShowAll(): boolean {
     return window.localStorage.getItem(SHOW_ALL_STORAGE_KEY) === "true";
   } catch {
     return false;
+  }
+}
+
+const STATUS_FILTER_STORAGE_KEY = "finapp.bills.statusFilter";
+
+/** Status chips, in the order the Invoices page uses (open first, paid last). */
+const FILTER_STATUSES: BillStatus[] = ["due", "overdue", "partial", "paid"];
+/** At first only the bills still to pay are shown. */
+const DEFAULT_FILTER: BillStatus[] = ["due", "overdue", "partial"];
+
+/** The remembered chips; none selected means every payee, as on the Invoices page. */
+function readStatusFilter(): Set<BillStatus> {
+  try {
+    const raw = window.localStorage.getItem(STATUS_FILTER_STORAGE_KEY);
+    if (raw === null) return new Set(DEFAULT_FILTER);
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set(DEFAULT_FILTER);
+    return new Set(FILTER_STATUSES.filter((st) => parsed.includes(st)));
+  } catch {
+    return new Set(DEFAULT_FILTER);
   }
 }
 
@@ -141,6 +162,7 @@ function makeNewPaymentState(year: number, month: number): CellEditorState {
 export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   const [year, setYear] = useState<number>(initialYear ?? new Date().getFullYear());
   const [showAll, setShowAll] = useState<boolean>(readShowAll);
+  const [statusFilter, setStatusFilter] = useState<Set<BillStatus>>(readStatusFilter);
   const [loadState, setLoadState] = useState<"loading" | "idle">("loading");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -388,6 +410,26 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     }
   }
 
+  function changeStatusFilter(next: Set<BillStatus>) {
+    setStatusFilter(next);
+    setSelectedCell(null);
+    try {
+      window.localStorage.setItem(
+        STATUS_FILTER_STORAGE_KEY,
+        JSON.stringify(FILTER_STATUSES.filter((st) => next.has(st))),
+      );
+    } catch {
+      // Best-effort: remembering the filter is a convenience.
+    }
+  }
+
+  function toggleStatus(st: BillStatus) {
+    const next = new Set(statusFilter);
+    if (next.has(st)) next.delete(st);
+    else next.add(st);
+    changeStatusFilter(next);
+  }
+
   function changeShowAll(next: boolean) {
     setShowAll(next);
     setSelectedCell(null);
@@ -407,11 +449,25 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
 
   function billChanged() {
     void refreshStatuses();
+    // A payment recorded from the bill dialog also changes the grid's amounts.
+    void refreshGrid();
   }
 
   function billNotice(message: string, warning?: string) {
     setStatus(warning ? `${message} ${warning}` : message);
   }
+
+  // Status chips: payees with a bill this year in a selected status; none selected shows all.
+  const matching = new Set(
+    [...statuses.values()].filter((st) => statusFilter.has(st.status)).map((st) => st.payee_id),
+  );
+  const filtering = Boolean(billsRepo) && statusFilter.size > 0;
+  const rows =
+    grid === null ? [] : filtering ? grid.rows.filter((r) => matching.has(r.payee_id)) : grid.rows;
+  const chosenText = FILTER_STATUSES.filter((st) => statusFilter.has(st))
+    .map((st) => STATUS_LABEL[st].toLowerCase())
+    .join(", ");
+  const hiddenCount = grid === null ? 0 : grid.rows.length - rows.length;
 
   return (
     <section className="page bills-grid-page">
@@ -456,6 +512,21 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
         </div>
       )}
       {billsRepo && (
+        <div className="bills-status-chips" role="group" aria-label="Bill status filter">
+          {FILTER_STATUSES.map((st) => (
+            <button
+              key={st}
+              type="button"
+              className="bills-status-chip"
+              aria-pressed={statusFilter.has(st)}
+              onClick={() => toggleStatus(st)}
+            >
+              {STATUS_LABEL[st]}
+            </button>
+          ))}
+        </div>
+      )}
+      {billsRepo && (
         <NewFilesNotice
           repos={repos}
           checkSignal={checkSignal}
@@ -485,6 +556,14 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
         </div>
       )}
 
+      {loadState === "idle" && !error && grid && grid.rows.length > 0 && rows.length === 0 && (
+        <EmptyState
+          title={`No ${chosenText} bills in ${year}.`}
+          description="No payee has a bill this year with the selected status. Change the status filter or show every payee."
+          action={<Button onClick={() => changeStatusFilter(new Set())}>Show every payee</Button>}
+        />
+      )}
+
       {loadState === "idle" && !error && grid && grid.rows.length === 0 && (
         <EmptyState
           title={showAll ? "No payees found." : `No payments in ${year}.`}
@@ -496,7 +575,16 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
         />
       )}
 
-      {loadState === "idle" && !error && grid && grid.rows.length > 0 && (
+      {loadState === "idle" && !error && filtering && rows.length > 0 && hiddenCount > 0 && (
+        <p className="muted bills-grid-filter-note">
+          {`Showing ${rows.length} ${rows.length === 1 ? "payee" : "payees"} with ${chosenText} bills; ${hiddenCount} hidden. `}
+          <Button size="sm" variant="ghost" onClick={() => changeStatusFilter(new Set())}>
+            Show every payee
+          </Button>
+        </p>
+      )}
+
+      {loadState === "idle" && !error && grid && rows.length > 0 && (
         <div className="bills-grid-scroll">
           <table className="bills-grid-table" aria-label={`Bills grid ${grid.year}`}>
             <thead>
@@ -515,7 +603,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
               </tr>
             </thead>
             <tbody>
-              {grid.rows.map((row) => (
+              {rows.map((row) => (
                 <tr key={row.payee_id}>
                   <th scope="row">{row.payee_name}</th>
                   {row.cells.map((cell) => {

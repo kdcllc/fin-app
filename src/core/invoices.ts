@@ -42,6 +42,7 @@ import type {
   InvoiceRow,
   StoredLine,
 } from "./repositories/invoices";
+import { lateFeeNotice, lateFeeRuleFor } from "./invoice-late-fee";
 import { localToday } from "./local-date";
 
 export type { InvoicePaymentWithDeposit } from "./repositories/invoices";
@@ -815,6 +816,20 @@ export async function buildRenderSpec(repos: Repositories, id: number): Promise<
   const customFields = [...businessFields, ...customerFields, ...detail.custom_fields]
     .filter((field) => field.print_on_invoice)
     .map((field) => ({ label: field.label, value: field.value }));
+  // Open invoices (not late fee invoices themselves) state the fee that follows the due date.
+  if (
+    detail.kind === "invoice" &&
+    detail.status !== "void" &&
+    detail.late_fee_for_invoice_id === null
+  ) {
+    const notice = lateFeeNotice(
+      lateFeeRuleFor(business, customer),
+      detail.due_date,
+      detail.balance_cents,
+      business.currency,
+    );
+    if (notice !== null) customFields.push({ label: "Late fee", value: notice.text });
+  }
 
   let discountLabel: string | null = null;
   if (detail.discount_cents > 0 || detail.discount_value > 0) {

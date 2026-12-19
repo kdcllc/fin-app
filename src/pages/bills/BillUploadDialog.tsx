@@ -303,6 +303,7 @@ export function BillUploadDialog({
     <Dialog
       open
       title="Upload bill file"
+      className="bills-upload-dialog"
       onClose={onClose}
       footer={
         <>
@@ -333,22 +334,24 @@ export function BillUploadDialog({
             />
           </Field>
         )}
-        <Field label="Month">
-          <Select value={String(month)} onChange={(e) => setMonth(Number(e.currentTarget.value))}>
-            {MONTH_OPTIONS.map((m) => (
-              <option key={m.value} value={String(m.value)}>
-                {m.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Year">
-          <TextInput
-            inputMode="numeric"
-            value={year}
-            onChange={(e) => setYear(e.currentTarget.value)}
-          />
-        </Field>
+        <div className="bills-upload__row">
+          <Field label="Month">
+            <Select value={String(month)} onChange={(e) => setMonth(Number(e.currentTarget.value))}>
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m.value} value={String(m.value)}>
+                  {m.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Year">
+            <TextInput
+              inputMode="numeric"
+              value={year}
+              onChange={(e) => setYear(e.currentTarget.value)}
+            />
+          </Field>
+        </div>
         <Field label="File kind">
           <Select value={kind} onChange={(e) => changeKind(e.currentTarget.value as typeof kind)}>
             <option value="statement">{kindLabel("statement")}</option>
@@ -365,7 +368,7 @@ export function BillUploadDialog({
               onChange={(e) => void chooseDropped(e.currentTarget.files?.[0])}
             />
           </Field>
-          {fileName !== "" && <p>{`File: ${fileName}`}</p>}
+          {fileName !== "" && <p className="bills-upload__wrap">{`File: ${fileName}`}</p>}
         </div>
         {readNote !== null && (
           <p role="status" className="muted">
@@ -431,7 +434,7 @@ export function BillUploadDialog({
             </p>
           </fieldset>
         )}
-        <p>
+        <p className="bills-upload__wrap">
           {targetName !== "" && fileName !== ""
             ? `It will be stored as ${targetName}`
             : "The stored name is shown once a file is chosen."}

@@ -40,6 +40,7 @@ const year = Number(today.slice(0, 4));
 
 beforeEach(async () => {
   window.localStorage.clear();
+  window.localStorage.setItem("finapp.bills.statusFilter", "[]"); // these tests cover other grid behavior
   window.localStorage.setItem("finapp.bills.showAll", "true");
   t = openTestDb();
   const bank = await t.repos.accounts.insert({ name: "Sync Checking", kind: "checking" });

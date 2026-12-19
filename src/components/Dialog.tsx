@@ -64,7 +64,11 @@ export function Dialog({
       tabIndex={-1}
       onCancel={onCancel}
       onKeyDown={(event) => {
-        if (event.key === "Escape") onCancel(event);
+        if (event.key === "Escape") {
+          // A dialog opened from inside another closes alone.
+          event.stopPropagation();
+          onCancel(event);
+        }
       }}
     >
       <div className="ui-dialog__surface">

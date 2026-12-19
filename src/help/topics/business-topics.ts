@@ -115,7 +115,7 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "To send with Outlook, open **Business settings**, choose the business, open the **Email** tab, enter the application (client) ID and click **Connect Outlook…**. Click **Send test email** to check the connection: it sends a short email to your own address.",
+        text: "To send with Outlook, open **Business settings**, choose the business, open the **Email** tab, enter the application (client) ID and click **Connect Outlook…**. Click **Send test email** to check the connection: it sends a short email to your own address. The ID, the account and the sign-in are saved in the book, so every computer that opens the book can send without signing in again; anyone who can open or copy the book file can send as that account until you click **Disconnect**.",
       },
       {
         kind: "note",

@@ -47,6 +47,7 @@ import {
   type StatementKind,
   type StatementImportPlan,
   type UnparsedLine,
+  dropFundingTail,
 } from "../core";
 import {
   ActionReason,
@@ -200,7 +201,7 @@ function suggestedChoices(plan: StatementImportPlan): Record<string, LineChoice>
     choices[line.line_key] = {
       action: line.status === "match" ? "link" : "import",
       counterpart: String(line.suggestion.account_id),
-      payee: line.payee_match.name ?? line.payee ?? "",
+      payee: line.payee_match.name ?? (line.payee === null ? "" : dropFundingTail(line.payee)),
     };
   }
   return choices;
