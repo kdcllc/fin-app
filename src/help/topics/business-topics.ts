@@ -101,7 +101,7 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "note",
-        text: "The value of your donated time is not a tax deduction (IRS Publication 526). Money you spent on the work may be. Ask your tax adviser.",
+        text: "The value of your donated time is not a tax deduction (IRS Publication 526). Money you spent on the work that nobody paid you back for, and that you spent only because of the work, may be. Ask your tax adviser.",
       },
       { kind: "heading", text: "Remind customers" },
       {

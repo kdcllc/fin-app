@@ -3,6 +3,18 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.26.0] - 2026-12-19
+
+### What's new
+- **Donate an invoice to a nonprofit.** On an issued invoice, **More actions** has **Donate**, next to **Write off**. Choose how much to donate (the whole balance or part of it) and who gives it: **Me personally** or **A business**. The invoice closes with a "donation" credit note, and the hours and amounts stay on the invoice. Nothing is added to your ledger, because no money moved.
+- **The nonprofit's copy says no payment is due.** The invoice PDF and Excel file show a **Donated** line, and "Donated services: no payment due" when nothing is left to pay.
+- **Out-of-pocket costs.** Each donation has **Out-of-pocket costs**, where you link the expense transactions you paid for that work, or unlink them.
+- **In-kind giving report.** **Business Reports** has a new **In-kind giving** tab: for each nonprofit, the donations, hours, donated value, personal and business giving, and linked out-of-pocket costs, with CSV and Excel export.
+- **Kept out of your tax figures.** The value of donated time is not a tax deduction (IRS Publication 526), so it never reaches a tax line or the TXF export. On accrual basis, a donation lowers gross receipts the same way a credit note does; cash-basis figures don't change.
+
+### Upgrade note
+- **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
+
 ## [0.24.0] - 2026-12-18
 
 ### What's new
