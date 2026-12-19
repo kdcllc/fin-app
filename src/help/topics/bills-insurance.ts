@@ -25,7 +25,7 @@ export const BILLS_INSURANCE_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Bills**, select a payee and month, and use the file button to add a statement or a payment confirmation.",
+          "Open **Bills**, click **Upload bill file**, pick the payee, the month and whether it is a statement or a payment confirmation, and choose the file.",
           "Check the amount and date the app read from the file, change them if needed, and save.",
         ],
       },

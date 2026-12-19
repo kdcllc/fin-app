@@ -14,7 +14,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Files added to the shared folder are noticed.** When you open Bills, or click **Check for new files**, fin-app lists files in the `bills` and `insurance` folders that it does not know yet and offers to add them.
 - **An index of your files on the drive.** fin-app keeps `index.csv` in the `bills` and `insurance` folders up to date, so you can find a file without the app.
 - **Insurance policies.** The new **Insurance** page keeps your policy packages (declarations, policy booklet, endorsements) per insurer, policy and term. fin-app reads the text of every page, you can search a policy, and premium bills can be linked to their policy.
-- **Ask about your bills and policies.** On **Ask**, questions like "Which bills are unpaid?" or "What is my deductible for water damage?" are answered from your bills and policy text, with the file and page quoted. When a page could not be read, fin-app says so ("Text not read" or "3 pages not read").
+- **Ask about your bills and policies.** On **Ask**, questions like "Which bills are unpaid?" or "What is my deductible for water damage?" are answered from your bills and policy text, with the file and page quoted. On the Bills and Insurance pages, a file whose pages could not be read says so ("Text not read" or "3 pages not read").
 - **Bills due on the dashboard.** A new **Bills due** card lists overdue bills and bills due in the next 14 days.
 
 ## [0.24.0] - 2026-12-18
