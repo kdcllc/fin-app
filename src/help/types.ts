@@ -22,6 +22,7 @@ export const HELP_TOPIC_IDS = [
   "business-start",
   "business-invoices",
   "business-expenses",
+  "receipts",
   "business-categories",
   "business-tax",
   "import-invoices",

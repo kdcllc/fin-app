@@ -39,8 +39,8 @@ bring your history with you.
 | **Import** | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates |
 | **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
 | **Reports** | Spending by category, payee, account and year, plus trends over time |
-| **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, and profit & loss, expense, tax and 1099 reports |
-| **Ask** | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; any change it proposes waits for your approval |
+| **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
+| **Ask** | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval |
 | **Help** | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module |
 | **Safety** | Automatic timestamped backups, restore, and an optional shared book on a network drive |
 
@@ -347,7 +347,10 @@ The rest of this section describes every page in detail.
   and links premium bills to a policy. The Dashboard's **Bills due** card lists overdue bills and
   bills due in the next 14 days. On **Ask**, read-only tools (`bills_list`, `documents_search`,
   `insurance_policies_list`) answer bill and policy questions and cite the file and page;
-  policy numbers are masked to the last 4 characters.
+  policy numbers are masked to the last 4 characters. `bills_prepare_record_payment` turns a
+  payment confirmation into a Confirm/Cancel card: it finds the payee and the bill (creating them
+  when needed), links an unlinked transaction of the same amount within 7 days or adds the payment
+  from the paying account, and refuses a payment already linked to the bill.
 - **Dates and window** — every date field is typed or picked, shows yyyy-mm-dd, and
   accepts m/d/yyyy; the calendar closes on outside click, Esc, Tab, or when focus leaves.
   The window's size, position, and maximized state are remembered; the first launch is
@@ -382,7 +385,7 @@ The rest of this section describes every page in detail.
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
   and on close; after a crash you choose how to recover unsaved changes. Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26; 0.21.0 adds merged categories, schema version 27), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26; 0.21.0 adds merged categories, schema version 27; 0.25.0 adds bills and insurance documents, schema version 28; 0.26.0 adds invoice donations, schema version 29; 0.27.0 keeps the Outlook connection in the book, schema version 30; 0.28.0 adds the receipt library, schema version 31), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and
@@ -399,15 +402,25 @@ The rest of this section describes every page in detail.
   them on the Proposals page. When a business exists, the assistant can also read
   customers, invoices, receivables, unbilled time, estimates and revenue, and prepare
   business actions (such as creating or issuing an invoice); a prepared action shows a
-  Confirm/Cancel card in the chat and is written only when you click Confirm. The outcome
+  Confirm/Cancel card in the chat and is written only when you click Confirm. Confirm cards
+  also record a bill payment (see Bills), donate an invoice to a nonprofit (personally or by a
+  business, linking out-of-pocket cost transactions, all in one database transaction), and record
+  a receipt split by category (`receipts_prepare_record`: the items must add up to the total; an
+  imported transaction of the same total within 5 days is re-split with its bank or card side kept,
+  otherwise a new split transaction is added; `receipts_list` lists the Receipts page's receipts so
+  one can be recorded and linked by id). The outcome
   is kept with the chat and the assistant remembers it. The chat, and any request in flight, survive switching
   to other pages; reopening restores the last conversation, and an "interrupted" notice
   appears if a request could not finish. Searching payments in Ask also matches check numbers. Ask also answers how-to questions
   about fin-app: it answers from the Help topics and links to them,
   and those topics open without a model. Tables in answers show as tables. Account bank details (routing and account
   numbers included) are never available to the assistant or its SQL tool.
-- **Proposals page** — a Staged view and a History view of change sets. Accept or reject
-  each item, or use Accept all and Reject all; Commit and Undo ask for confirmation. If
+- **Proposals page** — one sortable table of every change set (status, number of changes,
+  proposed and last-activity dates) with a status filter; the selected set opens below it.
+  Accept or reject each item, or use Accept all and Reject all; Commit and Undo ask for
+  confirmation. Tick sets and Delete Selected (or Delete on the open set) removes them after
+  confirmation: applied changes stay in the ledger, a deleted committed set can no longer be
+  undone, and a deleted staged set is discarded unapplied. If
   the book changed since a proposal was made, the commit is refused as stale, and
   recategorize, payee, and memo items on reconciled (`y`) transactions apply (the
   amount, date, and reconciled split stay locked).
@@ -427,7 +440,7 @@ The rest of this section describes every page in detail.
   CSV, Excel and PDF exports end with a statement of the "other deductions" line, and meals on a
   form without a meals line are named in a note.
 - **Business** — a sidebar section (hidden until an active business exists) with Invoices,
-  Estimates, Customers, Time Log, Deposits & Matching, Receivables, and Business Reports;
+  Estimates, Customers, Time Log, Deposits & Matching, Receivables, Receipts, and Business Reports;
   the Business settings page (also opened from the Settings → Business card, whose button reads
   "Set up your business" when none exists) manages one or
   more businesses with a default business, each with a logo (PNG, up to 1 MB), an invoice
@@ -505,6 +518,16 @@ The rest of this section describes every page in detail.
   estimates, Email, Late fees, Custom fields, Categories) with one Save. The Categories tab saves
   at once instead; it can search, change several categories together, and suggest those with "business" in their name. Switching business with unsaved
   edits asks first.
+- **Receipts** — a Business page with two tabs. **Receipts** keeps receipt PDFs and photos
+  (JPG, PNG) per business (or Personal): **Add Receipts…** reads each file (PDF text, OCR for
+  scanned pages and photos), fills in the merchant, date and total, matches the payee, copies the
+  file to `receipts/<business or Personal>/<year>/<date> <merchant>.<ext>` (never twice) and keeps
+  `receipts/index.csv` up to date. Filter by business, year and linked status, search the text,
+  edit a receipt's details and notes, open or reveal the file, and delete the record (the file
+  stays). A receipt suggests transactions with the same total within 7 days, the same payee first,
+  to **Link**. **Missing Receipts** lists a business's expense transactions for a year with no
+  receipt linked (the business expense rules of Business Reports), optionally only those of $75 or
+  more, with **Attach Receipt…** to store a receipt already linked to one.
 - **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
   grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
   import. A **Help** button on every import screen (Import, Settings → GnuCash and the

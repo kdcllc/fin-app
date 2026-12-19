@@ -154,8 +154,55 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
         text: "If a business has no accounts and no marked categories, the tab says so and offers **Open Business settings**. Choose its accounts on **Tax & accounts**, or mark categories on **Categories**.",
       },
     ],
-    related: ["business-categories", "business-tax"],
+    related: ["business-categories", "business-tax", "receipts"],
     page: { id: "business-reports", label: "Business Reports" },
+  },
+  {
+    id: "receipts",
+    title: "Receipts",
+    section: "Business",
+    summary: "Keep the receipt behind each expense and see which business expenses have none.",
+    keywords: ["receipt", "receipts", "photo", "scan", "missing", "evidence", "audit", "proof"],
+    body: [
+      {
+        kind: "text",
+        text: "The **Receipts** page keeps receipt files in your book folder, under **receipts**, sorted by business (or Personal) and year. Each receipt can be linked to the transaction it documents, so a business expense has its proof next to it.",
+      },
+      { kind: "heading", text: "Add receipts" },
+      {
+        kind: "steps",
+        items: [
+          "Open **Receipts** and choose the business in **Business**. New receipts go to that business, or to your default business when **All** is chosen.",
+          "Click **Add Receipts…** and choose PDF files or photos (JPG or PNG). The app reads each one and fills in the merchant, date and total.",
+          "Click a receipt to check those details against the file. Add the business purpose in **Notes**, then click **Save Receipt**.",
+        ],
+      },
+      {
+        kind: "note",
+        text: "Photos and scanned PDFs are read with OCR, which you install once in Settings. Without it the receipt is still kept, with empty details you can type in.",
+      },
+      { kind: "heading", text: "Link a receipt to its transaction" },
+      {
+        kind: "text",
+        text: "Under **Transaction**, a receipt suggests transactions with the same total within a week, the same payee first. Click **Link**. A linked receipt shows **Open in Register** and **Unlink**. If there is no match, attach the receipt in **Ask** and say Record this receipt to add the transaction split by category.",
+      },
+      { kind: "heading", text: "Missing receipts" },
+      {
+        kind: "text",
+        text: "The **Missing Receipts** tab lists a business's expenses for a year that have no receipt linked. Business expenses follow the same rules as **Business Reports**. Tick the 75-dollar box to show only the expenses the IRS generally expects a receipt for: lodging of any amount, and most travel, meal, gift and transport costs of 75 dollars or more. Click **Attach Receipt…** on a row to add a receipt already linked to it.",
+      },
+      {
+        kind: "list",
+        items: [
+          "The same file is never added twice.",
+          "**Delete Receipt** removes it from the list; the file stays in the folder.",
+          "The **index.csv** file in the receipts folder lists every receipt, so the folder stays readable without the app.",
+          "This is not tax advice. Ask a tax professional what records you need.",
+        ],
+      },
+    ],
+    related: ["business-expenses", "ask", "business-tax"],
+    page: { id: "receipts", label: "Receipts" },
   },
   {
     id: "business-categories",
