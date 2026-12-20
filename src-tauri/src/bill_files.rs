@@ -503,3 +503,185 @@ pub fn bills_reveal_file(
         .reveal_item_in_dir(path)
         .map_err(|e| format!("cannot show the file: {e}"))
 }
+
+// ---------------------------------------------------------------------------
+// rename
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BillRenameRequest {
+    /// The file now, relative to the book folder (`receipts/...`).
+    pub relative_path: String,
+    pub area: Area,
+    pub folder: Vec<String>,
+    pub target_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BillRenameResult {
+    pub relative_path: String,
+    pub absolute_path: String,
+    /// False when the file already had this name and folder (nothing moved).
+    pub renamed: bool,
+}
+
+/// Highest ` (n)` suffix tried before giving up on a free name.
+const MAX_RENAME_ATTEMPTS: u32 = 500;
+
+fn ext_of(name: &str) -> String {
+    match name.rfind('.') {
+        Some(i) if i > 0 => name[i + 1..].to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
+/// Move a library file to `<area>/<folder...>/<target name>` inside the book folder, adding
+/// ` (n)` when another file has that name. Never overwrites, never leaves the area, keeps the
+/// file type, and does nothing when the file already has that name (or its ` (n)` form) in
+/// that folder. An old folder left empty is removed.
+pub(crate) fn rename_in(
+    book_dir: &Path,
+    req: &BillRenameRequest,
+) -> Result<BillRenameResult, String> {
+    validate_target_name(&req.target_name)?;
+    if req.folder.len() > MAX_FOLDER_SEGMENTS {
+        return Err("too many folder levels".to_string());
+    }
+    let area = req.area.dir_name();
+    if !req.relative_path.starts_with(&format!("{area}/")) {
+        return Err(format!("That file is not inside the {area} folder."));
+    }
+    let src = guard_library_path(book_dir, &req.relative_path)?;
+    let current_name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "the file has no usable name".to_string())?
+        .to_string();
+    if ext_of(&current_name) != ext_of(&req.target_name) {
+        return Err("A file keeps its type when renamed.".to_string());
+    }
+
+    let mut segments: Vec<String> = vec![area.to_string()];
+    segments.extend(req.folder.iter().map(|l| sanitize_component(l)));
+    let mut dest_dir = book_dir.to_path_buf();
+    for s in &segments {
+        dest_dir.push(s);
+    }
+    fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("cannot create folder {}: {e}", dest_dir.display()))?;
+    let dest_dir = fs::canonicalize(&dest_dir)
+        .map_err(|e| format!("cannot open folder {}: {e}", dest_dir.display()))?;
+    let area_dir = fs::canonicalize(book_dir.join(area))
+        .map_err(|e| format!("cannot open the {area} folder: {e}"))?;
+    if !dest_dir.starts_with(&area_dir) {
+        return Err(format!("That folder is not inside the {area} folder."));
+    }
+
+    let result = |name: &str, renamed: bool| {
+        let mut rel = segments.clone();
+        rel.push(name.to_string());
+        BillRenameResult {
+            relative_path: rel_string(&rel),
+            absolute_path: dest_dir.join(name).to_string_lossy().into_owned(),
+            renamed,
+        }
+    };
+    let same_dir = src.parent() == Some(dest_dir.as_path());
+    if same_dir
+        && (1..=MAX_RENAME_ATTEMPTS).any(|n| collision_name(&req.target_name, n) == current_name)
+    {
+        return Ok(result(&current_name, false));
+    }
+    for n in 1..=MAX_RENAME_ATTEMPTS {
+        let name = collision_name(&req.target_name, n);
+        let dest = dest_dir.join(&name);
+        if dest.exists() || fs::symlink_metadata(&dest).is_ok() {
+            continue;
+        }
+        fs::rename(&src, &dest).map_err(|e| format!("cannot rename the file: {e}"))?;
+        if let Some(old_dir) = src.parent() {
+            if old_dir != area_dir && old_dir.starts_with(&area_dir) {
+                // Only succeeds when the folder is empty.
+                let _ = fs::remove_dir(old_dir);
+            }
+        }
+        return Ok(result(&name, true));
+    }
+    Err("no free file name for the renamed file".to_string())
+}
+
+#[tauri::command]
+pub fn bills_rename_file(
+    state: State<'_, OpenBookState>,
+    request: BillRenameRequest,
+) -> Result<BillRenameResult, String> {
+    let dir = current_book_dir(&state)?;
+    rename_in(&dir, &request)
+}
+
+// ---------------------------------------------------------------------------
+// delete
+
+/// Areas whose files are deleted with their document (receipts keep their files).
+const DELETE_AREAS: [&str; 2] = ["bills", "insurance"];
+
+/// Delete a bill or insurance file from the book folder, and any folder left empty by it (up to
+/// the area folder). `Ok(false)` when the file is already gone. Refuses anything outside the
+/// bills and insurance folders, folders, and links.
+pub(crate) fn delete_in(book_dir: &Path, relative: &str) -> Result<bool, String> {
+    let rejected = || "That file is not inside the bills or insurance folder.".to_string();
+    let area = relative.split('/').next().unwrap_or_default();
+    if !DELETE_AREAS.contains(&area) {
+        return Err(rejected());
+    }
+    let rel = Path::new(relative);
+    if relative.contains('\\')
+        || relative.contains('\0')
+        || rel.components().count() < 2
+        || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(rejected());
+    }
+    let joined = book_dir.join(rel);
+    match fs::symlink_metadata(&joined) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("cannot read the file: {e}")),
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => return Err(rejected()),
+        Ok(_) => {}
+    }
+    let canon = guard_library_path(book_dir, relative)?;
+    fs::remove_file(&canon).map_err(|e| format!("cannot delete the file: {e}"))?;
+    if let Ok(area_dir) = fs::canonicalize(book_dir.join(area)) {
+        let mut dir = canon.parent().map(Path::to_path_buf);
+        while let Some(d) = dir {
+            if d == area_dir || !d.starts_with(&area_dir) || fs::remove_dir(&d).is_err() {
+                break;
+            }
+            dir = d.parent().map(Path::to_path_buf);
+        }
+    }
+    Ok(true)
+}
+
+/// Delete a bill or insurance document's file (see `delete_in`); false when it was already gone.
+#[tauri::command]
+pub fn bills_delete_file(
+    state: State<'_, OpenBookState>,
+    relative_path: String,
+) -> Result<bool, String> {
+    let dir = current_book_dir(&state)?;
+    delete_in(&dir, &relative_path)
+}
+
+/// Full path of a file in the book's library (checked to lie inside it), so the app can read
+/// it again, for example to split a saved receipt.
+#[tauri::command]
+pub fn bills_library_file_path(
+    state: State<'_, OpenBookState>,
+    relative_path: String,
+) -> Result<String, String> {
+    let dir = current_book_dir(&state)?;
+    let path = guard_library_path(&dir, &relative_path)?;
+    Ok(path.to_string_lossy().into_owned())
+}

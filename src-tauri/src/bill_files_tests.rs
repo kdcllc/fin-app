@@ -302,3 +302,191 @@ fn path_guard_rejects_unsafe_paths_and_filters_open_extensions() {
     }
     let _ = fs::remove_dir_all(root);
 }
+
+// ---------------------------------------------------------------------------
+// rename
+
+fn rename_req(rel: &str, folder: &[&str], name: &str) -> BillRenameRequest {
+    BillRenameRequest {
+        relative_path: rel.to_string(),
+        area: Area::Receipts,
+        folder: folder.iter().map(|s| s.to_string()).collect(),
+        target_name: name.to_string(),
+    }
+}
+
+#[test]
+fn rename_moves_the_file_to_its_new_name_and_folder_and_drops_the_empty_folder() {
+    let book = temp_dir("rename-move");
+    write(
+        &book.join("receipts/Personal/Undated"),
+        "undated receipt.pdf",
+        b"%PDF-a",
+    );
+    let out = rename_in(
+        &book,
+        &rename_req(
+            "receipts/Personal/Undated/undated receipt.pdf",
+            &["Tailwind Studio", "2026"],
+            "2026-04-02 Blue Heron Cafe.pdf",
+        ),
+    )
+    .unwrap();
+    assert!(out.renamed);
+    assert_eq!(
+        out.relative_path,
+        "receipts/Tailwind Studio/2026/2026-04-02 Blue Heron Cafe.pdf"
+    );
+    assert_eq!(fs::read(&out.absolute_path).unwrap(), b"%PDF-a");
+    assert!(
+        !book.join("receipts/Personal/Undated").exists(),
+        "empty folder removed"
+    );
+    assert!(book.join("receipts").is_dir());
+}
+
+#[test]
+fn rename_never_overwrites_and_is_a_no_op_when_already_named() {
+    let book = temp_dir("rename-collide");
+    let dir = book.join("receipts/Personal/2026");
+    write(&dir, "2026-04-02 Cafe.pdf", b"%PDF-other");
+    write(&dir, "scan.pdf", b"%PDF-mine");
+    let out = rename_in(
+        &book,
+        &rename_req(
+            "receipts/Personal/2026/scan.pdf",
+            &["Personal", "2026"],
+            "2026-04-02 Cafe.pdf",
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        out.relative_path,
+        "receipts/Personal/2026/2026-04-02 Cafe (2).pdf"
+    );
+    assert_eq!(
+        fs::read(dir.join("2026-04-02 Cafe.pdf")).unwrap(),
+        b"%PDF-other"
+    );
+    assert_eq!(
+        fs::read(dir.join("2026-04-02 Cafe (2).pdf")).unwrap(),
+        b"%PDF-mine"
+    );
+
+    // Saving again with the same name keeps the " (2)" file where it is.
+    let again = rename_in(
+        &book,
+        &rename_req(
+            &out.relative_path,
+            &["Personal", "2026"],
+            "2026-04-02 Cafe.pdf",
+        ),
+    )
+    .unwrap();
+    assert!(!again.renamed);
+    assert_eq!(again.relative_path, out.relative_path);
+}
+
+#[test]
+fn rename_refuses_other_types_areas_and_paths_outside() {
+    let book = temp_dir("rename-refuse");
+    write(&book.join("receipts/Personal/2026"), "a.pdf", b"%PDF-a");
+    write(&book.join("bills/Power/2026"), "bill.pdf", b"%PDF-b");
+    let type_change = rename_in(
+        &book,
+        &rename_req(
+            "receipts/Personal/2026/a.pdf",
+            &["Personal", "2026"],
+            "a.png",
+        ),
+    );
+    assert!(type_change.unwrap_err().contains("keeps its type"));
+    assert!(rename_in(
+        &book,
+        &rename_req("bills/Power/2026/bill.pdf", &["x"], "b.pdf")
+    )
+    .is_err());
+    assert!(rename_in(
+        &book,
+        &rename_req("receipts/../bills/Power/2026/bill.pdf", &["x"], "b.pdf")
+    )
+    .is_err());
+    assert!(rename_in(
+        &book,
+        &rename_req("receipts/Personal/2026/a.pdf", &["..", "x"], "b.pdf")
+    )
+    .map(|r| !r.relative_path.contains(".."))
+    .unwrap_or(true));
+    assert!(rename_in(
+        &book,
+        &rename_req("receipts/Personal/2026/a.pdf", &["x"], "../b.pdf")
+    )
+    .is_err());
+    assert!(rename_in(
+        &book,
+        &rename_req("receipts/Personal/2026/missing.pdf", &["x"], "b.pdf")
+    )
+    .is_err());
+    assert_eq!(
+        fs::read(book.join("bills/Power/2026/bill.pdf")).unwrap(),
+        b"%PDF-b"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// delete
+
+#[test]
+fn delete_removes_the_file_and_empty_folders_only() {
+    let book = temp_dir("delete");
+    let year = book.join("bills/Northwind Power/2026");
+    write(&year, "03-2026-statement.pdf", b"%PDF-a");
+    write(
+        &book.join("bills/Northwind Power/2025"),
+        "12-2025-statement.pdf",
+        b"%PDF-b",
+    );
+    assert!(delete_in(&book, "bills/Northwind Power/2026/03-2026-statement.pdf").unwrap());
+    assert!(!year.exists(), "the emptied year folder is removed");
+    assert!(book
+        .join("bills/Northwind Power/2025/12-2025-statement.pdf")
+        .is_file());
+    assert!(book.join("bills").is_dir(), "the area folder stays");
+
+    // Already gone: nothing to do.
+    assert!(!delete_in(&book, "bills/Northwind Power/2026/03-2026-statement.pdf").unwrap());
+}
+
+#[test]
+fn delete_refuses_paths_outside_bills_and_insurance() {
+    let book = temp_dir("delete-refuse");
+    write(&book.join("receipts/Personal/2026"), "r.pdf", b"%PDF-r");
+    write(&book.join("bills/Power/2026"), "b.pdf", b"%PDF-b");
+    write(&book, "fin-app.db", b"db");
+    for bad in [
+        "receipts/Personal/2026/r.pdf",
+        "fin-app.db",
+        "bills/../fin-app.db",
+        "bills/Power/../../fin-app.db",
+        "/etc/passwd",
+        "bills",
+        "bills/Power/2026",
+        "bills\\Power\\2026\\b.pdf",
+    ] {
+        assert!(delete_in(&book, bad).is_err(), "{bad} must be refused");
+    }
+    assert!(book.join("receipts/Personal/2026/r.pdf").is_file());
+    assert!(book.join("fin-app.db").is_file());
+    assert!(book.join("bills/Power/2026/b.pdf").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn delete_refuses_a_link_out_of_the_folder() {
+    let book = temp_dir("delete-link");
+    let outside = write(&book, "keep.pdf", b"%PDF-keep");
+    fs::create_dir_all(book.join("bills/Power/2026")).unwrap();
+    std::os::unix::fs::symlink(&outside, book.join("bills/Power/2026/link.pdf")).unwrap();
+    assert!(delete_in(&book, "bills/Power/2026/link.pdf").is_err());
+    assert!(outside.is_file());
+}

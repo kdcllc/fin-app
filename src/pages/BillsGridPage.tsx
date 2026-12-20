@@ -854,6 +854,10 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
             billChanged();
             setPanelVersion((v) => v + 1);
           }}
+          onChanged={() => {
+            billChanged();
+            setPanelVersion((v) => v + 1);
+          }}
         />
       )}
 

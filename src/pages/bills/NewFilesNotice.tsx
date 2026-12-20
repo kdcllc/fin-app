@@ -17,6 +17,7 @@ import {
   rewriteIndexes,
   type UnindexedLibraryFile,
 } from "../../bill-library";
+import { useAccountChanges } from "../../account-changes";
 import { MONTH_OPTIONS, errorText, kindLabel, periodOf } from "./bill-ui-helpers";
 
 export interface NewFilesNoticeProps {
@@ -180,6 +181,22 @@ export function NewFilesNotice({ repos, checkSignal, onImported }: NewFilesNotic
     const id = setTimeout(() => void check(checkSignal > 0), 0);
     return () => clearTimeout(id);
   }, [check, checkSignal]);
+
+  /** Payees changed on another page: reload the payee picker (the file check stays as is). */
+  const { version: changes } = useAccountChanges();
+  useEffect(() => {
+    if (changes === 0) return;
+    let live = true;
+    void repos.payees.list().then(
+      (list) => {
+        if (live) setPayees(list.map((p) => ({ id: p.id, name: p.name })));
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [repos, changes]);
 
   async function importFile(file: UnindexedLibraryFile, assign: Assign | null) {
     try {

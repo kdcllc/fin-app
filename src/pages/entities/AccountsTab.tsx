@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Checkbox } from "../../components";
+import { Button, Checkbox, EmptyState } from "../../components";
 import type { Account } from "../../core";
 import { describeSubtype } from "../accounts/account-utils";
 import { EntityNewButton } from "./EntityNewButton";
@@ -31,7 +31,10 @@ export function AccountsTab(props: AccountsTabProps) {
       sortItems(
         accounts
           .filter(
-            (a) => (showClosed || !a.archived) && matchesSearch(props.query, [a.name, a.last4]),
+            // The closed view lists only closed accounts.
+            (a) =>
+              (showClosed ? a.archived : !a.archived) &&
+              matchesSearch(props.query, [a.name, a.last4]),
           )
           .map((a) => ({
             id: a.id,
@@ -52,6 +55,7 @@ export function AccountsTab(props: AccountsTabProps) {
     [accounts, showClosed, props.query],
   );
 
+  const closedCount = useMemo(() => accounts.filter((a) => a.archived).length, [accounts]);
   const selected = accounts.find((a) => a.id === props.selectedId) ?? null;
   const readOnlyTitle = readOnly ? READ_ONLY_TITLE : undefined;
   const details: EntityDetailsInfo | null = selected && {
@@ -108,7 +112,7 @@ export function AccountsTab(props: AccountsTabProps) {
           count: showClosed ? 1 : 0,
           children: (
             <Checkbox
-              label="Show closed accounts"
+              label={`Only closed accounts (${closedCount})`}
               checked={showClosed}
               onChange={(event) => props.onShowClosed(event.currentTarget.checked)}
             />
@@ -120,21 +124,30 @@ export function AccountsTab(props: AccountsTabProps) {
         loadError: props.loadError,
         onRetry: props.onRetry,
         emptyMode:
-          !props.loading &&
-          !props.loadError &&
-          !showClosed &&
-          accounts.length > 0 &&
-          accounts.every((a) => a.archived)
-            ? "all-hidden"
-            : emptyModeFor({
-                loading: props.loading,
-                loadError: props.loadError,
-                activityBusy: false,
-                total: accounts.length,
-                query: props.query,
-                hasEntities: false,
-              }),
+          showClosed && closedCount === 0 && !props.loading && !props.loadError
+            ? "no-entities"
+            : !props.loading &&
+                !props.loadError &&
+                !showClosed &&
+                accounts.length > 0 &&
+                accounts.every((a) => a.archived)
+              ? "all-hidden"
+              : emptyModeFor({
+                  loading: props.loading,
+                  loadError: props.loadError,
+                  activityBusy: false,
+                  total: accounts.length,
+                  query: props.query,
+                  hasEntities: false,
+                }),
         onShowHidden: () => props.onShowClosed(true),
+        emptyContent:
+          showClosed && closedCount === 0 ? (
+            <EmptyState
+              title="No closed accounts."
+              action={<Button onClick={() => props.onShowClosed(false)}>Show all accounts</Button>}
+            />
+          ) : undefined,
         periodLabel: props.periodLabel,
         allTime: true,
         onShowAllTime: props.onShowAllTime,

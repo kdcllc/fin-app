@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   open: vi.fn(),
   reveal: vi.fn(),
   rewrite: vi.fn(),
+  remove: vi.fn(),
   unindexed: vi.fn(),
   indexInsurance: vi.fn(),
 }));
@@ -26,6 +27,7 @@ vi.mock("../../src/bill-library", () => ({
   revealLibraryFile: h.reveal,
   rewriteIndexes: h.rewrite,
   rewriteInsuranceIndex: h.rewrite,
+  removeLibraryDocument: h.remove,
   findUnindexedLibraryFiles: h.unindexed,
   indexLibraryInsuranceFile: h.indexInsurance,
 }));
@@ -37,6 +39,11 @@ beforeEach(() => {
   h.open.mockReset();
   h.reveal.mockReset();
   h.rewrite.mockReset().mockResolvedValue(undefined);
+  // Removes the record as the real one does; the file side is covered by its own tests.
+  h.remove.mockReset().mockImplementation(async (repos, _owner, doc: { id: number }) => {
+    await repos.insurance.removeDocument(doc.id);
+    return { fileDeleted: true };
+  });
   h.unindexed.mockReset().mockResolvedValue([]);
   h.indexInsurance.mockReset().mockResolvedValue({ added: true, pagesUnread: 1 });
 });
@@ -233,11 +240,16 @@ describe("Insurance page", () => {
     const user = userEvent.setup();
     render(<InsurancePage {...pageProps()} />);
     await user.click(await screen.findByRole("button", { name: "Open Auto" }));
-    await user.click(await screen.findByRole("button", { name: "Remove" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Delete auto.pdf" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete document" });
+    expect(dialog.textContent).toMatch(/is deleted from the insurance folder too/);
+    await user.click(within(dialog).getByRole("button", { name: "Delete document" }));
     await waitFor(async () => expect(await t.repos.insurance.listDocuments(policy.id)).toEqual([]));
-    expect(h.rewrite).toHaveBeenCalled();
+    expect(h.remove).toHaveBeenCalledWith(
+      expect.anything(),
+      "insurance",
+      expect.objectContaining({ archived_path: "insurance/x/auto.pdf" }),
+    );
   });
 
   it("links and unlinks a premium bill", async () => {

@@ -375,6 +375,145 @@ fn render_png_blocking(path: &Path, page_index: u32, dpi: u32) -> Result<Vec<u8>
     Ok(out.into_inner())
 }
 
+/// A new PDF holding pages `first..=last` (0-based) of the PDF at `path`; the source is only read.
+/// Used to save each receipt of a multi-receipt scan as its own file.
+pub(crate) fn page_range_pdf_blocking(
+    path: &Path,
+    first: u32,
+    last: u32,
+) -> Result<Vec<u8>, String> {
+    let bytes = read_pdf_bytes(path)?;
+    let pdfium = pdfium()?;
+    let _guard = lock_pdfium();
+    let src = pdfium
+        .load_pdf_from_byte_slice(&bytes, None)
+        .map_err(map_load_error)?;
+    let count = src.pages().len() as u32;
+    check_page_count(count)?;
+    if first > last || last >= count {
+        return Err(format!(
+            "pages {}-{} are out of range (document has {count} pages)",
+            first + 1,
+            last + 1
+        ));
+    }
+    let mut out = pdfium
+        .create_new_pdf()
+        .map_err(|e| format!("cannot create PDF: {e}"))?;
+    out.pages_mut()
+        .copy_page_range_from_document(&src, (first as u16)..=(last as u16), 0)
+        .map_err(|e| format!("cannot copy pages: {e}"))?;
+    out.save_to_bytes()
+        .map_err(|e| format!("cannot save PDF: {e}"))
+}
+
+/// Part of a page, as fractions (0..=1) of the page as shown, measured from its top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct PageRegion {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Resolution an area of a scanned page is kept at (enough to read and OCR a receipt again).
+const REGION_DPI: u32 = 200;
+/// Smallest area side, as a fraction of the page.
+const MIN_REGION_SIDE: f32 = 0.02;
+
+pub(crate) fn check_region(r: &PageRegion) -> Result<(), String> {
+    let finite = [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite());
+    let tol = 1e-3;
+    if !finite
+        || r.x < -tol
+        || r.y < -tol
+        || r.width < MIN_REGION_SIDE
+        || r.height < MIN_REGION_SIDE
+        || r.x + r.width > 1.0 + tol
+        || r.y + r.height > 1.0 + tol
+    {
+        return Err("the receipt area must lie inside the page".to_string());
+    }
+    Ok(())
+}
+
+/// A new one-page PDF holding a picture of `region` of page `page_index` (0-based), as the page
+/// is shown (rotation applied). Only that area is kept, so nothing else on the scanned page
+/// goes with it; the source is only read. Used for several receipts scanned on one page.
+pub(crate) fn page_region_pdf_blocking(
+    path: &Path,
+    page_index: u32,
+    region: &PageRegion,
+) -> Result<Vec<u8>, String> {
+    check_region(region)?;
+    // Renders under the PDFium lock and releases it before the new document is built.
+    let img = render_page_rgb(path, page_index, REGION_DPI)?;
+    let (w, h) = img.dimensions();
+    let px = |f: f32, size: u32| ((f.clamp(0.0, 1.0) * size as f32).round() as u32).min(size);
+    let (x0, y0) = (px(region.x, w), px(region.y, h));
+    let (x1, y1) = (
+        px(region.x + region.width, w),
+        px(region.y + region.height, h),
+    );
+    let (cw, ch) = ((x1 - x0).max(1), (y1 - y0).max(1));
+    let crop = image::imageops::crop_imm(&img, x0.min(w - 1), y0.min(h - 1), cw, ch).to_image();
+    let (cw, ch) = crop.dimensions();
+    let to_points = |px: u32| PdfPoints::new(px as f32 * 72.0 / REGION_DPI as f32);
+
+    let pdfium = pdfium()?;
+    let _guard = lock_pdfium();
+    let mut out = pdfium
+        .create_new_pdf()
+        .map_err(|e| format!("cannot create PDF: {e}"))?;
+    let mut page = out
+        .pages_mut()
+        .create_page_at_end(PdfPagePaperSize::from_points(to_points(cw), to_points(ch)))
+        .map_err(|e| format!("cannot create page: {e}"))?;
+    page.objects_mut()
+        .create_image_object(
+            PdfPoints::ZERO,
+            PdfPoints::ZERO,
+            &image::DynamicImage::ImageRgb8(crop),
+            Some(to_points(cw)),
+            Some(to_points(ch)),
+        )
+        .map_err(|e| format!("cannot add the receipt picture: {e}"))?;
+    drop(page);
+    out.save_to_bytes()
+        .map_err(|e| format!("cannot save PDF: {e}"))
+}
+
+/// One area of a page as a new PDF, base64-encoded for `bills_archive_file`'s base64 source.
+#[tauri::command]
+pub async fn pdf_extract_page_region(
+    path: String,
+    page_index: u32,
+    region: PageRegion,
+) -> Result<String, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        page_region_pdf_blocking(Path::new(&path), page_index, &region)
+    })
+    .await
+    .map_err(|e| format!("PDF task failed: {e}"))??;
+    Ok(crate::import_archive::encode_base64(&bytes))
+}
+
+/// Pages `first_page..=last_page` (0-based) of a PDF as a new PDF, base64-encoded for
+/// `bills_archive_file`'s base64 source.
+#[tauri::command]
+pub async fn pdf_extract_page_range(
+    path: String,
+    first_page: u32,
+    last_page: u32,
+) -> Result<String, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        page_range_pdf_blocking(Path::new(&path), first_page, last_page)
+    })
+    .await
+    .map_err(|e| format!("PDF task failed: {e}"))??;
+    Ok(crate::import_archive::encode_base64(&bytes))
+}
+
 #[tauri::command]
 pub async fn pdf_extract_text(path: String) -> Result<PdfTextDocument, String> {
     tauri::async_runtime::spawn_blocking(move || extract_text_blocking(Path::new(&path)))
@@ -714,6 +853,218 @@ mod tests {
         assert!(!doc.has_text_layer);
         assert!(doc.pages[0].runs.is_empty());
         assert_eq!((doc.pages[0].width, doc.pages[0].height), (200.0, 100.0));
+    }
+
+    /// One page per label, each with that label as its only text.
+    fn make_pages_pdf(dir: &Path, name: &str, labels: &[&str]) -> PathBuf {
+        let _g = lock_pdfium();
+        let p = pdfium().unwrap();
+        let mut doc = p.create_new_pdf().unwrap();
+        let font = doc.fonts_mut().helvetica();
+        for label in labels {
+            let mut page = doc
+                .pages_mut()
+                .create_page_at_end(PdfPagePaperSize::from_points(
+                    PdfPoints::new(300.0),
+                    PdfPoints::new(400.0),
+                ))
+                .unwrap();
+            page.objects_mut()
+                .create_text_object(
+                    PdfPoints::new(20.0),
+                    PdfPoints::new(300.0),
+                    label,
+                    font,
+                    PdfPoints::new(14.0),
+                )
+                .unwrap();
+        }
+        let path = dir.join(name);
+        doc.save_to_file(&path).unwrap();
+        path
+    }
+
+    fn page_texts(path: &Path) -> Vec<String> {
+        extract_text_blocking(path)
+            .unwrap()
+            .pages
+            .iter()
+            .map(|pg| {
+                pg.runs
+                    .iter()
+                    .map(|r| r.text.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn page_range_copies_only_the_chosen_pages_and_leaves_the_source() {
+        if pdfium_or_skip("page_range_copies_only_the_chosen_pages_and_leaves_the_source").is_none()
+        {
+            return;
+        }
+        let dir = temp_dir();
+        let src = make_pages_pdf(&dir, "scan.pdf", &["Alpha", "Bravo", "Charlie"]);
+        let before = std::fs::read(&src).unwrap();
+
+        let out = page_range_pdf_blocking(&src, 1, 2).unwrap();
+        let part = dir.join("part.pdf");
+        std::fs::write(&part, &out).unwrap();
+        assert_eq!(page_texts(&part), vec!["Bravo", "Charlie"]);
+
+        let one = page_range_pdf_blocking(&src, 0, 0).unwrap();
+        let first = dir.join("first.pdf");
+        std::fs::write(&first, &one).unwrap();
+        assert_eq!(page_texts(&first), vec!["Alpha"]);
+
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            before,
+            "source must not change"
+        );
+    }
+
+    #[test]
+    fn page_range_refuses_bad_ranges() {
+        if pdfium_or_skip("page_range_refuses_bad_ranges").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        let src = make_pages_pdf(&dir, "two.pdf", &["One", "Two"]);
+        let err = page_range_pdf_blocking(&src, 0, 2).unwrap_err();
+        assert!(err.contains("out of range"), "{err}");
+        assert!(page_range_pdf_blocking(&src, 1, 0).is_err());
+        assert!(page_range_pdf_blocking(&dir.join("missing.pdf"), 0, 0).is_err());
+    }
+
+    /// One 200x100 pt page: red on the left half, blue on the right half.
+    fn make_two_colour_pdf(dir: &Path) -> PathBuf {
+        let _g = lock_pdfium();
+        let p = pdfium().unwrap();
+        let mut doc = p.create_new_pdf().unwrap();
+        let mut page = doc
+            .pages_mut()
+            .create_page_at_end(PdfPagePaperSize::from_points(
+                PdfPoints::new(200.0),
+                PdfPoints::new(100.0),
+            ))
+            .unwrap();
+        let img = image::RgbImage::from_fn(20, 10, |x, _| {
+            if x < 10 {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 0, 255])
+            }
+        });
+        page.objects_mut()
+            .create_image_object(
+                PdfPoints::ZERO,
+                PdfPoints::ZERO,
+                &image::DynamicImage::ImageRgb8(img),
+                Some(PdfPoints::new(200.0)),
+                Some(PdfPoints::new(100.0)),
+            )
+            .unwrap();
+        drop(page);
+        let path = dir.join("two-colour.pdf");
+        doc.save_to_file(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn page_region_keeps_only_that_area_of_the_page() {
+        if pdfium_or_skip("page_region_keeps_only_that_area_of_the_page").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        let src = make_two_colour_pdf(&dir);
+        let before = std::fs::read(&src).unwrap();
+        let right = PageRegion {
+            x: 0.6,
+            y: 0.1,
+            width: 0.3,
+            height: 0.8,
+        };
+
+        let out = page_region_pdf_blocking(&src, 0, &right).unwrap();
+        let part = dir.join("right.pdf");
+        std::fs::write(&part, &out).unwrap();
+        let doc = extract_text_blocking(&part).unwrap();
+        assert_eq!(doc.page_count, 1);
+        // 30% x 80% of a 200x100 pt page.
+        assert!(
+            (doc.pages[0].width - 60.0).abs() < 1.0,
+            "{}",
+            doc.pages[0].width
+        );
+        assert!(
+            (doc.pages[0].height - 80.0).abs() < 1.0,
+            "{}",
+            doc.pages[0].height
+        );
+        let img = render_page_rgb(&part, 0, 72).unwrap();
+        let blue = |p: &image::Rgb<u8>| p.0[2] > 200 && p.0[0] < 60;
+        assert!(img.pixels().all(blue), "only the blue half is kept");
+
+        assert_eq!(
+            page_region_pdf_blocking(&src, 0, &right).unwrap(),
+            out,
+            "the same area gives the same bytes, so a re-added scan is found as a duplicate"
+        );
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            before,
+            "source must not change"
+        );
+    }
+
+    #[test]
+    fn page_region_refuses_areas_outside_the_page() {
+        if pdfium_or_skip("page_region_refuses_areas_outside_the_page").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        let src = make_two_colour_pdf(&dir);
+        for bad in [
+            PageRegion {
+                x: 0.5,
+                y: 0.0,
+                width: 0.6,
+                height: 0.5,
+            },
+            PageRegion {
+                x: -0.2,
+                y: 0.0,
+                width: 0.5,
+                height: 0.5,
+            },
+            PageRegion {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.5,
+            },
+            PageRegion {
+                x: f32::NAN,
+                y: 0.0,
+                width: 0.5,
+                height: 0.5,
+            },
+        ] {
+            let err = page_region_pdf_blocking(&src, 0, &bad).unwrap_err();
+            assert!(err.contains("inside the page"), "{err}");
+        }
+        let ok = PageRegion {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+        };
+        assert!(page_region_pdf_blocking(&src, 3, &ok)
+            .unwrap_err()
+            .contains("out of range"));
     }
 
     #[test]

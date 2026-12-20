@@ -84,6 +84,15 @@ export const START_TOPICS: readonly HelpTopic[] = [
         kind: "text",
         text: "You can also add categories and payees under **Manage Entities**, on the **Categories** and **Payees** tabs. To put a category inside another one, choose its **Parent category**. A payee is the person or shop you paid or who paid you. Select an entry to see its transactions beside the list, and double-click an entry or a transaction to edit it.",
       },
+      {
+        kind: "list",
+        items: [
+          "A payee you archive leaves the **Payees** list. Under **Filters**, tick **Only archived payees** to list only the archived payees; select one and use **More actions**, **Unarchive** to use it again.",
+          "On the **Categories** and **Accounts** tabs, tick **Only closed categories** or **Only closed accounts** to list only the closed ones; select one and use **More actions**, **Reopen** to use it again.",
+          "Each payee's details say what uses it, for example **Used by 12 transactions · 2 bills**. A payee used by nothing can be deleted; one that is still used can only be archived or merged.",
+          "Under **Filters**, tick **Only possible duplicates** to list active payees that share a name (capitals, spaces and punctuation ignored), side by side, so you can merge each copy into the one to keep.",
+        ],
+      },
       { kind: "heading", text: "Move transactions to another category" },
       {
         kind: "steps",

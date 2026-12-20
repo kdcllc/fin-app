@@ -3,7 +3,7 @@
  * suggestions) or unlink, open the file, delete the record.
  */
 import { useEffect, useId, useState } from "react";
-import { ExternalLink, FolderOpen, Link2, Trash2, Unlink } from "lucide-react";
+import { ExternalLink, FolderOpen, Link2, Scissors, Trash2, Unlink } from "lucide-react";
 import {
   receiptCandidates,
   type Business,
@@ -23,7 +23,11 @@ import {
   TextInput,
 } from "../../../components";
 import { openLibraryFile, revealLibraryFile } from "../../../bill-library";
-import { rewriteReceiptsIndex } from "../../../receipt-library";
+import {
+  isSplittableReceiptFile,
+  renameReceiptFile,
+  rewriteReceiptsIndex,
+} from "../../../receipt-library";
 import { formatCents, parseCurrencyToCents } from "../../../ui-format";
 import type { OpenPage } from "../../types";
 import { fundingAccountOf, receiptLabel } from "./receipt-view";
@@ -35,13 +39,22 @@ interface Props {
   /** Reload after a change; `message` is announced when given. */
   onChanged: (message?: string) => Promise<void>;
   onOpenPage: OpenPage;
+  /** Split this receipt's file into several receipts (absent: not offered). */
+  onSplit?: (receipt: ReceiptRow) => void;
 }
 
 function errorText(e: unknown): string {
   return e instanceof Error && e.message !== "" ? e.message : String(e);
 }
 
-export function ReceiptDetail({ repos, receipt, businesses, onChanged, onOpenPage }: Props) {
+export function ReceiptDetail({
+  repos,
+  receipt,
+  businesses,
+  onChanged,
+  onOpenPage,
+  onSplit,
+}: Props) {
   const headingId = useId();
   const [payees, setPayees] = useState<Payee[]>([]);
   const [merchant, setMerchant] = useState(receipt.merchant ?? "");
@@ -65,8 +78,15 @@ export function ReceiptDetail({ repos, receipt, businesses, onChanged, onOpenPag
     let live = true;
     void (async () => {
       try {
-        const list = await repos.payees.list();
-        if (live) setPayees(list);
+        // Active payees, plus this receipt's own payee when it was archived since.
+        const list = (await repos.payees.list({ includeArchived: true })).filter(
+          (p) => !p.archived || p.id === receipt.payee_id,
+        );
+        if (live) {
+          setPayees(list);
+          // A payee deleted while this receipt was open can no longer be chosen.
+          setPayeeId((cur) => (cur === "" || list.some((p) => String(p.id) === cur) ? cur : ""));
+        }
         if (receipt.transaction_id === null) {
           const found = await receiptCandidates(repos, receipt);
           if (live) setCandidates(found);
@@ -120,6 +140,15 @@ export function ReceiptDetail({ repos, receipt, businesses, onChanged, onOpenPag
         business_id: business === "personal" ? null : Number(business),
         notes: notes.trim() === "" ? null : notes.trim(),
       });
+      // Keep the file named after the receipt: date, payee (else merchant), business and year.
+      try {
+        const { receipt: after, renamed } = await renameReceiptFile(repos, receipt.id);
+        if (renamed) {
+          return `Receipt saved; its file is now ${after.archived_path.split("/").pop() ?? ""}`;
+        }
+      } catch (e) {
+        return `Receipt saved, but its file could not be renamed: ${errorText(e)}`;
+      }
       return "Receipt saved";
     });
   }
@@ -163,6 +192,21 @@ export function ReceiptDetail({ repos, receipt, businesses, onChanged, onOpenPag
           <Button size="sm" variant="ghost" onClick={() => void openFile(true)}>
             <FolderOpen size={16} aria-hidden="true" /> Show in Folder
           </Button>
+          {onSplit !== undefined && isSplittableReceiptFile(receipt.archived_path) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || receipt.transaction_id !== null}
+              title={
+                receipt.transaction_id !== null
+                  ? "Unlink the receipt from its transaction to split it"
+                  : "The file holds several receipts: save each one separately"
+              }
+              onClick={() => onSplit(receipt)}
+            >
+              <Scissors size={16} aria-hidden="true" /> Split into Several Receipts…
+            </Button>
+          )}
         </div>
       </header>
       {receipt.pages_unread > 0 && (
@@ -185,7 +229,7 @@ export function ReceiptDetail({ repos, receipt, businesses, onChanged, onOpenPag
             <option value="">None</option>
             {payees.map((p) => (
               <option key={p.id} value={String(p.id)}>
-                {p.name}
+                {p.archived ? `${p.name} (archived)` : p.name}
               </option>
             ))}
           </Select>

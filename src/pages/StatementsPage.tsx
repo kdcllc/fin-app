@@ -372,7 +372,7 @@ export function StatementsPage({
   const [busy, setBusy] = useState(false);
   // Bumped after an import or an archive, so the import history loads again.
   const [historyRound, setHistoryRound] = useState(0);
-  const { notify: notifyTransactionChange } = useAccountChanges();
+  const { notify: notifyTransactionChange, version: changes } = useAccountChanges();
   const [committed, setCommitted] = useState(false);
   const [reconcileOffer, setReconcileOffer] = useState<{ id: number; name: string } | null>(null);
   const pdfPort = pdfPortProp ?? tauriPdfPort;
@@ -429,7 +429,8 @@ export function StatementsPage({
     return () => {
       cancelled = true;
     };
-  }, [repos, refreshKey]);
+    // `changes`: payees added, renamed, archived or deleted on another page.
+  }, [repos, refreshKey, changes]);
 
   useEffect(() => {
     mounted.current = true;

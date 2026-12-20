@@ -271,6 +271,8 @@ export const BILLS_COMMANDS = {
   writeIndex: "bills_write_index",
   openFile: "bills_open_file",
   revealFile: "bills_reveal_file",
+  renameFile: "bills_rename_file",
+  deleteFile: "bills_delete_file",
 } as const;
 
 /** `bills_archive_file` request: copy a file into the book folder under a chosen name. */
@@ -283,6 +285,22 @@ export interface BillArchiveRequest {
   folder: string[];
   /** Canonical file name; Rust adds a ` (n)` suffix on collision and never overwrites. */
   targetName: string;
+}
+
+/** `bills_rename_file` request: move a library file to a new name and folder in its area. */
+export interface BillRenameRequest {
+  /** The file now, relative to the book folder. */
+  relativePath: string;
+  area: "bills" | "insurance" | "receipts";
+  folder: string[];
+  targetName: string;
+}
+
+export interface BillRenameResult {
+  relativePath: string;
+  absolutePath: string;
+  /** False when the file already had this name and folder. */
+  renamed: boolean;
 }
 
 export interface BillArchiveResult {

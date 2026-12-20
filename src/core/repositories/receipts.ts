@@ -39,6 +39,8 @@ export interface ReceiptsRepo {
   update(id: number, patch: ReceiptPatch): Promise<ReceiptRow | null>;
   /** Link to a transaction, or unlink with null; null for an unknown receipt. */
   setTransaction(id: number, transactionId: number | null): Promise<ReceiptRow | null>;
+  /** Record where the receipt's file now is (after it was renamed or moved). */
+  setArchivedPath(id: number, archivedPath: string): Promise<ReceiptRow | null>;
   /** Remove the record (the archived file stays in the book folder). */
   delete(id: number): Promise<boolean>;
   /** Ids of every transaction some receipt documents. */
@@ -159,6 +161,17 @@ export function createReceiptsRepo(db: Database): ReceiptsRepo {
       await assertTransaction(transactionId);
       const result = await db.execute("UPDATE receipts SET transaction_id = ? WHERE id = ?", [
         transactionId,
+        id,
+      ]);
+      return result.rowsAffected > 0 ? get(id) : null;
+    },
+
+    async setArchivedPath(id, archivedPath) {
+      if (!/^receipts\/[^\\]+$/.test(archivedPath) || archivedPath.split("/").includes("..")) {
+        throw new ValidationError("A receipt file must be inside the receipts folder.");
+      }
+      const result = await db.execute("UPDATE receipts SET archived_path = ? WHERE id = ?", [
+        archivedPath,
         id,
       ]);
       return result.rowsAffected > 0 ? get(id) : null;

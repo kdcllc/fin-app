@@ -234,6 +234,15 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         };
         return clonePayee(payees[index]);
       },
+      async unarchive(id: number) {
+        const index = payees.findIndex((row) => row.id === id);
+        if (index < 0) return false;
+        payees[index] = { ...payees[index], archived: false };
+        return true;
+      },
+      async usage() {
+        return { transactions: 0, bills: 0, recurringBills: 0, insurancePolicies: 0, receipts: 0 };
+      },
       async archive(id: number) {
         const index = payees.findIndex((row) => row.id === id);
         if (index < 0) return false;
@@ -692,9 +701,24 @@ describe("EntityManagementPage", () => {
     await user.click(mergeButton);
 
     await screen.findByText("Payees merged. Reassigned 2 payments and archived the source payee.");
+    // The archived source leaves the list until archived payees are shown.
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("listbox", { name: "Payees" })).queryByRole("option", {
+          name: "ACME Power LLC",
+        }),
+      ).toBeNull(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: /^Only archived payees/ }));
     await waitFor(() =>
       expect(within(rowFor("Payees", "ACME Power LLC")).getByText(/Archived/)).toBeTruthy(),
     );
+    expect(
+      within(screen.getByRole("listbox", { name: "Payees" })).queryByRole("option", {
+        name: "Acme Power",
+      }),
+    ).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: /^Only archived payees/ }));
     // The archived payee is not offered as a merge target any more.
     await rowAction(user, "Payees", "Acme Power", "Merge into another payee");
     expect(
@@ -888,6 +912,134 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
   });
 
+  // Fails if archiving or deleting a payee is not announced: open pages (Receipts, Statements,
+  // Insurance) would keep offering it in their payee pickers.
+  it("announces a payee archive and delete", async () => {
+    const user = userEvent.setup();
+    await t.repos.payees.insert({ name: "Fabrikam Rentals" });
+    await t.repos.payees.insert({ name: "Wingtip Florist" });
+    const notify = vi.fn();
+    render(<Host onBump={() => {}} notify={notify} />);
+    await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
+    await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
+    // New payees have no activity yet, so they are listed only when asked for.
+    await user.click(screen.getByRole("checkbox", { name: "Show entities without activity" }));
+    await screen.findByRole("option", { name: "Fabrikam Rentals" });
+    await rowAction(user, "Payees", "Fabrikam Rentals", "Archive");
+    await screen.findByText("Payee archived.");
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    await rowAction(user, "Payees", "Wingtip Florist", "Delete");
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Delete payee?" })).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+    await screen.findByText("Payee deleted.");
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+  });
+
+  async function showPayees(user: ReturnType<typeof userEvent.setup>, first: string) {
+    await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
+    await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
+    await user.click(screen.getByRole("checkbox", { name: "Show entities without activity" }));
+    await screen.findByRole("option", { name: first });
+  }
+
+  const payeeNames = () =>
+    within(screen.queryByRole("listbox", { name: "Payees" }) ?? document.body)
+      .queryAllByRole("option")
+      .map((r) => r.querySelector(".entity-row__name")?.textContent);
+
+  // Fails if archived payees stay mixed into the list, or cannot be made active again.
+  it("hides archived payees until asked, and unarchives one", async () => {
+    const user = userEvent.setup();
+    await t.repos.payees.insert({ name: "Active Florist" });
+    const old = await t.repos.payees.insert({ name: "Retired Printer" });
+    await t.repos.payees.archive(old.id);
+    const notify = vi.fn();
+    render(<Host onBump={() => {}} notify={notify} />);
+    await showPayees(user, "Active Florist");
+    expect(payeeNames()).not.toContain("Retired Printer");
+    // The archived view lists only archived payees, with or without activity.
+    await user.click(screen.getByRole("checkbox", { name: "Only archived payees (1)" }));
+    await waitFor(() => expect(payeeNames()).toEqual(["Retired Printer"]));
+    expect(
+      (screen.getByRole("checkbox", { name: "Show entities without activity" }) as HTMLInputElement)
+        .disabled,
+    ).toBe(true);
+    await rowAction(user, "Payees", "Retired Printer", "Unarchive");
+    await screen.findByText("Payee unarchived.");
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    expect((await t.repos.payees.list()).map((p) => p.name)).toContain("Retired Printer");
+
+    // Active again: it leaves the archived view (now empty) and is back among the others.
+    expect(await screen.findByText("No archived payees.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show all payees" }));
+    await waitFor(() => expect(payeeNames()).toContain("Retired Printer"));
+    expect(payeeNames()).toContain("Active Florist");
+  });
+
+  // Fails if the details do not say what keeps a payee, or that an unused one can be deleted.
+  it("says what uses the selected payee", async () => {
+    const user = userEvent.setup();
+    const used = await t.repos.payees.insert({ name: "Busy Garage" });
+    await t.repos.payees.insert({ name: "Unused Bakery" });
+    const card = await t.repos.accounts.insert({ name: "Usage Card", kind: "credit" });
+    await t.repos.payments.insert({
+      payee_id: used.id,
+      account_id: card.id,
+      category_id: null,
+      date: new Date().toISOString().slice(0, 10),
+      amount_cents: 1_500,
+      memo: null,
+      source: "manual",
+    });
+    render(<Host onBump={() => {}} />);
+    await showPayees(user, "Unused Bakery");
+
+    await user.click(rowFor("Payees", "Busy Garage"));
+    expect(await screen.findByText("Used by 1 transaction")).toBeTruthy();
+    await user.click(rowFor("Payees", "Unused Bakery"));
+    expect(
+      await screen.findByText("Not used by any transaction, bill or policy: it can be deleted"),
+    ).toBeTruthy();
+  });
+
+  // Fails if copies that differ only in case or punctuation are not found together.
+  it("lists only possible duplicates, grouped, to merge them", async () => {
+    const user = userEvent.setup();
+    await t.repos.payees.insert({ name: "Blue Heron Cafe" });
+    await t.repos.payees.insert({ name: "BLUE HERON CAFE." });
+    await t.repos.payees.insert({ name: "Northwind Supply" });
+    const archivedCopy = await t.repos.payees.insert({ name: "Northwind supply" });
+    await t.repos.payees.archive(archivedCopy.id);
+    render(<Host onBump={() => {}} />);
+    await showPayees(user, "Northwind Supply");
+
+    const filter = screen.getByRole("checkbox", { name: "Only possible duplicates (1)" });
+    await user.click(filter);
+    await waitFor(() => expect(payeeNames()).toEqual(["Blue Heron Cafe", "BLUE HERON CAFE."]));
+    expect(screen.getByText("Blue Heron Cafe · 2 copies")).toBeTruthy();
+    // The two "only" views exclude each other.
+    await user.click(screen.getByRole("checkbox", { name: "Only archived payees (1)" }));
+    await waitFor(() => expect(payeeNames()).toEqual(["Northwind supply"]));
+    expect(
+      (screen.getByRole("checkbox", { name: "Only possible duplicates (1)" }) as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    await user.click(screen.getByRole("checkbox", { name: "Only possible duplicates (1)" }));
+    await waitFor(() => expect(payeeNames()).toEqual(["Blue Heron Cafe", "BLUE HERON CAFE."]));
+
+    await rowAction(user, "Payees", "BLUE HERON CAFE.", "Merge into another payee");
+    const dialog = screen.getByRole("dialog", { name: "Merge payee" });
+    await user.selectOptions(within(dialog).getByLabelText("Merge into"), "Blue Heron Cafe");
+    await user.click(within(dialog).getByRole("button", { name: "Merge payees" }));
+    expect(await screen.findByText("No possible duplicates.")).toBeTruthy();
+    expect(screen.queryByRole("listbox", { name: "Payees" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show all payees" }));
+    await waitFor(() => expect(payeeNames()).toContain("Blue Heron Cafe"));
+  });
+
   // Fails if the mounted page ignores the account version, or if the reload clears the
   // status message or the selected row.
   it("reloads for a change made elsewhere and keeps its message and selection", async () => {
@@ -925,11 +1077,20 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await screen.findByText("Account closed.");
     await waitFor(() => expect(screen.queryByRole("option", { name: "Wallet Two" })).toBeNull());
 
-    await user.click(screen.getByRole("checkbox", { name: "Show closed accounts" }));
+    // The closed view lists only closed accounts.
+    await user.click(screen.getByRole("checkbox", { name: "Only closed accounts (1)" }));
     const row = await waitFor(() => rowFor("Accounts", "Wallet Two"));
     expect(within(row).getByText(/Closed/)).toBeTruthy();
+    expect(
+      within(screen.getByRole("listbox", { name: "Accounts" }))
+        .getAllByRole("option")
+        .every((o) => /Closed/.test(o.textContent ?? "")),
+    ).toBe(true);
     await rowAction(user, "Accounts", "Wallet Two", "Reopen");
     await screen.findByText("Account reopened.");
+    // Reopened: it leaves the (now empty) closed view and is back among the open accounts.
+    expect(await screen.findByText("No closed accounts.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show all accounts" }));
     await waitFor(() =>
       expect(within(rowFor("Accounts", "Wallet Two")).queryByText(/Closed/)).toBeNull(),
     );
@@ -977,11 +1138,24 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
     await confirmClose(user, "category");
     await screen.findByText("Category closed.");
     await waitFor(() => expect(screen.queryByRole("option", { name: "Solo Cat" })).toBeNull());
-    await user.click(screen.getByRole("checkbox", { name: "Show closed categories" }));
+    // The closed view lists only closed categories.
+    await user.click(screen.getByRole("checkbox", { name: /^Only closed categories \(\d+\)$/ }));
     expect(
       within(await waitFor(() => rowFor("Categories", "Solo Cat"))).getByText(/Closed/),
     ).toBeTruthy();
+    const listed = within(screen.getByRole("listbox", { name: "Categories" }))
+      .getAllByRole("option")
+      .map((r) => r.querySelector(".entity-row__name")?.textContent);
+    expect(listed).toContain("Solo Cat");
+    expect(listed).not.toContain("Parent Cat");
+    expect(listed).not.toContain("Child Cat");
     expect((await t.repos.ledger.getAccount(solo.id))?.archived).toBe(true);
+    // Reopen from the closed view: it leaves the view and is back among the others.
+    await rowAction(user, "Categories", "Solo Cat", "Reopen");
+    await screen.findByText("Category reopened.");
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Solo Cat" })).toBeNull());
+    await user.click(screen.getByRole("checkbox", { name: /^Only closed categories/ }));
+    await screen.findByRole("option", { name: "Solo Cat" });
   });
 
   // Fails if a payee's closed default is silently hidden or other closed accounts are offered.

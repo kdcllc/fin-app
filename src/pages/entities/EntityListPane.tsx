@@ -60,10 +60,13 @@ export interface EntityListPaneProps {
   checks?: EntityListChecks;
   /** Between the header and the rows, for example the selection bar. */
   bar?: ReactNode;
+  /** Replaces the usual empty message (except "no match"), for example in a special view. */
+  emptyContent?: ReactNode;
 }
 
 function EmptyContent(props: EntityListPaneProps) {
   const { kind, emptyMode, periodLabel, allTime, query } = props;
+  if (props.emptyContent && emptyMode !== "no-match") return <>{props.emptyContent}</>;
   if (emptyMode === "no-activity") {
     return (
       <EmptyState

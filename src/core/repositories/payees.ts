@@ -26,6 +26,16 @@ function toPayee(row: PayeeRow): Payee {
   return { ...row, archived: row.archived === 1 };
 }
 
+/** Counts of rows that refer to a payee (see `payeeUsageText`). */
+export interface PayeeUsage {
+  transactions: number;
+  bills: number;
+  recurringBills: number;
+  insurancePolicies: number;
+  /** Receipts do not block a delete: their payee is cleared. */
+  receipts: number;
+}
+
 export interface PayeesRepo {
   /** Active payees by default; pass `includeArchived` for the full set. */
   list(options?: { includeArchived?: boolean }): Promise<Payee[]>;
@@ -36,6 +46,10 @@ export interface PayeesRepo {
   update(id: number, patch: PayeePatch): Promise<Payee | null>;
   /** Soft-delete: hides from default lists, keeps payment history intact. */
   archive(id: number): Promise<boolean>;
+  /** Make an archived payee active again; false for an unknown payee. */
+  unarchive(id: number): Promise<boolean>;
+  /** What refers to the payee: the rows that keep it from being deleted, and its receipts. */
+  usage(id: number): Promise<PayeeUsage>;
   /** Hard delete only when not referenced by any rows. */
   delete(id: number): Promise<boolean>;
   /**
@@ -208,6 +222,22 @@ export function createPayeesRepo(
     async archive(id) {
       const result = await db.execute("UPDATE payees SET archived = 1 WHERE id = ?", [id]);
       return result.rowsAffected > 0;
+    },
+
+    async unarchive(id) {
+      const result = await db.execute("UPDATE payees SET archived = 0 WHERE id = ?", [id]);
+      return result.rowsAffected > 0;
+    },
+
+    async usage(id) {
+      const [transactions, bills, recurringBills, insurancePolicies, receipts] = await Promise.all([
+        count("SELECT COUNT(*) AS count FROM transactions WHERE payee_id = ?", [id]),
+        count("SELECT COUNT(*) AS count FROM bills WHERE payee_id = ?", [id]),
+        count("SELECT COUNT(*) AS count FROM recurring_bills WHERE payee_id = ?", [id]),
+        count("SELECT COUNT(*) AS count FROM insurance_policies WHERE payee_id = ?", [id]),
+        count("SELECT COUNT(*) AS count FROM receipts WHERE payee_id = ?", [id]),
+      ]);
+      return { transactions, bills, recurringBills, insurancePolicies, receipts };
     },
 
     async delete(id) {

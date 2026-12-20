@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, EmptyState, InlineAlert, PageHeader } from "../../components";
 import { HelpLink } from "../../help";
 import type { InsuranceDocument, InsurancePolicy, Payee } from "../../core";
+import { useAccountChanges } from "../../account-changes";
 import type { ModulePageProps } from "../types";
 import { pagesReadText } from "./document-text";
 import { PolicyDetail } from "./PolicyDetail";
@@ -37,6 +38,8 @@ export function InsurancePage({ repos }: ModulePageProps) {
 
   const [tick, setTick] = useState(0);
   const load = useCallback((): void => setTick((n) => n + 1), []);
+  /** Payees changed on another page: reload the policy payee picker. */
+  const { version: changes } = useAccountChanges();
 
   useEffect(() => {
     let cancelled = false;
@@ -59,7 +62,7 @@ export function InsurancePage({ repos }: ModulePageProps) {
     return () => {
       cancelled = true;
     };
-  }, [repos, tick]);
+  }, [repos, tick, changes]);
 
   const current = policies.find((p) => p.id === selected) ?? null;
 

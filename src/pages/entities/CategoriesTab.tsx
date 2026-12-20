@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Checkbox, Button } from "../../components";
+import { Button, Checkbox, EmptyState } from "../../components";
 import type { Category, LedgerAccount } from "../../core";
 import type {
   CategoryGrouping,
@@ -63,6 +63,7 @@ export function CategoriesTab(props: CategoriesTabProps) {
   const { moduleTab, grouping, readOnly, uncategorized } = props;
   const grouped = moduleTab !== null && grouping !== null;
   const names = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
+  const closedCount = useMemo(() => categories.filter((c) => c.archived).length, [categories]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [checked, setChecked] = useState<ReadonlySet<number>>(new Set());
   const [seenReveal, setSeenReveal] = useState(props.revealKey);
@@ -75,7 +76,10 @@ export function CategoriesTab(props: CategoriesTabProps) {
     const map = activity.map;
     if (!map) return [];
     const list = categories
-      .filter((c) => (showClosed || !c.archived) && (grouped || map.has(c.id) || showInactive))
+      // The closed view lists only closed categories, with or without activity, in one flat list.
+      .filter((c) =>
+        showClosed ? c.archived : !c.archived && (grouped || map.has(c.id) || showInactive),
+      )
       .map((c): EntityListItem => {
         const a = map.get(c.id) ?? null;
         const info = grouping?.rows.get(c.id);
@@ -102,10 +106,15 @@ export function CategoriesTab(props: CategoriesTabProps) {
           archived: c.archived,
           count: a?.txCount ?? 0,
           totalCents: a?.totalCents ?? null,
-          group: info?.groupKey,
+          group: showClosed ? undefined : info?.groupKey,
         };
       });
-    if (grouped && uncategorized !== null && (map.has(uncategorized.id) || showInactive)) {
+    if (
+      !showClosed &&
+      grouped &&
+      uncategorized !== null &&
+      (map.has(uncategorized.id) || showInactive)
+    ) {
       const a = map.get(uncategorized.id) ?? null;
       list.push({
         id: uncategorized.id,
@@ -180,7 +189,7 @@ export function CategoriesTab(props: CategoriesTabProps) {
     ) : null;
 
   const groups = useMemo<EntityGroupView[] | undefined>(() => {
-    if (!grouped) return undefined;
+    if (!grouped || showClosed) return undefined;
     return [...grouping.groups]
       .sort((a, b) => a.rank - b.rank)
       .map((g) => ({
@@ -352,7 +361,7 @@ export function CategoriesTab(props: CategoriesTabProps) {
           children: (
             <>
               <Checkbox
-                label="Show closed categories"
+                label={`Only closed categories (${closedCount})`}
                 checked={showClosed}
                 onChange={(event) => props.onShowClosed(event.currentTarget.checked)}
               />
@@ -360,6 +369,7 @@ export function CategoriesTab(props: CategoriesTabProps) {
                 <Checkbox
                   label="Show entities without activity"
                   checked={showInactive}
+                  disabled={showClosed}
                   onChange={(event) => props.onShowInactive(event.currentTarget.checked)}
                 />
               )}
@@ -382,6 +392,12 @@ export function CategoriesTab(props: CategoriesTabProps) {
           query: props.query,
           hasEntities: categories.length > 0,
         }),
+        emptyContent: showClosed ? (
+          <EmptyState
+            title="No closed categories."
+            action={<Button onClick={() => props.onShowClosed(false)}>Show all categories</Button>}
+          />
+        ) : undefined,
         periodLabel: props.periodLabel,
         allTime: props.period.kind === "all",
         onShowAllTime: props.onShowAllTime,

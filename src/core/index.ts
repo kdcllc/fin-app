@@ -240,7 +240,8 @@ export type { AccountsRepo } from "./repositories/accounts";
 export type { CategoriesRepo } from "./repositories/categories";
 export type { ImportLogRepo } from "./repositories/import-log";
 export type { PaymentFilter, PaymentsRepo } from "./repositories/payments";
-export type { PayeesRepo } from "./repositories/payees";
+export type { PayeesRepo, PayeeUsage } from "./repositories/payees";
+export { duplicatePayeeGroups, payeeIsInUse, payeeNameKey, payeeUsageText } from "./payee-usage";
 export { statementNameKey } from "./payee-key";
 export {
   dropFundingTail,

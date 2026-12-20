@@ -118,6 +118,7 @@ export const EntityDetailsPane = forwardRef<HTMLElement, EntityDetailsPaneProps>
                   <span aria-hidden="true">…</span>
                 )}
               </p>
+              {info.note ? <p className="entity-details__note">{info.note}</p> : null}
             </div>
             <div ref={actionsRef} className="entity-details__actions">
               <Button
