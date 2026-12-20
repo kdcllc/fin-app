@@ -93,6 +93,8 @@ export interface EntityDetailsInfo {
   /** Muted text next to the kind, for example "Closed". */
   badge: string | null;
   actions: EntityDetailsActions;
+  /** One muted line under the summary, for example what still uses a payee. */
+  note?: string | null;
 }
 
 /** Slot content a tab may pass to the details pane. */

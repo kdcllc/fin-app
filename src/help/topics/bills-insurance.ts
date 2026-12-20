@@ -25,8 +25,11 @@ export const BILLS_INSURANCE_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Bills**, click **Upload bill file**, pick the payee, the month and whether it is a statement or a payment confirmation, and choose the file.",
-          "Check the amount and date the app read from the file, change them if needed, and save.",
+          "Open **Bills**, click **Upload bill file** and pick the payee.",
+          "Click **Choose files** and pick one or more files, or drag them from your file manager and drop them on the window.",
+          "Each file is listed with its kind: statement, payment confirmation or other. A file whose name says payment or confirmation starts as a payment confirmation. Change the kind in the file's row if it is wrong, and click **Remove** next to a file you added by mistake.",
+          "Click a file in the list to check it: its month and year, and the amount and dates the app read from it. Change them if needed.",
+          "Click **Save** to store every file. If a file cannot be saved, it stays in the list with the reason, and the others are saved.",
         ],
       },
       { kind: "heading", text: "Import from a folder" },
@@ -43,6 +46,11 @@ export const BILLS_INSURANCE_TOPICS: readonly HelpTopic[] = [
       {
         kind: "text",
         text: "Each folder has an **index.csv** file on the drive that lists every document, so the list stays readable without the app. The app rewrites it whenever you add, change or remove a document. Do not edit it by hand.",
+      },
+      { kind: "heading", text: "Delete a document" },
+      {
+        kind: "text",
+        text: "To delete a bill or insurance document, click **Delete** next to it. Its file is deleted from the bills or insurance folder too, on every computer that shares the book; this cannot be undone. If another document uses the same file, the file stays.",
       },
       { kind: "heading", text: "Insurance packages" },
       {

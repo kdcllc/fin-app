@@ -1,10 +1,12 @@
 /**
- * Upload a bill statement or payment file: pick payee, month and kind, read the PDF text,
- * pre-fill the fields (regex, optionally AI) with their source snippets, let the user review,
- * then store the file through `storeBillDocument`.
+ * Upload bill statement and payment files for one payee: choose or drop several files, give
+ * each its kind, month and year, read each PDF's text and pre-fill its fields (regex,
+ * optionally AI) with their source snippets, let the user review the selected file, then
+ * store every file through `storeBillDocument`.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { Upload, X } from "lucide-react";
 import { Button, Checkbox, Dialog, Field, InlineAlert, Select, TextInput } from "../../components";
 import {
   canonicalBillName,
@@ -21,6 +23,7 @@ import {
   type StoredFileInput,
 } from "../../bill-library";
 import { loadAiSettings, resolveStatementsModel } from "../../ai-settings";
+import { useFileDrop } from "../../file-drop";
 import { createOllamaProvider } from "../../llm-bridge";
 import { parseCurrencyToCents } from "../../ui-format";
 import {
@@ -29,11 +32,14 @@ import {
   centsToInputText,
   errorText,
   fileToBase64,
+  guessBillKind,
   kindLabel,
   periodOf,
 } from "./bill-ui-helpers";
 
 const NEW_PAYEE = "new";
+
+type Kind = "statement" | "payment" | "other";
 
 export interface BillUploadDialogProps {
   repos: Repositories;
@@ -41,14 +47,34 @@ export interface BillUploadDialogProps {
   initialYear: number;
   initialMonth?: number;
   onClose: () => void;
-  /** Called after a successful save; `warning` is a non-fatal problem (index file, unread text). */
+  /** Called after every file was saved; `warning` is a non-fatal problem (index file, unread text). */
   onSaved: (message: string, warning?: string) => void;
+  /** Some files were saved but others failed (the dialog stays open): refresh what shows bills. */
+  onChanged?: () => void;
 }
 
 interface AiConfig {
   baseUrl: string;
   model: string;
   numCtx: number;
+}
+
+/** One file waiting to be saved, with its own kind, period and reviewed fields. */
+interface UploadItem {
+  key: string;
+  file: StoredFileInput;
+  name: string;
+  kind: Kind;
+  month: number;
+  year: string;
+  reading: boolean;
+  readNote: string | null;
+  pageTexts: string[] | null;
+  extraction: BillExtraction | null;
+  amountText: string;
+  dueDate: string;
+  statementDate: string;
+  error: string | null;
 }
 
 function ext(name: string): string {
@@ -65,6 +91,25 @@ function Snippet({ field }: { field: ExtractedField<unknown> | null }) {
   );
 }
 
+/** The fields an extraction fills for a kind. */
+function fieldsFrom(result: BillExtraction, kind: Kind) {
+  if (kind === "statement") {
+    return {
+      amountText: centsToInputText(result.amountDue?.value ?? null),
+      dueDate: result.dueDate?.value ?? "",
+      statementDate: result.statementDate?.value ?? "",
+    };
+  }
+  if (kind === "payment") {
+    return {
+      amountText: centsToInputText(result.paymentAmount?.value ?? null),
+      dueDate: "",
+      statementDate: result.paymentDate?.value ?? "",
+    };
+  }
+  return {};
+}
+
 export function BillUploadDialog({
   repos,
   initialPayeeId = null,
@@ -72,28 +117,31 @@ export function BillUploadDialog({
   initialMonth,
   onClose,
   onSaved,
+  onChanged,
 }: BillUploadDialogProps) {
   const [payees, setPayees] = useState<Array<{ id: number; name: string }>>([]);
   const [payeeChoice, setPayeeChoice] = useState<string>(
     initialPayeeId === null ? "" : String(initialPayeeId),
   );
   const [newPayeeName, setNewPayeeName] = useState("");
-  const [year, setYear] = useState(String(initialYear));
-  const [month, setMonth] = useState(initialMonth ?? new Date().getMonth() + 1);
-  const [kind, setKind] = useState<"statement" | "payment" | "other">("statement");
-  const [file, setFile] = useState<StoredFileInput | null>(null);
-  const [fileName, setFileName] = useState("");
-  const [reading, setReading] = useState(false);
-  const [readNote, setReadNote] = useState<string | null>(null);
-  const [pageTexts, setPageTexts] = useState<string[] | null>(null);
-  const [extraction, setExtraction] = useState<BillExtraction | null>(null);
+  /** What a newly added file starts with (the last values chosen). */
+  const [defaults, setDefaults] = useState<{ kind: Kind; month: number; year: string }>({
+    kind: "statement",
+    month: initialMonth ?? new Date().getMonth() + 1,
+    year: String(initialYear),
+  });
+  const [items, setItems] = useState<UploadItem[]>([]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [ai, setAi] = useState<AiConfig | null>(null);
   const [useAi, setUseAi] = useState(false);
-  const [amountText, setAmountText] = useState("");
-  const [dueDate, setDueDate] = useState("");
-  const [statementDate, setStatementDate] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const nextKey = useRef(0);
+  /** Latest items, for async readers that finish after other edits. */
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  });
 
   useEffect(() => {
     let live = true;
@@ -117,112 +165,221 @@ export function BillUploadDialog({
     };
   }, [repos]);
 
-  function applyExtraction(result: BillExtraction, forKind: typeof kind) {
-    setExtraction(result);
-    if (forKind === "statement") {
-      setAmountText(centsToInputText(result.amountDue?.value ?? null));
-      setDueDate(result.dueDate?.value ?? "");
-      setStatementDate(result.statementDate?.value ?? "");
-    } else if (forKind === "payment") {
-      setAmountText(centsToInputText(result.paymentAmount?.value ?? null));
-      setDueDate("");
-      setStatementDate(result.paymentDate?.value ?? "");
-    }
+  const selected = items.find((i) => i.key === selectedKey) ?? null;
+  const reading = items.some((i) => i.reading);
+
+  function patch(key: string, change: Partial<UploadItem>): void {
+    setItems((list) => list.map((i) => (i.key === key ? { ...i, ...change } : i)));
   }
 
-  async function runExtraction(texts: string[], forKind: typeof kind, withAi: boolean) {
-    if (forKind === "other") {
-      setExtraction(null);
+  async function runExtraction(key: string, texts: string[], kind: Kind, withAi: boolean) {
+    if (kind === "other") {
+      patch(key, { extraction: null });
       return;
     }
     if (withAi && ai !== null) {
-      setReadNote("Reading the fields with AI…");
-      const result = await extractBillFieldsWithAi(
-        createOllamaProvider(ai.baseUrl),
-        texts,
-        forKind,
-        {
-          model: ai.model,
-          numCtx: ai.numCtx,
-        },
-      );
-      if (result.error !== null)
-        setReadNote(`AI reading failed (${result.error}); using the text read.`);
-      else setReadNote(null);
-      applyExtraction(result.fields, forKind);
+      patch(key, { readNote: "Reading the fields with AI…" });
+      const result = await extractBillFieldsWithAi(createOllamaProvider(ai.baseUrl), texts, kind, {
+        model: ai.model,
+        numCtx: ai.numCtx,
+      });
+      patch(key, {
+        readNote:
+          result.error !== null
+            ? `AI reading failed (${result.error}); using the text read.`
+            : null,
+        extraction: result.fields,
+        ...fieldsFrom(result.fields, kind),
+      });
       return;
     }
-    setReadNote(null);
-    applyExtraction(extractBillFields(texts, forKind), forKind);
+    const result = extractBillFields(texts, kind);
+    patch(key, { extraction: result, ...fieldsFrom(result, kind) });
   }
 
-  async function chooseFile() {
-    setError(null);
+  /** Read a PDF's text and pre-fill its fields; other files are entered by hand. */
+  async function readItem(key: string, path: string, kindAtStart: Kind): Promise<void> {
+    if (!/\.pdf$/i.test(path)) return;
+    patch(key, { reading: true, readNote: "Reading the text of the PDF…" });
     try {
-      const picked = await open({ multiple: false, directory: false });
-      if (typeof picked !== "string") return;
-      setFile({ path: picked });
-      setFileName(baseName(picked));
-      if (!/\.pdf$/i.test(picked)) {
-        setPageTexts(null);
-        setExtraction(null);
-        return;
-      }
-      setReading(true);
-      setReadNote("Reading the text of the PDF…");
-      const pages = await readDocumentPages(picked);
-      setReading(false);
+      const pages = await readDocumentPages(path);
       if (pages.error !== undefined) {
-        setReadNote(`Text not read: ${pages.error}. Enter the fields by hand.`);
-        setPageTexts(null);
+        patch(key, {
+          reading: false,
+          readNote: `Text not read: ${pages.error}. Enter the fields by hand.`,
+        });
         return;
       }
       const texts = pages.pages.map((p) => p.text);
-      setPageTexts(texts);
-      setReadNote(
-        pages.pagesUnread > 0
-          ? `${pages.pagesUnread} ${pages.pagesUnread === 1 ? "page" : "pages"} not read.`
-          : `Read ${pages.pageCount ?? texts.length} pages.`,
-      );
-      await runExtraction(texts, kind, useAi);
+      patch(key, {
+        reading: false,
+        pageTexts: texts,
+        readNote:
+          pages.pagesUnread > 0
+            ? `${pages.pagesUnread} ${pages.pagesUnread === 1 ? "page" : "pages"} not read.`
+            : `Read ${pages.pageCount ?? texts.length} pages.`,
+      });
+      // The kind may have been changed while the file was read.
+      const current = itemsRef.current.find((i) => i.key === key);
+      await runExtraction(key, texts, current?.kind ?? kindAtStart, useAi);
     } catch (e) {
-      setReading(false);
-      setError(errorText(e));
+      patch(key, {
+        reading: false,
+        readNote: `Text not read: ${errorText(e)}. Enter the fields by hand.`,
+      });
     }
   }
 
-  async function chooseDropped(picked: File | undefined) {
-    if (picked === undefined) return;
+  function newItem(file: StoredFileInput, name: string, note: string | null = null): UploadItem {
+    nextKey.current += 1;
+    return {
+      key: `f${nextKey.current}`,
+      file,
+      name,
+      kind: guessBillKind(name, defaults.kind),
+      month: defaults.month,
+      year: defaults.year,
+      reading: false,
+      readNote: note,
+      pageTexts: null,
+      extraction: null,
+      amountText: "",
+      dueDate: "",
+      statementDate: "",
+      error: null,
+    };
+  }
+
+  /** Add files by path (chosen or dropped in the app); a file already in the list is skipped. */
+  async function addPaths(paths: string[]): Promise<void> {
+    setError(null);
+    const have = new Set(
+      itemsRef.current.map((i) => ("path" in i.file ? i.file.path : `${i.name}`)),
+    );
+    const fresh = paths
+      .filter((p, idx) => !have.has(p) && paths.indexOf(p) === idx)
+      .map((p) => newItem({ path: p }, baseName(p)));
+    if (fresh.length === 0) return;
+    setItems((list) => [...list, ...fresh]);
+    setSelectedKey(fresh[0].key);
+    // One after another: OCR of scanned pages is heavy.
+    for (const item of fresh) {
+      await readItem(item.key, (item.file as { path: string }).path, item.kind);
+    }
+  }
+
+  async function chooseFiles() {
     setError(null);
     try {
-      setFile({ base64: await fileToBase64(picked), name: picked.name });
-      setFileName(picked.name);
-      setPageTexts(null);
-      setExtraction(null);
-      setReadNote("The text is read after saving; enter the fields by hand.");
+      const picked = await open({ multiple: true, directory: false });
+      const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
+      await addPaths(paths);
     } catch (e) {
       setError(errorText(e));
     }
   }
 
-  function changeKind(next: typeof kind) {
-    setKind(next);
-    if (pageTexts !== null) void runExtraction(pageTexts, next, useAi);
+  const dragging = useFileDrop(true, (paths) => void addPaths(paths));
+
+  /** A plain browser (no Tauri): dropped files come as bytes; their text is read after saving. */
+  async function onHtmlDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    setError(null);
+    try {
+      const fresh: UploadItem[] = [];
+      for (const f of files) {
+        fresh.push(
+          newItem(
+            { base64: await fileToBase64(f), name: f.name },
+            f.name,
+            "The text is read after saving; enter the fields by hand.",
+          ),
+        );
+      }
+      setItems((list) => [...list, ...fresh]);
+      setSelectedKey(fresh[0].key);
+    } catch (e) {
+      setError(errorText(e));
+    }
   }
 
-  const yearNumber = Number.parseInt(year, 10);
-  const targetName =
-    Number.isInteger(yearNumber) && yearNumber > 999
-      ? canonicalBillName(month, yearNumber, kind, ext(fileName))
+  function removeItem(key: string) {
+    const next = items.filter((i) => i.key !== key);
+    setItems(next);
+    if (selectedKey === key) setSelectedKey(next[0]?.key ?? null);
+  }
+
+  function changeKind(key: string, kind: Kind) {
+    const item = items.find((i) => i.key === key);
+    patch(key, { kind });
+    setDefaults((d) => ({ ...d, kind }));
+    if (item?.pageTexts) void runExtraction(key, item.pageTexts, kind, useAi);
+  }
+
+  /** The Month, Year and File kind fields edit the selected file, or the defaults. */
+  const shown = selected ?? { ...defaults, key: null };
+  function setMonth(month: number) {
+    setDefaults((d) => ({ ...d, month }));
+    if (selected) patch(selected.key, { month });
+  }
+  function setYear(year: string) {
+    setDefaults((d) => ({ ...d, year }));
+    if (selected) patch(selected.key, { year });
+  }
+  function setKind(kind: Kind) {
+    if (selected) changeKind(selected.key, kind);
+    else setDefaults((d) => ({ ...d, kind }));
+  }
+
+  function targetNameOf(item: Pick<UploadItem, "month" | "year" | "kind" | "name">): string {
+    const y = Number.parseInt(item.year, 10);
+    return Number.isInteger(y) && y > 999
+      ? canonicalBillName(item.month, y, item.kind, ext(item.name))
       : "";
+  }
+
+  /** Checks one file's entries; returns what to store, or an error message. */
+  function prepare(item: UploadItem) {
+    const y = Number.parseInt(item.year, 10);
+    if (!Number.isInteger(y) || y < 1900 || y > 2200) return "Enter a four-digit year.";
+    let cents: number | null = null;
+    if (item.kind === "statement" && item.amountText.trim() !== "") {
+      cents = parseCurrencyToCents(item.amountText);
+      if (cents === null) return "Enter the amount due as currency (for example: 45.67).";
+    }
+    let documentFields: { amountCents: number | null; docDate: string | null } | undefined;
+    if (item.kind === "payment") {
+      let paidCents: number | null = null;
+      if (item.amountText.trim() !== "") {
+        paidCents = parseCurrencyToCents(item.amountText);
+        if (paidCents === null) return "Enter the payment amount as currency (for example: 45.67).";
+      }
+      const paidDate = item.statementDate.trim();
+      if (paidDate !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(paidDate)) {
+        return "Enter the payment date as YYYY-MM-DD.";
+      }
+      documentFields = { amountCents: paidCents, docDate: paidDate === "" ? null : paidDate };
+    }
+    return {
+      period: periodOf(y, item.month),
+      fields:
+        item.kind === "statement"
+          ? {
+              amount_due_cents: cents,
+              due_date: item.dueDate === "" ? null : item.dueDate,
+              statement_date: item.statementDate === "" ? null : item.statementDate,
+              reviewed: true,
+            }
+          : undefined,
+      documentFields,
+    };
+  }
 
   async function save() {
     setError(null);
-    if (!Number.isInteger(yearNumber) || yearNumber < 1900 || yearNumber > 2200) {
-      setError("Enter a four-digit year.");
-      return;
-    }
-    if (file === null) {
+    if (items.length === 0) {
       setError("Choose a file first.");
       return;
     }
@@ -234,70 +391,93 @@ export function BillUploadDialog({
       setError("Enter a name for the new payee.");
       return;
     }
-    let cents: number | null = null;
-    if (kind === "statement" && amountText.trim() !== "") {
-      cents = parseCurrencyToCents(amountText);
-      if (cents === null) {
-        setError("Enter the amount due as currency (for example: 45.67).");
-        return;
-      }
-    }
-    let documentFields: { amountCents: number | null; docDate: string | null } | undefined;
-    if (kind === "payment") {
-      let paidCents: number | null = null;
-      if (amountText.trim() !== "") {
-        paidCents = parseCurrencyToCents(amountText);
-        if (paidCents === null) {
-          setError("Enter the payment amount as currency (for example: 45.67).");
-          return;
-        }
-      }
-      const paidDate = statementDate.trim();
-      if (paidDate !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(paidDate)) {
-        setError("Enter the payment date as YYYY-MM-DD.");
-        return;
-      }
-      documentFields = { amountCents: paidCents, docDate: paidDate === "" ? null : paidDate };
+    const prepared = items.map((item) => ({ item, ready: prepare(item) }));
+    const invalid = prepared.find((p) => typeof p.ready === "string");
+    if (invalid) {
+      setSelectedKey(invalid.item.key);
+      setError(
+        items.length > 1 ? `${invalid.item.name}: ${String(invalid.ready)}` : String(invalid.ready),
+      );
+      return;
     }
     setSaving(true);
+    let payeeId: number;
     try {
-      const payeeId =
+      payeeId =
         payeeChoice === NEW_PAYEE
           ? (await repos.payees.insert({ name: newPayeeName.trim() })).id
           : Number(payeeChoice);
-      const result = await storeBillDocument(repos, {
-        payeeId,
-        period: periodOf(yearNumber, month),
-        kind,
-        source: "upload",
-        file,
-        fields:
-          kind === "statement"
-            ? {
-                amount_due_cents: cents,
-                due_date: dueDate === "" ? null : dueDate,
-                statement_date: statementDate === "" ? null : statementDate,
-                reviewed: true,
-              }
-            : undefined,
-        documentFields,
-      });
-      const where = result.added
-        ? `Saved as ${result.archive.relativePath}.`
-        : "This file was already on the bill; nothing was added.";
-      onSaved(where, result.warning);
     } catch (e) {
-      setError(
-        e instanceof BillLibraryError
-          ? e.stage === "archive"
-            ? `The file could not be copied: ${e.message}`
-            : e.message
-          : errorText(e),
-      );
-    } finally {
       setSaving(false);
+      setError(errorText(e));
+      return;
     }
+    if (payeeChoice === NEW_PAYEE) setPayeeChoice(String(payeeId));
+    const saved: string[] = [];
+    const notes: string[] = [];
+    const warnings: string[] = [];
+    const failed: Array<{ key: string; message: string }> = [];
+    for (const { item, ready } of prepared) {
+      if (typeof ready === "string") continue;
+      try {
+        const result = await storeBillDocument(repos, {
+          payeeId,
+          period: ready.period,
+          kind: item.kind,
+          source: "upload",
+          file: item.file,
+          fields: ready.fields,
+          documentFields: ready.documentFields,
+        });
+        saved.push(item.key);
+        notes.push(
+          result.added
+            ? `Saved as ${result.archive.relativePath}.`
+            : `${item.name} was already on the bill; nothing was added.`,
+        );
+        if (result.warning)
+          warnings.push(prepared.length > 1 ? `${item.name}: ${result.warning}` : result.warning);
+      } catch (e) {
+        const message =
+          e instanceof BillLibraryError
+            ? e.stage === "archive"
+              ? `The file could not be copied: ${e.message}`
+              : e.message
+            : errorText(e);
+        failed.push({ key: item.key, message });
+      }
+    }
+    setSaving(false);
+    const warning = warnings.length > 0 ? warnings.join(" ") : undefined;
+    if (failed.length === 0) {
+      onSaved(
+        saved.length === 1
+          ? notes[0]
+          : `Saved ${saved.length} bill files. ${notes.filter((n) => !n.startsWith("Saved as")).join(" ")}`.trim(),
+        warning,
+      );
+      return;
+    }
+    // Keep only the files that failed, each with its message.
+    const failedBy = new Map(failed.map((f) => [f.key, f.message]));
+    setItems((list) =>
+      list
+        .filter((i) => failedBy.has(i.key))
+        // One file: its error shows once, below.
+        .map((i) => ({ ...i, error: items.length > 1 ? (failedBy.get(i.key) ?? null) : null })),
+    );
+    setSelectedKey(failed[0].key);
+    const failedNames = items.filter((i) => failedBy.has(i.key)).map((i) => i.name);
+    setError(
+      items.length === 1
+        ? failed[0].message
+        : `${saved.length} saved; ${failed.length} could not be saved (${failedNames.join(", ")}): ${failed[0].message}`,
+    );
+    if (saved.length > 0) onChanged?.();
   }
+
+  const kind = shown.kind;
+  const fileCount = items.length;
 
   return (
     <Dialog
@@ -309,7 +489,7 @@ export function BillUploadDialog({
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={saving || reading} onClick={() => void save()}>
-            Save bill file
+            {fileCount > 1 ? `Save ${fileCount} bill files` : "Save bill file"}
           </Button>
         </>
       }
@@ -334,9 +514,68 @@ export function BillUploadDialog({
             />
           </Field>
         )}
+        <div
+          className={`bills-upload__drop${dragging ? " bills-upload__drop--over" : ""}`}
+          data-testid="bill-drop-zone"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => void onHtmlDrop(e)}
+        >
+          <Upload size={20} aria-hidden="true" />
+          <span>{dragging ? "Drop the files to add them" : "Drop bill files here, or"}</span>
+          <Button onClick={() => void chooseFiles()}>Choose files</Button>
+        </div>
+        {fileCount > 0 && (
+          <ul className="bills-upload__files" aria-label="Files to upload">
+            {items.map((item) => (
+              <li
+                key={item.key}
+                className={`bills-upload__item${item.key === selectedKey ? " bills-upload__item--selected" : ""}`}
+              >
+                <button
+                  type="button"
+                  className="bills-upload__item-name"
+                  aria-pressed={item.key === selectedKey}
+                  aria-label={`Review ${item.name}`}
+                  onClick={() => setSelectedKey(item.key)}
+                >
+                  <span className="bills-upload__wrap">{item.name}</span>
+                  <span className="muted">
+                    {item.reading
+                      ? "Reading…"
+                      : `${MONTH_OPTIONS.find((m) => m.value === item.month)?.name ?? ""} ${item.year}`}
+                    {item.error ? " · could not be saved" : ""}
+                  </span>
+                </button>
+                <Select
+                  aria-label={`Kind of ${item.name}`}
+                  value={item.kind}
+                  onChange={(e) => changeKind(item.key, e.currentTarget.value as Kind)}
+                >
+                  <option value="statement">{kindLabel("statement")}</option>
+                  <option value="payment">{kindLabel("payment")}</option>
+                  <option value="other">{kindLabel("other")}</option>
+                </Select>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`Remove ${item.name}`}
+                  onClick={() => removeItem(item.key)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {fileCount > 1 && selected !== null && (
+          <p className="bills-upload__wrap">{`Reviewing: ${selected.name}`}</p>
+        )}
         <div className="bills-upload__row">
           <Field label="Month">
-            <Select value={String(month)} onChange={(e) => setMonth(Number(e.currentTarget.value))}>
+            <Select
+              value={String(shown.month)}
+              onChange={(e) => setMonth(Number(e.currentTarget.value))}
+            >
               {MONTH_OPTIONS.map((m) => (
                 <option key={m.value} value={String(m.value)}>
                   {m.name}
@@ -347,34 +586,24 @@ export function BillUploadDialog({
           <Field label="Year">
             <TextInput
               inputMode="numeric"
-              value={year}
+              value={shown.year}
               onChange={(e) => setYear(e.currentTarget.value)}
             />
           </Field>
         </div>
         <Field label="File kind">
-          <Select value={kind} onChange={(e) => changeKind(e.currentTarget.value as typeof kind)}>
+          <Select value={kind} onChange={(e) => setKind(e.currentTarget.value as Kind)}>
             <option value="statement">{kindLabel("statement")}</option>
             <option value="payment">{kindLabel("payment")}</option>
             <option value="other">{kindLabel("other")}</option>
           </Select>
         </Field>
-        <div className="bills-upload__file">
-          <Button onClick={() => void chooseFile()}>Choose file</Button>
-          <Field label="Or drop a file here">
-            <input
-              type="file"
-              className="ui-input"
-              onChange={(e) => void chooseDropped(e.currentTarget.files?.[0])}
-            />
-          </Field>
-          {fileName !== "" && <p className="bills-upload__wrap">{`File: ${fileName}`}</p>}
-        </div>
-        {readNote !== null && (
+        {selected?.readNote && (
           <p role="status" className="muted">
-            {readNote}
+            {selected.readNote}
           </p>
         )}
+        {selected?.error && <InlineAlert tone="error">{selected.error}</InlineAlert>}
         {ai !== null && kind !== "other" && (
           <Checkbox
             label={`Also read the fields with AI (${ai.model})`}
@@ -382,52 +611,58 @@ export function BillUploadDialog({
             onChange={(e) => {
               const next = e.currentTarget.checked;
               setUseAi(next);
-              if (pageTexts !== null) void runExtraction(pageTexts, kind, next);
+              for (const item of items) {
+                if (item.pageTexts !== null)
+                  void runExtraction(item.key, item.pageTexts, item.kind, next);
+              }
             }}
           />
         )}
-        {kind === "statement" && (
+        {selected !== null && kind === "statement" && (
           <fieldset className="bills-upload__review">
             <legend>Review the fields</legend>
             <Field label="Amount due">
               <TextInput
                 inputMode="decimal"
-                value={amountText}
-                onChange={(e) => setAmountText(e.currentTarget.value)}
+                value={selected.amountText}
+                onChange={(e) => patch(selected.key, { amountText: e.currentTarget.value })}
               />
             </Field>
-            <Snippet field={extraction?.amountDue ?? null} />
+            <Snippet field={selected.extraction?.amountDue ?? null} />
             <Field label="Due date (YYYY-MM-DD)">
-              <TextInput value={dueDate} onChange={(e) => setDueDate(e.currentTarget.value)} />
+              <TextInput
+                value={selected.dueDate}
+                onChange={(e) => patch(selected.key, { dueDate: e.currentTarget.value })}
+              />
             </Field>
-            <Snippet field={extraction?.dueDate ?? null} />
+            <Snippet field={selected.extraction?.dueDate ?? null} />
             <Field label="Statement date (YYYY-MM-DD)">
               <TextInput
-                value={statementDate}
-                onChange={(e) => setStatementDate(e.currentTarget.value)}
+                value={selected.statementDate}
+                onChange={(e) => patch(selected.key, { statementDate: e.currentTarget.value })}
               />
             </Field>
-            <Snippet field={extraction?.statementDate ?? null} />
+            <Snippet field={selected.extraction?.statementDate ?? null} />
           </fieldset>
         )}
-        {kind === "payment" && (
+        {selected !== null && kind === "payment" && (
           <fieldset className="bills-upload__review">
             <legend>Review the payment</legend>
             <Field label="Payment amount">
               <TextInput
                 inputMode="decimal"
-                value={amountText}
-                onChange={(e) => setAmountText(e.currentTarget.value)}
+                value={selected.amountText}
+                onChange={(e) => patch(selected.key, { amountText: e.currentTarget.value })}
               />
             </Field>
-            <Snippet field={extraction?.paymentAmount ?? null} />
+            <Snippet field={selected.extraction?.paymentAmount ?? null} />
             <Field label="Payment date (YYYY-MM-DD)">
               <TextInput
-                value={statementDate}
-                onChange={(e) => setStatementDate(e.currentTarget.value)}
+                value={selected.statementDate}
+                onChange={(e) => patch(selected.key, { statementDate: e.currentTarget.value })}
               />
             </Field>
-            <Snippet field={extraction?.paymentDate ?? null} />
+            <Snippet field={selected.extraction?.paymentDate ?? null} />
             <p className="muted">
               The payment file is stored with the bill; match it to the transaction from the bill
               panel.
@@ -435,8 +670,8 @@ export function BillUploadDialog({
           </fieldset>
         )}
         <p className="bills-upload__wrap">
-          {targetName !== "" && fileName !== ""
-            ? `It will be stored as ${targetName}`
+          {selected !== null && targetNameOf(selected) !== ""
+            ? `It will be stored as ${targetNameOf(selected)}`
             : "The stored name is shown once a file is chosen."}
         </p>
         {error && (

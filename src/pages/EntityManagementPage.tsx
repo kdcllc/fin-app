@@ -174,6 +174,8 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
   // The period always starts at the current year when the page mounts.
   const [period, setPeriod] = useState<EntityPeriod>({ kind: "year", year: currentYear });
   const [showInactive, setShowInactive] = useState(false);
+  const [showArchivedPayees, setShowArchivedPayees] = useState(false);
+  const [showDuplicatePayees, setShowDuplicatePayees] = useState(false);
   const [activityYears, setActivityYears] = useState<number[]>([]);
   const [activityVersion, setActivityVersion] = useState(0);
   const [activity, setActivity] = useState<ActivityState | null>(null);
@@ -367,7 +369,11 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
       }
       setPayeeForm(EMPTY_PAYEE_FORM);
     });
-    if (ok) setFormDialog(null);
+    if (ok) {
+      setFormDialog(null);
+      // Open pages with payee pickers reload their lists.
+      notifyAccountChange();
+    }
   }
 
   async function openNewAccount() {
@@ -498,6 +504,17 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
     void run(async () => {
       if (!(await repos.payees.archive(id))) throw new Error("Payee not found.");
       setStatus("Payee archived.");
+    }).then((ok) => {
+      if (ok) notifyAccountChange();
+    });
+  }
+
+  function unarchivePayee(id: number) {
+    void run(async () => {
+      if (!(await repos.payees.unarchive(id))) throw new Error("Payee not found.");
+      setStatus("Payee unarchived.");
+    }).then((ok) => {
+      if (ok) notifyAccountChange();
     });
   }
 
@@ -547,7 +564,8 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
         setStatus("Category deleted.");
       }
     });
-    if (ok && target.kind === "account") notifyAccountChange();
+    // Accounts and payees appear in pickers on other open pages.
+    if (ok && (target.kind === "account" || target.kind === "payee")) notifyAccountChange();
   }
 
   const merge = useCategoryMerge({
@@ -640,8 +658,20 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
           activity={activityView("payee")}
           showInactive={showInactive}
           onShowInactive={setShowInactive}
+          showArchived={showArchivedPayees}
+          onShowArchived={(on) => {
+            // The two "only" views exclude each other.
+            setShowArchivedPayees(on);
+            if (on) setShowDuplicatePayees(false);
+          }}
+          showDuplicates={showDuplicatePayees}
+          onShowDuplicates={(on) => {
+            setShowDuplicatePayees(on);
+            if (on) setShowArchivedPayees(false);
+          }}
           onEdit={startPayeeEdit}
           onArchive={archivePayee}
+          onUnarchive={unarchivePayee}
           onMerge={setMergeSource}
           onDelete={(id, name) => setPendingDelete({ kind: "payee", id, name })}
         />

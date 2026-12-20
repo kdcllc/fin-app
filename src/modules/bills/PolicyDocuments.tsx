@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Button, ConfirmDialog, Field, InlineAlert, TextInput } from "../../components";
 import type { DocumentPageHit, InsuranceDocument, Repositories } from "../../core";
-import { openLibraryFile, revealLibraryFile, rewriteIndexes } from "../../bill-library";
+import { openLibraryFile, removeLibraryDocument, revealLibraryFile } from "../../bill-library";
 import { pagesReadText } from "./document-text";
 
 function messageOf(e: unknown): string {
@@ -37,9 +37,11 @@ export function PolicyDocuments({
   async function remove(doc: InsuranceDocument): Promise<void> {
     setRemoving(null);
     await run(async () => {
-      await repos.insurance.removeDocument(doc.id);
-      await rewriteIndexes(repos);
+      const result = await removeLibraryDocument(repos, "insurance", doc);
       onChanged();
+      // The document is gone; say why its file stayed, if it did.
+      const note = [result.fileNote, result.indexWarning].filter(Boolean).join(" ");
+      if (!result.fileDeleted || result.indexWarning) setError(note === "" ? null : note);
     });
   }
 
@@ -77,8 +79,13 @@ export function PolicyDocuments({
               >
                 Show in folder
               </Button>
-              <Button size="sm" variant="danger" onClick={() => setRemoving(doc)}>
-                Remove
+              <Button
+                size="sm"
+                variant="danger"
+                aria-label={`Delete ${doc.original_name}`}
+                onClick={() => setRemoving(doc)}
+              >
+                Delete
               </Button>
             </li>
           ))}
@@ -86,9 +93,9 @@ export function PolicyDocuments({
       )}
       <ConfirmDialog
         open={removing !== null}
-        title="Remove document"
-        message={`Remove ${removing?.original_name ?? "this document"} from the index? The file stays in the folder.`}
-        confirmLabel="Remove"
+        title="Delete document"
+        message={`Delete ${removing?.original_name ?? "this document"}? Its file is deleted from the insurance folder too. This cannot be undone.`}
+        confirmLabel="Delete document"
         tone="danger"
         onConfirm={() => removing && void remove(removing)}
         onCancel={() => setRemoving(null)}

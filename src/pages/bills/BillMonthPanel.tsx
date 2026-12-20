@@ -15,7 +15,12 @@ import {
   TextInput,
 } from "../../components";
 import type { BillDocument, BillWithDetails, Repositories } from "../../core";
-import { openLibraryFile, revealLibraryFile, rewriteIndexes } from "../../bill-library";
+import {
+  openLibraryFile,
+  removeLibraryDocument,
+  revealLibraryFile,
+  rewriteIndexes,
+} from "../../bill-library";
 import { parseCurrencyToCents } from "../../ui-format";
 import { accountNamesFor } from "./bill-matching-data";
 import { FindPayment } from "./BillMatching";
@@ -176,13 +181,15 @@ export function BillMonthPanel({
   async function removeDocument(doc: BillDocument) {
     setPendingRemove(null);
     try {
-      await repos.bills.removeDocument(doc.id);
-      let note = `Removed ${doc.original_name} from the app. The file stays at ${doc.archived_path}.`;
-      try {
-        await rewriteIndexes(repos);
-      } catch (e) {
-        note += ` The index files could not be updated: ${errorText(e)}`;
-      }
+      const result = await removeLibraryDocument(repos, "bill", doc);
+      const note = [
+        result.fileDeleted
+          ? `Deleted ${doc.original_name} and its file.`
+          : `Deleted ${doc.original_name}. ${result.fileNote ?? ""}`.trim(),
+        result.indexWarning,
+      ]
+        .filter(Boolean)
+        .join(" ");
       onNotice(note);
       await changed();
     } catch (e) {
@@ -381,10 +388,10 @@ export function BillMonthPanel({
                       <Button
                         size="sm"
                         variant="danger"
-                        aria-label={`Remove ${doc.original_name}`}
+                        aria-label={`Delete ${doc.original_name}`}
                         onClick={() => setPendingRemove(doc)}
                       >
-                        Remove
+                        Delete
                       </Button>
                     </div>
                   </li>
@@ -396,13 +403,13 @@ export function BillMonthPanel({
 
         <ConfirmDialog
           open={pendingRemove !== null}
-          title="Remove document"
+          title="Delete document"
           message={
             pendingRemove
-              ? `Remove ${pendingRemove.original_name} from the app? The file stays in the bills folder at ${pendingRemove.archived_path}.`
+              ? `Delete ${pendingRemove.original_name}? Its file ${pendingRemove.archived_path} is deleted from the bills folder too. This cannot be undone.`
               : ""
           }
-          confirmLabel="Remove document"
+          confirmLabel="Delete document"
           tone="danger"
           onConfirm={() => {
             if (pendingRemove) void removeDocument(pendingRemove);

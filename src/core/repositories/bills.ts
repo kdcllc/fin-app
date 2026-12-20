@@ -105,6 +105,11 @@ export interface BillsRepo {
   ): Promise<{ document: BillDocument; added: boolean }>;
   /** Remove a document and its page text. */
   removeDocument(documentId: number): Promise<boolean>;
+  /**
+   * How many bill and insurance documents point at this file (identical files are stored
+   * once, so two documents can share one): its file is deleted only when none do.
+   */
+  documentsAtPath(archivedPath: string): Promise<number>;
   listDocuments(billId: number): Promise<BillDocument[]>;
   /** Bills of one calendar year with their documents and payment links. */
   listForYear(year: number): Promise<BillWithDetails[]>;
@@ -296,6 +301,15 @@ export function createBillsRepo(db: Database): BillsRepo {
     async removeDocument(documentId) {
       const result = await db.execute("DELETE FROM bill_documents WHERE id = ?", [documentId]);
       return result.rowsAffected > 0;
+    },
+
+    async documentsAtPath(archivedPath) {
+      const rows = await db.select<{ count: number }>(
+        `SELECT (SELECT COUNT(*) FROM bill_documents WHERE archived_path = ?)
+              + (SELECT COUNT(*) FROM insurance_documents WHERE archived_path = ?) AS count`,
+        [archivedPath, archivedPath],
+      );
+      return Number(rows[0]?.count ?? 0);
     },
 
     listDocuments(billId) {

@@ -65,7 +65,7 @@ describe("bills flow: upload, review, match, new files (real library code, mocke
     await user.click(await screen.findByRole("button", { name: "Upload bill file" }));
     await user.selectOptions(await screen.findByLabelText("Payee"), String(payee.id));
     await user.selectOptions(screen.getByLabelText("Month"), "March");
-    await user.click(screen.getByRole("button", { name: "Choose file" }));
+    await user.click(screen.getByRole("button", { name: "Choose files" }));
     const amount = (await screen.findByLabelText("Amount due")) as HTMLInputElement;
     await waitFor(() => expect(amount.value).toBe("123.45"));
     expect((screen.getByLabelText("Statement date (YYYY-MM-DD)") as HTMLInputElement).value).toBe(
@@ -141,7 +141,7 @@ describe("bills flow: upload, review, match, new files (real library code, mocke
     await user.click(await screen.findByRole("button", { name: "Upload bill file" }));
     await user.selectOptions(await screen.findByLabelText("Payee"), String(payee.id));
     await user.selectOptions(screen.getByLabelText("Month"), "March");
-    await user.click(screen.getByRole("button", { name: "Choose file" }));
+    await user.click(screen.getByRole("button", { name: "Choose files" }));
     await user.click(await screen.findByRole("button", { name: "Save bill file" }));
 
     const cell = await screen.findByRole("button", { name: `Bill Northwind Power March ${YEAR}` });

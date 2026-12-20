@@ -218,7 +218,8 @@ describe("Manage Entities two-pane layout", () => {
     await openList(user, "Payees");
     const filters = document.querySelector<HTMLDetailsElement>("details.entity-filters")!;
     filters.open = true;
-    within(filters).getByRole("checkbox").focus();
+    // The last filter: Tab from it leaves the Filters panel.
+    within(filters).getAllByRole("checkbox").at(-1)!.focus();
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Sort payees by" }));
     expect(filters.open).toBe(false);

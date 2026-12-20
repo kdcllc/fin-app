@@ -165,12 +165,14 @@ describe("Manage Entities period scope", () => {
 
     await user.click(screen.getByRole("menuitem", { name: "Archive" }));
     expect(await screen.findByText("Payee archived.")).toBeTruthy();
+    // An archived payee leaves the list; the archived view lists only archived payees.
+    await waitFor(() => expect(payeeRow("Idle Inc")).toBeNull());
+    await user.click(screen.getByRole("checkbox", { name: "Only archived payees (1)" }));
     await waitFor(() => expect(within(payeeRow("Idle Inc")!).getByText(/Archived/)).toBeTruthy());
-    // Sorted by name, with the ones that have activity shown among them.
     const names = within(screen.getByRole("listbox", { name: "Payees" }))
       .getAllByRole("option")
       .map((r) => r.querySelector(".entity-row__name")?.textContent);
-    expect(names).toEqual(["Acme", "Idle Inc", "Old Co"]);
+    expect(names).toEqual(["Idle Inc"]);
   });
 
   it("filters the search within the period-scoped list", async () => {

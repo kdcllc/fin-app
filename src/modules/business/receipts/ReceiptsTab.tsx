@@ -2,7 +2,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Plus } from "lucide-react";
-import type { Business, ReceiptRow, Repositories } from "../../../core";
+import {
+  suggestPageRegions,
+  type Business,
+  type ReceiptPageRange,
+  type ReceiptRow,
+  type Repositories,
+} from "../../../core";
 import {
   Button,
   DataTable,
@@ -16,9 +22,20 @@ import {
   TOAST_LONG_DURATION_MS,
   type DataTableColumn,
 } from "../../../components";
-import { addReceiptFile, RECEIPT_EXTENSIONS } from "../../../receipt-library";
+import {
+  addReceiptFile,
+  addReceiptScanParts,
+  libraryFilePath,
+  readReceiptScan,
+  splitSavedReceipt,
+  RECEIPT_EXTENSIONS,
+  type AddReceiptResult,
+  type ReceiptScan,
+} from "../../../receipt-library";
+import { useAccountChanges } from "../../../account-changes";
 import type { OpenPage } from "../../types";
 import { ReceiptDetail } from "./ReceiptDetail";
+import { ReceiptSplitDialog } from "./ReceiptSplitDialog";
 import { businessKey, defaultBusiness, receiptLabel, yearOptions } from "./receipt-view";
 
 interface Props {
@@ -45,8 +62,16 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
   const [linkFilter, setLinkFilter] = useState<LinkFilter>("all");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  /** A multi-page PDF waiting for the person to say where each receipt starts. */
+  const [splitting, setSplitting] = useState<{
+    scan: ReceiptScan;
+    mode: "add" | "split";
+    resolve: (ranges: ReceiptPageRange[] | null) => void;
+  } | null>(null);
 
   const [tick, setTick] = useState(0);
+  /** Payees (and accounts) changed on another page: reload names and pickers. */
+  const { version: changes } = useAccountChanges();
   /** A receipt to select after the next load (the last one added). */
   const preferRef = useRef<number | null>(null);
   const reload = useCallback(() => setTick((n) => n + 1), []);
@@ -79,7 +104,7 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [repos, business, year, linkFilter, search, version, tick]);
+  }, [repos, business, year, linkFilter, search, version, tick, changes]);
 
   /** The business new receipts go to: the filtered one, else the default business, else personal. */
   const target = useMemo(() => {
@@ -87,6 +112,68 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
     if (business !== "all") return businesses.find((b) => String(b.id) === business) ?? null;
     return defaultBusiness(businesses);
   }, [business, businesses]);
+
+  /** Ask where each receipt of a multi-page scan starts; null = skip the file. */
+  function askSplit(
+    scan: ReceiptScan,
+    mode: "add" | "split" = "add",
+  ): Promise<ReceiptPageRange[] | null> {
+    return new Promise((resolve) => setSplitting({ scan, mode, resolve }));
+  }
+
+  /** Split a saved receipt's file into several receipts, replacing the original record. */
+  async function splitReceipt(receipt: ReceiptRow): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      const path = await libraryFilePath(receipt.archived_path);
+      const scan = await readReceiptScan(path, receipt.original_name);
+      if (scan === null) {
+        setError("This receipt's file could not be read, so it cannot be split.");
+        return;
+      }
+      const ranges = await askSplit(scan, "split");
+      if (ranges === null) return;
+      const results = await splitSavedReceipt(repos, receipt, scan, ranges);
+      if (results.length === 0) return;
+      const problems = results
+        .filter((r) => r.warning)
+        .map((r) => `${r.receipt.original_name}: ${r.warning}`);
+      setError(problems.length > 0 ? problems.join(" · ") : null);
+      setStatus(`Split into ${results.length} receipts`);
+      preferRef.current = results[0].receipt.id;
+      reload();
+    } catch (e) {
+      setError(`Could not split the receipt: ${errorText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Add one picked file: a PDF is read once, and split when it has several pages or its one
+   * page looks like several receipts.
+   */
+  async function addOne(
+    path: string,
+    owner: { id: number; name: string } | null,
+  ): Promise<AddReceiptResult[]> {
+    const scan = await readReceiptScan(path);
+    if (scan === null) return [await addReceiptFile(repos, path, owner)];
+    const severalOnOnePage =
+      scan.pageCount === 1 && scan.pages.some((p) => suggestPageRegions(p).length > 1);
+    const ranges =
+      scan.pageCount > 1 || severalOnOnePage
+        ? await askSplit(scan)
+        : [{ first: 1, last: scan.pageCount }];
+    if (ranges === null) return [];
+    return addReceiptScanParts(repos, scan, ranges, owner);
+  }
+
+  function finishSplit(ranges: ReceiptPageRange[] | null): void {
+    splitting?.resolve(ranges);
+    setSplitting(null);
+  }
 
   async function addReceipts(): Promise<void> {
     const chosen = await open({
@@ -102,16 +189,15 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
     const problems: string[] = [];
     let added = 0;
     let lastId: number | null = null;
+    const owner = target === null ? null : { id: target.id, name: target.name };
     for (const path of paths) {
       try {
-        const result = await addReceiptFile(
-          repos,
-          path,
-          target === null ? null : { id: target.id, name: target.name },
-        );
-        if (result.added) added += 1;
-        lastId = result.receipt.id;
-        if (result.warning) problems.push(`${result.receipt.original_name}: ${result.warning}`);
+        const results = await addOne(path, owner);
+        for (const result of results) {
+          if (result.added) added += 1;
+          lastId = result.receipt.id;
+          if (result.warning) problems.push(`${result.receipt.original_name}: ${result.warning}`);
+        }
       } catch (e) {
         problems.push(`${path.split(/[\\/]/).pop() ?? path}: ${errorText(e)}`);
       }
@@ -244,6 +330,15 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
           {busy ? "Adding…" : "Add Receipts…"}
         </Button>
       </div>
+      {splitting !== null && (
+        <ReceiptSplitDialog
+          key={splitting.scan.path}
+          scan={splitting.scan}
+          mode={splitting.mode}
+          onSave={(ranges) => finishSplit(ranges)}
+          onCancel={() => finishSplit(null)}
+        />
+      )}
       {error !== null && <InlineAlert tone="warning">{error}</InlineAlert>}
       {rows === null ? (
         <Spinner label="Loading receipts…" />
@@ -280,6 +375,7 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
                 reload();
               }}
               onOpenPage={onOpenPage}
+              onSplit={(r) => void splitReceipt(r)}
             />
           )}
         </>

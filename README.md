@@ -334,7 +334,13 @@ The rest of this section describes every page in detail.
 - **Bill files** — **Upload bill file** stores a statement or payment confirmation as
   `bills/<payee>/<YYYY>/MM-YYYY-statement.<ext>` (or `-payment`) in the folder that holds the
   book, reads the amount due, due date and statement date (or the amount and date paid) for
-  review, and keeps `bills/index.csv` up to date. **Import from folder** copies an existing
+  review, and keeps `bills/index.csv` up to date. Several files can be chosen or dropped on the
+  window at once (Tauri's drag-and-drop event: the webview never receives file drops), each with
+  its own kind (guessed from the name), month and reviewed fields; a file that fails to save
+  stays listed with its reason while the others are saved. **Delete** on a bill or insurance
+  document removes its record and then its file (`bills_delete_file`: bills and insurance folders
+  only, never a link or folder; emptied folders are removed), unless another document uses the
+  same stored file. **Import from folder** copies an existing
   `<payee>/<year>/` tree under these names, never changing the originals, and lists every file it
   could not place. **Check for new files** (also on opening Bills) offers files in the `bills` and
   `insurance` folders that are not indexed yet. **Find payment** and **Match all** suggest the
@@ -522,9 +528,23 @@ The rest of this section describes every page in detail.
   (JPG, PNG) per business (or Personal): **Add Receipts…** reads each file (PDF text, OCR for
   scanned pages and photos), fills in the merchant, date and total, matches the payee, copies the
   file to `receipts/<business or Personal>/<year>/<date> <merchant>.<ext>` (never twice) and keeps
-  `receipts/index.csv` up to date. Filter by business, year and linked status, search the text,
+  `receipts/index.csv` up to date. A PDF of several pages (receipts scanned together) opens a
+  split window: each page with a picture, a **Starts a new receipt** tick (suggested: a new
+  receipt on each page unless the page has no date and the one before has no total yet) and the
+  merchant, date and total of each receipt; each part is saved as its own PDF (pages copied with
+  PDFium, the scan unchanged), or **Keep as one receipt**. A page holding several receipts gets a
+  box per receipt (drawn by hand, **Side by side** / **Top and bottom**, or suggested from where
+  the text sits, with blocks joined when one has no date and the one before no total); each box
+  is saved as a PDF picture of just that area (200 dpi) with only the text inside it, and a
+  one-page PDF whose text looks like several receipts opens the window too. Photos (PNG, JPEG)
+  work the same way: OCR finds the receipts, and each box is cut from the photo in its own format.
+  **Split into Several Receipts…** on a saved, unlinked PDF or photo receipt opens the same window
+  and replaces the record with the parts (the original file stays). Filter by business, year and linked status, search the text,
   edit a receipt's details and notes, open or reveal the file, and delete the record (the file
-  stays). A receipt suggests transactions with the same total within 7 days, the same payee first,
+  stays). Files are named after the matched payee (else the merchant read) when added, and
+  **Save Receipt** renames and moves the file to match the edited date, payee or merchant, and
+  business (`bills_rename_file`: inside `receipts/` only, same file type, never overwrites, an
+  emptied folder is removed). A receipt suggests transactions with the same total within 7 days, the same payee first,
   to **Link**. **Missing Receipts** lists a business's expense transactions for a year with no
   receipt linked (the business expense rules of Business Reports), optionally only those of $75 or
   more, with **Attach Receipt…** to store a receipt already linked to one.

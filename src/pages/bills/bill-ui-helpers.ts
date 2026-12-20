@@ -82,3 +82,13 @@ export function fileToBase64(file: File): Promise<string> {
 }
 
 export const MONTH_OPTIONS = MONTH_NAMES_LONG.map((name, i) => ({ value: i + 1, name }));
+
+/** A first guess of a file's kind from its name; the person can change it. */
+export function guessBillKind(
+  name: string,
+  fallback: "statement" | "payment" | "other",
+): "statement" | "payment" | "other" {
+  if (/pa(id|yment)|confirmation|receipt|autopay/i.test(name)) return "payment";
+  if (/statement|bill|invoice/i.test(name)) return "statement";
+  return fallback;
+}

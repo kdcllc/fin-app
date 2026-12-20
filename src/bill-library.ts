@@ -17,6 +17,8 @@ import type {
   Bill,
   BillArchiveRequest,
   BillArchiveResult,
+  BillRenameRequest,
+  BillRenameResult,
   BillDocument,
   BillDocumentKind,
   BillDocumentSource,
@@ -27,6 +29,7 @@ import type {
   LibraryScanEntry,
   PdfTextDocument,
   PdfTextPage,
+  PdfTextRun,
   Repositories,
   SourceClassification,
   SourceScanEntry,
@@ -64,6 +67,11 @@ export interface WriteIndexArgs {
 
 export function archiveFile(request: BillArchiveRequest): Promise<BillArchiveResult> {
   return invoke<BillArchiveResult>(BILLS_COMMANDS.archiveFile, { request });
+}
+
+/** Move a library file to a new name and folder in its area (never overwrites). */
+export function renameLibraryFile(request: BillRenameRequest): Promise<BillRenameResult> {
+  return invoke<BillRenameResult>(BILLS_COMMANDS.renameFile, { request });
 }
 
 export function scanSource(root: string): Promise<SourceScanEntry[]> {
@@ -119,8 +127,25 @@ function runsText(page: PdfTextPage): string {
   return lines.join("\n");
 }
 
+/** A read page with where its text sits: points from the top-left of the page as shown. */
+export interface DocumentPageLayout extends DocumentPageText {
+  width: number;
+  height: number;
+  runs: PdfTextRun[];
+}
+
+export interface DocumentLayout extends Omit<DocumentPages, "pages"> {
+  pages: DocumentPageLayout[];
+}
+
 /** Text of each page of a PDF (OCR for empty pages, capped); other file types have no pages. */
 export async function readDocumentPages(absolutePath: string): Promise<DocumentPages> {
+  const layout = await readDocumentLayout(absolutePath);
+  return { ...layout, pages: layout.pages.map((p) => ({ page_no: p.page_no, text: p.text })) };
+}
+
+/** `readDocumentPages` keeping each page's text runs and size (to read part of a page). */
+export async function readDocumentLayout(absolutePath: string): Promise<DocumentLayout> {
   if (!/\.pdf$/i.test(absolutePath)) return { pages: [], pageCount: null, pagesUnread: 0 };
   let doc: PdfTextDocument;
   try {
@@ -130,14 +155,21 @@ export async function readDocumentPages(absolutePath: string): Promise<DocumentP
     // looks fully read (UI shows `pages_unread > 0 && page_count == null` as "Text not read").
     return { pages: [], pageCount: null, pagesUnread: 1, error: messageOf(e) };
   }
-  const pages: DocumentPageText[] = [];
+  const pages: DocumentPageLayout[] = [];
   let unread = 0;
   let ocrUsed = 0;
   let ocrAvailable = true;
+  const laidOut = (page_no: number, page: PdfTextPage, text: string): DocumentPageLayout => ({
+    page_no,
+    text,
+    width: page.width,
+    height: page.height,
+    runs: page.runs,
+  });
   for (let i = 0; i < doc.pages.length; i += 1) {
     const text = runsText(doc.pages[i]);
     if (text.trim() !== "") {
-      pages.push({ page_no: i + 1, text });
+      pages.push(laidOut(i + 1, doc.pages[i], text));
       continue;
     }
     if (!ocrAvailable || ocrUsed >= MAX_OCR_PAGES) {
@@ -153,7 +185,7 @@ export async function readDocumentPages(absolutePath: string): Promise<DocumentP
       });
       const ocrText = runsText(ocr);
       if (ocrText.trim() === "") unread += 1;
-      else pages.push({ page_no: i + 1, text: ocrText });
+      else pages.push(laidOut(i + 1, ocr, ocrText));
     } catch {
       ocrAvailable = false;
       unread += 1;
@@ -178,6 +210,51 @@ export async function rewriteInsuranceIndex(repos: Pick<Repositories, "insurance
 }
 
 /** Rewrite both index files; for callers that edit or delete documents. */
+export interface RemovedDocument {
+  /** The file was deleted from the book folder. */
+  fileDeleted: boolean;
+  /** Why the file stayed, when it did (still used by another document, or could not be deleted). */
+  fileNote?: string;
+  /** The index files could not be rewritten. */
+  indexWarning?: string;
+}
+
+/**
+ * Remove a bill or insurance document, then delete its file from the book folder unless
+ * another document still uses the same file. The record goes first: when the file cannot be
+ * deleted, the note says so and the file stays. Rewrites the index files.
+ */
+export async function removeLibraryDocument(
+  repos: Pick<Repositories, "bills" | "insurance">,
+  owner: "bill" | "insurance",
+  doc: { id: number; archived_path: string },
+): Promise<RemovedDocument> {
+  const removed =
+    owner === "bill"
+      ? await repos.bills.removeDocument(doc.id)
+      : await repos.insurance.removeDocument(doc.id);
+  if (!removed) throw new Error("That document no longer exists.");
+  const out: RemovedDocument = { fileDeleted: false };
+  if ((await repos.bills.documentsAtPath(doc.archived_path)) > 0) {
+    out.fileNote = "The file stays: another document uses the same file.";
+  } else {
+    try {
+      out.fileDeleted = await invoke<boolean>(BILLS_COMMANDS.deleteFile, {
+        relativePath: doc.archived_path,
+      });
+      if (!out.fileDeleted) out.fileNote = "The file was already gone.";
+    } catch (e) {
+      out.fileNote = `The file could not be deleted and stays at ${doc.archived_path}: ${messageOf(e)}`;
+    }
+  }
+  try {
+    await rewriteIndexes(repos);
+  } catch (e) {
+    out.indexWarning = `The index files could not be updated: ${messageOf(e)}`;
+  }
+  return out;
+}
+
 export async function rewriteIndexes(
   repos: Pick<Repositories, "bills" | "insurance">,
 ): Promise<void> {

@@ -25,6 +25,7 @@ mod pdf;
 #[cfg(test)]
 mod pdf_fixtures_tests;
 mod readonly_sql;
+mod receipt_image;
 mod report_csv;
 mod report_pdf;
 mod report_xlsx;
@@ -248,6 +249,10 @@ pub fn run() {
             statement_file::read_statement_file,
             pdf::pdf_extract_text,
             pdf::pdf_render_page,
+            pdf::pdf_extract_page_range,
+            pdf::pdf_extract_page_region,
+            receipt_image::image_preview_png,
+            receipt_image::image_extract_region,
             ocr::ocr_models_status,
             ocr::ocr_models_download,
             ocr::ocr_pdf_page,
@@ -260,6 +265,9 @@ pub fn run() {
             bill_files::bills_write_index,
             bill_files::bills_open_file,
             bill_files::bills_reveal_file,
+            bill_files::bills_library_file_path,
+            bill_files::bills_rename_file,
+            bill_files::bills_delete_file,
             archive_files::rename_archived_statements,
             archive_files::delete_invoice_files,
             llm_ollama::llm_status,

@@ -344,15 +344,58 @@
   gap: var(--space-3);
 }
 
-.bills-upload__file {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+.bills-upload__drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  justify-items: start;
+  padding: var(--space-4);
+  color: var(--color-text-muted);
+  border: 2px dashed var(--color-border);
+  border-radius: var(--radius-md);
 }
 
-.bills-upload__file .ui-field {
-  width: 100%;
+.bills-upload__drop--over {
+  color: var(--color-text);
+  border-color: var(--color-accent);
+  background: var(--color-surface-sunken);
+}
+
+.bills-upload__files {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 14rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.bills-upload__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 11rem) auto;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.bills-upload__item--selected {
+  border-color: var(--color-accent);
+}
+
+.bills-upload__item-name {
+  display: grid;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
 
 .bills-upload__wrap {

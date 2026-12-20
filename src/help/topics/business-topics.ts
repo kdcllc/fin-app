@@ -174,7 +174,11 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
         items: [
           "Open **Receipts** and choose the business in **Business**. New receipts go to that business, or to your default business when **All** is chosen.",
           "Click **Add Receipts…** and choose PDF files or photos (JPG or PNG). The app reads each one and fills in the merchant, date and total.",
-          "Click a receipt to check those details against the file. Add the business purpose in **Notes**, then click **Save Receipt**.",
+          "If a PDF has more than one page, for example several receipts scanned together, a window shows each page with **Starts a new receipt** ticked where the app thinks a receipt begins. Each page starts a receipt unless it has no date and the receipt before it has no total yet. Check the merchant, date and total shown for each receipt, change the ticks, then click **Save receipts**. Each receipt is saved as its own PDF; your scanned file is not changed. Click **Keep as one receipt** to store the PDF whole, or **Skip this file**.",
+          "If one page holds several receipts, click **Several receipts on this page** and drag a box around each receipt, or click **Side by side** or **Top and bottom**. When the app can tell the receipts apart from their text, the boxes are already drawn (also for a one-page PDF), and **Suggest boxes** draws them again. Each box is saved as its own receipt with only the text inside it. Click **One receipt on this page** to remove the boxes.",
+          "A photo (JPG or PNG) of several receipts opens the same window when the receipts can be told apart, and each box is saved as its own picture.",
+          "Already added a scan or photo that holds several receipts? Select it and click **Split into Several Receipts…**. The receipts you mark replace it in the list; the original file stays in the folder. Unlink the receipt from its transaction first.",
+          "Click a receipt to check those details against the file. Add the business purpose in **Notes**, then click **Save Receipt**. The file is renamed to match, for example **2026-04-02 Blue Heron Cafe.pdf**: the date, then the payee (or the merchant when no payee is set). A changed business or year moves it to that folder.",
         ],
       },
       {

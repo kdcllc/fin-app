@@ -164,7 +164,7 @@ describe("Bills UI", () => {
         onSaved={onSaved}
       />,
     );
-    await user.click(await screen.findByRole("button", { name: "Choose file" }));
+    await user.click(await screen.findByRole("button", { name: "Choose files" }));
     const amount = (await screen.findByLabelText("Amount due")) as HTMLInputElement;
     await waitFor(() => expect(amount.value).toBe("123.45"));
     expect((screen.getByLabelText("Due date (YYYY-MM-DD)") as HTMLInputElement).value).toBe(
@@ -206,7 +206,7 @@ describe("Bills UI", () => {
         onSaved={() => undefined}
       />,
     );
-    await user.click(await screen.findByRole("button", { name: "Choose file" }));
+    await user.click(await screen.findByRole("button", { name: "Choose files" }));
     await user.click(await screen.findByRole("button", { name: "Save bill file" }));
     expect(await screen.findByText(/The file could not be copied: disk full/)).toBeTruthy();
   });
@@ -441,14 +441,26 @@ describe("Bills UI", () => {
     await user.click(screen.getByRole("button", { name: "Show scan-one.pdf in folder" }));
     expect(mocks.revealLibraryFile).toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Remove scan-one.pdf" }));
-    await user.click(await screen.findByRole("button", { name: "Remove document" }));
+    await user.click(screen.getByRole("button", { name: "Delete scan-one.pdf" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete document" });
+    expect(confirm.textContent).toMatch(/is deleted from the bills folder too/);
+    mocks.invoke.mockImplementation(async (cmd: string) =>
+      cmd === "bills_delete_file" ? true : undefined,
+    );
+    await user.click(within(confirm).getByRole("button", { name: "Delete document" }));
     await waitFor(async () =>
       expect((await t.repos.bills.listDocuments(bill.id)).map((d) => d.original_name)).toEqual([
         "paid.pdf",
       ]),
     );
-    expect(mocks.rewriteIndexes).toHaveBeenCalled();
+    // Its file is deleted with it, and the index files are rewritten.
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("bills_delete_file", {
+        relativePath: "bills/Northwind Power/2026/03-2026-statement.pdf",
+      }),
+    );
+    expect(mocks.invoke.mock.calls.some((c) => c[0] === "bills_write_index")).toBe(true);
+    expect(await screen.findByText(/Deleted scan-one\.pdf and its file\./)).toBeTruthy();
   });
 
   it("backfill wizard: counts add up, unrecognised files must be assigned or left out, report lists left-out", async () => {
@@ -594,7 +606,7 @@ describe("Bills UI", () => {
       />,
     );
     await user.selectOptions(await screen.findByLabelText("File kind"), "payment");
-    await user.click(await screen.findByRole("button", { name: "Choose file" }));
+    await user.click(await screen.findByRole("button", { name: "Choose files" }));
     const amount = (await screen.findByLabelText("Payment amount")) as HTMLInputElement;
     await waitFor(() => expect(amount.value).toBe("45.67"));
     const date = screen.getByLabelText("Payment date (YYYY-MM-DD)") as HTMLInputElement;
