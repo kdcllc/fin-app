@@ -21,12 +21,20 @@ $15 USD, stop by 11:00 AM Eastern). The user confirmed the four plan choices
   (the name-collision test forbids a second `TaxTreatment` in src/core); its list is `INVESTMENT_TAX_TREATMENTS`.
 - Agent runs used: 4 of 20 (2 implementers, 2 evaluators), about 0.75M agent tokens.
 
+- Task 03 (operations), 2026-12-21 evening: `src/core/investments.ts` (brokerage and
+  holding accounts; buy, sell FIFO/specific/average, dividend, interest, reinvested
+  dividend, capital gain distribution, return of capital, stock split, fee, transfer in
+  kind; `rebuildLots`, `updateInvestmentTransaction`, `deleteInvestmentTransaction`,
+  `holdings`, `marketValue`, `unrealizedGain`), quantity rules in `ledger.ts`, lots repo
+  additions; 35 tests in `tests/core/investments-*.test.ts`. Plan check, build, review
+  (one structural fix: average-cost pool re-spread), recheck PASS. 5 agent runs, ~1.07M tokens.
+
 ## Next (resume here)
 
 1. If CI's "Lint, Typecheck, and Vitest" is red on the task 02 commit, fix that first.
 2. Finish /feature Phase 2 bookkeeping: run the Searches with `terminal`, fill Consumers,
    Phase 3 goal evaluation, then the run/token estimate to the user (CLAUDE.md limits).
-3. Task 03 (core operations), task 04 (UI module), task 05 (tests, 0.31.0 notes).
+3. Task 04 (UI module), task 05 (end-to-end tests, 0.31.0 notes).
    No version bump yet. No merge without the user's word.
 
 ## Follow-ups from evaluations (carry into tasks 03-05)
@@ -43,3 +51,16 @@ $15 USD, stop by 11:00 AM Eastern). The user confirmed the four plan choices
 - `lots.assign` rejects negative `cost_cents` though the SQL allows it; revisit if needed.
 - No date-format checks on `prices.date` / `lots.open_date`; `investment_accounts` kind and
   retirement_type pairing is enforced in the repository.
+
+## Notes from task 03 review (carry into task 04)
+
+- `lots.cost_cents` is adjusted basis (return of capital and average-cost re-spread change
+  it), not purchase price: a screen showing purchase cost must read the opening split.
+- Specific-lot choices are inferred on edit (a sale counts as specific when its lots differ
+  from FIFO); a specific pick that equals FIFO is not kept if a backdated buy appears later.
+  Task 04's sell editor should say so or store choices.
+- A sale with zero basis sold for $0 net would be read as a reverse split on rebuild; rare.
+- Generic register edit, proposals and payments paths refuse investment transactions;
+  task 04 needs its own edit dialog that calls `updateInvestmentTransaction`.
+- `getRegister` on holding accounts and `holdings()` replay per row/account: fine for
+  phase 1, revisit if large books feel slow.

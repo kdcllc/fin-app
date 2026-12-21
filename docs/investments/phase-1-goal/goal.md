@@ -82,6 +82,6 @@ To be filled at resume from the searches above.
 |---|-----------|-------|------------|-------|
 | 01 | `01-schema.md` | SQLite migration | — | built, evaluated PASS (with notes) |
 | 02 | `02-core-contract.md` | TypeScript core | 01 | built, evaluated PASS (with notes); vitest runs in CI |
-| 03 | `03-core-operations.md` | TypeScript core | 02 | not started |
+| 03 | `03-core-operations.md` | TypeScript core | 02 | built, evaluated PASS after one fix; CI green |
 | 04 | `04-ui-module.md` | React UI | 03 | not started |
 | 05 | `05-tests-release.md` | tests, release | all | not started |
