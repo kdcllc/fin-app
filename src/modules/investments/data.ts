@@ -25,11 +25,11 @@ export async function listBrokerages(repos: Repositories): Promise<Brokerage[]> 
   return out;
 }
 
-/** True when any brokerage exists (the module's `isActive`). */
+/** True when any open (not archived) brokerage exists (the module's `isActive`). */
 export async function hasBrokerage(repos: Repositories): Promise<boolean> {
   if (repos.investmentAccounts === undefined) return false;
   for (const account of await repos.ledger.listAccounts()) {
-    if (account.type !== "ASSET" || !account.placeholder) continue;
+    if (account.type !== "ASSET" || !account.placeholder || account.archived) continue;
     if ((await repos.investmentAccounts.get(account.id)) !== null) return true;
   }
   return false;

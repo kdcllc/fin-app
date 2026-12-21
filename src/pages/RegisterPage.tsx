@@ -401,7 +401,9 @@ export function RegisterPage({
             priceScale: c.price_scale,
           });
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        if (!cancelled) setError(toUiErrorMessage(e));
+      });
     return () => {
       cancelled = true;
     };
@@ -1742,6 +1744,11 @@ export function RegisterPage({
                         title="No transactions in the shown dates"
                         description="This account has transactions on other dates."
                         action={<Button onClick={showAllDates}>Show all dates</Button>}
+                      />
+                    ) : isHolding ? (
+                      <EmptyState
+                        title="No transactions"
+                        description="Investment transactions are recorded from Investments › Portfolio."
                       />
                     ) : (
                       <EmptyState

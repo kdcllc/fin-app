@@ -105,7 +105,41 @@ describe("register on a holding account", () => {
   });
 });
 
+describe("an empty holding account", () => {
+  it("points to Portfolio instead of offering the hidden entry row", async () => {
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    const c = await t.repos.commodities.create({
+      kind: "stock",
+      name: "Example Corp",
+      symbol: "EXA",
+    });
+    const holding = await addHolding(t.repos, b.account.id, c.id);
+    render(<RegisterPage repos={t.repos} initialAccountId={holding.id} />);
+    await screen.findByText("Investment transactions are recorded from Investments › Portfolio.");
+    // Only the toolbar's disabled button remains; the empty state offers none.
+    const adds = screen.queryAllByRole("button", { name: "Add transaction" });
+    expect(adds.every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect(screen.queryByText(/Add a transaction in the entry row/)).toBeNull();
+  });
+});
+
 describe("a book without investments", () => {
+  it("treats a book whose only brokerage is archived as having no investments", async () => {
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    await t.repos.ledger.updateAccount(b.account.id, { archived: true });
+    expect(await investmentsModule.isActive(t.repos)).toBe(false);
+    const active = new Set(
+      (await investmentsModule.isActive(t.repos)) ? [investmentsModule.id] : [],
+    );
+    expect(sidebarGroups(active).map((g) => g.label)).not.toContain("Investments");
+  });
+
   it("has no Investments nav group, an unchanged register and no dashboard card", async () => {
     const bank = await addAccount(t, "Main Checking", "ASSET");
     expect(await investmentsModule.isActive(t.repos)).toBe(false);
