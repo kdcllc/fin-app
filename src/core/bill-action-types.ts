@@ -20,6 +20,11 @@ export interface BillAction {
   payee: BillActionPayee;
   /** Bill month, `YYYY-MM`; the bill is created when the payee has none for it. */
   period: string;
+  /**
+   * The bill chosen when the card was prepared (a month can hold several); null = the month's
+   * only bill, or a new one. Re-chosen by `chooseBillForDocument` when it is gone.
+   */
+  billId?: number | null;
   /** Filled only where the bill has no value yet. */
   amountDueCents: number | null;
   dueDate: string | null;

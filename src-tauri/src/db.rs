@@ -105,6 +105,11 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     (29, include_str!("../migrations/0029_invoice_donations.sql")),
     (30, include_str!("../migrations/0030_outlook_shared.sql")),
     (31, include_str!("../migrations/0031_receipts.sql")),
+    (32, include_str!("../migrations/0032_book_settings.sql")),
+    (
+        33,
+        include_str!("../migrations/0033_bills_per_statement.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1168,7 +1173,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0031).
+    /// Tables after all shipped migrations (0001–0033).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1179,6 +1184,7 @@ mod tests {
         "bill_match_ignores",
         "bill_payment_links",
         "bills",
+        "book_settings",
         "business_accounts",
         "business_category_rules",
         "business_deposit_accounts",
@@ -1334,7 +1340,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 31, "latest migration should be version 31");
+        assert_eq!(LATEST_VERSION, 33, "latest migration should be version 33");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -1406,8 +1412,12 @@ mod tests {
         let book = TempBook::new("orphan-tx");
         let state = open_session(&book.path_str());
         let insert = |name: &str| {
-            db_execute_impl(&state, "INSERT INTO payees (name) VALUES (?)", &[json!(name)])
-                .expect("insert payee")
+            db_execute_impl(
+                &state,
+                "INSERT INTO payees (name) VALUES (?)",
+                &[json!(name)],
+            )
+            .expect("insert payee")
         };
         db_execute_impl(&state, "BEGIN IMMEDIATE", &[]).expect("begin");
         insert("half-done");

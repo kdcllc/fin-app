@@ -3,6 +3,23 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.30.0] - 2026-12-20
+
+### What's new
+- **Open a shared book from Settings.** **Settings → Shared book** now has **Open a shared book…** and **Switch to a local book…**, whether the open book is local or shared. Pick the folder, confirm, and fin-app closes the current book (saving a shared one to the share first) and opens the other one, with no restart. If **Move book to shared location…** finds a book already in that folder, it offers **Open that shared book instead**.
+- **Reopen your last shared book.** fin-app remembers the last shared book on each computer. The first screen and **Settings → Shared book** offer **Reopen shared book** with its location, so you never have to edit a settings file to get back to it.
+- **Settings travel with the book.** The default year, backup settings (on or off, how often, how many to keep, and when the last backup ran), and the theme and density are now saved in the book, so every computer that opens it uses the same ones. Outlook's application ID and connected accounts, in the book since 0.27.0, now come only from the book, never from a copy kept on one computer. The book location, the AI assistant settings and the window size stay on each computer. The first time this version opens a book, it copies that computer's current settings into it; after that the book's settings win. A book opened read-only never changes them.
+
+### Fixes
+- **A shared book replaced outside fin-app no longer overwrites your work.** If the shared `fin-app.db` was replaced by another file (for example, a backup copied over it), opening the book used to replace this computer's copy without a word. fin-app now keeps this computer's last saved copy in the shared folder's `conflicts` folder first (or on this computer if the share can't be written), and the status bar says where. A normal hand-over between computers does not do this: fin-app now writes a small `fin-app.db.lastwrite.json` file next to the book after each save so it can tell the two apart. Don't delete that file.
+- **Two bills from one payee in the same month.** When a payee bills you twice in a month (two statements on different days), uploading the second statement used to replace the first one's amount due, due date and statement date. Each statement now becomes its own bill: the month's cell on **Bills** shows both, each with its own status, the panel under the grid has a **Bill** button for each, and uploading a payment for that month asks which bill it pays (it picks the one whose amount matches). A statement with the same date as an existing bill still joins that bill.
+- **Card purchases no longer make a new payee every time.** A card statement line often reads like `Shop.com*7Q2XK91 City ST`, with a new reference on each charge, and importing used the whole line as a new payee, so one shop ended up as many payees that came back after you deleted them. Import now names a new payee after the shop part before the `*` (or after it for tags such as `SQ *` and `TST*`), and a line now matches the payee you already have for that shop, such as **Shop** or **Shop.com**, whatever reference and place follow.
+- **Find and merge those copies in Manage Entities.** **Only possible duplicates** now also lists payees whose names differ only by that reference and place, or by an ending such as `.com`, `Inc` or `LLC`, so you can merge them into the one to keep. Typing in **Search payees** now finds any active payee, not only those with transactions in the period shown, so a payee whose transactions you moved elsewhere can still be found and deleted.
+- **"Choose another book" asks first.** On the screen shown while a shared book opens, **Choose another book** now asks before leaving the shared book, and the book can be reopened later from the first screen or Settings.
+
+### Upgrade note
+- **This version upgrades your book** (it adds a place for the shared settings and lets a payee have several bills in one month). Once it has opened a shared book, the other computers need this version too before they can edit it; until then they open it read-only. Update every computer that uses the shared book.
+
 ## [0.29.0] - 2026-12-20
 
 ### What's new

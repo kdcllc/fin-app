@@ -16,6 +16,9 @@ export function BillStatusMarker({ status }: { status: BillMonthStatus }) {
           <Money cents={status.amountDueCents} />
         </>
       )}
+      {status.statementDate ? (
+        <span className="bills-status__docs">{` ${status.statementDate}`}</span>
+      ) : null}
       <span className="bills-status__docs">{` ${docs} ${docs === 1 ? "doc" : "docs"}`}</span>
     </span>
   );

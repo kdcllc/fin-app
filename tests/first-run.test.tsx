@@ -34,6 +34,25 @@ describe("FirstRun", () => {
     expect(screen.getByRole("button", { name: "Choose a folder…" })).toBeTruthy();
   });
 
+  it("shows Reopen shared book only when a last shared path is set", async () => {
+    const onChooseShared = vi.fn<(p: string) => Promise<void>>(async () => {});
+    const { unmount } = render(
+      <FirstRun onChoose={vi.fn(async () => {})} onChooseShared={onChooseShared} />,
+    );
+    expect(screen.queryByRole("button", { name: "Reopen shared book" })).toBeNull();
+    unmount();
+    render(
+      <FirstRun
+        onChoose={vi.fn(async () => {})}
+        onChooseShared={onChooseShared}
+        lastSharedPath="/mnt/invented/fin-app.db"
+      />,
+    );
+    expect(screen.getByText("/mnt/invented/fin-app.db")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Reopen shared book" }));
+    await waitFor(() => expect(onChooseShared).toHaveBeenCalledWith("/mnt/invented/fin-app.db"));
+  });
+
   it("announces Opening your book… while the choice is pending", async () => {
     let finish!: () => void;
     const onChoose = vi.fn(

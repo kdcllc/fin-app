@@ -215,3 +215,53 @@ describe("sharing through the book", () => {
     expect(await t.repos.outlook.get(businessId)).toBeNull();
   });
 });
+
+describe("one copy, in the book", () => {
+  const OTHER_BOOK = "/mnt/elsewhere/fin-app.db";
+
+  it("opening the same book under another path still shows its connection (characterization)", async () => {
+    keyring.set(CONN, "token-from-a");
+    await setOutlookClientId(CLIENT);
+    await saveOutlookConnection(outlookKey(BOOK, businessId), {
+      connectionId: CONN,
+      address: "pat@example.com",
+      name: "Pat",
+    });
+
+    // The incident: settings re-pointed at the same book under a new path.
+    mem.data.set("bookPath", OTHER_BOOK);
+    const settings = await loadOutlookSettings();
+
+    expect(settings.clientId).toBe(CLIENT);
+    expect(settings.connections[outlookKey(OTHER_BOOK, businessId)]).toEqual({
+      connectionId: CONN,
+      address: "pat@example.com",
+      name: "Pat",
+    });
+    expect(settings.connections[outlookKey(BOOK, businessId)]).toBeUndefined();
+  });
+
+  it("connecting and disconnecting write the book tables only, never a path-keyed local copy", async () => {
+    await setOutlookClientId(CLIENT);
+    await saveOutlookConnection(outlookKey(BOOK, businessId), {
+      connectionId: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    expect(mem.data.get("outlook")).toBeUndefined();
+    expect((await loadOutlookSettings()).connections[outlookKey(BOOK, businessId)]).toBeDefined();
+
+    await saveOutlookConnection(outlookKey(BOOK, businessId), null);
+    expect(mem.data.get("outlook")).toBeUndefined();
+    expect(await t.repos.outlook.get(businessId)).toBeNull();
+    expect((await loadOutlookSettings()).connections).toEqual({});
+  });
+
+  it("the client ID comes from the book alone once one is open", async () => {
+    mem.data.set("outlook", { clientId: CLIENT, connections: {} });
+    await loadOutlookSettings(); // one-time import copies it into the book
+    expect(await t.repos.outlook.getClientId()).toBe(CLIENT);
+    await setOutlookClientId(null);
+    expect((await loadOutlookSettings()).clientId).toBeNull();
+  });
+});

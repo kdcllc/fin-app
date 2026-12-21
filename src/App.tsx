@@ -34,6 +34,13 @@ import { RegisterPage } from "./pages/RegisterPage";
 import { SearchPage } from "./pages/SearchPage";
 import { ReconcilePage } from "./pages/ReconcilePage";
 import { startStatementArchiveRenames } from "./statement-archive-renames";
+import {
+  BookReadOnlyError,
+  hasBookKeys,
+  mergeBookSettings,
+  saveBookSettings,
+  splitSettingsPatch,
+} from "./book-settings";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
 import { SharedBookGate } from "./SharedBookGate";
 import { SharedStatusBar } from "./SharedStatusBar";
@@ -77,7 +84,7 @@ import "./App.css";
 
 type Phase =
   | { kind: "loading" }
-  | { kind: "first-run" }
+  | { kind: "first-run"; lastSharedPath: string | null }
   | { kind: "shared-gate"; sharedPath: string }
   | { kind: "error"; message: string }
   | {
@@ -96,11 +103,36 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** The part of the settings that lives in the book. */
+function bookPart(settings: AppSettings) {
+  return {
+    defaultYear: settings.defaultYear,
+    backups: settings.backups,
+    ui: settings.ui ?? DEFAULT_UI_PREFERENCES,
+  };
+}
+
+/**
+ * This computer's settings with the open book's year, backups and appearance laid over them (and
+ * the theme remembered locally for screens shown before a book is open). Never throws.
+ */
+function openedSettings(
+  local: AppSettings,
+  repos: Repositories,
+  readOnly: boolean,
+): Promise<AppSettings> {
+  return mergeBookSettings(local, repos, {
+    readOnly,
+    cacheUi: (ui) => updateSettings({ ui }),
+  });
+}
+
 let scheduledBackupSessionStarted = false;
 let updateCheckSessionStarted = false;
 
 function triggerScheduledBackupOnce(
   settings: AppSettings,
+  repos: Repositories,
   callbacks: {
     onFailure: (message: string) => void;
     onSettingsRefresh: (settings: AppSettings) => void;
@@ -110,16 +142,26 @@ function triggerScheduledBackupOnce(
     return;
   }
   scheduledBackupSessionStarted = true;
-  void runScheduledBackupIfDue(settings).then(async (outcome) => {
+  // The last backup time goes to the book, so every computer sharing it sees one value.
+  const recordBackup = async (backups: AppSettings["backups"]) => {
+    if (!(await saveBookSettings(repos, { backups }, { readOnly: false }))) {
+      await updateSettings({ backups });
+    }
+  };
+  void runScheduledBackupIfDue(settings, { recordBackup }).then(async (outcome) => {
     if (outcome.status === "failed") {
       callbacks.onFailure(outcome.error);
       return;
     }
     if (outcome.status === "ran") {
-      const fresh = await loadSettings();
-      callbacks.onSettingsRefresh(fresh);
+      callbacks.onSettingsRefresh(await openedSettings(await loadSettings(), repos, false));
     }
   });
+}
+
+/** A book switch gives the next book its own scheduled-backup check, as on a cold start. */
+function resetSessionTriggers(): void {
+  scheduledBackupSessionStarted = false;
 }
 
 function triggerUpdateCheckOnce(onAvailable: (version: string) => void): void {
@@ -157,10 +199,12 @@ async function readLocalReadOnlyReason(): Promise<string | null> {
 function startArchiveRenames(
   repos: Repositories,
   readOnly: boolean,
+  isLive: () => boolean,
   onNotice: (message: string) => void,
 ): void {
   startStatementArchiveRenames(repos, {
     readOnly,
+    isLive,
     onSummary: (summary) => {
       if (summary.renamed > 0) {
         onNotice(
@@ -182,6 +226,41 @@ function App() {
   const settingsRef = useRef<AppSettings | null>(null);
   const closingRef = useRef(false);
   const closeCardRef = useRef<HTMLDivElement | null>(null);
+  const sessionGen = useRef(0);
+  /** The open book, for routing settings changes into it. */
+  const bookRef = useRef<{ repos: Repositories; readOnly: boolean } | null>(null);
+
+  /**
+   * Background work for a freshly opened book. Everything it starts is bound to that book's
+   * `repos`, and its callbacks are ignored once a later book switch bumps `sessionGen`.
+   */
+  const startSession = useCallback(
+    (settings: AppSettings, repos: Repositories, readOnly: boolean) => {
+      const gen = sessionGen.current;
+      const live = () => gen === sessionGen.current;
+      bookRef.current = { repos, readOnly };
+      if (!readOnly) {
+        triggerScheduledBackupOnce(settings, repos, {
+          onFailure: (message) => {
+            if (live()) setBackupNotice(message);
+          },
+          onSettingsRefresh: (fresh) => {
+            if (!live()) return;
+            setPhase((current) =>
+              current.kind === "ready" ? { ...current, settings: fresh } : current,
+            );
+          },
+        });
+      }
+      triggerUpdateCheckOnce((version) => {
+        setUpdateNotice(version);
+      });
+      startArchiveRenames(repos, readOnly, live, (message) => {
+        if (live()) setArchiveNotice(message);
+      });
+    },
+    [],
+  );
 
   const handleBusyChange = useCallback((busy: boolean) => {
     setAppBusy(busy);
@@ -197,7 +276,7 @@ function App() {
         setBookMode(settings.bookMode);
       }
       if (settings.bookPath === null) {
-        if (!cancelled) setPhase({ kind: "first-run" });
+        if (!cancelled) setPhase({ kind: "first-run", lastSharedPath: settings.lastSharedPath });
         return;
       }
       if (settings.bookMode === "shared") {
@@ -206,22 +285,19 @@ function App() {
       }
       const { db, repos } = await openBook(settings.bookPath);
       const localReadOnlyReason = await readLocalReadOnlyReason();
+      const merged = await openedSettings(settings, repos, localReadOnlyReason !== null);
+      settingsRef.current = merged;
       if (!cancelled) {
-        setPhase({ kind: "ready", settings, db, repos, sharedStatus: null, localReadOnlyReason });
-        if (localReadOnlyReason === null) {
-          triggerScheduledBackupOnce(settings, {
-            onFailure: setBackupNotice,
-            onSettingsRefresh: (fresh) => {
-              setPhase((current) =>
-                current.kind === "ready" ? { ...current, settings: fresh } : current,
-              );
-            },
-          });
-        }
-        triggerUpdateCheckOnce((version) => {
-          setUpdateNotice(version);
+        applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
+        setPhase({
+          kind: "ready",
+          settings: merged,
+          db,
+          repos,
+          sharedStatus: null,
+          localReadOnlyReason,
         });
-        startArchiveRenames(repos, localReadOnlyReason !== null, setArchiveNotice);
+        startSession(merged, repos, localReadOnlyReason !== null);
       }
     })().catch((e: unknown) => {
       if (!cancelled) {
@@ -231,29 +307,26 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [startSession]);
 
   async function handleFirstRunChoice(bookPath: string) {
-    const settings = await updateSettings({ bookPath });
+    const settings = await updateSettings({ bookPath, bookMode: "local" });
     settingsRef.current = settings;
     setBookMode(settings.bookMode);
     const { db, repos } = await openBook(bookPath);
     const localReadOnlyReason = await readLocalReadOnlyReason();
-    setPhase({ kind: "ready", settings, db, repos, sharedStatus: null, localReadOnlyReason });
-    if (localReadOnlyReason === null) {
-      triggerScheduledBackupOnce(settings, {
-        onFailure: setBackupNotice,
-        onSettingsRefresh: (fresh) => {
-          setPhase((current) =>
-            current.kind === "ready" ? { ...current, settings: fresh } : current,
-          );
-        },
-      });
-    }
-    triggerUpdateCheckOnce((version) => {
-      setUpdateNotice(version);
+    const merged = await openedSettings(settings, repos, localReadOnlyReason !== null);
+    settingsRef.current = merged;
+    applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
+    setPhase({
+      kind: "ready",
+      settings: merged,
+      db,
+      repos,
+      sharedStatus: null,
+      localReadOnlyReason,
     });
-    startArchiveRenames(repos, localReadOnlyReason !== null, setArchiveNotice);
+    startSession(merged, repos, localReadOnlyReason !== null);
   }
 
   async function handleChooseShared(sharedBookPath: string) {
@@ -264,42 +337,58 @@ function App() {
   }
 
   // Stable (no changing deps): the gate's mount effect captures the first render's handler.
-  const handleSharedOpened = useCallback(async (result: SharedOpenResult) => {
-    const { db, repos } = await openBook(result.localPath);
-    const settings = settingsRef.current;
-    if (settings === null) return;
-    setPhase({
-      kind: "ready",
-      settings,
-      db,
-      repos,
-      sharedStatus: result.status,
-      localReadOnlyReason: null,
-    });
-    if (result.status.state !== "read_only") {
-      triggerScheduledBackupOnce(settings, {
-        onFailure: setBackupNotice,
-        onSettingsRefresh: (fresh) => {
-          setPhase((current) =>
-            current.kind === "ready" ? { ...current, settings: fresh } : current,
-          );
-        },
+  const handleSharedOpened = useCallback(
+    async (result: SharedOpenResult) => {
+      const { db, repos } = await openBook(result.localPath);
+      const settings = settingsRef.current;
+      if (settings === null) return;
+      const readOnly = result.status.state === "read_only";
+      const merged = await openedSettings(settings, repos, readOnly);
+      settingsRef.current = merged;
+      applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
+      setPhase({
+        kind: "ready",
+        settings: merged,
+        db,
+        repos,
+        sharedStatus: result.status,
+        localReadOnlyReason: null,
       });
-    }
-    triggerUpdateCheckOnce((version) => {
-      setUpdateNotice(version);
-    });
-    // A read-only shared session must not move files.
-    startArchiveRenames(repos, result.status.state === "read_only", setArchiveNotice);
-  }, []);
+      // A read-only shared session must not back up or move files.
+      startSession(merged, repos, readOnly);
+    },
+    [startSession],
+  );
 
   const handleChooseAnotherBook = useCallback(() => {
     void updateSettings({ bookPath: null, bookMode: "local" }).then((settings) => {
       settingsRef.current = settings;
       setBookMode("local");
-      setPhase({ kind: "first-run" });
+      setPhase({ kind: "first-run", lastSharedPath: settings.lastSharedPath });
     });
   }, []);
+
+  /**
+   * Switch books in place (Settings). The caller has already closed a shared book. Stops
+   * everything bound to the old book (page effects unmount via the loading phase, background
+   * callbacks are ignored through `sessionGen`) and reuses the first-run open paths.
+   */
+  async function handleSwitchBook(target: { path: string; mode: BookMode }) {
+    sessionGen.current += 1;
+    resetSessionTriggers();
+    setBackupNotice(null);
+    setArchiveNotice(null);
+    setPhase({ kind: "loading" });
+    try {
+      if (target.mode === "shared") {
+        await handleChooseShared(target.path);
+      } else {
+        await handleFirstRunChoice(target.path);
+      }
+    } catch (e) {
+      setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  }
 
   const attemptClose = useCallback(async (showOverlay: boolean) => {
     if (showOverlay) setCloseState({ kind: "saving" });
@@ -350,8 +439,30 @@ function App() {
   }, [bookMode, attemptClose]);
 
   async function handleSettingsUpdate(patch: Partial<AppSettings>) {
-    const previousUi = settingsRef.current?.ui ?? DEFAULT_UI_PREFERENCES;
-    const settings = await updateSettings(patch);
+    const current = settingsRef.current;
+    const previousUi = current?.ui ?? DEFAULT_UI_PREFERENCES;
+    let settings: AppSettings;
+    const book = bookRef.current;
+    if (!hasBookKeys(patch) || current === null) {
+      const local = await updateSettings(patch);
+      settings = current === null ? local : { ...local, ...bookPart(current) };
+    } else {
+      // Year, backups and appearance live in the book; the rest stays on this computer.
+      const { book: bookPatch, local: localPatch } = splitSettingsPatch(patch);
+      const stored =
+        book !== null &&
+        (await saveBookSettings(book.repos, bookPatch, { readOnly: book.readOnly }));
+      if (stored) {
+        // Only the theme is remembered locally (for screens shown before a book is open).
+        const local = await updateSettings(
+          bookPatch.ui !== undefined ? { ...localPatch, ui: bookPatch.ui } : localPatch,
+        );
+        settings = { ...local, ...bookPart(current), ...bookPatch };
+      } else {
+        const local = await updateSettings(patch);
+        settings = { ...local, ...bookPart(current), ...bookPatch };
+      }
+    }
     settingsRef.current = settings;
     const nextUi = settings.ui ?? DEFAULT_UI_PREFERENCES;
     if (nextUi.theme !== previousUi.theme || nextUi.density !== previousUi.density) {
@@ -460,7 +571,13 @@ function App() {
     );
   }
   if (phase.kind === "first-run") {
-    return <FirstRun onChoose={handleFirstRunChoice} onChooseShared={handleChooseShared} />;
+    return (
+      <FirstRun
+        onChoose={handleFirstRunChoice}
+        onChooseShared={handleChooseShared}
+        lastSharedPath={phase.lastSharedPath}
+      />
+    );
   }
   if (phase.kind === "shared-gate") {
     return (
@@ -494,6 +611,7 @@ function App() {
         appBusy={appBusy}
         onBusyChange={handleBusyChange}
         onSettingsUpdate={handleSettingsUpdate}
+        onSwitchBook={handleSwitchBook}
         backupNotice={backupNotice}
         onDismissBackupNotice={() => setBackupNotice(null)}
         updateNotice={updateNotice}
@@ -514,6 +632,7 @@ interface PinnedPageProps {
   appBusy: boolean;
   onBusyChange: (busy: boolean) => void;
   onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
+  onSwitchBook?: (target: { path: string; mode: BookMode }) => Promise<void>;
   onOpenRegister: (accountId: number) => void;
   /** Opens an account's register at one transaction (Search results). */
   onOpenRegisterAt?: (accountId: number, transactionId: number) => void;
@@ -543,6 +662,7 @@ function CorePinnedPage({
   appBusy,
   onBusyChange,
   onSettingsUpdate,
+  onSwitchBook,
   onOpenRegister,
   onOpenRegisterAt = () => {},
   searchFocusRequest,
@@ -559,6 +679,7 @@ function CorePinnedPage({
         <SettingsPage
           settings={settings}
           onUpdate={onSettingsUpdate}
+          onSwitchBook={onSwitchBook}
           appBusy={appBusy}
           onBusyChange={onBusyChange}
           repos={repos}
@@ -668,6 +789,7 @@ interface ReadyShellProps {
   appBusy: boolean;
   onBusyChange: (busy: boolean) => void;
   onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
+  onSwitchBook: (target: { path: string; mode: BookMode }) => Promise<void>;
   backupNotice: string | null;
   onDismissBackupNotice: () => void;
   updateNotice: string | null;
@@ -687,6 +809,7 @@ function ReadyShell({
   appBusy,
   onBusyChange,
   onSettingsUpdate,
+  onSwitchBook,
   backupNotice,
   onDismissBackupNotice,
   updateNotice,
@@ -788,6 +911,14 @@ function ReadyShell({
   const sharedState = liveSharedState !== undefined ? liveSharedState : sharedStatus?.state;
   const bookReadOnly =
     localReadOnlyReason !== null || sharedState === "read_only" || sharedState === "lock_lost";
+  // A read-only book (also one that became read-only after the open) refuses book-setting changes.
+  const handleSettingsUpdate = useCallback(
+    (patch: Partial<AppSettings>) =>
+      bookReadOnly && hasBookKeys(patch)
+        ? Promise.reject(new BookReadOnlyError())
+        : onSettingsUpdate(patch),
+    [bookReadOnly, onSettingsUpdate],
+  );
   const { activeIds: activeModuleIds, refresh: refreshModules } = useActiveModules(repos);
   const openPage = useCallback((pageId: PageId, params?: PageParams) => {
     // "register" is a tab, not a page: open the account's register, at a transaction if given.
@@ -960,7 +1091,8 @@ function ReadyShell({
                       settings={settings}
                       appBusy={appBusy}
                       onBusyChange={onBusyChange}
-                      onSettingsUpdate={onSettingsUpdate}
+                      onSettingsUpdate={handleSettingsUpdate}
+                      onSwitchBook={onSwitchBook}
                       onOpenRegister={handleOpenRegister}
                       onOpenRegisterAt={handleOpenRegisterAt}
                       searchFocusRequest={searchFocusRequest}

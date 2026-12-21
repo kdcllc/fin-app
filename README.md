@@ -297,7 +297,10 @@ The rest of this section describes every page in detail.
   The list has a search box (case- and accent-insensitive, shows "N of M", Esc clears), sorting and
   Filters (closed, without activity). Details show the count and total, the transactions, and the
   actions for that entry. Double-click an entry or a transaction to edit it. A period control
-  (This year, Year, Custom range, All time) scopes payees and categories. Once you have an active
+  (This year, Year, Custom range, All time) scopes payees and categories; a payee search looks
+  through every active payee, whatever the period. **Only possible duplicates** lists payees whose
+  names differ only by case, punctuation, an ending such as `Inc`, or the reference and place a card
+  statement adds after a `*`, so they can be merged. Once you have an active
   business, categories are grouped by purpose: each business, Personal, and Needs review for ones
   without a setting; that view lists every open category. New category asks for name, parent
   category, purpose and tax line (a new subcategory starts with its parent's purpose; moving a
@@ -385,13 +388,26 @@ The rest of this section describes every page in detail.
   [Switching from QuickBooks](#switching-from-quickbooks).
 - **Automatic backups** — Settings → Backups configures timestamped book backups (interval and
   retention); back up on demand or restore from prior backups.
+- **Settings that travel with the book** — from 0.30.0 the default year, backup settings (including
+  when the last backup ran), and the theme and density are saved in the book (as the Outlook
+  connection has been since 0.27.0), so every computer that opens it uses the same ones. The book's
+  location, the AI assistant settings and the window size stay on each computer. The first time a
+  book is opened by 0.30.0 it takes that computer's current settings; after that the book wins, and a
+  book opened read-only never changes them.
 - **Shared book** — optionally keep the book in a folder on a network share: open or
-  create one from first run, or move an existing book there in Settings → Shared book. One computer
+  create one from first run, or move an existing book there in Settings → Shared book. Settings →
+  Shared book also has **Open a shared book…**, **Switch to a local book…** and, when a local book is open,
+  **Reopen shared book** (fin-app remembers the last shared book on each computer), so you can move between books without
+  restarting; **Choose another book** on the shared-book screen asks before leaving it. One computer
   edits at a time (a lock file next to the book); others open read-only or take over a
   stale lock. Edits go to a local working copy, written back on Save, every 5 minutes,
-  and on close; after a crash you choose how to recover unsaved changes. Backups are
+  and on close; after a crash you choose how to recover unsaved changes. If the shared file was
+  replaced outside fin-app (for example, a backup copied over it), this computer's last saved copy
+  is kept in the share's `conflicts` folder before the shared file is opened; fin-app tells this
+  apart from a normal hand-over with a small `fin-app.db.lastwrite.json` file it writes next to the
+  book after each save (do not delete it). Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26; 0.21.0 adds merged categories, schema version 27; 0.25.0 adds bills and insurance documents, schema version 28; 0.26.0 adds invoice donations, schema version 29; 0.27.0 keeps the Outlook connection in the book, schema version 30; 0.28.0 adds the receipt library, schema version 31), and an
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26; 0.21.0 adds merged categories, schema version 27; 0.25.0 adds bills and insurance documents, schema version 28; 0.26.0 adds invoice donations, schema version 29; 0.27.0 keeps the Outlook connection in the book, schema version 30; 0.28.0 adds the receipt library, schema version 31; 0.30.0 keeps the default year, backup and appearance settings in the book, schema version 32, and allows several bills from one payee in a month, schema version 33), and an
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and

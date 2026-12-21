@@ -310,7 +310,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
     body: [
       {
         kind: "text",
-        text: "A payee is the shop or person on the other side of a transaction. A bank writes names in its own way, such as a store name with a store number. On import, fin-app tries to turn that text into a payee you already have.",
+        text: "A payee is the shop or person on the other side of a transaction. A bank writes names in its own way, such as a store name with a store number. On import, fin-app tries to turn that text into a payee you already have. On a card line it looks only at the shop part before the `*`, so a payee named **Northwind** matches `NORTHWIND*7Q2XK91 BELLEVUE WA`.",
       },
       {
         kind: "list",
@@ -318,7 +318,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
           "**Matched**: the name is a clear match for one of your payees. It is filled in for you.",
           "**Remembered**: you chose a payee for this text before, so fin-app uses it again.",
           "**Suggested**: a few close payees are offered in the payee list. You choose.",
-          "**New payee**: nothing matched, so this name is not one of your payees yet.",
+          "**New payee**: nothing matched, so this name is not one of your payees yet. For a card line such as `Northwind Mktp*7Q2XK91 Bellevue WA`, the new payee is named after the shop (`Northwind Mktp`), not the whole line, so the reference that changes with every charge does not make a new payee each time.",
         ],
       },
       {

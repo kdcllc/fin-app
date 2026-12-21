@@ -109,6 +109,12 @@ export function SharedStatusBar({ initialStatus, onStatusChange }: SharedStatusB
             ` Your unsaved changes were kept in ${status.conflictCopyPath}`}
         </InlineAlert>
       )}
+      {status.conflictCopyReason === "shared_replaced" && status.conflictCopyPath !== null && (
+        <InlineAlert tone="info" className="shared-banner">
+          The shared book was replaced outside fin-app. This computer&apos;s last saved copy was
+          kept in {status.conflictCopyPath}.
+        </InlineAlert>
+      )}
       {status.state === "conflict" && (
         <InlineAlert tone="warning" className="shared-banner">
           The shared book changed on another computer; your changes were not saved. Restart fin-app

@@ -19,6 +19,7 @@ import {
   type Repositories,
 } from "../../core";
 import { backupNow } from "../../backup";
+import { loadBookSettings } from "../../book-settings";
 import { readQuickbooksFile } from "../../quickbooks-files";
 import { loadSettings } from "../../settings";
 import { SUBTYPES_BY_TYPE, toUiErrorMessage } from "../accounts/account-utils";
@@ -70,9 +71,11 @@ async function defaultPickFiles(): Promise<string[] | null> {
   return Array.isArray(picked) ? picked : [picked];
 }
 
-async function defaultBackup(): Promise<void> {
-  const settings = await loadSettings();
-  await backupNow(settings.backups.retention);
+/** Back up with the book's retention (backup preferences travel with the book). */
+async function defaultBackup(repos: Repositories): Promise<void> {
+  const local = await loadSettings();
+  const { backups } = await loadBookSettings(repos, local, { readOnly: true });
+  await backupNow(backups.retention);
 }
 
 function baseName(path: string): string {
@@ -311,7 +314,7 @@ export function useQuickbooksImport({
     setBusy("importing");
     try {
       try {
-        await (backup ?? defaultBackup)();
+        await (backup ?? (() => defaultBackup(repos)))();
       } catch (err) {
         setError(`Backup failed — nothing was imported: ${toUiErrorMessage(err)}`);
         return;

@@ -50,6 +50,7 @@ export interface SharedBookStatus {
   lockHolder: LockInfo | null;
   lastError: string | null;
   conflictCopyPath: string | null;
+  conflictCopyReason: "unsaved_changes" | "shared_replaced" | null;
 }
 
 export interface SharedOpenResult {

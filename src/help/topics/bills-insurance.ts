@@ -29,6 +29,7 @@ export const BILLS_INSURANCE_TOPICS: readonly HelpTopic[] = [
           "Click **Choose files** and pick one or more files, or drag them from your file manager and drop them on the window.",
           "Each file is listed with its kind: statement, payment confirmation or other. A file whose name says payment or confirmation starts as a payment confirmation. Change the kind in the file's row if it is wrong, and click **Remove** next to a file you added by mistake.",
           "Click a file in the list to check it: its month and year, and the amount and dates the app read from it. Change them if needed.",
+          "A payee can have more than one bill in a month. A statement with a different statement date than the one already there is saved as a second bill for that month and never overwrites the first. For a payment file, pick the **Bill** it belongs to when the month has several. In the grid, each bill has its own **Bill** button.",
           "Click **Save** to store every file. If a file cannot be saved, it stays in the list with the reason, and the others are saved.",
         ],
       },

@@ -4,6 +4,7 @@
  * `PayeesRepo.usage`.
  */
 import type { PayeeUsage } from "./repositories/payees";
+import { payeeDuplicateKey } from "./payee-match";
 import { normalizeText } from "./text-match";
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -38,8 +39,10 @@ export function payeeNameKey(name: string): string {
 }
 
 /**
- * Active payees whose names share a key, as groups of two or more, each group in id order
- * and the groups by name. Archived payees are left out: they are already out of the way.
+ * Active payees whose names share a key (`payeeDuplicateKey`: the merchant part of a statement
+ * name, case, spaces, punctuation and suffixes such as ".com" ignored), as groups of two or more,
+ * each group in id order and the groups by name. Archived payees are left out: they are already
+ * out of the way.
  */
 export function duplicatePayeeGroups<T extends { id: number; name: string; archived: boolean }>(
   payees: readonly T[],
@@ -47,7 +50,7 @@ export function duplicatePayeeGroups<T extends { id: number; name: string; archi
   const byKey = new Map<string, T[]>();
   for (const p of payees) {
     if (p.archived) continue;
-    const key = payeeNameKey(p.name);
+    const key = payeeDuplicateKey(p.name);
     if (key === "") continue;
     const list = byKey.get(key) ?? [];
     list.push(p);

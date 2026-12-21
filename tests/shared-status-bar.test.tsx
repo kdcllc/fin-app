@@ -21,6 +21,7 @@ const status = (patch: Partial<SharedBookStatus> = {}): SharedBookStatus => ({
   lockHolder: null,
   lastError: null,
   conflictCopyPath: null,
+  conflictCopyReason: null,
   ...patch,
 });
 
@@ -38,6 +39,41 @@ describe("SharedStatusBar", () => {
   it("shows the status label", () => {
     render(<SharedStatusBar initialStatus={status({ state: "unsaved" })} />);
     expect(screen.getByText("Shared · unsaved changes")).toBeTruthy();
+  });
+
+  it("explains a shared file that was replaced outside fin-app", () => {
+    render(
+      <SharedStatusBar
+        initialStatus={status({
+          conflictCopyPath: "/share/conflicts/fin-app-x.db",
+          conflictCopyReason: "shared_replaced",
+        })}
+      />,
+    );
+    expect(
+      screen.getByText(
+        /The shared book was replaced outside fin-app\. This computer.s last saved copy was kept in \/share\/conflicts\/fin-app-x\.db\./,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("keeps the unsaved-changes message for lock loss, with or without a reason", () => {
+    for (const reason of ["unsaved_changes", null] as const) {
+      const { unmount } = render(
+        <SharedStatusBar
+          initialStatus={status({
+            state: "lock_lost",
+            conflictCopyPath: "/share/conflicts/c.db",
+            conflictCopyReason: reason,
+          })}
+        />,
+      );
+      expect(
+        screen.getByText(/Your unsaved changes were kept in \/share\/conflicts\/c\.db/),
+      ).toBeTruthy();
+      expect(screen.queryByText(/replaced outside fin-app/)).toBeNull();
+      unmount();
+    }
   });
 
   it("labels the button Saving… while a save is pending", async () => {

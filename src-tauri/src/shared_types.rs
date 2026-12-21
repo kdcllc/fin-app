@@ -19,6 +19,8 @@ pub const WRITE_BACK_SAFETY_RETENTION: u32 = 5;
 pub const LOCK_FILE_VERSION: u32 = 1;
 /// Version of the `sync-state.json` file.
 pub const SYNC_STATE_VERSION: u32 = 1;
+/// Version of the `fin-app.db.lastwrite.json` record on the share.
+pub const LAST_WRITE_VERSION: u32 = 1;
 
 /// The lock-file JSON (`fin-app.db.lock`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +134,17 @@ pub struct SyncState {
     pub lock_id: String,
 }
 
+/// The `fin-app.db.lastwrite.json` record on the share: what the last
+/// fin-app write-back left there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastWriteRecord {
+    pub version: u32,
+    pub fingerprint: Fingerprint,
+    pub computer: String,
+    pub written_unix: u64,
+}
+
 /// State of the local working copy relative to the last sync.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -210,6 +223,8 @@ pub struct SharedBookStatus {
     pub lock_holder: Option<LockInfo>,
     pub last_error: Option<String>,
     pub conflict_copy_path: Option<String>,
+    /// `unsaved_changes`, `shared_replaced`, or `None` when no copy was made.
+    pub conflict_copy_reason: Option<String>,
 }
 
 impl SharedBookStatus {
@@ -225,6 +240,7 @@ impl SharedBookStatus {
             lock_holder: None,
             last_error: None,
             conflict_copy_path: None,
+            conflict_copy_reason: None,
         }
     }
 }
@@ -425,7 +441,7 @@ mod tests {
         let local = SharedBookStatus::local();
         roundtrip(
             &local,
-            r#"{"mode":"local","sharedPath":null,"localPath":null,"state":null,"lastWriteBackUnix":null,"readOnlyReason":null,"lockHolder":null,"lastError":null,"conflictCopyPath":null}"#,
+            r#"{"mode":"local","sharedPath":null,"localPath":null,"state":null,"lastWriteBackUnix":null,"readOnlyReason":null,"lockHolder":null,"lastError":null,"conflictCopyPath":null,"conflictCopyReason":null}"#,
         );
         let status = SharedBookStatus {
             mode: BookModeName::Shared,
@@ -437,9 +453,10 @@ mod tests {
             lock_holder: Some(lock()),
             last_error: Some("e".into()),
             conflict_copy_path: Some("/c.db".into()),
+            conflict_copy_reason: Some("shared_replaced".into()),
         };
         let status_json = format!(
-            r#"{{"mode":"shared","sharedPath":"/s/fin-app.db","localPath":"/l/fin-app.db","state":"share_unreachable","lastWriteBackUnix":9,"readOnlyReason":"why","lockHolder":{LOCK_JSON},"lastError":"e","conflictCopyPath":"/c.db"}}"#
+            r#"{{"mode":"shared","sharedPath":"/s/fin-app.db","localPath":"/l/fin-app.db","state":"share_unreachable","lastWriteBackUnix":9,"readOnlyReason":"why","lockHolder":{LOCK_JSON},"lastError":"e","conflictCopyPath":"/c.db","conflictCopyReason":"shared_replaced"}}"#
         );
         roundtrip(&status, &status_json);
         let result = SharedOpenResult {

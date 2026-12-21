@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 use crate::backup;
 use crate::db::BackendError;
 use crate::shared_types::{
-    Fingerprint, LocalCopyState, SyncState, SYNC_STATE_VERSION, WRITE_BACK_SAFETY_RETENTION,
+    Fingerprint, LastWriteRecord, LocalCopyState, SyncState, LAST_WRITE_VERSION,
+    SYNC_STATE_VERSION, WRITE_BACK_SAFETY_RETENTION,
 };
 
 fn io_err(e: std::io::Error) -> BackendError {
@@ -197,6 +198,67 @@ pub(crate) fn write_sync_state(local_dir: &Path, state: &SyncState) -> Result<()
     result
 }
 
+pub(crate) fn last_write_path(shared_path: &Path) -> PathBuf {
+    with_suffix(shared_path, ".lastwrite.json")
+}
+
+fn write_last_write(
+    shared_path: &Path,
+    fp: &Fingerprint,
+    computer: &str,
+    now_unix: u64,
+) -> Result<(), BackendError> {
+    let record = LastWriteRecord {
+        version: LAST_WRITE_VERSION,
+        fingerprint: fp.clone(),
+        computer: computer.to_string(),
+        written_unix: now_unix,
+    };
+    let path = last_write_path(shared_path);
+    let tmp = with_suffix(&path, ".tmp");
+    let result = (|| -> Result<(), BackendError> {
+        let json = serde_json::to_vec_pretty(&record)
+            .map_err(|e| BackendError::Io(format!("last-write serialize: {e}")))?;
+        let mut file = File::create(&tmp).map_err(io_err)?;
+        file.write_all(&json).map_err(io_err)?;
+        file.sync_all().map_err(io_err)?;
+        drop(file);
+        fs::rename(&tmp, &path).map_err(io_err)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn remove_last_write(shared_path: &Path) {
+    let _ = fs::remove_file(last_write_path(shared_path));
+}
+
+/// The record on the share, or `None` when it is missing or unreadable.
+fn read_last_write(shared_path: &Path) -> Option<LastWriteRecord> {
+    let bytes = fs::read(last_write_path(shared_path)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// True when the shared file differs from this computer's last sync AND from
+/// what fin-app last wrote there, so it was replaced outside fin-app. A
+/// missing or unreadable record (older shares) never counts.
+pub(crate) fn replaced_outside_fin_app(
+    local_dir: &Path,
+    shared_path: &Path,
+) -> Result<bool, BackendError> {
+    let Some(state) = read_sync_state(local_dir)? else {
+        return Ok(false);
+    };
+    let Some(record) = read_last_write(shared_path) else {
+        return Ok(false);
+    };
+    let current = fingerprint(shared_path)?;
+    Ok(!current.same_content(&state.shared_fingerprint)
+        && !current.same_content(&record.fingerprint))
+}
+
 pub(crate) fn pull_shared(
     shared_path: &Path,
     dest: &Path,
@@ -289,12 +351,14 @@ pub(crate) fn classify_local(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_back(
     conn: &Connection,
     local_dir: &Path,
     shared_path: &Path,
     expected_shared: Option<&Fingerprint>,
     lock_id: &str,
+    computer: &str,
     now_unix: u64,
     precheck: &dyn Fn() -> Result<(), BackendError>,
 ) -> Result<SyncState, BackendError> {
@@ -351,6 +415,7 @@ pub(crate) fn write_back(
         &local_tmp,
         &share_tmp,
         lock_id,
+        computer,
         now_unix,
         precheck,
     );
@@ -369,6 +434,7 @@ fn write_back_steps(
     local_tmp: &Path,
     share_tmp: &Path,
     lock_id: &str,
+    computer: &str,
     now_unix: u64,
     precheck: &dyn Fn() -> Result<(), BackendError>,
 ) -> Result<SyncState, BackendError> {
@@ -387,6 +453,11 @@ fn write_back_steps(
     fs::rename(share_tmp, shared_path)
         .map_err(|e| BackendError::Io(format!("replace {}: {e}", shared_path.display())))?;
     let shared_fingerprint = fingerprint(shared_path)?;
+    // (f2) last-write record: best effort, never fails the write-back
+    if let Err(e) = write_last_write(shared_path, &shared_fingerprint, computer, now_unix) {
+        eprintln!("shared book: could not write the last-write record: {e}");
+        remove_last_write(shared_path);
+    }
     // (g) record the sync
     let (_, local_sha256) = sha256_file(&working_copy_path(local_dir))?;
     let state = SyncState {
@@ -870,6 +941,7 @@ mod tests {
             &shared,
             Some(&state.shared_fingerprint),
             "lockid1234567890",
+            "pc",
             200,
             &|| Ok(()),
         )
@@ -902,7 +974,10 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, vec!["backups", "fin-app.db"]);
+        assert_eq!(
+            names,
+            vec!["backups", "fin-app.db", "fin-app.db.lastwrite.json"]
+        );
         assert_clean_dir(&tmp.share());
     }
 
@@ -921,6 +996,7 @@ mod tests {
             &shared,
             None,
             "lockid1234567890",
+            "pc",
             1,
             &|| Ok(()),
         )
@@ -934,6 +1010,7 @@ mod tests {
             &shared,
             Some(&state.shared_fingerprint),
             "lockid1234567890",
+            "pc",
             1,
             &|| Err(BackendError::LockLost),
         )
@@ -963,6 +1040,7 @@ mod tests {
             &shared,
             Some(&state.shared_fingerprint),
             "lockid1234567890",
+            "pc",
             1,
             &|| Ok(()),
         )
@@ -989,7 +1067,7 @@ mod tests {
         make_book(&working, &["x"]);
         let conn = open_as_app(&working);
         let shared = tmp.shared_book();
-        let state = write_back(&conn, &dir, &shared, None, "abc", 5, &|| Ok(())).unwrap();
+        let state = write_back(&conn, &dir, &shared, None, "abc", "pc", 5, &|| Ok(())).unwrap();
         assert_eq!(rows_of(&shared), vec!["x"]);
         assert_eq!(state.shared_fingerprint, fingerprint(&shared).unwrap());
         assert!(!tmp.share().join("backups").exists());
@@ -1209,6 +1287,7 @@ mod tests {
             &shared,
             Some(&state.shared_fingerprint),
             "lockid1234567890",
+            "pc",
             1,
             &|| Ok(()),
         )
@@ -1233,6 +1312,7 @@ mod tests {
             &shared,
             Some(&state.shared_fingerprint),
             "lockid1234567890",
+            "pc",
             1,
             &|| Ok(()),
         )
@@ -1292,5 +1372,49 @@ mod tests {
         write_sync_state(&dir, &state).unwrap();
         assert_eq!(read_sync_state(&dir).unwrap(), Some(state));
         assert_no_tmp(&dir);
+    }
+
+    #[test]
+    fn write_back_records_the_last_write_and_survives_a_record_failure() {
+        let tmp = Tmp::new();
+        let (shared, dir, state) = pulled(&tmp);
+        let conn = open_as_app(&working_copy_path(&dir));
+        conn.execute("INSERT INTO t (v) VALUES ('c')", []).unwrap();
+        let s1 = write_back(
+            &conn,
+            &dir,
+            &shared,
+            Some(&state.shared_fingerprint),
+            "lockid1234567890",
+            "pc",
+            200,
+            &|| Ok(()),
+        )
+        .unwrap();
+        let rec = read_last_write(&shared).expect("record written");
+        assert_eq!(rec.fingerprint, s1.shared_fingerprint);
+        assert_eq!(rec.computer, "pc");
+        assert_eq!(rec.written_unix, 200);
+        assert_eq!(rec.version, LAST_WRITE_VERSION);
+
+        // Block the record's temp file: the write-back still succeeds and the
+        // earlier record is gone.
+        let tmp_record = with_suffix(&last_write_path(&shared), ".tmp");
+        fs::create_dir(&tmp_record).unwrap();
+        conn.execute("INSERT INTO t (v) VALUES ('d')", []).unwrap();
+        let s2 = write_back(
+            &conn,
+            &dir,
+            &shared,
+            Some(&s1.shared_fingerprint),
+            "lockid1234567890",
+            "pc",
+            300,
+            &|| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(s2.last_sync_unix, 300);
+        assert!(!last_write_path(&shared).exists());
+        assert!(!replaced_outside_fin_app(&dir, &shared).unwrap());
     }
 }

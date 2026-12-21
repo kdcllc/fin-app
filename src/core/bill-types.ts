@@ -153,6 +153,45 @@ export interface BillWithDetails extends Bill {
   paid_cents: number;
 }
 
+/** One bill of a payee's month as the document-placement rule sees it. */
+export interface BillMonthEntry {
+  bill: Bill;
+  /** The bill has a statement document or a statement date. */
+  hasStatement: boolean;
+  paidCents: number;
+  /** sha256 of every document already on the bill. */
+  sha256s: string[];
+}
+
+/** What is being filed, for `chooseBillForDocument`. */
+export interface BillDocumentTarget {
+  kind: BillDocumentKind;
+  /** Statement date of a statement file (`YYYY-MM-DD`) when known. */
+  statementDate?: string | null;
+  /** Amount of a payment file, integer cents, when known. */
+  amountCents?: number | null;
+  /** The bill the caller chose; wins when it belongs to the month. */
+  billId?: number | null;
+  /** sha256 of the file; a bill that already holds it is chosen. */
+  sha256?: string | null;
+}
+
+export type BillChoiceReason =
+  | "explicit"
+  | "same-file"
+  | "statement-date"
+  | "no-statement-yet"
+  | "only-bill"
+  | "amount"
+  | "earliest"
+  | "new";
+
+/** `billId: null` means "create a new bill for the month". */
+export interface BillChoice {
+  billId: number | null;
+  reason: BillChoiceReason;
+}
+
 export type BillStatus = "none" | "due" | "paid" | "partial" | "overdue";
 
 export interface BillDocumentCounts {
@@ -167,6 +206,8 @@ export interface BillMonthStatus {
   /** `YYYY-MM`. */
   period: string;
   amountDueCents: number | null;
+  /** Statement date of this bill; tells apart two bills of one payee and month. */
+  statementDate?: string | null;
   paidCents: number;
   status: BillStatus;
   documentCounts: BillDocumentCounts;

@@ -3,7 +3,10 @@ import type {
   Bill,
   BillCandidateQuery,
   BillDocument,
+  BillChoice,
   BillDocumentCounts,
+  BillDocumentTarget,
+  BillMonthEntry,
   BillFieldsUpdate,
   BillForMatch,
   BillIgnorePair,
@@ -92,9 +95,69 @@ export function ftsQuery(text: string): string | null {
   return terms.length === 0 ? null : terms.map((t) => `"${t}"`).join(" ");
 }
 
+/**
+ * Which bill of a payee's month a document belongs to (pure). `billId: null` = create a new bill.
+ * A statement never lands on a bill that already has another statement (no overwriting);
+ * a payment or other file goes to the chosen bill, the only bill, the bill whose unpaid amount
+ * equals the payment, else the earliest bill.
+ */
+export function chooseBillForDocument(
+  entries: readonly BillMonthEntry[],
+  doc: BillDocumentTarget,
+): BillChoice {
+  const sorted = [...entries].sort((a, b) => a.bill.id - b.bill.id);
+  if (doc.billId !== undefined && doc.billId !== null) {
+    const chosen = sorted.find((e) => e.bill.id === doc.billId);
+    // A statement is never forced onto a bill that already holds a different statement.
+    const clash =
+      doc.kind === "statement" &&
+      chosen !== undefined &&
+      chosen.hasStatement &&
+      (doc.statementDate ?? null) !== chosen.bill.statement_date;
+    if (chosen !== undefined && !clash) return { billId: chosen.bill.id, reason: "explicit" };
+  }
+  if (doc.sha256 !== undefined && doc.sha256 !== null) {
+    const same = sorted.find((e) => e.sha256s.includes(doc.sha256 as string));
+    if (same !== undefined) return { billId: same.bill.id, reason: "same-file" };
+  }
+  if (sorted.length === 0) return { billId: null, reason: "new" };
+  if (doc.kind === "statement") {
+    const date = doc.statementDate ?? null;
+    if (date !== null) {
+      const sameDate = sorted.find((e) => e.bill.statement_date === date);
+      if (sameDate !== undefined) return { billId: sameDate.bill.id, reason: "statement-date" };
+    }
+    const open = sorted.find((e) => !e.hasStatement);
+    if (open !== undefined) return { billId: open.bill.id, reason: "no-statement-yet" };
+    return { billId: null, reason: "new" };
+  }
+  if (sorted.length === 1) return { billId: sorted[0].bill.id, reason: "only-bill" };
+  const amount = doc.amountCents ?? null;
+  if (amount !== null) {
+    const byAmount = sorted.find(
+      (e) => e.bill.amount_due_cents !== null && e.bill.amount_due_cents - e.paidCents === amount,
+    );
+    if (byAmount !== undefined) return { billId: byAmount.bill.id, reason: "amount" };
+  }
+  const earliest = [...sorted].sort(
+    (a, b) =>
+      (a.bill.statement_date ?? "9999").localeCompare(b.bill.statement_date ?? "9999") ||
+      a.bill.id - b.bill.id,
+  )[0];
+  return { billId: earliest.bill.id, reason: "earliest" };
+}
+
 export interface BillsRepo {
-  /** Create the bill for (payee, period) or return the existing one. */
+  /**
+   * The month's first bill, or a new one when the month has none. Kept for callers that
+   * only need "a bill for this month"; document filing uses `listBillsForMonth` +
+   * `chooseBillForDocument` + `createBill`.
+   */
   upsertBill(payeeId: number, period: string): Promise<Bill>;
+  /** Always creates a new bill (a payee can have several bills in one month). */
+  createBill(payeeId: number, period: string): Promise<Bill>;
+  /** Every bill of the payee's month, oldest first, with what the placement rule needs. */
+  listBillsForMonth(payeeId: number, period: string): Promise<BillMonthEntry[]>;
   getBill(id: number): Promise<Bill | null>;
   /** Set the given fields; always records `reviewed`. Returns null for an unknown bill. */
   updateFields(billId: number, update: BillFieldsUpdate): Promise<Bill | null>;
@@ -218,23 +281,52 @@ export function createBillsRepo(db: Database): BillsRepo {
     });
   }
 
+  async function createBill(payeeId: number, period: string): Promise<Bill> {
+    if (!PERIOD.test(period)) {
+      throw new ValidationError("Bill period must look like 2026-03.");
+    }
+    const result = await db.execute("INSERT INTO bills (payee_id, period) VALUES (?, ?)", [
+      payeeId,
+      period,
+    ]);
+    const bill = await getBill(result.lastInsertId);
+    if (bill === null) throw new Error(`bills.createBill: row for ${payeeId}/${period} missing`);
+    return bill;
+  }
+
+  async function listBillsForMonth(payeeId: number, period: string): Promise<BillMonthEntry[]> {
+    const rows = await db.select<BillRow>(
+      `SELECT ${BILL_COLUMNS} FROM bills WHERE payee_id = ? AND period = ? ORDER BY id`,
+      [payeeId, period],
+    );
+    const entries: BillMonthEntry[] = [];
+    for (const row of rows) {
+      const docs = await db.select<{ kind: string; sha256: string }>(
+        "SELECT kind, sha256 FROM bill_documents WHERE bill_id = ?",
+        [row.id],
+      );
+      const paid = await db.select<{ paid: number }>(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS paid FROM bill_payment_links WHERE bill_id = ?",
+        [row.id],
+      );
+      entries.push({
+        bill: toBill(row),
+        hasStatement: row.statement_date !== null || docs.some((d) => d.kind === "statement"),
+        paidCents: Number(paid[0]?.paid ?? 0),
+        sha256s: docs.map((d) => d.sha256),
+      });
+    }
+    return entries;
+  }
+
   return {
     async upsertBill(payeeId, period) {
-      if (!PERIOD.test(period)) {
-        throw new ValidationError("Bill period must look like 2026-03.");
-      }
-      await db.execute("INSERT OR IGNORE INTO bills (payee_id, period) VALUES (?, ?)", [
-        payeeId,
-        period,
-      ]);
-      const rows = await db.select<BillRow>(
-        `SELECT ${BILL_COLUMNS} FROM bills WHERE payee_id = ? AND period = ?`,
-        [payeeId, period],
-      );
-      if (rows.length === 0)
-        throw new Error(`bills.upsertBill: row for ${payeeId}/${period} missing`);
-      return toBill(rows[0]);
+      const entries = await listBillsForMonth(payeeId, period);
+      return entries.length > 0 ? entries[0].bill : createBill(payeeId, period);
     },
+
+    createBill,
+    listBillsForMonth,
 
     getBill,
 
@@ -331,6 +423,7 @@ export function createBillsRepo(db: Database): BillsRepo {
           payee_id: b.payee_id,
           period: b.period,
           amountDueCents: b.amount_due_cents,
+          statementDate: b.statement_date,
           paidCents: b.paid_cents,
           status: billStatus(
             b.amount_due_cents,
