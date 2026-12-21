@@ -3,6 +3,20 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.31.0] - 2026-12-21
+
+### What's new
+- **Personal and business insurance policies.** A policy now says whom it **Covers**: you personally (home, auto, life, health) or a business. The **Insurance** page shows a **Covers** column, and the **All**, **Personal** and **Business** buttons filter the list. Policies you already have count as personal; change one with **Edit**.
+- **Ask reads your policies in full.** Searching your documents used to give the assistant only a short passage, so it could not see whole coverage terms. It now reads the matching pages in full and can quote limits, deductibles, exclusions and conditions with their file and page.
+- **Help for a new account.** **New account** now explains where an account goes: checking, savings and cash under Assets (subtype Bank for checking), credit cards and loans under Liabilities, spending categories under Expenses and earnings under Income. Under **Parent**, a line says what the chosen type holds, and after saving you enter the starting balance with **Opening balance**.
+
+### Fixes
+- **Separate payments to one payee in the same month.** A payment file always joined the month's existing bill, so two separate payments and their files ended up on one bill. When you upload a payment, **Bill** now offers **A new bill**. On a bill that already holds both, open it and use **Move to** next to a payment or file to give it a bill of its own or move it to another bill of the month. When a month has several bills, buttons at the top of the bill switch between them, and **Upload file** adds to the bill shown.
+- **A blank Transfer no longer blocks saving.** In the register, a row with no **Transfer** is now saved to **Uncategorized**, so you can sort it out later. Hover over the **Transfer** heading to see what it means: the other side of the transaction, such as a category like Groceries or another account.
+
+### Upgrade note
+- **This version upgrades your book** (it adds whom each insurance policy covers). Once it has opened a shared book, the other computers need this version too before they can edit it; until then they open it read-only. Update every computer that uses the shared book.
+
 ## [0.30.0] - 2026-12-20
 
 ### What's new
