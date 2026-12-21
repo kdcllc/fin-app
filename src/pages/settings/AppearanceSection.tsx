@@ -35,6 +35,7 @@ interface RadioGroupProps<T extends string> {
   name: string;
   value: T;
   options: RadioOption<T>[];
+  disabled?: boolean;
   onChange: (value: T) => void;
 }
 
@@ -43,6 +44,7 @@ function RadioGroup<T extends string>({
   name,
   value,
   options,
+  disabled = false,
   onChange,
 }: RadioGroupProps<T>) {
   return (
@@ -56,6 +58,7 @@ function RadioGroup<T extends string>({
               name={name}
               value={option.value}
               checked={value === option.value}
+              disabled={disabled}
               onChange={() => onChange(option.value)}
             />
             <span>{option.label}</span>
@@ -75,9 +78,15 @@ interface LocalChoice {
 interface AppearanceSectionProps {
   settings: AppSettings;
   onUpdate: (patch: Partial<AppSettings>) => Promise<void>;
+  /** The open book is read-only: its theme and density are shown but cannot change. */
+  readOnly?: boolean;
 }
 
-export function AppearanceSection({ settings, onUpdate }: AppearanceSectionProps) {
+export function AppearanceSection({
+  settings,
+  onUpdate,
+  readOnly = false,
+}: AppearanceSectionProps) {
   const [local, setLocal] = useState<LocalChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -110,6 +119,7 @@ export function AppearanceSection({ settings, onUpdate }: AppearanceSectionProps
           name="settings-theme"
           value={current.theme}
           options={THEME_OPTIONS}
+          disabled={readOnly}
           onChange={(theme) => void choose({ theme })}
         />
         <RadioGroup
@@ -117,8 +127,14 @@ export function AppearanceSection({ settings, onUpdate }: AppearanceSectionProps
           name="settings-density"
           value={current.density}
           options={DENSITY_OPTIONS}
+          disabled={readOnly}
           onChange={(density) => void choose({ density })}
         />
+        {readOnly && (
+          <p className="settings-note">
+            Appearance is saved in the book, so it can&apos;t change while the book is read-only.
+          </p>
+        )}
         {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       </div>
     </Card>

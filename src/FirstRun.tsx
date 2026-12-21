@@ -15,9 +15,11 @@ interface FirstRunProps {
   onChoose: (bookPath: string) => Promise<void>;
   /** Called with the shared book file path; the shared button shows only when given. */
   onChooseShared?: (sharedBookPath: string) => Promise<void>;
+  /** The shared book this computer last used; offered for reopening when set. */
+  lastSharedPath?: string | null;
 }
 
-export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
+export function FirstRun({ onChoose, onChooseShared, lastSharedPath = null }: FirstRunProps) {
   const [defaultDir, setDefaultDir] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +52,18 @@ export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
     setBusy(true);
     try {
       await onChooseShared(await join(dir, BOOK_FILE_NAME));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  }
+
+  async function reopenShared() {
+    if (onChooseShared === undefined || lastSharedPath === null) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await onChooseShared(lastSharedPath);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -98,7 +112,17 @@ export function FirstRun({ onChoose, onChooseShared }: FirstRunProps) {
               Open a shared book…
             </Button>
           )}
+          {onChooseShared !== undefined && lastSharedPath !== null && (
+            <Button onClick={reopenShared} disabled={busy}>
+              Reopen shared book
+            </Button>
+          )}
         </div>
+        {onChooseShared !== undefined && lastSharedPath !== null && (
+          <p className="muted">
+            Last shared book: <code>{lastSharedPath}</code>
+          </p>
+        )}
         {onChooseShared !== undefined && (
           <p className="muted">
             Use a network folder to share one book between computers. Only one computer can make

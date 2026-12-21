@@ -14,7 +14,7 @@ import {
   type CheckForUpdateResult,
   type DownloadProgress,
 } from "../updater";
-import type { AppSettings, BackupPreferences } from "../settings";
+import type { AppSettings, BackupPreferences, BookMode } from "../settings";
 import {
   Button,
   Card,
@@ -85,6 +85,11 @@ interface SettingsPageProps {
   settings: AppSettings;
   /** Persist a partial settings update. */
   onUpdate: (patch: Partial<AppSettings>) => Promise<void>;
+  /**
+   * Switch to another book in place (App-level handler). A shared book is closed by this page
+   * first; the handler then reuses the first-run open paths.
+   */
+  onSwitchBook?: (target: { path: string; mode: BookMode }) => Promise<void>;
   /** True while import commit or backup restore is in progress. */
   appBusy?: boolean;
   /** Optional hook for app-level busy-guard during backup restore. */
@@ -154,6 +159,7 @@ function formatUpdateDate(iso: string): string {
 export function SettingsPage({
   settings,
   onUpdate,
+  onSwitchBook,
   appBusy = false,
   onBusyChange,
   repos,
@@ -187,6 +193,9 @@ export function SettingsPage({
   const [moveError, setMoveError] = useState<string | null>(null);
   const [moveDone, setMoveDone] = useState(false);
   const [moveRelaunchError, setMoveRelaunchError] = useState<string | null>(null);
+  const [switchTarget, setSwitchTarget] = useState<{ path: string; mode: BookMode } | null>(null);
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [existsDir, setExistsDir] = useState<string | null>(null);
 
   const isShared = settings.bookMode === "shared";
   // A local book (or a just-moved one before restart) reports state null with a readOnlyReason.
@@ -244,6 +253,43 @@ export function SettingsPage({
     }
   }
 
+  async function handlePickBookFolder(mode: BookMode) {
+    setMoveError(null);
+    try {
+      const dir = await open({
+        directory: true,
+        title: mode === "shared" ? "Choose the shared folder" : "Choose a folder for your book",
+      });
+      if (typeof dir === "string") {
+        setSwitchTarget({ path: joinPath(dir, BOOK_FILE_NAME), mode });
+      }
+    } catch (e) {
+      setMoveError(errorMessage(e));
+    }
+  }
+
+  async function handleSwitchConfirm() {
+    if (switchTarget === null || onSwitchBook === undefined) {
+      return;
+    }
+    const target = switchTarget;
+    setMoveError(null);
+    setSwitchBusy(true);
+    try {
+      // The open book (shared: written back and unlocked; local: closed) goes first, so the
+      // backend slot is free for the next one; a failure aborts the switch.
+      await closeSharedBook();
+      setSwitchTarget(null);
+      setExistsDir(null);
+      await onSwitchBook(target);
+    } catch (e) {
+      setSwitchTarget(null);
+      setMoveError(errorMessage(e));
+    } finally {
+      setSwitchBusy(false);
+    }
+  }
+
   async function handleMoveConfirm() {
     if (moveTargetDir === null) {
       return;
@@ -260,6 +306,9 @@ export function SettingsPage({
       await refreshSharedStatus();
     } catch (e) {
       setMoveError(errorMessage(e));
+      if (!moved && errorMessage(e).includes("use Open a shared book instead")) {
+        setExistsDir(moveTargetDir);
+      }
       if (moved) {
         // The copy exists and this book is now read-only even though saving the setting failed.
         await refreshSharedStatus();
@@ -502,7 +551,7 @@ export function SettingsPage({
             tabIndex={-1}
             aria-label="Appearance"
           >
-            <AppearanceSection settings={settings} onUpdate={onUpdate} />
+            <AppearanceSection settings={settings} onUpdate={onUpdate} readOnly={readOnly} />
           </section>
         </TabPanel>
 
@@ -529,6 +578,7 @@ export function SettingsPage({
                 <Checkbox
                   label="Enable automatic backups"
                   checked={settings.backups.enabled}
+                  disabled={readOnly}
                   onChange={(e) => {
                     const enabled = e.currentTarget.checked;
                     void run(() =>
@@ -543,6 +593,7 @@ export function SettingsPage({
                     inputMode="numeric"
                     min={1}
                     value={settings.backups.retention}
+                    disabled={readOnly}
                     onChange={(e) => {
                       const parsed = Number.parseInt(e.currentTarget.value, 10);
                       if (!Number.isInteger(parsed) || parsed < 1) {
@@ -563,6 +614,7 @@ export function SettingsPage({
                     inputMode="numeric"
                     min={1}
                     value={settings.backups.intervalDays}
+                    disabled={readOnly}
                     onChange={(e) => {
                       const parsed = Number.parseInt(e.currentTarget.value, 10);
                       if (!Number.isInteger(parsed) || parsed < 1) {
@@ -785,6 +837,38 @@ export function SettingsPage({
                   </Button>
                 </div>
 
+                {onSwitchBook !== undefined && (
+                  <div className="settings-stack">
+                    <div className="settings-actions">
+                      <Button
+                        disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
+                        onClick={() => void handlePickBookFolder("shared")}
+                      >
+                        Open a shared book…
+                      </Button>
+                      <Button
+                        disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
+                        onClick={() => void handlePickBookFolder("local")}
+                      >
+                        Switch to a local book…
+                      </Button>
+                      {!isShared && settings.lastSharedPath != null && (
+                        <Button
+                          disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
+                          onClick={() =>
+                            setSwitchTarget({
+                              path: settings.lastSharedPath ?? "",
+                              mode: "shared",
+                            })
+                          }
+                        >
+                          Reopen shared book ({settings.lastSharedPath})
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {!isShared && moveTargetDir === null && !moveDone && (
                   <div className="settings-stack">
                     <p className="settings-note">
@@ -844,6 +928,21 @@ export function SettingsPage({
                     {moveError}
                   </InlineAlert>
                 )}
+                {existsDir !== null && onSwitchBook !== undefined && moveError !== null && (
+                  <div className="settings-actions">
+                    <Button
+                      disabled={switchBusy || appBusy}
+                      onClick={() =>
+                        setSwitchTarget({
+                          path: joinPath(existsDir, BOOK_FILE_NAME),
+                          mode: "shared",
+                        })
+                      }
+                    >
+                      Open that shared book instead
+                    </Button>
+                  </div>
+                )}
                 {moveDone && (
                   <div className="settings-stack">
                     <p className="settings-note">
@@ -873,6 +972,7 @@ export function SettingsPage({
                     inputMode="numeric"
                     placeholder="current year"
                     value={settings.defaultYear ?? ""}
+                    disabled={readOnly}
                     onChange={(e) => {
                       const raw = e.currentTarget.value;
                       const year = raw === "" ? null : Number.parseInt(raw, 10);
@@ -882,6 +982,12 @@ export function SettingsPage({
                     }}
                   />
                 </Field>
+                {readOnly && (
+                  <p className="settings-note">
+                    The default year is saved in the book, so it can&apos;t change while the book is
+                    read-only.
+                  </p>
+                )}
                 {bookError !== null && (
                   <InlineAlert tone="error" onDismiss={() => setBookError(null)}>
                     {bookError}
@@ -939,6 +1045,37 @@ export function SettingsPage({
           </TabPanel>
         ))}
       </div>
+
+      <Dialog
+        open={switchTarget !== null}
+        title={switchTarget?.mode === "shared" ? "Open a shared book" : "Switch to a local book"}
+        onClose={() => {
+          if (!switchBusy) setSwitchTarget(null);
+        }}
+        footer={
+          <>
+            <Button disabled={switchBusy} onClick={() => setSwitchTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={switchBusy || appBusy}
+              onClick={() => void handleSwitchConfirm()}
+            >
+              {switchBusy ? "Switching…" : "Confirm"}
+            </Button>
+          </>
+        }
+      >
+        {switchTarget !== null && (
+          <p>
+            {switchTarget.mode === "shared"
+              ? "Open the shared book at "
+              : "Switch to the local book at "}
+            <code>{switchTarget.path}</code>? The current book will be closed.
+          </p>
+        )}
+      </Dialog>
 
       <Dialog
         open={restoreTarget !== null}

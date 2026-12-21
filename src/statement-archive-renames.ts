@@ -26,6 +26,18 @@ function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Puts a renamed file back, so the book that was left keeps matching its files. */
+async function reverseRename(from: string, to: string): Promise<void> {
+  try {
+    const reverse = await renameArchivedStatements([{ from: to, toName: baseName(from) }]);
+    if (reverse.some((r) => r.status !== "renamed")) {
+      console.warn(`[statement-archive] reverse rename of ${to} did not complete`);
+    }
+  } catch (revertError) {
+    console.warn(`[statement-archive] reverse rename failed: ${describe(revertError)}`);
+  }
+}
+
 async function applyRenamed(
   repos: Repositories,
   plan: StatementArchiveRename,
@@ -47,18 +59,14 @@ async function applyRenamed(
   } catch (e) {
     summary.errors += 1;
     console.warn(`[statement-archive] database update failed for ${plan.from}: ${describe(e)}`);
-    try {
-      const reverse = await renameArchivedStatements([{ from: to, toName: baseName(plan.from) }]);
-      if (reverse.some((r) => r.status !== "renamed")) {
-        console.warn(`[statement-archive] reverse rename of ${to} did not complete`);
-      }
-    } catch (revertError) {
-      console.warn(`[statement-archive] reverse rename failed: ${describe(revertError)}`);
-    }
+    await reverseRename(plan.from, to);
   }
 }
 
-async function runPass(repos: Repositories): Promise<StatementArchiveRenameSummary> {
+async function runPass(
+  repos: Repositories,
+  isLive: () => boolean,
+): Promise<StatementArchiveRenameSummary> {
   const summary: StatementArchiveRenameSummary = {
     renamed: 0,
     missing: 0,
@@ -70,6 +78,7 @@ async function runPass(repos: Repositories): Promise<StatementArchiveRenameSumma
   if (plans.length === 0) return summary;
   const byFrom = new Map(plans.map((p) => [p.from, p]));
   for (let i = 0; i < plans.length; i += BATCH_SIZE) {
+    if (!isLive()) return summary;
     const batch = plans.slice(i, i + BATCH_SIZE);
     let results: RenameResult[];
     try {
@@ -84,6 +93,11 @@ async function runPass(repos: Repositories): Promise<StatementArchiveRenameSumma
     for (const result of results) {
       const plan = byFrom.get(result.from);
       if (result.status === "renamed" && plan !== undefined && result.to !== null) {
+        if (!isLive()) {
+          // The book was switched mid-batch: no row write may reach the new book.
+          await reverseRename(plan.from, result.to);
+          continue;
+        }
         await applyRenamed(repos, plan, result.to, summary);
       } else if (result.status === "missing") {
         summary.missing += 1;
@@ -107,17 +121,19 @@ export function startStatementArchiveRenames(
   opts: {
     readOnly: boolean;
     onSummary?: (s: StatementArchiveRenameSummary) => void;
+    /** Turns false when the book was switched; the pass then stops renaming and writing rows. */
+    isLive?: () => boolean;
   },
 ): void {
   if (opts.readOnly || running.has(repos)) return;
   running.add(repos);
   void (async () => {
     try {
-      const summary = await runPass(repos);
+      const summary = await runPass(repos, opts.isLive ?? (() => true));
       console.info(
         `[statement-archive] renamed ${summary.renamed}, missing ${summary.missing}, errors ${summary.errors}`,
       );
-      opts.onSummary?.(summary);
+      if (opts.isLive?.() ?? true) opts.onSummary?.(summary);
     } catch (e) {
       console.warn(`[statement-archive] rename pass failed: ${describe(e)}`);
     } finally {

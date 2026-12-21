@@ -29,6 +29,8 @@ import {
   runScheduledBackupIfDue,
   type BackupInfo,
 } from "../src/backup";
+import { loadBookSettings, saveBookSettings } from "../src/book-settings";
+import { openTestDb } from "./support/test-db";
 import {
   DEFAULT_BACKUPS,
   loadSettings,
@@ -177,11 +179,11 @@ describe("runScheduledBackupIfDue", () => {
 
   it("skips when backups are disabled without calling backupNow", async () => {
     const backupNowDep = vi.fn();
-    const updateSettingsDep = vi.fn();
+    const recordBackupDep = vi.fn();
 
     const outcome = await runScheduledBackupIfDue(
       baseSettings({ backups: { ...DEFAULT_BACKUPS, enabled: false } }),
-      { backupNow: backupNowDep, updateSettings: updateSettingsDep, now: () => nowMs },
+      { backupNow: backupNowDep, recordBackup: recordBackupDep, now: () => nowMs },
     );
 
     expect(outcome).toEqual({ status: "skipped", reason: "disabled" });
@@ -190,7 +192,7 @@ describe("runScheduledBackupIfDue", () => {
 
   it("runs backup when due with null lastBackupAt and updates settings", async () => {
     const backupNowDep = vi.fn(async () => SAMPLE_BACKUP);
-    const updateSettingsDep = vi.fn(async () => baseSettings());
+    const recordBackupDep = vi.fn(async () => baseSettings());
 
     const settings = baseSettings({
       backups: { ...DEFAULT_BACKUPS, retention: 12, lastBackupAt: null },
@@ -198,30 +200,28 @@ describe("runScheduledBackupIfDue", () => {
 
     const outcome = await runScheduledBackupIfDue(settings, {
       backupNow: backupNowDep,
-      updateSettings: updateSettingsDep,
+      recordBackup: recordBackupDep,
       now: () => nowMs,
     });
 
     expect(backupNowDep).toHaveBeenCalledWith(12);
-    expect(updateSettingsDep).toHaveBeenCalledWith({
-      backups: {
-        ...settings.backups,
-        lastBackupAt: new Date(nowMs).toISOString(),
-      },
+    expect(recordBackupDep).toHaveBeenCalledWith({
+      ...settings.backups,
+      lastBackupAt: new Date(nowMs).toISOString(),
     });
     expect(outcome).toEqual({ status: "ran", backup: SAMPLE_BACKUP });
   });
 
   it("skips when not due without calling backupNow", async () => {
     const backupNowDep = vi.fn();
-    const updateSettingsDep = vi.fn();
+    const recordBackupDep = vi.fn();
     const recentBackupAt = new Date(nowMs - 86_400_000).toISOString();
 
     const outcome = await runScheduledBackupIfDue(
       baseSettings({
         backups: { ...DEFAULT_BACKUPS, lastBackupAt: recentBackupAt },
       }),
-      { backupNow: backupNowDep, updateSettings: updateSettingsDep, now: () => nowMs },
+      { backupNow: backupNowDep, recordBackup: recordBackupDep, now: () => nowMs },
     );
 
     expect(outcome).toEqual({ status: "skipped", reason: "not_due" });
@@ -232,16 +232,45 @@ describe("runScheduledBackupIfDue", () => {
     const backupNowDep = vi.fn(async () => {
       throw new Error("disk full");
     });
-    const updateSettingsDep = vi.fn();
+    const recordBackupDep = vi.fn();
 
     const outcome = await runScheduledBackupIfDue(baseSettings(), {
       backupNow: backupNowDep,
-      updateSettings: updateSettingsDep,
+      recordBackup: recordBackupDep,
       now: () => nowMs,
     });
 
     expect(outcome).toEqual({ status: "failed", error: "disk full" });
-    expect(updateSettingsDep).not.toHaveBeenCalled();
+    expect(recordBackupDep).not.toHaveBeenCalled();
+  });
+
+  it("stores lastBackupAt in the book, and a second start inside the interval skips", async () => {
+    const t = openTestDb();
+    try {
+      const backupNowDep = vi.fn(async () => SAMPLE_BACKUP);
+      const settings = baseSettings({ backups: { ...DEFAULT_BACKUPS, lastBackupAt: null } });
+      const recordBackup = (backups: AppSettings["backups"]) =>
+        saveBookSettings(t.repos, { backups }, { readOnly: false });
+
+      await runScheduledBackupIfDue(settings, {
+        backupNow: backupNowDep,
+        recordBackup,
+        now: () => nowMs,
+      });
+
+      const stored = await t.repos.bookSettings.get("backups");
+      expect(stored).toMatchObject({ lastBackupAt: new Date(nowMs).toISOString() });
+
+      const merged = await loadBookSettings(t.repos, settings, { readOnly: false });
+      const again = await runScheduledBackupIfDue(
+        { ...settings, backups: merged.backups },
+        { backupNow: backupNowDep, recordBackup, now: () => nowMs + 3_600_000 },
+      );
+      expect(again).toEqual({ status: "skipped", reason: "not_due" });
+      expect(backupNowDep).toHaveBeenCalledTimes(1);
+    } finally {
+      t.close();
+    }
   });
 });
 

@@ -175,18 +175,22 @@ describe("Manage Entities period scope", () => {
     expect(names).toEqual(["Idle Inc"]);
   });
 
-  it("filters the search within the period-scoped list", async () => {
+  it("searches every active payee, not only those with activity in the period", async () => {
     const user = userEvent.setup();
     render(<EntityManagementPage repos={t.repos} />);
     await loaded();
+    // Without a search, Old Co (no 2026 activity) is not listed.
+    expect(payeeRow("Old Co")).toBeNull();
     await user.type(screen.getByRole("searchbox", { name: "Search payees" }), "old");
-    // Old Co has no 2026 activity, so it is not a candidate.
-    expect(screen.getByText("0 of 1")).toBeTruthy();
+    // A search still finds it, so a payee to merge or delete is never hidden by the period.
+    await waitFor(() => expect(payeeRow("Old Co")).not.toBeNull());
+    // Counted against every active payee while searching: Acme, Old Co, Idle Inc.
+    expect(screen.getByText("1 of 3")).toBeTruthy();
     await user.clear(screen.getByRole("searchbox", { name: "Search payees" }));
     await user.click(radio("All time"));
     await waitFor(() => expect(payeeRow("Old Co")).not.toBeNull());
     await user.type(screen.getByRole("searchbox", { name: "Search payees" }), "old");
-    expect(screen.getByText("1 of 2")).toBeTruthy();
+    expect(screen.getByText("1 of 3")).toBeTruthy();
   });
 
   it("shows an inline error for an invalid range and issues no activity query", async () => {

@@ -47,6 +47,8 @@ export interface BillMonthPanelProps {
   payeeName: string;
   year: number;
   month: number;
+  /** The bill to open (a month can hold several); default: the month's first bill. */
+  billId?: number | null;
   /** Called after any change so the grid can refresh its status markers. */
   onChanged: () => void;
   onNotice: (message: string) => void;
@@ -60,6 +62,7 @@ export function BillMonthPanel({
   payeeName,
   year,
   month,
+  billId = null,
   onChanged,
   onNotice,
   onUpload,
@@ -82,10 +85,13 @@ export function BillMonthPanel({
 
   const load = useCallback(async () => {
     try {
+      const monthBills = (await repos.bills.listForYear(year)).filter(
+        (b) => b.payee_id === payeeId && b.period === period,
+      );
       const found =
-        (await repos.bills.listForYear(year)).find(
-          (b) => b.payee_id === payeeId && b.period === period,
-        ) ?? null;
+        (billId === null ? undefined : monthBills.find((b) => b.id === billId)) ??
+        monthBills[0] ??
+        null;
       setBill(found);
       if (found === null) {
         setLinks([]);
@@ -119,7 +125,7 @@ export function BillMonthPanel({
     } finally {
       setLoaded(true);
     }
-  }, [repos, year, payeeId, period]);
+  }, [repos, year, payeeId, period, billId]);
 
   useEffect(() => {
     const id = setTimeout(() => void load(), 0);

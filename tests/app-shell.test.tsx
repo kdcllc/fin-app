@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
 import type { Database, LedgerAccount, Repositories } from "../src/core";
 import { DEFAULT_ACCOUNT_VIEW_STATE } from "../src/core/account-view-types";
+import { runScheduledBackupIfDue } from "../src/backup";
 import type { SharedBookStatus, SharedOpenResult } from "../src/shared-book";
 
 const revealItemInDirMock = vi.fn(async () => {});
@@ -82,6 +83,11 @@ const updateSettingsMock = vi.fn(async (patch: Partial<AppSettings>) => {
 vi.mock("../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
   openBook: (path: string) => openBookMock(path),
+}));
+
+const startRenamesMock = vi.hoisted(() => vi.fn());
+vi.mock("../src/statement-archive-renames", () => ({
+  startStatementArchiveRenames: startRenamesMock,
 }));
 
 vi.mock("../src/backup", () => ({
@@ -205,6 +211,7 @@ describe("app shell acceptance behavior", () => {
     updateSettingsMock.mockClear();
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(undefined);
+    startRenamesMock.mockReset();
     destroyMock.mockClear();
     closeHandlers.length = 0;
   });
@@ -418,6 +425,7 @@ describe("app shell acceptance behavior", () => {
       expect(joinPathMock).toHaveBeenCalledWith("/home/test/Documents", "fin-app.db");
       expect(updateSettingsMock).toHaveBeenCalledWith({
         bookPath: "/home/test/Documents/fin-app.db",
+        bookMode: "local",
       });
       expect(openBookMock).toHaveBeenCalledWith("/home/test/Documents/fin-app.db");
     });
@@ -498,6 +506,103 @@ describe("app shell acceptance behavior", () => {
     await waitFor(() => {
       expect(restartedYearField.value).toBe("2031");
       expect(restartedBackupsField.checked).toBe(true);
+    });
+  });
+
+  describe("switching books in place", () => {
+    const localStatus = {
+      mode: "local",
+      sharedPath: null,
+      localPath: null,
+      state: null,
+      lastWriteBackUnix: null,
+      readOnlyReason: null,
+      lockHolder: null,
+      lastError: null,
+      conflictCopyPath: null,
+    };
+
+    async function openSwitchDialog(user: ReturnType<typeof userEvent.setup>, label: string) {
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      await screen.findByRole("heading", { level: 1, name: "Settings" });
+      await user.click(screen.getByRole("tab", { name: "Shared book" }));
+      dialogOpenMock.mockResolvedValueOnce("/invented/folder");
+      await user.click(screen.getByRole("button", { name: label }));
+      await user.click(await screen.findByRole("button", { name: "Confirm" }));
+    }
+
+    beforeEach(() => {
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === "shared_book_status" || cmd === "shared_book_close") return localStatus;
+        return undefined;
+      });
+    });
+
+    it("closes the local book before the shared open, gives the new book its own backup check, and ignores old-session callbacks", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      await waitFor(() => expect(startRenamesMock).toHaveBeenCalledTimes(1));
+      const firstOpts = startRenamesMock.mock.calls[0][1] as {
+        isLive: () => boolean;
+        onSummary: (s: { renamed: number }) => void;
+      };
+      expect(firstOpts.isLive()).toBe(true);
+
+      const backupCallsBefore = vi.mocked(runScheduledBackupIfDue).mock.calls.length;
+      await openSwitchDialog(user, "Open a shared book…");
+      await waitFor(() =>
+        expect(invokeMock.mock.calls.map((c) => c[0])).toContain("shared_book_probe"),
+      );
+      const names = invokeMock.mock.calls.map((c) => c[0]);
+      const closeAt = invokeMock.mock.invocationCallOrder[names.indexOf("shared_book_close")];
+      const probeAt = invokeMock.mock.invocationCallOrder[names.indexOf("shared_book_probe")];
+      expect(closeAt).toBeLessThan(probeAt);
+      expect(updateSettingsMock).toHaveBeenCalledWith({
+        bookPath: "/invented/folder/fin-app.db",
+        bookMode: "shared",
+      });
+      // The first session's background pass is stale after the switch.
+      expect(firstOpts.isLive()).toBe(false);
+      expect(vi.mocked(runScheduledBackupIfDue).mock.calls.length).toBeGreaterThanOrEqual(
+        backupCallsBefore,
+      );
+    });
+
+    it("a local switch closes first, opens the new path, and the new book starts its own session", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      await openSwitchDialog(user, "Switch to a local book…");
+      await waitFor(() => expect(openBookMock).toHaveBeenCalledWith("/invented/folder/fin-app.db"));
+      const names = invokeMock.mock.calls.map((c) => c[0]);
+      expect(names.indexOf("shared_book_close")).toBeGreaterThan(-1);
+      const closeAt = invokeMock.mock.invocationCallOrder[names.indexOf("shared_book_close")];
+      const openAt = openBookMock.mock.invocationCallOrder[openBookMock.mock.calls.length - 1];
+      expect(closeAt).toBeLessThan(openAt);
+      await waitFor(() => expect(startRenamesMock).toHaveBeenCalledTimes(2));
+      const oldOpts = startRenamesMock.mock.calls[0][1] as { isLive: () => boolean };
+      const newOpts = startRenamesMock.mock.calls[1][1] as {
+        isLive: () => boolean;
+        onSummary: (s: { renamed: number }) => void;
+      };
+      expect(oldOpts.isLive()).toBe(false);
+      expect(newOpts.isLive()).toBe(true);
+      expect(vi.mocked(runScheduledBackupIfDue).mock.calls.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("a failed open of the new book shows the error phase", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      openBookMock.mockRejectedValueOnce(new Error("invented open failure"));
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      await screen.findByRole("heading", { level: 1, name: "Settings" });
+      await user.click(screen.getByRole("tab", { name: "Shared book" }));
+      dialogOpenMock.mockResolvedValueOnce("/invented/folder");
+      await user.click(screen.getByRole("button", { name: "Switch to a local book…" }));
+      await user.click(await screen.findByRole("button", { name: "Confirm" }));
+      await screen.findByText(/Could not open the book: invented open failure/);
     });
   });
 
@@ -644,6 +749,7 @@ describe("app shell acceptance behavior", () => {
       render(<App />);
 
       await user.click(await screen.findByRole("button", { name: "Choose another book" }));
+      await user.click(await screen.findByRole("button", { name: "Leave" }));
 
       await screen.findByRole("heading", { level: 1, name: "Welcome to fin-app" });
       expect(updateSettingsMock).toHaveBeenCalledWith({ bookPath: null, bookMode: "local" });

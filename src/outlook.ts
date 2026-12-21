@@ -241,7 +241,7 @@ async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<Outl
     await store.set(MIGRATED_KEY, [...(Array.isArray(migrated) ? migrated : []), prefix]);
     await store.save();
   }
-  const others = Object.entries(local.connections).filter(([k]) => !k.startsWith(prefix));
+  // With a book open the book alone answers: path-keyed local entries are only the one-time import.
   const shared = (await repo.list()).map(
     (r) =>
       [
@@ -249,10 +249,7 @@ async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<Outl
         { connectionId: r.connection_id, address: r.address, name: r.name },
       ] as [string, OutlookConnection],
   );
-  return {
-    clientId: clientId ?? local.clientId,
-    connections: Object.fromEntries([...others, ...shared]),
-  };
+  return { clientId, connections: Object.fromEntries(shared) };
 }
 
 // ---------------------------------------------------------------- settings
@@ -362,6 +359,11 @@ export async function saveOutlookConnection(
       }
     }
   }
+  if (repo !== null && prefix !== null && key.startsWith(prefix)) {
+    // A book is open: the book tables are the only copy (the token stays in the password store).
+    const businessId = Number(key.slice(prefix.length));
+    if (Number.isInteger(businessId)) return loadOutlookSettings();
+  }
   await change((current) => {
     const rest = Object.entries(current.connections).filter(([k]) => k !== key);
     const clean = connection === null ? null : cleanConnection(connection);
@@ -380,6 +382,9 @@ export async function saveOutlookConnection(
 export async function setOutlookClientId(clientId: string | null): Promise<OutlookSettings> {
   const next = clientId !== null && clientId.trim() !== "" ? clientId.trim() : null;
   if (bookRepo !== null) await bookRepo.setClientId(next);
-  await change((current) => ({ ...current, clientId: next }));
+  // With a book open the book holds the only copy.
+  if (bookRepo === null || (await bookPrefix()) === null) {
+    await change((current) => ({ ...current, clientId: next }));
+  }
   return loadOutlookSettings();
 }

@@ -45,6 +45,7 @@ function status(overrides: Partial<SharedBookStatus> = {}): SharedBookStatus {
     lockHolder: null,
     lastError: null,
     conflictCopyPath: null,
+    conflictCopyReason: null,
     ...overrides,
   };
 }
@@ -135,6 +136,19 @@ describe("invoke wrappers", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("shared_book_close");
     await moveBookToShared("/s");
     expect(invokeMock).toHaveBeenLastCalledWith("move_book_to_shared", { targetDir: "/s" });
+  });
+});
+
+describe("SharedBookStatus conflictCopyReason", () => {
+  it("carries both reasons and null", () => {
+    const reasons: SharedBookStatus["conflictCopyReason"][] = [
+      "unsaved_changes",
+      "shared_replaced",
+      null,
+    ];
+    for (const reason of reasons) {
+      expect(status({ conflictCopyReason: reason }).conflictCopyReason).toBe(reason);
+    }
   });
 });
 

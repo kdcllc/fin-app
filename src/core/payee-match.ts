@@ -76,6 +76,43 @@ export function dropFundingTail(raw: string): string {
   return cut === "" ? raw : cut;
 }
 
+/** Processor tags written before a `*`: the merchant follows the star ("SQ *Blue Heron Cafe"). */
+const STAR_PREFIXES = new Set(["sq", "tst", "paypal", "pp", "sp", "py", "ic", "dd", "doordash"]);
+
+/**
+ * The merchant part of a statement description, for naming and matching a payee. A card line
+ * often reads `<merchant>*<reference> <city> <state>`, with a new reference on every charge,
+ * so the whole text would make a new payee each time: the merchant is the part before the
+ * first `*`, or the part after it when the part before is a processor tag ("SQ *Cafe"). Text
+ * without a `*` is unchanged apart from a "paid with <card>" tail and extra spaces.
+ */
+export function statementPayeeName(raw: string): string {
+  const text = dropFundingTail(raw).replace(/\s+/g, " ").trim();
+  const star = text.indexOf("*");
+  if (star < 0) return text;
+  const head = text.slice(0, star).trim();
+  const tail = text.slice(star + 1).trim();
+  const headKey = normalizeText(head).replace(/ /g, "");
+  if (head === "" || STAR_PREFIXES.has(headKey)) {
+    // The merchant follows the tag; a second star starts its reference.
+    const merchant = tail.split("*")[0].trim();
+    return merchant === "" ? text : merchant;
+  }
+  return head;
+}
+
+/**
+ * Key under which two payee names count as possible copies in Manage Entities: the merchant
+ * part (`statementPayeeName`), case, spaces and punctuation ignored, without company suffixes
+ * such as ".com", "Inc" or "LLC". "Northwind", "Northwind.com" and "NORTHWIND.COM*7Q2XK91 BELLEVUE
+ * WA" share a key. Empty when nothing is left.
+ */
+export function payeeDuplicateKey(name: string): string {
+  const merchant = normalizeName(statementPayeeName(name));
+  const tokens = merchant === "" ? [] : merchant.split(" ").filter((t) => !SUFFIXES.has(t));
+  return tokens.length > 0 ? tokens.join(" ") : merchant;
+}
+
 /** At least 4 letters and not made only of generic words (uses the key rule of payee-key.ts). */
 function isStrongName(normalized: string): boolean {
   if (normalized.replace(/[^\p{L}]/gu, "").length < 4) return false;
@@ -207,8 +244,10 @@ export function matchPayee(
   }
   if (exact !== undefined) return result("exact", exact.id, exact.name);
 
-  // The strong search skips a "paid with <card>" tail so the card issuer never wins over the vendor.
-  const payeePart = dropMarkers(normalizeName(dropFundingTail(raw)));
+  // The strong search skips a "paid with <card>" tail so the card issuer never wins over the vendor,
+  // and looks only at the merchant part of a card line, so "Northwind" matches
+  // "NORTHWIND.COM*7Q2XK91 BELLEVUE WA" (the reference and place are not part of the name).
+  const payeePart = dropMarkers(normalizeName(statementPayeeName(raw)));
   const haystack = ` ${payeePart} `;
   const tokens = payeePart === "" ? [] : payeePart.split(" ");
   let bestLength = 0;

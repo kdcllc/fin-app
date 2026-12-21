@@ -55,6 +55,7 @@ const RESULT = {
     lockHolder: null,
     lastError: null,
     conflictCopyPath: null,
+    conflictCopyReason: null,
   },
 };
 
@@ -130,7 +131,21 @@ describe("SharedBookGate", () => {
       expect(invokeMock.mock.calls.filter((c) => c[0] === "shared_book_probe")).toHaveLength(2),
     );
     await click("Choose another book");
+    expect(onChooseAnotherBook).not.toHaveBeenCalled();
+    await click("Leave");
     expect(onChooseAnotherBook).toHaveBeenCalled();
+  });
+
+  it("Choose another book asks first and Cancel keeps the gate", async () => {
+    probes = [probe({ reachable: false })];
+    const { onChooseAnotherBook } = setup();
+    await screen.findByText("The shared folder can't be reached");
+    await click("Choose another book");
+    expect(screen.getByText(/Leave the shared book at/).textContent).toContain(PATH);
+    expect(screen.getByText(/Settings → Shared book/)).toBeTruthy();
+    await click("Cancel");
+    expect(onChooseAnotherBook).not.toHaveBeenCalled();
+    expect(screen.getByText("The shared folder can't be reached")).toBeTruthy();
   });
 
   it("unreachable with a local copy opens it read-only", async () => {
@@ -370,6 +385,7 @@ describe("SharedBookGate", () => {
     await userEvent.click(retry);
     await waitFor(() => expect(probeCount).toBe(2));
     await userEvent.click(await screen.findByRole("button", { name: "Choose another book" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Leave" }));
     expect(onChooseAnotherBook).toHaveBeenCalled();
   });
 

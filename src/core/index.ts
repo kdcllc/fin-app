@@ -82,6 +82,7 @@ import {
   createBusinessOutlookRepo,
   type BusinessOutlookRepo,
 } from "./repositories/business-outlook";
+import { createBookSettingsRepo, type BookSettingsRepo } from "./repositories/book-settings";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
 import { createBusinessFinanceRepo } from "./repositories/business-finance";
@@ -248,6 +249,8 @@ export {
   loadPayeeMatchContext,
   matchImportPayees,
   matchPayee,
+  payeeDuplicateKey,
+  statementPayeeName,
 } from "./payee-match";
 export type { PayeeMatch, PayeeMatchCandidate } from "./payee-match";
 export { aliasUpsertStatement } from "./repositories/payee-aliases";
@@ -367,7 +370,7 @@ export * from "./bill-types";
 export * from "./bill-files";
 export * from "./bill-extract";
 export * from "./bill-matching";
-export { billStatus, ftsQuery } from "./repositories/bills";
+export { billStatus, chooseBillForDocument, ftsQuery } from "./repositories/bills";
 export type { BillsRepo } from "./repositories/bills";
 export type { InsuranceRepo } from "./repositories/insurance";
 export type { ReceiptsRepo } from "./repositories/receipts";
@@ -381,6 +384,7 @@ export * from "./email";
 export * from "./collections";
 export { lateFeeNotice, type LateFeeNotice } from "./invoice-late-fee";
 export type { SharedOutlookConnection } from "./repositories/business-outlook";
+export type { BookSettingsRepo } from "./repositories/book-settings";
 export * from "./business-reports";
 export * from "./invoice-donations";
 export { createDonationsRepo } from "./repositories/invoice-donations";
@@ -707,6 +711,7 @@ export interface Repositories {
   payees: PayeesRepo;
   payeeAliases: PayeeAliasesRepo;
   outlook: BusinessOutlookRepo;
+  bookSettings: BookSettingsRepo;
   payments: PaymentsRepo;
   quickbooks: QuickbooksRepo;
   recurringBills: RecurringBillsRepo;
@@ -757,6 +762,7 @@ export function createRepositories(db: Database): Repositories {
       payees: createPayeesRepo(database, ledger),
       payeeAliases: createPayeeAliasesRepo(database),
       outlook: createBusinessOutlookRepo(database),
+      bookSettings: createBookSettingsRepo(database),
       payments: createPaymentsRepo(database, ledger),
       quickbooks: createQuickbooksRepo(database),
       recurringBills: createRecurringBillsRepo(database),

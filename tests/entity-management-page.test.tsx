@@ -950,6 +950,19 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
       .queryAllByRole("option")
       .map((r) => r.querySelector(".entity-row__name")?.textContent);
 
+  // Fails if a search only looks at payees with activity in the period: a payee whose
+  // transactions were moved away (or are in another year) could not be found to delete.
+  it("finds a payee without activity when searching for it", async () => {
+    const user = userEvent.setup();
+    await t.repos.payees.insert({ name: "Northwind.com*7Q2XK91 Bellevue WA" });
+    render(<Host onBump={() => {}} notify={vi.fn()} />);
+    await screen.findByRole("heading", { level: 1, name: "Manage Entities" });
+    await waitFor(() => expect(screen.queryByText("Refreshing entities…")).toBeNull());
+    expect(payeeNames()).not.toContain("Northwind.com*7Q2XK91 Bellevue WA");
+    await user.type(screen.getByRole("searchbox", { name: "Search payees" }), "northwind");
+    await waitFor(() => expect(payeeNames()).toContain("Northwind.com*7Q2XK91 Bellevue WA"));
+  });
+
   // Fails if archived payees stay mixed into the list, or cannot be made active again.
   it("hides archived payees until asked, and unarchives one", async () => {
     const user = userEvent.setup();

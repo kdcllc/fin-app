@@ -73,10 +73,16 @@ export function PayeesTab(props: PayeesTabProps) {
     }
     // Archived payees rarely have activity in the period: this view lists every one.
     if (showArchived) return payees.filter((p) => p.archived).map((p) => item(p));
-    return payees.filter((p) => !p.archived && (map.has(p.id) || showInactive)).map((p) => item(p));
+    // A search looks through every active payee: one with no activity in the period (its
+    // transactions are in another year, or were moved to another payee) must still be found.
+    const searching = props.query.trim() !== "";
+    return payees
+      .filter((p) => !p.archived && (map.has(p.id) || showInactive || searching))
+      .map((p) => item(p));
   }, [
     payees,
     activity.map,
+    props.query,
     showInactive,
     showArchived,
     showDuplicates,

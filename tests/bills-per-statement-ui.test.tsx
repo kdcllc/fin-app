@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+/** Several bills for one payee and month in the grid, the month panel and the upload dialog. */
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { openTestDb, type TestDb } from "./support/test-db";
+
+const mocks = vi.hoisted(() => ({
+  open: vi.fn(),
+  storeBillDocument: vi.fn(),
+  readDocumentPages: vi.fn(),
+  rewriteIndexes: vi.fn(),
+  findUnindexedLibraryFiles: vi.fn(),
+  invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: vi.fn() }));
+vi.mock("../src/ai-settings", () => ({
+  loadAiSettings: async () => ({
+    baseUrl: "http://127.0.0.1:11434",
+    primaryModel: null,
+    numCtx: 8192,
+  }),
+  resolveStatementsModel: () => null,
+}));
+vi.mock("../src/bill-library", async (importActual) => {
+  const actual = await importActual<typeof import("../src/bill-library")>();
+  return {
+    ...actual,
+    storeBillDocument: mocks.storeBillDocument,
+    readDocumentPages: mocks.readDocumentPages,
+    rewriteIndexes: mocks.rewriteIndexes,
+    findUnindexedLibraryFiles: mocks.findUnindexedLibraryFiles,
+  };
+});
+
+import { BillsGridPage } from "../src/pages/BillsGridPage";
+import { BillUploadDialog } from "../src/pages/bills/BillUploadDialog";
+
+const YEAR = 2026;
+let t: TestDb;
+let payeeId: number;
+let firstId: number;
+let secondId: number;
+
+beforeEach(async () => {
+  window.localStorage.clear();
+  window.localStorage.setItem("finapp.bills.statusFilter", "[]");
+  window.localStorage.setItem("finapp.bills.showAll", "true");
+  t = openTestDb();
+  for (const fn of Object.values(mocks)) fn.mockReset();
+  mocks.rewriteIndexes.mockResolvedValue(undefined);
+  mocks.findUnindexedLibraryFiles.mockResolvedValue([]);
+  mocks.invoke.mockRejectedValue(new Error("not available in tests"));
+  mocks.readDocumentPages.mockResolvedValue({ pages: [], pageCount: 1, pagesUnread: 0 });
+  payeeId = (await t.repos.payees.insert({ name: "Lumen Satellite" })).id;
+  const first = await t.repos.bills.createBill(payeeId, "2026-11");
+  const second = await t.repos.bills.createBill(payeeId, "2026-11");
+  firstId = first.id;
+  secondId = second.id;
+  await t.repos.bills.updateFields(first.id, {
+    amount_due_cents: 4321,
+    due_date: "2026-11-25",
+    statement_date: "2026-11-07",
+    reviewed: true,
+  });
+  await t.repos.bills.updateFields(second.id, {
+    amount_due_cents: 1234,
+    due_date: "2026-12-05",
+    statement_date: "2026-11-19",
+    reviewed: true,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  t.close();
+  window.localStorage.clear();
+});
+
+describe("several bills in one month", () => {
+  it("the grid cell shows both bills", async () => {
+    render(<BillsGridPage repos={t.repos} initialYear={YEAR} />);
+    const one = await screen.findByRole("button", {
+      name: `Bill Lumen Satellite November ${YEAR} 2026-11-07`,
+    });
+    const two = await screen.findByRole("button", {
+      name: `Bill Lumen Satellite November ${YEAR} 2026-11-19`,
+    });
+    expect(one.textContent).toContain("43.21");
+    expect(two.textContent).toContain("12.34");
+  });
+
+  it("the month panel lists a Bill button per bill and opens the right one", async () => {
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={t.repos} initialYear={YEAR} />);
+    await user.click(
+      await screen.findByRole("button", { name: `Open Lumen Satellite November ${YEAR}` }),
+    );
+    expect(await screen.findByRole("button", { name: "Bill 2026-11-07" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Bill 2026-11-19" }));
+    const panel = await screen.findByRole("dialog", {
+      name: `Bill: Lumen Satellite - November ${YEAR}`,
+    });
+    expect(await within(panel).findByText(/2026-11-19/)).toBeTruthy();
+    expect(within(panel).queryByText(/2026-11-07/)).toBeNull();
+  });
+
+  it("the upload dialog offers a Bill select for a payment, defaulting by amount", async () => {
+    const user = userEvent.setup();
+    mocks.open.mockResolvedValue(["/invented/pay.pdf"]);
+    mocks.readDocumentPages.mockResolvedValue({
+      pages: [{ page_no: 1, text: "Payment Amount: $12.34\nPayment Date: 2026-11-25" }],
+      pageCount: 1,
+      pagesUnread: 0,
+    });
+    mocks.storeBillDocument.mockResolvedValue({
+      bill: { id: secondId },
+      document: { id: 1 },
+      added: true,
+      addedSecondBill: false,
+      monthBillCount: 2,
+      archive: { relativePath: "bills/Lumen Satellite/2026/11-2026-payment.pdf" },
+      pagesUnread: 0,
+    });
+    render(
+      <BillUploadDialog
+        repos={t.repos}
+        initialPayeeId={payeeId}
+        initialYear={YEAR}
+        initialMonth={11}
+        onClose={() => undefined}
+        onSaved={() => undefined}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Choose files" }));
+    const kind = await screen.findByLabelText("Kind of pay.pdf");
+    await user.selectOptions(kind, "payment");
+    const select = (await screen.findByLabelText("Bill")) as HTMLSelectElement;
+    expect(within(select).getAllByRole("option")).toHaveLength(2);
+    expect(select.value).toBe(String(secondId));
+    await user.selectOptions(select, String(firstId));
+    await user.click(screen.getByRole("button", { name: "Save bill file" }));
+    expect(mocks.storeBillDocument).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "payment", billId: firstId }),
+    );
+  });
+
+  it("tells the user when a statement was added as a second bill", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    mocks.open.mockResolvedValue(["/invented/statement.pdf"]);
+    mocks.storeBillDocument.mockResolvedValue({
+      bill: { id: secondId },
+      document: { id: 1 },
+      added: true,
+      addedSecondBill: true,
+      monthBillCount: 2,
+      archive: { relativePath: "bills/Lumen Satellite/2026/11-2026-statement.pdf" },
+      pagesUnread: 0,
+    });
+    render(
+      <BillUploadDialog
+        repos={t.repos}
+        initialPayeeId={payeeId}
+        initialYear={YEAR}
+        initialMonth={11}
+        onClose={() => undefined}
+        onSaved={onSaved}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Choose files" }));
+    await user.click(await screen.findByRole("button", { name: "Save bill file" }));
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(onSaved.mock.calls[0][0]).toContain("Added as a second November bill");
+  });
+});

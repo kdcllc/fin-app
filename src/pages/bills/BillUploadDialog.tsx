@@ -10,9 +10,11 @@ import { Upload, X } from "lucide-react";
 import { Button, Checkbox, Dialog, Field, InlineAlert, Select, TextInput } from "../../components";
 import {
   canonicalBillName,
+  chooseBillForDocument,
   extractBillFields,
   extractBillFieldsWithAi,
   type BillExtraction,
+  type BillMonthEntry,
   type ExtractedField,
   type Repositories,
 } from "../../core";
@@ -46,6 +48,8 @@ export interface BillUploadDialogProps {
   initialPayeeId?: number | null;
   initialYear: number;
   initialMonth?: number;
+  /** Opened from one bill's window: payment and other files attach to it by default. */
+  initialBillId?: number | null;
   onClose: () => void;
   /** Called after every file was saved; `warning` is a non-fatal problem (index file, unread text). */
   onSaved: (message: string, warning?: string) => void;
@@ -74,7 +78,23 @@ interface UploadItem {
   amountText: string;
   dueDate: string;
   statementDate: string;
+  /** The bill chosen for a payment/other file ("" = the default for the month). */
+  billId: string;
   error: string | null;
+}
+
+const ORDINALS = ["first", "second", "third", "fourth", "fifth"];
+function ordinal(n: number): string {
+  return ORDINALS[n - 1] ?? `#${n}`;
+}
+
+function billOptionLabel(e: BillMonthEntry): string {
+  const date = e.bill.statement_date ?? "no statement date";
+  const due =
+    e.bill.amount_due_cents === null
+      ? "amount due unknown"
+      : `$${centsToInputText(e.bill.amount_due_cents)}`;
+  return `${date} · ${due}`;
 }
 
 function ext(name: string): string {
@@ -115,6 +135,7 @@ export function BillUploadDialog({
   initialPayeeId = null,
   initialYear,
   initialMonth,
+  initialBillId = null,
   onClose,
   onSaved,
   onChanged,
@@ -166,6 +187,36 @@ export function BillUploadDialog({
   }, [repos]);
 
   const selected = items.find((i) => i.key === selectedKey) ?? null;
+  const [loadedEntries, setLoadedEntries] = useState<{
+    key: string;
+    list: BillMonthEntry[];
+  } | null>(null);
+  const selMonth = selected?.month ?? null;
+  const selYear = selected?.year ?? null;
+  const payeeNumber = Number(payeeChoice);
+  const selYearNumber = Number.parseInt(selYear ?? "", 10);
+  const monthKey =
+    selMonth !== null && Number.isInteger(payeeNumber) && payeeNumber > 0 && selYearNumber > 999
+      ? `${payeeNumber}:${periodOf(selYearNumber, selMonth)}`
+      : null;
+  useEffect(() => {
+    if (monthKey === null) return;
+    const [id, period] = monthKey.split(":");
+    let live = true;
+    void repos.bills.listBillsForMonth(Number(id), period).then(
+      (list) => {
+        if (live) setLoadedEntries({ key: monthKey, list });
+      },
+      () => {
+        if (live) setLoadedEntries({ key: monthKey, list: [] });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [repos, monthKey]);
+  const monthEntries =
+    loadedEntries !== null && loadedEntries.key === monthKey ? loadedEntries.list : [];
   const reading = items.some((i) => i.reading);
 
   function patch(key: string, change: Partial<UploadItem>): void {
@@ -246,6 +297,7 @@ export function BillUploadDialog({
       amountText: "",
       dueDate: "",
       statementDate: "",
+      billId: initialBillId === null ? "" : String(initialBillId),
       error: null,
     };
   }
@@ -428,12 +480,15 @@ export function BillUploadDialog({
           file: item.file,
           fields: ready.fields,
           documentFields: ready.documentFields,
+          billId: item.kind === "statement" || item.billId === "" ? null : Number(item.billId),
         });
         saved.push(item.key);
         notes.push(
-          result.added
-            ? `Saved as ${result.archive.relativePath}.`
-            : `${item.name} was already on the bill; nothing was added.`,
+          !result.added
+            ? `${item.name} was already on the bill; nothing was added.`
+            : result.addedSecondBill
+              ? `Saved as ${result.archive.relativePath}. Added as a ${ordinal(result.monthBillCount)} ${MONTH_OPTIONS.find((m) => m.value === item.month)?.name ?? ""} bill.`
+              : `Saved as ${result.archive.relativePath}.`,
         );
         if (result.warning)
           warnings.push(prepared.length > 1 ? `${item.name}: ${result.warning}` : result.warning);
@@ -598,6 +653,37 @@ export function BillUploadDialog({
             <option value="other">{kindLabel("other")}</option>
           </Select>
         </Field>
+        {selected !== null && kind !== "statement" && monthEntries.length > 1 && (
+          <Field label="Bill">
+            <Select
+              value={
+                selected.billId !== "" &&
+                monthEntries.some((e) => String(e.bill.id) === selected.billId)
+                  ? selected.billId
+                  : String(
+                      chooseBillForDocument(monthEntries, {
+                        kind,
+                        amountCents: parseCurrencyToCents(selected.amountText),
+                      }).billId ?? "",
+                    )
+              }
+              onChange={(e) => patch(selected.key, { billId: e.currentTarget.value })}
+            >
+              {monthEntries.map((e) => (
+                <option key={e.bill.id} value={String(e.bill.id)}>
+                  {billOptionLabel(e)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {selected !== null && kind === "statement" && monthEntries.length > 0 && (
+          <p className="muted">
+            {monthEntries.length === 1 && !monthEntries[0].hasStatement
+              ? "This month's bill has no statement yet; this one joins it."
+              : "A statement with a different date than the bill already here is added as another bill for the month."}
+          </p>
+        )}
         {selected?.readNote && (
           <p role="status" className="muted">
             {selected.readNote}

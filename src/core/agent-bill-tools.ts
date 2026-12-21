@@ -32,7 +32,7 @@ import {
   type Args,
 } from "./agent-tools";
 import type { BillAction, BillActionSummary } from "./bill-action-types";
-import { billStatus } from "./repositories/bills";
+import { billStatus, chooseBillForDocument } from "./repositories/bills";
 
 /** Prefix of this module's action tools (`bills_prepare_record_payment`). */
 export const BILLS_TOOL_PREFIX = "bills_prepare_";
@@ -260,7 +260,17 @@ const recordPayment = defineTool(
         .sort((a, b) => dayGap(a.due_date!, paidDate) - dayGap(b.due_date!, paidDate));
       period = open[0]?.period ?? paidDate.slice(0, 7);
     }
-    const bill = bills.find((b) => b.period === period) ?? null;
+    const monthBills = bills.filter((b) => b.period === period);
+    const choice = chooseBillForDocument(
+      monthBills.map((b) => ({
+        bill: b,
+        hasStatement: b.statement_date !== null,
+        paidCents: b.paid_cents,
+        sha256s: [],
+      })),
+      { kind: "payment", amountCents: cents },
+    );
+    const bill = monthBills.find((b) => b.id === choice.billId) ?? null;
     if (bill === null) warnings.push(`A new bill for ${period} will be created.`);
 
     // Refuse a payment already linked to this bill.
@@ -300,6 +310,14 @@ const recordPayment = defineTool(
       { label: "Payee", value: payee === null ? `${clean(payeeText)} (new)` : clean(payee.name) },
       { label: "Bill month", value: period },
     ];
+    if (monthBills.length > 1 && bill !== null) {
+      rows.push({
+        label: "Bill",
+        value: `${bill.statement_date ?? "no statement date"} · ${
+          bill.amount_due_cents === null ? "amount due unknown" : display(bill.amount_due_cents)
+        }`,
+      });
+    }
     if (effectiveDue !== null) rows.push({ label: "Amount due", value: display(effectiveDue) });
     const shownDue = bill?.due_date ?? dueDate;
     if (shownDue !== null) rows.push({ label: "Due date", value: shownDue });
@@ -339,6 +357,7 @@ const recordPayment = defineTool(
       kind: "record_bill_payment",
       payee: payee === null ? { newName: payeeText } : { id: payee.id },
       period,
+      billId: bill?.id ?? null,
       amountDueCents: amountDue,
       dueDate,
       amountCents: cents,

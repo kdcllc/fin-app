@@ -9,6 +9,7 @@ import {
 } from "../../core";
 import { backupNow } from "../../backup";
 import { gnucashReadBook } from "../../gnucash-book";
+import { loadBookSettings } from "../../book-settings";
 import { loadSettings } from "../../settings";
 import { toUiErrorMessage, type OverlapChoice } from "./model";
 
@@ -82,8 +83,9 @@ export function useFullImport(repos: Repositories, bookPath: string | null) {
     setFullCommitting(true);
     try {
       try {
-        const settings = await loadSettings();
-        await backupNow(settings.backups.retention);
+        const local = await loadSettings();
+        const { backups } = await loadBookSettings(repos, local, { readOnly: true });
+        await backupNow(backups.retention);
       } catch (error) {
         setFullError(`Backup failed — nothing was imported: ${toUiErrorMessage(error)}`);
         return;

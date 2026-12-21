@@ -119,6 +119,7 @@ function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     ...overrides,
     backups: { ...baseBackups, ...overrides.backups },
@@ -800,9 +801,15 @@ describe("SettingsPage shared book", () => {
     expect(screen.getByText(NOTE_MOVE)).toBeTruthy();
     expect(button("Check for updates").disabled).toBe(false);
     expect(button("Open book folder").disabled).toBe(false);
+    // Backup preferences, the default year and appearance live in the book: shown, not editable.
     expect((screen.getByLabelText("Retention (max backups)") as HTMLInputElement).disabled).toBe(
-      false,
+      true,
     );
+    expect((screen.getByLabelText("Backup interval (days)") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByLabelText("Default year") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Dark") as HTMLInputElement).disabled).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

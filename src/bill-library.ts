@@ -10,6 +10,7 @@ import {
   buildInsuranceIndexCsv,
   canonicalBillName,
   canonicalInsuranceName,
+  chooseBillForDocument,
   classifySourceFile,
   insuranceFolder,
 } from "./core";
@@ -21,6 +22,7 @@ import type {
   BillRenameResult,
   BillDocument,
   BillDocumentKind,
+  BillDocumentTarget,
   BillDocumentSource,
   BillFieldsUpdate,
   DocumentPageText,
@@ -290,6 +292,8 @@ export interface StoreBillInput {
   fields?: BillFieldsUpdate;
   /** Amount and date of the file itself (a payment confirmation), saved on the document row. */
   documentFields?: { amountCents: number | null; docDate: string | null };
+  /** The bill to attach a payment/other file to (a statement never uses it to overwrite). */
+  billId?: number | null;
 }
 
 export interface StoreBillResult {
@@ -297,6 +301,10 @@ export interface StoreBillResult {
   document: BillDocument;
   added: boolean;
   archive: BillArchiveResult;
+  /** A new bill was made although the payee already had a bill this month. */
+  addedSecondBill: boolean;
+  /** How many bills the payee has for the month after this file. */
+  monthBillCount: number;
   /** Pages with no readable text, or a text-extraction problem; shown to the user. */
   pagesUnread: number;
   /** Non-fatal problem (index.csv could not be written, text could not be read). */
@@ -316,6 +324,24 @@ function joinWarnings(...parts: Array<string | undefined>): string | undefined {
   return text === "" ? undefined : text;
 }
 
+/** Choose (or create) the bill a file belongs to; see `chooseBillForDocument`. */
+async function pickBill(
+  tx: Pick<Repositories, "bills">,
+  payeeId: number,
+  period: string,
+  doc: BillDocumentTarget,
+): Promise<{ bill: Bill; created: boolean; count: number }> {
+  const entries = await tx.bills.listBillsForMonth(payeeId, period);
+  const choice = chooseBillForDocument(entries, doc);
+  if (choice.billId === null) {
+    const bill = await tx.bills.createBill(payeeId, period);
+    return { bill, created: true, count: entries.length + 1 };
+  }
+  const found = entries.find((e) => e.bill.id === choice.billId);
+  if (found === undefined) throw new Error("bill-library: chosen bill missing");
+  return { bill: found.bill, created: false, count: entries.length };
+}
+
 /** Archive a bill file, read its text, record bill + document + pages, rewrite bills/index.csv. */
 export async function storeBillDocument(
   repos: LibraryRepos,
@@ -333,10 +359,22 @@ export async function storeBillDocument(
     targetName: canonicalBillName(Number(m[2]), Number(m[1]), input.kind, extOf(name)),
   });
   const text = await readDocumentPages(archive.absolutePath);
-  let recorded: { bill: Bill; document: BillDocument; added: boolean };
+  let recorded: {
+    bill: Bill;
+    document: BillDocument;
+    added: boolean;
+    addedSecondBill: boolean;
+    monthBillCount: number;
+  };
   try {
     recorded = await repos.withTransaction(async (tx) => {
-      const bill = await tx.bills.upsertBill(input.payeeId, input.period);
+      const { bill, created, count } = await pickBill(tx, input.payeeId, input.period, {
+        kind: input.kind,
+        statementDate: input.fields?.statement_date ?? null,
+        amountCents: input.documentFields?.amountCents ?? null,
+        billId: input.billId ?? null,
+        sha256: archive.sha256,
+      });
       const { document, added } = await tx.bills.addDocument(bill.id, {
         kind: input.kind,
         archived_path: archive.relativePath,
@@ -351,7 +389,13 @@ export async function storeBillDocument(
       });
       const saved =
         input.fields === undefined ? bill : await tx.bills.updateFields(bill.id, input.fields);
-      return { bill: saved ?? bill, document, added };
+      return {
+        bill: saved ?? bill,
+        document,
+        added,
+        addedSecondBill: created && count > 1,
+        monthBillCount: count,
+      };
     });
   } catch (e) {
     throw new BillLibraryError(
@@ -524,11 +568,23 @@ function baseNameOf(path: string): string {
 export async function indexLibraryBillFile(
   repos: LibraryRepos,
   entry: LibraryFileEntry,
-  target: { payeeId: number; period: string; kind: BillDocumentKind },
+  target: {
+    payeeId: number;
+    period: string;
+    kind: BillDocumentKind;
+    /** Statement date when the file's date is known (joins the bill with that date). */
+    statementDate?: string | null;
+    billId?: number | null;
+  },
 ): Promise<IndexedInPlaceResult> {
   const text = await readDocumentPages(entry.absolutePath);
   const { added } = await repos.withTransaction(async (tx) => {
-    const bill = await tx.bills.upsertBill(target.payeeId, target.period);
+    const { bill } = await pickBill(tx, target.payeeId, target.period, {
+      kind: target.kind,
+      statementDate: target.statementDate ?? null,
+      billId: target.billId ?? null,
+      sha256: entry.sha256,
+    });
     return tx.bills.addDocument(bill.id, {
       kind: target.kind,
       archived_path: entry.relativePath,

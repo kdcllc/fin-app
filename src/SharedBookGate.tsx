@@ -46,6 +46,7 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [leaving, setLeaving] = useState(false);
   const startedFor = useRef<string | null>(null);
 
   async function open(
@@ -126,6 +127,26 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
     </main>
   );
 
+  if (leaving) {
+    return (
+      <main className="first-run">
+        <Card className="first-run-card">
+          <h1>Leave the shared book?</h1>
+          <p>
+            Leave the shared book at <code>{sharedPath}</code>? You can reopen it from the first
+            screen or Settings → Shared book.
+          </p>
+          <div className="first-run-actions">
+            <Button variant="primary" onClick={onChooseAnotherBook}>
+              Leave
+            </Button>
+            <Button onClick={() => setLeaving(false)}>Cancel</Button>
+          </div>
+        </Card>
+      </main>
+    );
+  }
+
   if (screen.kind === "checking") {
     return (
       <main className="first-run">
@@ -145,7 +166,7 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
                 <Button disabled={busy} onClick={() => void probe()}>
                   Retry
                 </Button>
-                <Button disabled={busy} onClick={onChooseAnotherBook}>
+                <Button disabled={busy} onClick={() => setLeaving(true)}>
                   Choose another book
                 </Button>
               </div>
@@ -177,7 +198,7 @@ export function SharedBookGate({ sharedPath, onOpened, onChooseAnotherBook }: Sh
     </Button>
   );
   const anotherButton = (
-    <Button disabled={busy} onClick={onChooseAnotherBook}>
+    <Button disabled={busy} onClick={() => setLeaving(true)}>
       Choose another book
     </Button>
   );

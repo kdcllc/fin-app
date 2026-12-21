@@ -193,6 +193,32 @@ describe("startStatementArchiveRenames", () => {
     expect(summary.errors).toBeGreaterThanOrEqual(1);
     expect(console.warn).toHaveBeenCalled();
   });
+
+  it("stops renaming and writing rows once isLive turns false mid-pass", async () => {
+    okRename();
+    const id = await addImport(`${DIR}/old.ofx`, "2024-01-31");
+    let live = true;
+    renameMock.mockImplementationOnce(async (reqs: { from: string; toName: string }[]) => {
+      live = false; // the book is switched while the rename request is in flight
+      return reqs.map((r) => ({
+        from: r.from,
+        to: `${DIR}/${r.toName}`,
+        status: "renamed",
+        message: null,
+      }));
+    });
+    const setArchive = vi.spyOn(t.repos.statements, "setArchive");
+    const onSummary = vi.fn();
+    startStatementArchiveRenames(t.repos, { readOnly: false, isLive: () => live, onSummary });
+    await vi.waitFor(() => expect(renameMock).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(setArchive).not.toHaveBeenCalled();
+    expect(onSummary).not.toHaveBeenCalled();
+    expect(await pathOf(id)).toBe(`${DIR}/old.ofx`);
+    expect(renameMock.mock.calls[1][0]).toEqual([
+      { from: `${DIR}/Checking Q 2024-01.ofx`, toName: "old.ofx" },
+    ]);
+  });
 });
 
 /** Wraps repos so `setArchive` inside a transaction throws when `shouldFail()` says so. */

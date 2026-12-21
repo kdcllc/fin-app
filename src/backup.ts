@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { updateSettings, type AppSettings } from "./settings";
+import { updateSettings, type AppSettings, type BackupPreferences } from "./settings";
 
 export interface BackupInfo {
   fileName: string;
@@ -48,20 +48,21 @@ export type ScheduledBackupOutcome =
   | { status: "failed"; error: string };
 
 export interface ScheduledBackupDeps {
-  backupNow: (retention: number) => Promise<BackupInfo>;
-  updateSettings: typeof updateSettings;
+  /** Defaults to the real backup command. */
+  backupNow?: (retention: number) => Promise<BackupInfo>;
+  /**
+   * Record the backups block (with the new `lastBackupAt`). The app passes a writer that stores
+   * it in the open book, so one last-backup time is shared by every computer; the default keeps
+   * it on this computer.
+   */
+  recordBackup?: (backups: BackupPreferences) => Promise<unknown>;
   now?: () => number;
 }
-
-const defaultDeps: ScheduledBackupDeps = {
-  backupNow,
-  updateSettings,
-};
 
 /** Run a scheduled backup when enabled and due; never throws to callers. */
 export async function runScheduledBackupIfDue(
   settings: AppSettings,
-  deps: ScheduledBackupDeps = defaultDeps,
+  deps: ScheduledBackupDeps = {},
 ): Promise<ScheduledBackupOutcome> {
   if (!settings.backups.enabled) {
     return { status: "skipped", reason: "disabled" };
@@ -71,11 +72,10 @@ export async function runScheduledBackupIfDue(
     return { status: "skipped", reason: "not_due" };
   }
   try {
-    const backup = await deps.backupNow(settings.backups.retention);
+    const backup = await (deps.backupNow ?? backupNow)(settings.backups.retention);
     const lastBackupAt = new Date(nowMs).toISOString();
-    await deps.updateSettings({
-      backups: { ...settings.backups, lastBackupAt },
-    });
+    const backups = { ...settings.backups, lastBackupAt };
+    await (deps.recordBackup ?? ((b) => updateSettings({ backups: b })))(backups);
     return { status: "ran", backup };
   } catch (e) {
     return {

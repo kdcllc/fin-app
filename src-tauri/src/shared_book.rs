@@ -29,6 +29,8 @@ use crate::shared_types::{
 const LOCK_LOST_REASON: &str = "another computer took over the shared book";
 const MOVED_REASON: &str = "the book was moved to the shared folder; restart fin-app to open it";
 const LOCAL_COPY_REASON: &str = "the shared folder cannot be reached; showing the last local copy";
+const REASON_UNSAVED: &str = "unsaved_changes";
+const REASON_SHARED_REPLACED: &str = "shared_replaced";
 const CHOOSE_RECOVERY: &str = "choose how to recover the unsaved local changes";
 
 /// Open shared book of this process (lock identity, timers, status).
@@ -48,6 +50,7 @@ pub(crate) struct SharedCtx {
     pub(crate) lock_holder: Option<LockInfo>,
     pub(crate) last_error: Option<String>,
     pub(crate) conflict_copy_path: Option<String>,
+    pub(crate) conflict_copy_reason: Option<String>,
     /// A close failed and no write-back has succeeded since; the app-exit hook
     /// then leaves the lock and book alone (the user chose to keep them).
     pub(crate) close_failed: bool,
@@ -129,6 +132,7 @@ fn status_of(env: &Env, ctx: &SharedCtx) -> SharedBookStatus {
         lock_holder: ctx.lock_holder.clone(),
         last_error: ctx.last_error.clone(),
         conflict_copy_path: ctx.conflict_copy_path.clone(),
+        conflict_copy_reason: ctx.conflict_copy_reason.clone(),
     }
 }
 
@@ -343,6 +347,7 @@ fn open_locked(
     let local_dir = shared_sync::local_dir_for(env.local_root, shared_path);
     let working = shared_sync::working_copy_path(&local_dir);
     let mut conflict_copy: Option<PathBuf> = None;
+    let mut conflict_copy_reason: Option<String> = None;
     let mut sync: Option<SyncState> = None;
     // `Some(expected)`: write back right after opening with that expectation.
     let mut write_back_after_open: Option<Option<Fingerprint>> = None;
@@ -364,7 +369,21 @@ fn open_locked(
             Ok(())
         };
         match shared_sync::classify_local(&local_dir, shared_path)? {
-            LocalCopyState::Clean => pull(&mut sync)?,
+            LocalCopyState::Clean => {
+                if shared_sync::replaced_outside_fin_app(&local_dir, shared_path)? {
+                    // The clean copy would be lost to the pull: keep it first.
+                    // A failure aborts the open before the working copy is touched.
+                    conflict_copy = Some(shared_sync::save_conflict_copy(
+                        &working,
+                        shared_path,
+                        &local_dir,
+                        &me.computer,
+                        now,
+                    )?);
+                    conflict_copy_reason = Some(REASON_SHARED_REPLACED.to_string());
+                }
+                pull(&mut sync)?
+            }
             LocalCopyState::None => {
                 // A working copy without a matching sync state is unknown: keep
                 // a copy of it before the pull replaces it.
@@ -423,6 +442,10 @@ fn open_locked(
         }
     }
 
+    if conflict_copy.is_some() && conflict_copy_reason.is_none() {
+        conflict_copy_reason = Some(REASON_UNSAVED.to_string());
+    }
+
     db::open_book_with(
         env.book,
         &working,
@@ -444,6 +467,7 @@ fn open_locked(
         lock_holder: Some(lock),
         last_error: None,
         conflict_copy_path: conflict_copy.map(|p| p.to_string_lossy().into_owned()),
+        conflict_copy_reason,
         close_failed: false,
     };
 
@@ -565,6 +589,7 @@ fn read_only_ctx(
         lock_holder,
         last_error: None,
         conflict_copy_path: None,
+        conflict_copy_reason: None,
         close_failed: false,
     }
 }
@@ -596,6 +621,7 @@ fn do_write_back(
             &ctx.shared_path,
             expected.as_ref(),
             &lock_id,
+            &env.identity.computer,
             env.now_unix,
             &precheck,
         )
@@ -656,7 +682,10 @@ fn mark_lock_lost(env: &Env, ctx: &mut SharedCtx, holder: Option<LockInfo>) {
             &ctx.identity.computer,
             env.now_unix,
         ) {
-            Ok(copy) => ctx.conflict_copy_path = Some(copy.to_string_lossy().into_owned()),
+            Ok(copy) => {
+                ctx.conflict_copy_path = Some(copy.to_string_lossy().into_owned());
+                ctx.conflict_copy_reason = Some(REASON_UNSAVED.to_string());
+            }
             Err(e) => ctx.last_error = Some(e.to_string()),
         }
     }
@@ -2240,5 +2269,107 @@ mod tests {
         );
         assert!(fx.conflict_files().is_empty());
         assert_eq!(a.working_rows(), fx.rows(&fx.book()));
+    }
+
+    // ---- shared file replaced outside fin-app ------------------------------
+
+    /// A closed with rows [base, a-row]; a different valid book holding
+    /// [other] is then copied over the shared file.
+    fn replaced_share(fx: &Fx) -> Actor {
+        seeded(fx);
+        let a = actor_a(fx);
+        a.write(fx, T0);
+        a.insert("a-row");
+        a.close(T0 + 10).unwrap();
+        let other = Fx::new();
+        let o = actor(&other, "o", 'e', "PC-O", "olga");
+        o.write(&other, T0);
+        o.exec("CREATE TABLE t_x (v TEXT)").unwrap();
+        o.insert("other");
+        o.close(T0 + 10).unwrap();
+        fs::copy(other.book(), fx.book()).unwrap();
+        a
+    }
+
+    #[test]
+    fn replaced_shared_file_keeps_the_clean_local_copy() {
+        let fx = Fx::new();
+        let a = replaced_share(&fx);
+        let r = a.open(&fx, OpenIntent::Write, None, T0 + 100).unwrap();
+        let files = fx.conflict_files();
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            fx.rows(&files[0]),
+            vec!["base".to_string(), "a-row".to_string()]
+        );
+        assert_eq!(
+            r.status.conflict_copy_path.as_deref(),
+            Some(files[0].to_str().unwrap())
+        );
+        assert_eq!(
+            r.status.conflict_copy_reason.as_deref(),
+            Some("shared_replaced")
+        );
+        assert_eq!(a.working_rows(), vec!["other".to_string()]);
+    }
+
+    #[test]
+    fn normal_handoff_makes_no_conflict_copy() {
+        let fx = Fx::new();
+        seeded(&fx);
+        let a = actor_a(&fx);
+        a.write(&fx, T0);
+        a.close(T0 + 10).unwrap();
+        let b = actor_b(&fx);
+        b.write(&fx, T0 + 20);
+        b.insert("b-row");
+        b.close(T0 + 30).unwrap();
+        let r = a.open(&fx, OpenIntent::Write, None, T0 + 40).unwrap();
+        assert!(fx.conflict_files().is_empty());
+        assert_eq!(r.status.conflict_copy_path, None);
+        assert_eq!(r.status.conflict_copy_reason, None);
+        assert_eq!(
+            a.working_rows(),
+            vec!["base".to_string(), "b-row".to_string()]
+        );
+    }
+
+    #[test]
+    fn replaced_shared_file_without_a_record_makes_no_copy() {
+        let fx = Fx::new();
+        let a = replaced_share(&fx);
+        fs::remove_file(shared_sync::last_write_path(&fx.book())).unwrap();
+        let r = a.open(&fx, OpenIntent::Write, None, T0 + 100).unwrap();
+        assert!(fx.conflict_files().is_empty());
+        assert_eq!(r.status.conflict_copy_reason, None);
+        assert_eq!(a.working_rows(), vec!["other".to_string()]);
+    }
+
+    #[test]
+    fn unchanged_shared_file_makes_no_copy() {
+        let fx = Fx::new();
+        seeded(&fx);
+        let a = actor_a(&fx);
+        a.write(&fx, T0);
+        a.close(T0 + 10).unwrap();
+        let r = a.open(&fx, OpenIntent::Write, None, T0 + 20).unwrap();
+        assert!(fx.conflict_files().is_empty());
+        assert_eq!(r.status.conflict_copy_reason, None);
+    }
+
+    #[test]
+    fn failed_conflict_copy_aborts_the_open_and_keeps_the_working_copy() {
+        let fx = Fx::new();
+        let a = replaced_share(&fx);
+        let local_dir = shared_sync::local_dir_for(&a.root, &fx.book());
+        let working = shared_sync::working_copy_path(&local_dir);
+        let before = fx.sha(&working);
+        // Block both conflict folders with plain files.
+        fs::write(fx.share_dir().join("conflicts"), b"x").unwrap();
+        fs::write(local_dir.join("conflicts"), b"x").unwrap();
+        let err = a.open(&fx, OpenIntent::Write, None, T0 + 100);
+        assert!(err.is_err());
+        assert_eq!(fx.sha(&working), before);
+        assert!(!fx.lock().exists(), "the lock is released");
     }
 }

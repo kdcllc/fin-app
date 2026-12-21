@@ -5,6 +5,7 @@
  */
 import { formatMoney } from "./agent-tools";
 import type { BillAction, BillActionOutcome } from "./bill-action-types";
+import { chooseBillForDocument } from "./repositories/bills";
 import { EntityInUseError, ValidationError } from "./errors";
 import type { Repositories } from "./index";
 import { createManualPayment } from "./payment-entry";
@@ -30,7 +31,16 @@ async function perform(repos: Repositories, action: BillAction): Promise<BillAct
       payeeName = payee.name;
     }
 
-    let bill = await tx.bills.upsertBill(payeeId, action.period);
+    const entries = await tx.bills.listBillsForMonth(payeeId, action.period);
+    const choice = chooseBillForDocument(entries, {
+      kind: "payment",
+      amountCents: action.amountCents,
+      billId: action.billId ?? null,
+    });
+    let bill = choice.billId === null ? await tx.bills.createBill(payeeId, action.period) : null;
+    bill ??= entries.find((e) => e.bill.id === choice.billId)?.bill ?? null;
+    if (bill === null) throw new ValidationError("The bill is no longer available; ask again.");
+    const several = entries.length > 1;
     const fill: { amount_due_cents?: number; due_date?: string } = {};
     if (bill.amount_due_cents === null && action.amountDueCents !== null) {
       fill.amount_due_cents = action.amountDueCents;
@@ -67,9 +77,11 @@ async function perform(repos: Repositories, action: BillAction): Promise<BillAct
     await tx.bills.linkPayment(bill.id, transactionId, action.amountCents, "manual");
 
     const what = created ? "Recorded" : "Linked";
+    const which =
+      several && bill.statement_date !== null ? ` (statement of ${bill.statement_date})` : "";
     return {
       ok: true,
-      message: `${what} a ${money(action.amountCents)} payment on ${action.paidDate} to the ${payeeName} bill for ${action.period}.`,
+      message: `${what} a ${money(action.amountCents)} payment on ${action.paidDate} to the ${payeeName} bill for ${action.period}${which}.`,
       billId: bill.id,
       transactionId,
       createdTransaction: created,
