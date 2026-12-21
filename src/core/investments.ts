@@ -606,6 +606,22 @@ async function replay(
     });
   };
 
+  /**
+   * Average cost: after a sale, spread the pool's remaining cost over the still-open lots
+   * pro rata by open units, so no open lot is left with negative remaining cost (the sale
+   * took pool cost from FIFO lots) and the pool total stays exact.
+   */
+  const respread = () => {
+    const lotsOpen = openLots();
+    if (lotsOpen.length === 0) return;
+    const pool = lots.reduce((sum, l) => sum + remainingCost(l), 0n);
+    for (const lot of lots) if (unitsOpen(lot) === 0n) lot.cost = lot.closedCost;
+    const shares = allocate(pool, lotsOpen.map(unitsOpen));
+    lotsOpen.forEach((lot, i) => {
+      lot.cost = lot.closedCost + shares[i];
+    });
+  };
+
   /** Net cash of a sale or return of capital: every split but the holding and gain splits. */
   const netOf = (txn: Transaction, holdingSplit: Split): bigint =>
     txn.splits
@@ -691,6 +707,7 @@ async function replay(
         picks.map((p) => p.quantity),
       );
       close(txn, picks, pickCosts, proceeds);
+      if (average) respread();
       let shortGain = 0n;
       let longGain = 0n;
       picks.forEach((p, i) => {

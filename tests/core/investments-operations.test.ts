@@ -374,6 +374,88 @@ describe("investment operations", () => {
       balanced(rest);
     });
 
+    describe("average cost over very different lot prices", () => {
+      /** Lot 1: 10 sh for 1,000; lot 2: 10 sh for 100,001; then sell 5 sh at average. */
+      async function cheapAndDearThenSell() {
+        const fund = await setup({ costBasisMethod: "average" }, "mutual_fund");
+        await recordBuy(t.repos, {
+          holdingAccountId: fund.holding.id,
+          date: "2023-01-10",
+          quantity: 10 * SH,
+          costCents: 1_000,
+        });
+        await recordBuy(t.repos, {
+          holdingAccountId: fund.holding.id,
+          date: "2023-02-10",
+          quantity: 10 * SH,
+          costCents: 100_001,
+        });
+        const sale = await recordSell(t.repos, {
+          holdingAccountId: fund.holding.id,
+          date: "2024-03-01",
+          quantity: 5 * SH,
+          proceedsCents: 60_000,
+        });
+        return { ...fund, sale };
+      }
+
+      /** Remaining cost of each lot: cost less assigned cost. */
+      async function remaining(accountId: number): Promise<number[]> {
+        return (await lotsOf(accountId)).map(
+          (l) => l.cost_cents - l.assignments.reduce((sum, a) => sum + a.cost_cents, 0),
+        );
+      }
+
+      it("re-spreads the pool so no open lot has negative remaining cost", async () => {
+        const { holding, sale } = await cheapAndDearThenSell();
+        const longTerm = await accountAt(["Investments", "Capital Gains", "Long-term"]);
+        // 101,001 x 5 / 20 = 25,250.25 -> 25,250; gain 34,750 (lot 1, long).
+        expect(amountOn(sale, holding.id)).toBe(-25_250);
+        expect(amountOn(sale, longTerm.id)).toBe(-34_750);
+        // Pool left 75,751 spread 5:10 by open units -> 25,250 and 50,501.
+        expect(await remaining(holding.id)).toEqual([25_250, 50_501]);
+        expect((await lotsOf(holding.id)).map((l) => l.cost_cents)).toEqual([50_500, 50_501]);
+        expect(await raw(holding.id)).toBe(101_001 - 25_250);
+      });
+
+      it("then books a large return of capital against the true pool basis", async () => {
+        const { holding, cash } = await cheapAndDearThenSell();
+        const roc = await recordReturnOfCapital(t.repos, {
+          holdingAccountId: holding.id,
+          date: "2024-06-01",
+          amountCents: 90_000,
+        });
+        balanced(roc);
+        const longTerm = await accountAt(["Investments", "Capital Gains", "Long-term"]);
+        // Basis 75,751 is used up; the 14,249 excess is a long-term gain.
+        expect(amountOn(roc, holding.id)).toBe(-75_751);
+        expect(amountOn(roc, longTerm.id)).toBe(-14_249);
+        expect(amountOn(roc, cash.id)).toBe(90_000);
+        expect(await remaining(holding.id)).toEqual([0, 0]);
+        expect(await raw(holding.id)).toBe(0);
+      });
+
+      it("then transfers in kind with non-negative lot costs at the destination", async () => {
+        const { holding } = await cheapAndDearThenSell();
+        const other = await brokerage({ name: "Other Brokerage" });
+        const transfer = await transferInKind(t.repos, {
+          fromHoldingAccountId: holding.id,
+          toBrokerageId: other.account.id,
+          date: "2024-04-01",
+          quantity: 12 * SH,
+        });
+        balanced(transfer);
+        const dest = await addHolding(t.repos, other.account.id, holding.commodity_id as number);
+        // FIFO: lot 1's 5 sh at 25,250, then 7 of lot 2's 10 sh: 50,501 x 7 / 10 -> 35,351.
+        expect(amountOn(transfer, dest.id)).toBe(60_601);
+        expect(await lotsOf(dest.id)).toEqual([
+          { open_date: "2023-01-10", quantity: 5 * SH, cost_cents: 25_250, assignments: [] },
+          { open_date: "2023-02-10", quantity: 7 * SH, cost_cents: 35_351, assignments: [] },
+        ]);
+        expect(await remaining(holding.id)).toEqual([0, 15_150]);
+      });
+    });
+
     it("refuses average cost for a stock", async () => {
       const { holding } = await setup({ costBasisMethod: "average" });
       await recordBuy(t.repos, {
