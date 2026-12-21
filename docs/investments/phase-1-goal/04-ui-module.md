@@ -14,16 +14,15 @@ writes:
   - src/modules/installed.ts
   - src/pages/register/RegisterGrid.tsx      # Shares, Price, Share balance columns only
   - src/pages/register/helpers.ts            # only if the columns need a formatter
-  - src/pages/RegisterPage.tsx               # only to route edits of investment transactions to the module's dialog
+  - src/pages/RegisterPage.tsx               # route investment edits/deletes; pass the holding's scales to RegisterGrid
   - src/styles/pages/investments.css
   - src/App.css                              # one @import line
-  - src/help/topics/investments.ts
-  - src/help/topics/index.ts                 # register the topic
   - tests/modules/business-module.test.tsx   # pinned module list
   - tests/modules/shell-registry.test.tsx    # pinned page order
-  - tests/modules/page-slots.test.tsx        # pinned settings sections
+  - tests/modules/page-slots.test.tsx        # only if needed
+  - tests/modules/module-boundary.test.ts    # separate isolation check for the new module
   - tests/modules/investments-module.test.tsx
-  - tests/components/investments-*.test.tsx
+  - tests/investments-*.test.tsx
   - eslint.config.js                         # only a separate isolation pattern for the new module, per src/modules/README.md
 reads:
   - src/modules/README.md
@@ -49,29 +48,46 @@ eval_depth: full
       security, quantity, cost basis, last price with its as-of date and source, market
       value, unrealized gain (amount and %), "No price" when none; totals per account and
       overall (market value only over priced holdings, with a count of unpriced ones).
-      Buttons: Add brokerage account, Buy, Sell, Dividend, Reinvest, Split, Fee, Transfer.
+      Buttons: Add brokerage account, Buy, Sell.
 - [ ] **Holding detail** (from a Portfolio row): open lots (open date, quantity, adjusted
-      basis), the holding's transactions with Edit and Delete, which call
-      `updateInvestmentTransaction` / `deleteInvestmentTransaction`.
+      basis), the holding's transactions (from `getRegister`) with Edit for Buy transactions and
+      Delete for every kind (`deleteInvestmentTransaction`); other kinds show "delete and
+      record again" until task 05 adds edit for every kind.
 - [ ] **Securities and prices page:** list securities; add one (kind, symbol, name,
       quantity scale defaulting to 6 decimals, price scale 6 decimals); edit name/symbol;
       archive; enter a manual price for a date; price history for the selected security.
-- [ ] **Dialogs** (Buy, Sell with lot picker FIFO preselected and specific selection,
-      Dividend, Interest, Reinvested dividend, Capital gain distribution, Return of capital,
-      Split, Fee, Transfer in kind): inputs in user units (decimal shares and dollars)
-      converted to scaled integers / cents without floats (string parsing, BigInt), a
-      preview of the resulting cash and holding change where cheap, and nothing saved until
-      Save. Errors from core shown in the dialog.
+- [ ] **Dialogs:** Add brokerage account, Buy, Sell (lot picker, FIFO preselected; send
+      `lots` only for a specific selection), Edit Buy. Inputs in user units converted by
+      `src/modules/investments/decimal.ts` `parseScaled(text, scale)` (string split, BigInt,
+      rejects more fraction digits than the scale, safe-integer check; cents = scale 100).
+      Nothing saved until Save; core errors shown in the dialog. Use the `src/components`
+      Dialog, following `tests/edit-transaction-dialog.test.tsx`.
 - [ ] **Register:** for a holding account (`commodity_id` set) the register shows Shares,
       Price (amount ÷ quantity, display only) and Share balance columns; other accounts
       unchanged. Editing an investment transaction from the register opens the module's
       edit dialog instead of the generic editor (which core refuses).
 - [ ] **Dashboard card:** portfolio market value and unrealized gain, hidden when the
       module is not active.
-- [ ] **Help topic** "Investments" (set up, record trades, lots and cost basis, prices).
 - [ ] Pinned module tests updated; ESLint isolation for the module added per the README.
 - [ ] CSS in `src/styles/pages/investments.css`, following existing page styles; no new
       dependencies.
+
+- [ ] **Resolutions from the plan check:** `isActive` = false when `repos.investmentAccounts`
+      is undefined, else true on the first placeholder ASSET account (`ledger.listAccounts`)
+      that has an `investmentAccounts.get` row; Portfolio lists brokerages the same way.
+      Settings section `{id: "settings-investments", label: "Investments"}` whose card calls
+      `onOpenPage("investments-portfolio", {setup: true})`; Portfolio opens Add brokerage
+      account and calls `onModuleChanged()` after creating it. Register: an investment
+      transaction is one with any split `quantity != null`; Shares/Price/Share balance show
+      only when the selected account has `commodity_id`; Price uses `divRoundHalfAway`;
+      `requestEdit` on an investment transaction opens the module's edit dialog (Buy) or
+      explains delete-and-re-record; Delete routes to `deleteInvestmentTransaction`;
+      Duplicate is disabled on those rows; holding accounts hide the blank entry row.
+      ESLint: add the new module's pattern to the first block (investments files ignored
+      there) and a new block for `src/modules/investments/**` with `CORE_DEEP` and
+      `BUSINESS_FROM_OUTSIDE_CORE`; `RegisterPage.tsx` is its one named importer. Open-lot
+      basis = `lot.cost_cents − Σ assignments.cost_cents`. Dashboard card returns null
+      without a brokerage. Nav group "Investments" after "Books" (page order test changes).
 
 ## Acceptance Criteria
 

@@ -18,6 +18,12 @@ eval_depth: light
 
 ## Requirements
 
+- [ ] Moved from task 04: dialogs for Dividend, Interest, Reinvested dividend, Capital gain
+      distribution, Return of capital, Split, Fee and Transfer in kind; edit for every kind
+      (small additive core helper `investmentInputOf(txn)` plus update by kind); the
+      "Investments" help topic (`src/help/topics/investments.ts`, `src/help/topics/index.ts`,
+      `src/help/types.ts` with section "Books").
+
 - [ ] Flow test: open v33 book, upgrade, create brokerage, buy, dividend reinvest, split,
       partial sale, check lots, gains, holdings and market value (invented values only).
 - [ ] Version bump (0.31.0 unless main moved) with CHANGELOG section and the shared-book
