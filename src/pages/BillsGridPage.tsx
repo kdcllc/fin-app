@@ -886,13 +886,14 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
           billId={billPanel.billId ?? null}
           onChanged={billChanged}
           onNotice={(message) => setStatus(message)}
-          onUpload={() =>
+          onUpload={(billId) =>
             setUploadTarget({
               payeeId: billPanel.payeeId,
               month: billPanel.month,
-              billId: billPanel.billId ?? null,
+              billId: billId ?? billPanel.billId ?? null,
             })
           }
+          onOpenBill={(billId) => setBillPanel({ ...billPanel, billId })}
           onClose={() => setBillPanel(null)}
         />
       )}

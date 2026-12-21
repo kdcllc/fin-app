@@ -38,6 +38,7 @@ vi.mock("../src/bill-library", async (importActual) => {
 
 import { BillsGridPage } from "../src/pages/BillsGridPage";
 import { BillUploadDialog } from "../src/pages/bills/BillUploadDialog";
+import { BillMonthPanel } from "../src/pages/bills/BillMonthPanel";
 
 const YEAR = 2026;
 let t: TestDb;
@@ -104,8 +105,16 @@ describe("several bills in one month", () => {
     const panel = await screen.findByRole("dialog", {
       name: `Bill: Lumen Satellite - November ${YEAR}`,
     });
-    expect(await within(panel).findByText(/2026-11-19/)).toBeTruthy();
-    expect(within(panel).queryByText(/2026-11-07/)).toBeNull();
+    const shown = await within(panel).findByRole("button", { name: "Bill of 2026-11-19" });
+    expect(shown.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      within(panel)
+        .getByRole("button", { name: "Bill of 2026-11-07" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(within(panel).getByText("Statement date").nextElementSibling?.textContent).toBe(
+      "2026-11-19",
+    );
   });
 
   it("the upload dialog offers a Bill select for a payment, defaulting by amount", async () => {
@@ -139,7 +148,8 @@ describe("several bills in one month", () => {
     const kind = await screen.findByLabelText("Kind of pay.pdf");
     await user.selectOptions(kind, "payment");
     const select = (await screen.findByLabelText("Bill")) as HTMLSelectElement;
-    expect(within(select).getAllByRole("option")).toHaveLength(2);
+    expect(within(select).getAllByRole("option")).toHaveLength(3);
+    expect(within(select).getByRole("option", { name: /A new bill/ })).toBeTruthy();
     expect(select.value).toBe(String(secondId));
     await user.selectOptions(select, String(firstId));
     await user.click(screen.getByRole("button", { name: "Save bill file" }));
@@ -176,5 +186,80 @@ describe("several bills in one month", () => {
     await user.click(await screen.findByRole("button", { name: "Save bill file" }));
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(onSaved.mock.calls[0][0]).toContain("Added as a second November bill");
+  });
+});
+
+describe("separating two payments on one bill", () => {
+  // Fails if a second payment file on a bill cannot be moved to a bill of its own.
+  it("moves a payment file to a new bill from the month panel", async () => {
+    const user = userEvent.setup();
+    for (const [name, sha] of [
+      ["one.pdf", "1"],
+      ["two.pdf", "2"],
+    ] as const) {
+      await t.repos.bills.addDocument(firstId, {
+        kind: "payment",
+        archived_path: `bills/Lumen Satellite/2026/${name}`,
+        sha256: sha.repeat(64),
+        original_name: name,
+        source: "upload",
+      });
+    }
+    const notices: string[] = [];
+    render(
+      <BillMonthPanel
+        repos={t.repos}
+        payeeId={payeeId}
+        payeeName="Lumen Satellite"
+        year={YEAR}
+        month={11}
+        billId={firstId}
+        onChanged={() => undefined}
+        onNotice={(m) => notices.push(m)}
+        onUpload={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    const move = (await screen.findByLabelText("Move two.pdf")) as HTMLSelectElement;
+    await user.selectOptions(move, "new");
+    await vi.waitFor(async () =>
+      expect((await t.repos.bills.listBillsForMonth(payeeId, "2026-11")).length).toBe(3),
+    );
+    expect((await t.repos.bills.listDocuments(firstId)).map((d) => d.original_name)).toEqual([
+      "one.pdf",
+    ]);
+    expect(notices.join(" ")).toMatch(/moved to a new bill/);
+  });
+
+  it("the upload dialog can start a new bill for a payment", async () => {
+    const user = userEvent.setup();
+    mocks.open.mockResolvedValue(["/invented/pay.pdf"]);
+    mocks.storeBillDocument.mockResolvedValue({
+      bill: { id: 99 },
+      document: { id: 1 },
+      added: true,
+      addedSecondBill: true,
+      monthBillCount: 3,
+      archive: { relativePath: "bills/Lumen Satellite/2026/11-2026-payment.pdf" },
+      pagesUnread: 0,
+    });
+    render(
+      <BillUploadDialog
+        repos={t.repos}
+        initialPayeeId={payeeId}
+        initialYear={YEAR}
+        initialMonth={11}
+        onClose={() => undefined}
+        onSaved={() => undefined}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Choose files" }));
+    await user.selectOptions(await screen.findByLabelText("Kind of pay.pdf"), "payment");
+    await user.selectOptions(await screen.findByLabelText("Bill"), "new");
+    await user.click(screen.getByRole("button", { name: "Save bill file" }));
+    expect(mocks.storeBillDocument).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "payment", billId: null, newBill: true }),
+    );
   });
 });

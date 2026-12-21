@@ -120,7 +120,7 @@ export function chooseBillForDocument(
     const same = sorted.find((e) => e.sha256s.includes(doc.sha256 as string));
     if (same !== undefined) return { billId: same.bill.id, reason: "same-file" };
   }
-  if (sorted.length === 0) return { billId: null, reason: "new" };
+  if (sorted.length === 0 || doc.newBill === true) return { billId: null, reason: "new" };
   if (doc.kind === "statement") {
     const date = doc.statementDate ?? null;
     if (date !== null) {
@@ -193,6 +193,15 @@ export interface BillsRepo {
     source: "match" | "manual",
   ): Promise<BillPaymentLink>;
   unlinkPayment(billId: number, transactionId: number): Promise<boolean>;
+  /**
+   * Move payment links and documents from one bill to another bill of the same payee and month
+   * (separates two payments that landed on one bill). Run inside `withTransaction`.
+   */
+  moveItems(
+    fromBillId: number,
+    toBillId: number,
+    items: { transactionIds?: readonly number[]; documentIds?: readonly number[] },
+  ): Promise<{ links: number; documents: number }>;
   listLinks(): Promise<BillIgnorePair[]>;
   /** Remember a rejected suggestion. */
   ignoreMatch(billId: number, transactionId: number): Promise<void>;
@@ -204,6 +213,10 @@ export interface BillsRepo {
   listPages(owner: DocumentOwner, documentId: number): Promise<DocumentPageText[]>;
   /** Full-text search over bill and insurance page text. */
   searchPages(query: string, limit: number): Promise<DocumentPageHit[]>;
+  /** Bill and insurance documents stored at this relative path (identical files share one). */
+  documentsByPath(
+    archivedPath: string,
+  ): Promise<Array<{ owner: DocumentOwner; document_id: number; parent_id: number }>>;
 }
 
 export function createBillsRepo(db: Database): BillsRepo {
@@ -527,6 +540,44 @@ export function createBillsRepo(db: Database): BillsRepo {
       return result.rowsAffected > 0;
     },
 
+    async moveItems(fromBillId, toBillId, items) {
+      if (fromBillId === toBillId) return { links: 0, documents: 0 };
+      const [from, to] = [await getBill(fromBillId), await getBill(toBillId)];
+      if (from === null || to === null) throw new ValidationError("That bill no longer exists.");
+      if (from.payee_id !== to.payee_id || from.period !== to.period) {
+        throw new ValidationError("Items can move only between bills of the same payee and month.");
+      }
+      let links = 0;
+      for (const transactionId of items.transactionIds ?? []) {
+        const clash = await db.select<{ id: number }>(
+          "SELECT id FROM bill_payment_links WHERE bill_id = ? AND transaction_id = ?",
+          [toBillId, transactionId],
+        );
+        if (clash.length > 0)
+          throw new ValidationError("That payment is already on the other bill.");
+        const result = await db.execute(
+          "UPDATE bill_payment_links SET bill_id = ? WHERE bill_id = ? AND transaction_id = ?",
+          [toBillId, fromBillId, transactionId],
+        );
+        links += result.rowsAffected;
+      }
+      let documents = 0;
+      for (const documentId of items.documentIds ?? []) {
+        const clash = await db.select<{ id: number }>(
+          `SELECT t.id FROM bill_documents t JOIN bill_documents f ON f.sha256 = t.sha256
+           WHERE t.bill_id = ? AND f.id = ? AND f.bill_id = ?`,
+          [toBillId, documentId, fromBillId],
+        );
+        if (clash.length > 0) throw new ValidationError("That file is already on the other bill.");
+        const result = await db.execute(
+          "UPDATE bill_documents SET bill_id = ? WHERE id = ? AND bill_id = ?",
+          [toBillId, documentId, fromBillId],
+        );
+        documents += result.rowsAffected;
+      }
+      return { links, documents };
+    },
+
     listLinks() {
       return db.select<BillIgnorePair>(
         "SELECT bill_id, transaction_id FROM bill_payment_links ORDER BY id",
@@ -582,6 +633,18 @@ export function createBillsRepo(db: Database): BillsRepo {
         `SELECT page_no, text FROM document_pages
          WHERE owner = ? AND document_id = ? ORDER BY page_no`,
         [owner, documentId],
+      );
+    },
+
+    documentsByPath(archivedPath) {
+      return db.select<{ owner: DocumentOwner; document_id: number; parent_id: number }>(
+        `SELECT 'insurance' AS owner, id AS document_id, policy_id AS parent_id
+           FROM insurance_documents WHERE archived_path = ?
+         UNION ALL
+         SELECT 'bill' AS owner, id AS document_id, bill_id AS parent_id
+           FROM bill_documents WHERE archived_path = ?
+         ORDER BY owner DESC, document_id`,
+        [archivedPath, archivedPath],
       );
     },
 

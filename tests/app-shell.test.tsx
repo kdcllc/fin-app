@@ -271,7 +271,7 @@ describe("app shell acceptance behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "Accounts" }));
     await screen.findByRole("heading", { level: 1, name: "Accounts" });
-    expect(screen.getByText("Your account tree and balances.")).toBeTruthy();
+    expect(screen.getByText(/^Your account tree and balances\./)).toBeTruthy();
   });
 
   it("has no Register sidebar entry (D6)", async () => {

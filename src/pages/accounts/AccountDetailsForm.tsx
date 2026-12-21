@@ -6,7 +6,13 @@ import {
   type LedgerAccount,
   type TaxLine,
 } from "../../core";
-import { TYPE_LABELS, accountPath, describeSubtype, taxLineOptionText } from "./account-utils";
+import {
+  TYPE_HINTS,
+  TYPE_LABELS,
+  accountPath,
+  describeSubtype,
+  taxLineOptionText,
+} from "./account-utils";
 import {
   BANK_GROUP_FIELDS,
   CONTACT_GROUP_FIELDS,
@@ -204,6 +210,14 @@ export function AccountDetailsForm(props: AccountDetailsFormProps): JSX.Element 
         </div>
       ) : null}
       <Section legend="General">
+        {editing === null ? (
+          <InlineAlert tone="info">
+            Choose the parent by what the account is. A checking, savings or cash account goes under
+            Assets (then pick its subtype: Bank for checking). A credit card or a loan goes under
+            Liabilities. Spending categories go under Expenses, and money you earn under Income.
+            After saving, use Opening balance on the toolbar to enter its starting balance.
+          </InlineAlert>
+        ) : null}
         <Field label="Name" error={errors.name}>
           {(p) => (
             <TextInput
@@ -217,7 +231,11 @@ export function AccountDetailsForm(props: AccountDetailsFormProps): JSX.Element 
             />
           )}
         </Field>
-        <Field label="Parent" error={errors.parentId}>
+        <Field
+          label="Parent"
+          error={errors.parentId}
+          hint={shape.formType === null ? undefined : TYPE_HINTS[shape.formType]}
+        >
           {(p) => (
             <Select
               {...p}
