@@ -9,6 +9,7 @@ keeps lots correct, and `ledger.ts` enforces the quantity rules. No UI in this t
 # --- task ownership contract ---
 writes:
   - src/core/investments.ts
+  - src/core/entities.ts
   - src/core/ledger.ts
   - src/core/repositories/ledger.ts
   - src/core/repositories/lots.ts
@@ -20,6 +21,8 @@ writes:
 reads:
   - src/core/investment-types.ts
   - src/core/money-math.ts
+  - src/core/repositories/investment-accounts.ts
+  - src/core/change-sets.ts
   - src-tauri/migrations/0034_investments.sql
   - _memory/research/investment-module.md
   - docs/investments/phase-1-goal/HANDOFF.md
@@ -72,8 +75,9 @@ eval_depth: full   # consumers in task 04
 ## Acceptance Criteria
 
 1. Each operation balances in cents and sets quantities as specified — verification: unit test.
-2. FIFO, specific and average basis give hand-computed gains; 365 vs 366 days splits short
-   and long term correctly — verification: unit test.
+2. FIFO, specific and average basis give hand-computed gains; a sale on the one-year
+   anniversary is short-term, the day after is long-term, and 2023-03-01 → 2024-03-01 is
+   short-term — verification: unit test.
 3. Editing an earlier buy's price changes the later sale's realized gain consistently, and
    deleting the sale reopens its lots — verification: unit test.
 4. A split doubles open lot quantities and keeps basis; a return of capital lowers basis —
@@ -89,3 +93,55 @@ eval_depth: full   # consumers in task 04
   invented test data only (CLAUDE.md rule 6); keep the export-name-collision test green
   (no name already exported elsewhere in `src/core`).
 - Must NOT: change the schema, touch UI files, or change behaviour for books without investments.
+- Editing an investment transaction through the generic editors (register edit dialog,
+  proposals/change-sets, payments) is refused in phase 1 with a clear `ValidationError`;
+  task 04 gives investments their own editor.
+
+## Resolutions from the plan check (binding; they refine the requirements above)
+
+- **Types:** `Split`/`NewSplit` gain optional `quantity?: number | null`;
+  `LedgerAccount`/`NewLedgerAccount` gain optional `commodity_id?: number | null`
+  (`entities.ts`). `Split.quantity` and register `quantity`/`running_quantity` are present
+  only when non-null or on holding accounts, so existing whole-object assertions hold.
+  `transactionShape` (stale-edit guard) includes quantity.
+- **Edits/deletes:** `ledger.updateTransaction` / `deleteTransaction` throw `ValidationError`
+  when any split is on a commodity account. `investments.ts` adds
+  `updateInvestmentTransaction` / `deleteInvestmentTransaction`: inside
+  `repos.withTransaction`, snapshot assignments keyed by (close transaction id, lot's open
+  transaction id), apply the edit (`replaceTransaction` cascades lots away), call
+  `rebuildLots`, restore specific choices; a choice that no longer fits falls back to FIFO.
+- **Reconciled sales:** if a later sale's holding or gain split would change and that sale
+  is reconciled, the whole edit rolls back with `ReconciledTransactionError` naming the sale.
+- **Term:** long-term iff the sale date is after the one-year anniversary of the open date
+  (a Feb 29 open date's anniversary is Feb 28).
+- **rebuildLots classification** per holding split, in date then id order: every split of
+  the transaction has amount 0 → stock split; quantity > 0 and the same transaction has
+  quantity < 0 on another account holding the same commodity → transfer in; quantity > 0
+  → open a lot; quantity < 0 → close; quantity 0 and amount < 0 → return of capital.
+  Buys require cost > 0.
+- **Stock split shape:** holding split (amount 0, quantity Δ) + brokerage Cash split
+  (amount 0, quantity null); open lots rescale pro rata to Δ with largest-remainder
+  rounding so their sum equals the new total.
+- **Return of capital:** add `lots.updateCost`; lower remaining cost of open lots pro rata by
+  open quantity (largest remainder); excess → long-term gain split; holding split =
+  −(basis used), gain split = −(excess).
+- **Average cost:** unit cost = remaining open cost ÷ remaining quantity (BigInt, round half
+  away from zero); lots consumed FIFO for quantity and term; last assignment takes the
+  remaining cost.
+- **Sell proceeds:** each assignment's `proceeds_cents` = net proceeds split by quantity
+  (largest remainder); gain split = −(net proceeds − cost) on the income account (a loss is
+  a positive debit).
+- **Transfer in kind:** one transaction, 2 splits (source −cost/−qty, destination
+  +cost/+qty, same commodity); source lots close with proceeds = cost; new destination lots
+  keep the original open date and cost; `rebuildLots` on the source also rebuilds each
+  destination. Realized-gain reports read gain splits, never assignments.
+- **Reinvested dividend:** 2 splits: Dividends income −D, holding +D with quantity.
+- **Tax-deferred / tax-free brokerages:** dividends, interest, distributions and gains all
+  post to Income > Investments > Retirement Gains.
+- **Finding accounts by name:** exact name among non-archived children under the
+  `root_income` / `root_expense` system accounts; create missing ones non-placeholder.
+- **Lots repo:** `assign`'s check-then-insert runs inside `db.transaction`.
+- **Atomicity:** each operation's lot writes happen in the same `repos.withTransaction` as
+  its `postTransaction`.
+- **Generic editors:** `change-sets.ts` loads splits without quantity; with the refusal
+  above, an investment transaction cannot be edited there (only read).
