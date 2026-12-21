@@ -73,9 +73,13 @@ describe("register on a holding account", () => {
       true,
     );
     await user.click(screen.getByRole("button", { name: /^Edit$/ }));
-    const explain = await screen.findByRole("dialog", { name: "Edit investment transaction" });
-    expect(explain.textContent).toContain("delete it and record it again");
-    await user.click(within(explain).getByRole("button", { name: "Close" }));
+    const sellEdit = await screen.findByRole("dialog", { name: "Edit Sell" });
+    await waitFor(() =>
+      expect((within(sellEdit).getByLabelText(/^Proceeds/) as HTMLInputElement).value).toBe(
+        "60.00",
+      ),
+    );
+    await user.click(within(sellEdit).getByRole("button", { name: "Cancel" }));
 
     await user.dblClick(screen.getByTestId(`shares-${buy.id}`));
     const edit = await screen.findByRole("dialog", { name: "Edit Buy" });
@@ -85,7 +89,8 @@ describe("register on a holding account", () => {
     await user.clear(within(edit).getByLabelText(/^Total cost/));
     await user.type(within(edit).getByLabelText(/^Total cost/), "126");
     await user.click(within(edit).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.getByTestId(`price-${buy.id}`).textContent).toBe("12.00"));
+    // An edit replaces the transaction (new id); the buy is still the first row.
+    await waitFor(() => expect(screen.getAllByTestId(/^price-/)[0].textContent).toBe("12.00"));
   });
 
   it("deletes an investment transaction from the register and rebuilds the lots", async () => {

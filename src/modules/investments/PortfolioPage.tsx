@@ -1,8 +1,18 @@
 /** Portfolio page: brokerage accounts, their holdings and values, Buy / Sell / holding detail. */
 import { useEffect, useState } from "react";
-import { Button, Card, EmptyState, InlineAlert, Money, PageHeader } from "../../components";
+import {
+  Button,
+  Card,
+  EmptyState,
+  InlineAlert,
+  Money,
+  OverflowMenu,
+  PageHeader,
+} from "../../components";
 import { holdings, localToday, type HoldingPosition } from "../../core";
 import type { ModulePageProps } from "../types";
+import { ActivityDialog } from "./ActivityDialog";
+import { ACTIVITY_TITLES, ALL_ACTIVITIES, type ActivityKind } from "./activities";
 import { AddBrokerageDialog } from "./AddBrokerageDialog";
 import { BuyDialog } from "./BuyDialog";
 import { HoldingDetail } from "./HoldingDetail";
@@ -15,6 +25,7 @@ type DialogState =
   | { kind: "add" }
   | { kind: "buy"; holdingId: number | null }
   | { kind: "sell"; holdingId: number | null }
+  | { kind: "activity"; activity: ActivityKind; holdingId: number | null }
   | { kind: "edit"; transactionId: number }
   | null;
 
@@ -125,6 +136,19 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
             >
               Sell
             </Button>
+            <OverflowMenu
+              label="More"
+              items={ALL_ACTIVITIES.map((activity) => ({
+                label: ACTIVITY_TITLES[activity],
+                disabled:
+                  none ||
+                  (positions.length === 0 &&
+                    !["dividend", "interest", "fee", "capital_gain_distribution"].includes(
+                      activity,
+                    )),
+                onSelect: () => setDialog({ kind: "activity", activity, holdingId: null }),
+              }))}
+            />
           </>
         }
       />
@@ -235,6 +259,13 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
           name={detail.commodity.symbol ?? detail.accountName}
           refreshKey={refresh}
           onEdit={(transactionId) => setDialog({ kind: "edit", transactionId })}
+          onRecord={(kind) =>
+            setDialog(
+              kind === "buy" || kind === "sell"
+                ? { kind, holdingId: detail.accountId }
+                : { kind: "activity", activity: kind, holdingId: detail.accountId },
+            )
+          }
           onChanged={done}
           onClose={() => setDetailId(null)}
         />
@@ -260,6 +291,15 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
       {dialog?.kind === "sell" && (
         <SellDialog
           repos={repos}
+          holdingAccountId={dialog.holdingId}
+          onClose={() => setDialog(null)}
+          onSaved={done}
+        />
+      )}
+      {dialog?.kind === "activity" && (
+        <ActivityDialog
+          repos={repos}
+          kind={dialog.activity}
           holdingAccountId={dialog.holdingId}
           onClose={() => setDialog(null)}
           onSaved={done}

@@ -150,7 +150,7 @@ describe("Investments module flow", () => {
       "2025-01-02Buy",
       "2025-03-03Sel",
     ]);
-    expect(within(rows[1]).getByText("Delete and record again to change")).toBeTruthy();
+    expect(within(rows[1]).getByRole("button", { name: "Edit" })).toBeTruthy();
   });
 
   it("editing the buy changes the sale's realized gain; deleting the sale reopens the lot", async () => {

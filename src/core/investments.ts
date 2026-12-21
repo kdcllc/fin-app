@@ -1500,6 +1500,349 @@ export async function deleteInvestmentTransaction(
 }
 
 // ---------------------------------------------------------------------------
+// Reading an investment transaction back as input, and replacing it
+// ---------------------------------------------------------------------------
+
+/** Input of each investment operation, by kind. */
+export interface InvestmentInputs {
+  buy: BuyInput;
+  sell: SellInput;
+  dividend: InvestmentCashInput;
+  interest: InvestmentCashInput;
+  reinvested_dividend: ReinvestedDividendInput;
+  capital_gain_distribution: CapitalGainDistributionInput;
+  return_of_capital: ReturnOfCapitalInput;
+  stock_split: StockSplitInput;
+  fee: InvestmentCashInput;
+  transfer_in_kind: TransferInKindInput;
+}
+
+export type InvestmentKind = keyof InvestmentInputs;
+
+/** An investment operation and its input. */
+export type InvestmentEntry = {
+  [K in InvestmentKind]: { kind: K; input: InvestmentInputs[K] };
+}[InvestmentKind];
+
+function unknownShape(): never {
+  throw new ValidationError("This transaction is not a recognised investment transaction.");
+}
+
+/** The chosen lots of a close (sale or transfer out), by current lot id, ascending. */
+async function closedLotsOf(repos: Repositories, closeSplitId: number): Promise<SellLotChoice[]> {
+  const byLot = new Map<number, number>();
+  for (const a of await repos.lots.listAssignmentsByCloseSplit(closeSplitId)) {
+    byLot.set(a.lot_id, (byLot.get(a.lot_id) ?? 0) + a.quantity);
+  }
+  return [...byLot.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([lotId, quantity]) => ({ lotId, quantity }));
+}
+
+/** Specific lots of a close, when the sale is specific (or the account always is). */
+async function specificLotsOf(
+  repos: Repositories,
+  txn: Transaction,
+  holdingSplit: Split,
+): Promise<SellLotChoice[] | undefined> {
+  const account = await requireAccount(repos, holdingSplit.account_id);
+  const details =
+    account.parent_id === null ? null : await repos.investmentAccounts.get(account.parent_id);
+  const inferred = (await snapshotLotChoices(repos, [account.id])).get(account.id)?.get(txn.id);
+  if (inferred === undefined && details?.cost_basis_method !== "specific") return undefined;
+  const lots = await closedLotsOf(repos, holdingSplit.id);
+  return lots.length === 0 ? undefined : lots;
+}
+
+/**
+ * Read an investment transaction back as the operation and input that would record it,
+ * classifying its splits the way `rebuildLots` does and naming income and fee accounts.
+ * Amounts come back as stored: a Buy's `costCents` and a Sell's `proceedsCents` include
+ * the fee (`feeCents` is 0), cash kinds name the brokerage as `accountId`, and a sale or
+ * transfer that closed specific lots lists them (current lot ids).
+ * @throws ValidationError for an unknown id or a transaction of no known shape
+ */
+export async function investmentInputOf(
+  repos: Repositories,
+  transactionId: number,
+): Promise<InvestmentEntry> {
+  const txn = await repos.ledger.getTransaction(transactionId);
+  if (txn === null) throw new ValidationError("This transaction no longer exists.");
+  const accounts = new Map((await repos.ledger.listAccounts()).map((a) => [a.id, a]));
+  const isHolding = (s: Split): boolean => {
+    const a = accounts.get(s.account_id);
+    return a?.commodity_id !== undefined && a.commodity_id !== null;
+  };
+  const base: EntryBase = { date: txn.date, memo: txn.memo, payeeId: txn.payee_id };
+  const pathId = async (role: "root_income" | "root_expense", path: readonly string[]) =>
+    (await accountByPath(repos, role, path, false))?.id ?? null;
+  const incomeIds = {} as Record<IncomeKey, number | null>;
+  for (const key of Object.keys(INVESTMENT_INCOME_PATHS) as IncomeKey[]) {
+    incomeIds[key] = await pathId("root_income", INVESTMENT_INCOME_PATHS[key]);
+  }
+  const holdingSplits = txn.splits.filter(isHolding);
+
+  if (holdingSplits.length === 0) {
+    // Cash kinds: one brokerage Cash split and income or fee splits.
+    let brokerageId: number | null = null;
+    const others: Split[] = [];
+    for (const s of txn.splits) {
+      const a = accounts.get(s.account_id);
+      if (
+        brokerageId === null &&
+        a !== undefined &&
+        a.name === BROKERAGE_CASH_NAME &&
+        a.parent_id !== null &&
+        (await repos.investmentAccounts.get(a.parent_id)) !== null
+      ) {
+        brokerageId = a.parent_id;
+        continue;
+      }
+      others.push(s);
+    }
+    if (brokerageId === null || others.length === 0) unknownShape();
+    const cash = txn.splits.find((s) => !others.includes(s)) as Split;
+    const amountCents = Math.abs(cash.amount_cents);
+    const only = others.length === 1 ? others[0].account_id : null;
+    const feesId = await pathId("root_expense", INVESTMENT_FEES_PATH);
+    const cashInput = { ...base, accountId: brokerageId, amountCents };
+    if (cash.amount_cents < 0) {
+      if (only !== null && only === feesId) return { kind: "fee", input: cashInput };
+      unknownShape();
+    }
+    if (only !== null && only === incomeIds.dividends) {
+      return { kind: "dividend", input: cashInput };
+    }
+    if (only !== null && only === incomeIds.interest) {
+      return { kind: "interest", input: cashInput };
+    }
+    if (only !== null && only === incomeIds.retirementGains) {
+      // Sheltered accounts post every kind of income to Retirement Gains.
+      if (txn.memo === "Interest") return { kind: "interest", input: cashInput };
+      if (txn.memo === "Capital gain distribution") {
+        return {
+          kind: "capital_gain_distribution",
+          input: { ...base, accountId: brokerageId, shortTermCents: 0, longTermCents: amountCents },
+        };
+      }
+      return { kind: "dividend", input: cashInput };
+    }
+    let shortTermCents = 0;
+    let longTermCents = 0;
+    for (const s of others) {
+      if (s.account_id === incomeIds.shortTermGains) shortTermCents += -s.amount_cents;
+      else if (s.account_id === incomeIds.longTermGains) longTermCents += -s.amount_cents;
+      else unknownShape();
+    }
+    return {
+      kind: "capital_gain_distribution",
+      input: { ...base, accountId: brokerageId, shortTermCents, longTermCents },
+    };
+  }
+
+  if (holdingSplits.length === 2) {
+    const out = holdingSplits.find((s) => (s.quantity ?? 0) < 0);
+    const into = holdingSplits.find((s) => (s.quantity ?? 0) > 0);
+    const toHolding = into === undefined ? undefined : accounts.get(into.account_id);
+    if (out === undefined || into === undefined || toHolding?.parent_id == null) unknownShape();
+    const lots = await specificLotsOf(repos, txn, out);
+    return {
+      kind: "transfer_in_kind",
+      input: {
+        ...base,
+        fromHoldingAccountId: out.account_id,
+        toBrokerageId: toHolding.parent_id,
+        quantity: -(out.quantity ?? 0),
+        ...(lots === undefined ? {} : { lots }),
+      },
+    };
+  }
+  if (holdingSplits.length !== 1) unknownShape();
+
+  const hs = holdingSplits[0];
+  const q = hs.quantity ?? 0;
+  const holdingAccountId = hs.account_id;
+  const holding = accounts.get(holdingAccountId) as LedgerAccount;
+  const isCash = (s: Split): boolean => {
+    const a = accounts.get(s.account_id);
+    return a?.name === BROKERAGE_CASH_NAME && a.parent_id === holding.parent_id;
+  };
+  const rest = txn.splits.filter((s) => s !== hs);
+  if (txn.splits.every((s) => s.amount_cents === 0)) {
+    return { kind: "stock_split", input: { ...base, holdingAccountId, quantityChange: q } };
+  }
+  const gainIds = await gainAccountIds(repos);
+  const netCash = rest
+    .filter((s) => !gainIds.has(s.account_id))
+    .reduce((sum, s) => sum + s.amount_cents, 0);
+  if (q > 0) {
+    if (rest.length !== 1) unknownShape();
+    if (isCash(rest[0])) {
+      return {
+        kind: "buy",
+        input: { ...base, holdingAccountId, quantity: q, costCents: hs.amount_cents, feeCents: 0 },
+      };
+    }
+    if (
+      rest[0].account_id === incomeIds.dividends ||
+      rest[0].account_id === incomeIds.retirementGains
+    ) {
+      return {
+        kind: "reinvested_dividend",
+        input: { ...base, holdingAccountId, amountCents: hs.amount_cents, quantity: q },
+      };
+    }
+    unknownShape();
+  }
+  if (!rest.filter((s) => !gainIds.has(s.account_id)).every(isCash)) unknownShape();
+  if (q < 0) {
+    const lots = await specificLotsOf(repos, txn, hs);
+    return {
+      kind: "sell",
+      input: {
+        ...base,
+        holdingAccountId,
+        quantity: -q,
+        proceedsCents: netCash,
+        feeCents: 0,
+        ...(lots === undefined ? {} : { lots }),
+      },
+    };
+  }
+  return { kind: "return_of_capital", input: { ...base, holdingAccountId, amountCents: netCash } };
+}
+
+/** Chosen lots keyed by their opening transactions (read before anything changes). */
+async function lotsByOpening(
+  repos: Repositories,
+  lots: readonly SellLotChoice[] | undefined,
+): Promise<LotChoice[] | undefined> {
+  if (lots === undefined || lots.length === 0) return undefined;
+  const out: LotChoice[] = [];
+  for (const pick of lots) {
+    requirePositive(pick.quantity, "A chosen lot's quantity");
+    const lot = await repos.lots.get(pick.lotId);
+    const location = lot === null ? null : await repos.ledger.getSplitLocation(lot.open_split_id);
+    if (location === null) throw new ValidationError("A chosen lot no longer exists.");
+    out.push({ openTransactionId: location.transaction_id, quantity: pick.quantity });
+  }
+  return out;
+}
+
+/** Map choices by opening transaction back to the account's current open lots. */
+async function lotsNow(
+  repos: Repositories,
+  accountId: number,
+  choice: readonly LotChoice[],
+): Promise<SellLotChoice[]> {
+  const open: { id: number; txnId: number; units: number }[] = [];
+  for (const lot of await repos.lots.listByAccount(accountId)) {
+    const closed = (await repos.lots.listAssignmentsByLot(lot.id)).reduce(
+      (sum, a) => sum + a.quantity,
+      0,
+    );
+    const location = await repos.ledger.getSplitLocation(lot.open_split_id);
+    if (location === null || lot.quantity - closed <= 0) continue;
+    open.push({ id: lot.id, txnId: location.transaction_id, units: lot.quantity - closed });
+  }
+  open.sort((a, b) => a.id - b.id);
+  const out: SellLotChoice[] = [];
+  for (const c of choice) {
+    let want = c.quantity;
+    for (const lot of open) {
+      if (want === 0) break;
+      if (lot.txnId !== c.openTransactionId || lot.units === 0) continue;
+      const take = Math.min(lot.units, want);
+      out.push({ lotId: lot.id, quantity: take });
+      lot.units -= take;
+      want -= take;
+    }
+    if (want > 0) throw new ValidationError("A chosen lot does not hold that many units.");
+  }
+  return out;
+}
+
+async function recordEntry(repos: Repositories, entry: InvestmentEntry): Promise<Transaction> {
+  switch (entry.kind) {
+    case "buy":
+      return recordBuy(repos, entry.input);
+    case "sell":
+      return recordSell(repos, entry.input);
+    case "dividend":
+      return recordDividend(repos, entry.input);
+    case "interest":
+      return recordInterest(repos, entry.input);
+    case "reinvested_dividend":
+      return recordReinvestedDividend(repos, entry.input);
+    case "capital_gain_distribution":
+      return recordCapitalGainDistribution(repos, entry.input);
+    case "return_of_capital":
+      return recordReturnOfCapital(repos, entry.input);
+    case "stock_split":
+      return recordStockSplit(repos, entry.input);
+    case "fee":
+      return recordInvestmentFee(repos, entry.input);
+    case "transfer_in_kind":
+      return transferInKind(repos, entry.input);
+  }
+}
+
+/**
+ * Replace an investment transaction with a new operation of any kind: the old one is
+ * deleted and the new one recorded inside one `repos.withTransaction`, so lots and later
+ * gains are rebuilt and nothing is kept if any step fails. A transaction that takes units
+ * out is deleted first; any other is deleted after the new one is recorded, so later
+ * sales never see a moment without the units. Reconciled and stale-guard rules of the
+ * delete still apply. Chosen lots (`lots`) name current lot ids, as
+ * {@link investmentInputOf} returns them.
+ * @returns the new stored transaction (it has a new id)
+ * @throws ValidationError for an unknown id or invalid input
+ * @throws ReconciledTransactionError when a reconciled transaction would change
+ */
+export async function replaceInvestmentTransaction<K extends InvestmentKind>(
+  repos: Repositories,
+  transactionId: number,
+  kind: K,
+  input: InvestmentInputs[K],
+  options: StaleGuardOptions = {},
+): Promise<Transaction> {
+  return repos.withTransaction(async (tx) => {
+    const existing = await tx.ledger.getTransaction(transactionId);
+    if (existing === null) throw new ValidationError("This transaction no longer exists.");
+    const entry = { kind, input } as InvestmentEntry;
+    const picks =
+      entry.kind === "sell" || entry.kind === "transfer_in_kind"
+        ? await lotsByOpening(tx, entry.input.lots)
+        : undefined;
+    const remove = async () => {
+      if (!(await deleteInvestmentTransaction(tx, transactionId, options))) {
+        throw new ValidationError("This transaction no longer exists.");
+      }
+    };
+    const record = async () => {
+      if (picks !== undefined && entry.kind === "sell") {
+        const lots = await lotsNow(tx, entry.input.holdingAccountId, picks);
+        return recordEntry(tx, { kind: "sell", input: { ...entry.input, lots } });
+      }
+      if (picks !== undefined && entry.kind === "transfer_in_kind") {
+        const lots = await lotsNow(tx, entry.input.fromHoldingAccountId, picks);
+        return recordEntry(tx, { kind: "transfer_in_kind", input: { ...entry.input, lots } });
+      }
+      return recordEntry(tx, entry);
+    };
+    if (existing.splits.some((s) => (s.quantity ?? 0) < 0)) {
+      await remove();
+      return record();
+    }
+    const recorded = await record();
+    await remove();
+    const stored = await tx.ledger.getTransaction(recorded.id);
+    if (stored === null) throw new ValidationError("The transaction could not be read back.");
+    return stored;
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Holdings and valuation
 // ---------------------------------------------------------------------------
 

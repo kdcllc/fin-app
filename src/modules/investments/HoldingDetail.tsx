@@ -1,6 +1,6 @@
-/** Holding detail: open lots and the holding's transactions, with Edit (Buy) and Delete. */
+/** Holding detail: open lots and the holding's transactions, with Edit, Delete and Record. */
 import { useEffect, useState } from "react";
-import { Button, Card, ConfirmDialog, Money } from "../../components";
+import { Button, Card, ConfirmDialog, Money, OverflowMenu } from "../../components";
 import {
   deleteInvestmentTransaction,
   getRegister,
@@ -9,6 +9,7 @@ import {
   type RegisterRow,
   type Repositories,
 } from "../../core";
+import { ACTIVITY_TITLES, HOLDING_ACTIVITIES, type ActivityKind } from "./activities";
 import { buyParts, errorText } from "./data";
 import { formatScaled } from "./decimal";
 
@@ -20,6 +21,8 @@ export interface HoldingDetailProps {
   /** Changes whenever the portfolio reloads. */
   refreshKey: number;
   onEdit: (transactionId: number) => void;
+  /** Record a new activity for this holding. */
+  onRecord?: (kind: "buy" | "sell" | ActivityKind) => void;
   onChanged: (message: string) => void;
   onClose: () => void;
 }
@@ -33,7 +36,21 @@ interface LotRow {
 
 interface TxRow {
   row: RegisterRow;
-  kind: "Buy" | "Sell" | "Other";
+  kind: string;
+}
+
+/** A short label for a holding register row's kind. */
+function kindLabel(row: RegisterRow, isBuy: boolean): string {
+  const q = row.quantity ?? 0;
+  if (isBuy) return "Buy";
+  if (row.transaction.splits.every((s) => s.amount_cents === 0)) return "Split";
+  if (q < 0) {
+    const out = row.transaction.splits.some((s) => (s.quantity ?? 0) > 0);
+    return out ? "Transfer out" : "Sell";
+  }
+  if (q === 0) return "Return of capital";
+  const into = row.transaction.splits.some((s) => (s.quantity ?? 0) < 0);
+  return into ? "Transfer in" : "Reinvested dividend";
 }
 
 export function HoldingDetail({
@@ -43,6 +60,7 @@ export function HoldingDetail({
   name,
   refreshKey,
   onEdit,
+  onRecord,
   onChanged,
   onClose,
 }: HoldingDetailProps) {
@@ -75,12 +93,7 @@ export function HoldingDetail({
         setTxs(
           rows.map((row) => ({
             row,
-            kind:
-              buyParts(row.transaction, accounts) !== null
-                ? "Buy"
-                : (row.quantity ?? 0) < 0
-                  ? "Sell"
-                  : "Other",
+            kind: kindLabel(row, buyParts(row.transaction, accounts) !== null),
           })),
         );
       } catch (e) {
@@ -108,9 +121,24 @@ export function HoldingDetail({
     <Card
       title={`${name} details`}
       actions={
-        <Button size="sm" variant="secondary" onClick={onClose}>
-          Close details
-        </Button>
+        <>
+          {onRecord !== undefined && (
+            <OverflowMenu
+              label={`Record for ${name}`}
+              items={[
+                { label: "Buy", onSelect: () => onRecord("buy") },
+                { label: "Sell", onSelect: () => onRecord("sell") },
+                ...HOLDING_ACTIVITIES.map((kind) => ({
+                  label: ACTIVITY_TITLES[kind],
+                  onSelect: () => onRecord(kind),
+                })),
+              ]}
+            />
+          )}
+          <Button size="sm" variant="secondary" onClick={onClose}>
+            Close details
+          </Button>
+        </>
       }
     >
       <section className="investments-detail" aria-label={`${name} details`}>
@@ -176,17 +204,9 @@ export function HoldingDetail({
                   <Money cents={row.amount_cents} tone="none" />
                 </td>
                 <td className="investments-actions">
-                  {kind === "Buy" ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => onEdit(row.transaction_id)}
-                    >
-                      Edit
-                    </Button>
-                  ) : (
-                    <span className="investments-note">Delete and record again to change</span>
-                  )}
+                  <Button size="sm" variant="secondary" onClick={() => onEdit(row.transaction_id)}>
+                    Edit
+                  </Button>
                   <Button size="sm" variant="danger" onClick={() => setConfirm(row)}>
                     Delete
                   </Button>

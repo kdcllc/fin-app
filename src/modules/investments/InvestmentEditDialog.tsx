@@ -1,12 +1,20 @@
 /**
- * Edit an investment transaction: a Buy opens the Edit Buy dialog; other kinds explain that
- * they are deleted and recorded again (editing every kind comes later).
+ * Edit an investment transaction of any kind: reads it back with `investmentInputOf` and
+ * opens the matching dialog prefilled; every dialog saves through
+ * `replaceInvestmentTransaction`.
  */
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../../components";
-import type { LedgerAccount, Repositories, Transaction } from "../../core";
+import {
+  investmentInputOf,
+  type InvestmentEntry,
+  type Repositories,
+  type Transaction,
+} from "../../core";
+import { ActivityDialog } from "./ActivityDialog";
 import { BuyDialog } from "./BuyDialog";
-import { buyParts, errorText } from "./data";
+import { SellDialog } from "./SellDialog";
+import { errorText } from "./data";
 
 export interface InvestmentEditDialogProps {
   repos: Repositories;
@@ -21,20 +29,17 @@ export function InvestmentEditDialog({
   onClose,
   onSaved,
 }: InvestmentEditDialogProps) {
-  const [loaded, setLoaded] = useState<{ tx: Transaction; accounts: LedgerAccount[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ tx: Transaction; entry: InvestmentEntry } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const [tx, accounts] = await Promise.all([
-          repos.ledger.getTransaction(transactionId),
-          repos.ledger.listAccounts(),
-        ]);
-        if (cancelled) return;
-        if (tx === null) setError("This transaction no longer exists.");
-        else setLoaded({ tx, accounts });
+        const tx = await repos.ledger.getTransaction(transactionId);
+        if (tx === null) throw new Error("This transaction no longer exists.");
+        const entry = await investmentInputOf(repos, transactionId);
+        if (!cancelled) setLoaded({ tx, entry });
       } catch (e) {
         if (!cancelled) setError(errorText(e));
       }
@@ -44,10 +49,32 @@ export function InvestmentEditDialog({
     };
   }, [repos, transactionId]);
 
-  if (loaded !== null && buyParts(loaded.tx, loaded.accounts) !== null) {
-    return <BuyDialog repos={repos} editing={loaded.tx} onClose={onClose} onSaved={onSaved} />;
+  if (loaded !== null) {
+    const { tx, entry } = loaded;
+    if (entry.kind === "buy") {
+      return <BuyDialog repos={repos} editing={tx} onClose={onClose} onSaved={onSaved} />;
+    }
+    if (entry.kind === "sell") {
+      return (
+        <SellDialog
+          repos={repos}
+          editing={{ transaction: tx, input: entry.input }}
+          onClose={onClose}
+          onSaved={onSaved}
+        />
+      );
+    }
+    return (
+      <ActivityDialog
+        repos={repos}
+        kind={entry.kind}
+        editing={{ transaction: tx, entry }}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
   }
-  if (loaded === null && error === null) return null;
+  if (error === null) return null;
   return (
     <Dialog
       open
@@ -59,10 +86,7 @@ export function InvestmentEditDialog({
         </Button>
       }
     >
-      <p className="investments-note">
-        {error ??
-          "Only Buy transactions can be edited for now. To change this one, delete it and record it again."}
-      </p>
+      <p className="investments-note">{error}</p>
     </Dialog>
   );
 }

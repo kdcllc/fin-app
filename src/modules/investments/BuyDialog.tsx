@@ -5,7 +5,7 @@ import {
   addHolding,
   localToday,
   recordBuy,
-  updateInvestmentTransaction,
+  replaceInvestmentTransaction,
   valueCents,
   type Commodity,
   type LedgerAccount,
@@ -111,21 +111,21 @@ export function BuyDialog({ repos, editing, holdingAccountId, onClose, onSaved }
         const parts = buyParts(editing, loaded.accounts);
         if (parts === null) throw new Error("This transaction is not a Buy.");
         const totalCents = parseScaled(total, 100);
-        const updated = await updateInvestmentTransaction(
+        await replaceInvestmentTransaction(
           repos,
           editing.id,
+          "buy",
           {
             date,
             memo: memo.trim() === "" ? null : memo.trim(),
-            payee_id: editing.payee_id,
-            splits: [
-              { account_id: parts.holdingAccountId, amount_cents: totalCents, quantity },
-              { account_id: parts.cashAccountId, amount_cents: -totalCents },
-            ],
+            payeeId: editing.payee_id,
+            holdingAccountId: parts.holdingAccountId,
+            quantity,
+            costCents: totalCents,
+            feeCents: 0,
           },
           { expected: editing },
         );
-        if (updated === null) throw new Error("This transaction no longer exists.");
         onSaved("Buy updated.");
         return;
       }

@@ -1,14 +1,21 @@
-/** Dialog: record a Sell, closing lots FIFO (preselected) or by a specific selection. */
+/**
+ * Dialog: record or edit a Sell, closing lots by the account's method (FIFO, or average cost
+ * for mutual funds) or by a specific selection. Edits save through `replaceInvestmentTransaction`.
+ */
 import { useEffect, useMemo, useState } from "react";
 import { Button, DateInput, Dialog, Field, Money, Select, TextInput } from "../../components";
 import {
   localToday,
   recordSell,
+  replaceInvestmentTransaction,
   valueCents,
+  type CostBasisMethod,
   type Commodity,
   type LedgerAccount,
   type Repositories,
+  type SellInput,
   type SellLotChoice,
+  type Transaction,
 } from "../../core";
 import { errorText, listBrokerages } from "./data";
 import { formatScaled, parseScaled } from "./decimal";
@@ -16,6 +23,8 @@ import { formatScaled, parseScaled } from "./decimal";
 export interface SellDialogProps {
   repos: Repositories;
   holdingAccountId?: number | null;
+  /** Edit this Sell (input read with `investmentInputOf`) instead of recording a new one. */
+  editing?: { transaction: Transaction; input: SellInput };
   onClose: () => void;
   onSaved: (message: string) => void;
 }
@@ -33,19 +42,35 @@ interface OpenLot {
   open: number;
 }
 
-export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDialogProps) {
+export function SellDialog({
+  repos,
+  holdingAccountId,
+  editing,
+  onClose,
+  onSaved,
+}: SellDialogProps) {
   const [choices, setChoices] = useState<HoldingChoice[] | null>(null);
   const [holdingId, setHoldingId] = useState(
-    holdingAccountId == null ? "" : String(holdingAccountId),
+    editing !== undefined
+      ? String(editing.input.holdingAccountId)
+      : holdingAccountId == null
+        ? ""
+        : String(holdingAccountId),
   );
+  const [method, setMethod] = useState<CostBasisMethod | null>(null);
   const [lots, setLots] = useState<OpenLot[]>([]);
   const [mode, setMode] = useState<"fifo" | "specific">("fifo");
   const [picks, setPicks] = useState<Record<number, string>>({});
-  const [date, setDate] = useState(localToday());
+  const [date, setDate] = useState(editing?.input.date ?? localToday());
   const [shares, setShares] = useState("");
   const [price, setPrice] = useState("");
   const [fee, setFee] = useState("");
-  const [memo, setMemo] = useState("");
+  const [total, setTotal] = useState(
+    editing === undefined
+      ? ""
+      : formatScaled(editing.input.proceedsCents, 100, 2).replace(/,/g, ""),
+  );
+  const [memo, setMemo] = useState(editing?.input.memo ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -83,25 +108,47 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
     let cancelled = false;
     void (async () => {
       try {
+        // When editing, units this sale closed count as open again.
+        const ownClose = editing?.transaction.splits.find((s) => s.account_id === id)?.id;
         const open: OpenLot[] = [];
-        for (const lot of await repos.lots.listOpenByAccount(id)) {
-          const closed = (await repos.lots.listAssignmentsByLot(lot.id)).reduce(
-            (sum, a) => sum + a.quantity,
-            0,
-          );
+        for (const lot of await repos.lots.listByAccount(id)) {
+          const closed = (await repos.lots.listAssignmentsByLot(lot.id))
+            .filter((a) => a.close_split_id !== ownClose)
+            .reduce((sum, a) => sum + a.quantity, 0);
           if (lot.quantity - closed > 0) {
             open.push({ id: lot.id, openDate: lot.open_date, open: lot.quantity - closed });
           }
         }
         const details = choices?.find((c) => c.account.id === id)?.account.parent_id ?? null;
-        const method =
+        const accountMethod =
           details === null
             ? null
             : (await repos.investmentAccounts.get(details))?.cost_basis_method;
         if (cancelled) return;
         setLots(open);
-        setPicks({});
-        setMode(method === "specific" ? "specific" : "fifo");
+        setMethod(accountMethod ?? null);
+        const commodity = choices?.find((c) => c.account.id === id)?.commodity;
+        const prior =
+          editing !== undefined && editing.input.holdingAccountId === id
+            ? editing.input.lots
+            : undefined;
+        if (prior !== undefined && commodity !== undefined) {
+          const filled: Record<number, string> = {};
+          for (const p of prior)
+            filled[p.lotId] = formatScaled(p.quantity, commodity.quantity_scale);
+          setPicks(filled);
+          setMode("specific");
+        } else {
+          setPicks({});
+          setMode(accountMethod === "specific" ? "specific" : "fifo");
+        }
+        if (editing !== undefined && commodity !== undefined) {
+          setShares(
+            (current) =>
+              current ||
+              formatScaled(editing.input.quantity, commodity.quantity_scale).replace(/,/g, ""),
+          );
+        }
       } catch (e) {
         if (!cancelled) setError(errorText(e));
       }
@@ -109,13 +156,13 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
     return () => {
       cancelled = true;
     };
-  }, [repos, holdingId, choices]);
+  }, [repos, holdingId, choices, editing]);
 
   const selected = choices?.find((c) => String(c.account.id) === holdingId);
   const commodity = selected?.commodity;
 
   const proceeds = useMemo(() => {
-    if (commodity === undefined) return null;
+    if (commodity === undefined || editing !== undefined) return null;
     try {
       const q = parseScaled(shares, commodity.quantity_scale);
       const p = parseScaled(price, commodity.price_scale);
@@ -123,7 +170,7 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
     } catch {
       return null;
     }
-  }, [commodity, shares, price]);
+  }, [commodity, shares, price, editing]);
 
   async function save() {
     setError(null);
@@ -131,8 +178,6 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
     try {
       if (selected === undefined || commodity === undefined) throw new Error("Choose a holding.");
       const quantity = parseScaled(shares, commodity.quantity_scale);
-      const unitPrice = parseScaled(price, commodity.price_scale);
-      const feeCents = fee.trim() === "" ? 0 : parseScaled(fee, 100);
       let chosen: SellLotChoice[] | undefined;
       if (mode === "specific") {
         chosen = [];
@@ -144,6 +189,29 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
         }
         if (chosen.length === 0) throw new Error("Enter the shares to sell from at least one lot.");
       }
+      const memoValue = memo.trim() === "" ? null : memo.trim();
+      if (editing !== undefined) {
+        await replaceInvestmentTransaction(
+          repos,
+          editing.transaction.id,
+          "sell",
+          {
+            date,
+            memo: memoValue,
+            payeeId: editing.input.payeeId ?? null,
+            holdingAccountId: selected.account.id,
+            quantity,
+            proceedsCents: parseScaled(total, 100),
+            feeCents: 0,
+            ...(chosen === undefined ? {} : { lots: chosen }),
+          },
+          { expected: editing.transaction },
+        );
+        onSaved("Sell updated.");
+        return;
+      }
+      const unitPrice = parseScaled(price, commodity.price_scale);
+      const feeCents = fee.trim() === "" ? 0 : parseScaled(fee, 100);
       await recordSell(repos, {
         holdingAccountId: selected.account.id,
         date,
@@ -155,7 +223,7 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
           commodity.price_scale,
         ),
         feeCents,
-        memo: memo.trim() === "" ? null : memo.trim(),
+        memo: memoValue,
         ...(chosen === undefined ? {} : { lots: chosen }),
       });
       onSaved(`Sold ${shares.trim()} ${commodity.symbol ?? commodity.name}.`);
@@ -165,10 +233,11 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
     }
   }
 
+  const defaultLabel = method === "average" ? "Average cost" : "Oldest first (FIFO)";
   return (
     <Dialog
       open
-      title="Sell"
+      title={editing === undefined ? "Sell" : "Edit Sell"}
       onClose={onClose}
       footer={
         <>
@@ -183,7 +252,11 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
     >
       <div className="investments-form">
         <Field label="Holding">
-          <Select value={holdingId} onChange={(e) => setHoldingId(e.target.value)}>
+          <Select
+            value={holdingId}
+            disabled={editing !== undefined}
+            onChange={(e) => setHoldingId(e.target.value)}
+          >
             {choices?.map((c) => (
               <option key={c.account.id} value={c.account.id}>
                 {`${c.brokerageName}: ${c.commodity.symbol ?? c.commodity.name}`}
@@ -201,15 +274,31 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
             onChange={(e) => setShares(e.target.value)}
           />
         </Field>
-        <Field label="Price per share" required>
-          <TextInput inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
-        </Field>
-        <Field label="Fee">
-          <TextInput inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} />
-        </Field>
-        <p className="investments-total">
-          Proceeds: {proceeds === null ? "—" : <Money cents={proceeds} tone="none" />}
-        </p>
+        {editing === undefined ? (
+          <>
+            <Field label="Price per share" required>
+              <TextInput
+                inputMode="decimal"
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+              />
+            </Field>
+            <Field label="Fee">
+              <TextInput inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} />
+            </Field>
+            <p className="investments-total">
+              Proceeds: {proceeds === null ? "—" : <Money cents={proceeds} tone="none" />}
+            </p>
+          </>
+        ) : (
+          <Field label="Proceeds (after fee)" required>
+            <TextInput
+              inputMode="decimal"
+              value={total}
+              onChange={(e) => setTotal(e.target.value)}
+            />
+          </Field>
+        )}
         <fieldset className="investments-lots">
           <legend>Lots</legend>
           <label>
@@ -219,7 +308,7 @@ export function SellDialog({ repos, holdingAccountId, onClose, onSaved }: SellDi
               checked={mode === "fifo"}
               onChange={() => setMode("fifo")}
             />{" "}
-            Oldest first (FIFO)
+            {defaultLabel}
           </label>
           <label>
             <input

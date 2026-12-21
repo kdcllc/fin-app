@@ -2,6 +2,7 @@
 import {
   BROKERAGE_CASH_NAME,
   divRoundHalfAway,
+  type Commodity,
   type InvestmentAccount,
   type LedgerAccount,
   type Repositories,
@@ -115,3 +116,58 @@ export const KIND_LABELS: Readonly<Record<string, string>> = {
   metal: "Metal",
   other: "Other",
 };
+
+export interface HoldingChoice {
+  account: LedgerAccount;
+  brokerageId: number;
+  brokerageName: string;
+  commodity: Commodity;
+}
+
+/** Open holding accounts under open brokerages, in account order. */
+export async function listHoldings(repos: Repositories): Promise<HoldingChoice[]> {
+  const brokerages = await listBrokerages(repos);
+  const names = new Map(brokerages.map((b) => [b.account.id, b.account.name]));
+  const out: HoldingChoice[] = [];
+  for (const account of await repos.ledger.listAccounts()) {
+    if (account.commodity_id == null || account.archived) continue;
+    if (account.parent_id === null || !names.has(account.parent_id)) continue;
+    const commodity = await repos.commodities.get(account.commodity_id);
+    if (commodity === null) continue;
+    out.push({
+      account,
+      brokerageId: account.parent_id,
+      brokerageName: names.get(account.parent_id) ?? "",
+      commodity,
+    });
+  }
+  return out;
+}
+
+/** Greatest common divisor of two non-negative bigints. */
+export function gcd(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y !== 0n) [x, y] = [y, x % y];
+  return x;
+}
+
+/**
+ * Change in scaled units for a "new for old" split of `held` scaled units (2 for 1 doubles
+ * them, 1 for 4 is a reverse split), rounded half away from zero to the unit scale.
+ */
+export function splitChange(held: number, newUnits: bigint, oldUnits: bigint): number {
+  if (newUnits <= 0n || oldUnits <= 0n) throw new Error("Enter a ratio above zero, like 2 for 1.");
+  if (newUnits === oldUnits) throw new Error("A split must change the number of shares.");
+  if (held <= 0) throw new Error("No shares are held on that date.");
+  const after = divRoundHalfAway(BigInt(held) * newUnits, oldUnits);
+  return Number(after - BigInt(held));
+}
+
+/** The "new for old" ratio of a split, reduced, from the units held and the change. */
+export function splitRatio(held: number, change: number): { newUnits: bigint; oldUnits: bigint } {
+  const before = BigInt(held);
+  const after = before + BigInt(change);
+  const d = gcd(after, before);
+  return d === 0n ? { newUnits: 1n, oldUnits: 1n } : { newUnits: after / d, oldUnits: before / d };
+}
