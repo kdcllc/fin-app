@@ -135,13 +135,16 @@ describe("account views: migration upgrade 13 -> 14", () => {
 
     t.applyRemainingMigrations();
 
-    // Migration 25 only adds the nullable check_number column to transactions.
+    // Migration 25 only adds the nullable check_number column to transactions;
+    // migration 34 only adds nullable accounts.commodity_id and splits.quantity.
     expect(await snapshot()).toEqual({
       ...before,
+      accounts: (before.accounts as object[]).map((row) => ({ ...row, commodity_id: null })),
       transactions: (before.transactions as object[]).map((row) => ({
         ...row,
         check_number: null,
       })),
+      splits: (before.splits as object[]).map((row) => ({ ...row, quantity: null })),
     });
     const tables = await t.db.select<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('account_views', 'account_view_state') ORDER BY name",
