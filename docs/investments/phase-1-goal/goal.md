@@ -84,4 +84,4 @@ To be filled at resume from the searches above.
 | 02 | `02-core-contract.md` | TypeScript core | 01 | built, evaluated PASS (with notes); vitest runs in CI |
 | 03 | `03-core-operations.md` | TypeScript core | 02 | built, evaluated PASS after one fix; CI green |
 | 04 | `04-ui-module.md` | React UI | 03 | built (cut scope), evaluated PASS (with notes), 3 line-patches applied |
-| 05 | `05-tests-release.md` | tests, release | all | not started |
+| 05 | `05-tests-release.md` | dialogs, editing, help, release | all | built, reviewed PASS (with notes), transfer-edit fix rechecked PASS |

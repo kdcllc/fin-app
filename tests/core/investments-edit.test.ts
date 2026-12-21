@@ -363,4 +363,118 @@ describe("investmentInputOf and replaceInvestmentTransaction", () => {
       expect(await openLots(h)).toEqual([{ date: "2024-01-10", open: 2 * SH, basis: 20_000 }]);
     });
   });
+
+  describe("replace a transfer in kind whose shares were later sold", () => {
+    // Source: 10 sh for 100,000 (2024-01-10) and 10 sh for 150,000 (2024-03-10).
+    // Destination: its own 10 sh for 200,000 (2024-02-01), 12 sh moved in on 2024-06-01
+    // (lots 2024-01-10 10 sh / 100,000 and 2024-03-10 2 sh / 30,000), then 15 sh sold
+    // on 2025-06-01 for 300,000: FIFO 10 sh / 100,000 + 5 sh / 100,000, gain 100,000.
+    async function scenario() {
+      const s = await setup();
+      const other = await createBrokerageAccount(t.repos, {
+        name: "Other Brokerage",
+        kind: "brokerage",
+      });
+      const dest = await addHolding(t.repos, other.account.id, s.commodity.id);
+      await recordBuy(t.repos, {
+        date: "2024-01-10",
+        holdingAccountId: s.holding.id,
+        quantity: 10 * SH,
+        costCents: 100_000,
+      });
+      await recordBuy(t.repos, {
+        date: "2024-03-10",
+        holdingAccountId: s.holding.id,
+        quantity: 10 * SH,
+        costCents: 150_000,
+      });
+      await recordBuy(t.repos, {
+        date: "2024-02-01",
+        holdingAccountId: dest.id,
+        quantity: 10 * SH,
+        costCents: 200_000,
+      });
+      const input = {
+        ...base,
+        date: "2024-06-01",
+        fromHoldingAccountId: s.holding.id,
+        toBrokerageId: other.account.id,
+        quantity: 12 * SH,
+      };
+      const moved = await transferInKind(t.repos, input);
+      const sale = await recordSell(t.repos, {
+        date: "2025-06-01",
+        holdingAccountId: dest.id,
+        quantity: 15 * SH,
+        proceedsCents: 300_000,
+      });
+      const gainOf = async () => {
+        const txn = await t.repos.ledger.getTransaction(sale.id);
+        if (txn === null) throw new Error("sale missing");
+        return txn.splits.reduce(
+          (sum, sp) =>
+            sp.account_id !== dest.id && sp.account_id !== other.cash.id
+              ? sum - sp.amount_cents
+              : sum,
+          0,
+        );
+      };
+      return { s, dest, input, moved, gainOf };
+    }
+
+    it("a memo-only edit succeeds and leaves lots and gains unchanged", async () => {
+      const { s, dest, input, moved, gainOf } = await scenario();
+      expect(await gainOf()).toBe(100_000);
+      const next = await replaceInvestmentTransaction(t.repos, moved.id, "transfer_in_kind", {
+        ...input,
+        memo: "Invented new memo",
+      });
+      expect(next.memo).toBe("Invented new memo");
+      expect(await t.repos.ledger.getTransaction(moved.id)).toBeNull();
+      expect(await gainOf()).toBe(100_000);
+      expect(await openLots(dest.id)).toEqual([
+        { date: "2024-02-01", open: 5 * SH, basis: 100_000 },
+        { date: "2024-03-10", open: 2 * SH, basis: 30_000 },
+      ]);
+      expect(await openLots(s.holding.id)).toEqual([
+        { date: "2024-03-10", open: 8 * SH, basis: 120_000 },
+      ]);
+    });
+
+    it("a smaller transfer that the later sale still fits rebuilds lots and its gain", async () => {
+      const { s, dest, input, moved, gainOf } = await scenario();
+      await replaceInvestmentTransaction(t.repos, moved.id, "transfer_in_kind", {
+        ...input,
+        quantity: 8 * SH,
+      });
+      // Moved: 8 sh / 80,000 (2024-01-10). Sale: 8 sh / 80,000 + 7 sh / 140,000; gain 80,000.
+      expect(await gainOf()).toBe(80_000);
+      expect(await openLots(dest.id)).toEqual([
+        { date: "2024-02-01", open: 3 * SH, basis: 60_000 },
+      ]);
+      expect(await openLots(s.holding.id)).toEqual([
+        { date: "2024-01-10", open: 2 * SH, basis: 20_000 },
+        { date: "2024-03-10", open: 10 * SH, basis: 150_000 },
+      ]);
+    });
+
+    it("a transfer too small for the later sale is refused and nothing changes", async () => {
+      const { s, dest, input, moved, gainOf } = await scenario();
+      await expect(
+        replaceInvestmentTransaction(t.repos, moved.id, "transfer_in_kind", {
+          ...input,
+          quantity: 4 * SH,
+        }),
+      ).rejects.toThrow(/would close more units than it holds/);
+      expect(await t.repos.ledger.getTransaction(moved.id)).not.toBeNull();
+      expect(await gainOf()).toBe(100_000);
+      expect(await openLots(dest.id)).toEqual([
+        { date: "2024-02-01", open: 5 * SH, basis: 100_000 },
+        { date: "2024-03-10", open: 2 * SH, basis: 30_000 },
+      ]);
+      expect(await openLots(s.holding.id)).toEqual([
+        { date: "2024-03-10", open: 8 * SH, basis: 120_000 },
+      ]);
+    });
+  });
 });

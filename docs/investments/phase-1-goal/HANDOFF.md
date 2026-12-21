@@ -36,14 +36,21 @@ $15 USD, stop by 11:00 AM Eastern). The user confirmed the four plan choices
   moved to task 05); review PASS (with notes); 3 line-patches applied. 6,673 tests, lint
   and typecheck green locally. 4 agent runs, ~0.84M tokens. No dev-build screen check yet.
 
+- Task 05, 2026-12-21 night: activity dialogs (dividend, interest, reinvest, capital gain
+  distribution, return of capital, split, fee, transfer in kind), editing every kind
+  (`investmentInputOf`, `replaceInvestmentTransaction`, transfer edits rebuild once after
+  delete+record), Investments help topic (`src/help/topics/investments-topics.ts`), flow test
+  from a v33 book, version 0.31.0 + CHANGELOG. 5 agent runs, ~1.0M tokens.
+
+Phase 1 is complete on draft PR 76. Nothing is merged; merging is the user's call.
+
 ## Next (resume here)
 
 1. If CI's "Lint, Typecheck, and Vitest" is red on the task 02 commit, fix that first.
 2. Finish /feature Phase 2 bookkeeping: run the Searches with `terminal`, fill Consumers,
    Phase 3 goal evaluation, then the run/token estimate to the user (CLAUDE.md limits).
-3. Task 05: remaining dialogs (dividend, interest, reinvest, distribution, return of
-   capital, split, fee, transfer), edit for every kind, help topic, end-to-end test,
-   0.31.0 CHANGELOG and version bump. Then look at the screens in a dev build.
+3. Look at the screens in a dev build (no screen check has been done), then the user
+   decides on merging 0.31.0. After that, phase 2 (live prices) per the research brief.
    No version bump yet. No merge without the user's word.
 
 ## Follow-ups from evaluations (carry into tasks 03-05)
@@ -81,3 +88,12 @@ $15 USD, stop by 11:00 AM Eastern). The user confirmed the four plan choices
 - `parseScaled` drops every comma ("1,2,3" reads as 123): lenient, consider stricter grouping.
 - Nav group "Investments" sits after Business and Bills & insurance (install order).
 - Edit Buy edits shares, total cost (fee included), date and memo; core stores one total.
+
+## Notes from task 05 review
+
+- The register opens the generic editor for cash-only investment entries (dividend,
+  interest, fee, cash distribution); safe, but they don't open the module's dialog there.
+- Edits save a new transaction id: cleared state resets and receipt links need relinking
+  (said in the CHANGELOG).
+- Untested edges: editing a transfer that uses chosen lots, changing its destination, or
+  changing a transfer into another kind.

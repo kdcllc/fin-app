@@ -4,9 +4,7 @@ import { BOOKS_TOPICS } from "./books";
 import { BILLS_INSURANCE_TOPICS } from "./bills-insurance";
 import { BUSINESS_TOPICS } from "./business-topics";
 import { IMPORT_TOPICS } from "./import";
-// The `.ts` suffix keeps this help text clear of the lint rule that fences "./investments"
-// (the Investments module); this file is plain help data, not module code.
-import { INVESTMENTS_TOPICS } from "./investments.ts";
+import { INVESTMENTS_TOPICS } from "./investments-topics";
 import { START_TOPICS } from "./start";
 
 /** Every topic in section order. */

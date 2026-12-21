@@ -1103,6 +1103,15 @@ function header(input: EntryBase, memo: string): Omit<NewTransaction, "splits"> 
 }
 
 /**
+ * Repositories (inside a replace) whose operations post without rebuilding lots; the
+ * map collects the specific-lot choice of the posted transaction, by holding account.
+ */
+const deferredRebuilds = new WeakMap<
+  Repositories,
+  Map<number, { txnId: number; choice: LotChoice[] }>
+>();
+
+/**
  * Post a transaction and rebuild the holding accounts it touches, in one database
  * transaction, keeping the specific-lot choices in force before it.
  */
@@ -1112,6 +1121,14 @@ async function postAndRebuild(
   input: NewTransaction,
   extra?: { accountId: number; choice: LotChoice[] },
 ): Promise<Transaction> {
+  const deferred = deferredRebuilds.get(repos);
+  if (deferred !== undefined) {
+    // Inside a replace: post only; the caller rebuilds every touched account once.
+    const posted = await postTransaction(repos.ledger, input);
+    if (extra !== undefined)
+      deferred.set(extra.accountId, { txnId: posted.id, choice: extra.choice });
+    return posted;
+  }
   return repos.withTransaction(async (tx) => {
     const choices = await snapshotLotChoices(tx, holdingIds);
     const posted = await postTransaction(tx.ledger, input);
@@ -1787,12 +1804,98 @@ async function recordEntry(repos: Repositories, entry: InvestmentEntry): Promise
   }
 }
 
+/** True when the transaction moves units from one holding account to another. */
+async function isTransferInKind(repos: Repositories, txn: Transaction): Promise<boolean> {
+  const holdingIds = await holdingIdsOf(repos, txn.splits);
+  const out = txn.splits.some((s) => holdingIds.includes(s.account_id) && (s.quantity ?? 0) < 0);
+  const into = txn.splits.some((s) => holdingIds.includes(s.account_id) && (s.quantity ?? 0) > 0);
+  return out && into;
+}
+
+/**
+ * Replace a transfer in kind: delete it and record the new entry without rebuilding in
+ * between (units the destination later sold are never missing, and the source never goes
+ * short), then rebuild every holding account of the old and new transaction once, with
+ * the specific-lot choices in force before the edit.
+ */
+async function replaceTransfer(
+  tx: Repositories,
+  existing: Transaction,
+  entry: InvestmentEntry,
+  picks: LotChoice[] | undefined,
+  options: StaleGuardOptions,
+): Promise<Transaction> {
+  // Snapshot every holding account of the commodities involved: lots of one commodity
+  // only interact through transfers of that commodity.
+  const accounts = await tx.ledger.listAccounts();
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const commodityIds = new Set<number>();
+  const inputHolding =
+    entry.kind === "transfer_in_kind"
+      ? entry.input.fromHoldingAccountId
+      : "holdingAccountId" in entry.input
+        ? entry.input.holdingAccountId
+        : undefined;
+  for (const id of [...existing.splits.map((s) => s.account_id), inputHolding]) {
+    const commodityId = id === undefined ? undefined : byId.get(id)?.commodity_id;
+    if (commodityId !== undefined && commodityId !== null) commodityIds.add(commodityId);
+  }
+  const holdingIds = accounts
+    .filter((a) => a.commodity_id !== undefined && a.commodity_id !== null)
+    .filter((a) => commodityIds.has(a.commodity_id as number))
+    .map((a) => a.id);
+  const choices = await snapshotLotChoices(tx, holdingIds);
+
+  if (!(await deleteHoldingTransaction(tx.ledger, existing.id, options))) {
+    throw new ValidationError("This transaction no longer exists.");
+  }
+  const posted = new Map<number, { txnId: number; choice: LotChoice[] }>();
+  const deferredTx: Repositories = { ...tx, withTransaction: (work) => work(deferredTx) };
+  deferredRebuilds.set(deferredTx, posted);
+  let recorded: Transaction;
+  if (picks !== undefined && entry.kind === "sell") {
+    const lots = await lotsNow(tx, entry.input.holdingAccountId, picks);
+    recorded = await recordEntry(deferredTx, { kind: "sell", input: { ...entry.input, lots } });
+  } else if (picks !== undefined && entry.kind === "transfer_in_kind") {
+    const lots = await lotsNow(tx, entry.input.fromHoldingAccountId, picks);
+    recorded = await recordEntry(deferredTx, {
+      kind: "transfer_in_kind",
+      input: { ...entry.input, lots },
+    });
+  } else {
+    recorded = await recordEntry(deferredTx, entry);
+  }
+
+  // Lots the old transfer opened are now opened by the new transaction.
+  for (const forAccount of choices.values()) {
+    forAccount.delete(existing.id);
+    for (const list of forAccount.values()) {
+      for (const c of list) {
+        if (c.openTransactionId === existing.id) c.openTransactionId = recorded.id;
+      }
+    }
+  }
+  for (const [accountId, { txnId, choice }] of posted) {
+    const forAccount = choices.get(accountId) ?? new Map<number, LotChoice[]>();
+    forAccount.set(txnId, choice);
+    choices.set(accountId, forAccount);
+  }
+  const affected = await holdingIdsOf(tx, [...existing.splits, ...recorded.splits]);
+  const visited = new Set<number>();
+  for (const accountId of affected) await rebuildOne(tx, accountId, choices, visited);
+  const stored = await tx.ledger.getTransaction(recorded.id);
+  if (stored === null) throw new ValidationError("The transaction could not be read back.");
+  return stored;
+}
+
 /**
  * Replace an investment transaction with a new operation of any kind: the old one is
  * deleted and the new one recorded inside one `repos.withTransaction`, so lots and later
  * gains are rebuilt and nothing is kept if any step fails. A transaction that takes units
  * out is deleted first; any other is deleted after the new one is recorded, so later
- * sales never see a moment without the units. Reconciled and stale-guard rules of the
+ * sales never see a moment without the units. A transfer in kind is deleted and the new
+ * entry recorded with no rebuild in between, then every touched account is rebuilt once.
+ * Reconciled and stale-guard rules of the
  * delete still apply. Chosen lots (`lots`) name current lot ids, as
  * {@link investmentInputOf} returns them.
  * @returns the new stored transaction (it has a new id)
@@ -1830,6 +1933,9 @@ export async function replaceInvestmentTransaction<K extends InvestmentKind>(
       }
       return recordEntry(tx, entry);
     };
+    if (await isTransferInKind(tx, existing)) {
+      return replaceTransfer(tx, existing, entry, picks, options);
+    }
     if (existing.splits.some((s) => (s.quantity ?? 0) < 0)) {
       await remove();
       return record();
