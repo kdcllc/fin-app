@@ -6,6 +6,7 @@ import {
   TransactionNotFoundError,
   UnbalancedTransactionError,
   ValidationError,
+  divRoundHalfAway,
   matchesSearchWords,
   parseSearchAmount,
   type AccountType,
@@ -122,4 +123,35 @@ export function registerRowMatches(
     fields.push(account.name, path, path.replace(/ : /g, ":"));
   }
   return matchesSearchWords(text, fields);
+}
+
+/** A scaled integer (scale a power of ten) as decimal text with grouping, trailing zeros trimmed. */
+export function formatScaledNumber(value: number, scale: number, minDigits = 0): string {
+  const digits = String(scale).length - 1;
+  const big = BigInt(value);
+  const negative = big < 0n;
+  const abs = negative ? -big : big;
+  const s = BigInt(scale);
+  const whole = (abs / s).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  let frac = digits === 0 ? "" : (abs % s).toString().padStart(digits, "0");
+  while (frac.length > minDigits && frac.endsWith("0")) frac = frac.slice(0, -1);
+  return `${negative ? "-" : ""}${whole}${frac === "" ? "" : `.${frac}`}`;
+}
+
+/**
+ * Price per whole unit of a holding-account row (amount ÷ quantity), as text with at least
+ * two decimals; empty when the row moves no units. Display only.
+ */
+export function holdingRowPrice(
+  amountCents: number,
+  quantity: number,
+  quantityScale: number,
+  priceScale: number,
+): string {
+  if (quantity === 0) return "";
+  const scaled = divRoundHalfAway(
+    BigInt(Math.abs(amountCents)) * BigInt(quantityScale) * BigInt(priceScale),
+    BigInt(Math.abs(quantity)) * 100n,
+  );
+  return formatScaledNumber(Number(scaled), priceScale, 2);
 }

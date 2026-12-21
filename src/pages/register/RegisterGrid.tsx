@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { naturalBalance, type AccountType, type Payee, type RegisterRow } from "../../core";
 import { Button, Money, type SortDirection } from "../../components";
 import { sortRows } from "../../components/sort-rows";
-import { amountColumns } from "./helpers";
+import { amountColumns, formatScaledNumber, holdingRowPrice } from "./helpers";
 
 export interface RegisterGridProps {
   rows: RegisterRow[];
@@ -34,6 +34,8 @@ export interface RegisterGridProps {
    */
   checkedIds?: ReadonlySet<number>;
   onCheckedChange?: (ids: Set<number>) => void;
+  /** A holding account's scales: adds the Shares, Price and Share balance columns. */
+  holding?: { quantityScale: number; priceScale: number } | null;
 }
 
 export function RegisterGrid({
@@ -55,6 +57,7 @@ export function RegisterGrid({
   entryNode,
   checkedIds,
   onCheckedChange,
+  holding = null,
 }: RegisterGridProps) {
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const columns = amountColumns(accountType, accountSubtype);
@@ -138,6 +141,7 @@ export function RegisterGrid({
         aria-rowcount={rows.length + 2}
         className={[
           "register-grid",
+          holding !== null ? "register-grid--holding" : "",
           showCheck ? "register-grid--check" : "",
           selecting ? "register-grid--select" : "",
         ]
@@ -154,6 +158,13 @@ export function RegisterGrid({
           <col className="register-col register-col--amount" />
           <col className="register-col register-col--amount" />
           <col className="register-col register-col--balance" />
+          {holding !== null && (
+            <>
+              <col className="register-col register-col--amount" />
+              <col className="register-col register-col--amount" />
+              <col className="register-col register-col--amount" />
+            </>
+          )}
         </colgroup>
         <thead>
           <tr role="row">
@@ -225,6 +236,19 @@ export function RegisterGrid({
             <th role="columnheader" scope="col" className="register-amount">
               Balance
             </th>
+            {holding !== null && (
+              <>
+                <th role="columnheader" scope="col" className="register-amount">
+                  Shares
+                </th>
+                <th role="columnheader" scope="col" className="register-amount">
+                  Price
+                </th>
+                <th role="columnheader" scope="col" className="register-amount">
+                  Share balance
+                </th>
+              </>
+            )}
           </tr>
         </thead>
         <tbody ref={bodyRef}>
@@ -327,6 +351,36 @@ export function RegisterGrid({
                 >
                   <Money cents={balance} />
                 </td>
+                {holding !== null && (
+                  <>
+                    <td
+                      role="gridcell"
+                      className="register-amount"
+                      data-testid={`shares-${row.transaction_id}`}
+                    >
+                      {formatScaledNumber(row.quantity ?? 0, holding.quantityScale)}
+                    </td>
+                    <td
+                      role="gridcell"
+                      className="register-amount"
+                      data-testid={`price-${row.transaction_id}`}
+                    >
+                      {holdingRowPrice(
+                        row.amount_cents,
+                        row.quantity ?? 0,
+                        holding.quantityScale,
+                        holding.priceScale,
+                      )}
+                    </td>
+                    <td
+                      role="gridcell"
+                      className="register-amount"
+                      data-testid={`share-balance-${row.transaction_id}`}
+                    >
+                      {formatScaledNumber(row.running_quantity ?? 0, holding.quantityScale)}
+                    </td>
+                  </>
+                )}
               </tr>
             );
           })}
