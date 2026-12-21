@@ -14,18 +14,18 @@ Research brief: `_memory/research/investment-module.md`.
 
 The user said on 2026-12-21 to start phase 1 (budget about $15 USD, stop by 11:00 AM
 Eastern). The answers below are the plan's recommended defaults; rows 1, 6, 7 and 8 are
-the plan's open decisions and should be confirmed with the user when this goal resumes.
+the plan's open decisions; the user confirmed them on 2026-12-21 ("you can continue with dev work").
 
 | # | Question | Answer |
 |---|----------|--------|
-| 1 | Ledger approach | Quantities in the ledger, GnuCash style (recommended; confirm) |
+| 1 | Ledger approach | Quantities in the ledger, GnuCash style (confirmed) |
 | 2 | Schema change style | Additive only: new tables, nullable columns, no rebuild |
 | 3 | Gains | Realized gains posted on sale; unrealized computed in reports only |
 | 4 | Cost basis | FIFO default, specific lot in the Sell dialog, average for mutual funds |
 | 5 | Prices in phase 1 | Manual and transaction prices only; live prices are phase 2 |
-| 6 | Price services for phase 2 | Tiingo + goldprice.dev, Alpha Vantage fallback, keys per computer (confirm) |
-| 7 | Phase order | Foundation and stocks, then live prices (confirm) |
-| 8 | Out of first release | Crypto, options, individual bonds, non-USD securities (confirm) |
+| 6 | Price services for phase 2 | Tiingo + goldprice.dev, Alpha Vantage fallback, keys per computer (confirmed) |
+| 7 | Phase order | Foundation and stocks, then live prices (confirmed) |
+| 8 | Out of first release | Crypto, options, individual bonds, non-USD securities (confirmed) |
 | 9 | Version | 0.31.0 if main is still 0.30.0 when phase 1 ships (another agent also works on fin-app) |
 | 10 | Docs / PR | align_docs yes (help topic, README line); pull request yes, draft until done |
 
@@ -81,7 +81,7 @@ To be filled at resume from the searches above.
 | # | Task file | Layer | Depends on | State |
 |---|-----------|-------|------------|-------|
 | 01 | `01-schema.md` | SQLite migration | — | built, evaluated PASS (with notes) |
-| 02 | `02-core-contract.md` | TypeScript core | 01 | not started |
+| 02 | `02-core-contract.md` | TypeScript core | 01 | built, evaluated PASS (with notes); vitest runs in CI |
 | 03 | `03-core-operations.md` | TypeScript core | 02 | not started |
 | 04 | `04-ui-module.md` | React UI | 03 | not started |
 | 05 | `05-tests-release.md` | tests, release | all | not started |
