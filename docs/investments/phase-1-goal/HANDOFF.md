@@ -17,8 +17,8 @@ $15 USD, stop by 11:00 AM Eastern). The user confirmed the four plan choices
   `tests/core/money-math.test.ts`, `tests/core/investment-repositories.test.ts`.
   SQL checked in sqlite3; evaluator PASS (with notes). Vitest, typecheck and lint were not
   run locally (no node_modules); the PR's CI is the first run.
-- Barrel names: the investment `TaxTreatment` is exported as `InvestmentTaxTreatment`
-  (clash with business-types); its list as `INVESTMENT_TAX_TREATMENTS`.
+- Barrel names: the investment `TaxTreatment` is named `InvestmentTaxTreatment`
+  (the name-collision test forbids a second `TaxTreatment` in src/core); its list is `INVESTMENT_TAX_TREATMENTS`.
 - Agent runs used: 4 of 20 (2 implementers, 2 evaluators), about 0.75M agent tokens.
 
 ## Next (resume here)

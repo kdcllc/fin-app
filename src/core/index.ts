@@ -685,8 +685,6 @@ export type {
   QuickbooksRepo,
 } from "./repositories/quickbooks";
 
-// Explicit list: business-types already exports a `TaxTreatment` (business tax forms), so the
-// investment one is re-exported from the barrel as `InvestmentTaxTreatment`.
 export {
   COMMODITY_KINDS,
   COST_BASIS_METHODS,
@@ -697,7 +695,7 @@ export {
   QUANTITY_SCALES,
   QUOTE_SOURCES,
   RETIREMENT_TYPES,
-  TAX_TREATMENTS as INVESTMENT_TAX_TREATMENTS,
+  INVESTMENT_TAX_TREATMENTS,
 } from "./investment-types";
 export type {
   Commodity,
@@ -718,7 +716,7 @@ export type {
   PriceSource,
   QuoteSource,
   RetirementType,
-  TaxTreatment as InvestmentTaxTreatment,
+  InvestmentTaxTreatment,
 } from "./investment-types";
 export { divRoundHalfAway, valueCents } from "./money-math";
 export type { CommoditiesRepo } from "./repositories/commodities";

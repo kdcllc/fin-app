@@ -106,9 +106,13 @@ export const RETIREMENT_TYPES: readonly RetirementType[] = [
   "hsa",
 ];
 
-export type TaxTreatment = "taxable" | "tax_deferred" | "tax_free";
+export type InvestmentTaxTreatment = "taxable" | "tax_deferred" | "tax_free";
 
-export const TAX_TREATMENTS: readonly TaxTreatment[] = ["taxable", "tax_deferred", "tax_free"];
+export const INVESTMENT_TAX_TREATMENTS: readonly InvestmentTaxTreatment[] = [
+  "taxable",
+  "tax_deferred",
+  "tax_free",
+];
 
 export type CostBasisMethod = "fifo" | "specific" | "average";
 
@@ -120,7 +124,7 @@ export interface InvestmentAccount {
   kind: InvestmentAccountKind;
   /** Required when `kind` is `retirement`; must be null otherwise. */
   retirement_type: RetirementType | null;
-  tax_treatment: TaxTreatment;
+  tax_treatment: InvestmentTaxTreatment;
   institution: string | null;
   cost_basis_method: CostBasisMethod;
 }
@@ -129,7 +133,7 @@ export interface InvestmentAccount {
 export interface InvestmentAccountInput {
   kind: InvestmentAccountKind;
   retirement_type?: RetirementType | null;
-  tax_treatment?: TaxTreatment;
+  tax_treatment?: InvestmentTaxTreatment;
   institution?: string | null;
   cost_basis_method?: CostBasisMethod;
 }

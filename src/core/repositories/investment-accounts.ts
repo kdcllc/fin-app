@@ -5,7 +5,7 @@ import {
   COST_BASIS_METHODS,
   INVESTMENT_ACCOUNT_KINDS,
   RETIREMENT_TYPES,
-  TAX_TREATMENTS,
+  INVESTMENT_TAX_TREATMENTS,
   type InvestmentAccount,
   type InvestmentAccountInput,
 } from "../investment-types";
@@ -50,7 +50,7 @@ export function createInvestmentAccountsRepo(db: Database): InvestmentAccountsRe
         throw new ValidationError("Only a retirement account can have a retirement type.");
       }
       const taxTreatment = input.tax_treatment ?? "taxable";
-      if (!TAX_TREATMENTS.includes(taxTreatment)) {
+      if (!INVESTMENT_TAX_TREATMENTS.includes(taxTreatment)) {
         throw new ValidationError(`Unknown tax treatment: ${String(taxTreatment)}`);
       }
       const method = input.cost_basis_method ?? "fifo";
