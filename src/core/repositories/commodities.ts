@@ -17,7 +17,12 @@ export interface CommoditiesRepo {
   get(id: number): Promise<Commodity | null>;
   /** Insert a commodity and return the stored row. */
   create(input: NewCommodity): Promise<Commodity>;
-  /** Update only the keys present in `patch`; returns the stored row. */
+  /**
+   * Update only the keys present in `patch`; returns the stored row. A change of
+   * `quantity_scale`, `price_scale` or `kind` is refused (ValidationError) once a price, a
+   * lot or a holding account references the commodity, because stored integers would be
+   * read at the wrong scale.
+   */
   update(id: number, patch: CommodityPatch): Promise<Commodity>;
   /** Mark a commodity archived (kept for history, hidden from pickers). */
   archive(id: number): Promise<void>;
@@ -106,7 +111,24 @@ export function createCommoditiesRepo(db: Database): CommoditiesRepo {
 
     async update(id, patch) {
       validate(patch);
-      await mustGet(id);
+      const current = await mustGet(id);
+      const changesScaleOrKind =
+        (patch.quantity_scale !== undefined && patch.quantity_scale !== current.quantity_scale) ||
+        (patch.price_scale !== undefined && patch.price_scale !== current.price_scale) ||
+        (patch.kind !== undefined && patch.kind !== current.kind);
+      if (changesScaleOrKind) {
+        const used = await db.select<{ used: number }>(
+          `SELECT (EXISTS (SELECT 1 FROM prices WHERE commodity_id = ?)
+                OR EXISTS (SELECT 1 FROM lots WHERE commodity_id = ?)
+                OR EXISTS (SELECT 1 FROM accounts WHERE commodity_id = ?)) AS used`,
+          [id, id, id],
+        );
+        if ((used[0]?.used ?? 0) !== 0) {
+          throw new ValidationError(
+            "The kind, quantity scale and price scale cannot change once prices, lots or holding accounts use this commodity.",
+          );
+        }
+      }
       const sets: string[] = [];
       const params: SqlValue[] = [];
       const fields: [string, SqlValue | undefined][] = [

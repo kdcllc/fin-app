@@ -719,6 +719,47 @@ export type {
   InvestmentTaxTreatment,
 } from "./investment-types";
 export { divRoundHalfAway, valueCents } from "./money-math";
+export {
+  BROKERAGE_CASH_NAME,
+  INVESTMENT_FEES_PATH,
+  INVESTMENT_INCOME_PATHS,
+  addHolding,
+  createBrokerageAccount,
+  deleteInvestmentTransaction,
+  holdingTerm,
+  holdings,
+  marketValue,
+  rebuildLots,
+  recordBuy,
+  recordCapitalGainDistribution,
+  recordDividend,
+  recordInterest,
+  recordInvestmentFee,
+  recordReinvestedDividend,
+  recordReturnOfCapital,
+  recordSell,
+  recordStockSplit,
+  snapshotLotChoices,
+  transferInKind,
+  unrealizedGain,
+  updateInvestmentTransaction,
+} from "./investments";
+export type {
+  BrokerageAccount,
+  BrokerageAccountInput,
+  BuyInput,
+  CapitalGainDistributionInput,
+  HoldingPosition,
+  InvestmentCashInput,
+  LotChoice,
+  LotChoices,
+  ReinvestedDividendInput,
+  ReturnOfCapitalInput,
+  SellInput,
+  SellLotChoice,
+  StockSplitInput,
+  TransferInKindInput,
+} from "./investments";
 export type { CommoditiesRepo } from "./repositories/commodities";
 export type { InvestmentAccountsRepo } from "./repositories/investment-accounts";
 export type { PricesRepo } from "./repositories/prices";

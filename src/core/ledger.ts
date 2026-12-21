@@ -61,6 +61,10 @@ export interface RegisterRow {
   counterpart: string;
   /** Raw (debit-positive) account balance after this row, starting from the balance before `from`. */
   running_balance_cents: number;
+  /** Holding accounts only: this account's scaled share quantity in the transaction. */
+  quantity?: number;
+  /** Holding accounts only: scaled share balance after this row (from the very first row). */
+  running_quantity?: number;
 }
 
 /** An account with its raw balances, own and rolled up over its descendants. */
@@ -194,8 +198,45 @@ async function validateReferences(
       throw new ForeignKeyViolationError(`Payee ${input.payee_id} does not exist.`);
     }
   }
+  assertQuantities(input, accounts);
   return accounts;
 }
+
+/** True when the account holds a commodity (a holding account, migration 0034). */
+function isHoldingAccount(account: LedgerAccount | undefined): boolean {
+  return account?.commodity_id !== undefined && account.commodity_id !== null;
+}
+
+/**
+ * A split on a holding account must carry a whole-number `quantity` (0 allowed, e.g. a
+ * return of capital); a split on any other account must leave it absent or null.
+ */
+function assertQuantities(input: NewTransaction, accounts: Map<number, LedgerAccount>): void {
+  for (const split of input.splits) {
+    const account = accounts.get(split.account_id);
+    const quantity = split.quantity;
+    const label = account?.name ?? String(split.account_id);
+    if (isHoldingAccount(account)) {
+      if (quantity === undefined || quantity === null || !Number.isSafeInteger(quantity)) {
+        throw new ValidationError(
+          `A split on holding account "${label}" needs a whole-number quantity.`,
+        );
+      }
+    } else if (quantity !== undefined && quantity !== null) {
+      throw new ValidationError(
+        `Account "${label}" holds no commodity, so its split cannot carry a quantity.`,
+      );
+    }
+  }
+}
+
+/** True when any split carries a quantity (it is on a holding account). */
+function touchesHoldings(splits: readonly { quantity?: number | null }[]): boolean {
+  return splits.some((split) => split.quantity !== undefined && split.quantity !== null);
+}
+
+const INVESTMENT_EDIT_REFUSAL =
+  "This is an investment transaction (it moves shares or ounces). Edit or delete it from the investment screens.";
 
 /**
  * When the post-write shape is a payment (non-null payee, one EXPENSE split and
@@ -342,7 +383,13 @@ export interface StaleGuardOptions {
 
 function transactionShape(t: Transaction): string {
   const splits = t.splits
-    .map((s) => [s.account_id, s.amount_cents, s.memo ?? null, s.reconcile_state])
+    .map((s) => [
+      s.account_id,
+      s.amount_cents,
+      s.memo ?? null,
+      s.reconcile_state,
+      s.quantity ?? null,
+    ])
     .map((a) => JSON.stringify(a))
     .sort();
   return JSON.stringify([
@@ -392,10 +439,40 @@ export async function updateTransaction(
   input: NewTransaction,
   options: StaleGuardOptions = {},
 ): Promise<Transaction | null> {
+  return replaceChecked(ledger, id, input, options, false);
+}
+
+/**
+ * {@link updateTransaction} for investment transactions: the same checks, but splits on
+ * holding accounts are allowed. Internal to `investments.ts` (which rebuilds lots after
+ * it); not re-exported from the core barrel.
+ */
+export async function updateHoldingTransaction(
+  ledger: LedgerRepo,
+  id: number,
+  input: NewTransaction,
+  options: StaleGuardOptions = {},
+): Promise<Transaction | null> {
+  return replaceChecked(ledger, id, input, options, true);
+}
+
+async function replaceChecked(
+  ledger: LedgerRepo,
+  id: number,
+  input: NewTransaction,
+  options: StaleGuardOptions,
+  allowHoldings: boolean,
+): Promise<Transaction | null> {
   validateShape(input);
   const accounts = await validateReferences(ledger, input);
+  if (!allowHoldings && [...accounts.values()].some(isHoldingAccount)) {
+    throw new ValidationError(INVESTMENT_EDIT_REFUSAL);
+  }
   const existing = await ledger.getTransaction(id);
   if (existing === null) return null;
+  if (!allowHoldings && touchesHoldings(existing.splits)) {
+    throw new ValidationError(INVESTMENT_EDIT_REFUSAL);
+  }
   assertNotStale(existing, options.expected);
   let toStore = input;
   if (existing.splits.some((split) => split.reconcile_state === "y")) {
@@ -428,8 +505,32 @@ export async function deleteTransaction(
   id: number,
   options: StaleGuardOptions = {},
 ): Promise<boolean> {
+  return deleteChecked(ledger, id, options, false);
+}
+
+/**
+ * {@link deleteTransaction} for investment transactions (holding splits allowed).
+ * Internal to `investments.ts`; not re-exported from the core barrel.
+ */
+export async function deleteHoldingTransaction(
+  ledger: LedgerRepo,
+  id: number,
+  options: StaleGuardOptions = {},
+): Promise<boolean> {
+  return deleteChecked(ledger, id, options, true);
+}
+
+async function deleteChecked(
+  ledger: LedgerRepo,
+  id: number,
+  options: StaleGuardOptions,
+  allowHoldings: boolean,
+): Promise<boolean> {
   const existing = await ledger.getTransaction(id);
   if (existing === null) return false;
+  if (!allowHoldings && touchesHoldings(existing.splits)) {
+    throw new ValidationError(INVESTMENT_EDIT_REFUSAL);
+  }
   assertNotStale(existing, options.expected);
   assertNotReconciled(existing, "deleted");
   return ledger.deleteTransaction(id);
@@ -506,9 +607,12 @@ export async function getRegister(
 ): Promise<RegisterRow[]> {
   if (query.from !== undefined) assertIsoDate(query.from, "from");
   if (query.to !== undefined) assertIsoDate(query.to, "to");
-  if ((await ledger.getAccount(accountId)) === null) {
+  const registerAccount = await ledger.getAccount(accountId);
+  if (registerAccount === null) {
     throw new ForeignKeyViolationError(`Account ${accountId} does not exist.`);
   }
+  const holding = isHoldingAccount(registerAccount);
+  let runningQuantity = 0;
   // Read from the beginning so the running balance includes everything before `from`.
   const splits = await ledger.listSplitsForAccount(
     accountId,
@@ -532,9 +636,19 @@ export async function getRegister(
     const first = group.splits[0];
     const amount = group.splits.reduce((sum, split) => sum + split.amount_cents, 0);
     running += amount;
-    if (query.from !== undefined && first.date < query.from) continue;
+    const before = query.from !== undefined && first.date < query.from;
+    // Holding accounts read every earlier transaction too, for the running share balance.
+    if (before && !holding) continue;
     const transaction = await ledger.getTransaction(group.transaction_id);
     if (transaction === null) continue;
+    let quantity = 0;
+    if (holding) {
+      for (const split of transaction.splits) {
+        if (split.account_id === accountId) quantity += split.quantity ?? 0;
+      }
+      runningQuantity += quantity;
+    }
+    if (before) continue;
     const others = transaction.splits.filter((split) => split.account_id !== accountId);
     const counterpart =
       others.length === 1
@@ -553,6 +667,7 @@ export async function getRegister(
       reconcile_state: states.includes("y") ? "y" : states.includes("c") ? "c" : "n",
       counterpart,
       running_balance_cents: running,
+      ...(holding ? { quantity, running_quantity: runningQuantity } : {}),
     });
   }
   return rows;

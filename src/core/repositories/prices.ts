@@ -11,7 +11,9 @@ export interface PricesRepo {
   upsert(input: NewPrice): Promise<Price>;
   /**
    * The newest price on or before `asOf` (`YYYY-MM-DD`). On the same date a `manual`
-   * price wins over every other source; otherwise the most recently stored row wins.
+   * price wins over every other source; among the rest the row with the highest id (the
+   * one first inserted last) wins. An upsert that replaces a price keeps its row id, so
+   * re-fetching a price does not move it ahead of a newer row.
    */
   latest(commodityId: number, asOf: string): Promise<Price | null>;
   /** Every price of a commodity, oldest date first. */
