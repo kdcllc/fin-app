@@ -1,35 +1,73 @@
-# Task 05: End-to-end tests and release notes
+# Task 05: Remaining dialogs, editing every kind, help, end-to-end test, release 0.31.0
+
+Main is still 0.30.0 (checked 2026-12-21 23:03 UTC), so phase 1 ships as 0.31.0. Re-check
+main right before the bump.
+
+Split into two parallel parts with disjoint write fences; the orchestrator writes the
+CHANGELOG section and bumps the version inline after both land (CLAUDE.md rule 9).
+
+## Part A — dialogs and editing (implementer)
 
 ```yaml
 writes:
+  - src/core/investments.ts            # additive only: investmentInputOf, replaceInvestmentTransaction
+  - src/core/index.ts                  # barrel exports for the two additions
+  - src/modules/investments/**         # new dialogs, edit routing, Portfolio buttons, SellDialog label
+  - src/styles/pages/investments.css
+  - tests/core/investments-edit.test.ts
+  - tests/investments-dialogs.test.tsx
+depends_on: ["04-ui-module"]
+owner: implementer
+eval_depth: full
+```
+
+- [ ] Dialogs, following `BuyDialog`/`SellDialog` patterns and `decimal.ts`: Dividend,
+      Interest, Reinvested dividend, Capital gain distribution (short/long), Return of
+      capital, Split (ratio "new for old", e.g. 2 for 1, converted to the quantity change),
+      Fee, Transfer in kind (to another brokerage). Portfolio gets these buttons (a "More"
+      menu is fine); holding detail offers the ones that apply to a holding.
+- [ ] Core helper `investmentInputOf(repos, transactionId)` returns `{ kind, input }` for any
+      investment transaction (classifying the stored splits the way `rebuildLots` does and
+      reading income/fee account names), or throws `ValidationError` for an unknown shape.
+      `replaceInvestmentTransaction(repos, transactionId, kind, input)` deletes the old
+      transaction and records the new one inside one `repos.withTransaction`, so lots and
+      later gains are rebuilt; reconciled rules still apply. Additive only; existing
+      functions unchanged.
+- [ ] Edit works for every kind from holding detail and from the register: the dialog opens
+      prefilled from `investmentInputOf` and saves through `replaceInvestmentTransaction`.
+      The "delete and record again" note goes away.
+- [ ] SellDialog: the default choice is labelled by the account's method ("Oldest first
+      (FIFO)" or "Average cost"); specific lots stay available.
+
+Acceptance: round-trip test per kind (record → `investmentInputOf` → equal input); editing a
+dividend amount and a split ratio updates balances and lots; one component test per new
+dialog saving exact values; full suite, lint and typecheck green.
+
+## Part B — help and end-to-end flow (implementer)
+
+```yaml
+writes:
+  - src/help/topics/investments.ts
+  - src/help/topics/index.ts
+  - src/help/types.ts                  # add "investments" to HELP_TOPIC_IDS, section "Books"
+  - tests/help/*.test.ts*              # only if a pinned count must change
   - tests/core/investments-flow.test.ts
-  - tests/modules/investments-module.test.tsx
-  - CHANGELOG.md
-  - package.json
-  - package-lock.json
-  - src-tauri/Cargo.toml
-  - src-tauri/Cargo.lock
-  - src-tauri/tauri.conf.json
-depends_on: ["01-schema", "02-core-contract", "03-core-operations", "04-ui-module"]
-owner: test-writer
-rewrite_semantics: targeted-insertion
+depends_on: ["04-ui-module"]
+owner: implementer
 eval_depth: light
 ```
 
-## Requirements
+- [ ] Help topic "Investments": set up a brokerage account, add securities and prices,
+      record trades, how lots and cost basis work (FIFO, chosen lots, average for mutual
+      funds; short vs long term by the one-year anniversary), what is not in this release
+      (live prices, retirement views, metals details, import, reports).
+- [ ] Flow test on a real in-memory book: open at version 33 with invented rows, upgrade
+      to 34, create a brokerage, buy twice, reinvest a dividend, split 2 for 1, sell part,
+      then check lots, realized gains (short and long), holdings and market value against
+      hand-computed numbers.
 
-- [ ] Moved from task 04: dialogs for Dividend, Interest, Reinvested dividend, Capital gain
-      distribution, Return of capital, Split, Fee and Transfer in kind; edit for every kind
-      (small additive core helper `investmentInputOf(txn)` plus update by kind); the
-      "Investments" help topic (`src/help/topics/investments.ts`, `src/help/topics/index.ts`,
-      `src/help/types.ts` with section "Books").
+## Release (orchestrator, inline)
 
-- [ ] Flow test: open v33 book, upgrade, create brokerage, buy, dividend reinvest, split,
-      partial sale, check lots, gains, holdings and market value (invented values only).
-- [ ] Version bump (0.31.0 unless main moved) with CHANGELOG section and the shared-book
-      upgrade note, in the existing format.
-
-## Acceptance Criteria
-
-1. Full suite green: `npm test && cargo test --manifest-path src-tauri/Cargo.toml` (rung 3,
-   via `terminal`) — verification: command output.
+- [ ] Version 0.31.0 in package.json, package-lock.json, src-tauri/Cargo.toml,
+      src-tauri/Cargo.lock and src-tauri/tauri.conf.json; CHANGELOG `## [0.31.0] - <date>`
+      section in the existing format, with the shared-book upgrade note.
