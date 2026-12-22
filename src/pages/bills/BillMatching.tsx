@@ -3,13 +3,24 @@
  * view. Nothing links without a click (Accept / Link). Mirrors the deposit-matching pattern.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, Dialog, EmptyState, Field, InlineAlert, Money, TextInput } from "../../components";
+import {
+  Button,
+  DateInput,
+  Dialog,
+  EmptyState,
+  Field,
+  InlineAlert,
+  Money,
+  TextInput,
+} from "../../components";
 import type { BillWithDetails, Repositories } from "../../core";
 import {
+  filterManualCandidates,
   loadManualCandidates,
   loadSuggestionRows,
-  matchWindow,
+  manualWindow,
   type ManualCandidate,
+  type ManualRange,
   type SuggestionRowData,
 } from "./bill-matching-data";
 import { errorText } from "./bill-ui-helpers";
@@ -189,7 +200,18 @@ export function FindPayment({
   );
 }
 
-/** Picker for outflows from asset and liability accounts in a date window. */
+/** Labels of the picker's date ranges. */
+const RANGE_LABELS: Record<ManualRange, string> = {
+  bill: "Bill's month",
+  "3m": "3 months",
+  "12m": "12 months",
+  custom: "Custom",
+};
+
+/**
+ * Picker for outflows from asset and liability accounts. It starts on the bill's payee and
+ * month; search, a wider range or All payees find the rest without scrolling a long list.
+ */
 export function ManualLinkDialog({
   repos,
   bill,
@@ -201,22 +223,20 @@ export function ManualLinkDialog({
   onClose: () => void;
   onLinked: () => void;
 }) {
-  const initial = matchWindow([
-    {
-      bill_id: bill.id,
-      payee_id: bill.payee_id,
-      payee_name: bill.payee_name,
-      amount_due_cents: bill.amount_due_cents,
-      due_date: bill.due_date,
-      statement_date: bill.statement_date,
-    },
-  ]);
-  const [from, setFrom] = useState(initial.from);
-  const [to, setTo] = useState(initial.to);
+  const [range, setRange] = useState<ManualRange>("bill");
+  const initial = manualWindow(bill, "bill");
+  const [customFrom, setCustomFrom] = useState(initial.from);
+  const [customTo, setCustomTo] = useState(initial.to);
+  const span =
+    range === "custom" ? { from: customFrom, to: customTo } : manualWindow(bill, range);
+  const [allPayees, setAllPayees] = useState(false);
+  const [search, setSearch] = useState("");
   const [rows, setRows] = useState<ManualCandidate[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const { from, to } = span;
   const load = useCallback(async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return;
     try {
       setRows(await loadManualCandidates(repos, from, to));
       setError(null);
@@ -229,6 +249,25 @@ export function ManualLinkDialog({
     const id = setTimeout(() => void load(), 0);
     return () => clearTimeout(id);
   }, [load]);
+
+  const shown =
+    rows === null
+      ? null
+      : filterManualCandidates(
+          rows,
+          {
+            payee_id: bill.payee_id,
+            payee_name: bill.payee_name,
+            amount_due_cents: bill.amount_due_cents,
+            anchor: bill.due_date ?? bill.statement_date ?? `${bill.period}-15`,
+          },
+          { allPayees, search },
+        );
+  const hiddenByPayee =
+    rows !== null && !allPayees
+      ? filterManualCandidates(rows, { ...bill, anchor: from }, { allPayees: true, search })
+          .length - (shown?.length ?? 0)
+      : 0;
 
   async function link(row: ManualCandidate) {
     try {
@@ -244,54 +283,122 @@ export function ManualLinkDialog({
     <Dialog
       open
       title={`Link a payment to ${bill.payee_name}`}
+      className="bills-link-dialog"
       onClose={onClose}
       footer={<Button onClick={onClose}>Close</Button>}
     >
-      <div className="grid-cell-form">
-        <Field label="From date">
-          <TextInput value={from} onChange={(e) => setFrom(e.currentTarget.value)} />
+      <div className="bills-link-filters">
+        <div role="group" aria-label="Payee" className="entity-actions-cell">
+          <Button
+            size="sm"
+            variant={!allPayees ? "primary" : undefined}
+            aria-pressed={!allPayees}
+            onClick={() => setAllPayees(false)}
+          >
+            {bill.payee_name}
+          </Button>
+          <Button
+            size="sm"
+            variant={allPayees ? "primary" : undefined}
+            aria-pressed={allPayees}
+            onClick={() => setAllPayees(true)}
+          >
+            All payees
+          </Button>
+        </div>
+        <div role="group" aria-label="Dates" className="entity-actions-cell">
+          {(Object.keys(RANGE_LABELS) as ManualRange[]).map((r) => (
+            <Button
+              key={r}
+              size="sm"
+              variant={range === r ? "primary" : undefined}
+              aria-pressed={range === r}
+              onClick={() => {
+                if (r === "custom") {
+                  setCustomFrom(from);
+                  setCustomTo(to);
+                }
+                setRange(r);
+              }}
+            >
+              {RANGE_LABELS[r]}
+            </Button>
+          ))}
+        </div>
+        {range === "custom" && (
+          <div className="grid-cell-form">
+            <Field label="From date">
+              {(p) => <DateInput {...p} value={customFrom} onChange={setCustomFrom} />}
+            </Field>
+            <Field label="To date">
+              {(p) => <DateInput {...p} value={customTo} onChange={setCustomTo} />}
+            </Field>
+          </div>
+        )}
+        <Field label="Search">
+          <TextInput
+            type="search"
+            placeholder="Payee, memo, account or amount"
+            value={search}
+            onChange={(e) => setSearch(e.currentTarget.value)}
+          />
         </Field>
-        <Field label="To date">
-          <TextInput value={to} onChange={(e) => setTo(e.currentTarget.value)} />
-        </Field>
+        <p className="muted" role="status">
+          {shown === null
+            ? "Loading payments…"
+            : `${shown.length} ${shown.length === 1 ? "payment" : "payments"} from ${from} to ${to}.`}
+          {hiddenByPayee > 0 ? ` ${hiddenByPayee} more from other payees: choose All payees.` : ""}
+        </p>
       </div>
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
-      {rows !== null && rows.length === 0 && (
-        <EmptyState title="No outflows in this window." description="Widen the dates." />
+      {shown !== null && shown.length === 0 && (
+        <EmptyState
+          title="No payments match."
+          description={
+            allPayees
+              ? "Try a wider date range or clear the search."
+              : "Try a wider date range, clear the search, or choose All payees."
+          }
+        />
       )}
-      {rows !== null && rows.length > 0 && (
-        <table className="bills-suggestions" aria-label="Outflows">
-          <thead>
-            <tr>
-              <th scope="col">Date</th>
-              <th scope="col">Payee</th>
-              <th scope="col">Account</th>
-              <th scope="col">Amount</th>
-              <th scope="col">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.transaction_id}>
-                <td>{row.date}</td>
-                <td>{row.payee}</td>
-                <td>{row.account}</td>
-                <td>
-                  <Money cents={row.amount_cents} />
-                </td>
-                <td>
-                  <Button
-                    size="sm"
-                    aria-label={`Link ${row.payee} ${row.date}`}
-                    onClick={() => void link(row)}
-                  >
-                    Link
-                  </Button>
-                </td>
+      {shown !== null && shown.length > 0 && (
+        <div className="bills-link-results">
+          <table className="bills-suggestions" aria-label="Outflows">
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Payee</th>
+                <th scope="col">Account</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Action</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {shown.map((row) => (
+                <tr key={row.transaction_id}>
+                  <td>{row.date}</td>
+                  <td>{row.payee || <span className="muted">{row.memo || "No payee"}</span>}</td>
+                  <td>{row.account}</td>
+                  <td>
+                    <Money cents={row.amount_cents} />
+                    {row.amount_cents === bill.amount_due_cents ? (
+                      <span className="muted"> (amount due)</span>
+                    ) : null}
+                  </td>
+                  <td>
+                    <Button
+                      size="sm"
+                      aria-label={`Link ${row.payee || row.memo} ${row.date}`}
+                      onClick={() => void link(row)}
+                    >
+                      Link
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </Dialog>
   );

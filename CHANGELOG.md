@@ -3,6 +3,24 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.31.0] - 2026-12-21
+
+### What's new
+- **Personal and business insurance policies.** A policy now says whom it **Covers**: you personally (home, auto, life, health) or a business. The **Insurance** page shows a **Covers** column, and the **All**, **Personal** and **Business** buttons filter the list. Policies you already have count as personal; change one with **Edit**.
+- **Ask reads your policies in full.** Searching your documents used to give the assistant only a short passage, so it could not see whole coverage terms. It now reads the matching pages in full and can quote limits, deductibles, exclusions and conditions with their file and page.
+- **Help for a new account.** **New account** now explains where an account goes: checking, savings and cash under Assets (subtype Bank for checking), credit cards and loans under Liabilities, spending categories under Expenses and earnings under Income. Under **Parent**, a line says what the chosen type holds, and after saving you enter the starting balance with **Opening balance**.
+
+### Fixes
+- **Separate payments to one payee in the same month.** A payment file always joined the month's existing bill, so two separate payments and their files ended up on one bill. When you upload a payment, **Bill** now offers **A new bill**. On a bill that already holds both, open it and use **Move to** next to a payment or file to give it a bill of its own or move it to another bill of the month. When a month has several bills, buttons at the top of the bill switch between them, and **Upload file** adds to the bill shown.
+- **Click one payment at a time on Bills.** When a month's cell holds several payments, each payment is now its own link. Clicking one opens the bill it belongs to; a payment that no bill holds yet opens with **Link to this bill** and **Link to a new bill**, so each payment gets its own bill and files. **All payments** under them opens the whole cell as before.
+- **Delete a bill.** A bill has a **Delete bill** button next to **Edit bill**, for a bill made by mistake. Its files are deleted from the bills folder too and its payments are unlinked; the transactions stay in your books. The confirmation says what goes.
+- **Find payment works on a bill with no amount.** A bill without an amount due or a payment file, such as one made with **A new bill**, got no suggestions, and **Find payment** said "No matching payments found". It now suggests the payee's unlinked payments from the bill's month (or its dates, when set), nearest first, as guesses to confirm.
+- **Link manually is easier to use.** The window now starts with only the bill's payee (matched by payee, by the name on the statement, or by a memo that names it) in the bill's month, closest date first, with the amount due marked and listed first. Buttons switch to **All payees** and to **3 months**, **12 months** or **Custom** dates, a **Search** box narrows by payee, memo, account or amount, and a count says how many payments match and how many other payees' payments are hidden. The list scrolls inside the window instead of the whole page.
+- **A blank Transfer no longer blocks saving.** In the register, a row with no **Transfer** is now saved to **Uncategorized**, so you can sort it out later. Hover over the **Transfer** heading to see what it means: the other side of the transaction, such as a category like Groceries or another account.
+
+### Upgrade note
+- **This version upgrades your book** (it adds whom each insurance policy covers). Once it has opened a shared book, the other computers need this version too before they can edit it; until then they open it read-only. Update every computer that uses the shared book.
+
 ## [0.30.0] - 2026-12-20
 
 ### What's new

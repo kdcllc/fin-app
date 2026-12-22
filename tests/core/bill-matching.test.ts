@@ -111,9 +111,49 @@ describe("suggestBillMatches", () => {
     expect(r.suggestions[0].confidence).toBe("low");
   });
 
-  it("returns no suggestions for a bill without an amount", () => {
+  it("offers only low guesses from the same payee for a bill without an amount", () => {
     const [r] = suggestBillMatches(
       [bill({ bill_id: 1, amount_due_cents: null })],
+      [
+        txn({ transaction_id: 10 }),
+        txn({ transaction_id: 11, payee_id: 7, payee_name: "Other Shop" }),
+      ],
+      [],
+      [],
+    );
+    expect(r.suggestions.map((x) => [x.transaction_id, x.confidence])).toEqual([[10, "low"]]);
+  });
+});
+
+describe("suggestBillMatches: a bill with no amount", () => {
+  // Fails if a bill made by hand (no amount due, no dates) gets no suggestions at all, which
+  // is what made Find payment say "No matching payments found" on such a bill.
+  it("suggests the payee's payments in the bill's month, nearest first", () => {
+    const empty = bill({
+      bill_id: 1,
+      amount_due_cents: null,
+      due_date: null,
+      statement_date: null,
+      period: "2026-11",
+    });
+    const [r] = suggestBillMatches(
+      [empty],
+      [
+        txn({ transaction_id: 10, date: "2026-11-21", amount_cents: 2002 }),
+        txn({ transaction_id: 11, date: "2026-11-08", amount_cents: 7001 }),
+        txn({ transaction_id: 12, date: "2026-11-09", payee_id: 7, payee_name: "Other Shop" }),
+        txn({ transaction_id: 13, date: "2026-09-02", amount_cents: 500 }),
+      ],
+      [],
+      [],
+    );
+    expect(r.suggestions.map((s) => s.transaction_id)).toEqual([11, 10]);
+    expect(r.suggestions.every((s) => s.confidence === "low")).toBe(true);
+  });
+
+  it("still suggests nothing without an amount or any date", () => {
+    const [r] = suggestBillMatches(
+      [bill({ bill_id: 1, amount_due_cents: null, due_date: null, statement_date: null })],
       [txn({ transaction_id: 10 })],
       [],
       [],

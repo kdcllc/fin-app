@@ -162,9 +162,9 @@ describe("bills tools", () => {
 describe("bills tool specs", () => {
   const specs = (): unknown[] => createBillToolCatalog().map((x) => x.spec);
 
-  it("keeps the four specs within 4,500 characters", () => {
-    expect(specs()).toHaveLength(4);
-    expect(JSON.stringify(specs()).length).toBeLessThanOrEqual(4500);
+  it("keeps the five specs within 5,200 characters", () => {
+    expect(specs()).toHaveLength(5);
+    expect(JSON.stringify(specs()).length).toBeLessThanOrEqual(5200);
   });
 
   it("tells the model to cite file and page, and where statuses come from", () => {
@@ -252,5 +252,40 @@ describe("history at the default numCtx", () => {
         : x,
     );
     expect((await keptHistory(bloated)).length).toBeLessThan(6);
+  });
+});
+
+describe("documents_read_page", () => {
+  // Fails if the chat can see only search snippets: the full coverage wording must come back.
+  it("returns the full text of a policy page, beyond the 200-character snippet", async () => {
+    const { policyId } = await seed();
+    const long = `Section 7 Limits. ${"The insurer pays covered loss subject to the deductible. ".repeat(10)}Exclusion: wear and tear.`;
+    await t.repos.insurance.addDocument(policyId, {
+      kind: "declarations",
+      archived_path: "insurance/Fabrikam Mutual/Home/declarations.pdf",
+      sha256: "c".repeat(64),
+      original_name: "declarations.pdf",
+      source: "upload",
+      page_count: 2,
+      pages: [
+        { page_no: 1, text: "Declarations cover page." },
+        { page_no: 2, text: long },
+      ],
+    });
+    const data = (await run("documents_read_page", {
+      file: "insurance/Fabrikam Mutual/Home/declarations.pdf",
+      page: 2,
+    })) as unknown as { area: string; pages: { page: number; text: string }[] };
+    expect(data.area).toBe("insurance");
+    expect(data.pages).toHaveLength(1);
+    expect(data.pages[0].page).toBe(2);
+    expect(data.pages[0].text.length).toBeGreaterThan(400);
+    expect(data.pages[0].text).toContain("Exclusion: wear and tear.");
+  });
+
+  it("refuses a file that is not stored", async () => {
+    await seed();
+    const result = await toolByName("documents_read_page").run({ file: "nope.pdf" }, ctx());
+    expect(result.ok).toBe(false);
   });
 });

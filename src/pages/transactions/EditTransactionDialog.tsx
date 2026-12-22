@@ -199,6 +199,7 @@ function ExistingTransactionDialog({
       firstColumn: columns.first,
       secondColumn: columns.second,
       checkColumn: account !== undefined && hasCheckColumn(account),
+      uncategorizedId: loaded.accounts.find((a) => a.system_role === "uncategorized")?.id ?? null,
     });
     if (!result.ok) {
       setError({ field: result.field, message: result.message });

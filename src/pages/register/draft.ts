@@ -270,6 +270,8 @@ export interface ValidateContext {
   secondColumn: string;
   /** True when the register shows the Check # column; otherwise the stored number is kept. */
   checkColumn?: boolean;
+  /** The Uncategorized account: a blank Transfer posts there. Absent: Transfer is required. */
+  uncategorizedId?: number | null;
 }
 
 function selectable(context: ValidateContext, draft: Draft): AccountChoice[] {
@@ -297,9 +299,18 @@ export function validateDraft(draft: Draft, context: ValidateContext): Validatio
   const choices = selectable(context, draft);
 
   if (!draft.splitView) {
-    const transfer = resolveAccount(draft.transferText, choices);
+    const blank = draft.transferText.trim() === "";
+    const fallback =
+      blank && context.uncategorizedId != null
+        ? (context.choices.find((c) => c.id === context.uncategorizedId) ?? null)
+        : null;
+    const transfer = fallback ?? resolveAccount(draft.transferText, choices);
     if (transfer === null) {
-      return fail({ field: "transfer", message: "Choose a transfer account from the list." });
+      return fail({
+        field: "transfer",
+        message:
+          "Choose a transfer account from the list: a category (for example an expense) or another account.",
+      });
     }
     if (transfer.id === context.currentId) {
       return fail({

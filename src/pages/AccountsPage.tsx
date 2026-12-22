@@ -591,7 +591,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     <section className="page accounts-page">
       <PageHeader
         title="Accounts"
-        subtitle="Your account tree and balances."
+        subtitle="Your account tree and balances. To add one, press New: a checking account goes under Assets, a credit card under Liabilities."
         actions={
           <ColumnChooser
             columns={NAME_ONLY_COLUMNS}

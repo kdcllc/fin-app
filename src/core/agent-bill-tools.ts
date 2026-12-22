@@ -39,6 +39,7 @@ export const BILLS_TOOL_PREFIX = "bills_prepare_";
 
 export const BILLS_PROMPT = [
   "Cite the file and page of every document passage you use.",
+  "documents_search returns short passages only; to answer about coverage, limits, deductibles, exclusions or conditions, read the matching pages in full with documents_read_page.",
   "To record a bill payment from an attached receipt or what the user says, call bills_prepare_record_payment with the payee, amount and payment date copied from it; add the bill month, amount due, due date and confirmation number when shown.",
   'It only prepares; nothing is saved until the user presses Confirm on the card. Never say the payment was recorded; say "review and confirm the card".',
   "If it asks for a payee or account, ask the user that one question; never guess.",
@@ -167,9 +168,78 @@ const documentsSearch = defineTool(
   },
 );
 
+/** Characters of page text one documents_read_page call returns. */
+const READ_CAP_CHARS = 7000;
+
+/** Page text for the model: control characters dropped, line breaks kept, runs of spaces folded. */
+function pageText(text: string): string {
+  return text
+    .replace(/\r\n?/gu, "\n")
+    .replace(/[^\S\n]+/gu, " ")
+    .replace(/\p{Cc}/gu, (ch) => (ch === "\n" ? ch : ""))
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}
+
+const documentsReadPage = defineTool(
+  "documents_read_page",
+  "Reads the full stored text of a bill or insurance document, from a page on. Use it after documents_search to read coverage terms, limits, exclusions and conditions in full; cite file and page.",
+  obj(
+    {
+      file: text("File as documents_search or insurance_policies_list gave it.", { minLength: 1 }),
+      page: int("First page to read (default 1).", { minimum: 1, maximum: 10000 }),
+    },
+    ["file"],
+  ),
+  async (args: Args, ctx): Promise<ToolResult> => {
+    const file = (get<string>(args, "file") ?? "").trim();
+    const from = get<number>(args, "page") ?? 1;
+    const docs = await ctx.repos.bills.documentsByPath(file);
+    if (docs.length === 0) {
+      throw new AgentToolError("not_found", "no stored document has that file name");
+    }
+    const doc = docs[0];
+    const all = await ctx.repos.bills.listPages(doc.owner, doc.document_id);
+    const pages: { page: number; text: string }[] = [];
+    let used = 0;
+    let more = false;
+    for (const p of all) {
+      if (p.page_no < from) continue;
+      const room = READ_CAP_CHARS - used;
+      if (room <= 200) {
+        more = true;
+        break;
+      }
+      const body = pageText(p.text);
+      if (body.length > room) {
+        pages.push({ page: p.page_no, text: `${body.slice(0, room)}…` });
+        more = true;
+        break;
+      }
+      pages.push({ page: p.page_no, text: body });
+      used += body.length;
+    }
+    const lastPage = all[all.length - 1]?.page_no ?? 0;
+    const last = pages[pages.length - 1]?.page ?? from;
+    const next = more && last < lastPage ? last + 1 : null;
+    return success(
+      {
+        file: clean(file),
+        area: doc.owner === "bill" ? "bills" : "insurance",
+        page_count: all.length,
+        pages,
+        ...(pages.length === 0 ? { note: "No readable text from that page on." } : {}),
+        ...(next === null ? {} : { next_page: next }),
+      },
+      makeProvenance([], [], { file: clean(file), page: from }),
+      { truncated: more },
+    );
+  },
+);
+
 const insurancePoliciesList = defineTool(
   "insurance_policies_list",
-  "Lists insurance policies with insurer, label, masked policy number, term and documents.",
+  "Lists insurance policies (personal or business) with insurer, label, masked policy number, term and documents.",
   obj({}),
   async (_args: Args, ctx): Promise<ToolResult> => {
     const policies = await ctx.repos.insurance.listPolicies();
@@ -177,6 +247,7 @@ const insurancePoliciesList = defineTool(
     for (const p of policies) {
       const docs = await ctx.repos.insurance.listDocuments(p.id);
       rows.push({
+        covers: p.owner,
         insurer: clean(p.insurer),
         label: clean(p.label),
         policy_number: maskPolicyNumber(p.policy_number),
@@ -378,5 +449,5 @@ const recordPayment = defineTool(
 
 /** The bills module tools: three read-only tools and one prepare tool. */
 export function createBillToolCatalog(): AgentTool[] {
-  return [billsList, documentsSearch, insurancePoliciesList, recordPayment];
+  return [billsList, documentsSearch, documentsReadPage, insurancePoliciesList, recordPayment];
 }

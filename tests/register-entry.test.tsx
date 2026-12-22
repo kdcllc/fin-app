@@ -245,7 +245,6 @@ describe("Register blank entry row", () => {
   });
 
   it.each([
-    ["missing transfer", "", "", "5", "New transfer", /transfer account/i],
     ["unknown transfer", "Nowhere E", "", "5", "New transfer", /transfer account/i],
     ["both amounts empty", "Savings E", "", "", "New deposit", /Enter an amount/],
     ["both amounts filled", "Savings E", "5", "5", "New deposit", /only one column/],
