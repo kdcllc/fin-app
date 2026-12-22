@@ -477,10 +477,11 @@ export function createBillsRepo(db: Database): BillsRepo {
         amount_due_cents: number | null;
         due_date: string | null;
         statement_date: string | null;
+        period: string;
         paid: number;
       }>(
         `SELECT b.id, b.payee_id, p.name AS payee_name, b.amount_due_cents, b.due_date,
-                b.statement_date,
+                b.statement_date, b.period,
                 COALESCE((SELECT SUM(l.amount_cents) FROM bill_payment_links l WHERE l.bill_id = b.id), 0) AS paid
          FROM bills b JOIN payees p ON p.id = b.payee_id
          ORDER BY b.period, b.id`,
@@ -507,6 +508,7 @@ export function createBillsRepo(db: Database): BillsRepo {
           statement_date: r.statement_date,
           payment_amount_cents: payByBill.get(r.id)?.amount_cents ?? null,
           payment_date: payByBill.get(r.id)?.doc_date ?? null,
+          period: r.period,
         }));
     },
 

@@ -24,7 +24,13 @@ function shiftDays(iso: string, days: number): string {
 /** Date window that covers every given bill's dates plus slack on both sides. */
 export function matchWindow(bills: readonly BillForMatch[]): { from: string; to: string } {
   const dates = bills
-    .flatMap((b) => [b.due_date, b.statement_date, b.payment_date ?? null])
+    .flatMap((b) => [
+      b.due_date,
+      b.statement_date,
+      b.payment_date ?? null,
+      // A bill with only its month still needs that month (and the next) in the window.
+      b.period ? `${b.period}-01` : null,
+    ])
     .filter((d): d is string => d !== null && d !== "")
     .sort();
   if (dates.length === 0) {

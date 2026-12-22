@@ -260,6 +260,8 @@ export interface BillForMatch {
   /** From the payment document, when present: preferred target. */
   payment_amount_cents?: number | null;
   payment_date?: string | null;
+  /** The bill's month `YYYY-MM`: the date window when the bill has no dates of its own. */
+  period?: string | null;
 }
 
 export interface BillMatchSuggestion {

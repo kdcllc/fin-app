@@ -24,12 +24,26 @@ const NO_STATEMENT_WINDOW_DAYS = 35;
 const LOW_SLACK_DAYS = 30;
 const LOW_AMOUNT_PERCENT = 10;
 const MAX_PER_BILL = 3;
+/** A bill with only its month: payments from a few days before it to this long after it. */
+const PERIOD_BEFORE_DAYS = 5;
+const PERIOD_AFTER_DAYS = 10;
 
 function dayNumber(iso: string | null): number | null {
   const m = iso === null ? null : /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (m === null) return null;
   const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   return Number.isNaN(ms) ? null : Math.round(ms / 86_400_000);
+}
+
+/** First and last day numbers of a `YYYY-MM` month. */
+function periodDays(period: string | null): { first: number; last: number } | null {
+  const m = period === null ? null : /^(\d{4})-(\d{2})$/.exec(period);
+  if (m === null) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const first = Math.round(Date.UTC(y, mo - 1, 1) / 86_400_000);
+  const last = Math.round(Date.UTC(y, mo, 0) / 86_400_000);
+  return { first, last };
 }
 
 interface Target {
@@ -51,7 +65,15 @@ function targetOf(bill: BillForMatch): Target {
   }
   const stmt = dayNumber(bill.statement_date);
   const due = dayNumber(bill.due_date);
-  if (stmt === null && due === null) return { amount, window: null, anchor: null };
+  if (stmt === null && due === null) {
+    const month = periodDays(bill.period ?? null);
+    if (month === null) return { amount, window: null, anchor: null };
+    return {
+      amount,
+      window: { lo: month.first - PERIOD_BEFORE_DAYS, hi: month.last + PERIOD_AFTER_DAYS },
+      anchor: month.first,
+    };
+  }
   const lo =
     stmt !== null ? stmt - BEFORE_STATEMENT_DAYS : (due as number) - NO_STATEMENT_WINDOW_DAYS;
   const hi = due !== null ? due + AFTER_DUE_DAYS : (stmt as number) + NO_DUE_WINDOW_DAYS;
@@ -101,7 +123,28 @@ export function suggestBillMatches(
   const low: Pair[] = [];
   bills.forEach((bill, billIndex) => {
     const target = targetOf(bill);
-    if (target.amount === null || target.amount <= 0) return;
+    if (target.amount === null || target.amount <= 0) {
+      // No amount to compare (a bill made by hand, before its statement or payment file):
+      // the payee's payments inside the bill's dates or month, nearest first, as guesses.
+      if (target.window === null) return;
+      for (const txn of txns) {
+        if (ignored.has(`${bill.bill_id}:${txn.transaction_id}`)) continue;
+        if (!samePayee(bill, txn)) continue;
+        const day = dayNumber(txn.date);
+        if (day === null || day < target.window.lo || day > target.window.hi) continue;
+        low.push({
+          billIndex,
+          bill,
+          txn,
+          confidence: "low",
+          reason: "Same payee, in the bill's dates; the bill has no amount to compare.",
+          amountDiff: 0,
+          dateDistance: target.anchor === null ? 0 : Math.abs(day - target.anchor),
+          payeeRank: 0,
+        });
+      }
+      return;
+    }
     for (const txn of txns) {
       if (ignored.has(`${bill.bill_id}:${txn.transaction_id}`)) continue;
       const same = samePayee(bill, txn);
