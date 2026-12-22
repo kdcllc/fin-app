@@ -14,9 +14,7 @@ Portfolio, its card and phase 3's account values include metals. Selling stays p
 ## Dependencies
 
 - `02-core-contract` (types, math, `metalProducts` repo)
-- **External (phase 3):** `investments-retirement` task `03-core-operations` must be
-  committed first: it is the last earlier writer of `src/core/investments.ts` and
-  `src/core/index.ts` (goal.md, Cross-goal dependencies). Edit its finished text.
+- Phases 2–3 are on `main`: edit their finished files by targeted insertion only; never undo a phase 2 or 3 line.
 
 ```yaml
 # --- task ownership contract ---
@@ -28,7 +26,7 @@ writes:
   - tests/core/metals.test.ts              # new
   - tests/core/metal-holdings.test.ts      # new: holdings() valuation rules
 reads:
-  - docs/investments/phase-4-goal/goal.md  # Q&A rows 1-9, P1-P15
+  - _memory/work/goals/investments-metals/goal.md  # Q&A rows 1-9, P1-P15
   - src/core/metal-types.ts                # task 02
   - src/core/metal-math.ts                 # task 02
   - src/core/repositories/metal-products.ts  # task 02
@@ -47,7 +45,7 @@ reads:
   - .claude/rules/typescript-ui.md
   - .claude/rules/tests.md
 depends_on: ["02-core-contract"]
-depends_on_external: ["investments-retirement/03-core-operations"]
+depends_on_external: []
 owner: implementer
 rewrite_semantics: whole-file          # new files whole; investments.ts and index.ts: targeted-insertion
 eval_depth: full   # task 04 (UI) and task 05 (flow test) consume these exports; changes phase 1's holdings()
@@ -90,14 +88,14 @@ eval_depth: full   # task 04 (UI) and task 05 (flow test) consume these exports;
       If a non-product metal commodity already uses the symbol (phase 1/2 data), it **is**
       the spot commodity (no second one is made).
 - [ ] **Products:** `createMetalProduct(repos, input)` with
-      `{ name; symbol?; metal; form; finenessPpm; weightUnit; fineWeight; grossWeight?; valueBy?; collectible? }`
+      `{ name; symbol?; metal; form; finenessPpm; weightUnit; fineWeight; grossWeight?; valueBy?; collectible?; series?; mint?; country?; year? }` (identity fields per P16, passed to `metalProducts.set`)
       creates in one `withTransaction` the commodity (`kind metal`, `quantity_scale` 1,
       default `price_scale`, `quote_source none`, `collectible` default **true**), the
       product row, and `ensureMetalSpot(metal)`; returns `{ commodity, product }`. Refuses a
       spot symbol (case-insensitive) and an empty name.
       `addMetalDetails(repos, commodityId, details)` makes an existing non-spot metal
       commodity a product: sets its `quote_source` to `none` (and `quote_symbol` null) and
-      writes the row, keeping its `quantity_scale` (P5); refuses a non-metal or spot commodity.
+      writes the row (details accept the same optional `series?, mint?, country?, year?`), keeping its `quantity_scale` (P5); refuses a non-metal or spot commodity.
       `updateMetalProduct(repos, commodityId, patch)` edits name, symbol, collectible and
       any product field (same validation) in one transaction.
 - [ ] **Locations:** `listMetalLocations(repos, { includeArchived? })` → the investment
@@ -149,6 +147,7 @@ eval_depth: full   # task 04 (UI) and task 05 (flow test) consume these exports;
 - [ ] Every public function and type is exported from the barrel (no collisions).
 
 ### Tests (invented values; spot 2,345.678901 gold and 31.234567 silver on 2031-03-03)
+- [ ] `tests/core/metals.test.ts` includes one test that `createMetalProduct` and `addMetalDetails` round-trip `series`, `mint`, `country` and `year` (and a blank year saved as null).
 - [ ] `tests/core/metals.test.ts` on `openTestDb()`, with "Sample Checking", locations
       "Sample Home Safe" and "Sample Bank Box", product A "Sample Gold Coin 1 oz" (gold,
       coin, fineness 916700, troy_oz, fine 1000000, gross 1090900) and product B

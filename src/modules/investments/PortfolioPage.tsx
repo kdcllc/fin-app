@@ -328,9 +328,11 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
                           <Money cents={p.costBasisCents} tone="none" />
                         </td>
                         <td>
-                          {p.price === null
-                            ? "No price"
-                            : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${live ? priceSourceLabel(p.price.source, p.commodity.kind) : p.price.source})`}
+                          {p.valuation === "melt" && p.spotPrice != null
+                            ? `Melt value (spot on ${p.spotPrice.date})`
+                            : p.price === null
+                              ? "No price"
+                              : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${live ? priceSourceLabel(p.price.source, p.commodity.kind) : p.price.source})`}
                           {live && freshness.get(p.commodity.id) === "stale" && (
                             <span className="investments-badge">Stale</span>
                           )}

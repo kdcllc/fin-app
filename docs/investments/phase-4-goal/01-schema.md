@@ -1,10 +1,9 @@
-# Task 01: Metals schema (extend migration 0034)
+# Task 01: Metals schema (new migration 0038)
 
-> **Revised 2026-12-22:** the table goes into a new migration file `0037_metal_products.sql` (registered as version 37), not into 0034; reconcile the writes, criteria and version lines below in the plan check. The table gains the P16 columns shown in the SQL.
 
 ## Objective
 
-Migration 0034 (not shipped yet) gains one additive, integer-only table, `metal_products`:
+A new migration file, `src-tauri/migrations/0038_metal_products.sql` (version 38), adds one additive, integer-only table, `metal_products`:
 the product details of a metal commodity (metal, form, fineness in parts per million, unit,
 fine and gross weight per piece scaled by 10^6, and how it is valued). Spot commodities,
 storage locations and lots need no new table (goal Q&A rows P1, P6). The Rust schema test
@@ -13,39 +12,36 @@ and a new TS schema test pin the result. No product code changes.
 ## Dependencies
 
 - none inside this goal.
-- **External (phase 3):** `investments-retirement` task `01-schema` must be committed first,
-  because both tasks edit `src-tauri/migrations/0034_investments.sql` and
-  `src-tauri/src/db.rs` (goal.md, Cross-goal dependencies). Start from phase 3's finished
-  text (sections 1-8) and append after it.
+- Phases 1–3 are on `main`.
 
 ```yaml
 # --- task ownership contract ---
 writes:
-  - src-tauri/migrations/0034_investments.sql   # append section 9; extend the header comment by one paragraph
-  - src-tauri/src/db.rs                          # EXPECTED_TABLES (+1 name, sorted) and one new test in the tests module
+  - src-tauri/migrations/0038_metal_products.sql # new: header comment + section 9
+  - src-tauri/src/db.rs                          # MIGRATIONS (+38), LATEST_VERSION assertion, EXPECTED_TABLES (+1 name, sorted), one new test
   - tests/core/metals-schema.test.ts             # new
 reads:
-  - docs/investments/phase-4-goal/goal.md        # Q&A rows 1, 8, P1-P3, P5, P10
-  - src-tauri/migrations/0034_investments.sql    # sections 1-8 (phases 1 and 3), comment style
+  - _memory/work/goals/investments-metals/goal.md        # Q&A rows 1, 8, P1-P3, P5, P10
+  - src-tauri/migrations/0037_retirement.sql     # header and banner style (read only)
   - src-tauri/src/db.rs                          # MIGRATIONS, EXPECTED_TABLES, test helpers (fresh book, inspect, table_names, index_names)
   - tests/support/test-db.ts                     # openTestDb({ upToVersion }), applyRemainingMigrations
-  - tests/core/investment-repositories.test.ts   # TS test style on the 0034 tables
+  - tests/core/investment-repositories.test.ts   # TS test style on investment tables
   - tests/core/retirement-schema.test.ts         # phase 3's schema test (style; must stay green)
   - .claude/rules/rust-backend.md
   - .claude/rules/tests.md
 depends_on: []
-depends_on_external: ["investments-retirement/01-schema"]
+depends_on_external: []
 owner: implementer
-rewrite_semantics: targeted-insertion   # 0034 and db.rs: append/insert only; the new test file whole-file
+rewrite_semantics: targeted-insertion   # db.rs: insert only; the new migration and test file whole-file
 eval_depth: full   # contract task: tasks 02-05 build on the table name, columns and CHECK lists
 ```
 
 ## Requirements (exhaustive — the evaluator verifies every item)
 
-### Migration text (append after phase 3's section 8; sections 1-8 unchanged byte for byte)
-- [ ] The header comment gains one paragraph saying the migration also holds precious-metal
-      product details (phase 4), still additive and integer-only, with weights in the unit
-      the user typed. No other existing line changes.
+### Migration text (new file `0038_metal_products.sql`; its section is numbered 9 to continue 0035/0037)
+- [ ] A header comment in 0037's style says the migration holds precious-metal product
+      details (phase 4), additive and integer-only, with weights in the unit the user typed.
+      No existing migration changes.
 - [ ] **Section 9 `metal_products`**, in the file's section-banner style:
       ```sql
       CREATE TABLE metal_products (
@@ -73,28 +69,29 @@ eval_depth: full   # contract task: tasks 02-05 build on the table name, columns
       pieces at the commodity's `quantity_scale`; `value_by = 'price'` values the product
       by its own prices instead of melt; the collectible flag stays on `commodities`.
 - [ ] No REAL/FLOAT/DOUBLE/NUMERIC column, no trigger, no view, no change to an existing
-      table, no `ALTER TABLE`, no new migration file; `MIGRATIONS` in `db.rs` unchanged
-      (still `(34, …0034_investments.sql)`), `LATEST_VERSION` still 34.
+      table, no `ALTER TABLE`; `MIGRATIONS` gains `(38, include_str!("../migrations/0038_metal_products.sql"))`
+      and the `LATEST_VERSION` assertion says 38.
 
 ### Rust (`src-tauri/src/db.rs`, tests module only)
 - [ ] `EXPECTED_TABLES` gains `"metal_products"` in sorted position (after `"lots"`); its
-      doc comment still says 0001-0034.
+      doc comment says 0001-0038.
 - [ ] One new `#[test]` on a fresh temp book: `metal_products` exists, empty; index
       `idx_metal_products_metal` exists; inserting a row for an invented commodity with
       `metal = 'copper'` fails, with `fineness_ppm = 1000001` fails, with
-      `gross_weight` below `fine_weight` fails, and a valid row reads back `value_by = 'melt'`.
+      `gross_weight` below `fine_weight` fails, with `year = 999` fails, and a valid row reads back `value_by = 'melt'`.
 
 ### TypeScript (`tests/core/metals-schema.test.ts`, new)
 - [ ] On `openTestDb()`: the table and index exist; column list and order are exactly the
-      eight above (`PRAGMA table_info`); defaults: `value_by` is `'melt'`, `gross_weight` NULL.
+      twelve above (`PRAGMA table_info`; the eight product columns then `series`, `mint`, `country`, `year`); defaults: `value_by` is `'melt'`, `gross_weight` NULL.
 - [ ] CHECKs reject: unknown `metal`, unknown `form`, `fineness_ppm` 0 and 1000001, unknown
       `weight_unit`, `fine_weight` 0, `gross_weight` < `fine_weight`, unknown `value_by`.
-      Accept: `fineness_ppm` 1 and 1000000, `gross_weight` equal to `fine_weight`.
+      Also reject `year` 999 and 10000 and a 101-character `series`. Accept: `fineness_ppm` 1 and
+      1000000, `gross_weight` equal to `fine_weight`, NULL `series`/`mint`/`country`/`year`.
 - [ ] FKs (`PRAGMA foreign_keys = ON`, as the adapter runs): a row for a missing commodity
       is refused; deleting the commodity deletes its row; a second row for the same
       commodity is refused (primary key). Values invented ("Sample Gold Coin 1 oz",
       fine weight 1000000).
-- [ ] Upgrade path: `openTestDb({ upToVersion: 33 })` with one invented account and
+- [ ] Upgrade path: `openTestDb({ upToVersion: 37 })` with one invented account and
       transaction, then `applyRemainingMigrations()`: old rows unchanged, `metal_products`
       exists, and phase 3's tables and 38 seed rows are still there.
 
@@ -106,12 +103,12 @@ eval_depth: full   # contract task: tasks 02-05 build on the table name, columns
    `cargo test --manifest-path src-tauri/Cargo.toml db::` and
    `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings`.
 3. No floating-point column type in code lines of the migration — verification: command
-   output `grep -vE '^\s*--' src-tauri/migrations/0034_investments.sql | grep -niE '\b(REAL|FLOAT|DOUBLE|NUMERIC)\b'`
+   output `grep -vE '^\s*--' src-tauri/migrations/0038_metal_products.sql | grep -niE '\b(REAL|FLOAT|DOUBLE|NUMERIC)\b'`
    prints nothing (exit 1); true negative and true positive recorded in
-   `docs/investments/phase-4-goal/criteria-evidence.md`.
-4. Sections 1-8 unchanged (only additions, the header paragraph included) — verification:
-   command output `git diff --numstat HEAD~1 HEAD -- src-tauri/migrations/0034_investments.sql | cut -f2`
-   on the task commit prints `0` (deleted-line count); recorded in criteria-evidence.md.
+   `_memory/work/goals/investments-metals/criteria-evidence.md`.
+4. Existing migrations unchanged — verification: command output
+   `git diff --exit-code c252a88 -- src-tauri/migrations/0035_investments.sql src-tauri/migrations/0036_keyless_price_sources.sql src-tauri/migrations/0037_retirement.sql`
+   exits 0.
 5. Phase 3's schema test and the phase 1 schema tests still pass — verification:
    `npx vitest run tests/core/retirement-schema.test.ts tests/core/investment-repositories.test.ts tests/core/schema.test.ts`.
 6. Existing suites unchanged and green — verification: `npm test`, `cargo test`
@@ -128,8 +125,8 @@ eval_depth: full   # contract task: tasks 02-05 build on the table name, columns
 ## Constraints
 
 - Must: integers only; invented values in tests (CLAUDE.md rule 6).
-- Must NOT: add a migration file, touch sections 1-8 or phase 3's seed rows, any `src/`
-  file, or any phase 2 file.
+- Must NOT: edit an existing migration, add any migration other than 0038, touch any `src/`
+  file, or run the app / `tauri dev`.
 
 ## Verification
 

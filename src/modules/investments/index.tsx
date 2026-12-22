@@ -1,8 +1,9 @@
 /** Investments module: Portfolio, Securities and prices, the Portfolio card and its setup. */
-import { Coins, PiggyBank, TrendingUp } from "lucide-react";
+import { Coins, Gem, PiggyBank, TrendingUp } from "lucide-react";
 import type { AppModule } from "../types";
 import { hasBrokerage } from "./data";
 import { InvestmentsSettingsCard } from "./InvestmentsSettingsCard";
+import { MetalsPage } from "./MetalsPage";
 import { PortfolioCard } from "./PortfolioCard";
 import { PortfolioPage } from "./PortfolioPage";
 import { RetirementPage } from "./RetirementPage";
@@ -26,6 +27,7 @@ export const investmentsModule: AppModule = {
       icon: PiggyBank,
       component: RetirementPage,
     },
+    { id: "investments-metals", label: "Metals", icon: Gem, component: MetalsPage },
   ],
   isActive: hasBrokerage,
   dashboardCards: [{ id: "portfolio", component: PortfolioCard }],

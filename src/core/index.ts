@@ -108,6 +108,7 @@ import {
   type ContributionLimitsRepo,
 } from "./repositories/contribution-limits";
 import { createRetirementTagsRepo, type RetirementTagsRepo } from "./repositories/retirement-tags";
+import { createMetalProductsRepo, type MetalProductsRepo } from "./repositories/metal-products";
 import { linkReportDatabase } from "./report-db-link";
 import {
   allTimeWindow,
@@ -874,6 +875,75 @@ export type {
   TaxTreatmentTotals,
 } from "./retirement";
 
+// Precious metals (migration 0038): types, exact math, catalog, product repository.
+export { createMetalProductsRepo } from "./repositories/metal-products";
+export type { MetalProductsRepo } from "./repositories/metal-products";
+export {
+  FINENESS_SCALE,
+  METALS,
+  METAL_FORMS,
+  METAL_VALUE_BY,
+  SPOT_SYMBOLS,
+  WEIGHT_SCALE,
+  WEIGHT_UNITS,
+  metalOfSpotSymbol,
+} from "./metal-types";
+export type {
+  Fraction,
+  Metal,
+  MetalForm,
+  MetalProduct,
+  MetalProductInput,
+  MetalValueBy,
+  WeightUnit,
+} from "./metal-types";
+export {
+  TROY_OUNCE_GRAMS,
+  addFractions,
+  fineFromGross,
+  fineOunces,
+  formatFineness,
+  formatOunces,
+  meltValueCents,
+  parseFineness,
+  premiumOf,
+  roundFraction,
+} from "./metal-math";
+export { METAL_CATALOG, defaultProductName, formatMetalWeight } from "./metal-catalog";
+export type { MetalCatalogEntry } from "./metal-catalog";
+export { metalProductValue, spotCommodity } from "./metal-valuation";
+export type { MetalProductValue } from "./metal-valuation";
+export {
+  addMetalDetails,
+  archiveMetalLocation,
+  createMetalLocation,
+  createMetalProduct,
+  ensureMetalSpot,
+  listMetalLocations,
+  metalLots,
+  metalsOverview,
+  moveMetal,
+  recordMetalBuy,
+  setSpotPrice,
+  updateMetalLocation,
+  updateMetalProduct,
+} from "./metals";
+export type {
+  MetalBuyInput,
+  MetalBuyResult,
+  MetalDetailsInput,
+  MetalLocation,
+  MetalLotRow,
+  MetalMoveInput,
+  MetalPosition,
+  MetalProductCreateInput,
+  MetalProductPatch,
+  MetalProductResult,
+  MetalSpotRow,
+  MetalTotals,
+  MetalsOverview,
+} from "./metals";
+
 /** Every repository, wired to one database connection. */
 export interface Repositories {
   accounts: AccountsRepo;
@@ -897,6 +967,7 @@ export interface Repositories {
   lots: LotsRepo;
   contributionLimits: ContributionLimitsRepo;
   retirementTags: RetirementTagsRepo;
+  metalProducts: MetalProductsRepo;
   agentQueries: AgentQueriesRepo;
   chat: ChatRepo;
   changeSets: ChangeSetsRepo;
@@ -954,6 +1025,7 @@ export function createRepositories(db: Database): Repositories {
       lots: createLotsRepo(database),
       contributionLimits: createContributionLimitsRepo(database),
       retirementTags: createRetirementTagsRepo(database),
+      metalProducts: createMetalProductsRepo(database),
       agentQueries: createAgentQueriesRepo(database),
       chat: createChatRepo(database),
       changeSets: createChangeSetsRepo(database),

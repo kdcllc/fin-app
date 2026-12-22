@@ -13,13 +13,7 @@ product valued at melt.
 ## Dependencies
 
 - `03-core-operations` (every core function and type this task calls)
-- **External (phase 3):** `investments-retirement` task `04-ui-retirement` must be committed
-  first: it is the last earlier writer of `src/modules/investments/index.tsx`,
-  `src/App.css` and `tests/modules/shell-registry.test.tsx`.
-- **External (phase 2):** `investments-live-prices` task `03-ui-live-prices` must be
-  committed first: it is the last earlier writer of
-  `src/modules/investments/PortfolioPage.tsx`, and it creates `live-prices.ts`, which this
-  task reads.
+- Phases 2–3 are on `main` (PortfolioPage.tsx, live-prices.ts, index.tsx, App.css and the module tests are their finished versions); targeted insertion only.
 
 ```yaml
 # --- task ownership contract ---
@@ -38,8 +32,9 @@ writes:
   - src/App.css                                       # one @import line after phase 3's retirement.css line
   - tests/investments-metals.test.tsx                 # new
   - tests/modules/shell-registry.test.tsx             # pinned page ids gain investments-metals
+  - tests/modules/page-slots.test.tsx                 # only if a pinned settings-tab list changes (phase 3 pitfall)
 reads:
-  - docs/investments/phase-4-goal/goal.md
+  - _memory/work/goals/investments-metals/goal.md
   - src/core/metals.ts                       # task 03
   - src/core/metal-valuation.ts              # task 03
   - src/core/metal-math.ts                   # task 02: parseFineness, formatFineness, fineFromGross, formatOunces, meltValueCents, premiumOf
@@ -58,10 +53,11 @@ reads:
   - tests/investments-live-prices.test.tsx   # phase 2: how its bridge is mocked
   - tests/modules/shell-registry.test.tsx
   - tests/modules/investments-module.test.tsx
+  - src/core/metal-catalog.ts                        # task 02: METAL_CATALOG, defaultProductName, formatMetalWeight (reuse; do not re-implement weight formatting)
   - .claude/rules/typescript-ui.md
   - .claude/rules/tests.md
 depends_on: ["03-core-operations"]
-depends_on_external: ["investments-retirement/04-ui-retirement", "investments-live-prices/03-ui-live-prices"]
+depends_on_external: []
 owner: implementer
 rewrite_semantics: whole-file          # new files; index.tsx, PortfolioPage.tsx, App.css, shell-registry test: targeted-insertion
 eval_depth: light   # no later task builds on these screens as an interface
@@ -82,14 +78,14 @@ eval_depth: light   # no later task builds on these screens as an interface
 - [ ] Labels: metals (Gold, Silver, Platinum, Palladium), forms (Coin, Bar, Round, Other),
       units ("troy oz", "g"), value by ("Melt value", "My prices").
 - [ ] `parseWeight(text)` = `parseScaled(text, WEIGHT_SCALE)` (more than 6 decimals refused
-      with its message); `formatWeight(value, unit)` → e.g. "1 troy oz", "100 g", "0.1 troy oz";
+      with its message); `formatWeight(value, unit)` (delegates to `formatMetalWeight` from `src/core/metal-catalog.ts`; no second implementation) → e.g. "1 troy oz", "100 g", "0.1 troy oz";
       `formatPremiumBp(bp)` → "4.09%" (BigInt/string math, no floats).
 
 ### Metals page (`MetalsPage.tsx`)
 - [ ] Data from `metalsOverview(repos, { today: localToday() })`; reloads after every save.
 - [ ] Header actions: **Add product**, **Buy**, **Add location**.
 - [ ] **Spot prices** card: one row per metal: price per troy oz with its date and source
-      label ("Manual", "goldprice.dev", "Alpha Vantage" as phase 2 labels them), or "No spot
+      label (as `priceSourceLabel` in `live-prices.ts` gives it, e.g. "Manual", "goldprice.dev", "Yahoo Finance (futures)"), or "No spot
       price"; **Set spot** opens the spot dialog. When phase 2's live prices are on (read
       through `live-prices.ts`) and `freshnessFor` says stale, a **Stale** badge, plus one
       line "Live prices refresh from Portfolio → Refresh prices." The page itself never
@@ -145,7 +141,7 @@ eval_depth: light   # no later task builds on these screens as an interface
 
 ### Portfolio (`PortfolioPage.tsx`, targeted)
 - [ ] In a holding row whose `valuation` is `"melt"`, the price cell reads
-      "Melt value (spot on <spotPrice.date>)" instead of **No price**; `"price"` rows and
+      "Melt value (spot on <spotPrice.date>)" instead of **No price** (goal P11 wording); `"price"` rows and
       every non-metal row render exactly as before (phase 2's source label and badges kept).
 
 ### Tests (`tests/investments-metals.test.tsx`, invented values, real `openTestDb` repos)
@@ -164,6 +160,7 @@ eval_depth: light   # no later task builds on these screens as an interface
       shows; with them off, no badge and no bridge call.
 - [ ] `PortfolioPage` shows "Melt value (spot on …)" for a melt product and still shows
       **No price** for a stock without a price.
+- [ ] (P16/P17) In the product dialog: picking a catalog entry fills metal, form, fineness, unit, fine weight, gross (when the entry has it), series, mint and country; the Name follows `defaultProductName` as series/year/weight change, and stops following after the user edits the Name; a blank Year is saved as null; the saved product shows its series, mint, country and year.
 
 ## Acceptance Criteria
 
@@ -174,9 +171,8 @@ eval_depth: light   # no later task builds on these screens as an interface
 3. No float parsing or rounding in the new UI files — verification: command output
    `grep -nE "parseFloat|toFixed|Math\.(round|floor|ceil|pow)" src/modules/investments/Metal*.tsx src/modules/investments/MoveMetalDialog.tsx src/modules/investments/SpotPriceDialog.tsx src/modules/investments/metal-labels.ts`
    prints nothing (exit 1); true positive on a scratch file recorded in criteria-evidence.md.
-4. One browser check of the Metals page (at most 6 screenshots) in this task's
-   evaluation: empty state, a holding with lots expanded, the buy dialog with the preview
-   line — verification: screenshots via the `tauri-qa-testing` skill, invented data only.
+4. Screens are proven by component tests only — verification: unit test (no browser check: a
+   dev build would migrate the user's real book; the user looks at the screens on a test book).
 5. Full suite, lint and typecheck green — verification: `npm test`, `npm run lint`,
    `npm run typecheck`.
 
