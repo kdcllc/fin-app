@@ -35,7 +35,6 @@ src-tauri/target/
 *.njsproj
 *.sln
 *.sw?
-_kit/
 _memory/.index/
 _memory/raw/
 _memory/work/
