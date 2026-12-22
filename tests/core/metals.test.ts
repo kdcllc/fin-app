@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   METALS,
   ValidationError,
@@ -19,6 +19,7 @@ import {
   setSpotPrice,
   spotCommodity,
   updateMetalLocation,
+  updateMetalProduct,
   type LedgerAccount,
 } from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
@@ -433,5 +434,83 @@ describe("metals core operations", () => {
     await expect(setSpotPrice(t.repos, "gold", { date: DAY, price: 0 })).rejects.toThrow(
       ValidationError,
     );
+  });
+});
+
+describe("metals product edits and overview loading", () => {
+  let t: TestDb;
+  beforeEach(() => {
+    t = openTestDb();
+  });
+  afterEach(() => t.close());
+
+  const COIN = {
+    name: "Sample Gold Coin",
+    metal: "gold" as const,
+    form: "coin" as const,
+    finenessPpm: 916_700,
+    weightUnit: "troy_oz" as const,
+    fineWeight: 1_000_000,
+  };
+
+  it("F7: names are trimmed on create and on update", async () => {
+    const made = await createMetalProduct(t.repos, { ...COIN, name: "  Sample Gold Coin  " });
+    expect(made.commodity.name).toBe("Sample Gold Coin");
+    const edited = await updateMetalProduct(t.repos, made.commodity.id, {
+      name: "  Renamed Coin ",
+      series: "  Sample Series ",
+    });
+    expect(edited.commodity.name).toBe("Renamed Coin");
+    expect(edited.product.series).toBe("Sample Series");
+  });
+
+  it("F7: updateMetalProduct renames, refuses a blank name and an unknown product", async () => {
+    const made = await createMetalProduct(t.repos, COIN);
+    expect(
+      (await updateMetalProduct(t.repos, made.commodity.id, { name: "Other Coin" })).commodity.name,
+    ).toBe("Other Coin");
+    await expect(updateMetalProduct(t.repos, made.commodity.id, { name: "   " })).rejects.toThrow(
+      ValidationError,
+    );
+    await expect(updateMetalProduct(t.repos, 9_999, { name: "X" })).rejects.toThrow(
+      ValidationError,
+    );
+  });
+
+  it("F7: the quantity scale of a product cannot change once pieces are held", async () => {
+    const made = await createMetalProduct(t.repos, COIN);
+    const safe = await createMetalLocation(t.repos, { name: "Sample Safe" });
+    await recordMetalBuy(t.repos, {
+      date: DAY,
+      locationId: safe.account.id,
+      commodityId: made.commodity.id,
+      quantity: 2,
+      costCents: 500_000,
+    });
+    await expect(
+      t.repos.commodities.update(made.commodity.id, { quantity_scale: 100 }),
+    ).rejects.toThrow(ValidationError);
+  });
+
+  it("F6: metalsOverview does not call metalProducts.get or load commodities per row", async () => {
+    const safe = await createMetalLocation(t.repos, { name: "Sample Safe" });
+    for (const name of ["Sample Coin A", "Sample Coin B", "Sample Coin C"]) {
+      const made = await createMetalProduct(t.repos, { ...COIN, name });
+      await recordMetalBuy(t.repos, {
+        date: DAY,
+        locationId: safe.account.id,
+        commodityId: made.commodity.id,
+        quantity: 1,
+        costCents: 250_000,
+        spotPrice: name === "Sample Coin A" ? GOLD_SPOT : undefined,
+      });
+    }
+    const getSpy = vi.spyOn(t.repos.metalProducts, "get");
+    const commoditiesSpy = vi.spyOn(t.repos.commodities, "list");
+    const overview = await metalsOverview(t.repos, { today: "2031-06-01" });
+    expect(overview.positions).toHaveLength(3);
+    expect(getSpy).not.toHaveBeenCalled();
+    // spots and holdings share one load each, plus the needsDetails list: constant, not per row.
+    expect(commoditiesSpy.mock.calls.length).toBeLessThanOrEqual(4);
   });
 });

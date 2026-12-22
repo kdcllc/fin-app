@@ -16,6 +16,8 @@
  * `now` is always injected; nothing here reads the clock.
  */
 import { ValidationError } from "./errors";
+import { ensureMetalSpot } from "./metals";
+import { METALS as METAL_LIST } from "./metal-types";
 import type { Repositories } from "./index";
 import type { Commodity, CommodityKind, Price, PriceSource, QuoteSource } from "./investment-types";
 import { formatLocalIsoDate } from "./local-date";
@@ -370,13 +372,28 @@ const NO_NEXT_PROVIDER_CODES = new Set(["book_read_only", "no_password_store", "
 
 const SECURITY_LIVE_SOURCES: readonly PriceSource[] = ["tiingo", "yahoo", "cnbc"];
 const METAL_LIVE_SOURCES: readonly PriceSource[] = ["goldprice", "yahoo"];
+// "alphavantage" rows (old dev builds) count as live; it is never offered for new settings.
 const LIVE_SOURCES: readonly PriceSource[] = [
   "tiingo",
+  "alphavantage",
   "yahoo",
   "cnbc",
   "goldprice",
   "metalcharts",
 ];
+
+/** Whether a price row's source is a live source (not manual, transaction, import or GnuCash). */
+export function isLivePriceSource(source: PriceSource): boolean {
+  return LIVE_SOURCES.includes(source);
+}
+
+/** Yahoo Finance futures symbols for the four metal spot symbols (D4). */
+const YAHOO_METAL_FUTURES: Readonly<Record<string, string>> = {
+  XAU: "GC=F",
+  XAG: "SI=F",
+  XPT: "PL=F",
+  XPD: "PA=F",
+};
 
 type AttemptState = "clear" | "settled" | "cooling";
 
@@ -443,7 +460,7 @@ class AttemptBook {
 // ------------------------------------------------------------------ refresh
 
 export type RefreshSkipReason =
-  "not_due" | "off" | "unsupported" | "no_symbol" | "archived" | "waiting";
+  "not_due" | "off" | "unsupported" | "no_symbol" | "archived" | "waiting" | "metal_product";
 
 export interface RefreshSummary {
   updated: {
@@ -521,11 +538,11 @@ const inFlight = new WeakMap<Repositories, Promise<RefreshSummary>>();
 export function refreshPrices(
   repos: Repositories,
   port: PriceQuotePort,
-  opts: { now: Date },
+  opts: { now: Date; writable?: boolean },
 ): Promise<RefreshSummary> {
   const running = inFlight.get(repos);
   if (running !== undefined) return running;
-  const flight = runRefresh(repos, port, opts.now).finally(() => {
+  const flight = runRefresh(repos, port, opts.now, opts.writable === true).finally(() => {
     inFlight.delete(repos);
   });
   inFlight.set(repos, flight);
@@ -536,6 +553,7 @@ async function runRefresh(
   repos: Repositories,
   port: PriceQuotePort,
   now: Date,
+  writable: boolean,
 ): Promise<RefreshSummary> {
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
@@ -549,8 +567,14 @@ async function runRefresh(
   let saveAttempts = true;
 
   try {
+    // D1: on a writable book, track the four metal spots first so the due list sees them.
+    if (writable) {
+      for (const metal of METAL_LIST) await ensureMetalSpot(repos, metal);
+    }
+
     // Row rules: which commodities are configured and due.
     const due: DueItem[] = [];
+    const productIds = new Set((await repos.metalProducts.list()).map((p) => p.commodity_id));
     for (const c of await repos.commodities.list({ includeArchived: true })) {
       if (c.archived !== 0) {
         summary.skipped.push({ commodityId: c.id, reason: "archived" });
@@ -558,6 +582,11 @@ async function runRefresh(
       }
       if (c.quote_source === "none") {
         summary.skipped.push({ commodityId: c.id, reason: "off" });
+        continue;
+      }
+      // F10: a metal product is valued from spot or its own price, never a live quote.
+      if (productIds.has(c.id)) {
+        summary.skipped.push({ commodityId: c.id, reason: "metal_product" });
         continue;
       }
       const symbolText = quoteSymbolOf(c);
@@ -596,6 +625,11 @@ async function runRefresh(
       return summary;
     }
     const tiingoKey = keys.storeAvailable && keys.keys.tiingo === true;
+    /** The symbol asked of `provider`: futures for a metal spot at Yahoo, else the commodity's own. */
+    const requestSymbol = (provider: QuoteProvider, item: DueItem): string =>
+      provider === "yahoo" && item.metal
+        ? (YAHOO_METAL_FUTURES[item.symbol] ?? item.symbol)
+        : item.symbol;
     const periodOf = (item: DueItem): number => (item.metal ? metalPeriodMs : closeMs);
     const chainOf = (item: DueItem): QuoteProvider[] => {
       const primary = item.commodity.quote_source as QuoteProvider;
@@ -620,7 +654,12 @@ async function runRefresh(
           const p = w.chain[w.next];
           w.next += 1;
           // A provider already failed for this symbol (settled or cooling) is passed over.
-          const { state, record } = attempts.state(p, w.item.symbol, periodOf(w.item), nowMs);
+          const { state, record } = attempts.state(
+            p,
+            requestSymbol(p, w.item),
+            periodOf(w.item),
+            nowMs,
+          );
           if (state === "clear") {
             picked = p;
             break;
@@ -639,8 +678,9 @@ async function runRefresh(
             group = new Map();
             groups.set(picked, group);
           }
-          const list = group.get(w.item.symbol);
-          if (list === undefined) group.set(w.item.symbol, [w]);
+          const wanted = requestSymbol(picked, w.item);
+          const list = group.get(wanted);
+          if (list === undefined) group.set(wanted, [w]);
           else list.push(w);
         } else if (w.last !== null) {
           summary.failed.push({

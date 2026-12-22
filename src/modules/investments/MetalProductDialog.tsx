@@ -65,12 +65,12 @@ function textOrNull(text: string): string | null {
   return text.trim() === "" ? null : text.trim();
 }
 
-/** A blank year is null; otherwise 1 to 4 digits above zero, or an error message. */
+/** A blank year is null; otherwise a whole year from 1000 to 9999, or an error message. */
 function parseYear(text: string): { year: number | null; error: string | null } {
   const t = text.trim();
   if (t === "") return { year: null, error: null };
-  if (!/^\d{1,4}$/.test(t) || Number(t) <= 0) {
-    return { year: null, error: "Year must be a whole number such as 2024, or blank." };
+  if (!/^\d{4}$/.test(t) || Number(t) < 1000) {
+    return { year: null, error: "Year must be a whole number from 1000 to 9999, or blank." };
   }
   return { year: Number(t), error: null };
 }
@@ -226,6 +226,7 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
     <Dialog
       open
       title={title}
+      className="metals-product-dialog"
       onClose={onClose}
       footer={
         <>

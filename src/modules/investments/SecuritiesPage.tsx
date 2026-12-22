@@ -42,6 +42,16 @@ import {
   useLivePrices,
 } from "./live-prices";
 
+/** Fetched time for a live price, the price date otherwise; blank without a price. */
+function asOfText(price: Price | null): string {
+  if (price === null) return "";
+  if (price.fetched_at !== null) {
+    const at = formatLocalDateTime(price.fetched_at);
+    if (at !== "") return at;
+  }
+  return price.date;
+}
+
 const DIGIT_CHOICES = Array.from({ length: 13 }, (_, i) => i);
 
 /**
@@ -56,6 +66,8 @@ function storedQuoteSymbol(source: QuoteSource, text: string): string | null {
 
 interface QuoteFieldsProps {
   kind: CommodityKind;
+  /** A metal product is priced by hand only (D3): no live source is offered. */
+  manualOnly?: boolean;
   source: QuoteSource;
   quote: string;
   problem: string | null;
@@ -64,8 +76,16 @@ interface QuoteFieldsProps {
 }
 
 /** Live price select and Quote symbol (text, or the four metals for a metal). */
-function QuoteFields({ kind, source, quote, problem, onSource, onQuote }: QuoteFieldsProps) {
-  const choices = quoteSourceChoices(kind);
+function QuoteFields({
+  kind,
+  manualOnly = false,
+  source,
+  quote,
+  problem,
+  onSource,
+  onQuote,
+}: QuoteFieldsProps) {
+  const choices = manualOnly ? (["none"] as QuoteSource[]) : quoteSourceChoices(kind);
   // A stored source the kind no longer offers still shows, with its problem sentence.
   const options = choices.includes(source) ? choices : [...choices, source];
   return (
@@ -99,6 +119,8 @@ function QuoteFields({ kind, source, quote, problem, onSource, onQuote }: QuoteF
 export function SecuritiesPage({ repos }: ModulePageProps) {
   const live = useLivePrices().enabled === true;
   const [list, setList] = useState<Commodity[] | null>(null);
+  const [latest, setLatest] = useState<ReadonlyMap<number, Price | null>>(new Map());
+  const [productIds, setProductIds] = useState<ReadonlySet<number>>(new Set());
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [history, setHistory] = useState<Price[]>([]);
   const [refresh, setRefresh] = useState(0);
@@ -129,8 +151,15 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
     let cancelled = false;
     void repos.commodities
       .list({ includeArchived: true })
-      .then((rows) => {
-        if (!cancelled) setList(rows);
+      .then(async (rows) => {
+        const today = localToday();
+        const prices = new Map<number, Price | null>();
+        for (const c of rows) prices.set(c.id, await repos.prices.latest(c.id, today));
+        const products = new Set((await repos.metalProducts.list()).map((p) => p.commodity_id));
+        if (cancelled) return;
+        setLatest(prices);
+        setProductIds(products);
+        setList(rows);
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(errorText(e));
@@ -278,6 +307,10 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                   <th scope="col">Symbol</th>
                   <th scope="col">Name</th>
                   <th scope="col">Kind</th>
+                  <th scope="col" className="investments-num">
+                    Latest price
+                  </th>
+                  <th scope="col">As of</th>
                 </tr>
               </thead>
               <tbody>
@@ -288,7 +321,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                   >
                     <td>
                       <Button size="sm" variant="ghost" onClick={() => select(c)}>
-                        {c.symbol ?? "—"}
+                        {c.symbol ?? (productIds.has(c.id) ? c.name : "—")}
                       </Button>
                     </td>
                     <td>
@@ -296,6 +329,12 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                       {c.archived ? " (archived)" : ""}
                     </td>
                     <td>{KIND_LABELS[c.kind] ?? c.kind}</td>
+                    <td className="investments-num">
+                      {latest.get(c.id)
+                        ? formatScaled(latest.get(c.id)!.price, c.price_scale, 2)
+                        : "—"}
+                    </td>
+                    <td>{asOfText(latest.get(c.id) ?? null)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -377,6 +416,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
               </Field>
               <QuoteFields
                 kind={selected.kind}
+                manualOnly={productIds.has(selected.id)}
                 source={editSource}
                 quote={editQuote}
                 problem={editProblem}

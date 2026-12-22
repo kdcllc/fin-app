@@ -8,9 +8,11 @@ import {
   LIMIT_KINDS,
   ValidationError,
   formatBp,
+  formatBpAsPercent,
   loadRetirementSettings,
   parseTaxRateBp,
   saveRetirementSettings,
+  updateTransaction,
 } from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 
@@ -76,10 +78,12 @@ describe("retirement repositories", () => {
       expect(await t.repos.contributionLimits.get(2027, "hsa_catch_up_55")).toBeNull();
     });
 
-    it("set keeps the URL and marks edited; a new year has no URL", async () => {
+    it("F5: set keeps the exact URL and marks edited; a new year has no URL", async () => {
+      const urlBefore = (await t.repos.contributionLimits.get(2027, "ira"))?.source_url;
       const edited = await t.repos.contributionLimits.set(2027, "ira", 800000);
       expect(edited).toMatchObject({ amount_cents: 800000, edited: true });
-      expect(edited.source_url).not.toBeNull();
+      expect(edited.source_url).toBe(urlBefore);
+      expect(urlBefore).toMatch(/^https:\/\/www\.irs\.gov\//);
       const fresh = await t.repos.contributionLimits.set(2031, "ira", 900000);
       expect(fresh).toMatchObject({ source_url: null, edited: true, amount_cents: 900000 });
     });
@@ -250,6 +254,69 @@ describe("retirement repositories", () => {
       expect(await t.repos.retirementTags.listContributions()).toEqual([]);
     });
 
+    it("F5: a ledger edit through updateTransaction keeps the tag and the amount follows", async () => {
+      const w = await world();
+      const id = await txn("2026-05-01", [
+        [w.k401, 1000],
+        [w.checking, -1000],
+      ]);
+      await t.repos.retirementTags.addContribution({
+        transaction_id: id,
+        account_id: w.k401,
+        kind: "personal",
+        tax_year: 2026,
+      });
+      await updateTransaction(t.repos.ledger, id, {
+        date: "2026-05-01",
+        splits: [
+          { account_id: w.k401, amount_cents: 4200 },
+          { account_id: w.checking, amount_cents: -4200 },
+        ],
+      });
+      const [row] = await t.repos.retirementTags.listContributions();
+      expect(row).toMatchObject({ transaction_id: id, amount_cents: 4200 });
+    });
+
+    it("F5: a paycheck split on the 401(k) account itself counts toward the tag", async () => {
+      const w = await world();
+      const id = await txn("2026-05-15", [
+        [w.income, -300_000],
+        [w.checking, 250_000],
+        [w.k401, 50_000],
+      ]);
+      await t.repos.retirementTags.addContribution({
+        transaction_id: id,
+        account_id: w.k401,
+        kind: "employee_deferral",
+        tax_year: 2026,
+      });
+      const [row] = await t.repos.retirementTags.listContributions({ taxYear: 2026 });
+      expect(row.amount_cents).toBe(50_000);
+      expect(await t.repos.retirementTags.netIntoAccount(id, w.k401)).toBe(50_000);
+    });
+
+    it("F5: a tag for a missing transaction fails on the foreign key and leaves nothing", async () => {
+      const w = await world();
+      await expect(
+        t.repos.retirementTags.addContribution({
+          transaction_id: 999_999,
+          account_id: w.k401,
+          kind: "personal",
+          tax_year: 2026,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        t.repos.retirementTags.addDistribution({
+          transaction_id: 999_999,
+          account_id: w.k401,
+          kind: "early",
+          tax_year: 2026,
+        }),
+      ).rejects.toThrow();
+      expect(await t.repos.retirementTags.listContributions()).toEqual([]);
+      expect(await t.repos.retirementTags.listDistributions()).toEqual([]);
+    });
+
     it("reattaches tags to another transaction, skipping existing ones", async () => {
       const w = await world();
       const a = await txn("2026-05-01", [
@@ -399,6 +466,22 @@ describe("retirement repositories", () => {
     it("formats basis points", () => {
       expect(formatBp(2250)).toBe("22.5%");
       expect(formatBp(2200)).toBe("22%");
+    });
+    it("F1: formatBp gives the same text as formatBpAsPercent for every valid rate", () => {
+      for (let bp = 0; bp <= 10_000; bp += 1) expect(formatBp(bp)).toBe(formatBpAsPercent(bp));
+    });
+    it("F6: formatBp refuses negative and fractional rates", () => {
+      for (const bad of [-1, -2250, 22.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(() => formatBp(bad), String(bad)).toThrow(ValidationError);
+      }
+    });
+    it("F6: saveRetirementSettings refuses a non-object hsaCoverage with ValidationError", async () => {
+      const base = { assumedTaxRateBp: null, birthYear: null };
+      for (const bad of [null, "x", 5, ["self"]]) {
+        await expect(
+          saveRetirementSettings(t.repos, { ...base, hsaCoverage: bad as never }),
+        ).rejects.toThrow(ValidationError);
+      }
     });
   });
 

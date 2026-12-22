@@ -64,7 +64,14 @@ export function MetalBuyDialog({
   const [fee, setFee] = useState("");
   const [paidFrom, setPaidFrom] = useState("cash");
   const [spotText, setSpotText] = useState("");
-  const [dated, setDated] = useState<{ price: Price | null; scale: number }>({
+  const [dated, setDated] = useState<{
+    metal: string | null;
+    date: string;
+    price: Price | null;
+    scale: number;
+  }>({
+    metal: null,
+    date: "",
     price: null,
     scale: DEFAULT_SPOT_SCALE,
   });
@@ -134,6 +141,8 @@ export function MetalBuyDialog({
         const latest = spot === null ? null : await repos.prices.latest(spot.id, date);
         if (cancelled) return;
         setDated({
+          metal,
+          date,
           price: latest !== null && latest.date === date ? latest : null,
           scale: spot?.price_scale ?? DEFAULT_SPOT_SCALE,
         });
@@ -157,6 +166,8 @@ export function MetalBuyDialog({
 
   const preview = useMemo(() => {
     if (choice === undefined) return null;
+    // Wait for the spot of the chosen metal and date: never price with a stale scale or spot.
+    if (dated.metal !== metal || dated.date !== date) return null;
     try {
       const quantity = parseScaled(pieces, choice.commodity.quantity_scale);
       const cost = parseScaled(total, 100);
@@ -179,7 +190,7 @@ export function MetalBuyDialog({
     } catch {
       return null;
     }
-  }, [choice, pieces, total, fee, spotText, dated]);
+  }, [choice, metal, date, pieces, total, fee, spotText, dated]);
 
   async function save() {
     setError(null);

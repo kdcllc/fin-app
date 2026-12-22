@@ -3,6 +3,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ValidationError,
+  createMetalProduct,
   decimalToScaled,
   defaultQuoteSource,
   expectedClose,
@@ -327,7 +328,7 @@ describe("refreshPrices on a real book", () => {
   it("reads a zone-less asOf as UTC, never as local time", async () => {
     const g = await metal("XAG", { quote_source: "yahoo" });
     const f = fakePort({
-      respond: (p) => result(p, [quote("XAG", "31.5", "2026-12-23", "2026-12-23 03:30:00")]),
+      respond: (p) => result(p, [quote("SI=F", "31.5", "2026-12-23", "2026-12-23 03:30:00")]),
     });
     await refreshPrices(t.repos, f.port, { now: TUE_2300_ET });
     // 03:30 UTC on the 23rd is 21:30 on the 22nd in Chicago; read as local it would be the 23rd.
@@ -538,7 +539,7 @@ describe("provider chains", () => {
     const f = fakePort({ respond: answers({}, "31.25") });
     const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
     expect(f.calls("goldprice")).toEqual([["goldprice", ["XAG"]]]);
-    expect(f.calls("yahoo")).toEqual([["yahoo", ["XPT"]]]);
+    expect(f.calls("yahoo")).toEqual([["yahoo", ["PL=F"]]]);
     const byId = new Map(summary.updated.map((u) => [u.commodityId, u]));
     expect(byId.get(g.id)).not.toHaveProperty("futures");
     expect(byId.get(y.id)).toHaveProperty("futures", true);
@@ -742,7 +743,7 @@ describe("attempt record", () => {
   it("(e) goldprice not_available for XPT waits for the next local day at both metal providers", async () => {
     await metal("XPT");
     const f = fakePort({
-      respond: (p) => result(p, [], [fail("XPT", "not_available")]),
+      respond: (p) => result(p, [], [fail("XPT", "not_available"), fail("PL=F", "not_available")]),
     });
     // 10:00, 10:15 and 23:59 on the 22nd in Chicago; then 00:00 on the 23rd.
     await refreshPrices(t.repos, f.port, { now: new Date("2026-12-22T16:00:00Z") });
@@ -875,5 +876,104 @@ describe("freshness", () => {
     expect(
       await freshnessFor(t.repos, g, "2026-12-22", new Date(NOON.getTime() + 31 * 60_000)),
     ).toMatchObject({ state: "stale" });
+  });
+});
+
+describe("investments-polish: Yahoo futures symbols, spot creation, metal products", () => {
+  it("D4: a gold spot on Yahoo is asked as GC=F and the quote is saved on it", async () => {
+    const g = await metal("XAU", { quote_source: "yahoo" });
+    const f = fakePort({ respond: answers({}, "2345.5") });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("yahoo")).toEqual([["yahoo", ["GC=F"]]]);
+    expect(summary.updated).toEqual([
+      expect.objectContaining({ commodityId: g.id, futures: true }),
+    ]);
+    expect((await t.repos.prices.listByCommodity(g.id))[0]).toMatchObject({ source: "yahoo" });
+  });
+
+  it("D4: the goldprice to Yahoo fallback also asks GC=F and records attempts under it", async () => {
+    const g = await metal("XAU");
+    const f = fakePort({
+      respond: (p, symbols) =>
+        p === "goldprice"
+          ? result(p, [], [fail("XAU", "not_available")])
+          : result(
+              p,
+              symbols.map((x) => quote(x, "2345.5")),
+            ),
+    });
+    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("goldprice")).toEqual([["goldprice", ["XAU"]]]);
+    expect(f.calls("yahoo")).toEqual([["yahoo", ["GC=F"]]]);
+    expect((await t.repos.prices.listByCommodity(g.id)).map((r) => r.source)).toEqual(["yahoo"]);
+    const log = await f.log.loadAttempts();
+    expect(log).toEqual([expect.objectContaining({ provider: "goldprice", symbol: "XAU" })]);
+  });
+
+  it("D4: the four metals map to their futures symbols; a stock ticker XAU stays XAU", async () => {
+    await metal("XAG", { quote_source: "yahoo" });
+    await metal("XPT", { quote_source: "yahoo" });
+    await metal("XPD", { quote_source: "yahoo" });
+    await stock("XAU");
+    const f = fakePort({ respond: answers({}, "10") });
+    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    const asked = f.calls("yahoo").flatMap(([, symbols]) => symbols);
+    expect([...asked].sort()).toEqual(["PA=F", "PL=F", "SI=F", "XAU"]);
+  });
+
+  it("D1: writable creates the four spots and quotes them; the default creates none", async () => {
+    const quiet = fakePort({ respond: answers({}, "10") });
+    await refreshPrices(t.repos, quiet.port, { now: TUE_2100_ET });
+    expect(quiet.fetch).not.toHaveBeenCalled();
+    expect(await t.repos.commodities.list()).toEqual([]);
+
+    const f = fakePort({ respond: answers({}, "10") });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET, writable: true });
+    const spots = await t.repos.commodities.list();
+    expect(spots.map((c) => c.symbol).sort()).toEqual(["XAG", "XAU", "XPD", "XPT"]);
+    expect(f.calls("goldprice").flatMap(([, symbols]) => [...symbols].sort())).toEqual([
+      "XAG",
+      "XAU",
+      "XPD",
+      "XPT",
+    ]);
+    expect(summary.updated).toHaveLength(4);
+  });
+
+  it("F10: a refresh skips a metal product that already has a live source and writes no price", async () => {
+    const made = await createMetalProduct(t.repos, {
+      name: "Sample Silver Round",
+      metal: "silver",
+      form: "round",
+      finenessPpm: 999_000,
+      weightUnit: "troy_oz",
+      fineWeight: 999_000,
+    });
+    // Simulate an older book: the source was set before the guard existed.
+    await t.db.execute(
+      "UPDATE commodities SET quote_source = 'yahoo', symbol = 'SMPL' WHERE id = ?",
+      [made.commodity.id],
+    );
+    const f = fakePort({ respond: answers({}, "10") });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(summary.skipped).toContainEqual({
+      commodityId: made.commodity.id,
+      reason: "metal_product",
+    });
+    // Only the silver spot (created with the product) is asked; never the product's SMPL.
+    expect(f.fetch.mock.calls.flatMap(([, symbols]) => symbols)).toEqual(["XAG"]);
+    expect(await t.repos.prices.listByCommodity(made.commodity.id)).toEqual([]);
+  });
+
+  it("F3: alphavantage price rows count as live for freshness", async () => {
+    const g = await metal("XAU");
+    const now = new Date("2026-12-22T17:00:00Z");
+    const row = priceRow({
+      source: "alphavantage",
+      date: "2026-12-18",
+      fetched_at: new Date(now.getTime() - 30 * 60_000).toISOString(),
+    });
+    expect(priceFreshness(g, row, row.fetched_at, now)).toBe("fresh");
+    expect(priceFreshness(g, { ...row, source: "manual" }, null, now)).toBe("stale");
   });
 });

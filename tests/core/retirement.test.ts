@@ -16,6 +16,8 @@ import {
   recordContribution,
   recordDistribution,
   recordRollover,
+  removeContributionTag,
+  removeDistributionTag,
   replaceInvestmentTransaction,
   saveRetirementSettings,
   tagContribution,
@@ -23,6 +25,7 @@ import {
   taxTreatmentTotals,
   untaggedActivity,
   updateContributionTag,
+  updateDistributionTag,
   updateTransaction,
   type BrokerageAccountInput,
   type LedgerAccount,
@@ -777,6 +780,358 @@ describe("retirement operations", () => {
       const into = await t.repos.retirementTags.listContributions({ taxYear: 2031 });
       expect(out.map((x) => x.amount_cents)).toEqual([55_000]);
       expect(into.map((x) => x.amount_cents)).toEqual([55_000]);
+    });
+  });
+
+  describe("F15: tax year follows a date moved across years", () => {
+    async function rolled(date: string) {
+      const a = await plan("Sample IRA A", "traditional_ira");
+      const b = await plan("Sample IRA B", "traditional_ira");
+      const c = await plan("Sample IRA C", "traditional_ira");
+      const d = await plan("Sample IRA D", "traditional_ira");
+      const commodity = await t.repos.commodities.create({
+        kind: "stock",
+        name: "Example EXA",
+        symbol: "EXA",
+      });
+      const holding = await addHolding(t.repos, a.account.id, commodity.id);
+      await recordBuy(t.repos, {
+        holdingAccountId: holding.id,
+        date: "2026-02-01",
+        quantity: 10 * SH,
+        costCents: 50_000,
+      });
+      const r = await recordRollover(t.repos, {
+        fromAccountId: a.account.id,
+        toAccountId: b.account.id,
+        date,
+        inKind: { holdingAccountId: holding.id, quantity: 4 * SH },
+      });
+      const move = (to: string) =>
+        replaceInvestmentTransaction(t.repos, r.transaction.id, "transfer_in_kind", {
+          date: to,
+          fromHoldingAccountId: holding.id,
+          toBrokerageId: b.account.id,
+          quantity: 4 * SH,
+        });
+      return { a, b, c, d, r, move };
+    }
+
+    it("F15: a personal tag moved from 2026-12-20 to 2027-01-05 becomes 2027", async () => {
+      const x = await rolled("2026-12-20");
+      await t.repos.retirementTags.addContribution({
+        transaction_id: x.r.transaction.id,
+        account_id: x.c.account.id,
+        kind: "personal",
+        tax_year: 2026,
+      });
+      const moved = await x.move("2027-01-05");
+      const now = await t.repos.retirementTags.getForTransaction(moved.id);
+      expect(now.contributions.map((c) => [c.account_id, c.kind, c.tax_year]).sort()).toEqual(
+        [
+          [x.b.account.id, "rollover_in", 2027],
+          [x.c.account.id, "personal", 2027],
+        ].sort(),
+      );
+      expect(now.distributions.map((d) => d.tax_year)).toEqual([2027]);
+    });
+
+    it("F15: an employee_deferral and a distribution follow the new year too", async () => {
+      const x = await rolled("2026-12-20");
+      await t.repos.retirementTags.addContribution({
+        transaction_id: x.r.transaction.id,
+        account_id: x.c.account.id,
+        kind: "employee_deferral",
+        tax_year: 2026,
+      });
+      await t.repos.retirementTags.addDistribution({
+        transaction_id: x.r.transaction.id,
+        account_id: x.d.account.id,
+        kind: "early",
+        tax_year: 2026,
+      });
+      const moved = await x.move("2027-01-05");
+      const now = await t.repos.retirementTags.getForTransaction(moved.id);
+      expect(now.contributions.map((c) => [c.kind, c.tax_year]).sort()).toEqual([
+        ["employee_deferral", 2027],
+        ["rollover_in", 2027],
+      ]);
+      expect(now.distributions.map((d) => [d.kind, d.tax_year]).sort()).toEqual([
+        ["early", 2027],
+        ["rollover", 2027],
+      ]);
+    });
+
+    it("F15: a same-year edit keeps a prior-year election", async () => {
+      const x = await rolled("2027-03-01");
+      await t.repos.retirementTags.addContribution({
+        transaction_id: x.r.transaction.id,
+        account_id: x.c.account.id,
+        kind: "personal",
+        tax_year: 2026,
+      });
+      const moved = await x.move("2027-04-01");
+      const now = await t.repos.retirementTags.getForTransaction(moved.id);
+      expect(now.contributions.find((c) => c.kind === "personal")?.tax_year).toBe(2026);
+    });
+  });
+
+  describe("follow-ups", () => {
+    const LIMITS: [LimitKind, number][] = [
+      ["elective_deferral", 2_000_000],
+      ["elective_catch_up_50", 710_000],
+      ["elective_catch_up_60_63", 1_110_000],
+      ["deferral_457b", 2_000_000],
+      ["simple_deferral", 1_600_000],
+      ["simple_catch_up_50", 350_000],
+      ["simple_catch_up_60_63", 520_000],
+      ["ira", 610_000],
+      ["ira_catch_up_50", 110_000],
+      ["annual_additions", 6_000_000],
+    ];
+    async function limits(skip: LimitKind[] = []) {
+      for (const [k, c] of LIMITS) {
+        if (!skip.includes(k)) await t.repos.contributionLimits.set(2031, k, c);
+      }
+    }
+    const progressGroup = async (id: string) =>
+      (await contributionProgress(t.repos, 2031)).groups.find((g) => g.id === id);
+
+    it("F8: a SEP personal contribution does not repeat the SEP employer over-limit warning", async () => {
+      await t.repos.contributionLimits.set(2031, "ira", 610_000);
+      await t.repos.contributionLimits.set(2031, "ira_catch_up_50", 110_000);
+      await t.repos.contributionLimits.set(2031, "annual_additions", 100_000);
+      const sep = await plan("Sample SEP", "sep_ira");
+      const checking = await plain("Sample Checking");
+      const employer = await recordContribution(t.repos, {
+        accountId: sep.account.id,
+        kind: "employer",
+        taxYear: 2031,
+        date: "2031-03-01",
+        amountCents: 150_000,
+        fromAccountId: checking.id,
+      });
+      expect(employer.warnings.some((w) => w.includes("employer contributions"))).toBe(true);
+      const personal = await recordContribution(t.repos, {
+        accountId: sep.account.id,
+        kind: "personal",
+        taxYear: 2031,
+        date: "2031-03-02",
+        amountCents: 10_000,
+        fromAccountId: checking.id,
+      });
+      expect(personal.warnings).toEqual([]);
+      // tagging and re-tagging filter the same way
+      const paid = await postTransaction(t.repos.ledger, {
+        date: "2031-04-01",
+        splits: [
+          { account_id: checking.id, amount_cents: -5_000 },
+          { account_id: sep.cash.id, amount_cents: 5_000 },
+        ],
+      });
+      const tagged = await tagContribution(t.repos, {
+        transactionId: paid.id,
+        accountId: sep.account.id,
+        kind: "personal",
+        taxYear: 2031,
+      });
+      expect(tagged.warnings).toEqual([]);
+      const moved = await updateContributionTag(t.repos, tagged.tag.id, { kind: "employer" });
+      expect(moved.warnings.some((w) => w.includes("employer contributions"))).toBe(true);
+    });
+
+    it("F7: finds an investment account that is not a placeholder", async () => {
+      await t.repos.contributionLimits.set(2031, "ira", 610_000);
+      await t.repos.contributionLimits.set(2031, "ira_catch_up_50", 110_000);
+      const root = (await t.repos.ledger.getSystemAccount("root_asset")) as LedgerAccount;
+      const acct = await t.repos.ledger.insertAccount({
+        name: "Sample Plain IRA",
+        type: "ASSET",
+        parent_id: root.id,
+      });
+      expect(acct.placeholder).toBe(false);
+      await t.repos.investmentAccounts.set(acct.id, {
+        kind: "retirement",
+        retirement_type: "traditional_ira",
+      });
+      const g = await progressGroup("ira");
+      expect(g?.accountIds).toEqual([acct.id]);
+    });
+
+    it("F9: tagDistribution refuses an unknown kind at runtime", async () => {
+      const k = await plan("Sample 401k", "401k");
+      const bank = await plain("Sample Checking");
+      const out = await postTransaction(t.repos.ledger, {
+        date: "2031-07-01",
+        splits: [
+          { account_id: k.cash.id, amount_cents: -30_000 },
+          { account_id: bank.id, amount_cents: 30_000 },
+        ],
+      });
+      await expect(
+        tagDistribution(t.repos, {
+          transactionId: out.id,
+          accountId: k.account.id,
+          kind: "bogus" as never,
+        }),
+      ).rejects.toThrow("Unknown withdrawal type: bogus");
+      expect(await t.repos.retirementTags.listDistributions()).toEqual([]);
+    });
+
+    it("F9: tags a hand-entered rollover_in and counts it toward no limit", async () => {
+      await limits();
+      const ira = await plan("Sample IRA", "traditional_ira");
+      const bank = await plain("Sample Checking");
+      const into = await postTransaction(t.repos.ledger, {
+        date: "2031-08-01",
+        splits: [
+          { account_id: bank.id, amount_cents: -70_000 },
+          { account_id: ira.cash.id, amount_cents: 70_000 },
+        ],
+      });
+      const r = await tagContribution(t.repos, {
+        transactionId: into.id,
+        accountId: ira.account.id,
+        kind: "rollover_in",
+        taxYear: 2031,
+      });
+      expect(r.tag).toMatchObject({ kind: "rollover_in", tax_year: 2031 });
+      expect((await t.repos.retirementTags.listContributions())[0].amount_cents).toBe(70_000);
+      expect((await progressGroup("ira"))?.contributedCents).toBe(0);
+      await expect(
+        tagContribution(t.repos, {
+          transactionId: into.id,
+          accountId: ira.account.id,
+          kind: "rollover_in",
+          taxYear: 2030,
+        }),
+      ).rejects.toThrow(ValidationError);
+    });
+
+    it("F9: updates and removes contribution and distribution tags", async () => {
+      const k = await plan("Sample 401k", "401k");
+      const bank = await plain("Sample Checking");
+      const c = await recordContribution(t.repos, {
+        accountId: k.account.id,
+        kind: "personal",
+        taxYear: 2031,
+        date: "2031-02-01",
+        amountCents: 10_000,
+        fromAccountId: bank.id,
+      });
+      const d = await recordDistribution(t.repos, {
+        accountId: k.account.id,
+        kind: "early",
+        date: "2031-09-01",
+        grossCents: 4_000,
+        toAccountId: bank.id,
+      });
+      const up = await updateDistributionTag(t.repos, d.tag.id, { kind: "qualified" });
+      expect(up).toMatchObject({ kind: "qualified", tax_year: 2031 });
+      expect((await t.repos.retirementTags.listDistributions())[0].amount_cents).toBe(4_000);
+      await expect(updateDistributionTag(t.repos, 99_999, { kind: "rmd" })).rejects.toThrow(
+        ValidationError,
+      );
+      expect(await removeDistributionTag(t.repos, d.tag.id)).toBe(true);
+      expect(await removeDistributionTag(t.repos, d.tag.id)).toBe(false);
+      expect(await removeContributionTag(t.repos, c.tag.id)).toBe(true);
+      expect(await removeContributionTag(t.repos, c.tag.id)).toBe(false);
+      expect(await t.repos.retirementTags.listContributions()).toEqual([]);
+      expect(await t.repos.retirementTags.listDistributions()).toEqual([]);
+    });
+
+    it("F9: a 457(b) with a birth year gets the catch-up", async () => {
+      await limits();
+      const b = await plan("Sample 457b", "457b");
+      const bank = await plain("Sample Checking");
+      await recordContribution(t.repos, {
+        accountId: b.account.id,
+        kind: "employee_deferral",
+        taxYear: 2031,
+        date: "2031-03-01",
+        amountCents: 100_000,
+        fromAccountId: bank.id,
+      });
+      await settings({ birthYear: 1978 }); // age 53
+      const g = await progressGroup("deferrals_457b");
+      expect([g?.catchUpCents, g?.limitCents]).toEqual([710_000, 2_710_000]);
+    });
+
+    it("F9: SIMPLE IRA catch-up uses its own rows, with the 60-63 row at ages 60 to 63", async () => {
+      await limits();
+      const s = await plan("Sample SIMPLE", "simple_ira");
+      const bank = await plain("Sample Checking");
+      await recordContribution(t.repos, {
+        accountId: s.account.id,
+        kind: "employee_deferral",
+        taxYear: 2031,
+        date: "2031-03-01",
+        amountCents: 100_000,
+        fromAccountId: bank.id,
+      });
+      await settings({ birthYear: 1978 }); // 53
+      let g = await progressGroup("deferrals_simple");
+      expect([g?.catchUpCents, g?.limitCents]).toEqual([350_000, 1_950_000]);
+      await settings({ birthYear: 1971 }); // 60
+      g = await progressGroup("deferrals_simple");
+      expect([g?.catchUpCents, g?.limitCents]).toEqual([520_000, 2_120_000]);
+      await settings({ birthYear: 1968 }); // 63
+      g = await progressGroup("deferrals_simple");
+      expect(g?.catchUpCents).toBe(520_000);
+      await settings({ birthYear: 1967 }); // 64: back to the age-50 row
+      g = await progressGroup("deferrals_simple");
+      expect(g?.catchUpCents).toBe(350_000);
+    });
+
+    it("F9: ages 60 to 63 fall back to the age-50 row when no 60-63 row exists", async () => {
+      await limits(["elective_catch_up_60_63"]);
+      const k = await plan("Sample 401k", "401k");
+      const bank = await plain("Sample Checking");
+      await recordContribution(t.repos, {
+        accountId: k.account.id,
+        kind: "employee_deferral",
+        taxYear: 2031,
+        date: "2031-03-01",
+        amountCents: 100_000,
+        fromAccountId: bank.id,
+      });
+      await settings({ birthYear: 1969 }); // 62
+      const g = await progressGroup("deferrals_401k");
+      expect([g?.catchUpCents, g?.limitCents]).toEqual([710_000, 2_710_000]);
+    });
+
+    it("F9: an in-kind rollover posts no income and no cash", async () => {
+      const a = await plan("Sample IRA A", "traditional_ira");
+      const b = await plan("Sample IRA B", "traditional_ira");
+      const commodity = await t.repos.commodities.create({
+        kind: "stock",
+        name: "Example EXA",
+        symbol: "EXA",
+      });
+      const holding = await addHolding(t.repos, a.account.id, commodity.id);
+      await recordBuy(t.repos, {
+        holdingAccountId: holding.id,
+        date: "2031-02-01",
+        quantity: 4 * SH,
+        costCents: 40_000,
+      });
+      const incomeBefore = (await incomeAccounts()).length;
+      const cashBefore = await t.repos.ledger.sumSplitsByAccount("2031-12-31");
+      const r = await recordRollover(t.repos, {
+        fromAccountId: a.account.id,
+        toAccountId: b.account.id,
+        date: "2031-05-01",
+        inKind: { holdingAccountId: holding.id, quantity: 4 * SH },
+      });
+      expect((await incomeAccounts()).length).toBe(incomeBefore);
+      const cashAfter = await t.repos.ledger.sumSplitsByAccount("2031-12-31");
+      for (const cash of [a.cash.id, b.cash.id]) {
+        expect(cashAfter.find((x) => x.account_id === cash)?.balance_cents ?? 0).toBe(
+          cashBefore.find((x) => x.account_id === cash)?.balance_cents ?? 0,
+        );
+      }
+      const income = r.transaction.splits.filter((s) => s.amount_cents !== 0 && s.quantity == null);
+      expect(income).toEqual([]);
     });
   });
 

@@ -52,3 +52,49 @@ describe("chat composer layout", () => {
     expect(muted.some((r) => /max-inline-size:\s*70ch/.test(r.body))).toBe(true);
   });
 });
+
+describe("chat composer hint id", () => {
+  it("two composers render distinct hint ids that their inputs point to", async () => {
+    const { createElement, createRef } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ChatComposer } = await import("../src/pages/chat/ChatComposer");
+    const props = {
+      value: "",
+      onChange: () => undefined,
+      inputRef: createRef<HTMLTextAreaElement>(),
+      ready: true,
+      busy: false,
+      held: false,
+      heldReason: null,
+      reasonId: "reason",
+      cardOpen: false,
+      files: [],
+      unreadable: [],
+      fileNotice: null,
+      onAttach: () => undefined,
+      onRemoveFile: () => undefined,
+      onSend: () => undefined,
+      onStop: () => undefined,
+    };
+    const html = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement(ChatComposer, props),
+        createElement(ChatComposer, props),
+      ),
+    );
+    const described = [...html.matchAll(/<textarea[^>]*aria-describedby="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(described).toHaveLength(2);
+    expect(new Set(described).size).toBe(2);
+    for (const id of described) {
+      expect(
+        html.match(
+          new RegExp(`<span id="${id.replace(/[.*+?^${}()|[\]\\:]/g, "\\$&")}"[^>]*chat-hint`),
+        ),
+      ).not.toBeNull();
+    }
+  });
+});

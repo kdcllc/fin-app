@@ -211,17 +211,30 @@ export function createRetirementTagsRepo(db: Database): RetirementTagsRepo {
         `SELECT ${COLS} FROM retirement_distributions WHERE transaction_id = ? ORDER BY id`,
         [transactionId],
       );
-      return { contributions, distributions };
+      const dates = await db.select<{ date: string }>(
+        "SELECT date FROM transactions WHERE id = ?",
+        [transactionId],
+      );
+      return { date: dates[0]?.date ?? "", contributions, distributions };
     },
 
     async reattach(transactionId, tags) {
       await db.transaction(async (tx) => {
+        // A move into another calendar year takes the new year; the same year keeps each tax_year.
+        const rows = await tx.select<{ date: string }>(
+          "SELECT date FROM transactions WHERE id = ?",
+          [transactionId],
+        );
+        const newYear = rows[0]?.date.slice(0, 4);
+        const moved =
+          newYear !== undefined && tags.date !== "" && newYear !== tags.date.slice(0, 4);
+        const yearFor = (taxYear: number) => (moved ? Number(newYear) : taxYear);
         for (const c of tags.contributions) {
           if (await alreadyTagged(tx, transactionId, c.account_id)) continue;
           await tx.execute(
             `INSERT INTO retirement_contributions (transaction_id, account_id, kind, tax_year)
              VALUES (?, ?, ?, ?)`,
-            [transactionId, c.account_id, c.kind, c.tax_year],
+            [transactionId, c.account_id, c.kind, yearFor(c.tax_year)],
           );
         }
         for (const d of tags.distributions) {
@@ -229,7 +242,7 @@ export function createRetirementTagsRepo(db: Database): RetirementTagsRepo {
           await tx.execute(
             `INSERT INTO retirement_distributions (transaction_id, account_id, kind, tax_year)
              VALUES (?, ?, ?, ?)`,
-            [transactionId, d.account_id, d.kind, d.tax_year],
+            [transactionId, d.account_id, d.kind, yearFor(d.tax_year)],
           );
         }
       });

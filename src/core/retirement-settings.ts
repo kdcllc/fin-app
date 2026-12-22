@@ -50,6 +50,9 @@ export async function saveRetirementSettings(
   value: RetirementSettings,
 ): Promise<void> {
   const { assumedTaxRateBp, birthYear, hsaCoverage } = value;
+  if (typeof hsaCoverage !== "object" || hsaCoverage === null || Array.isArray(hsaCoverage)) {
+    throw new ValidationError("HSA coverage must be a list of years with self or family.");
+  }
   if (assumedTaxRateBp !== null && !isInt(assumedTaxRateBp, 0, 10_000)) {
     throw new ValidationError("The assumed tax rate must be between 0% and 100%.");
   }
@@ -81,11 +84,17 @@ export function parseTaxRateBp(text: string): number {
   return Number(bp);
 }
 
-/** "22.5%"-style text for basis points, without trailing zeros. */
+/**
+ * "22.5%"-style text for basis points, without trailing zeros; rejects negative or fractional
+ * input. Same output as business-parse's `formatBpAsPercent` for every valid rate (tested), kept
+ * separate because investments code may not import business code (eslint boundary).
+ */
 export function formatBp(bp: number): string {
-  const whole = Math.trunc(bp / 100);
-  const frac = String(Math.abs(bp) % 100)
+  if (!Number.isInteger(bp) || bp < 0) {
+    throw new ValidationError("A rate in basis points must be a whole number of zero or more.");
+  }
+  const frac = String(bp % 100)
     .padStart(2, "0")
     .replace(/0+$/, "");
-  return `${whole}${frac ? `.${frac}` : ""}%`;
+  return `${Math.trunc(bp / 100)}${frac ? `.${frac}` : ""}%`;
 }

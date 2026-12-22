@@ -2,7 +2,7 @@
  * Metals page: spot prices, totals by metal, holdings by location with their lots and premiums,
  * products and locations. Melt value is pieces x fine ounces x spot; fin-app gives no advice.
  */
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, EmptyState, InlineAlert, Money, PageHeader } from "../../components";
 import {
   formatFineness,
@@ -17,10 +17,19 @@ import {
   type MetalTotals,
   type PriceFreshness,
 } from "../../core";
+import { useBookReadOnly } from "../../book-access";
 import type { ModulePageProps } from "../types";
+import { CurrentPricesStrip } from "./CurrentPricesStrip";
 import { errorText } from "./data";
 import { formatScaled } from "./decimal";
-import { freshnessById, priceSourceLabel, useLivePrices } from "./live-prices";
+import {
+  READ_ONLY_NOTE,
+  freshnessById,
+  priceSourceLabel,
+  runLiveRefresh,
+  useLivePrices,
+  type RefreshView,
+} from "./live-prices";
 import { MetalBuyDialog } from "./MetalBuyDialog";
 import {
   FORM_LABELS,
@@ -30,6 +39,7 @@ import {
   formatPieces,
   formatWeight,
 } from "./metal-labels";
+import { MetalPriceDialog } from "./MetalPriceDialog";
 import { MetalLocationDialog, type MetalLocationMode } from "./MetalLocationDialog";
 import { MetalLotsTable } from "./MetalLotsTable";
 import { MetalProductDialog, type MetalProductMode } from "./MetalProductDialog";
@@ -43,6 +53,7 @@ type DialogState =
   | { kind: "move"; holdingId: number }
   | { kind: "sell"; holdingId: number }
   | { kind: "spot"; metal: Metal }
+  | { kind: "price"; commodity: Commodity }
   | { kind: "location"; mode: MetalLocationMode }
   | null;
 
@@ -53,7 +64,7 @@ interface ProductRow {
 
 const QUICK_LOCATIONS = ["Home safe", "Bank box", "Depository"] as const;
 
-export function MetalsPage({ repos }: ModulePageProps) {
+export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
   const [overview, setOverview] = useState<MetalsOverview | null>(null);
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [dialog, setDialog] = useState<DialogState>(null);
@@ -63,6 +74,33 @@ export function MetalsPage({ repos }: ModulePageProps) {
   const [error, setError] = useState<string | null>(null);
   const live = useLivePrices().enabled === true;
   const [freshness, setFreshness] = useState<Map<number, PriceFreshness>>(new Map());
+  const readOnly = useBookReadOnly();
+  const [refreshing, setRefreshing] = useState(false);
+  const [view, setView] = useState<RefreshView | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // The same single-flight refresh as Portfolio; on a writable book it tracks the four spots.
+  const refreshLive = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const next = await runLiveRefresh(repos, !readOnly);
+      if (mounted.current) setView(next);
+    } catch (e) {
+      if (mounted.current) setError(errorText(e));
+    } finally {
+      if (mounted.current) {
+        setRefreshing(false);
+        setRefresh((n) => n + 1);
+      }
+    }
+  }, [repos, readOnly]);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,11 +161,6 @@ export function MetalsPage({ repos }: ModulePageProps) {
   for (const s of overview?.spots ?? []) {
     if (s.commodity !== null) spotScales[s.metal] = s.commodity.price_scale;
   }
-  const anyStale =
-    live &&
-    (overview?.spots ?? []).some(
-      (s) => s.commodity !== null && freshness.get(s.commodity.id) === "stale",
-    );
   const locationOf = (id: number | null): MetalLocation | undefined =>
     overview?.locations.find((l) => l.account.id === id);
   const sum = (pick: (m: MetalTotals) => number) =>
@@ -142,6 +175,11 @@ export function MetalsPage({ repos }: ModulePageProps) {
         subtitle="Gold, silver, platinum and palladium you keep, valued at melt or at your own prices."
         actions={
           <>
+            {live && !readOnly && (
+              <Button variant="secondary" disabled={refreshing} onClick={() => void refreshLive()}>
+                {refreshing ? "Refreshing…" : "Refresh prices"}
+              </Button>
+            )}
             <Button
               variant="secondary"
               onClick={() => setDialog({ kind: "product", mode: { kind: "add" } })}
@@ -162,150 +200,170 @@ export function MetalsPage({ repos }: ModulePageProps) {
       />
       {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {overview === null && error === null && (
+        <p className="investments-note" role="status">
+          Loading metals…
+        </p>
+      )}
+      <Card title="Current spot prices">
+        <CurrentPricesStrip
+          repos={repos}
+          section="metals"
+          refreshKey={refresh}
+          onOpenSettings={() => onOpenPage("settings", { settingsTab: "settings-investments" })}
+        />
+        {live && readOnly && <p className="investments-note">{READ_ONLY_NOTE}</p>}
+        {view !== null && !view.readOnly && (
+          <p className="investments-refresh-summary" role="status" aria-label="Price refresh">
+            {view.stopMessage ?? view.lines.join(" ")}
+          </p>
+        )}
+      </Card>
       <p className="investments-note">
         Melt value is pieces × fine ounces × spot price. Premium needs a spot price for the purchase
         day. {NO_ADVICE_TEXT}
       </p>
 
       <Card title="Spot prices">
-        <table className="investments-table" aria-label="Spot prices">
-          <thead>
-            <tr>
-              <th scope="col">Metal</th>
-              <th scope="col" className="investments-num">
-                Price per troy oz
-              </th>
-              <th scope="col">Date</th>
-              <th scope="col">Source</th>
-              <th scope="col">
-                <span className="metals-sr">Action</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {overview?.spots.map((s) => (
-              <tr key={s.metal} data-metal={s.metal}>
-                <td>{METAL_LABELS[s.metal]}</td>
-                {s.price === null || s.commodity === null ? (
-                  <td colSpan={3}>No spot price</td>
-                ) : (
-                  <>
-                    <td className="investments-num">
-                      ${formatScaled(s.price.price, s.commodity.price_scale, 2)}
-                    </td>
-                    <td>{s.price.date}</td>
-                    <td>
-                      {priceSourceLabel(s.price.source, "metal")}
-                      {live && freshness.get(s.commodity.id) === "stale" && (
-                        <span className="investments-badge">Stale</span>
-                      )}
-                    </td>
-                  </>
-                )}
-                <td>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Set spot for ${METAL_LABELS[s.metal]}`}
-                    onClick={() => setDialog({ kind: "spot", metal: s.metal })}
-                  >
-                    Set spot
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {anyStale && (
-          <p className="investments-note">Live prices refresh from Portfolio → Refresh prices.</p>
-        )}
-      </Card>
-
-      {overview !== null && overview.byMetal.length > 0 && (
-        <Card title="By metal">
-          <table className="investments-table" aria-label="By metal">
+        <div className="metals-table-scroll">
+          <table className="investments-table" aria-label="Spot prices">
             <thead>
               <tr>
                 <th scope="col">Metal</th>
                 <th scope="col" className="investments-num">
-                  Pieces
+                  Price per troy oz
                 </th>
-                <th scope="col" className="investments-num">
-                  Fine oz
-                </th>
-                <th scope="col" className="investments-num">
-                  Melt value
-                </th>
-                <th scope="col" className="investments-num">
-                  Value
-                </th>
-                <th scope="col" className="investments-num">
-                  Cost
-                </th>
-                <th scope="col" className="investments-num">
-                  Premium paid
+                <th scope="col">Date</th>
+                <th scope="col">Source</th>
+                <th scope="col">
+                  <span className="metals-sr">Action</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {overview.byMetal.map((m) => (
-                <tr key={m.metal} data-metal={m.metal}>
-                  <td>{METAL_LABELS[m.metal]}</td>
-                  <td className="investments-num">{formatPieces(m.pieces)}</td>
-                  <td className="investments-num">{formatOunces(m.fineOunces)}</td>
-                  {m.noMeltCount === m.positionCount ? (
-                    <td className="investments-num">
-                      No spot price —{" "}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Set spot for ${METAL_LABELS[m.metal]} here`}
-                        onClick={() => setDialog({ kind: "spot", metal: m.metal })}
-                      >
-                        Set spot
-                      </Button>
-                    </td>
+              {overview?.spots.map((s) => (
+                <tr key={s.metal} data-metal={s.metal}>
+                  <td>{METAL_LABELS[s.metal]}</td>
+                  {s.price === null || s.commodity === null ? (
+                    <td colSpan={3}>No spot price</td>
                   ) : (
-                    <td className="investments-num">
-                      <Money cents={m.meltCents} tone="none" />
-                    </td>
+                    <>
+                      <td className="investments-num">
+                        ${formatScaled(s.price.price, s.commodity.price_scale, 2)}
+                      </td>
+                      <td>{s.price.date}</td>
+                      <td>
+                        {priceSourceLabel(s.price.source, "metal")}
+                        {live && freshness.get(s.commodity.id) === "stale" && (
+                          <span className="investments-badge">Stale</span>
+                        )}
+                      </td>
+                    </>
                   )}
-                  <td className="investments-num">
-                    <Money cents={m.valueCents} tone="none" />
-                  </td>
-                  <td className="investments-num">
-                    <Money cents={m.costBasisCents} tone="none" />
-                  </td>
-                  <td className="investments-num">
-                    {m.premiumCents === null ? "—" : <Money cents={m.premiumCents} />}
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Set spot for ${METAL_LABELS[s.metal]}`}
+                      onClick={() => setDialog({ kind: "spot", metal: s.metal })}
+                    >
+                      Set spot
+                    </Button>
                   </td>
                 </tr>
               ))}
             </tbody>
-            <tfoot>
-              <tr>
-                <th scope="row">Total</th>
-                <td />
-                <td />
-                <td className="investments-num">
-                  <Money cents={sum((m) => m.meltCents)} tone="none" />
-                </td>
-                <td className="investments-num">
-                  <Money cents={sum((m) => m.valueCents)} tone="none" />
-                </td>
-                <td className="investments-num">
-                  <Money cents={sum((m) => m.costBasisCents)} tone="none" />
-                </td>
-                <td className="investments-num">
-                  {overview.byMetal.every((m) => m.premiumCents === null) ? (
-                    "—"
-                  ) : (
-                    <Money cents={sum((m) => m.premiumCents ?? 0)} />
-                  )}
-                </td>
-              </tr>
-            </tfoot>
           </table>
+        </div>
+      </Card>
+
+      {overview !== null && overview.byMetal.length > 0 && (
+        <Card title="By metal">
+          <div className="metals-table-scroll">
+            <table className="investments-table" aria-label="By metal">
+              <thead>
+                <tr>
+                  <th scope="col">Metal</th>
+                  <th scope="col" className="investments-num">
+                    Pieces
+                  </th>
+                  <th scope="col" className="investments-num">
+                    Fine oz
+                  </th>
+                  <th scope="col" className="investments-num">
+                    Melt value
+                  </th>
+                  <th scope="col" className="investments-num">
+                    Value
+                  </th>
+                  <th scope="col" className="investments-num">
+                    Cost
+                  </th>
+                  <th scope="col" className="investments-num">
+                    Premium paid
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {overview.byMetal.map((m) => (
+                  <tr key={m.metal} data-metal={m.metal}>
+                    <td>{METAL_LABELS[m.metal]}</td>
+                    <td className="investments-num">{formatPieces(m.pieces)}</td>
+                    <td className="investments-num">{formatOunces(m.fineOunces)}</td>
+                    {m.noMeltCount === m.positionCount ? (
+                      <td className="investments-num">
+                        No spot price —{" "}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Set spot for ${METAL_LABELS[m.metal]} here`}
+                          onClick={() => setDialog({ kind: "spot", metal: m.metal })}
+                        >
+                          Set spot
+                        </Button>
+                      </td>
+                    ) : (
+                      <td className="investments-num">
+                        <Money cents={m.meltCents} tone="none" />
+                      </td>
+                    )}
+                    <td className="investments-num">
+                      <Money cents={m.valueCents} tone="none" />
+                    </td>
+                    <td className="investments-num">
+                      <Money cents={m.costBasisCents} tone="none" />
+                    </td>
+                    <td className="investments-num">
+                      {m.premiumCents === null ? "—" : <Money cents={m.premiumCents} />}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row">Total</th>
+                  <td />
+                  <td />
+                  <td className="investments-num">
+                    <Money cents={sum((m) => m.meltCents)} tone="none" />
+                  </td>
+                  <td className="investments-num">
+                    <Money cents={sum((m) => m.valueCents)} tone="none" />
+                  </td>
+                  <td className="investments-num">
+                    <Money cents={sum((m) => m.costBasisCents)} tone="none" />
+                  </td>
+                  <td className="investments-num">
+                    {overview.byMetal.every((m) => m.premiumCents === null) ? (
+                      "—"
+                    ) : (
+                      <Money cents={sum((m) => m.premiumCents ?? 0)} />
+                    )}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </Card>
       )}
 
@@ -319,140 +377,152 @@ export function MetalsPage({ repos }: ModulePageProps) {
             {place?.details.institution != null && (
               <p className="investments-meta">{place.details.institution}</p>
             )}
-            <table className="investments-table" aria-label={`Holdings at ${heading}`}>
-              <thead>
-                <tr>
-                  <th scope="col">Product</th>
-                  <th scope="col" className="investments-num">
-                    Pieces
-                  </th>
-                  <th scope="col" className="investments-num">
-                    Fine oz
-                  </th>
-                  <th scope="col" className="investments-num">
-                    Melt value
-                  </th>
-                  <th scope="col" className="investments-num">
-                    Your price
-                  </th>
-                  <th scope="col" className="investments-num">
-                    Value
-                  </th>
-                  <th scope="col" className="investments-num">
-                    Cost
-                  </th>
-                  <th scope="col" className="investments-num">
-                    Premium paid
-                  </th>
-                  <th scope="col">
-                    <span className="metals-sr">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((p) => {
-                  const name = p.commodity.name;
-                  const spotScale = spotScales[p.metal] ?? null;
-                  return (
-                    <Fragment key={p.accountId}>
-                      <tr data-holding-id={p.accountId}>
-                        <td>{name}</td>
-                        <td className="investments-num">
-                          {formatScaled(p.quantity, p.commodity.quantity_scale)}
-                        </td>
-                        <td className="investments-num">{formatOunces(p.fineOunces)}</td>
-                        <td className="investments-num">
-                          {p.meltCents === null ? (
-                            "No spot price"
-                          ) : (
-                            <Money cents={p.meltCents} tone="none" />
-                          )}
-                        </td>
-                        <td className="investments-num">
-                          {p.ownPrice === null
-                            ? "—"
-                            : `$${formatScaled(p.ownPrice.price, p.commodity.price_scale, 2)}`}
-                        </td>
-                        <td className="investments-num">
-                          {p.valueCents === null ? (
-                            "—"
-                          ) : (
-                            <>
-                              <Money cents={p.valueCents} tone="none" />{" "}
-                              <span className="investments-note">
-                                {p.valuation === "price" ? "at your price" : "at melt"}
-                              </span>
-                            </>
-                          )}
-                        </td>
-                        <td className="investments-num">
-                          <Money cents={p.costBasisCents} tone="none" />
-                        </td>
-                        <td className="investments-num">
-                          {p.premiumCents === null ? "—" : <Money cents={p.premiumCents} />}
-                        </td>
-                        <td className="metals-actions">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Lots of ${name}`}
-                            aria-expanded={openLots.has(p.accountId)}
-                            onClick={() => toggleLots(p.accountId)}
-                          >
-                            Lots
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Move ${name}`}
-                            onClick={() => setDialog({ kind: "move", holdingId: p.accountId })}
-                          >
-                            Move
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Sell ${name}`}
-                            onClick={() => setDialog({ kind: "sell", holdingId: p.accountId })}
-                          >
-                            Sell
-                          </Button>
-                          {p.product !== null && (
+            <div className="metals-table-scroll">
+              <table className="investments-table" aria-label={`Holdings at ${heading}`}>
+                <thead>
+                  <tr>
+                    <th scope="col">Product</th>
+                    <th scope="col" className="investments-num">
+                      Pieces
+                    </th>
+                    <th scope="col" className="investments-num">
+                      Fine oz
+                    </th>
+                    <th scope="col" className="investments-num">
+                      Melt value
+                    </th>
+                    <th scope="col" className="investments-num">
+                      Your price
+                    </th>
+                    <th scope="col" className="investments-num">
+                      Value
+                    </th>
+                    <th scope="col" className="investments-num">
+                      Cost
+                    </th>
+                    <th scope="col" className="investments-num">
+                      Premium paid
+                    </th>
+                    <th scope="col">
+                      <span className="metals-sr">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((p) => {
+                    const name = p.commodity.name;
+                    const spotScale = spotScales[p.metal] ?? null;
+                    return (
+                      <Fragment key={p.accountId}>
+                        <tr data-holding-id={p.accountId}>
+                          <td>{name}</td>
+                          <td className="investments-num">
+                            {formatScaled(p.quantity, p.commodity.quantity_scale)}
+                          </td>
+                          <td className="investments-num">{formatOunces(p.fineOunces)}</td>
+                          <td className="investments-num">
+                            {p.meltCents === null ? (
+                              "No spot price"
+                            ) : (
+                              <Money cents={p.meltCents} tone="none" />
+                            )}
+                          </td>
+                          <td className="investments-num">
+                            {p.ownPrice === null
+                              ? "—"
+                              : `$${formatScaled(p.ownPrice.price, p.commodity.price_scale, 2)}`}
+                          </td>
+                          <td className="investments-num">
+                            {p.valueCents === null ? (
+                              "—"
+                            ) : (
+                              <>
+                                <Money cents={p.valueCents} tone="none" />{" "}
+                                <span className="investments-note">
+                                  {p.valuation === "price" ? "at your price" : "at melt"}
+                                </span>
+                              </>
+                            )}
+                          </td>
+                          <td className="investments-num">
+                            <Money cents={p.costBasisCents} tone="none" />
+                          </td>
+                          <td className="investments-num">
+                            {p.premiumCents === null ? "—" : <Money cents={p.premiumCents} />}
+                          </td>
+                          <td className="metals-actions">
                             <Button
                               size="sm"
                               variant="ghost"
-                              aria-label={`Edit product ${name}`}
-                              onClick={() => {
-                                const row = productOf(p.commodity.id);
-                                if (row !== undefined) {
-                                  setDialog({ kind: "product", mode: { kind: "edit", ...row } });
-                                }
-                              }}
+                              aria-label={`Lots of ${name}`}
+                              aria-expanded={openLots.has(p.accountId)}
+                              onClick={() => toggleLots(p.accountId)}
                             >
-                              Edit product
+                              Lots
                             </Button>
-                          )}
-                        </td>
-                      </tr>
-                      {openLots.has(p.accountId) && (
-                        <tr className="metals-lots-row">
-                          <td colSpan={9}>
-                            <MetalLotsTable
-                              repos={repos}
-                              holdingAccountId={p.accountId}
-                              name={name}
-                              quantityScale={p.commodity.quantity_scale}
-                              spotScale={spotScale}
-                              refreshKey={refresh}
-                            />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Move ${name}`}
+                              onClick={() => setDialog({ kind: "move", holdingId: p.accountId })}
+                            >
+                              Move
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Sell ${name}`}
+                              onClick={() => setDialog({ kind: "sell", holdingId: p.accountId })}
+                            >
+                              Sell
+                            </Button>
+                            {p.product !== null && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Your price for ${name}`}
+                                onClick={() => setDialog({ kind: "price", commodity: p.commodity })}
+                              >
+                                Your price
+                              </Button>
+                            )}
+                            {p.product !== null && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Edit product ${name}`}
+                                onClick={() => {
+                                  const row = productOf(p.commodity.id);
+                                  if (row !== undefined) {
+                                    setDialog({ kind: "product", mode: { kind: "edit", ...row } });
+                                  }
+                                }}
+                              >
+                                Edit product
+                              </Button>
+                            )}
                           </td>
                         </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+                        {openLots.has(p.accountId) && (
+                          <tr className="metals-lots-row">
+                            <td colSpan={9}>
+                              <MetalLotsTable
+                                repos={repos}
+                                holdingAccountId={p.accountId}
+                                name={name}
+                                quantityScale={p.commodity.quantity_scale}
+                                spotScale={spotScale}
+                                refreshKey={refresh}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
             <p className="investments-totals" aria-label={`${heading} totals`}>
               <span>
                 Melt <Money cents={loc.meltCents} tone="none" />
@@ -477,70 +547,72 @@ export function MetalsPage({ repos }: ModulePageProps) {
             No metal products yet. Add one to start recording pieces.
           </p>
         ) : (
-          <table className="investments-table" aria-label="Metal products">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Metal</th>
-                <th scope="col">Form</th>
-                <th scope="col" className="investments-num">
-                  Fineness
-                </th>
-                <th scope="col" className="investments-num">
-                  Fine weight
-                </th>
-                <th scope="col">Value by</th>
-                <th scope="col">
-                  <span className="metals-sr">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {products.map(({ commodity, product }) => {
-                const origin = [
-                  product.series,
-                  product.mint,
-                  product.country,
-                  product.year === null ? null : String(product.year),
-                ].filter((v): v is string => v !== null && v !== "");
-                return (
-                  <tr key={commodity.id} data-commodity-id={commodity.id}>
-                    <td>
-                      {commodity.name}
-                      {commodity.collectible !== 0 && (
-                        <span className="investments-badge">Collectible</span>
-                      )}
-                      {origin.length > 0 && (
-                        <span className="metals-origin">{origin.join(" · ")}</span>
-                      )}
-                    </td>
-                    <td>{METAL_LABELS[product.metal]}</td>
-                    <td>{FORM_LABELS[product.form]}</td>
-                    <td className="investments-num">{formatFineness(product.fineness_ppm)}</td>
-                    <td className="investments-num">
-                      {formatWeight(product.fine_weight, product.weight_unit)}
-                    </td>
-                    <td>{VALUE_BY_LABELS[product.value_by]}</td>
-                    <td>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Edit ${commodity.name}`}
-                        onClick={() =>
-                          setDialog({
-                            kind: "product",
-                            mode: { kind: "edit", commodity, product },
-                          })
-                        }
-                      >
-                        Edit
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="metals-table-scroll">
+            <table className="investments-table" aria-label="Metal products">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Metal</th>
+                  <th scope="col">Form</th>
+                  <th scope="col" className="investments-num">
+                    Fineness
+                  </th>
+                  <th scope="col" className="investments-num">
+                    Fine weight
+                  </th>
+                  <th scope="col">Value by</th>
+                  <th scope="col">
+                    <span className="metals-sr">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {products.map(({ commodity, product }) => {
+                  const origin = [
+                    product.series,
+                    product.mint,
+                    product.country,
+                    product.year === null ? null : String(product.year),
+                  ].filter((v): v is string => v !== null && v !== "");
+                  return (
+                    <tr key={commodity.id} data-commodity-id={commodity.id}>
+                      <td>
+                        {commodity.name}
+                        {commodity.collectible !== 0 && (
+                          <span className="investments-badge">Collectible</span>
+                        )}
+                        {origin.length > 0 && (
+                          <span className="metals-origin">{origin.join(" · ")}</span>
+                        )}
+                      </td>
+                      <td>{METAL_LABELS[product.metal]}</td>
+                      <td>{FORM_LABELS[product.form]}</td>
+                      <td className="investments-num">{formatFineness(product.fineness_ppm)}</td>
+                      <td className="investments-num">
+                        {formatWeight(product.fine_weight, product.weight_unit)}
+                      </td>
+                      <td>{VALUE_BY_LABELS[product.value_by]}</td>
+                      <td>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Edit ${commodity.name}`}
+                          onClick={() =>
+                            setDialog({
+                              kind: "product",
+                              mode: { kind: "edit", commodity, product },
+                            })
+                          }
+                        >
+                          Edit
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
 
@@ -658,6 +730,14 @@ export function MetalsPage({ repos }: ModulePageProps) {
           repos={repos}
           metal={dialog.metal}
           scales={spotScales}
+          onClose={() => setDialog(null)}
+          onSaved={done}
+        />
+      )}
+      {dialog?.kind === "price" && (
+        <MetalPriceDialog
+          repos={repos}
+          commodity={dialog.commodity}
           onClose={() => setDialog(null)}
           onSaved={done}
         />

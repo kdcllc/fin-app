@@ -1,9 +1,9 @@
 /** Labels and small pure helpers for the Retirement screens (no components, no limit numbers). */
 import {
   contributionDeadline,
+  defaultInvestmentTaxTreatment,
   type ContributionKind,
   type DistributionKind,
-  type InvestmentAccountKind,
   type InvestmentTaxTreatment,
   type LimitKind,
   type Repositories,
@@ -60,22 +60,12 @@ export const TREATMENT_LABELS: Readonly<Record<InvestmentTaxTreatment, string>> 
 
 export const NO_ADVICE_NOTE = "fin-app keeps records; it does not give tax advice.";
 
-/** Tax treatment a new account gets (mirrors the core default used by createBrokerageAccount). */
-export function defaultTreatment(
-  kind: InvestmentAccountKind,
-  retirementType: RetirementType | null,
-): InvestmentTaxTreatment {
-  if (kind === "hsa") return "tax_free";
-  if (kind !== "retirement") return "taxable";
-  if (retirementType === "roth_401k" || retirementType === "roth_ira" || retirementType === "hsa") {
-    return "tax_free";
-  }
-  return "tax_deferred";
-}
+/** Tax treatment a new account gets: the one core rule, kept under its old UI name. */
+export const defaultTreatment = defaultInvestmentTaxTreatment;
 
 /** Whole percent (half away from zero) of a basis-point value; no float division of cents. */
 export function wholePercent(percentBp: bigint): number {
-  return Number((percentBp + 50n) / 100n);
+  return Number(percentBp < 0n ? -((-percentBp + 50n) / 100n) : (percentBp + 50n) / 100n);
 }
 
 /** Bar width in percent, capped at 100, from basis points. */

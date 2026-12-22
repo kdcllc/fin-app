@@ -168,3 +168,84 @@
   padding-left: var(--space-4);
   color: var(--color-text-muted);
 }
+
+/* Current prices (investments-polish): change tones (the sign is also in the text). */
+.investments-change--up {
+  color: var(--color-positive);
+}
+
+.investments-change--down {
+  color: var(--color-negative);
+}
+
+.investments-change {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.investments-symbol {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.investments-current-prices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-x: auto;
+}
+
+/*
+ * Metal product dialog (D11): opens fully with no horizontal scroll. The dialog is bounded by the
+ * viewport, every control shrinks to the form width and long text wraps.
+ */
+.ui-dialog.metals-product-dialog {
+  width: min(36rem, calc(100vw - var(--space-6)));
+  max-width: calc(100vw - var(--space-6));
+}
+
+.metals-product-dialog .ui-dialog__surface,
+.metals-product-dialog .ui-dialog__body {
+  min-width: 0;
+}
+
+.metals-product-dialog .metals-form {
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+
+.metals-product-dialog .metals-form > *,
+.metals-product-dialog .metals-form fieldset {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.metals-product-dialog .metals-form input:not([type="radio"]):not([type="checkbox"]),
+.metals-product-dialog .metals-form select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  text-overflow: ellipsis;
+}
+
+/*
+ * Metals page tables (03a): the page panel never scrolls sideways. Each table sits in a wrapper that
+ * may scroll inside its own card, and the action cells may wrap instead of forcing a wide row.
+ */
+.metals-page {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.metals-table-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.metals-table-scroll .investments-table .metals-actions {
+  white-space: normal;
+}

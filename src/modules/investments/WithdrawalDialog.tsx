@@ -132,14 +132,15 @@ export function WithdrawalDialog({
       const fromAccountId = Number(accountId);
       if (target.mode === "rollover") {
         const base = { fromAccountId, toAccountId: Number(partnerId), date };
+        let rolled;
         if (rollKind === "cash") {
-          await recordRollover(repos, {
+          rolled = await recordRollover(repos, {
             ...base,
             cash: { amountCents: parseScaled(amount, 100) },
           });
         } else {
           if (holding === undefined) throw new Error("Choose a holding.");
-          await recordRollover(repos, {
+          rolled = await recordRollover(repos, {
             ...base,
             inKind: {
               holdingAccountId: holding.account.id,
@@ -147,7 +148,7 @@ export function WithdrawalDialog({
             },
           });
         }
-        onSaved("Rollover recorded.", []);
+        onSaved("Rollover recorded.", rolled.warnings);
       } else if (target.mode === "record") {
         const cents = (text: string) => (text.trim() === "" ? 0 : parseScaled(text, 100));
         const withheldCents = cents(withheld);

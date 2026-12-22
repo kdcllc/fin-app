@@ -403,8 +403,27 @@ pub(crate) fn page_range_pdf_blocking(
     out.pages_mut()
         .copy_page_range_from_document(&src, (first as u16)..=(last as u16), 0)
         .map_err(|e| format!("cannot copy pages: {e}"))?;
-    out.save_to_bytes()
-        .map_err(|e| format!("cannot save PDF: {e}"))
+    let bytes = out
+        .save_to_bytes()
+        .map_err(|e| format!("cannot save PDF: {e}"))?;
+    Ok(with_fixed_creation_date(bytes))
+}
+
+/// PDFium stamps a new PDF with the current time (`/CreationDate(D:YYYYMMDDHHMMSS)`), so the
+/// same input saved a second apart gave different bytes and a re-added scan was not found as a
+/// duplicate. The 14 digits are overwritten with a fixed date of the same length, so every
+/// offset in the file stays valid.
+fn with_fixed_creation_date(mut bytes: Vec<u8>) -> Vec<u8> {
+    const KEY: &[u8] = b"/CreationDate(D:";
+    const FIXED: &[u8; 14] = b"20000101000000";
+    if let Some(at) = bytes.windows(KEY.len()).position(|w| w == KEY) {
+        let start = at + KEY.len();
+        let digits = bytes.get(start..start + FIXED.len());
+        if digits.is_some_and(|d| d.iter().all(u8::is_ascii_digit)) {
+            bytes[start..start + FIXED.len()].copy_from_slice(FIXED);
+        }
+    }
+    bytes
 }
 
 /// Part of a page, as fractions (0..=1) of the page as shown, measured from its top-left corner.
@@ -479,8 +498,10 @@ pub(crate) fn page_region_pdf_blocking(
         )
         .map_err(|e| format!("cannot add the receipt picture: {e}"))?;
     drop(page);
-    out.save_to_bytes()
-        .map_err(|e| format!("cannot save PDF: {e}"))
+    let bytes = out
+        .save_to_bytes()
+        .map_err(|e| format!("cannot save PDF: {e}"))?;
+    Ok(with_fixed_creation_date(bytes))
 }
 
 /// One area of a page as a new PDF, base64-encoded for `bills_archive_file`'s base64 source.
@@ -1018,6 +1039,35 @@ mod tests {
             before,
             "source must not change"
         );
+    }
+
+    #[test]
+    fn saved_pdfs_do_not_carry_the_time_they_were_made() {
+        if pdfium_or_skip("saved_pdfs_do_not_carry_the_time_they_were_made").is_none() {
+            return;
+        }
+        let dir = temp_dir();
+        let src = make_two_colour_pdf(&dir);
+        let right = PageRegion {
+            x: 0.6,
+            y: 0.1,
+            width: 0.3,
+            height: 0.8,
+        };
+        let a = page_region_pdf_blocking(&src, 0, &right).unwrap();
+        // Past a second boundary, so an unfixed date would differ.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let b = page_region_pdf_blocking(&src, 0, &right).unwrap();
+        assert_eq!(a, b);
+        let text = String::from_utf8_lossy(&a).to_string();
+        assert!(text.contains("/CreationDate(D:20000101000000)"));
+        let range_a = page_range_pdf_blocking(&src, 0, 0).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(range_a, page_range_pdf_blocking(&src, 0, 0).unwrap());
+        // Still a readable PDF: the offsets did not move.
+        let path = dir.join("fixed.pdf");
+        std::fs::write(&path, &a).unwrap();
+        assert_eq!(extract_text_blocking(&path).unwrap().page_count, 1);
     }
 
     #[test]

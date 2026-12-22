@@ -83,6 +83,8 @@ export type TaggedAmount<K> = RetirementTag<K> & {
 };
 
 export interface TransactionTags {
+  /** The tagged transaction's date (empty when the transaction no longer exists). */
+  date: string;
   contributions: RetirementContribution[];
   distributions: RetirementDistribution[];
 }

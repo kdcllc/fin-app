@@ -469,14 +469,16 @@ describe("Metals page: live prices", () => {
     });
   }
 
-  it("shows a Stale badge and the refresh hint when live prices are on and the spot is old", async () => {
+  it("shows a Stale badge and the Refresh prices button when live prices are on and the spot is old", async () => {
     h.store.set("livePrices", { enabled: true });
     await oldLiveSpot("silver");
     render(<MetalsPage {...pageProps()} />);
     const spots = await screen.findByRole("table", { name: "Spot prices" });
     await waitFor(() => expect(within(spots).getByText("Stale")).toBeTruthy());
     expect(within(spots).getByText("goldprice.dev")).toBeTruthy();
-    expect(screen.getByText("Live prices refresh from Portfolio → Refresh prices.")).toBeTruthy();
+    // The shared Refresh prices button now lives on this page (the old Portfolio hint is gone).
+    expect(screen.getByRole("button", { name: "Refresh prices" })).toBeTruthy();
+    expect(screen.queryByText(/Live prices refresh from Portfolio/)).toBeNull();
     expect(h.invoke.mock.calls.filter(([c]) => String(c).startsWith("price_quotes_"))).toHaveLength(
       0,
     );
@@ -515,5 +517,15 @@ describe("Portfolio melt label", () => {
     render(<PortfolioPage {...pageProps()} />);
     expect(await screen.findByText("Melt value (spot on 2025-01-10)")).toBeTruthy();
     expect(screen.getByText("No price")).toBeTruthy();
+  });
+});
+
+describe("Metals page layout", () => {
+  it("keeps every table inside a wrapper that scrolls within its card, not the page panel", async () => {
+    render(<MetalsPage {...pageProps()} />);
+    const spot = await screen.findByRole("table", { name: "Spot prices" });
+    const wrapper = spot.parentElement as HTMLElement;
+    expect(wrapper.classList.contains("metals-table-scroll")).toBe(true);
+    expect(document.querySelector(".metals-page")).not.toBeNull();
   });
 });

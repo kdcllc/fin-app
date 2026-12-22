@@ -8,6 +8,7 @@ import {
   formatLocalIsoDate,
   freshnessFor,
   quoteSettingProblem,
+  refreshPrices,
   type Commodity,
   type CommodityKind,
   type PriceFreshness,
@@ -18,7 +19,12 @@ import {
   type Repositories,
   type UsageWindow,
 } from "../../core";
-import { loadLivePrices, saveLivePrices } from "../../price-quotes";
+import {
+  loadLivePrices,
+  priceQuotesUsage,
+  saveLivePrices,
+  tauriPriceQuotes,
+} from "../../price-quotes";
 
 /** Automatic refresh while the Portfolio page stays open. */
 export const AUTO_REFRESH_MS = 15 * 60_000;
@@ -96,7 +102,7 @@ export const METAL_QUOTE_SYMBOLS: readonly { value: string; label: string }[] = 
 const METAL_VALUES = METAL_QUOTE_SYMBOLS.map((m) => m.value);
 
 export function priceSourceLabel(source: string, kind?: CommodityKind): string {
-  if (source === "yahoo" && kind === "metal") return "Yahoo Finance (futures)";
+  if (source === "yahoo" && kind === "metal") return "Yahoo Finance, futures";
   return PRICE_SOURCE_LABELS[source as PriceSource] ?? source;
 }
 
@@ -205,10 +211,26 @@ export interface RefreshView {
 
 export const READ_ONLY_NOTE = "This book is open read-only, so prices are not refreshed here.";
 
+/** What the summary may say about why a metal came from Yahoo Finance futures. */
+export interface RefreshHints {
+  /** Each commodity's chosen live source. */
+  quoteSources?: ReadonlyMap<number, QuoteSource>;
+  /** goldprice.dev is cooling down (blocked until later). */
+  goldpriceCooling?: boolean;
+}
+
+/** Why a metal was priced by Yahoo Finance futures (F5): the real reason, not a fixed one. */
+function futuresReason(id: number, hints: RefreshHints): string {
+  if (hints.quoteSources?.get(id) === "yahoo") return "Yahoo Finance is the chosen source";
+  if (hints.goldpriceCooling === true) return "goldprice.dev is cooling down";
+  return "goldprice.dev gave no spot price";
+}
+
 /** The summary line after a refresh; `names` maps commodity id → display name. */
 export function refreshView(
   summary: RefreshSummary,
   names: ReadonlyMap<number, string>,
+  hints: RefreshHints = {},
 ): RefreshView {
   if (summary.stopped?.code === "book_read_only") {
     return { lines: [], readOnly: true, stopMessage: null };
@@ -237,7 +259,7 @@ export function refreshView(
   for (const u of summary.updated) {
     if (u.futures === true) {
       lines.push(
-        `${METAL_NAMES[nameOf(u.commodityId)] ?? nameOf(u.commodityId)}: futures price from Yahoo Finance (goldprice.dev gave no spot price).`,
+        `${METAL_NAMES[nameOf(u.commodityId)] ?? nameOf(u.commodityId)}: futures price from Yahoo Finance (${futuresReason(u.commodityId, hints)}).`,
       );
     }
   }
@@ -267,4 +289,26 @@ export async function freshnessById(
   );
   for (const [id, state] of results) out.set(id, state);
   return out;
+}
+
+/**
+ * One refresh through the shared single flight (`refreshPrices`), as the summary view. On a
+ * writable book it also tracks the four metal spots (D1). Never throws for a usage read.
+ */
+export async function runLiveRefresh(repos: Repositories, writable: boolean): Promise<RefreshView> {
+  const summary = await refreshPrices(repos, tauriPriceQuotes, { now: new Date(), writable });
+  const all = await repos.commodities.list({ includeArchived: true });
+  const names = new Map(all.map((c) => [c.id, c.symbol ?? c.quote_symbol ?? c.name]));
+  const quoteSources = new Map(all.map((c) => [c.id, c.quote_source] as const));
+  let goldpriceCooling = false;
+  if (summary.updated.some((u) => u.futures === true)) {
+    try {
+      const usage = await priceQuotesUsage();
+      const blocked = usage?.providers?.find((p) => p.provider === "goldprice")?.blockedUntil;
+      goldpriceCooling = typeof blocked === "string" && new Date(blocked).getTime() > Date.now();
+    } catch {
+      // The reason falls back to "gave no spot price".
+    }
+  }
+  return refreshView(summary, names, { quoteSources, goldpriceCooling });
 }

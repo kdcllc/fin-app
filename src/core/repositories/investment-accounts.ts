@@ -18,6 +18,10 @@ export interface InvestmentAccountsRepo {
    * `retirement_type`; any other kind must not have one.
    */
   set(accountId: number, input: InvestmentAccountInput): Promise<InvestmentAccount>;
+  /** Every investment account's details, ordered by account id. */
+  list(): Promise<InvestmentAccount[]>;
+  /** Delete the details row only (the ledger account stays); false when there was none. */
+  delete(accountId: number): Promise<boolean>;
 }
 
 const COLUMNS = "account_id, kind, retirement_type, tax_treatment, institution, cost_basis_method";
@@ -33,6 +37,19 @@ export function createInvestmentAccountsRepo(db: Database): InvestmentAccountsRe
 
   return {
     get,
+
+    list() {
+      return db.select<InvestmentAccount>(
+        `SELECT ${COLUMNS} FROM investment_accounts ORDER BY account_id`,
+      );
+    },
+
+    async delete(accountId) {
+      const existing = await get(accountId);
+      if (existing === null) return false;
+      await db.execute("DELETE FROM investment_accounts WHERE account_id = ?", [accountId]);
+      return true;
+    },
 
     async set(accountId, input) {
       if (!INVESTMENT_ACCOUNT_KINDS.includes(input.kind)) {

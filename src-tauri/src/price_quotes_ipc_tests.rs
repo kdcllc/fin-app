@@ -136,7 +136,15 @@ fn price_quotes_ipc_each_result_round_trips_through_the_rust_type() {
         assert_eq!(result["usage"]["provider"], provider);
     }
     let metal = &fx["fetchResults"]["yahoo"]["quotes"][1];
-    assert_eq!(metal["symbol"], "XAU", "the Yahoo example holds a metal");
+    assert_eq!(
+        metal["symbol"], "GC=F",
+        "the Yahoo example holds a metal future"
+    );
+    let cnbc_failures = fx["fetchResults"]["cnbc"]["failures"].as_array().unwrap();
+    assert!(
+        cnbc_failures.iter().any(|f| f["code"] == "not_found"),
+        "the CNBC example holds a not_found failure"
+    );
     round_trip::<UsageRow>(&fx["goldpriceKeyedUsage"], "keyed goldprice usage");
     round_trip::<()>(&c["price_quotes_set_key"]["result"], "set key result");
     round_trip::<()>(&c["price_quotes_clear_key"]["result"], "clear key result");

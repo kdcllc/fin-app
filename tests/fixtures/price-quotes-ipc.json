@@ -279,7 +279,7 @@
           "asOf": "2026-12-18T15:00:00Z"
         },
         {
-          "symbol": "XAU",
+          "symbol": "GC=F",
           "price": "4100.5",
           "date": "2026-12-18",
           "asOf": "2026-12-18T14:59:00Z"
@@ -327,6 +327,11 @@
           "symbol": "QRST",
           "code": "no_price",
           "message": "CNBC gave no price for QRST."
+        },
+        {
+          "symbol": "WXYZ",
+          "code": "not_found",
+          "message": "CNBC has no prices for WXYZ."
         }
       ],
       "usage": {

@@ -280,17 +280,18 @@ async function pathAccount(
   return parent;
 }
 
-/** Non-archived-or-all investment accounts with their details (placeholders under the roots). */
+/** Non-archived-or-all investment accounts with their details (placeholder or not). */
 async function investmentAccountsOf(
   repos: Repositories,
   includeArchived: boolean,
 ): Promise<{ account: LedgerAccount; details: InvestmentAccount }[]> {
+  const accounts = new Map((await repos.ledger.listAccounts()).map((a) => [a.id, a]));
   const out: { account: LedgerAccount; details: InvestmentAccount }[] = [];
-  for (const account of await repos.ledger.listAccounts()) {
-    if (!account.placeholder || account.parent_id === null) continue;
+  for (const details of await repos.investmentAccounts.list()) {
+    const account = accounts.get(details.account_id);
+    if (account === undefined) continue;
     if (!includeArchived && account.archived) continue;
-    const details = await repos.investmentAccounts.get(account.id);
-    if (details !== null) out.push({ account, details });
+    out.push({ account, details });
   }
   return out;
 }
@@ -595,10 +596,15 @@ export async function contributionProgress(
  * Plain over-limit messages for a progress result; with `accountId`, only the groups that
  * account counts in.
  */
-export function overLimitWarnings(progress: ContributionProgress, accountId?: number): string[] {
+export function overLimitWarnings(
+  progress: ContributionProgress,
+  accountId?: number,
+  groupIds?: string[],
+): string[] {
   return progress.groups
     .filter((g) => g.status === "over")
     .filter((g) => accountId === undefined || g.accountIds.includes(accountId))
+    .filter((g) => groupIds === undefined || groupIds.includes(g.id))
     .map((g) => `${g.label}: ${g.message}`);
 }
 
@@ -635,9 +641,14 @@ function requireAllowed(plan: PlanAccount, kind: ContributionKind): void {
 async function tagWarningsFor(
   repos: Repositories,
   taxYear: number,
-  accountId: number,
+  plan: PlanAccount,
+  kind: ContributionKind,
 ): Promise<string[]> {
-  return overLimitWarnings(await contributionProgress(repos, taxYear), accountId);
+  return overLimitWarnings(
+    await contributionProgress(repos, taxYear),
+    plan.account.id,
+    groupsFor(plan.planType, kind, plan.account.id),
+  );
 }
 
 /** Post a contribution into a retirement account's Cash and tag it with a tax year. */
@@ -686,7 +697,7 @@ export async function recordContribution(
       kind: input.kind,
       tax_year: input.taxYear,
     });
-    warnings.push(...(await tagWarningsFor(tx, input.taxYear, plan.account.id)));
+    warnings.push(...(await tagWarningsFor(tx, input.taxYear, plan, input.kind)));
     return { transaction, tag, warnings };
   });
 }
@@ -718,7 +729,7 @@ export async function tagContribution(
       kind: input.kind,
       tax_year: input.taxYear,
     });
-    warnings.push(...(await tagWarningsFor(tx, input.taxYear, plan.account.id)));
+    warnings.push(...(await tagWarningsFor(tx, input.taxYear, plan, input.kind)));
     return { transaction, tag, warnings };
   });
 }
@@ -739,7 +750,7 @@ export async function updateContributionTag(
     const warnings = checkTaxYear(kind, current.date, taxYear);
     const tag = await tx.retirementTags.updateContribution(id, { kind, tax_year: taxYear });
     if (tag === null) throw new ValidationError("This contribution tag no longer exists.");
-    warnings.push(...(await tagWarningsFor(tx, taxYear, plan.account.id)));
+    warnings.push(...(await tagWarningsFor(tx, taxYear, plan, kind)));
     return { tag, warnings };
   });
 }
@@ -823,6 +834,13 @@ export async function recordDistribution(
   });
 }
 
+const DISTRIBUTION_KIND_LIST: readonly DistributionKind[] = [
+  "qualified",
+  "early",
+  "rmd",
+  "rollover",
+];
+
 export interface TagDistributionInput {
   transactionId: number;
   accountId: number;
@@ -835,6 +853,9 @@ export async function tagDistribution(
   input: TagDistributionInput,
 ): Promise<DistributionResult> {
   return repos.withTransaction(async (tx) => {
+    if (!DISTRIBUTION_KIND_LIST.includes(input.kind)) {
+      throw new ValidationError(`Unknown withdrawal type: ${String(input.kind)}`);
+    }
     const plan = await planAccount(tx, input.accountId);
     const transaction = await tx.ledger.getTransaction(input.transactionId);
     if (transaction === null) throw new ValidationError("This transaction no longer exists.");
