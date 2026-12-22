@@ -1,8 +1,12 @@
-/** Settings section body: turns the Investments module on by adding a brokerage account. */
+/**
+ * Settings section body: turns the Investments module on by adding a brokerage account; with a
+ * brokerage, also this computer's Live prices settings.
+ */
 import { useEffect, useState } from "react";
 import { Button, Card } from "../../components";
 import type { ModuleSlotProps } from "../types";
 import { hasBrokerage } from "./data";
+import { LivePricesSettings } from "./LivePricesSettings";
 
 export function InvestmentsSettingsCard({ repos, onOpenPage }: ModuleSlotProps) {
   // null while loading or after a failed read.
@@ -47,6 +51,7 @@ export function InvestmentsSettingsCard({ repos, onOpenPage }: ModuleSlotProps) 
             )}
           </div>
         )}
+        {active === true && <LivePricesSettings />}
       </div>
     </Card>
   );

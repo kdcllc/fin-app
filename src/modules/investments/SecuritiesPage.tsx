@@ -1,4 +1,7 @@
-/** Securities and prices page: add, edit and archive securities; manual prices and history. */
+/**
+ * Securities and prices page: add, edit and archive securities (with their live price source
+ * and quote symbol); manual prices, price status and history.
+ */
 import { useEffect, useState } from "react";
 import {
   Button,
@@ -15,18 +18,82 @@ import {
   COMMODITY_KINDS,
   DEFAULT_PRICE_SCALE,
   DEFAULT_QUANTITY_SCALE,
+  defaultQuoteSource,
   localToday,
+  quoteSettingProblem,
   type Commodity,
   type CommodityKind,
   type Price,
+  type PriceFreshness,
+  type QuoteSource,
 } from "../../core";
 import type { ModulePageProps } from "../types";
 import { KIND_LABELS, errorText } from "./data";
 import { formatScaled, parseScaled, scaleDigits } from "./decimal";
+import {
+  METAL_QUOTE_SYMBOLS,
+  QUOTE_SOURCE_LABELS,
+  QUOTE_STATUS_LABELS,
+  defaultMetalQuote,
+  formatLocalDateTime,
+  freshnessById,
+  priceSourceLabel,
+  quoteSourceChoices,
+  useLivePrices,
+} from "./live-prices";
 
 const DIGIT_CHOICES = Array.from({ length: 13 }, (_, i) => i);
 
+/** The quote symbol to store: upper-cased text, or null when empty. */
+function storedQuoteSymbol(text: string): string | null {
+  const t = text.trim().toUpperCase();
+  return t === "" ? null : t;
+}
+
+interface QuoteFieldsProps {
+  kind: CommodityKind;
+  source: QuoteSource;
+  quote: string;
+  problem: string | null;
+  onSource: (source: QuoteSource) => void;
+  onQuote: (quote: string) => void;
+}
+
+/** Live price select and Quote symbol (text, or the four metals for a metal). */
+function QuoteFields({ kind, source, quote, problem, onSource, onQuote }: QuoteFieldsProps) {
+  const choices = quoteSourceChoices(kind);
+  // A stored source the kind no longer offers still shows, with its problem sentence.
+  const options = choices.includes(source) ? choices : [...choices, source];
+  return (
+    <>
+      <Field label="Live price">
+        <Select value={source} onChange={(e) => onSource(e.target.value as QuoteSource)}>
+          {options.map((q) => (
+            <option key={q} value={q}>
+              {QUOTE_SOURCE_LABELS[q]}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Quote symbol" error={problem ?? undefined}>
+        {kind === "metal" ? (
+          <Select value={quote} onChange={(e) => onQuote(e.target.value)}>
+            {METAL_QUOTE_SYMBOLS.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          <TextInput value={quote} onChange={(e) => onQuote(e.target.value)} />
+        )}
+      </Field>
+    </>
+  );
+}
+
 export function SecuritiesPage({ repos }: ModulePageProps) {
+  const live = useLivePrices().enabled === true;
   const [list, setList] = useState<Commodity[] | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [history, setHistory] = useState<Price[]>([]);
@@ -40,10 +107,17 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
   const [name, setName] = useState("");
   const [qDigits, setQDigits] = useState(scaleDigits(DEFAULT_QUANTITY_SCALE));
   const [pDigits, setPDigits] = useState(scaleDigits(DEFAULT_PRICE_SCALE));
+  // null = the default: the kind's provider with live prices on, otherwise Off.
+  const [sourceChoice, setSourceChoice] = useState<QuoteSource | null>(null);
+  // null = defaults to the symbol.
+  const [quoteChoice, setQuoteChoice] = useState<string | null>(null);
 
   // Edit and price forms for the selected security
   const [editName, setEditName] = useState("");
   const [editSymbol, setEditSymbol] = useState("");
+  const [editSource, setEditSource] = useState<QuoteSource>("none");
+  const [editQuote, setEditQuote] = useState("");
+  const [freshness, setFreshness] = useState<PriceFreshness | null>(null);
   const [priceDate, setPriceDate] = useState(localToday());
   const [priceText, setPriceText] = useState("");
 
@@ -80,10 +154,39 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
     };
   }, [repos, selectedId, refresh]);
 
+  useEffect(() => {
+    if (!live || selected === null) return;
+    let cancelled = false;
+    void freshnessById(repos, [selected], new Date())
+      .then((m) => {
+        if (!cancelled) setFreshness(m.get(selected.id) ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setFreshness(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, selected, live, refresh]);
+
+  // Add form: the effective live source and quote symbol.
+  const addSource = sourceChoice ?? (live ? defaultQuoteSource(kind) : "none");
+  const addQuote = quoteChoice ?? (kind === "metal" ? defaultMetalQuote(symbol) : symbol);
+  const addProblem = quoteSettingProblem(kind, addSource, addQuote);
+  const editProblem =
+    selected === null ? null : quoteSettingProblem(selected.kind, editSource, editQuote);
+
   function select(c: Commodity) {
     setSelectedId(c.id);
     setEditName(c.name);
     setEditSymbol(c.symbol ?? "");
+    setEditSource(c.quote_source);
+    setEditQuote(
+      c.kind === "metal"
+        ? defaultMetalQuote(c.quote_symbol ?? c.symbol)
+        : (c.quote_symbol ?? c.symbol ?? ""),
+    );
+    setFreshness(null);
     setPriceText("");
     setHistory([]);
   }
@@ -107,9 +210,13 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
         symbol: symbol.trim() === "" ? null : symbol.trim().toUpperCase(),
         quantity_scale: 10 ** qDigits,
         price_scale: 10 ** pDigits,
+        quote_source: addSource,
+        quote_symbol: storedQuoteSymbol(addQuote),
       });
       setSymbol("");
       setName("");
+      setSourceChoice(null);
+      setQuoteChoice(null);
       select(created);
       return `Added ${created.symbol ?? created.name}.`;
     });
@@ -120,6 +227,8 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
       const updated = await repos.commodities.update(selected.id, {
         name: editName,
         symbol: editSymbol.trim() === "" ? null : editSymbol.trim().toUpperCase(),
+        quote_source: editSource,
+        quote_symbol: storedQuoteSymbol(editQuote),
       });
       return `Saved ${updated.symbol ?? updated.name}.`;
     });
@@ -191,7 +300,14 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
           <h3>Add a security</h3>
           <div className="investments-form">
             <Field label="Kind">
-              <Select value={kind} onChange={(e) => setKind(e.target.value as CommodityKind)}>
+              <Select
+                value={kind}
+                onChange={(e) => {
+                  setKind(e.target.value as CommodityKind);
+                  setSourceChoice(null);
+                  setQuoteChoice(null);
+                }}
+              >
                 {COMMODITY_KINDS.map((k) => (
                   <option key={k} value={k}>
                     {KIND_LABELS[k] ?? k}
@@ -223,13 +339,31 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                 ))}
               </Select>
             </Field>
-            <Button variant="primary" onClick={() => void addSecurity()}>
+            <QuoteFields
+              kind={kind}
+              source={addSource}
+              quote={addQuote}
+              problem={addProblem}
+              onSource={setSourceChoice}
+              onQuote={setQuoteChoice}
+            />
+            <Button
+              variant="primary"
+              disabled={addProblem !== null}
+              onClick={() => void addSecurity()}
+            >
               Add security
             </Button>
           </div>
         </Card>
         {selected !== null && (
           <Card title={selected.symbol ?? selected.name}>
+            {live && (
+              <p className="investments-price-status">
+                {QUOTE_STATUS_LABELS[selected.quote_source]}
+                {freshness === "stale" && <span className="investments-badge">Stale</span>}
+              </p>
+            )}
             <div className="investments-form">
               <Field label="Edit name">
                 <TextInput value={editName} onChange={(e) => setEditName(e.target.value)} />
@@ -237,8 +371,20 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
               <Field label="Edit symbol">
                 <TextInput value={editSymbol} onChange={(e) => setEditSymbol(e.target.value)} />
               </Field>
+              <QuoteFields
+                kind={selected.kind}
+                source={editSource}
+                quote={editQuote}
+                problem={editProblem}
+                onSource={setEditSource}
+                onQuote={setEditQuote}
+              />
               <div className="investments-buttons">
-                <Button variant="secondary" onClick={() => void saveEdit()}>
+                <Button
+                  variant="secondary"
+                  disabled={editProblem !== null}
+                  onClick={() => void saveEdit()}
+                >
                   Save changes
                 </Button>
                 <Button
@@ -251,6 +397,9 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
               </div>
             </div>
             <h3>Enter a price</h3>
+            <p className="investments-note">
+              Manual prices always win over live prices for the same date.
+            </p>
             <div className="investments-form">
               <Field label="Price date" required>
                 <DateInput value={priceDate} onChange={setPriceDate} />
@@ -275,12 +424,13 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                     Price
                   </th>
                   <th scope="col">Source</th>
+                  {live && <th scope="col">Fetched</th>}
                 </tr>
               </thead>
               <tbody>
                 {history.length === 0 && (
                   <tr>
-                    <td colSpan={3}>No prices yet.</td>
+                    <td colSpan={live ? 4 : 3}>No prices yet.</td>
                   </tr>
                 )}
                 {history.map((p) => (
@@ -289,7 +439,8 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                     <td className="investments-num">
                       {formatScaled(p.price, selected.price_scale, 2)}
                     </td>
-                    <td>{p.source}</td>
+                    <td>{live ? priceSourceLabel(p.source) : p.source}</td>
+                    {live && <td>{formatLocalDateTime(p.fetched_at)}</td>}
                   </tr>
                 ))}
               </tbody>
