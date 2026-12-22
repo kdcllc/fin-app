@@ -439,6 +439,13 @@ fn convenience_copy_follows_the_header_on_each_computer() {
     assert!(!a.store.contains(&format!("book-recovery:{}", a.book_id)));
     assert!(!a.header().convenience_enabled);
     assert_eq!(a.publishes.load(Ordering::SeqCst), 1);
+    a.publish_fails.set(true);
+    assert_eq!(
+        kind(a.run(Duration::ZERO, |e| set_convenience_core(e, &a.keys, false))),
+        CryptoErrorKind::Io,
+        "publish failure returned"
+    );
+    a.publish_fails.set(false);
     let s = a.run(Duration::ZERO, |e| {
         status_core(e, &a.keys, &a.session, &a.book)
     });

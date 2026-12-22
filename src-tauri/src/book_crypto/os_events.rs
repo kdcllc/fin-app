@@ -85,6 +85,44 @@ mod linux {
     use super::{OsEvent, OsEventSink, OsLockSource};
 
     use zbus::blocking::{Connection, Proxy};
+    use zbus::zvariant::OwnedObjectPath;
+
+    const LOGIND_PATH: &str = "/org/freedesktop/login1";
+
+    fn obj(path: &str) -> Result<OwnedObjectPath, String> {
+        OwnedObjectPath::try_from(path).map_err(|e| format!("{path}: {e}"))
+    }
+
+    /// Try the session by name first, then by process id; both failures are reported.
+    fn pick_session(
+        by_name: impl FnOnce() -> Result<OwnedObjectPath, String>,
+        by_pid: impl FnOnce() -> Result<OwnedObjectPath, String>,
+    ) -> Result<OwnedObjectPath, String> {
+        by_name().or_else(|first| {
+            by_pid().map_err(|second| format!("session lookup failed: {first}; {second}"))
+        })
+    }
+
+    /// The real logind session object path (the `auto` alias never matches signals).
+    fn resolve_session(conn: &Connection) -> Result<OwnedObjectPath, String> {
+        let mgr = Proxy::new(
+            conn,
+            "org.freedesktop.login1",
+            LOGIND_PATH,
+            "org.freedesktop.login1.Manager",
+        )
+        .map_err(|e| format!("logind: {e}"))?;
+        pick_session(
+            || {
+                mgr.call("GetSession", &("auto",))
+                    .map_err(|e| format!("GetSession: {e}"))
+            },
+            || {
+                mgr.call("GetSessionByPID", &(std::process::id(),))
+                    .map_err(|e| format!("GetSessionByPID: {e}"))
+            },
+        )
+    }
 
     #[allow(clippy::too_many_arguments)]
     /// Watch `signal` on `proxy` from a new thread; `map` turns a signal body into an event.
@@ -92,7 +130,7 @@ mod linux {
         name: &'static str,
         conn: Connection,
         dest: &'static str,
-        path: &'static str,
+        path: OwnedObjectPath,
         iface: &'static str,
         signal: &'static str,
         sink: OsEventSink,
@@ -142,17 +180,18 @@ mod linux {
                 "logind-sleep",
                 conn.clone(),
                 "org.freedesktop.login1",
-                "/org/freedesktop/login1",
+                obj(LOGIND_PATH)?,
                 "org.freedesktop.login1.Manager",
                 "PrepareForSleep",
                 sink.clone(),
                 sleeping,
             )?;
+            let session = resolve_session(&conn)?;
             watch(
                 "logind-lock",
                 conn,
                 "org.freedesktop.login1",
-                "/org/freedesktop/login1/session/auto",
+                session,
                 "org.freedesktop.login1.Session",
                 "Lock",
                 sink,
@@ -171,12 +210,29 @@ mod linux {
                 "screensaver",
                 conn,
                 "org.freedesktop.ScreenSaver",
-                "/org/freedesktop/ScreenSaver",
+                obj("/org/freedesktop/ScreenSaver")?,
                 "org.freedesktop.ScreenSaver",
                 "ActiveChanged",
                 sink,
                 active,
             )
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn session_lookup_falls_back_to_pid_then_reports_both() {
+            let real = obj("/org/freedesktop/login1/session/_32").unwrap();
+            let got = pick_session(|| Err("no name".into()), || Ok(real.clone())).unwrap();
+            assert_eq!(got, real);
+            let first = pick_session(|| Ok(real.clone()), || Err("unused".into())).unwrap();
+            assert_eq!(first, real);
+            let err = pick_session(|| Err("a".into()), || Err("b".into())).unwrap_err();
+            assert!(err.contains('a') && err.contains('b'));
+            assert!(obj("not a path").is_err());
         }
     }
 }
