@@ -4,15 +4,12 @@
 
 One end-to-end flow test proves phase 3 on a real in-memory book; the Investments help
 topic gains a **Retirement accounts** section and no longer lists retirement views as
-missing; the existing `## [0.32.0]` CHANGELOG section gains the phase 3 lines.
+missing; `src/core/README.md` documents the new files; the version becomes 0.34.0 with a new `## [0.34.0]` CHANGELOG section holding the phase 3 lines (phase 4 adds to it later).
 
 ## Dependencies
 
 - `01-schema`, `02-core-contract`, `03-core-operations`, `04-ui-retirement`
-- **External (phase 2):** `investments-live-prices` task `04-flow-help-changelog` must be
-  committed first, because both tasks edit `src/help/topics/investments-topics.ts`,
-  `CHANGELOG.md` and possibly the two help tests (goal.md, Cross-goal dependencies). Start
-  from phase 2's finished text and add to it; never undo a phase 2 line.
+- Phase 2 is merged: start from its finished help and CHANGELOG text and never undo a phase 2 line.
 
 ```yaml
 # --- task ownership contract ---
@@ -21,13 +18,20 @@ writes:
   - src/help/topics/investments-topics.ts    # Retirement accounts section; "Not in this release" list (targeted-insertion)
   - tests/help/help-content.test.ts          # only if a pinned count or keyword list must change
   - tests/help/help-search.test.ts           # only if a pinned search result or count must change
-  - CHANGELOG.md                             # edit the existing ## [0.32.0] section only
+  - tests/modules/page-slots.test.tsx       # amendment 2026-12-22: Settings tab pin gains "Retirement" (task 04 added settings-retirement)
+  - CHANGELOG.md                             # new ## [0.34.0] section at the top only
+  - src/core/README.md                       # Shape table rows for the new files (targeted-insertion)
+  - package.json                             # version 0.34.0
+  - package-lock.json                        # version 0.34.0 (top-level and packages[""])
+  - src-tauri/Cargo.toml                     # version 0.34.0
+  - src-tauri/Cargo.lock                     # fin-app package version 0.34.0
+  - src-tauri/tauri.conf.json                # version 0.34.0
 reads:
-  - docs/investments/phase-3-goal/goal.md
+  - _memory/work/goals/investments-retirement/goal.md
   - src/core/retirement.ts                   # finished task 03 code: names, messages, rules
   - src/core/retirement-settings.ts
   - src/core/investments.ts                  # createBrokerageAccount, addHolding, recordBuy, recordSell, transferInKind, holdings
-  - tests/core/investments-flow.test.ts      # flow-test pattern on openTestDb (v33 book upgrade)
+  - tests/core/investments-flow.test.ts      # flow-test pattern on openTestDb (book upgrade)
   - tests/support/test-db.ts
   - src/help/types.ts                        # HelpTopic body kinds
   - src/modules/investments/RetirementPage.tsx          # exact on-screen labels to cite
@@ -36,7 +40,7 @@ reads:
   - src/modules/investments/WithdrawalDialog.tsx
   - .claude/rules/tests.md
 depends_on: ["01-schema", "02-core-contract", "03-core-operations", "04-ui-retirement"]
-depends_on_external: ["investments-live-prices/04-flow-help-changelog"]
+depends_on_external: []
 owner: implementer
 rewrite_semantics: targeted-insertion
 eval_depth: light   # tests and docs; nothing builds on them
@@ -44,7 +48,7 @@ eval_depth: light   # tests and docs; nothing builds on them
 
 ## Requirements (exhaustive — the evaluator verifies every item)
 
-- [ ] Flow test on `openTestDb({ upToVersion: 33 })` with an invented checking account and
+- [ ] Flow test on `openTestDb({ upToVersion: 36 })` with an invented checking account and
       one invented transaction, then `applyRemainingMigrations()`; all names, amounts and
       dates invented (e.g. "Sample Bank", "Sample 401k", "Sample Roth IRA", "Sample HSA",
       ticker `ABCD`); birth year 1972 set through `saveRetirementSettings`; invented limits
@@ -84,13 +88,15 @@ eval_depth: light   # tests and docs; nothing builds on them
       `401k`, `ira`, `roth`, `hsa`, `contribution limit`, `rollover`. The "Not in this
       release" list drops "Retirement views, such as contributions and required
       withdrawals." and adds "Required minimum distribution amounts and Roth conversions."
-- [ ] CHANGELOG `## [0.32.0]` (date unchanged unless the orchestrator re-dates the
-      release): a new **Retirement accounts** bullet (record and mark contributions with a
+- [ ] (amendment 2026-12-22, ownership gap from task 04) `tests/modules/page-slots.test.tsx` ~L336-341: the pinned Settings tab labels become `.slice(-3)` → `["Business", "Investments", "Retirement"]`; nothing else in that file changes; `npx vitest run tests/modules` is green.
+- [ ] Version 0.34.0 in the five version files (same edits as the 0.33.0 bump: only the version strings change).
+- [ ] `src/core/README.md` Shape table (the Module | Role table near line 57) gains one row each, in the existing row style, for `retirement-types.ts`, `retirement-settings.ts`, `retirement.ts`, `repositories/contribution-limits.ts` (`ContributionLimitsRepo`, `repos.contributionLimits`) and `repositories/retirement-tags.ts` (`RetirementTagsRepo`, `repos.retirementTags`).
+- [ ] CHANGELOG: a new `## [0.34.0] - 2026-12-22` section directly above `## [0.33.0]`, in the same format as 0.33.0 (`### What's new`, then `### Upgrade note`): a new **Retirement accounts** bullet (record and mark contributions with a
       tax year, employer contributions, withdrawals by type, rollovers in cash or shares),
       a **Contribution limits** bullet (editable in **Settings → Retirement**, seeded from
       IRS figures for 2025-2027, progress warns and never blocks), a **Tax treatment and
       after-tax estimate** bullet; the help bullet mentions retirement accounts; the
-      upgrade note's parenthesis also names contribution limits and retirement records.
+      upgrade note says this version upgrades the book (contribution limits and retirement records), so every computer that shares a book needs 0.34.0.
       Bold UI names, plain sentences, same voice as the section. No other section changes.
 
 ## Acceptance Criteria
@@ -102,9 +108,10 @@ eval_depth: light   # tests and docs; nothing builds on them
 3. The old "not in this release" line is gone — verification: command output
    `grep -c "Retirement views" src/help/topics/investments-topics.ts` prints 0 (true
    positive: prints 1 before this task, recorded in `criteria-evidence.md`).
-4. CHANGELOG edit is limited to the 0.32.0 section — verification: command output
-   `git diff HEAD~1 -- CHANGELOG.md` (on the task commit) shows hunks only between
-   `## [0.32.0]` and `## [0.30.0]`.
+4. CHANGELOG only gains the new section — verification: command output
+   `git diff --numstat 96ec718 -- CHANGELOG.md | cut -f2` prints 0 (no deleted lines) and
+   `rg -n '^## \[0\.34\.0\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$' CHANGELOG.md` prints exactly one line
+   above the `## [0.33.0]` line. Version files: `rg -c '"version": "0.34.0"' package.json src-tauri/tauri.conf.json` prints 1 each.
 5. Full suite, lint, typecheck and Rust suite green — verification: `npm test`,
    `npm run lint`, `npm run typecheck`, `cargo test --manifest-path src-tauri/Cargo.toml`.
 
@@ -121,7 +128,7 @@ eval_depth: light   # tests and docs; nothing builds on them
 - Must: invented values only (CLAUDE.md rule 6); describe behaviour exactly as built (read
   the finished task 02-04 code, not this plan, for labels, messages and numbers); keep
   phase 2's help and CHANGELOG lines intact.
-- Must NOT: change product code, the version, any other CHANGELOG section; promise tax or
+- Must NOT: change product code, any version string beyond the 0.33.0 → 0.34.0 bump, or any other CHANGELOG section; promise tax or
   investment advice.
 
 ## Verification

@@ -103,6 +103,11 @@ import {
 } from "./repositories/investment-accounts";
 import { createPricesRepo, type PricesRepo } from "./repositories/prices";
 import { createLotsRepo, type LotsRepo } from "./repositories/lots";
+import {
+  createContributionLimitsRepo,
+  type ContributionLimitsRepo,
+} from "./repositories/contribution-limits";
+import { createRetirementTagsRepo, type RetirementTagsRepo } from "./repositories/retirement-tags";
 import { linkReportDatabase } from "./report-db-link";
 import {
   allTimeWindow,
@@ -796,6 +801,79 @@ export type { InvestmentAccountsRepo } from "./repositories/investment-accounts"
 export type { PricesRepo } from "./repositories/prices";
 export type { LotsRepo } from "./repositories/lots";
 
+// Retirement (migration 0037): limits, tags, settings.
+export { createContributionLimitsRepo } from "./repositories/contribution-limits";
+export type { ContributionLimitsRepo } from "./repositories/contribution-limits";
+export { createRetirementTagsRepo } from "./repositories/retirement-tags";
+export type { NewTag, RetirementTagsRepo, TagFilter } from "./repositories/retirement-tags";
+export {
+  CONTRIBUTION_KINDS,
+  DEFAULT_RETIREMENT_SETTINGS,
+  DISTRIBUTION_KINDS,
+  LIMIT_KINDS,
+} from "./retirement-types";
+export type {
+  ContributionKind,
+  ContributionLimit,
+  DistributionKind,
+  HsaCoverage,
+  LimitKind,
+  RetirementContribution,
+  RetirementDistribution,
+  RetirementSettings,
+  RetirementTag,
+  TaggedAmount,
+  TransactionTags,
+  UntaggedActivity,
+} from "./retirement-types";
+export {
+  formatBp,
+  loadRetirementSettings,
+  parseTaxRateBp,
+  saveRetirementSettings,
+} from "./retirement-settings";
+export {
+  EMPLOYER_CONTRIBUTIONS_PATH,
+  afterTaxEstimate,
+  allowedContributionKinds,
+  checkTaxYear,
+  contributionDeadline,
+  contributionProgress,
+  distributionSummary,
+  listRetirementAccounts,
+  overLimitWarnings,
+  planLabel,
+  planTypeOf,
+  recordContribution,
+  recordDistribution,
+  recordRollover,
+  removeContributionTag,
+  removeDistributionTag,
+  tagContribution,
+  tagDistribution,
+  taxTreatmentTotals,
+  untaggedActivity,
+  updateContributionTag,
+  updateDistributionTag,
+} from "./retirement";
+export type {
+  AfterTaxEstimate,
+  ContributionProgress,
+  ContributionResult,
+  DistributionResult,
+  DistributionSummaryRow,
+  ProgressGroup,
+  ProgressStatus,
+  RecordContributionInput,
+  RecordDistributionInput,
+  RecordRolloverInput,
+  RetirementAccountValue,
+  RolloverResult,
+  TagContributionInput,
+  TagDistributionInput,
+  TaxTreatmentTotals,
+} from "./retirement";
+
 /** Every repository, wired to one database connection. */
 export interface Repositories {
   accounts: AccountsRepo;
@@ -817,6 +895,8 @@ export interface Repositories {
   investmentAccounts: InvestmentAccountsRepo;
   prices: PricesRepo;
   lots: LotsRepo;
+  contributionLimits: ContributionLimitsRepo;
+  retirementTags: RetirementTagsRepo;
   agentQueries: AgentQueriesRepo;
   chat: ChatRepo;
   changeSets: ChangeSetsRepo;
@@ -872,6 +952,8 @@ export function createRepositories(db: Database): Repositories {
       investmentAccounts: createInvestmentAccountsRepo(database),
       prices: createPricesRepo(database),
       lots: createLotsRepo(database),
+      contributionLimits: createContributionLimitsRepo(database),
+      retirementTags: createRetirementTagsRepo(database),
       agentQueries: createAgentQueriesRepo(database),
       chat: createChatRepo(database),
       changeSets: createChangeSetsRepo(database),

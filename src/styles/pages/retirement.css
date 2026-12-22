@@ -1,0 +1,44 @@
+/* Investments module: Retirement page and its settings section. */
+
+.retirement-toolbar,
+.retirement-year-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.retirement-subtitle {
+  margin: 0 0 var(--space-2);
+  font-size: 1rem;
+}
+
+.retirement-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+}
+
+.retirement-list {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+}
+
+.retirement-untagged + .retirement-untagged {
+  margin-top: var(--space-4);
+}
+
+.retirement-bar {
+  width: 8rem;
+  height: 0.5rem;
+  accent-color: var(--color-accent);
+}
+
+.retirement-over {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+
+.retirement-settings .ui-field {
+  max-width: 24rem;
+}

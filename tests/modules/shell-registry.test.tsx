@@ -103,6 +103,7 @@ describe("page registry", () => {
     expect(groups.find((g) => g.label === "Investments")?.pages.map((p) => p.id)).toEqual([
       "investments-portfolio",
       "investments-securities",
+      "investments-retirement",
     ]);
   });
 
@@ -134,6 +135,7 @@ describe("page registry", () => {
       "insurance",
       "investments-portfolio",
       "investments-securities",
+      "investments-retirement",
       "reports",
       "ask",
       "proposals",

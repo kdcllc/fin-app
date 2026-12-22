@@ -3,6 +3,17 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.34.0] - 2026-12-22
+
+### What's new
+- **Retirement accounts.** The new **Retirement** page under **Investments** lists your retirement and HSA accounts. Record a contribution with a tax year, or mark a paycheck you entered in the register as a **Paycheck deferral**. Record employer contributions, which come in as income to the account. Record withdrawals by type (**Qualified withdrawal**, **Early withdrawal** or **Required minimum distribution**), and roll money between accounts in cash or in shares; a rollover is not income and does not count toward a limit.
+- **Contribution limits.** Limits are editable in **Settings → Retirement** and are seeded from IRS figures for 2025-2027. Catch-up amounts follow the birth year you set, and the HSA limit follows its coverage for the year. Progress warns when you are over a limit or past the deadline and never blocks you from saving.
+- **Tax treatment and after-tax estimate.** **Retirement** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**, and, once you enter an assumed tax rate in **Settings → Retirement**, shows an estimate of the value after tax. It is an estimate at your rate; fin-app keeps records and does not give tax advice.
+- **Help.** The **Investments** help topic now explains retirement accounts.
+
+### Upgrade note
+- This version upgrades your book (it adds contribution limits and retirement records), so every computer that shares a book needs 0.34.0.
+
 ## [0.33.0] - 2026-12-22
 
 ### What's new
