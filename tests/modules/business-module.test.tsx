@@ -25,6 +25,7 @@ import * as core from "../../src/core";
 import { INSTALLED_MODULES } from "../../src/modules/installed";
 import { billsModule } from "../../src/modules/bills";
 import { receiptsModule } from "../../src/modules/receipts";
+import { investmentsModule } from "../../src/modules/investments";
 import { businessModule } from "../../src/modules/business";
 import { businessAssistant } from "../../src/modules/business/assistant";
 import { ReceivablesCard } from "../../src/modules/business/ReceivablesCard";
@@ -130,7 +131,12 @@ describe("business module definition", () => {
     );
     expect(toolNames.length).toBeGreaterThan(0);
     expect(() => validateModules(INSTALLED_MODULES, corePageIds, toolNames)).not.toThrow();
-    expect(INSTALLED_MODULES).toEqual([businessModule, billsModule, receiptsModule]);
+    expect(INSTALLED_MODULES).toEqual([
+      businessModule,
+      billsModule,
+      receiptsModule,
+      investmentsModule,
+    ]);
   });
 
   it("has today's id, nav group and the nine pages in order with labels and icons", () => {

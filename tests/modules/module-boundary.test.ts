@@ -481,3 +481,100 @@ describe("module boundary: ESLint no-restricted-imports", () => {
     TEST_TIMEOUT,
   );
 });
+
+// ---- Investments module: a separate isolation check (src/modules/README.md) -------------
+
+/** Files allowed to import Investments module code from outside it. */
+const INVESTMENTS_IMPORTERS = new Set(["src/modules/installed.ts", "src/pages/RegisterPage.tsx"]);
+
+function isInvestmentsFile(rel: string): boolean {
+  const p = rel.replace(/\\/g, "/").replace(/\.(tsx?|css)$/, "");
+  return p === "src/modules/investments" || p.startsWith("src/modules/investments/");
+}
+
+/** Imports of Investments module code from a file outside it and not a named importer. */
+export function scanInvestments(rel: string, text: string): Violation[] {
+  if (isInvestmentsFile(rel) || INVESTMENTS_IMPORTERS.has(rel)) return [];
+  const out: Violation[] = [];
+  for (const imp of collectImports(text)) {
+    const target = resolveSpecifier(rel, imp.specifier);
+    if (target !== null && isInvestmentsFile(target)) {
+      out.push({ file: rel, name: imp.specifier, reason: "imports Investments module code" });
+    }
+  }
+  return out;
+}
+
+describe("module boundary: Investments module", () => {
+  it("is imported only by installed.ts and RegisterPage.tsx", () => {
+    const violations = walk("src").flatMap((rel) =>
+      scanInvestments(rel, readFileSync(path.join(ROOT, rel), "utf8")),
+    );
+    expect(violations.map((v) => `${v.file}: ${v.name}`)).toEqual([]);
+  });
+
+  it("flags another page importing the module, and lets the named importers through", () => {
+    expect(
+      scanInvestments(
+        "src/pages/DashboardPage.tsx",
+        `import { x } from "../modules/investments/data";`,
+      ),
+    ).toHaveLength(1);
+    expect(
+      scanInvestments(
+        "src/modules/registry.ts",
+        `import { investmentsModule } from "./investments";`,
+      ),
+    ).toHaveLength(1);
+    expect(
+      scanInvestments(
+        "src/pages/RegisterPage.tsx",
+        `import { x } from "../modules/investments/data";`,
+      ),
+    ).toEqual([]);
+    expect(
+      scanInvestments("src/modules/installed.ts", `import { m } from "./investments";`),
+    ).toEqual([]);
+  });
+
+  it("does not let the module import Business code", () => {
+    const v = scanSource(
+      "src/modules/investments/data.ts",
+      `import { x } from "../business/pages";`,
+      new Set(),
+    );
+    expect(v).toHaveLength(1);
+  });
+
+  describe("ESLint", () => {
+    const eslint = new ESLint({
+      cwd: ROOT,
+      overrideConfigFile: path.join(ROOT, "eslint.config.js"),
+    });
+
+    async function reports(filePath: string, specifier: string): Promise<string[]> {
+      const code = `import * as x from "${specifier}";\nexport { x };\n`;
+      const [res] = await eslint.lintText(code, { filePath: path.join(ROOT, filePath) });
+      return res.messages.filter((m) => m.ruleId === "no-restricted-imports").map((m) => m.message);
+    }
+
+    it.each([
+      ["src/pages/DashboardPage.tsx", "../modules/investments/data"],
+      ["src/shell/Sidebar.tsx", "../modules/investments"],
+      ["src/modules/registry.ts", "./investments"],
+      ["src/modules/investments/data.ts", "../../core/ledger"],
+      ["src/modules/investments/data.ts", "../business/pages"],
+    ])("reports %s importing %s", async (file, spec) => {
+      expect((await reports(file, spec)).length).toBeGreaterThan(0);
+    });
+
+    it.each([
+      ["src/pages/RegisterPage.tsx", "../modules/investments/data"],
+      ["src/modules/installed.ts", "./investments"],
+      ["src/modules/investments/index.tsx", "./data"],
+      ["src/modules/investments/data.ts", "../../core"],
+    ])("reports nothing for %s importing %s", async (file, spec) => {
+      expect(await reports(file, spec)).toEqual([]);
+    });
+  });
+});

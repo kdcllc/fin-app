@@ -440,6 +440,7 @@ describe("migration 0009 fidelity", () => {
         last4: legacy.last4,
         gnucash_guid: legacy.gnucash_guid,
         archived: legacy.archived,
+        commodity_id: null,
       });
     }
   });

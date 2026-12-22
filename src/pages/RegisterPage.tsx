@@ -21,6 +21,7 @@ import {
   StaleTransactionError,
   TransactionNotFoundError,
   assertTransactionUnchanged,
+  deleteInvestmentTransaction,
   deleteTransaction,
   formatLocalIsoDate,
   getRegister,
@@ -62,6 +63,8 @@ import {
 import { ModuleSlot } from "../modules/ModuleSlot";
 import { INSTALLED_MODULES } from "../modules/installed";
 import { registerActions } from "../modules/registry";
+import { isInvestmentTransaction } from "../modules/investments/data";
+import { InvestmentEditDialog } from "../modules/investments/InvestmentEditDialog";
 import { useAccountChangeSync } from "../account-changes";
 import { useBookReadOnly } from "../book-access";
 import { MoveSelectionBar } from "./categories/MoveSelectionBar";
@@ -294,6 +297,14 @@ export function RegisterPage({
   const [detailsOpen, setDetailsOpen] = useState(false);
   /** The transaction open in the standard edit dialog. */
   const [dialogTxId, setDialogTxId] = useState<number | null>(null);
+  /** Investment transaction open in the Investments module's edit dialog. */
+  const [investmentEditId, setInvestmentEditId] = useState<number | null>(null);
+  /** The selected holding account's commodity scales (Shares, Price, Share balance columns). */
+  const [holdingScales, setHoldingScales] = useState<{
+    accountId: number;
+    quantityScale: number;
+    priceScale: number;
+  } | null>(null);
   const dialogRowRef = useRef<number | null>(null);
   /** Open dialogs per register action id; any open one counts in `dialogOpen`. */
   const [openActions, setOpenActions] = useState<Record<string, boolean>>({});
@@ -375,6 +386,32 @@ export function RegisterPage({
     return picked !== undefined && !picked.placeholder ? picked : null;
   }, [initialAccount, choice, accountsById]);
   const selectedId = selectedAccount?.id ?? null;
+  const holdingCommodityId = selectedAccount?.commodity_id ?? null;
+  const isHolding = holdingCommodityId !== null;
+  useEffect(() => {
+    if (selectedId === null || holdingCommodityId === null) return;
+    let cancelled = false;
+    void repos.commodities
+      .get(holdingCommodityId)
+      .then((c) => {
+        if (!cancelled && c !== null)
+          setHoldingScales({
+            accountId: selectedId,
+            quantityScale: c.quantity_scale,
+            priceScale: c.price_scale,
+          });
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(toUiErrorMessage(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, selectedId, holdingCommodityId]);
+  const holdingColumns =
+    isHolding && holdingScales !== null && holdingScales.accountId === selectedId
+      ? { quantityScale: holdingScales.quantityScale, priceScale: holdingScales.priceScale }
+      : null;
   /** Closed accounts are listed only on request, or while one is the selected account. */
   const pickerAccounts = useMemo(
     () => postable.filter((a) => !a.archived || showClosed || a.id === selectedId),
@@ -925,6 +962,16 @@ export function RegisterPage({
   }
 
   function requestEdit(row: RegisterRow, split = false) {
+    if (isInvestmentTransaction(row.transaction)) {
+      // The generic editor refuses investment transactions; the module's dialog edits them.
+      guarded(() => {
+        setEdit(null);
+        setSelectedTxId(row.transaction_id);
+        setBlankActive(false);
+        setInvestmentEditId(row.transaction_id);
+      });
+      return;
+    }
     if (activeEdit !== null && activeEdit.draft.transactionId === row.transaction_id) {
       if (split && !activeEdit.draft.splitView) toggleSplit();
       return;
@@ -940,6 +987,7 @@ export function RegisterPage({
   }
 
   function duplicateIntoBlank(row: RegisterRow) {
+    if (isInvestmentTransaction(row.transaction)) return;
     clearMessages();
     setDeleteConfirmId(null);
     setBlank({ draft: buildDraft(row, { asNew: true }), error: null });
@@ -1083,7 +1131,11 @@ export function RegisterPage({
     const opened = edit?.draft.transactionId === transactionId ? edit.snapshot : shown;
     const expected = opened === undefined ? undefined : { ...opened };
     try {
-      await deleteTransaction(repos.ledger, transactionId, { expected });
+      const investment =
+        (opened !== undefined && isInvestmentTransaction(opened)) ||
+        (opened === undefined && isHolding);
+      if (investment) await deleteInvestmentTransaction(repos, transactionId, { expected });
+      else await deleteTransaction(repos.ledger, transactionId, { expected });
       notifyAccountChange();
       if (!mounted.current) return;
       setDeleteConfirmId(null);
@@ -1246,6 +1298,7 @@ export function RegisterPage({
     discardPending !== null ||
     detailsOpen ||
     dialogTxId !== null ||
+    investmentEditId !== null ||
     Object.values(openActions).some(Boolean);
 
   function setActionDialog(actionId: string, open: boolean) {
@@ -1464,6 +1517,10 @@ export function RegisterPage({
                 <ToolbarButton
                   label="Add transaction"
                   icon={<Plus size={16} />}
+                  disabled={isHolding}
+                  title={
+                    isHolding ? "Record holding transactions on the Portfolio page" : undefined
+                  }
                   onClick={focusBlank}
                 />
                 <ToolbarButton
@@ -1478,6 +1535,10 @@ export function RegisterPage({
                   disabled={selectedRow === null || bookReadOnly || dialogOpen}
                   onClick={() => {
                     if (selectedRow === null) return;
+                    if (isInvestmentTransaction(selectedRow.transaction)) {
+                      requestEdit(selectedRow);
+                      return;
+                    }
                     const id = selectedRow.transaction_id;
                     guarded(() => {
                       setEdit(null);
@@ -1500,7 +1561,9 @@ export function RegisterPage({
                   label="Duplicate"
                   icon={<Copy size={16} />}
                   shortcut="Ctrl+D"
-                  disabled={selectedRow === null}
+                  disabled={
+                    selectedRow === null || isInvestmentTransaction(selectedRow.transaction)
+                  }
                   onClick={() => selectedRow !== null && duplicateIntoBlank(selectedRow)}
                 />
                 <ToolbarButton
@@ -1658,7 +1721,8 @@ export function RegisterPage({
                               : undefined,
                           )
                     }
-                    entryNode={renderEntry("new", blank)}
+                    entryNode={isHolding ? null : renderEntry("new", blank)}
+                    holding={holdingColumns}
                     {...(selectMode && !bookReadOnly
                       ? {
                           checkedIds,
@@ -1681,6 +1745,11 @@ export function RegisterPage({
                         title="No transactions in the shown dates"
                         description="This account has transactions on other dates."
                         action={<Button onClick={showAllDates}>Show all dates</Button>}
+                      />
+                    ) : isHolding ? (
+                      <EmptyState
+                        title="No transactions"
+                        description="Investment transactions are recorded from Investments › Portfolio."
                       />
                     ) : (
                       <EmptyState
@@ -1722,6 +1791,20 @@ export function RegisterPage({
             setRefresh((n) => n + 1);
             notifyAccountChange();
             dialogRowRef.current = savedId;
+          }}
+        />
+      )}
+      {investmentEditId !== null && (
+        <InvestmentEditDialog
+          repos={repos}
+          transactionId={investmentEditId}
+          onClose={() => setInvestmentEditId(null)}
+          onSaved={(message) => {
+            setInvestmentEditId(null);
+            clearMessages();
+            setStatus(message);
+            setRefresh((n) => n + 1);
+            notifyAccountChange();
           }}
         />
       )}

@@ -96,6 +96,13 @@ import { createTimeLogRepo } from "./repositories/time-log";
 import { createCollectionsRepo } from "./repositories/collections";
 import { createBusinessReportsRepo } from "./repositories/business-reports";
 import { createDonationsRepo, type DonationsRepo } from "./repositories/invoice-donations";
+import { createCommoditiesRepo, type CommoditiesRepo } from "./repositories/commodities";
+import {
+  createInvestmentAccountsRepo,
+  type InvestmentAccountsRepo,
+} from "./repositories/investment-accounts";
+import { createPricesRepo, type PricesRepo } from "./repositories/prices";
+import { createLotsRepo, type LotsRepo } from "./repositories/lots";
 import { linkReportDatabase } from "./report-db-link";
 import {
   allTimeWindow,
@@ -678,6 +685,91 @@ export type {
   QuickbooksRepo,
 } from "./repositories/quickbooks";
 
+export {
+  COMMODITY_KINDS,
+  COST_BASIS_METHODS,
+  DEFAULT_PRICE_SCALE,
+  DEFAULT_QUANTITY_SCALE,
+  INVESTMENT_ACCOUNT_KINDS,
+  PRICE_SOURCES,
+  QUANTITY_SCALES,
+  QUOTE_SOURCES,
+  RETIREMENT_TYPES,
+  INVESTMENT_TAX_TREATMENTS,
+} from "./investment-types";
+export type {
+  Commodity,
+  CommodityKind,
+  CommodityPatch,
+  CostBasisMethod,
+  HoldingTerm,
+  InvestmentAccount,
+  InvestmentAccountInput,
+  InvestmentAccountKind,
+  Lot,
+  LotAssignment,
+  NewCommodity,
+  NewLot,
+  NewLotAssignment,
+  NewPrice,
+  Price,
+  PriceSource,
+  QuoteSource,
+  RetirementType,
+  InvestmentTaxTreatment,
+} from "./investment-types";
+export { divRoundHalfAway, valueCents } from "./money-math";
+export {
+  BROKERAGE_CASH_NAME,
+  INVESTMENT_FEES_PATH,
+  INVESTMENT_INCOME_PATHS,
+  addHolding,
+  createBrokerageAccount,
+  deleteInvestmentTransaction,
+  holdingTerm,
+  holdings,
+  investmentInputOf,
+  marketValue,
+  rebuildLots,
+  recordBuy,
+  recordCapitalGainDistribution,
+  recordDividend,
+  recordInterest,
+  recordInvestmentFee,
+  recordReinvestedDividend,
+  recordReturnOfCapital,
+  recordSell,
+  recordStockSplit,
+  replaceInvestmentTransaction,
+  snapshotLotChoices,
+  transferInKind,
+  unrealizedGain,
+  updateInvestmentTransaction,
+} from "./investments";
+export type {
+  BrokerageAccount,
+  BrokerageAccountInput,
+  BuyInput,
+  CapitalGainDistributionInput,
+  HoldingPosition,
+  InvestmentCashInput,
+  InvestmentEntry,
+  InvestmentInputs,
+  InvestmentKind,
+  LotChoice,
+  LotChoices,
+  ReinvestedDividendInput,
+  ReturnOfCapitalInput,
+  SellInput,
+  SellLotChoice,
+  StockSplitInput,
+  TransferInKindInput,
+} from "./investments";
+export type { CommoditiesRepo } from "./repositories/commodities";
+export type { InvestmentAccountsRepo } from "./repositories/investment-accounts";
+export type { PricesRepo } from "./repositories/prices";
+export type { LotsRepo } from "./repositories/lots";
+
 /** Every repository, wired to one database connection. */
 export interface Repositories {
   accounts: AccountsRepo;
@@ -695,6 +787,10 @@ export interface Repositories {
   collections: ReturnType<typeof createCollectionsRepo>;
   businessReports: ReturnType<typeof createBusinessReportsRepo>;
   donations: DonationsRepo;
+  commodities: CommoditiesRepo;
+  investmentAccounts: InvestmentAccountsRepo;
+  prices: PricesRepo;
+  lots: LotsRepo;
   agentQueries: AgentQueriesRepo;
   chat: ChatRepo;
   changeSets: ChangeSetsRepo;
@@ -746,6 +842,10 @@ export function createRepositories(db: Database): Repositories {
       collections: createCollectionsRepo(database),
       businessReports: createBusinessReportsRepo(database),
       donations: createDonationsRepo(database),
+      commodities: createCommoditiesRepo(database),
+      investmentAccounts: createInvestmentAccountsRepo(database),
+      prices: createPricesRepo(database),
+      lots: createLotsRepo(database),
       agentQueries: createAgentQueriesRepo(database),
       chat: createChatRepo(database),
       changeSets: createChangeSetsRepo(database),

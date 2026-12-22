@@ -218,6 +218,11 @@ export interface LedgerAccount {
   last4: string | null;
   gnucash_guid: string | null;
   archived: boolean;
+  /**
+   * The commodity a holding account holds (migration 0034). Present only on holding
+   * accounts; absent (never null) on every other account.
+   */
+  commodity_id?: number | null;
 }
 
 export interface NewLedgerAccount {
@@ -233,9 +238,13 @@ export interface NewLedgerAccount {
   last4?: string | null;
   /** Default `null`. */
   gnucash_guid?: string | null;
+  /** The commodity a holding account holds. Default `null` (a cash/currency account). */
+  commodity_id?: number | null;
 }
 
-export type LedgerAccountPatch = Partial<Omit<NewLedgerAccount, "type">> & { archived?: boolean };
+export type LedgerAccountPatch = Partial<Omit<NewLedgerAccount, "type" | "commodity_id">> & {
+  archived?: boolean;
+};
 
 /** One reconciliation session of an account (`in_progress` until finished). */
 export interface Reconciliation {
@@ -275,6 +284,11 @@ export interface Split {
   amount_cents: number;
   memo: string | null;
   reconcile_state: ReconcileState;
+  /**
+   * Signed share/ounce quantity scaled by the account commodity's `quantity_scale`
+   * (migration 0034). Present only when non-null, i.e. on holding-account splits.
+   */
+  quantity?: number | null;
 }
 
 export interface NewSplit {
@@ -285,6 +299,11 @@ export interface NewSplit {
   memo?: string | null;
   /** Default `"n"`. */
   reconcile_state?: ReconcileState;
+  /**
+   * Scaled quantity. Required (non-null) on a split whose account has a `commodity_id`;
+   * must be absent or null on every other split. Default `null`.
+   */
+  quantity?: number | null;
 }
 
 export interface Transaction {

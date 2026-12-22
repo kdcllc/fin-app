@@ -6,23 +6,12 @@ import type {
   NewInvoiceLine,
 } from "./business-types";
 import { ValidationError } from "./errors";
+import { divRoundHalfAway } from "./money-math";
 
 const MAX_HOURLY_DAYS = 62;
 const WEEKDAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 86_400_000;
-
-/** Integer division of `n` by non-zero `d`, rounding half away from zero. */
-function divRoundHalfAway(n: bigint, d: bigint): bigint {
-  if (d < 0n) {
-    n = -n;
-    d = -d;
-  }
-  const negative = n < 0n;
-  const abs = negative ? -n : n;
-  const q = (2n * abs + d) / (2n * d);
-  return negative ? -q : q;
-}
 
 export function lineAmountCents(quantityMilli: number, unitPriceCents: number): number {
   return Number(divRoundHalfAway(BigInt(quantityMilli) * BigInt(unitPriceCents), 1000n));

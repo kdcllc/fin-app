@@ -3,6 +3,21 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.32.0] - 2026-12-22
+
+### What's new
+- **Investments.** A new **Investments** group in the sidebar tracks brokerage accounts, stocks, ETFs and funds. Start from **Settings → Investments → Add brokerage account**; the group appears once a brokerage account exists. Each brokerage account gets a **Cash** account for money moving in and out, and one account for each security you hold.
+- **Portfolio.** **Investments → Portfolio** lists each brokerage account's holdings with shares, cost basis, last price and its date, market value and unrealized gain, with totals. A holding with no price shows **No price** and is left out of the totals. Click a holding to see its open lots (date bought, shares, remaining cost) and its transactions.
+- **Record trades and income.** **Buy** and **Sell**, and under **More**: dividend, interest, reinvested dividend, capital gain distribution, return of capital, split ("2 for 1"), fee and transfer to another brokerage account. Shares and prices are typed as decimals and stored exactly, to as many places as the security allows (six by default).
+- **Lots and gains.** A sale uses the oldest shares first unless you choose the lots, or average cost for a mutual fund in an account set to it. The gain is posted when you sell: long term when the sale is after the one-year anniversary of the purchase, short term otherwise. Gains in retirement accounts go to their own income account. Editing or deleting an earlier trade recalculates the lots and gains that follow.
+- **Edit any investment transaction** from its holding, or from the register for trades that move shares. An edit saves the transaction again, so its cleared state starts over and a receipt linked to it needs linking again. The register shows **Shares**, **Price** and **Share balance** for a holding account.
+- **Securities and prices.** **Investments → Securities and prices** adds stocks, ETFs, funds and others, and records the prices you enter by date. Live prices from online services come in a later version.
+- **Dashboard.** A Portfolio card shows market value and unrealized gain once you have a brokerage account, and counts holdings that have no price yet.
+- **Help.** A new **Investments** help topic explains set-up, trades, lots and cost basis. fin-app keeps records; it does not give tax advice.
+
+### Upgrade note
+- **This version upgrades your book** (it adds places for securities, share quantities, prices and lots; existing transactions are unchanged). Once it has opened a shared book, the other computers need this version too before they can edit it; until then they open it read-only. Update every computer that uses the shared book.
+
 ## [0.31.0] - 2026-12-21
 
 ### What's new

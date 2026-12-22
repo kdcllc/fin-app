@@ -93,6 +93,7 @@ describe("test database schema (v9 ledger)", () => {
       "last4",
       "gnucash_guid",
       "archived",
+      "commodity_id",
     ]);
     expect(await cols("transactions")).toEqual([
       "id",
@@ -125,6 +126,7 @@ describe("test database schema (v9 ledger)", () => {
       "amount_cents",
       "memo",
       "reconcile_state",
+      "quantity",
     ]);
   });
 

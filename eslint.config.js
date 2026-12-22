@@ -54,6 +54,18 @@ const BUSINESS_FROM_OUTSIDE_CORE = {
   message: BUSINESS_MESSAGE,
 };
 
+const INVESTMENTS_MESSAGE =
+  "Investments module code is imported only by src/modules/installed.ts and src/pages/RegisterPage.tsx.";
+
+/** Investments module files, and the one page outside the module that may import them. */
+const INVESTMENTS_FILES = ["src/modules/investments/**"];
+const INVESTMENTS_IMPORTERS = ["src/pages/RegisterPage.tsx"];
+
+const INVESTMENTS_FROM_OUTSIDE = {
+  regex: "(?:^|/)modules/investments(?:/|$)|^\\./investments(?:/|$)",
+  message: INVESTMENTS_MESSAGE,
+};
+
 const BUSINESS_FROM_CORE_TOP = {
   regex: `^\\./(?:${CORE_NAMES}|statements|repositories/${CORE_NAMES})(?:\\.ts)?$`,
   message: BUSINESS_MESSAGE,
@@ -113,7 +125,18 @@ export default tseslint.config(
   // apply to its files.
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: [...BUSINESS_UI_FILES, "src/modules/installed.ts", "src/core/**"],
+    ignores: [
+      ...BUSINESS_UI_FILES,
+      ...INVESTMENTS_FILES,
+      ...INVESTMENTS_IMPORTERS,
+      "src/modules/installed.ts",
+      "src/core/**",
+    ],
+    rules: restrict([CORE_DEEP, BUSINESS_FROM_OUTSIDE_CORE, INVESTMENTS_FROM_OUTSIDE]),
+  },
+  {
+    // The Investments module and its one named importer: no deep core, no Business code.
+    files: [...INVESTMENTS_FILES, ...INVESTMENTS_IMPORTERS],
     rules: restrict([CORE_DEEP, BUSINESS_FROM_OUTSIDE_CORE]),
   },
   {

@@ -89,6 +89,23 @@ describe("page registry", () => {
     expect(business?.pages.map((p) => p.id)).toEqual(BUSINESS_IDS);
   });
 
+  it("puts Investments after Business and Bills & insurance (install order) when active", () => {
+    const groups = sidebarGroups(new Set(["business", "investments"]));
+    expect(groups.map((g) => g.label)).toEqual([
+      "Overview",
+      "Books",
+      "Business",
+      "Bills & insurance",
+      "Investments",
+      "Insights",
+      "Data",
+    ]);
+    expect(groups.find((g) => g.label === "Investments")?.pages.map((p) => p.id)).toEqual([
+      "investments-portfolio",
+      "investments-securities",
+    ]);
+  });
+
   it("hides module groups by default and for inactive modules, keeping a group that holds core pages", () => {
     for (const groups of [sidebarGroups(), sidebarGroups(new Set(["other"]))]) {
       expect(groups.map((g) => g.label)).toEqual([
@@ -115,6 +132,8 @@ describe("page registry", () => {
     expect(ids.slice(13)).toEqual([
       "bills",
       "insurance",
+      "investments-portfolio",
+      "investments-securities",
       "reports",
       "ask",
       "proposals",

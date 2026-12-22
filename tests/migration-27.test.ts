@@ -35,7 +35,12 @@ describe("migration 0027", () => {
 
     t.applyRemainingMigrations();
 
-    expect(await snapshot()).toEqual(before);
+    // Migration 35 adds only the nullable accounts.commodity_id and splits.quantity.
+    expect(await snapshot()).toEqual({
+      ...before,
+      accounts: (before.accounts as object[]).map((row) => ({ ...row, commodity_id: null })),
+      splits: (before.splits as object[]).map((row) => ({ ...row, quantity: null })),
+    });
     expect(
       await t.db.select("SELECT name FROM sqlite_master WHERE name = 'category_merges'"),
     ).toHaveLength(1);

@@ -317,13 +317,32 @@ interface AccountRow {
   last4: string | null;
   gnucash_guid: string | null;
   archived: 0 | 1;
+  /** Migration 0034; absent on older schemas. */
+  commodity_id?: number | null;
 }
 
-const ACCOUNT_COLUMNS =
-  "id, name, type, subtype, parent_id, placeholder, system_role, last4, gnucash_guid, archived";
+/**
+ * `*` rather than a column list so the same query reads books before and after
+ * migration 0034 (which added `commodity_id`).
+ */
+const ACCOUNT_COLUMNS = "*";
 
 function toAccount(row: AccountRow): LedgerAccount {
-  return { ...row, placeholder: row.placeholder === 1, archived: row.archived === 1 };
+  const { commodity_id: commodityId, ...rest } = row;
+  const account: LedgerAccount = {
+    ...rest,
+    placeholder: row.placeholder === 1,
+    archived: row.archived === 1,
+  };
+  // Present only on holding accounts, so plain accounts keep their exact shape.
+  if (commodityId !== null && commodityId !== undefined) account.commodity_id = commodityId;
+  return account;
+}
+
+/** A split row as stored; `quantity` is dropped when null (see `Split.quantity`). */
+function toSplit(row: Split): Split {
+  const { quantity, ...rest } = row;
+  return quantity === null || quantity === undefined ? rest : { ...rest, quantity };
 }
 
 interface TransactionRow {
@@ -354,6 +373,10 @@ const NO_OPEN_N_SPLIT = `NOT EXISTS (SELECT 1 FROM splits n WHERE n.transaction_
 
 const SPLIT_INSERT_SQL =
   "INSERT INTO splits (transaction_id, account_id, amount_cents, memo, reconcile_state) VALUES (?, ?, ?, ?, ?)";
+
+/** Same as {@link SPLIT_INSERT_SQL} plus the 0034 `quantity` column (holding splits only). */
+const SPLIT_INSERT_QTY_SQL =
+  "INSERT INTO splits (transaction_id, account_id, amount_cents, memo, reconcile_state, quantity) VALUES (?, ?, ?, ?, ?, ?)";
 
 const VALID_SUBTYPES: Record<AccountType, readonly AccountSubtype[]> = {
   ASSET: ["bank", "cash", "savings"],
@@ -488,11 +511,12 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       [id],
     );
     if (rows.length === 0) return null;
+    // `*` reads `quantity` on 0034+ books and still works on older schemas.
     const splits = await db.select<Split>(
-      "SELECT id, transaction_id, account_id, amount_cents, memo, reconcile_state FROM splits WHERE transaction_id = ? ORDER BY id",
+      "SELECT * FROM splits WHERE transaction_id = ? ORDER BY id",
       [id],
     );
-    return { ...rows[0], splits };
+    return { ...rows[0], splits: splits.map(toSplit) };
   }
 
   /**
@@ -504,19 +528,30 @@ export function createLedgerRepo(db: Database): LedgerRepo {
     transactionId: number | null,
     transaction: NewTransaction,
   ): BatchStatement[] {
-    return transaction.splits.map((split) => ({
-      sql:
+    return transaction.splits.map((split) => {
+      // The quantity column is named only when a split carries one, so books without
+      // investments (and pre-0034 schemas) run the exact statements they always did.
+      const hasQuantity = split.quantity !== undefined && split.quantity !== null;
+      const sql =
         transactionId === null
-          ? "INSERT INTO splits (transaction_id, account_id, amount_cents, memo, reconcile_state) VALUES ((SELECT MAX(id) FROM transactions), ?, ?, ?, ?)"
-          : SPLIT_INSERT_SQL,
-      params: [
-        ...(transactionId === null ? [] : [transactionId]),
-        split.account_id,
-        split.amount_cents,
-        split.memo ?? null,
-        split.reconcile_state ?? "n",
-      ],
-    }));
+          ? hasQuantity
+            ? "INSERT INTO splits (transaction_id, account_id, amount_cents, memo, reconcile_state, quantity) VALUES ((SELECT MAX(id) FROM transactions), ?, ?, ?, ?, ?)"
+            : "INSERT INTO splits (transaction_id, account_id, amount_cents, memo, reconcile_state) VALUES ((SELECT MAX(id) FROM transactions), ?, ?, ?, ?)"
+          : hasQuantity
+            ? SPLIT_INSERT_QTY_SQL
+            : SPLIT_INSERT_SQL;
+      return {
+        sql,
+        params: [
+          ...(transactionId === null ? [] : [transactionId]),
+          split.account_id,
+          split.amount_cents,
+          split.memo ?? null,
+          split.reconcile_state ?? "n",
+          ...(hasQuantity ? [split.quantity as number] : []),
+        ],
+      };
+    });
   }
 
   function insertStatements(transaction: NewTransaction): BatchStatement[] {
@@ -622,19 +657,34 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       }
       const subtype = account.subtype ?? null;
       assertValidSubtype(account.type, subtype);
+      const commodityId = account.commodity_id ?? null;
       const [result] = await db.batch([
-        {
-          sql: "INSERT INTO accounts (name, type, subtype, parent_id, placeholder, last4, gnucash_guid) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          params: [
-            account.name,
-            account.type,
-            subtype,
-            account.parent_id,
-            account.placeholder ? 1 : 0,
-            account.last4 ?? null,
-            account.gnucash_guid ?? null,
-          ],
-        },
+        commodityId === null
+          ? {
+              sql: "INSERT INTO accounts (name, type, subtype, parent_id, placeholder, last4, gnucash_guid) VALUES (?, ?, ?, ?, ?, ?, ?)",
+              params: [
+                account.name,
+                account.type,
+                subtype,
+                account.parent_id,
+                account.placeholder ? 1 : 0,
+                account.last4 ?? null,
+                account.gnucash_guid ?? null,
+              ],
+            }
+          : {
+              sql: "INSERT INTO accounts (name, type, subtype, parent_id, placeholder, last4, gnucash_guid, commodity_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+              params: [
+                account.name,
+                account.type,
+                subtype,
+                account.parent_id,
+                account.placeholder ? 1 : 0,
+                account.last4 ?? null,
+                account.gnucash_guid ?? null,
+                commodityId,
+              ],
+            },
       ]);
       const created = await getAccount(result.lastInsertId);
       if (created === null) throw new Error("Account insert did not persist.");
