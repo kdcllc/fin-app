@@ -120,6 +120,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0036_keyless_price_sources.sql"),
     ),
     (37, include_str!("../migrations/0037_retirement.sql")),
+    (38, include_str!("../migrations/0038_metal_products.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1183,7 +1184,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0037).
+    /// Tables after all shipped migrations (0001–0038).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1239,6 +1240,7 @@ mod tests {
         "legacy_category_map",
         "lot_assignments",
         "lots",
+        "metal_products",
         "outlook_connections",
         "outlook_settings",
         "payee_aliases",
@@ -1358,7 +1360,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 37, "latest migration should be version 37");
+        assert_eq!(LATEST_VERSION, 38, "latest migration should be version 38");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2520,6 +2522,45 @@ mod tests {
             duplicate.is_err(),
             "duplicate (tax_year, limit_kind) must fail"
         );
+    }
+
+    #[test]
+    fn migration_38_adds_metal_products_with_checks() {
+        let book = TempBook::new("metals38");
+        let state = open_session(&book.path_str());
+
+        assert_eq!(count(&state, "metal_products"), 0);
+        let conn = inspect(&book.path);
+        assert!(index_names(&conn).contains(&"idx_metal_products_metal".to_string()));
+        conn.execute(
+            "INSERT INTO commodities (id, kind, symbol, name) VALUES (500, 'other', 'SGC1', 'Sample Gold Coin 1 oz')",
+            [],
+        )
+        .unwrap();
+
+        let insert = |metal: &str, ppm: i64, fine: i64, gross: &str, year: i64| {
+            conn.execute(
+                &format!(
+                    "INSERT INTO metal_products
+                     (commodity_id, metal, form, fineness_ppm, weight_unit, fine_weight, gross_weight, year)
+                     VALUES (500, '{metal}', 'coin', {ppm}, 'troy_oz', {fine}, {gross}, {year})"
+                ),
+                [],
+            )
+        };
+        assert!(insert("copper", 999_900, 1_000_000, "NULL", 2020).is_err());
+        assert!(insert("gold", 1_000_001, 1_000_000, "NULL", 2020).is_err());
+        assert!(insert("gold", 999_900, 1_000_000, "999999", 2020).is_err());
+        assert!(insert("gold", 999_900, 1_000_000, "NULL", 999).is_err());
+        insert("gold", 999_900, 1_000_000, "NULL", 2020).unwrap();
+        let value_by: String = conn
+            .query_row(
+                "SELECT value_by FROM metal_products WHERE commodity_id = 500",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(value_by, "melt");
     }
 
     #[test]

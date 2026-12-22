@@ -3,6 +3,18 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.35.0] - 2026-12-22
+
+### What's new
+- **Precious metals.** Track gold, silver, platinum and palladium under **Investments → Metals**. A product has its metal, form, fineness (typed as 0.9999 or 999.9) and fine weight in troy ounces or grams, plus an optional series, mint, country and year. **Start from a common product** fills the fields for a well-known coin or bar, and every field stays editable. Buy pieces, type spot prices (or let live prices fill them in), and see each holding's melt value: pieces × fine ounces × spot price.
+- **Storage places.** Add the places you keep metal, such as a home safe, a bank box or a depository. A buy can be **Paid from** another account, and you can move pieces between places; a move is not a sale, and the pieces keep their date and cost.
+- **Premium over melt.** Each lot shows what you paid above its melt value on the day you bought, when that day's spot price is known. Without a spot price for that day it shows a dash, not zero.
+- **Metals page.** One page shows the spot prices, your totals by metal and by place, each holding's lots and premiums, and the products that still need details. A numismatic piece can be valued at **My prices** instead of melt value. The **Collectible** flag is kept as data for a later capital gains report; fin-app keeps records and does not give tax or investment advice.
+- **Help.** The **Investments** help topic now explains precious metals and corrects two lines about retirement contributions (the prior-year default and deadline warning are for personal contributions only, and **Over limit** is the status of a limit).
+
+### Upgrade note
+- This version upgrades your book (it adds metal product details), so every computer that shares a book needs 0.35.0.
+
 ## [0.34.0] - 2026-12-22
 
 ### What's new

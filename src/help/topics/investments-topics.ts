@@ -24,7 +24,6 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       "live prices",
       "quotes",
       "tiingo",
-      "gold",
       "stale",
       "retirement",
       "401k",
@@ -33,6 +32,15 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       "hsa",
       "contribution limit",
       "rollover",
+      "metals",
+      "gold",
+      "silver",
+      "platinum",
+      "palladium",
+      "bullion",
+      "melt",
+      "spot",
+      "premium",
     ],
     body: [
       {
@@ -124,11 +132,11 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "list",
         items: [
-          "The **Tax year** of a paycheck deferral is the year of its date. A personal or employer contribution can count for its own year or the year before; until the April deadline (April 15, or the next Monday), the year before is offered first. After the deadline fin-app shows a warning, but keeps what you entered.",
+          "The **Tax year** of a paycheck deferral is the year of its date. A personal or employer contribution can count for its own year or the year before. For a personal contribution made by the April deadline (April 15, or the next Monday), the year before is offered first, and after the deadline fin-app shows a warning but keeps what you entered. An employer contribution may also choose the year before, but it gets no default and no deadline warning.",
           "A rollover is not income and is not a contribution or a withdrawal for limits. It shows as **Rollover in** and **Rollover out** and is never counted.",
           "**Contributions for** the year lists each limit with what you put in, what is left and a bar. Limits come from **Settings → Retirement**, which is filled with IRS figures for 2025-2027. For a later year, check irs.gov and add or edit the values there.",
           "The catch-up amounts apply from the **Birth year** you set in **Settings → Retirement** (age 50, or 55 for an HSA), and the HSA limit follows **HSA coverage** (**Self-only** or **Family**) for that year. There is one person per book.",
-          "A limit only warns. Going over, or past the deadline, never stops you from saving: the entry is kept and marked **Over limit**.",
+          "A limit only warns. Going over, or past the deadline, never stops you from saving: the entry is kept, and the limit on **Retirement** shows **Over limit** as its status (next to **Under** and **At limit**).",
           "**By tax treatment** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**. Enter an **Assumed tax rate (%)** in **Settings → Retirement** to see **Estimate: value after tax**, which takes that rate off the tax-deferred money only. It is an estimate at the rate you chose.",
         ],
       },
@@ -136,12 +144,38 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         kind: "note",
         text: "fin-app keeps records; it does not give tax advice. The limits are public figures you can edit; check them against the IRS before you rely on them.",
       },
+      { kind: "heading", text: "Precious metals" },
+      {
+        kind: "text",
+        text: "Gold, silver, platinum and palladium you keep are tracked under **Metals** in the **Investments** menu. Each piece you own is a normal holding in a place you choose, so buys and sales still show in the register. fin-app keeps records; it does not give tax or investment advice.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Open **Metals** and click **Add product**. Under **Start from a common product** pick a coin or bar to fill in the fields, or leave it and type them yourself; every field stays editable.",
+          "Pick the **Metal** and **Form**, and type the **Fineness** as 0.9999 or 999.9. Give the **Fine weight** (the pure metal in one piece) in troy ounces or grams. If you only know the **Gross weight (optional)**, fin-app works the fine weight out from it and the fineness. The optional **Series**, **Mint**, **Country** and **Year** tell similar pieces apart.",
+          "Click **Add location** for each place you keep metal: a home safe, a bank box or a depository. Each place has its own **Cash** account.",
+          "Click **Set spot** to type a spot price per troy ounce for a date. When live prices are on, the spot prices also come from goldprice.dev; a price you type wins over a live price for the same date.",
+          "Click **Buy**. Pick the **Product**, **Kept at**, **Pieces** and **Total price**, and **Paid from** another account if the money came from one. The buy is a normal transaction.",
+          "To move pieces to another place, click **Move** on their row. A move is not a sale: the pieces keep their date and cost, and no gain or income is recorded.",
+        ],
+      },
+      {
+        kind: "list",
+        items: [
+          "Melt value is pieces × fine ounces × the spot price on or before the date. A grams product is converted at exactly 31.1034768 grams per troy ounce. The page shows fine ounces to 4 decimals.",
+          "Premium over melt is what you paid minus the melt value on the day you bought, for each lot. It needs a spot price dated that day; without one it shows a dash, not zero. A move does not change it.",
+          "**Value by** says how a product is valued: **Melt value** (the default), or **My prices** for a numismatic piece, which uses the latest price you entered for that product. To enter one, open **Securities and prices**, click the product under **Securities** and add it under **Enter a price**. Without such a price it falls back to melt value.",
+          "**Collectible** marks a piece you count as a collectible. fin-app only keeps the flag as data for a later capital gains report.",
+          "To sell, click **Sell** on a row. In the **Sell** dialog the share count is the number of pieces, and the money lands in that place's **Cash**. The gain is short or long term like any other sale.",
+          "A metal commodity added before this release shows under **Needs details** until you click **Add details** on its row.",
+        ],
+      },
       { kind: "heading", text: "Not in this release" },
       {
         kind: "list",
         items: [
           "Required minimum distribution amounts and Roth conversions.",
-          "Details for precious metals, such as weight and purity.",
           "Importing trades from your brokerage.",
           "Investment reports.",
         ],

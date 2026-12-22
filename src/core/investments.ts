@@ -41,6 +41,7 @@ import {
   updateHoldingTransaction,
   type StaleGuardOptions,
 } from "./ledger";
+import { metalProductValue } from "./metal-valuation";
 import { divRoundHalfAway, valueCents } from "./money-math";
 
 // ---------------------------------------------------------------------------
@@ -1976,6 +1977,10 @@ export interface HoldingPosition {
   marketValueCents: number | null;
   /** Market value minus cost basis; null when there is no price. */
   unrealizedGainCents: number | null;
+  /** Metal products only: how the value was found (absent when no spot price gives one). */
+  valuation?: "melt" | "price";
+  /** Metal products only: the spot price used (null when there is none). */
+  spotPrice?: Price | null;
 }
 
 /** Market value in cents of `quantity` units at `price`, or null without a price. */
@@ -2017,6 +2022,9 @@ export async function holdings(
     return false;
   };
   const out: HoldingPosition[] = [];
+  const metalProducts = new Map(
+    (await repos.metalProducts.list()).map((p) => [p.commodity_id, p] as const),
+  );
   for (const account of accounts) {
     if (account.commodity_id === undefined || account.commodity_id === null) continue;
     if (!within(account)) continue;
@@ -2031,6 +2039,31 @@ export async function holdings(
     }
     const units = toSafeNumber(quantity, "Quantity");
     const costBasisCents = toSafeNumber(basis, "Cost");
+    const product =
+      ctx.commodity.kind === "metal" ? metalProducts.get(ctx.commodity.id) : undefined;
+    if (product !== undefined) {
+      const v = await metalProductValue(repos, {
+        commodity: ctx.commodity,
+        product,
+        quantity: units,
+        asOf: opts.asOf,
+      });
+      const row: HoldingPosition = {
+        accountId: account.id,
+        accountName: account.name,
+        brokerageId: account.parent_id,
+        commodity: ctx.commodity,
+        quantity: units,
+        costBasisCents,
+        price: v.price,
+        marketValueCents: v.valueCents,
+        unrealizedGainCents: unrealizedGain(v.valueCents, costBasisCents),
+        spotPrice: v.spotPrice,
+      };
+      if (v.valuation !== null) row.valuation = v.valuation;
+      out.push(row);
+      continue;
+    }
     const price = await repos.prices.latest(ctx.commodity.id, opts.asOf);
     const value = marketValue(units, ctx.commodity, price);
     out.push({

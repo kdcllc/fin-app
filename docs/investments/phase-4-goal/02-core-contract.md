@@ -13,22 +13,22 @@ task 03.
 ## Dependencies
 
 - `01-schema` (table, columns, CHECK lists)
-- **External (phase 3):** `investments-retirement` task `03-core-operations` must be
-  committed first: it is the last earlier writer of `src/core/index.ts` (goal.md,
-  Cross-goal dependencies). Add to its finished `Repositories` and export blocks.
+- Phases 2–3 are on `main`: edit their finished files by targeted insertion only; never undo a phase 2 or 3 line.
 
 ```yaml
 # --- task ownership contract ---
 writes:
   - src/core/metal-types.ts                      # new: lists, row/input types, spot symbols, scales
   - src/core/metal-math.ts                       # new: pure BigInt math (no repos, no SQL)
+  - src/core/metal-catalog.ts                    # new: METAL_CATALOG + defaultProductName (P16/P17)
+  - tests/core/metal-catalog.test.ts             # new: every entry consistent (gross ≥ fine and within 0.05% of fine where gross given; P17 rule), names
   - src/core/repositories/metal-products.ts      # new
   - src/core/index.ts                            # Repositories member, wiring in createRepositories, barrel exports (targeted-insertion)
   - tests/core/metal-math.test.ts                # new
   - tests/core/metal-products.test.ts            # new
 reads:
-  - docs/investments/phase-4-goal/goal.md        # Q&A rows 1-2, 8, P1-P5, P10, P14
-  - src-tauri/migrations/0034_investments.sql    # section 9 (task 01)
+  - _memory/work/goals/investments-metals/goal.md        # Q&A rows 1-2, 8, P1-P5, P10, P14, P16, P17
+  - src-tauri/migrations/0038_metal_products.sql    # section 9 (task 01)
   - src/core/investment-types.ts                 # Commodity, list-constant style, DEFAULT_*_SCALE
   - src/core/retirement-types.ts                 # phase 3's newest list-constant style
   - src/core/repositories/commodities.ts         # repo style, ValidationError messages
@@ -42,7 +42,7 @@ reads:
   - .claude/rules/typescript-ui.md
   - .claude/rules/tests.md
 depends_on: ["01-schema"]
-depends_on_external: ["investments-retirement/03-core-operations"]
+depends_on_external: []
 owner: implementer
 rewrite_semantics: whole-file          # new files; src/core/index.ts: targeted-insertion
 eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow test) consume these exports
@@ -60,11 +60,21 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
       silver XAG, platinum XPT, palladium XPD) and `metalOfSpotSymbol(symbol: string | null): Metal | null`
       (case-insensitive, trimmed; null for anything else).
 - [ ] `WEIGHT_SCALE = 1_000_000`, `FINENESS_SCALE = 1_000_000` (ppm).
-- [ ] `MetalProduct { commodity_id; metal: Metal; form: MetalForm; fineness_ppm; weight_unit: WeightUnit; fine_weight; gross_weight: number | null; value_by: MetalValueBy; series: string | null; mint: string | null; country: string | null; year: number | null }` (revised 2026-12-22, P16: the repository trims text, turns empty into null, refuses > 100 characters and a year outside 1000–9999 with a ValidationError).
-- [ ] (revised 2026-12-22, P17) `src/core/metal-catalog.ts`: `METAL_CATALOG: readonly MetalCatalogEntry[]` (id, label, metal, form, fineness_ppm, weight_unit, fine_weight, gross_weight | null, series, mint, country) and `defaultProductName({ year, series, fine_weight, weight_unit, form })`; add both paths to this task's writes in the plan check.
-      (mirrors the columns) and `MetalProductInput` (same minus `commodity_id`;
-      `gross_weight` and `value_by` optional, defaults null and `"melt"`).
+- [ ] `MetalProduct { commodity_id; metal: Metal; form: MetalForm; fineness_ppm; weight_unit: WeightUnit; fine_weight; gross_weight: number | null; value_by: MetalValueBy; series: string | null; mint: string | null; country: string | null; year: number | null }` (mirrors the columns) and `MetalProductInput` (same minus `commodity_id`; `gross_weight`, `value_by`, `series`, `mint`, `country`, `year` optional, defaults null / `"melt"` / null / null / null / null). P16: the repository trims the three texts, turns empty into null, and refuses more than 100 characters or a `year` that is not an integer 1000–9999 (ValidationError).
+
 - [ ] `Fraction { num: bigint; den: bigint }` (den > 0) for exact ounces.
+### `src/core/metal-catalog.ts` (P17; pure data + one pure function)
+- [ ] `MetalCatalogEntry { id; label; metal; form; fineness_ppm; weight_unit; fine_weight; gross_weight: number | null; series; mint; country }` and `METAL_CATALOG: readonly MetalCatalogEntry[]` with exactly these entries (fine content as the issuer states it; data rule in goal P17 — gross kept only when ≥ fine after conversion, else null):
+      American Gold Eagle 1 oz, 1/2 oz, 1/4 oz, 1/10 oz (gold, coin, 916,700 ppm, troy_oz, U.S. Mint, United States);
+      American Silver Eagle 1 oz (silver, coin, 999,000 ppm, troy_oz, U.S. Mint, United States);
+      American Gold Buffalo 1 oz (gold, coin, 999,900 ppm, troy_oz, U.S. Mint, United States);
+      Canadian Gold Maple Leaf 1 oz and Canadian Silver Maple Leaf 1 oz (999,900 ppm, troy_oz, Royal Canadian Mint, Canada);
+      South African Krugerrand 1 oz (gold, coin, 916,700 ppm, troy_oz, Rand Refinery, South Africa);
+      British Gold Britannia 1 oz (gold 999,900 ppm) and British Silver Britannia 1 oz (silver 999,000 ppm) (troy_oz, The Royal Mint, United Kingdom);
+      Austrian Philharmonic gold 1 oz and silver 1 oz (gold 999,900 / silver 999,000 ppm, troy_oz, Austrian Mint, Austria);
+      generic rounds and bars with null series/mint/country: silver round 1 oz, silver bar 10 oz, silver bar 100 oz (999,000 ppm, troy_oz); gold bar 1 oz (999,900 ppm, troy_oz), gold bar 10 g and gold bar 1 kg (999,900 ppm, gram; 1 kg = 1,000 g fine).
+      The implementer may set a published gross weight per the data rule or leave it null; ids are stable kebab-case strings.
+- [ ] `defaultProductName({ year, series, fine_weight, weight_unit, form }): string` = the non-empty parts joined by one space, in order: `year` (omitted when null), `series` (omitted when null; then the metal-neutral form word below still appears), the weight as `formatWeight` (task 04's wording: e.g. "1 troy oz", "100 g"; integers without decimals, else up to 6 decimals without trailing zeros), and the form word (`coin`, `bar`, `round`, `piece` for `other`). Example: `{ 2027, "American Silver Eagle", 1000000, troy_oz, coin }` → "2027 American Silver Eagle 1 troy oz coin". Weight formatting lives in this pure function (export `formatMetalWeight`) so task 04 reuses it.
 
 ### `src/core/metal-math.ts` (pure; imports only `money-math` and `metal-types`)
 - [ ] `TROY_OUNCE_GRAMS = { num: 311034768n, den: 10000000n }` (31.1034768 g exactly, the
@@ -113,13 +123,14 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
       symbol (`metalOfSpotSymbol` is null) and its `quote_source` is `none` ("A metal
       product is valued from spot; its quote source must be None."); enums are in the lists;
       `fineness_ppm` is a safe integer 1-1,000,000; `fine_weight` a safe integer > 0;
-      `gross_weight` null or a safe integer ≥ `fine_weight`. The SELECT and the upsert run
-      in one `db.transaction`.
+      `gross_weight` null or a safe integer ≥ `fine_weight`; `series`/`mint`/`country` trimmed,
+      empty → null, at most 100 characters; `year` null or an integer 1000–9999. The SELECT and
+      the upsert run in one `db.transaction`.
 - [ ] Wired as `metalProducts` in `Repositories` and `createRepositories` (also inside
       `withTransaction`, as the other investment repos are).
 
 ### Barrel `src/core/index.ts`
-- [ ] Exports every public name of the three new files (types with `export type`),
+- [ ] Exports every public name of the four new files (types with `export type`),
       `MetalProductsRepo` as a type, without colliding with an existing export (the
       name-collision test stays green). Phase 2 and 3 export blocks are untouched.
 
@@ -139,8 +150,9 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
 - [ ] `tests/core/metal-products.test.ts` on `openTestDb()`: set/get/list round trip with
       invented products ("Sample Gold Coin 1 oz", "Sample Silver Bar 100 g"); upsert keeps
       one row; every validation above refuses with its message (kind `stock`, symbol `XAU`,
-      quote source `tiingo`, fineness 0, gross < fine, unknown commodity); deleting the
+      quote source `tiingo`, fineness 0, gross < fine, unknown commodity, a 101-character series, year 999 and 10000); identity fields round-trip trimmed and blank → null; deleting the
       commodity removes the row; `withTransaction` rolls back a set on a later throw.
+- [ ] `tests/core/metal-catalog.test.ts`: every entry's metal/form/unit are in the lists, ids unique, fineness 1–1,000,000, fine > 0; for entries with gross: gross ≥ fine and |gross × fineness_ppm / 10^6 − fine| ≤ 0.05% of fine (P17 rule); every entry passes `metalProducts.set` validation on an invented commodity; `defaultProductName` examples: the one above, a null year ("American Silver Eagle 1 troy oz coin"), a gram bar ("2026 100 g bar" with null series), `other` → "piece".
 
 ## Acceptance Criteria
 
@@ -148,10 +160,12 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
    (`npx vitest run tests/core/metal-math.test.ts`).
 2. Repository behaviour — verification: unit test
    (`npx vitest run tests/core/metal-products.test.ts`).
+2a. Catalog consistency and default names (P16/P17) — verification: unit test
+   (`npx vitest run tests/core/metal-catalog.test.ts`).
 3. No float parsing or float rounding in the new core files — verification: command output
-   `grep -nE "parseFloat|toFixed|Math\.(round|floor|ceil|pow)" src/core/metal-math.ts src/core/metal-types.ts src/core/repositories/metal-products.ts`
+   `grep -nE "parseFloat|toFixed|Math\.(round|floor|ceil|pow)" src/core/metal-math.ts src/core/metal-catalog.ts src/core/metal-types.ts src/core/repositories/metal-products.ts`
    prints nothing (exit 1). Not runnable before this task; the true positive on a scratch
-   file is recorded in `docs/investments/phase-4-goal/criteria-evidence.md`, and the
+   file is recorded in `_memory/work/goals/investments-metals/criteria-evidence.md`, and the
    evaluator records the true negative on the finished files.
 4. One source for the troy-ounce constant — verification: command output
    `rg -l '311034768' src` prints exactly `src/core/metal-math.ts`; true positive (a second
@@ -165,9 +179,9 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
 
 ## Files to Create / Change
 
-- `src/core/metal-types.ts`, `src/core/metal-math.ts`,
+- `src/core/metal-types.ts`, `src/core/metal-math.ts`, `src/core/metal-catalog.ts`,
   `src/core/repositories/metal-products.ts`, `tests/core/metal-math.test.ts`,
-  `tests/core/metal-products.test.ts` — new.
+  `tests/core/metal-products.test.ts`, `tests/core/metal-catalog.test.ts` — new.
 - `src/core/index.ts` — `Repositories` member, wiring and exports only.
 
 ## Constraints
@@ -179,5 +193,5 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
 
 ## Verification
 
-- Targeted: `npx vitest run tests/core/metal-math.test.ts tests/core/metal-products.test.ts tests/core/investment-repositories.test.ts`
+- Targeted: `npx vitest run tests/core/metal-math.test.ts tests/core/metal-products.test.ts tests/core/metal-catalog.test.ts tests/core/investment-repositories.test.ts`
 - Full (rung 3 via `terminal`): `npm test`, `npm run lint`, `npm run typecheck`.
