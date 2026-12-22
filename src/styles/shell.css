@@ -166,6 +166,26 @@
   overscroll-behavior: contain;
 }
 
+/* A visible Ask page fills the panel: only .chat-messages scrolls, the composer stays in view. */
+.content:not([hidden]):has(> [data-keep-alive]:not([hidden]) > .chat-page) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-block-end: 0;
+}
+
+.content > [data-keep-alive]:not([hidden]):has(> .chat-page) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.content > [data-keep-alive] > .chat-page {
+  flex: 1;
+  height: auto;
+}
+
 .shell-panel[hidden] {
   display: none;
 }

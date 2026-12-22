@@ -17,6 +17,10 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Shared books.** Only the computer that has a shared book open for editing fetches prices. A book opened read-only never does.
 - **Help.** The **Investments** help topic now explains live prices.
 
+### Fixes
+- **Ask finds your accounts.** Ask now finds an account given by its name or its full path, and lists the closest accounts when it is unsure, so it can record a transaction from any of your bank accounts.
+- **Ask question box stays in view.** The Ask question box stays visible at the bottom while you scroll the conversation.
+
 ### Upgrade note
 - This version upgrades your book (it adds the new price sources), so every computer that shares a book needs 0.33.0.
 

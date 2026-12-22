@@ -283,7 +283,9 @@ const recordPayment = defineTool(
       period: text("Bill month YYYY-MM. Default: the open bill due nearest the payment."),
       amount_due: { type: "number", description: "Statement amount due, dollars." },
       due_date: text("Statement due date.", { format: "date" }),
-      account: text("Account it was paid from (needed only when no transaction matches)."),
+      account: text(
+        "Account it was paid from: its name or its path from list_accounts (needed only when no transaction matches).",
+      ),
       category: text("Expense category. Default: the payee's."),
       memo: text("Short memo, e.g. a confirmation number."),
       new_payee: bool("True only after the user said to create a new payee.", false),

@@ -48,6 +48,30 @@ export function toCents(value: unknown, label: string): number {
   return cents as number;
 }
 
+const CANDIDATE_CAP = 25;
+
+const words = (text: string): Set<string> =>
+  new Set(normalizeText(text).split(" ").filter(Boolean));
+
+/**
+ * Candidate labels for an "ask the user which of" message: closest first (most words shared with
+ * the wanted text, then alphabetical), at most 25, with a note that says how many were left out.
+ */
+export function candidateList(
+  items: { label: string; text: string }[],
+  wanted: string,
+  moreHint: string,
+): string {
+  const want = words(wanted);
+  const shared = (text: string): number => [...words(text)].filter((w) => want.has(w)).length;
+  const ranked = items
+    .map((item) => ({ label: clean(item.label), score: shared(item.text) }))
+    .sort((x, y) => y.score - x.score || x.label.localeCompare(y.label));
+  const shown = ranked.slice(0, CANDIDATE_CAP).map((r) => r.label);
+  const more = ranked.length - shown.length;
+  return more > 0 ? `${shown.join(", ")}, and ${more} more — ${moreHint}` : shown.join(", ");
+}
+
 /** One row by name: exact (case and spacing ignored), else the only one containing the text. */
 export function pickByName<T extends { name: string }>(rows: T[], wanted: string, what: string): T {
   const key = normalizeText(wanted);
@@ -55,10 +79,12 @@ export function pickByName<T extends { name: string }>(rows: T[], wanted: string
   if (exact.length === 1) return exact[0];
   const partial = rows.filter((r) => normalizeText(r.name).includes(key));
   if (partial.length === 1) return partial[0];
-  const names = (exact.length > 1 ? exact : partial.length > 0 ? partial : rows)
-    .slice(0, 10)
-    .map((r) => clean(r.name))
-    .join(", ");
+  const pool = exact.length > 1 ? exact : partial.length > 0 ? partial : rows;
+  const names = candidateList(
+    pool.map((r) => ({ label: r.name, text: r.name })),
+    wanted,
+    "ask the user to name it more exactly",
+  );
   throw new AgentToolError(
     "needs_input",
     `${exact.length + partial.length === 0 ? "no" : "more than one"} ${what} matches "${clean(wanted)}"; ask the user which of: ${names}`,
@@ -89,6 +115,53 @@ export async function resolveActionPayee(
   return payee;
 }
 
+/** The account as `list_accounts` shows it: its colon-joined path, else its name. */
+const accountLabel = (a: Account, paths: Map<number, string>): string => paths.get(a.id) ?? a.name;
+
+/**
+ * One funding account for the text: exact leaf name, exact full path, path suffix (colons or
+ * spaces), the account id, then the only name or path containing it. The first step with any hit
+ * decides; several hits at that step ask the user.
+ */
+function matchFundingAccount(
+  accounts: Account[],
+  paths: Map<number, string>,
+  accountText: string,
+): Account {
+  const key = normalizeText(accountText);
+  const norm = new Map(accounts.map((a) => [a.id, normalizeText(accountLabel(a, paths))]));
+  const idText = accountText.trim();
+  const steps: ((a: Account) => boolean)[] = [
+    (a) => key !== "" && normalizeText(a.name) === key,
+    (a) => key !== "" && norm.get(a.id) === key,
+    (a) => key !== "" && (norm.get(a.id) ?? "").endsWith(` ${key}`),
+    (a) => /^[1-9]\d*$/.test(idText) && a.id === Number(idText),
+    (a) =>
+      key !== "" && (normalizeText(a.name).includes(key) || (norm.get(a.id) ?? "").includes(key)),
+  ];
+  for (const step of steps) {
+    const hits = accounts.filter(step);
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) {
+      throw new AgentToolError(
+        "needs_input",
+        `more than one account matches "${clean(accountText)}"; ask the user which of: ${accountCandidates(hits, paths, accountText)}`,
+      );
+    }
+  }
+  throw new AgentToolError(
+    "needs_input",
+    `no account matches "${clean(accountText)}"; ask the user which of: ${accountCandidates(accounts, paths, accountText)}`,
+  );
+}
+
+const accountCandidates = (accounts: Account[], paths: Map<number, string>, wanted: string) =>
+  candidateList(
+    accounts.map((a) => ({ label: accountLabel(a, paths), text: accountLabel(a, paths) })),
+    wanted,
+    "call list_accounts to see them all",
+  );
+
 /** The paying account: the named one, else the payee's default, else the only account. */
 export async function resolveFundingAccount(
   ctx: AgentToolContext,
@@ -96,7 +169,10 @@ export async function resolveFundingAccount(
   payee: Payee | null,
 ): Promise<Account> {
   const accounts = await ctx.repos.accounts.list();
-  if (accountText !== undefined) return pickByName(accounts, accountText, "account");
+  const paths = new Map(
+    (await ctx.repos.agentQueries.accountTree()).map((node) => [node.id, node.path]),
+  );
+  if (accountText !== undefined) return matchFundingAccount(accounts, paths, accountText);
   const fallback =
     (payee?.default_account_id != null
       ? accounts.find((a) => a.id === payee.default_account_id)
@@ -104,10 +180,7 @@ export async function resolveFundingAccount(
   if (fallback !== undefined) return fallback;
   throw new AgentToolError(
     "needs_input",
-    `no matching transaction is in the book; ask which account paid it: ${accounts
-      .slice(0, 10)
-      .map((a) => clean(a.name))
-      .join(", ")}`,
+    `no matching transaction is in the book; ask which account paid it: ${accountCandidates(accounts, paths, "")}`,
   );
 }
 
