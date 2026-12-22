@@ -117,6 +117,7 @@ eval_depth: light   # no later task builds on these screens as an interface
       not give tax or investment advice."
 
 ### Dialogs
+- [ ] (revised 2026-12-22, P16/P17) `MetalProductDialog` first offers **Start from a common product** (optional select over `METAL_CATALOG`, grouped by metal; picking one fills the fields below, each still editable) and adds **Series**, **Mint**, **Country** and **Year** (optional; blank year = random year) fields; Name defaults to `defaultProductName(...)` and stops following the fields once the user edits it.
 - [ ] `MetalProductDialog` (add / edit / add details): Name, Symbol (optional), Metal,
       Form, Fineness (text; `parseFineness`; shows the parsed value back with
       `formatFineness`), Unit (troy oz or grams), **Fine weight** or **Gross weight and
