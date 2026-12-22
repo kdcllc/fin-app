@@ -443,7 +443,7 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           # Releases publish to this repo (kdcllc/fin-app) with the workflow's own
-          # GITHUB_TOKEN (contents: write); tauri-action@v0 reads it from env.
+          # GITHUB_TOKEN (contents: write); tauri-action reads it from env.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ needs.release-meta.outputs.is_release == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.release-meta.outputs.is_release == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
