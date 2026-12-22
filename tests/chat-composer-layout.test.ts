@@ -91,7 +91,9 @@ describe("chat composer hint id", () => {
     expect(new Set(described).size).toBe(2);
     for (const id of described) {
       expect(
-        html.match(new RegExp(`<span id="${id.replace(/[:]/g, "\\$&")}"[^>]*chat-hint`)),
+        html.match(
+          new RegExp(`<span id="${id.replace(/[.*+?^${}()|[\]\\:]/g, "\\$&")}"[^>]*chat-hint`),
+        ),
       ).not.toBeNull();
     }
   });
