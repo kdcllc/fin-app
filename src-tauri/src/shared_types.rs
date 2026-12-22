@@ -143,6 +143,12 @@ pub struct LastWriteRecord {
     pub fingerprint: Fingerprint,
     pub computer: String,
     pub written_unix: u64,
+    /// The shared file is an encrypted book (older records: false).
+    #[serde(default)]
+    pub encrypted: bool,
+    /// Oldest fin-app version that can open the book (set for encrypted books).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_app_version: Option<String>,
 }
 
 /// State of the local working copy relative to the last sync.

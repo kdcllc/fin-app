@@ -27,6 +27,31 @@ pub(crate) fn copy_contents(from: &Path, to: &Path) -> std::io::Result<u64> {
     std::io::copy(&mut reader, &mut writer)
 }
 
+/// Whether the file at `path` is an encrypted (SQLCipher) book or backup.
+pub(crate) fn is_encrypted(path: &Path) -> Result<bool, BackendError> {
+    crate::book_crypto::sqlcipher::is_encrypted_file(path)
+        .map_err(|e| BackendError::Io(e.to_string()))
+}
+
+/// Path of the key-header copy that travels with a backup file: `<backup file name>.keys`.
+pub(crate) fn backup_header_path(backup_path: &Path) -> PathBuf {
+    let mut name = backup_path.as_os_str().to_owned();
+    name.push(".keys");
+    PathBuf::from(name)
+}
+
+/// For an encrypted `source`, copy its key-header sidecar (`<source>.keys`) next to the
+/// backup. A missing sidecar is not an error (the app-data mirror still holds the header).
+fn copy_header_for_backup(source: &Path, backup_path: &Path) -> Result<(), BackendError> {
+    let header = crate::book_crypto::keys::sidecar_path(source);
+    if !is_encrypted(backup_path)? || !header.is_file() {
+        return Ok(());
+    }
+    copy_contents(&header, &backup_header_path(backup_path))
+        .map_err(|e| BackendError::Io(format!("backup header copy: {e}")))?;
+    Ok(())
+}
+
 /// Default retention when callers omit an explicit limit.
 pub const DEFAULT_RETENTION: u32 = 20;
 
@@ -121,6 +146,10 @@ fn create_backup_at(
         let _ = fs::remove_file(&backup_path);
         return Err(err);
     }
+    if let Err(err) = copy_header_for_backup(book_path, &backup_path) {
+        let _ = fs::remove_file(&backup_path);
+        return Err(err);
+    }
 
     rotate_backups(&backups_dir, book_stem, retention)?;
     Ok(backup_path)
@@ -164,6 +193,11 @@ fn verify_backup_copy(source_path: &Path, backup_path: &Path) -> Result<(), Back
         ));
     }
 
+    // An encrypted copy is byte-identical to the keyed source (checked above); the SQLite
+    // level check of it runs at the next keyed open.
+    if is_encrypted(backup_path)? {
+        return Ok(());
+    }
     let backup_conn = Connection::open_with_flags(backup_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| BackendError::BackupFailed(format!("backup verification failed: {e}")))?;
     let quick_check: String = backup_conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
@@ -277,6 +311,10 @@ fn copy_verify_rotate(
         let _ = fs::remove_file(&backup_path);
         return Err(err);
     }
+    if let Err(err) = copy_header_for_backup(source, &backup_path) {
+        let _ = fs::remove_file(&backup_path);
+        return Err(err);
+    }
     rotate_backups(backups_dir, book_stem, retention)?;
     Ok(backup_path)
 }
@@ -284,9 +322,19 @@ fn copy_verify_rotate(
 /// Plain-copy `backup_path` into `scratch_dir/.restore-probe.tmp`, verify it, and run
 /// the integrity probe on the local copy. Returns the local copy's path; the caller
 /// removes it and its `-wal`/`-shm` after use. On error everything is removed here.
+#[cfg(test)]
 pub fn probe_backup_via_local_copy(
     backup_path: &Path,
     scratch_dir: &Path,
+) -> Result<PathBuf, BackendError> {
+    probe_backup_via_local_copy_keyed(backup_path, scratch_dir, None)
+}
+
+/// [`probe_backup_via_local_copy`] with the held key for encrypted backups.
+pub fn probe_backup_via_local_copy_keyed(
+    backup_path: &Path,
+    scratch_dir: &Path,
+    key: Option<&crate::book_crypto::Dek>,
 ) -> Result<PathBuf, BackendError> {
     fs::create_dir_all(scratch_dir).map_err(|e| BackendError::Io(e.to_string()))?;
     let local = scratch_dir.join(".restore-probe.tmp");
@@ -304,7 +352,7 @@ pub fn probe_backup_via_local_copy(
         cleanup(&local);
         return Err(err);
     }
-    if let Err(err) = probe_backup_integrity(&local) {
+    if let Err(err) = probe_backup_integrity_keyed(&local, key) {
         cleanup(&local);
         return Err(err);
     }
@@ -391,10 +439,20 @@ pub fn validate_backup_in_dir(backups_dir: &Path, backup_path: &Path) -> Result<
     Ok(())
 }
 
-/// Open the candidate backup read-only and run an integrity probe.
-pub fn probe_backup_integrity(backup_path: &Path) -> Result<(), BackendError> {
-    let conn = Connection::open_with_flags(backup_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| BackendError::BackupNotValid(format!("{}: {e}", backup_path.display())))?;
+/// Open the candidate backup read-only and run an integrity probe, with the held key: an encrypted backup is opened keyed, and
+/// without a key the probe reports `BookLocked` (nothing is read or changed).
+pub fn probe_backup_integrity_keyed(
+    backup_path: &Path,
+    key: Option<&crate::book_crypto::Dek>,
+) -> Result<(), BackendError> {
+    let conn = if is_encrypted(backup_path)? {
+        let dek = key.ok_or(BackendError::BookLocked)?;
+        crate::book_crypto::sqlcipher::open_keyed_connection(backup_path, dek, true)
+            .map_err(|e| BackendError::BackupNotValid(format!("{}: {e}", backup_path.display())))?
+    } else {
+        Connection::open_with_flags(backup_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| BackendError::BackupNotValid(format!("{}: {e}", backup_path.display())))?
+    };
     let _: i32 = conn
         .query_row("PRAGMA schema_version", [], |row| row.get(0))
         .map_err(|e| BackendError::BackupNotValid(format!("{}: {e}", backup_path.display())))?;
@@ -489,6 +547,10 @@ fn rotate_backups(backups_dir: &Path, book_stem: &str, retention: u32) -> Result
     let to_delete = matched.len() - retention as usize;
     for (_, path) in matched.into_iter().take(to_delete) {
         fs::remove_file(&path).map_err(|e| BackendError::Io(e.to_string()))?;
+        let header = backup_header_path(&path);
+        if header.is_file() {
+            fs::remove_file(&header).map_err(|e| BackendError::Io(e.to_string()))?;
+        }
     }
     Ok(())
 }
