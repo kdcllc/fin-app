@@ -16,6 +16,7 @@ import {
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type Database, type LedgerAccount, type Repositories } from "./core";
 import { openBook } from "./book";
+import { isBookLockedError, onLocked, setIdleMinutes } from "./book-security";
 import { runScheduledBackupIfDue } from "./backup";
 import { checkForUpdate } from "./updater";
 import { FirstRun } from "./FirstRun";
@@ -42,6 +43,9 @@ import {
   splitSettingsPatch,
 } from "./book-settings";
 import { loadSettings, updateSettings, type AppSettings, type BookMode } from "./settings";
+import { UnlockScreen } from "./pages/security/UnlockScreen";
+import { ensureUnlocked, lockReasonText } from "./pages/security/security-flow";
+import { useIdleActivity } from "./pages/security/use-idle-activity";
 import { SharedBookGate } from "./SharedBookGate";
 import { SharedStatusBar } from "./SharedStatusBar";
 import { BookReadOnlyContext } from "./book-access";
@@ -88,7 +92,20 @@ type Phase =
   | { kind: "shared-gate"; sharedPath: string }
   | { kind: "error"; message: string }
   | {
+      /** An encrypted book needs unlocking; `resume` continues the open sequence afterwards. */
+      kind: "unlock";
+      path: string;
+      reason: string | null;
+      resume: () => Promise<void>;
+      /** After a shared-book open: offer to give the book up and choose another. */
+      offerChoose: boolean;
+    }
+  | {
       kind: "ready";
+      /** The book file that is open (the working copy in shared mode). */
+      openPath: string;
+      /** Page to return to after an unlock; undefined opens the Dashboard. */
+      resumePageId?: PageId;
       settings: AppSettings;
       db: Database;
       repos: Repositories;
@@ -229,6 +246,51 @@ function App() {
   const sessionGen = useRef(0);
   /** The open book, for routing settings changes into it. */
   const bookRef = useRef<{ repos: Repositories; readOnly: boolean } | null>(null);
+  const phaseRef = useRef<Phase>(phase);
+  /** Pinned page currently shown, kept so a lock returns to it. */
+  const lastPageRef = useRef<PageId | undefined>(undefined);
+  const resumePageRef = useRef<PageId | undefined>(undefined);
+  const openPathRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+  useIdleActivity(phase.kind === "ready");
+
+  const handlePageChange = useCallback((pageId: PageId) => {
+    lastPageRef.current = pageId;
+  }, []);
+
+  /** The page to return to once, after an unlock. */
+  const takeResumePage = useCallback((): PageId | undefined => {
+    const page = resumePageRef.current;
+    resumePageRef.current = undefined;
+    return page;
+  }, []);
+
+  /**
+   * Opens a book through the unlock check. `proceed` is the existing open sequence; a book that
+   * needs unlocking (or that still reports "locked" when opened) shows the unlock screen, and
+   * a successful unlock continues the same sequence.
+   */
+  const runOpen = useCallback(
+    async (path: string, proceed: () => Promise<void>, offerChoose: boolean) => {
+      const attempt = async (): Promise<void> => {
+        try {
+          await proceed();
+        } catch (e) {
+          if (!isBookLockedError(e)) throw e;
+          setPhase({ kind: "unlock", path, reason: null, resume: attempt, offerChoose });
+        }
+      };
+      if ((await ensureUnlocked(path)) === "needs-unlock") {
+        setPhase({ kind: "unlock", path, reason: null, resume: attempt, offerChoose });
+        return;
+      }
+      await attempt();
+    },
+    [],
+  );
 
   /**
    * Background work for a freshly opened book. Everything it starts is bound to that book's
@@ -279,26 +341,37 @@ function App() {
         if (!cancelled) setPhase({ kind: "first-run", lastSharedPath: settings.lastSharedPath });
         return;
       }
+      void setIdleMinutes(settings.idleLockMinutes ?? 15).catch(() => {});
       if (settings.bookMode === "shared") {
         if (!cancelled) setPhase({ kind: "shared-gate", sharedPath: settings.bookPath });
         return;
       }
-      const { db, repos } = await openBook(settings.bookPath);
-      const localReadOnlyReason = await readLocalReadOnlyReason();
-      const merged = await openedSettings(settings, repos, localReadOnlyReason !== null);
-      settingsRef.current = merged;
-      if (!cancelled) {
-        applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
-        setPhase({
-          kind: "ready",
-          settings: merged,
-          db,
-          repos,
-          sharedStatus: null,
-          localReadOnlyReason,
-        });
-        startSession(merged, repos, localReadOnlyReason !== null);
-      }
+      const bookPath = settings.bookPath;
+      await runOpen(
+        bookPath,
+        async () => {
+          const { db, repos } = await openBook(bookPath);
+          const localReadOnlyReason = await readLocalReadOnlyReason();
+          const merged = await openedSettings(settings, repos, localReadOnlyReason !== null);
+          settingsRef.current = merged;
+          if (!cancelled) {
+            applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
+            openPathRef.current = bookPath;
+            setPhase({
+              kind: "ready",
+              openPath: bookPath,
+              resumePageId: takeResumePage(),
+              settings: merged,
+              db,
+              repos,
+              sharedStatus: null,
+              localReadOnlyReason,
+            });
+            startSession(merged, repos, localReadOnlyReason !== null);
+          }
+        },
+        false,
+      );
     })().catch((e: unknown) => {
       if (!cancelled) {
         setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
@@ -307,26 +380,102 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [startSession]);
+  }, [startSession, runOpen, takeResumePage]);
+
+  // The backend locks the book (idle, screen lock, sleep or Lock now): drop the open book, keep
+  // the page, and show the unlock screen; unlocking reopens the same book.
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    onLocked((event) => {
+      const current = phaseRef.current;
+      const path = openPathRef.current;
+      if (current.kind !== "ready" || path === null) return;
+      sessionGen.current += 1;
+      bookRef.current = null;
+      resumePageRef.current = lastPageRef.current;
+      const minutes = settingsRef.current?.idleLockMinutes ?? 15;
+      const reopen = async () => {
+        const { db, repos } = await openBook(path);
+        let sharedStatus = current.sharedStatus;
+        let localReadOnlyReason: string | null = null;
+        if (sharedStatus?.mode === "shared") {
+          try {
+            const fresh = await sharedBookStatus();
+            if (fresh?.mode === "shared") sharedStatus = fresh;
+          } catch {
+            // Keep the status from before the lock.
+          }
+        } else {
+          localReadOnlyReason = await readLocalReadOnlyReason();
+        }
+        const readOnly =
+          sharedStatus?.mode === "shared"
+            ? sharedStatus.state === "read_only"
+            : localReadOnlyReason !== null;
+        const merged = await openedSettings(
+          settingsRef.current ?? current.settings,
+          repos,
+          readOnly,
+        );
+        settingsRef.current = merged;
+        setPhase({
+          kind: "ready",
+          openPath: path,
+          resumePageId: takeResumePage(),
+          settings: merged,
+          db,
+          repos,
+          sharedStatus,
+          localReadOnlyReason,
+        });
+        startSession(merged, repos, readOnly);
+      };
+      setPhase({
+        kind: "unlock",
+        path,
+        reason: lockReasonText(event.reason, minutes),
+        resume: () => runOpen(path, reopen, false),
+        offerChoose: false,
+      });
+    })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [runOpen, startSession, takeResumePage]);
 
   async function handleFirstRunChoice(bookPath: string) {
     const settings = await updateSettings({ bookPath, bookMode: "local" });
     settingsRef.current = settings;
     setBookMode(settings.bookMode);
-    const { db, repos } = await openBook(bookPath);
-    const localReadOnlyReason = await readLocalReadOnlyReason();
-    const merged = await openedSettings(settings, repos, localReadOnlyReason !== null);
-    settingsRef.current = merged;
-    applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
-    setPhase({
-      kind: "ready",
-      settings: merged,
-      db,
-      repos,
-      sharedStatus: null,
-      localReadOnlyReason,
-    });
-    startSession(merged, repos, localReadOnlyReason !== null);
+    await runOpen(
+      bookPath,
+      async () => {
+        const { db, repos } = await openBook(bookPath);
+        const localReadOnlyReason = await readLocalReadOnlyReason();
+        const merged = await openedSettings(settings, repos, localReadOnlyReason !== null);
+        settingsRef.current = merged;
+        applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
+        openPathRef.current = bookPath;
+        setPhase({
+          kind: "ready",
+          openPath: bookPath,
+          settings: merged,
+          db,
+          repos,
+          sharedStatus: null,
+          localReadOnlyReason,
+        });
+        startSession(merged, repos, localReadOnlyReason !== null);
+      },
+      false,
+    );
   }
 
   async function handleChooseShared(sharedBookPath: string) {
@@ -339,25 +488,41 @@ function App() {
   // Stable (no changing deps): the gate's mount effect captures the first render's handler.
   const handleSharedOpened = useCallback(
     async (result: SharedOpenResult) => {
-      const { db, repos } = await openBook(result.localPath);
-      const settings = settingsRef.current;
-      if (settings === null) return;
-      const readOnly = result.status.state === "read_only";
-      const merged = await openedSettings(settings, repos, readOnly);
-      settingsRef.current = merged;
-      applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
-      setPhase({
-        kind: "ready",
-        settings: merged,
-        db,
-        repos,
-        sharedStatus: result.status,
-        localReadOnlyReason: null,
-      });
-      // A read-only shared session must not back up or move files.
-      startSession(merged, repos, readOnly);
+      await runOpen(
+        result.localPath,
+        async () => {
+          const { db, repos } = await openBook(result.localPath);
+          const settings = settingsRef.current;
+          if (settings === null) return;
+          // A keyed open may have deferred the read-only check: use the status as it is now.
+          let status = result.status;
+          try {
+            const fresh = await sharedBookStatus();
+            if (fresh?.mode === "shared") status = fresh;
+          } catch {
+            // Keep the status the gate returned.
+          }
+          const readOnly = status.state === "read_only";
+          const merged = await openedSettings(settings, repos, readOnly);
+          settingsRef.current = merged;
+          applyUiPreferences(merged.ui ?? DEFAULT_UI_PREFERENCES);
+          openPathRef.current = result.localPath;
+          setPhase({
+            kind: "ready",
+            openPath: result.localPath,
+            settings: merged,
+            db,
+            repos,
+            sharedStatus: status,
+            localReadOnlyReason: null,
+          });
+          // A read-only shared session must not back up or move files.
+          startSession(merged, repos, readOnly);
+        },
+        true,
+      );
     },
-    [startSession],
+    [startSession, runOpen],
   );
 
   const handleChooseAnotherBook = useCallback(() => {
@@ -368,6 +533,23 @@ function App() {
     });
   }, []);
 
+  /** From the unlock screen of a shared book: release the share lock and go back to choosing. */
+  const handleLeaveSharedBook = useCallback(async () => {
+    try {
+      await closeSharedBook();
+    } catch {
+      // The lock expires on its own; the chooser still opens.
+    }
+    handleChooseAnotherBook();
+  }, [handleChooseAnotherBook]);
+
+  function handleUnlocked(resume: () => Promise<void>) {
+    setPhase({ kind: "loading" });
+    resume().catch((e: unknown) => {
+      setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    });
+  }
+
   /**
    * Switch books in place (Settings). The caller has already closed a shared book. Stops
    * everything bound to the old book (page effects unmount via the loading phase, background
@@ -375,6 +557,8 @@ function App() {
    */
   async function handleSwitchBook(target: { path: string; mode: BookMode }) {
     sessionGen.current += 1;
+    lastPageRef.current = undefined;
+    resumePageRef.current = undefined;
     resetSessionTriggers();
     setBackupNotice(null);
     setArchiveNotice(null);
@@ -591,6 +775,17 @@ function App() {
       </>
     );
   }
+  if (phase.kind === "unlock") {
+    return (
+      <UnlockScreen
+        key={`${phase.path}:${phase.reason ?? ""}`}
+        path={phase.path}
+        reason={phase.reason}
+        onUnlocked={() => handleUnlocked(phase.resume)}
+        onChooseAnotherBook={phase.offerChoose ? () => void handleLeaveSharedBook() : undefined}
+      />
+    );
+  }
   if (phase.kind === "error") {
     return (
       <main className="centered">
@@ -604,6 +799,9 @@ function App() {
       <ReadyShell
         repos={phase.repos}
         db={phase.db}
+        openPath={phase.openPath}
+        initialPageId={phase.resumePageId}
+        onPageChange={handlePageChange}
         settings={phase.settings}
         sharedStatus={phase.sharedStatus}
         localReadOnlyReason={phase.localReadOnlyReason}
@@ -629,6 +827,8 @@ interface PinnedPageProps {
   repos: Repositories;
   db: Database;
   settings: AppSettings;
+  /** The open book file (Settings → Security). */
+  openPath?: string;
   appBusy: boolean;
   onBusyChange: (busy: boolean) => void;
   onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
@@ -659,6 +859,7 @@ function CorePinnedPage({
   repos,
   db,
   settings,
+  openPath,
   appBusy,
   onBusyChange,
   onSettingsUpdate,
@@ -683,6 +884,7 @@ function CorePinnedPage({
           appBusy={appBusy}
           onBusyChange={onBusyChange}
           repos={repos}
+          bookOpenPath={openPath ?? null}
           onOpenPage={onOpenPage}
           params={params}
         />
@@ -782,6 +984,11 @@ export function KeepAlivePinnedPages(props: PinnedPageProps) {
 interface ReadyShellProps {
   repos: Repositories;
   db: Database;
+  openPath: string;
+  /** Page to start on (after an unlock); the Dashboard when absent. */
+  initialPageId?: PageId;
+  /** Called with the pinned page each time it changes. */
+  onPageChange: (pageId: PageId) => void;
   settings: AppSettings;
   sharedStatus: SharedBookStatus | null;
   localReadOnlyReason: string | null;
@@ -802,6 +1009,9 @@ interface ReadyShellProps {
 function ReadyShell({
   repos,
   db,
+  openPath,
+  initialPageId,
+  onPageChange,
   settings,
   sharedStatus,
   localReadOnlyReason,
@@ -817,7 +1027,9 @@ function ReadyShell({
   archiveNotice,
   onDismissArchiveNotice,
 }: ReadyShellProps) {
-  const [tabState, dispatch] = useReducer(tabReducer, undefined, () => initialTabState());
+  const [tabState, dispatch] = useReducer(tabReducer, undefined, () =>
+    initialTabState(initialPageId),
+  );
   const [collapsed, setCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [accounts, setAccounts] = useState<Map<number, LedgerAccount>>(new Map());
@@ -980,6 +1192,10 @@ function ReadyShell({
 
   const pinned = tabState.tabs[0];
   const activePageId = tabState.activeId === PINNED_TAB_ID ? (pinned.pageId ?? "dashboard") : null;
+  const pinnedPageId = pinned.pageId ?? "dashboard";
+  useEffect(() => {
+    onPageChange(pinnedPageId);
+  }, [onPageChange, pinnedPageId]);
 
   return (
     <ToastRegion>
@@ -1089,6 +1305,7 @@ function ReadyShell({
                       repos={repos}
                       db={db}
                       settings={settings}
+                      openPath={openPath}
                       appBusy={appBusy}
                       onBusyChange={onBusyChange}
                       onSettingsUpdate={handleSettingsUpdate}

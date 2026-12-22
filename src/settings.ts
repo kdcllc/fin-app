@@ -57,6 +57,19 @@ export interface AppSettings {
   ui?: UiPreferences;
   /** Outlook settings; `loadOutlookSettings` in `src/outlook.ts` reads them, so `loadSettings` leaves it unset. */
   outlook?: OutlookSettings;
+  /** Minutes without activity before an encrypted book locks; 0 = never. Always filled by `loadSettings`. */
+  idleLockMinutes?: number;
+}
+
+/** Idle-lock choices in minutes (0 = never). */
+export const IDLE_LOCK_CHOICES: readonly number[] = [0, 1, 5, 15, 30, 60];
+export const DEFAULT_IDLE_LOCK_MINUTES = 15;
+
+/** A stored idle-lock value outside {@link IDLE_LOCK_CHOICES} reads as the default. */
+export function normalizeIdleLockMinutes(value: unknown): number {
+  return typeof value === "number" && IDLE_LOCK_CHOICES.includes(value)
+    ? value
+    : DEFAULT_IDLE_LOCK_MINUTES;
 }
 
 export const DEFAULT_BACKUPS: BackupPreferences = {
@@ -91,14 +104,16 @@ function sanitizeDefaultYear(value: unknown): number | null {
 }
 
 export async function loadSettings(): Promise<AppSettings> {
-  const [bookPath, bookMode, lastSharedPath, defaultYear, backups, ui] = await Promise.all([
-    store.get<string>("bookPath"),
-    store.get<string>("bookMode"),
-    store.get<string>("lastSharedPath"),
-    store.get<number>("defaultYear"),
-    store.get<Partial<BackupPreferences>>("backups"),
-    store.get<unknown>("ui"),
-  ]);
+  const [bookPath, bookMode, lastSharedPath, defaultYear, backups, ui, idleLockMinutes] =
+    await Promise.all([
+      store.get<string>("bookPath"),
+      store.get<string>("bookMode"),
+      store.get<string>("lastSharedPath"),
+      store.get<number>("defaultYear"),
+      store.get<Partial<BackupPreferences>>("backups"),
+      store.get<unknown>("ui"),
+      store.get<unknown>("idleLockMinutes"),
+    ]);
   return {
     bookPath: bookPath ?? null,
     bookMode: bookMode === "shared" ? "shared" : "local",
@@ -106,6 +121,7 @@ export async function loadSettings(): Promise<AppSettings> {
     defaultYear: sanitizeDefaultYear(defaultYear),
     backups: normalizeBackups(backups),
     ui: ui == null ? { ...DEFAULT_UI_PREFERENCES } : normalizeUiPreferences(ui),
+    idleLockMinutes: normalizeIdleLockMinutes(idleLockMinutes),
   };
 }
 
@@ -140,6 +156,9 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSe
   }
   if (patch.ui !== undefined) {
     await store.set("ui", normalizeUiPreferences(patch.ui));
+  }
+  if (patch.idleLockMinutes !== undefined) {
+    await store.set("idleLockMinutes", normalizeIdleLockMinutes(patch.idleLockMinutes));
   }
   await store.save();
   return loadSettings();

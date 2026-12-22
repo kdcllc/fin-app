@@ -1,0 +1,125 @@
+/* Security screens: unlock, setup wizard, settings section and the print-only recovery kit. */
+
+.security-screen {
+  padding: var(--space-6);
+}
+
+.security-screen .ui-card {
+  width: min(32rem, 100%);
+}
+
+.security-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.security-wizard:focus {
+  outline: none;
+}
+
+.security-subtitle {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.security-step,
+.security-reason {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.security-error {
+  margin: 0;
+  color: var(--color-negative);
+}
+
+.security-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.security-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.security-meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.security-meter__bar {
+  height: 0.5rem;
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.security-meter__fill {
+  display: block;
+  height: 100%;
+  background: var(--color-negative);
+  transition: width var(--duration-fast);
+}
+
+.security-meter__bar[data-score="2"] .security-meter__fill {
+  background: var(--color-warning);
+}
+
+.security-meter__bar[data-score="3"] .security-meter__fill,
+.security-meter__bar[data-score="4"] .security-meter__fill {
+  background: var(--color-positive);
+}
+
+.security-meter__text {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The recovery kit is hidden on screen and is the only thing printed. */
+.recovery-kit-sheet {
+  display: none;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .recovery-kit-sheet,
+  .recovery-kit-sheet * {
+    visibility: visible;
+  }
+
+  .recovery-kit-sheet {
+    display: block;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    padding: 2rem;
+    color: #000;
+    background: #fff;
+  }
+
+  .recovery-kit-sheet__key {
+    font-family: var(--font-mono);
+    font-size: 1.5rem;
+    letter-spacing: 0.05em;
+  }
+}
