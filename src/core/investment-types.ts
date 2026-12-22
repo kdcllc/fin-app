@@ -24,12 +24,13 @@ export const COMMODITY_KINDS: readonly CommodityKind[] = [
 ];
 
 /** Where live quotes for a commodity come from (`none` = manual prices only). */
-export type QuoteSource = "none" | "tiingo" | "alphavantage" | "goldprice" | "metalcharts";
+export type QuoteSource = "none" | "tiingo" | "yahoo" | "cnbc" | "goldprice" | "metalcharts";
 
 export const QUOTE_SOURCES: readonly QuoteSource[] = [
   "none",
   "tiingo",
-  "alphavantage",
+  "yahoo",
+  "cnbc",
   "goldprice",
   "metalcharts",
 ];
@@ -143,6 +144,8 @@ export type PriceSource =
   | "transaction"
   | "tiingo"
   | "alphavantage"
+  | "yahoo"
+  | "cnbc"
   | "goldprice"
   | "metalcharts"
   | "import"
@@ -153,6 +156,8 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
   "transaction",
   "tiingo",
   "alphavantage",
+  "yahoo",
+  "cnbc",
   "goldprice",
   "metalcharts",
   "import",

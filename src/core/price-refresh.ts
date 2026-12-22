@@ -4,7 +4,8 @@
  * `price_quotes_*` commands of `src-tauri/src/price_quotes.rs`. Nothing here imports Tauri.
  *
  * - Decides which commodities are due (securities once per trading day after 20:00 ET,
- *   metals every 15 minutes), asks the primary provider, then Alpha Vantage as the fallback.
+ *   metals every 15 minutes), asks the commodity's chosen provider, then the rest of its chain
+ *   (securities: Yahoo → CNBC → Tiingo with a key; metals: goldprice.dev → Yahoo futures).
  * - Converts each decimal price string exactly to the commodity's scaled integer (BigInt,
  *   round half away from zero); never through a float.
  * - Upserts only the live source's own `prices` row, so a manual price is never touched.
@@ -23,9 +24,9 @@ import { divRoundHalfAway } from "./money-math";
 // ------------------------------------------------------------------ contract types
 
 /** A price service (the Rust `Provider` ids). */
-export type QuoteProvider = "tiingo" | "goldprice" | "alphavantage";
+export type QuoteProvider = "yahoo" | "cnbc" | "tiingo" | "goldprice";
 
-export const QUOTE_PROVIDERS: readonly QuoteProvider[] = ["tiingo", "goldprice", "alphavantage"];
+export const QUOTE_PROVIDERS: readonly QuoteProvider[] = ["yahoo", "cnbc", "tiingo", "goldprice"];
 
 /** One quote: `price` is a canonical decimal string, never a number. */
 export interface FetchedQuote {
@@ -66,7 +67,8 @@ export interface FetchResult {
 
 export interface KeyStatus {
   storeAvailable: boolean;
-  keys: Record<QuoteProvider, boolean>;
+  /** Only the providers that take a key. */
+  keys: Record<"tiingo" | "goldprice", boolean>;
 }
 
 /** What a port call rejects with; the bridge's `PriceQuotesError` satisfies it. */
@@ -154,7 +156,6 @@ export function decimalToScaled(
 
 const SECURITY_KINDS: readonly CommodityKind[] = ["stock", "etf", "mutual_fund"];
 const METALS = ["XAU", "XAG", "XPT", "XPD"];
-const AV_METALS = ["XAU", "XAG"];
 const SECURITY_SYMBOL_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,15}$/;
 
 function isSecurity(kind: CommodityKind): boolean {
@@ -187,6 +188,21 @@ function settingCheck(
       return null;
     case "metalcharts":
       return { reason: "unsupported", message: "MetalCharts is not available in this version." };
+    case "yahoo":
+      if (isSecurity(kind)) return securitySymbol();
+      if (kind === "metal") return metalSymbol();
+      return {
+        reason: "unsupported",
+        message: "Yahoo Finance prices only stocks, ETFs, mutual funds and metals.",
+      };
+    case "cnbc":
+      if (!isSecurity(kind)) {
+        return {
+          reason: "unsupported",
+          message: "CNBC prices only stocks, ETFs and mutual funds.",
+        };
+      }
+      return securitySymbol();
     case "tiingo":
       if (!isSecurity(kind)) {
         return {
@@ -200,22 +216,6 @@ function settingCheck(
         return { reason: "unsupported", message: "goldprice.dev prices only metals." };
       }
       return metalSymbol();
-    case "alphavantage":
-      if (isSecurity(kind)) return securitySymbol();
-      if (kind === "metal") {
-        const problem = metalSymbol();
-        if (problem !== null) return problem;
-        return AV_METALS.includes(upper)
-          ? null
-          : {
-              reason: "unsupported",
-              message: "Alpha Vantage prices only gold (XAU) and silver (XAG) among metals.",
-            };
-      }
-      return {
-        reason: "unsupported",
-        message: "Alpha Vantage prices only stocks, ETFs, mutual funds, gold and silver.",
-      };
   }
 }
 
@@ -233,7 +233,7 @@ export function quoteSettingProblem(
 
 /** The quote source a new commodity of `kind` starts with. */
 export function defaultQuoteSource(kind: CommodityKind): QuoteSource {
-  if (isSecurity(kind)) return "tiingo";
+  if (isSecurity(kind)) return "yahoo";
   if (kind === "metal") return "goldprice";
   return "none";
 }
@@ -329,7 +329,7 @@ const AS_OF_RE =
   /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
 
 /**
- * The user's local date of a metal quote's `asOf`. An `asOf` with no zone (Alpha Vantage can
+ * The user's local date of a metal quote's `asOf`. An `asOf` with no zone (a provider may
  * send "2026-12-18 14:00:00") is read as UTC, never as local time; one that cannot be read
  * falls back to the quote's `date` (the UTC date).
  */
@@ -362,23 +362,21 @@ const TRANSIENT_CODES = new Set([
 /** Codes that are never recorded. */
 const STOP_CODES = new Set(["book_read_only", "no_password_store", "invalid_input", "no_key"]);
 /**
- * Codes that never send a symbol to the Alpha Vantage fallback: the stop codes that would
- * fail there too, `offline` (no network for any service), and the "cool down and retry later"
- * codes `rate_limited` and `budget_exhausted` (the provider asked to wait; a cooling record
- * with one of these also blocks the fallback until it expires).
+ * Codes that end a symbol's chain: the stop codes that would fail at every provider. Every
+ * other failure (including `offline`, `rate_limited` and `budget_exhausted`) moves the symbol
+ * to the next provider of its chain.
  */
-const NO_FALLBACK_CODES = new Set([
-  "book_read_only",
-  "no_password_store",
-  "invalid_input",
-  "offline",
-  "rate_limited",
-  "budget_exhausted",
-]);
+const NO_NEXT_PROVIDER_CODES = new Set(["book_read_only", "no_password_store", "invalid_input"]);
 
-const SECURITY_LIVE_SOURCES: readonly PriceSource[] = ["tiingo", "alphavantage"];
-const METAL_LIVE_SOURCES: readonly PriceSource[] = ["goldprice", "alphavantage"];
-const LIVE_SOURCES: readonly PriceSource[] = ["tiingo", "alphavantage", "goldprice", "metalcharts"];
+const SECURITY_LIVE_SOURCES: readonly PriceSource[] = ["tiingo", "yahoo", "cnbc"];
+const METAL_LIVE_SOURCES: readonly PriceSource[] = ["goldprice", "yahoo"];
+const LIVE_SOURCES: readonly PriceSource[] = [
+  "tiingo",
+  "yahoo",
+  "cnbc",
+  "goldprice",
+  "metalcharts",
+];
 
 type AttemptState = "clear" | "settled" | "cooling";
 
@@ -445,10 +443,17 @@ class AttemptBook {
 // ------------------------------------------------------------------ refresh
 
 export type RefreshSkipReason =
-  "not_due" | "no_key" | "off" | "unsupported" | "no_symbol" | "archived" | "waiting";
+  "not_due" | "off" | "unsupported" | "no_symbol" | "archived" | "waiting";
 
 export interface RefreshSummary {
-  updated: { commodityId: number; provider: QuoteProvider; date: string; rounded: boolean }[];
+  updated: {
+    commodityId: number;
+    provider: QuoteProvider;
+    date: string;
+    rounded: boolean;
+    /** True only for a metal priced by Yahoo Finance: a futures price, not a spot price. */
+    futures?: true;
+  }[];
   /** `code` only with `waiting`: the newest recorded failure code. */
   skipped: { commodityId: number; reason: RefreshSkipReason; code?: string }[];
   failed: { commodityId: number; provider: QuoteProvider; code: string; message: string }[];
@@ -468,6 +473,16 @@ interface PendingRow {
   date: string;
   price: number;
   rounded: boolean;
+}
+
+/** One due commodity walking its provider chain. */
+interface Work {
+  item: DueItem;
+  chain: QuoteProvider[];
+  /** Index of the next chain entry to try. */
+  next: number;
+  /** The newest failure of this refresh, reported when the chain is used up. */
+  last: { provider: QuoteProvider; code: string; message: string } | null;
 }
 
 class StopRefresh extends Error {
@@ -495,12 +510,6 @@ function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
-}
-
-function addTo(map: Map<string, DueItem[]>, item: DueItem): void {
-  const list = map.get(item.symbol);
-  if (list === undefined) map.set(item.symbol, [item]);
-  else list.push(item);
 }
 
 const inFlight = new WeakMap<Repositories, Promise<RefreshSummary>>();
@@ -574,6 +583,7 @@ async function runRefresh(
     }
 
     if (due.length === 0) return summary;
+    const metalIds = new Set(due.filter((d) => d.metal).map((d) => d.commodity.id));
 
     // 1. Keys, then the provider each due commodity goes to.
     let keys: KeyStatus;
@@ -585,146 +595,144 @@ async function runRefresh(
       summary.stopped = { code: err.code, message: err.message };
       return summary;
     }
-    const usable = (p: QuoteProvider): boolean =>
-      p === "goldprice" || (keys.storeAvailable && keys.keys[p] === true);
+    const tiingoKey = keys.storeAvailable && keys.keys.tiingo === true;
     const periodOf = (item: DueItem): number => (item.metal ? metalPeriodMs : closeMs);
-    const avAllowed = (item: DueItem): boolean =>
-      settingCheck(item.commodity.kind, "alphavantage", item.symbol) === null;
     const chainOf = (item: DueItem): QuoteProvider[] => {
       const primary = item.commodity.quote_source as QuoteProvider;
-      return primary !== "alphavantage" && avAllowed(item) ? [primary, "alphavantage"] : [primary];
+      const rest = (
+        item.metal ? ["goldprice", "yahoo"] : ["yahoo", "cnbc", "tiingo"]
+      ) as QuoteProvider[];
+      return [primary, ...rest.filter((p) => p !== primary)].filter(
+        (p) => p !== "tiingo" || tiingoKey,
+      );
     };
-    /** Alpha Vantage can take a failed symbol in this refresh. */
-    const avOpenFor = (item: DueItem): boolean =>
-      avAllowed(item) &&
-      usable("alphavantage") &&
-      attempts.state("alphavantage", item.symbol, periodOf(item), nowMs).state === "clear";
 
-    const groups = new Map<QuoteProvider, Map<string, DueItem[]>>();
-    for (const item of due) {
-      let blocking: QuoteAttempt | null = null;
-      let picked: QuoteProvider | null = null;
-      for (const p of chainOf(item)) {
-        // A provider with no usable key is passed over (no call); with no record either,
-        // the commodity ends as `no_key`. A record that blocks makes it `waiting` instead,
-        // e.g. Tiingo has no key and the Alpha Vantage attempt is settled.
-        if (!usable(p)) continue;
-        const { state, record } = attempts.state(p, item.symbol, periodOf(item), nowMs);
-        if (state === "clear") {
-          picked = p;
-          break;
-        }
-        if (
-          record !== null &&
-          (blocking === null ||
-            (instantMs(record.at) ?? -Infinity) > (instantMs(blocking.at) ?? -Infinity))
-        ) {
-          blocking = record;
-        }
-        // A cooling "wait" code (offline, rate limit, budget) holds the whole chain.
-        if (state === "cooling" && record !== null && NO_FALLBACK_CODES.has(record.code)) break;
-      }
-      if (picked !== null) {
-        let group = groups.get(picked);
-        if (group === undefined) {
-          group = new Map();
-          groups.set(picked, group);
-        }
-        addTo(group, item);
-      } else if (blocking !== null) {
-        summary.skipped.push({
-          commodityId: item.commodity.id,
-          reason: "waiting",
-          code: blocking.code,
-        });
-      } else {
-        summary.skipped.push({ commodityId: item.commodity.id, reason: "no_key" });
-      }
-    }
-
-    // 2-4. One fetch per provider (≤ 50 symbols a call); Alpha Vantage last, with the
-    // fallbacks of the other providers merged into its call.
     const rows: PendingRow[] = [];
-    const fallback = groups.get("alphavantage") ?? new Map<string, DueItem[]>();
+    let pending: Work[] = due.map((item) => ({ item, chain: chainOf(item), next: 0, last: null }));
 
-    const failItems = (items: DueItem[], provider: QuoteProvider, err: QuotePortError): void => {
-      for (const item of items) {
-        if (provider !== "alphavantage" && !NO_FALLBACK_CODES.has(err.code) && avOpenFor(item)) {
-          addTo(fallback, item);
-        } else {
+    /** Rounds: every pending symbol goes to the next provider of its own chain. */
+    while (pending.length > 0) {
+      const groups = new Map<QuoteProvider, Map<string, Work[]>>();
+      for (const w of pending) {
+        let blocking: QuoteAttempt | null = null;
+        let picked: QuoteProvider | null = null;
+        while (w.next < w.chain.length) {
+          const p = w.chain[w.next];
+          w.next += 1;
+          // A provider already failed for this symbol (settled or cooling) is passed over.
+          const { state, record } = attempts.state(p, w.item.symbol, periodOf(w.item), nowMs);
+          if (state === "clear") {
+            picked = p;
+            break;
+          }
+          if (
+            record !== null &&
+            (blocking === null ||
+              (instantMs(record.at) ?? -Infinity) > (instantMs(blocking.at) ?? -Infinity))
+          ) {
+            blocking = record;
+          }
+        }
+        if (picked !== null) {
+          let group = groups.get(picked);
+          if (group === undefined) {
+            group = new Map();
+            groups.set(picked, group);
+          }
+          const list = group.get(w.item.symbol);
+          if (list === undefined) group.set(w.item.symbol, [w]);
+          else list.push(w);
+        } else if (w.last !== null) {
           summary.failed.push({
-            commodityId: item.commodity.id,
-            provider,
-            code: err.code,
-            message: err.message,
+            commodityId: w.item.commodity.id,
+            provider: w.last.provider,
+            code: w.last.code,
+            message: w.last.message,
+          });
+        } else {
+          summary.skipped.push({
+            commodityId: w.item.commodity.id,
+            reason: "waiting",
+            ...(blocking !== null ? { code: blocking.code } : {}),
           });
         }
       }
-    };
 
-    const runProvider = async (
-      provider: QuoteProvider,
-      bySymbol: Map<string, DueItem[]>,
-    ): Promise<void> => {
-      for (const symbols of chunk([...bySymbol.keys()], MAX_SYMBOLS_PER_CALL)) {
-        let result: FetchResult;
-        try {
-          result = await port.fetch(provider, symbols);
-        } catch (e) {
-          const err = portErrorOf(e);
-          if (err.code === "book_read_only") throw new StopRefresh(err.code, err.message);
-          for (const s of symbols) {
-            attempts.record(provider, s, err.code, nowIso);
-            failItems(bySymbol.get(s) ?? [], provider, err);
+      const retry: Work[] = [];
+      const fail = (works: Work[], provider: QuoteProvider, err: QuotePortError): void => {
+        for (const w of works) {
+          w.last = { provider, code: err.code, message: err.message };
+          if (NO_NEXT_PROVIDER_CODES.has(err.code)) {
+            summary.failed.push({
+              commodityId: w.item.commodity.id,
+              provider,
+              code: err.code,
+              message: err.message,
+            });
+          } else {
+            retry.push(w);
           }
-          continue;
         }
-        const quotes = new Map(result.quotes.map((q) => [q.symbol.toUpperCase(), q]));
-        const failures = new Map(result.failures.map((f) => [f.symbol.toUpperCase(), f]));
-        for (const s of symbols) {
-          const items = bySymbol.get(s) ?? [];
-          const quote = quotes.get(s);
-          if (quote === undefined) {
-            const f = failures.get(s);
-            const err: QuotePortError = f
-              ? { code: f.code, message: f.message }
-              : { code: "bad_response", message: `The price service gave no answer for ${s}.` };
-            attempts.record(provider, s, err.code, nowIso);
-            failItems(items, provider, err);
+      };
+
+      for (const provider of QUOTE_PROVIDERS) {
+        const bySymbol = groups.get(provider);
+        if (bySymbol === undefined) continue;
+        for (const symbols of chunk([...bySymbol.keys()], MAX_SYMBOLS_PER_CALL)) {
+          let result: FetchResult;
+          try {
+            result = await port.fetch(provider, symbols);
+          } catch (e) {
+            const err = portErrorOf(e);
+            if (err.code === "book_read_only") throw new StopRefresh(err.code, err.message);
+            for (const s of symbols) {
+              attempts.record(provider, s, err.code, nowIso);
+              fail(bySymbol.get(s) ?? [], provider, err);
+            }
             continue;
           }
-          let converted = 0;
-          for (const item of items) {
-            try {
-              const { value, rounded } = decimalToScaled(quote.price, item.commodity.price_scale);
-              rows.push({
-                commodityId: item.commodity.id,
-                provider,
-                date: item.metal ? metalLocalDate(quote) : quote.date,
-                price: value,
-                rounded,
-              });
-              converted += 1;
-            } catch (e) {
-              summary.failed.push({
-                commodityId: item.commodity.id,
-                provider,
-                code: "bad_response",
-                message: e instanceof Error ? e.message : "The price could not be stored.",
-              });
+          const quotes = new Map(result.quotes.map((q) => [q.symbol.toUpperCase(), q]));
+          const failures = new Map(result.failures.map((f) => [f.symbol.toUpperCase(), f]));
+          for (const s of symbols) {
+            const works = bySymbol.get(s) ?? [];
+            const quote = quotes.get(s);
+            if (quote === undefined) {
+              const f = failures.get(s);
+              const err: QuotePortError = f
+                ? { code: f.code, message: f.message }
+                : { code: "bad_response", message: `The price service gave no answer for ${s}.` };
+              attempts.record(provider, s, err.code, nowIso);
+              fail(works, provider, err);
+              continue;
             }
+            let converted = 0;
+            for (const { item } of works) {
+              try {
+                const { value, rounded } = decimalToScaled(quote.price, item.commodity.price_scale);
+                rows.push({
+                  commodityId: item.commodity.id,
+                  provider,
+                  date: item.metal ? metalLocalDate(quote) : quote.date,
+                  price: value,
+                  rounded,
+                });
+                converted += 1;
+              } catch (e) {
+                summary.failed.push({
+                  commodityId: item.commodity.id,
+                  provider,
+                  code: "bad_response",
+                  message: e instanceof Error ? e.message : "The price could not be stored.",
+                });
+              }
+            }
+            if (converted > 0 || works.length === 0) attempts.clear(provider, s);
+            else attempts.record(provider, s, "bad_response", nowIso);
           }
-          if (converted > 0 || items.length === 0) attempts.clear(provider, s);
-          else attempts.record(provider, s, "bad_response", nowIso);
         }
       }
-    };
-
-    for (const provider of ["tiingo", "goldprice"] as const) {
-      const group = groups.get(provider);
-      if (group !== undefined) await runProvider(provider, group);
+      pending = retry;
     }
-    if (fallback.size > 0) await runProvider("alphavantage", fallback);
 
     // 5. Every upsert of the refresh in one transaction; only the live source's own row.
     if (rows.length > 0) {
@@ -745,6 +753,9 @@ async function runRefresh(
           provider: row.provider,
           date: row.date,
           rounded: row.rounded,
+          ...(row.provider === "yahoo" && metalIds.has(row.commodityId)
+            ? { futures: true as const }
+            : {}),
         });
       }
     }

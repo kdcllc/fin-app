@@ -76,13 +76,13 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Live prices" },
       {
         kind: "text",
-        text: "Live prices are off until you turn them on. When they are on, fin-app gets each weekday's closing price for stocks, ETFs and mutual funds from Tiingo after 8 PM Eastern, and spot prices for gold, silver, platinum and palladium from goldprice.dev, 15 minutes delayed and at most every 15 minutes. When one of them can't give a price, Alpha Vantage is asked instead (for stocks, funds, gold and silver).",
+        text: "Live prices are off until you turn them on. When they are on, fin-app gets each weekday's closing price for stocks, ETFs and mutual funds from Yahoo Finance after 8 PM Eastern, with CNBC as the backup and Tiingo only if you add its key. Gold, silver, platinum and palladium get spot prices from goldprice.dev, at most every 15 minutes, with Yahoo Finance futures as the backup (a futures price can differ slightly from the spot price). No keys are needed. The sources are free, unofficial public quote services that can change or stop working; a price you type always works and always wins.",
       },
       {
         kind: "steps",
         items: [
           "Open **Settings**, find the **Investments** card and, under **Live prices**, tick **Get live prices on this computer**. The card shows this once you have a brokerage account.",
-          "Get a free key from Tiingo, and from Alpha Vantage if you want the backup. goldprice.dev works without a key. Type each key in its box and click **Save key**.",
+          "Nothing to sign up for: the default sources need no key. If you like, type a Tiingo key (used after Yahoo Finance and CNBC) or a goldprice.dev key (raises the free limit) in its box and click **Save key**.",
           "Open **Securities and prices** and click a security. Set **Live price** to the service and check the **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal), then click **Save changes**. New securities start with the usual service for their kind while live prices are on for this computer, and Off otherwise.",
           "Open **Portfolio**. Prices refresh when the page opens and every 15 minutes while it stays open. Click **Refresh prices** to ask now; a line on the page says what was updated.",
         ],

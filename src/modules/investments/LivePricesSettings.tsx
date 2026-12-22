@@ -4,12 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Field, InlineAlert, TextInput } from "../../components";
-import {
-  QUOTE_PROVIDERS,
-  type KeyStatus,
-  type ProviderUsage,
-  type QuoteProvider,
-} from "../../core";
+import { QUOTE_PROVIDERS, type KeyStatus, type ProviderUsage } from "../../core";
 import {
   priceQuotesClearKey,
   priceQuotesKeyStatus,
@@ -26,10 +21,13 @@ import {
 } from "./live-prices";
 
 const NO_STORE =
-  "This computer has no password store, so keys can't be saved. goldprice.dev still works without a key.";
+  "This computer has no password store, so keys can't be saved. Prices still work without a key.";
+
+/** The providers that take an optional key (Yahoo Finance and CNBC take none). */
+const KEYED_PROVIDERS = ["tiingo", "goldprice"] as const;
 
 interface KeyRowProps {
-  provider: QuoteProvider;
+  provider: (typeof KEYED_PROVIDERS)[number];
   saved: boolean;
   storeAvailable: boolean;
   onChanged: () => Promise<void>;
@@ -116,6 +114,11 @@ function ProviderKeyRow({ provider, saved, storeAvailable, onChanged }: KeyRowPr
       </div>
     </div>
   );
+}
+
+/** Usage rows in `QUOTE_PROVIDERS` order. */
+function orderedUsage(usage: readonly ProviderUsage[]): ProviderUsage[] {
+  return QUOTE_PROVIDERS.flatMap((p) => usage.filter((u) => u.provider === p));
 }
 
 function UsageList({ providers }: { providers: readonly ProviderUsage[] }) {
@@ -206,13 +209,15 @@ export function LivePricesSettings() {
         }}
       />
       <p className="settings-note">
-        Only the ticker or metal symbol is sent. Keys stay in this computer's password store.
+        The default sources need no key. They are free public quote services that may change or stop
+        working; if that happens, typing a price still works. Only the ticker or metal symbol is
+        sent. Optional keys stay in this computer's password store.
       </p>
       {status !== null && !status.storeAvailable && (
         <InlineAlert tone="warning">{NO_STORE}</InlineAlert>
       )}
       {status !== null &&
-        QUOTE_PROVIDERS.map((p) => (
+        KEYED_PROVIDERS.map((p) => (
           <ProviderKeyRow
             key={p}
             provider={p}
@@ -221,7 +226,7 @@ export function LivePricesSettings() {
             onChanged={onKeyChanged}
           />
         ))}
-      {enabled === true && usage !== null && <UsageList providers={usage} />}
+      {enabled === true && usage !== null && <UsageList providers={orderedUsage(usage)} />}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
     </section>
   );

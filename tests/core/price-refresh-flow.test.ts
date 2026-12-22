@@ -64,7 +64,7 @@ function result(
     provider,
     quotes,
     failures,
-    usage: { provider, keyed: provider !== "goldprice", windows: [], blockedUntil: null },
+    usage: { provider, keyed: provider === "tiingo", windows: [], blockedUntil: null },
   };
 }
 
@@ -80,7 +80,7 @@ function notFound(symbol: string): QuoteFailure {
 function flowPort() {
   const keys: KeyStatus = {
     storeAvailable: true,
-    keys: { tiingo: true, goldprice: false, alphavantage: true },
+    keys: { tiingo: false, goldprice: false },
   };
   const state: { respond: Respond; throwCode: string | null } = {
     respond: (provider) => result(provider, []),
@@ -190,10 +190,10 @@ describe("live prices flow", () => {
     await buy(efgh, 25_500_000, 51_000); // 25.5 sh for 510.00
     await buy(gold, 2 * SH, 400_000); // 2 oz for 4,000.00
 
-    // ---- 2. Live price settings: Tiingo for both securities, goldprice.dev for gold (XAU).
-    await book().repos.commodities.update(abcd.id, { quote_source: "tiingo" });
+    // ---- 2. Live price settings: Yahoo Finance for both securities, goldprice.dev for gold (XAU).
+    await book().repos.commodities.update(abcd.id, { quote_source: "yahoo" });
     await book().repos.commodities.update(efgh.id, {
-      quote_source: "tiingo",
+      quote_source: "yahoo",
       quote_symbol: "efgh",
     });
     await book().repos.commodities.update(gold.id, {
@@ -203,7 +203,7 @@ describe("live prices flow", () => {
 
     // ---- 3. Tuesday 21:00 ET: three rows with their sources, scaled prices and fetched_at.
     state.respond = (provider) => {
-      if (provider === "tiingo") {
+      if (provider === "yahoo") {
         return result(provider, [
           q("ABCD", "123.45", "2026-12-22"),
           q("EFGH", "20.1234", "2026-12-22"),
@@ -216,7 +216,7 @@ describe("live prices flow", () => {
     expect(s3.stopped).toBeNull();
     expect(s3.failed).toEqual([]);
     expect(calls()).toEqual([
-      ["tiingo", ["ABCD", "EFGH"]],
+      ["yahoo", ["ABCD", "EFGH"]],
       ["goldprice", ["XAU"]],
     ]);
     const tueFetched = "2026-12-23T02:00:00.000Z";
@@ -227,10 +227,10 @@ describe("live prices flow", () => {
       fetched_at: r.fetched_at,
     });
     expect((await rowsOf(abcd)).map(pick)).toEqual([
-      { date: "2026-12-22", price: 123_450_000, source: "tiingo", fetched_at: tueFetched },
+      { date: "2026-12-22", price: 123_450_000, source: "yahoo", fetched_at: tueFetched },
     ]);
     expect((await rowsOf(efgh)).map(pick)).toEqual([
-      { date: "2026-12-22", price: 20_123_400, source: "tiingo", fetched_at: tueFetched },
+      { date: "2026-12-22", price: 20_123_400, source: "yahoo", fetched_at: tueFetched },
     ]);
     expect((await rowsOf(gold)).map(pick)).toEqual([
       { date: "2026-12-22", price: 2_650_500_000, source: "goldprice", fetched_at: tueFetched },
@@ -259,7 +259,7 @@ describe("live prices flow", () => {
       source: "manual",
     });
     state.respond = (provider) => {
-      if (provider === "tiingo") {
+      if (provider === "yahoo") {
         return result(provider, [q("ABCD", "125", "2026-12-23"), q("EFGH", "20.5", "2026-12-23")]);
       }
       return result(provider, [q("XAU", "2660", "2026-12-24", "2026-12-24T01:58:00Z")]);
@@ -267,13 +267,13 @@ describe("live prices flow", () => {
     reset();
     const s4 = await refreshPrices(book().repos, port, { now: WED_2100_ET });
     expect(s4.updated.map((u) => [u.commodityId, u.provider, u.date])).toEqual([
-      [abcd.id, "tiingo", "2026-12-23"],
-      [efgh.id, "tiingo", "2026-12-23"],
+      [abcd.id, "yahoo", "2026-12-23"],
+      [efgh.id, "yahoo", "2026-12-23"],
       [gold.id, "goldprice", "2026-12-23"],
     ]);
     const abcdWed = (await rowsOf(abcd)).filter((r) => r.date === "2026-12-23");
     expect(abcdWed.find((r) => r.source === "manual")).toEqual(manual);
-    expect(abcdWed.find((r) => r.source === "tiingo")?.price).toBe(125_000_000);
+    expect(abcdWed.find((r) => r.source === "yahoo")?.price).toBe(125_000_000);
     const wed = await holdings(book().repos, { accountId: account.id, asOf: "2026-12-23" });
     expect(wed.find((p) => p.commodity.id === abcd.id)?.price?.source).toBe("manual");
     expect(valueOf(wed, abcd)).toBe(124_000); // 10 x 124.00, not 10 x 125.00
@@ -299,17 +299,17 @@ describe("live prices flow", () => {
     expect(goldWed?.price).toBe(2_661_250_000);
     expect(goldWed?.fetched_at).toBe("2026-12-24T02:16:00.000Z");
 
-    // ---- 6 and 6a. Thursday: Tiingo does not know EFGH or IJKL; Alpha Vantage knows only EFGH.
-    await book().repos.commodities.update(ijkl.id, { quote_source: "tiingo" });
+    // ---- 6 and 6a. Thursday: Yahoo Finance does not know EFGH or IJKL; CNBC knows only EFGH.
+    await book().repos.commodities.update(ijkl.id, { quote_source: "yahoo" });
     state.respond = (provider) => {
-      if (provider === "tiingo") {
+      if (provider === "yahoo") {
         return result(
           provider,
           [q("ABCD", "126", "2026-12-24")],
           [notFound("EFGH"), notFound("IJKL")],
         );
       }
-      if (provider === "alphavantage") {
+      if (provider === "cnbc") {
         return result(provider, [q("EFGH", "20.75", "2026-12-24")], [notFound("IJKL")]);
       }
       return result(provider, [q("XAU", "2655", "2026-12-25", "2026-12-25T01:57:00Z")]);
@@ -317,16 +317,16 @@ describe("live prices flow", () => {
     reset();
     const s6 = await refreshPrices(book().repos, port, { now: THU_2100_ET });
     expect(calls()).toEqual([
-      ["tiingo", ["ABCD", "EFGH", "IJKL"]],
+      ["yahoo", ["ABCD", "EFGH", "IJKL"]],
       ["goldprice", ["XAU"]],
-      ["alphavantage", ["EFGH", "IJKL"]],
+      ["cnbc", ["EFGH", "IJKL"]],
     ]);
     const efghThu = (await rowsOf(efgh)).filter((r) => r.date === "2026-12-24");
-    expect(efghThu.map((r) => [r.source, r.price])).toEqual([["alphavantage", 20_750_000]]);
+    expect(efghThu.map((r) => [r.source, r.price])).toEqual([["cnbc", 20_750_000]]);
     expect(s6.failed).toEqual([
       {
         commodityId: ijkl.id,
-        provider: "alphavantage",
+        provider: "cnbc",
         code: "not_found",
         message: "Invented: IJKL is not known.",
       },
@@ -342,9 +342,9 @@ describe("live prices flow", () => {
       reason: "waiting",
       code: "not_found",
     });
-    // Friday's close: Tiingo is asked for IJKL again and now knows it.
+    // Friday's close: Yahoo Finance is asked for IJKL again and now knows it.
     state.respond = (provider) => {
-      if (provider === "tiingo") {
+      if (provider === "yahoo") {
         return result(provider, [
           q("ABCD", "127", "2026-12-25"),
           q("EFGH", "21", "2026-12-25"),
@@ -355,9 +355,9 @@ describe("live prices flow", () => {
     };
     reset();
     await refreshPrices(book().repos, port, { now: FRI_2100_ET });
-    expect(calls()[0]).toEqual(["tiingo", ["ABCD", "EFGH", "IJKL"]]);
+    expect(calls()[0]).toEqual(["yahoo", ["ABCD", "EFGH", "IJKL"]]);
     expect((await rowsOf(ijkl)).map((r) => [r.date, r.source, r.price])).toEqual([
-      ["2026-12-25", "tiingo", 15_250_000],
+      ["2026-12-25", "yahoo", 15_250_000],
     ]);
 
     // ---- 7. Monday: the free limit is used up. Nothing is written; Friday's prices stay.
@@ -405,10 +405,10 @@ describe("live prices flow", () => {
       name: "Mnop Invented Corp",
       symbol: "MNOP",
       price_scale: 100,
-      quote_source: "tiingo",
+      quote_source: "yahoo",
     });
     state.respond = (provider, symbols) => {
-      if (provider === "tiingo") {
+      if (provider === "yahoo") {
         return result(
           provider,
           symbols.map((s) => q(s, s === "MNOP" ? "12.345" : "30", "2026-12-30")),
@@ -423,13 +423,13 @@ describe("live prices flow", () => {
     const s9 = await refreshPrices(book().repos, port, { now: WED2_2100_ET });
     expect(s9.updated.find((u) => u.commodityId === mnop.id)).toEqual({
       commodityId: mnop.id,
-      provider: "tiingo",
+      provider: "yahoo",
       date: "2026-12-30",
       rounded: true,
     });
     expect(s9.updated.find((u) => u.commodityId === abcd.id)?.rounded).toBe(false);
     expect((await rowsOf(mnop)).map((r) => [r.date, r.source, r.price])).toEqual([
-      ["2026-12-30", "tiingo", 1235],
+      ["2026-12-30", "yahoo", 1235],
     ]);
   });
 });

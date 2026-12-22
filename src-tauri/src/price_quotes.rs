@@ -1,8 +1,9 @@
 //! Live price quotes (phase 2 of the investment module).
 //!
-//! The only place fin-app talks to a price service: Tiingo (daily closes of stocks, ETFs and
-//! mutual funds), goldprice.dev (gold, silver, platinum and palladium spot) and Alpha Vantage
-//! (the fallback). Every request goes through an injected [`QuoteFetcher`]; every quote number
+//! The only place fin-app talks to a price service: Yahoo Finance and CNBC (keyless; stocks,
+//! ETFs and mutual funds, and for Yahoo the metals through futures), Tiingo (daily closes, key
+//! required) and goldprice.dev (gold, silver, platinum and palladium spot, key optional).
+//! Every request goes through an injected [`QuoteFetcher`]; every quote number
 //! is read from the raw JSON text into an exact decimal string (never through `f64`); a
 //! per-computer [`UsageLedger`] keeps each provider inside its free tier across restarts; API
 //! keys live in the operating system's password store (`outlook_store`).
@@ -11,7 +12,6 @@
 //! `price_quotes_set_key`, `price_quotes_clear_key`, `price_quotes_fetch`,
 //! `price_quotes_usage`. Nothing here logs, and no message holds a key, a URL or response text.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -30,7 +30,8 @@ use crate::outlook_store::{KeyringStore, SecretStore, StoreError};
 /// Fixed hosts; nothing else is ever requested.
 pub const TIINGO_HOST: &str = "api.tiingo.com";
 pub const GOLDPRICE_HOST: &str = "api.goldprice.dev";
-pub const ALPHAVANTAGE_HOST: &str = "www.alphavantage.co";
+pub const YAHOO_HOST: &str = "query1.finance.yahoo.com";
+pub const CNBC_HOST: &str = "quote.cnbc.com";
 
 /// Largest response body read, in bytes; a larger one is `bad_response`.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -38,6 +39,8 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const MAX_SYMBOLS: usize = 50;
 /// The metal symbols, priced per troy ounce in US dollars.
 pub const METALS: [&str; 4] = ["XAU", "XAG", "XPT", "XPD"];
+/// Most symbols in one CNBC request.
+pub const CNBC_BATCH: usize = 10;
 /// File name of the usage ledger in `app_local_data_dir()`.
 pub const USAGE_FILE: &str = "price-quotes-usage.json";
 
@@ -56,45 +59,49 @@ const MAX_RETRY_AFTER_SECS: u64 = 31 * DAY;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
+    Yahoo,
+    Cnbc,
     Tiingo,
     Goldprice,
-    Alphavantage,
 }
 
 impl Provider {
     /// Fixed order of `price_quotes_usage` rows.
-    pub const ALL: [Provider; 3] = [
+    pub const ALL: [Provider; 4] = [
+        Provider::Yahoo,
+        Provider::Cnbc,
         Provider::Tiingo,
         Provider::Goldprice,
-        Provider::Alphavantage,
     ];
 
     fn parse(id: &str) -> Result<Self, QuoteError> {
         match id {
+            "yahoo" => Ok(Self::Yahoo),
+            "cnbc" => Ok(Self::Cnbc),
             "tiingo" => Ok(Self::Tiingo),
             "goldprice" => Ok(Self::Goldprice),
-            "alphavantage" => Ok(Self::Alphavantage),
             _ => Err(QuoteError::with_message(
                 ErrorCode::InvalidInput,
-                "The price service must be tiingo, goldprice or alphavantage.",
+                "The price service must be yahoo, cnbc, tiingo or goldprice.",
             )),
         }
     }
 
     fn label(self) -> &'static str {
         match self {
+            Self::Yahoo => "Yahoo Finance",
+            Self::Cnbc => "CNBC",
             Self::Tiingo => "Tiingo",
             Self::Goldprice => "goldprice.dev",
-            Self::Alphavantage => "Alpha Vantage",
         }
     }
 
-    /// Entry name in the password store (service `fin-app`).
-    pub fn key_entry(self) -> &'static str {
+    /// Entry name in the password store (service `fin-app`); `None` for the keyless services.
+    pub fn key_entry(self) -> Option<&'static str> {
         match self {
-            Self::Tiingo => "price-quotes.tiingo",
-            Self::Goldprice => "price-quotes.goldprice",
-            Self::Alphavantage => "price-quotes.alphavantage",
+            Self::Yahoo | Self::Cnbc => None,
+            Self::Tiingo => Some("price-quotes.tiingo"),
+            Self::Goldprice => Some("price-quotes.goldprice"),
         }
     }
 }
@@ -261,7 +268,6 @@ pub struct FetchResult {
 pub struct KeyFlags {
     pub tiingo: bool,
     pub goldprice: bool,
-    pub alphavantage: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,10 +321,6 @@ fn next_month_start(t: u64) -> u64 {
     let (y, m, _) = civil(t);
     let (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
     days_from_civil(y, m, 1) as u64 * DAY
-}
-
-fn next_day_start(t: u64) -> u64 {
-    (t / DAY + 1) * DAY
 }
 
 fn rfc3339(t: u64) -> String {
@@ -535,8 +537,7 @@ impl Default for ReqwestFetcher {
     }
 }
 
-/// Maps a transport error to a code only: its `Display` can include the URL, and the Alpha
-/// Vantage URL carries the key.
+/// Maps a transport error to a code only: its `Display` can include the URL.
 fn net_error(e: &reqwest::Error) -> NetError {
     if e.is_connect() || e.is_timeout() || e.is_request() {
         NetError::Offline
@@ -612,13 +613,43 @@ fn goldprice_request(key: Option<&str>) -> Result<HttpGet, QuoteError> {
     Ok(HttpGet { url, headers })
 }
 
-fn alphavantage_request(function: &str, symbol: &str, key: &str) -> Result<HttpGet, QuoteError> {
-    let mut url = base_url(ALPHAVANTAGE_HOST)?;
-    url.set_path("query");
+/// The Yahoo symbol of a request symbol: the four metals go through their futures.
+fn yahoo_symbol(symbol: &str) -> String {
+    match symbol {
+        "XAU" => "GC=F".to_string(),
+        "XAG" => "SI=F".to_string(),
+        "XPT" => "PL=F".to_string(),
+        "XPD" => "PA=F".to_string(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
+fn yahoo_request(symbol: &str) -> Result<HttpGet, QuoteError> {
+    let mut url = base_url(YAHOO_HOST)?;
+    url.path_segments_mut()
+        .map_err(|_| QuoteError::new(ErrorCode::Failed))?
+        .extend(["v8", "finance", "chart", &yahoo_symbol(symbol)]);
     url.query_pairs_mut()
-        .append_pair("function", function)
-        .append_pair("symbol", &symbol.to_ascii_uppercase())
-        .append_pair("apikey", key);
+        .append_pair("range", "5d")
+        .append_pair("interval", "1d");
+    Ok(HttpGet {
+        url,
+        headers: vec![],
+    })
+}
+
+fn cnbc_request(symbols: &[String]) -> Result<HttpGet, QuoteError> {
+    let mut url = base_url(CNBC_HOST)?;
+    url.set_path("quote-html-webservice/restQuote/symbolType/symbol");
+    let list: Vec<String> = symbols.iter().map(|s| s.to_ascii_uppercase()).collect();
+    url.query_pairs_mut()
+        .append_pair("symbols", &list.join("|"))
+        .append_pair("requestMethod", "itv")
+        .append_pair("noform", "1")
+        .append_pair("partnerId", "2")
+        .append_pair("fund", "1")
+        .append_pair("exthrs", "1")
+        .append_pair("output", "json");
     Ok(HttpGet {
         url,
         headers: vec![],
@@ -651,7 +682,8 @@ fn validate_symbols(provider: Provider, symbols: &[String]) -> Result<Vec<String
         let ok = match provider {
             Provider::Goldprice => is_metal(s),
             Provider::Tiingo => valid_security(s),
-            Provider::Alphavantage => is_metal(s) || valid_security(s),
+            Provider::Cnbc => valid_security(s) && !is_metal(s),
+            Provider::Yahoo => is_metal(s) || valid_security(s),
         };
         if !ok {
             return Err(invalid());
@@ -679,10 +711,9 @@ enum Parsed {
     RateLimited(u64),
 }
 
-fn retry_until(provider: Provider, retry_after: Option<u64>, now: u64) -> u64 {
+fn retry_until(retry_after: Option<u64>, now: u64) -> u64 {
     match retry_after {
         Some(s) => now.saturating_add(s.min(MAX_RETRY_AFTER_SECS)),
-        None if provider == Provider::Alphavantage => next_day_start(now),
         None => now + DEFAULT_BLOCK_SECS,
     }
 }
@@ -698,9 +729,7 @@ fn parse_tiingo(symbol: &str, reply: &HttpReply, now: u64) -> Parsed {
         200 => {}
         400 | 404 => return Parsed::Fail(FailureCode::NotFound),
         401 | 403 => return Parsed::Unauthorized,
-        429 => {
-            return Parsed::RateLimited(retry_until(Provider::Tiingo, reply.retry_after_secs, now))
-        }
+        429 => return Parsed::RateLimited(retry_until(reply.retry_after_secs, now)),
         _ => return Parsed::Fail(FailureCode::BadResponse),
     }
     let Ok(rows) = serde_json::from_str::<Vec<TiingoRow>>(&reply.body) else {
@@ -763,7 +792,6 @@ fn parse_goldprice(
         403 => return all(FailureCode::NotAvailable),
         429 => {
             return Err(GoldStop::RateLimited(retry_until(
-                Provider::Goldprice,
                 reply.retry_after_secs,
                 now,
             )))
@@ -807,89 +835,164 @@ fn parse_goldprice(
     Ok(results)
 }
 
-type JsonObject = BTreeMap<String, Box<RawValue>>;
-
-fn json_object(raw: &str) -> Option<JsonObject> {
-    serde_json::from_str(raw).ok()
+#[derive(Deserialize)]
+struct YahooEnvelope {
+    chart: YahooChart,
 }
 
-fn json_string(raw: &RawValue) -> Option<String> {
-    serde_json::from_str(raw.get()).ok()
+#[derive(Deserialize)]
+struct YahooChart {
+    result: Option<Vec<YahooResult>>,
+    error: Option<Box<RawValue>>,
 }
 
-fn parse_alphavantage(symbol: &str, reply: &HttpReply, now: u64) -> Parsed {
+#[derive(Deserialize)]
+struct YahooResult {
+    meta: YahooMeta,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct YahooMeta {
+    currency: Option<String>,
+    regular_market_price: Option<Box<RawValue>>,
+    regular_market_time: Option<i64>,
+    gmtoffset: Option<i64>,
+}
+
+fn parse_yahoo(symbol: &str, reply: &HttpReply, now: u64) -> Parsed {
     match reply.status {
         200 => {}
-        401 | 403 => return Parsed::Unauthorized,
-        429 => {
-            return Parsed::RateLimited(retry_until(
-                Provider::Alphavantage,
-                reply.retry_after_secs,
-                now,
-            ))
-        }
+        404 => return Parsed::Fail(FailureCode::NotFound),
+        429 => return Parsed::RateLimited(retry_until(reply.retry_after_secs, now)),
         _ => return Parsed::Fail(FailureCode::BadResponse),
     }
-    let Some(top) = json_object(&reply.body) else {
+    let Ok(envelope) = serde_json::from_str::<YahooEnvelope>(&reply.body) else {
         return Parsed::Fail(FailureCode::BadResponse);
     };
-    if top.contains_key("Information") || top.contains_key("Note") {
-        return Parsed::RateLimited(next_day_start(now));
-    }
-    if top.contains_key("Error Message") {
+    if envelope.chart.error.is_some() {
         return Parsed::Fail(FailureCode::NotFound);
     }
-    let quote = |price: String, date: String, as_of: Option<String>| {
-        Parsed::Quote(Quote {
-            symbol: symbol.to_string(),
-            price,
-            date,
-            as_of,
-        })
-    };
-    if is_metal(symbol) {
-        // `price` at the top level or one object level down; `timestamp` beside it.
-        let holder = if top.contains_key("price") {
-            Some(top)
-        } else {
-            top.values()
-                .filter_map(|v| json_object(v.get()))
-                .find(|o| o.contains_key("price"))
-        };
-        let Some(holder) = holder else {
-            return Parsed::Fail(FailureCode::BadResponse);
-        };
-        let price = match read_price(holder.get("price").map(|b| &**b)) {
-            Ok(p) => p,
-            Err(code) => return Parsed::Fail(code),
-        };
-        let stamp = holder
-            .get("timestamp")
-            .and_then(|t| json_string(t))
-            .filter(|t| date_prefix(t).is_some());
-        return match stamp {
-            Some(at) => quote(price, at[..10].to_string(), Some(at)),
-            None => quote(price, utc_date(now), None),
-        };
-    }
-    let Some(global) = top.get("Global Quote").and_then(|g| json_object(g.get())) else {
-        return Parsed::Fail(FailureCode::BadResponse);
-    };
-    if global.is_empty() {
+    let Some(result) = envelope.chart.result.and_then(|r| r.into_iter().next()) else {
         return Parsed::Fail(FailureCode::NotFound);
+    };
+    let meta = result.meta;
+    if meta.currency.as_deref() != Some("USD") {
+        return Parsed::Fail(FailureCode::NotAvailable);
     }
-    let price = match read_price(global.get("05. price").map(|b| &**b)) {
+    let price = match read_price(meta.regular_market_price.as_deref()) {
         Ok(p) => p,
         Err(code) => return Parsed::Fail(code),
     };
-    let Some(date) = global
-        .get("07. latest trading day")
-        .and_then(|d| json_string(d))
-        .filter(|d| valid_date(d))
-    else {
+    let Some(time) = meta.regular_market_time.and_then(|t| u64::try_from(t).ok()) else {
         return Parsed::Fail(FailureCode::BadResponse);
     };
-    quote(price, date, None)
+    // The exchange-local calendar day: the quote time moved by the exchange's UTC offset.
+    let local = i64::try_from(time)
+        .ok()
+        .and_then(|t| t.checked_add(meta.gmtoffset.unwrap_or(0)))
+        .and_then(|t| u64::try_from(t).ok());
+    let Some(local) = local else {
+        return Parsed::Fail(FailureCode::BadResponse);
+    };
+    Parsed::Quote(Quote {
+        symbol: symbol.to_string(),
+        price,
+        date: utc_date(local),
+        as_of: Some(rfc3339(time)),
+    })
+}
+
+#[derive(Deserialize)]
+struct CnbcEnvelope {
+    #[serde(rename = "FormattedQuoteResult")]
+    result: CnbcResult,
+}
+
+#[derive(Deserialize)]
+struct CnbcResult {
+    #[serde(rename = "FormattedQuote")]
+    quotes: Option<Box<RawValue>>,
+}
+
+#[derive(Deserialize)]
+struct CnbcItem {
+    symbol: Option<String>,
+    code: Option<Box<RawValue>>,
+    last: Option<Box<RawValue>>,
+    last_time: Option<String>,
+    #[serde(rename = "currencyCode")]
+    currency_code: Option<String>,
+}
+
+/// One CNBC answer for the symbols of one request, in the order asked; `Err` is the unix
+/// time a 429 blocks the provider until.
+fn parse_cnbc(
+    symbols: &[String],
+    reply: &HttpReply,
+    now: u64,
+) -> Result<Vec<Result<Quote, FailureCode>>, u64> {
+    let all = |code: FailureCode| Ok(symbols.iter().map(|_| Err(code)).collect());
+    match reply.status {
+        200 => {}
+        429 => return Err(retry_until(reply.retry_after_secs, now)),
+        _ => return all(FailureCode::BadResponse),
+    }
+    let Ok(envelope) = serde_json::from_str::<CnbcEnvelope>(&reply.body) else {
+        return all(FailureCode::BadResponse);
+    };
+    // One symbol may come back as a bare object instead of a list.
+    let items = envelope.result.quotes.and_then(|raw| {
+        serde_json::from_str::<Vec<CnbcItem>>(raw.get())
+            .or_else(|_| serde_json::from_str::<CnbcItem>(raw.get()).map(|i| vec![i]))
+            .ok()
+    });
+    let Some(items) = items else {
+        return all(FailureCode::BadResponse);
+    };
+    Ok(symbols
+        .iter()
+        .map(|symbol| {
+            let item = items.iter().find(|i| {
+                i.symbol
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(symbol))
+            });
+            let Some(item) = item else {
+                return Err(FailureCode::NoPrice);
+            };
+            let code_zero = item.code.as_deref().is_none_or(|c| {
+                let c = c.get().trim();
+                c.trim_matches('"') == "0"
+            });
+            if !code_zero {
+                return Err(FailureCode::NotFound);
+            }
+            if item.currency_code.as_deref() != Some("USD") {
+                return Err(FailureCode::NotAvailable);
+            }
+            let price = match item.last.as_deref() {
+                None => return Err(FailureCode::NoPrice),
+                Some(raw) => {
+                    normalize_decimal(&raw.get().replace(',', "")).map_err(|e| match e {
+                        PriceError::NoPrice => FailureCode::NoPrice,
+                        PriceError::Bad => FailureCode::BadResponse,
+                    })?
+                }
+            };
+            let date = item
+                .last_time
+                .as_deref()
+                .filter(|d| valid_date(d))
+                .ok_or(FailureCode::BadResponse)?;
+            Ok(Quote {
+                symbol: symbol.clone(),
+                price,
+                date: date.to_string(),
+                as_of: None,
+            })
+        })
+        .collect())
 }
 
 // ------------------------------------------------------------------ budget ledger
@@ -910,12 +1013,16 @@ struct ProviderLog {
     symbols: Vec<String>,
 }
 
+/// Missing entries are empty and unknown ones (a provider this build no longer knows) are
+/// ignored, so an older ledger file still loads.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 struct LedgerData {
     version: u32,
     tiingo: ProviderLog,
     goldprice: ProviderLog,
-    alphavantage: ProviderLog,
+    yahoo: ProviderLog,
+    cnbc: ProviderLog,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -962,14 +1069,22 @@ const GOLD_KEYED_LIMITS: [Limit; 2] = [
     lim("minute", Span::Rolling(MINUTE), Count::All, 10),
     lim("month", Span::Month, Count::Keyed, 5_000),
 ];
-const ALPHAVANTAGE_LIMITS: [Limit; 1] = [lim("day", Span::Rolling(DAY), Count::All, 25)];
+const YAHOO_LIMITS: [Limit; 2] = [
+    lim("hour", Span::Rolling(HOUR), Count::All, 60),
+    lim("day", Span::Rolling(DAY), Count::All, 500),
+];
+const CNBC_LIMITS: [Limit; 2] = [
+    lim("hour", Span::Rolling(HOUR), Count::All, 30),
+    lim("day", Span::Rolling(DAY), Count::All, 300),
+];
 
 fn limits(provider: Provider, keyed: bool) -> &'static [Limit] {
     match provider {
         Provider::Tiingo => &TIINGO_LIMITS,
         Provider::Goldprice if keyed => &GOLD_KEYED_LIMITS,
         Provider::Goldprice => &GOLD_KEYLESS_LIMITS,
-        Provider::Alphavantage => &ALPHAVANTAGE_LIMITS,
+        Provider::Yahoo => &YAHOO_LIMITS,
+        Provider::Cnbc => &CNBC_LIMITS,
     }
 }
 
@@ -1025,7 +1140,8 @@ impl UsageLedger {
         match provider {
             Provider::Tiingo => &self.data.tiingo,
             Provider::Goldprice => &self.data.goldprice,
-            Provider::Alphavantage => &self.data.alphavantage,
+            Provider::Yahoo => &self.data.yahoo,
+            Provider::Cnbc => &self.data.cnbc,
         }
     }
 
@@ -1033,7 +1149,8 @@ impl UsageLedger {
         match provider {
             Provider::Tiingo => &mut self.data.tiingo,
             Provider::Goldprice => &mut self.data.goldprice,
-            Provider::Alphavantage => &mut self.data.alphavantage,
+            Provider::Yahoo => &mut self.data.yahoo,
+            Provider::Cnbc => &mut self.data.cnbc,
         }
     }
 
@@ -1203,7 +1320,9 @@ async fn store_call<T: Send + 'static>(
 }
 
 async fn read_key(store: &Arc<dyn SecretStore>, provider: Provider) -> Result<KeyRead, QuoteError> {
-    let entry = provider.key_entry();
+    let Some(entry) = provider.key_entry() else {
+        return Ok(KeyRead::Missing);
+    };
     match store_call(store, move |s| s.get(entry)).await? {
         Ok(Some(bytes)) => Ok(match String::from_utf8(bytes) {
             Ok(k) if !k.trim().is_empty() => KeyRead::Key(k.trim().to_string()),
@@ -1235,14 +1354,21 @@ fn checked_key(key: &str) -> Result<String, QuoteError> {
     }
 }
 
+/// The password-store entry of a provider that takes a key; the keyless ones are refused.
+fn keyed_entry(provider: Provider) -> Result<&'static str, QuoteError> {
+    provider
+        .key_entry()
+        .ok_or_else(|| QuoteError::new(ErrorCode::InvalidInput))
+}
+
 pub(crate) async fn set_key_with(
     state: &PriceQuotesState,
     provider: &str,
     key: &str,
 ) -> Result<(), QuoteError> {
     let provider = Provider::parse(provider)?;
+    let entry = keyed_entry(provider)?;
     let key = checked_key(key)?;
-    let entry = provider.key_entry();
     store_call(&state.store, move |s| s.set(entry, key.as_bytes()))
         .await?
         .map_err(store_error)
@@ -1253,7 +1379,7 @@ pub(crate) async fn clear_key_with(
     provider: &str,
 ) -> Result<(), QuoteError> {
     let provider = Provider::parse(provider)?;
-    let entry = provider.key_entry();
+    let entry = keyed_entry(provider)?;
     store_call(&state.store, move |s| s.delete(entry))
         .await?
         .map_err(store_error)
@@ -1262,6 +1388,9 @@ pub(crate) async fn clear_key_with(
 pub(crate) async fn key_status_with(state: &PriceQuotesState) -> Result<KeyStatus, QuoteError> {
     let mut keys = KeyFlags::default();
     for provider in Provider::ALL {
+        if provider.key_entry().is_none() {
+            continue;
+        }
         let set = match read_key(&state.store, provider).await? {
             KeyRead::Key(_) => true,
             KeyRead::Missing => false,
@@ -1275,7 +1404,7 @@ pub(crate) async fn key_status_with(state: &PriceQuotesState) -> Result<KeyStatu
         match provider {
             Provider::Tiingo => keys.tiingo = set,
             Provider::Goldprice => keys.goldprice = set,
-            Provider::Alphavantage => keys.alphavantage = set,
+            Provider::Yahoo | Provider::Cnbc => {}
         }
     }
     Ok(KeyStatus {
@@ -1390,41 +1519,34 @@ impl Batch {
     }
 }
 
-/// Tiingo and Alpha Vantage: one request per symbol. The clock is read again for every
-/// request, so each one is checked and recorded at its own time.
+/// Tiingo (with its key) and Yahoo (keyless): one request per symbol. The clock is read again
+/// for every request, so each one is checked and recorded at its own time.
 async fn run_per_symbol(
     provider: Provider,
     fetcher: &dyn QuoteFetcher,
     ledger: &mut UsageLedger,
     symbols: &[String],
-    key: &str,
+    key: Option<&str>,
     clock: Clock<'_>,
 ) -> Result<Batch, QuoteError> {
     let mut batch = Batch::default();
     let mut sent_any = false;
     for (i, symbol) in symbols.iter().enumerate() {
         let now = clock();
-        let (req, budget_symbol) = match provider {
-            Provider::Tiingo => (
+        let (req, budget_symbol) = match (provider, key) {
+            (Provider::Tiingo, Some(key)) => (
                 tiingo_request(symbol, key)?,
                 Some(symbol.to_ascii_lowercase()),
             ),
-            Provider::Alphavantage if matches!(symbol.as_str(), "XPT" | "XPD") => {
-                batch.fail(provider, symbol, FailureCode::NotAvailable);
-                continue;
-            }
-            Provider::Alphavantage if is_metal(symbol) => {
-                (alphavantage_request("GOLD_SILVER_SPOT", symbol, key)?, None)
-            }
-            Provider::Alphavantage => (alphavantage_request("GLOBAL_QUOTE", symbol, key)?, None),
-            Provider::Goldprice => return Err(QuoteError::new(ErrorCode::Failed)),
+            (Provider::Yahoo, _) => (yahoo_request(symbol)?, None),
+            _ => return Err(QuoteError::new(ErrorCode::Failed)),
         };
         let answered_before = sent_any;
         match gated_get(
             ledger,
             fetcher,
             provider,
-            true,
+            key.is_some(),
             budget_symbol.as_deref(),
             req,
             now,
@@ -1447,7 +1569,7 @@ async fn run_per_symbol(
                 sent_any = true;
                 let parsed = match provider {
                     Provider::Tiingo => parse_tiingo(symbol, &reply, now),
-                    _ => parse_alphavantage(symbol, &reply, now),
+                    _ => parse_yahoo(symbol, &reply, now),
                 };
                 match parsed {
                     Parsed::Quote(q) => batch.quotes.push(q),
@@ -1463,6 +1585,66 @@ async fn run_per_symbol(
                             ));
                         }
                         batch.exhaust(provider, &symbols[i..]);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(batch)
+}
+
+/// CNBC: one request for up to [`CNBC_BATCH`] symbols; each request counts against the budget.
+async fn run_cnbc(
+    fetcher: &dyn QuoteFetcher,
+    ledger: &mut UsageLedger,
+    symbols: &[String],
+    clock: Clock<'_>,
+) -> Result<Batch, QuoteError> {
+    let provider = Provider::Cnbc;
+    let mut batch = Batch::default();
+    let mut sent_any = false;
+    for (n, chunk) in symbols.chunks(CNBC_BATCH).enumerate() {
+        let start = n * CNBC_BATCH;
+        let now = clock();
+        let req = cnbc_request(chunk)?;
+        let answered_before = sent_any;
+        match gated_get(ledger, fetcher, provider, false, None, req, now).await {
+            Gate::Refused(wait) => {
+                if !sent_any {
+                    return Err(QuoteError::waiting(ErrorCode::BudgetExhausted, wait));
+                }
+                batch.exhaust(provider, &symbols[start..]);
+                break;
+            }
+            Gate::Net(NetError::BadResponse) => {
+                sent_any = true;
+                for symbol in chunk {
+                    batch.fail(provider, symbol, FailureCode::BadResponse);
+                }
+            }
+            Gate::Net(e) => return Err(net_command_error(e)),
+            Gate::Reply(reply) => {
+                sent_any = true;
+                match parse_cnbc(chunk, &reply, now) {
+                    Ok(results) => {
+                        for (symbol, result) in chunk.iter().zip(results) {
+                            match result {
+                                Ok(q) => batch.quotes.push(q),
+                                Err(code) => batch.fail(provider, symbol, code),
+                            }
+                        }
+                    }
+                    Err(until) => {
+                        ledger.block(provider, until);
+                        let _ = ledger.save();
+                        if !answered_before {
+                            return Err(QuoteError::waiting(
+                                ErrorCode::RateLimited,
+                                until.saturating_sub(now),
+                            ));
+                        }
+                        batch.exhaust(provider, &symbols[start..]);
                         break;
                     }
                 }
@@ -1535,8 +1717,11 @@ pub(crate) async fn fetch_checked(
     let symbols = validate_symbols(provider, symbols)?;
     let key = match (provider, read_key(&state.store, provider).await?) {
         (_, KeyRead::Key(k)) => Some(k),
-        // No key, or no password store at all: goldprice.dev is a keyless call.
-        (Provider::Goldprice, KeyRead::Missing | KeyRead::NoStore) => None,
+        // No key, or no password store at all: these are keyless calls.
+        (
+            Provider::Goldprice | Provider::Yahoo | Provider::Cnbc,
+            KeyRead::Missing | KeyRead::NoStore,
+        ) => None,
         (_, KeyRead::Missing) => return Err(QuoteError::new(ErrorCode::NoKey)),
         (_, KeyRead::NoStore) => return Err(QuoteError::new(ErrorCode::NoPasswordStore)),
     };
@@ -1547,8 +1732,14 @@ pub(crate) async fn fetch_checked(
     let fetcher = &*state.fetcher;
     let batch = match (provider, key.as_deref()) {
         (Provider::Goldprice, key) => run_goldprice(fetcher, ledger, &symbols, key, clock).await?,
-        (_, Some(key)) => run_per_symbol(provider, fetcher, ledger, &symbols, key, clock).await?,
-        (_, None) => return Err(QuoteError::new(ErrorCode::NoKey)),
+        (Provider::Cnbc, _) => run_cnbc(fetcher, ledger, &symbols, clock).await?,
+        (Provider::Yahoo, _) => {
+            run_per_symbol(provider, fetcher, ledger, &symbols, None, clock).await?
+        }
+        (Provider::Tiingo, Some(key)) => {
+            run_per_symbol(provider, fetcher, ledger, &symbols, Some(key), clock).await?
+        }
+        (Provider::Tiingo, None) => return Err(QuoteError::new(ErrorCode::NoKey)),
     };
     Ok(FetchResult {
         provider,
@@ -1787,7 +1978,9 @@ mod tests {
     fn keyed_store(providers: &[Provider]) -> Arc<MemoryStore> {
         let store = MemoryStore::default();
         for p in providers {
-            store.set(p.key_entry(), KEY.as_bytes()).unwrap();
+            if let Some(entry) = p.key_entry() {
+                store.set(entry, KEY.as_bytes()).unwrap();
+            }
         }
         Arc::new(store)
     }
@@ -1926,7 +2119,6 @@ mod tests {
             month_start(at(2028, 2, 29, 12, 0, 0)),
             at(2028, 2, 1, 0, 0, 0)
         );
-        assert_eq!(rfc3339(next_day_start(t0())), "2026-12-19T00:00:00Z");
         assert!(valid_date("2028-02-29"));
         assert!(!valid_date("2027-02-29"));
         assert!(!valid_date("2026-13-01"));
@@ -2241,186 +2433,456 @@ mod tests {
         assert_eq!(rig.fetcher.calls(), 2, "free again after 120 s");
     }
 
-    // ---------------------------------------------------------------- Alpha Vantage
+    // ---------------------------------------------------------------- Yahoo Finance
+
+    fn yahoo_body(price: &str, currency: &str, time: u64, offset: i64) -> String {
+        format!(
+            r#"{{"chart":{{"result":[{{"meta":{{"currency":"{currency}","symbol":"X","regularMarketPrice":{price},"regularMarketTime":{time},"gmtoffset":{offset},"exchangeTimezoneName":"America/New_York"}}}}],"error":null}}}}"#
+        )
+    }
+
+    /// 15:00Z is 10:00 in New York: the same calendar day.
+    fn yahoo_ok() -> String {
+        yahoo_body("123.4567", "USD", t0(), -18_000)
+    }
+
+    /// The last path segment of a Yahoo URL.
+    fn yahoo_ticker(url: &Url) -> String {
+        url.path_segments()
+            .and_then(|mut s| s.next_back().map(str::to_string))
+            .unwrap_or_default()
+    }
 
     #[tokio::test]
-    async fn alphavantage_global_quote_reads_price_and_trading_day() {
-        let body = r#"{"Global Quote":{"01. symbol":"ABCD","02. open":"1.0","05. price":"123.4500","07. latest trading day":"2026-12-18"}}"#;
-        let rig = Rig::keyed("av-good", FakeFetcher::new(move |_| reply(200, body)));
-        let r = rig.fetch("alphavantage", &["abcd"], t0()).await.unwrap();
+    async fn yahoo_chart_reads_price_date_and_as_of_without_key_or_headers() {
+        let body = yahoo_ok();
+        let rig = Rig::new(
+            "yahoo-good",
+            FakeFetcher::new(move |_| reply(200, &body)),
+            Arc::new(MemoryStore::default()),
+        );
+        let r = rig.fetch("yahoo", &["abcd"], t0()).await.unwrap();
         assert_eq!(
             r.quotes,
             vec![Quote {
                 symbol: "abcd".into(),
-                price: "123.45".into(),
+                price: "123.4567".into(),
                 date: "2026-12-18".into(),
-                as_of: None,
+                as_of: Some("2026-12-18T15:00:00Z".into()),
             }]
         );
+        assert!(r.failures.is_empty());
+        assert!(!r.usage.keyed);
         let sent = rig.fetcher.sent.lock().unwrap();
-        let url = &sent[0].url;
-        assert_eq!(url.host_str(), Some(ALPHAVANTAGE_HOST));
-        assert_eq!(url.path(), "/query");
-        assert_eq!(query(url, "function").as_deref(), Some("GLOBAL_QUOTE"));
-        assert_eq!(query(url, "symbol").as_deref(), Some("ABCD"));
-        assert_eq!(query(url, "apikey").as_deref(), Some(KEY));
-        assert!(sent[0].headers.is_empty());
+        assert_eq!(
+            sent[0].url.as_str(),
+            "https://query1.finance.yahoo.com/v8/finance/chart/ABCD?range=5d&interval=1d"
+        );
+        assert!(sent[0].headers.is_empty(), "no key, no auth header");
     }
 
     #[tokio::test]
-    async fn alphavantage_empty_quote_or_error_message_is_not_found() {
-        let fetcher = FakeFetcher::new(|url| match query(url, "symbol").as_deref() {
-            Some("ABCD") => reply(200, r#"{"Global Quote":{}}"#),
-            _ => reply(200, r#"{"Error Message":"Invalid API call."}"#),
-        });
-        let rig = Rig::keyed("av-notfound", fetcher);
+    async fn yahoo_date_is_the_exchange_local_day_not_the_utc_day() {
+        // 00:30Z on the 19th is still the evening of the 18th in New York (UTC-5).
+        let time = at(2026, 12, 19, 0, 30, 0);
+        let body = yahoo_body("50.25", "USD", time, -18_000);
+        let rig = Rig::keyed("yahoo-offset", FakeFetcher::new(move |_| reply(200, &body)));
+        let r = rig.fetch("yahoo", &["ABCD"], time).await.unwrap();
+        assert_eq!(
+            utc_date(time),
+            "2026-12-19",
+            "precondition: UTC is the 19th"
+        );
+        assert_eq!(r.quotes[0].date, "2026-12-18");
+        assert_eq!(r.quotes[0].as_of.as_deref(), Some("2026-12-19T00:30:00Z"));
+        // An exchange east of UTC moves the day forward.
+        let late = at(2026, 12, 18, 20, 0, 0);
+        let body = yahoo_body("50.25", "USD", late, 32_400);
+        let rig = Rig::keyed(
+            "yahoo-offset-east",
+            FakeFetcher::new(move |_| reply(200, &body)),
+        );
+        let r = rig.fetch("yahoo", &["ABCD"], late).await.unwrap();
+        assert_eq!(r.quotes[0].date, "2026-12-19");
+    }
+
+    #[tokio::test]
+    async fn yahoo_metals_go_through_futures_and_keep_the_asked_symbol() {
+        let rig = Rig::keyed(
+            "yahoo-metals",
+            FakeFetcher::new(|_| reply(200, &yahoo_ok())),
+        );
         let r = rig
-            .fetch("alphavantage", &["ABCD", "WXYZ"], t0())
+            .fetch("yahoo", &["XAU", "XAG", "XPT", "XPD"], t0())
             .await
             .unwrap();
+        let symbols: Vec<&str> = r.quotes.iter().map(|q| q.symbol.as_str()).collect();
+        assert_eq!(symbols, ["XAU", "XAG", "XPT", "XPD"]);
+        let sent = rig.fetcher.sent.lock().unwrap();
+        let paths: Vec<&str> = sent.iter().map(|s| s.url.path()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/v8/finance/chart/GC=F",
+                "/v8/finance/chart/SI=F",
+                "/v8/finance/chart/PL=F",
+                "/v8/finance/chart/PA=F"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn yahoo_404_and_a_chart_error_are_not_found() {
+        let fetcher = FakeFetcher::new(|url| match yahoo_ticker(url).as_str() {
+            "ABCD" => reply(
+                404,
+                r#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#,
+            ),
+            "WXYZ" => reply(200, r#"{"chart":{"result":null,"error":{"code":"x"}}}"#),
+            "QRST" => reply(200, r#"{"chart":{"result":[],"error":null}}"#),
+            _ => reply(200, &yahoo_ok()),
+        });
+        let rig = Rig::keyed("yahoo-notfound", fetcher);
+        let r = rig
+            .fetch("yahoo", &["ABCD", "WXYZ", "QRST", "EFGH"], t0())
+            .await
+            .unwrap();
+        assert_eq!(r.quotes.len(), 1);
         assert_eq!(
             failure_codes(&r),
             vec![
                 ("ABCD".into(), FailureCode::NotFound),
-                ("WXYZ".into(), FailureCode::NotFound)
+                ("WXYZ".into(), FailureCode::NotFound),
+                ("QRST".into(), FailureCode::NotFound)
             ]
+        );
+        assert_eq!(
+            r.failures[0].message,
+            "Yahoo Finance has no prices for ABCD."
         );
     }
 
     #[tokio::test]
-    async fn alphavantage_information_or_note_blocks_until_next_midnight_utc() {
-        for key in ["Information", "Note"] {
-            let body = format!(r#"{{"{key}":"The daily limit was reached."}}"#);
-            let rig = Rig::keyed("av-info", FakeFetcher::new(move |_| reply(200, &body)));
-            let e = rig
-                .fetch("alphavantage", &["ABCD"], t0())
-                .await
-                .unwrap_err();
-            assert_eq!(e.code, ErrorCode::RateLimited, "{key}");
-            assert_eq!(e.retry_after_secs, Some(9 * HOUR), "{key}: 15:00 to 00:00");
-            let usage = rig.usage(&rig.state, t0()).await;
-            assert_eq!(
-                usage.providers[2].blocked_until.as_deref(),
-                Some("2026-12-19T00:00:00Z")
-            );
-            let e = rig
-                .fetch("alphavantage", &["ABCD"], at(2026, 12, 18, 23, 59, 59))
-                .await
-                .unwrap_err();
-            assert_eq!(e.code, ErrorCode::BudgetExhausted);
-            assert_eq!(rig.fetcher.calls(), 1);
-        }
-    }
-
-    #[tokio::test]
-    async fn alphavantage_metals_read_price_at_top_or_one_level_down() {
-        let fetcher = FakeFetcher::new(|url| match query(url, "symbol").as_deref() {
-            Some("XAU") => reply(
-                200,
-                r#"{"price":"4012.75","unit":"troy_ounce","timestamp":"2026-12-18 14:00:00"}"#,
-            ),
-            _ => reply(
-                200,
-                r#"{"meta":"x","data":{"price":31.2,"timestamp":"not a time"}}"#,
-            ),
+    async fn yahoo_missing_null_or_zero_price_is_no_price() {
+        let missing = r#"{"chart":{"result":[{"meta":{"currency":"USD","regularMarketTime":1}}],"error":null}}"#;
+        let fetcher = FakeFetcher::new(move |url| match yahoo_ticker(url).as_str() {
+            "ABCD" => reply(200, missing),
+            "WXYZ" => reply(200, &yahoo_body("0", "USD", t0(), 0)),
+            _ => reply(200, &yahoo_body("null", "USD", t0(), 0)),
         });
-        let rig = Rig::keyed("av-metals", fetcher);
+        let rig = Rig::keyed("yahoo-noprice", fetcher);
         let r = rig
-            .fetch("alphavantage", &["XAU", "XPT", "XAG", "XPD"], t0())
+            .fetch("yahoo", &["ABCD", "WXYZ", "QRST"], t0())
             .await
             .unwrap();
-        assert_eq!(rig.fetcher.calls(), 2, "XPT and XPD need no request");
-        assert_eq!(
-            r.quotes,
-            vec![
-                Quote {
-                    symbol: "XAU".into(),
-                    price: "4012.75".into(),
-                    date: "2026-12-18".into(),
-                    as_of: Some("2026-12-18 14:00:00".into()),
-                },
-                Quote {
-                    symbol: "XAG".into(),
-                    price: "31.2".into(),
-                    date: "2026-12-18".into(),
-                    as_of: None,
-                },
-            ]
-        );
+        assert!(r.quotes.is_empty());
         assert_eq!(
             failure_codes(&r),
             vec![
-                ("XPT".into(), FailureCode::NotAvailable),
-                ("XPD".into(), FailureCode::NotAvailable)
+                ("ABCD".into(), FailureCode::NoPrice),
+                ("WXYZ".into(), FailureCode::NoPrice),
+                ("QRST".into(), FailureCode::NoPrice)
             ]
         );
-        let sent = rig.fetcher.sent.lock().unwrap();
-        assert_eq!(
-            query(&sent[0].url, "function").as_deref(),
-            Some("GOLD_SILVER_SPOT")
-        );
-        assert_eq!(query(&sent[0].url, "symbol").as_deref(), Some("XAU"));
     }
 
     #[tokio::test]
-    async fn alphavantage_bad_bodies_and_statuses() {
-        let fetcher = FakeFetcher::new(|url| match query(url, "symbol").as_deref() {
-            Some("ABCD") => reply(200, "{bad"),
-            Some("WXYZ") => reply(200, r#"{"Global Quote":{"05. price":"1.5"}}"#),
-            Some("QRST") => reply(503, "busy"),
-            Some("XAU") => reply(200, r#"{"unexpected":"shape"}"#),
-            _ => reply(
+    async fn yahoo_a_currency_other_than_usd_is_not_available() {
+        let body = yahoo_body("88.1", "EUR", t0(), 3_600);
+        let rig = Rig::keyed("yahoo-eur", FakeFetcher::new(move |_| reply(200, &body)));
+        let r = rig.fetch("yahoo", &["ABCD"], t0()).await.unwrap();
+        assert!(r.quotes.is_empty());
+        assert_eq!(
+            failure_codes(&r),
+            vec![("ABCD".into(), FailureCode::NotAvailable)]
+        );
+    }
+
+    #[tokio::test]
+    async fn yahoo_bad_bodies_and_statuses_are_bad_response() {
+        let fetcher = FakeFetcher::new(|url| match yahoo_ticker(url).as_str() {
+            "ABCD" => reply(200, "{bad"),
+            "WXYZ" => reply(500, "busy"),
+            "QRST" => reply(200, r#"{"unexpected":"shape"}"#),
+            "LMNO" => reply(200, &yahoo_body("-4.5", "USD", t0(), 0)),
+            "PQRS" => reply(
                 200,
-                r#"{"Global Quote":{"05. price":"0.0000","07. latest trading day":"2026-12-18"}}"#,
+                &yahoo_body("4.5", "USD", 0, 0).replace("\"regularMarketTime\":0,", ""),
             ),
+            _ => reply(403, ""),
         });
-        let rig = Rig::keyed("av-bad", fetcher);
+        let rig = Rig::keyed("yahoo-bad", fetcher);
         let r = rig
             .fetch(
-                "alphavantage",
-                &["ABCD", "WXYZ", "QRST", "XAU", "LMNO"],
+                "yahoo",
+                &["ABCD", "WXYZ", "QRST", "LMNO", "PQRS", "EFGH"],
                 t0(),
             )
             .await
             .unwrap();
+        assert!(r.quotes.is_empty());
+        assert_eq!(r.failures.len(), 6);
+        assert!(r
+            .failures
+            .iter()
+            .all(|f| f.code == FailureCode::BadResponse));
+    }
+
+    #[tokio::test]
+    async fn yahoo_429_blocks_for_retry_after_and_stops_the_call() {
+        let fetcher = FakeFetcher::new(|_| {
+            Ok(HttpReply {
+                status: 429,
+                body: "Too Many Requests".into(),
+                retry_after_secs: Some(90),
+            })
+        });
+        let rig = Rig::keyed("yahoo-429", fetcher);
+        let e = rig
+            .fetch("yahoo", &["ABCD", "WXYZ"], t0())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(e.retry_after_secs, Some(90));
+        assert_eq!(rig.fetcher.calls(), 1);
+        let e = rig.fetch("yahoo", &["ABCD"], t0() + 89).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::BudgetExhausted);
+        assert_eq!(rig.fetcher.calls(), 1, "no request while blocked");
+        // Without Retry-After the block is an hour.
+        let rig = Rig::keyed("yahoo-429-default", FakeFetcher::new(|_| reply(429, "")));
+        let e = rig.fetch("yahoo", &["ABCD"], t0()).await.unwrap_err();
+        assert_eq!(e.retry_after_secs, Some(3_600));
+    }
+
+    // ---------------------------------------------------------------- CNBC
+
+    fn cnbc_item(symbol: &str, last: &str, last_time: &str, currency: &str) -> String {
+        format!(
+            r#"{{"symbol":"{symbol}","code":0,"last":"{last}","last_time":"{last_time}","currencyCode":"{currency}","type":"STOCK"}}"#
+        )
+    }
+
+    fn cnbc_wrap(items: &[String]) -> String {
+        format!(
+            r#"{{"FormattedQuoteResult":{{"FormattedQuote":[{}]}}}}"#,
+            items.join(",")
+        )
+    }
+
+    fn cnbc_asked(url: &Url) -> Vec<String> {
+        query(url, "symbols")
+            .unwrap_or_default()
+            .split('|')
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn cnbc_reads_last_and_last_time_with_the_documented_query() {
+        let body = cnbc_wrap(&[
+            cnbc_item("ABCD", "52.4100", "2026-12-18", "USD"),
+            cnbc_item("WXYZ", "9.5", "2026-12-17", "USD"),
+        ]);
+        let rig = Rig::new(
+            "cnbc-good",
+            FakeFetcher::new(move |_| reply(200, &body)),
+            Arc::new(MemoryStore::default()),
+        );
+        let r = rig.fetch("cnbc", &["abcd", "WXYZ"], t0()).await.unwrap();
+        assert_eq!(
+            r.quotes,
+            vec![
+                Quote {
+                    symbol: "abcd".into(),
+                    price: "52.41".into(),
+                    date: "2026-12-18".into(),
+                    as_of: None,
+                },
+                Quote {
+                    symbol: "WXYZ".into(),
+                    price: "9.5".into(),
+                    date: "2026-12-17".into(),
+                    as_of: None,
+                },
+            ]
+        );
+        assert!(!r.usage.keyed);
+        let sent = rig.fetcher.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "one request for both symbols");
+        let url = &sent[0].url;
+        assert_eq!(url.host_str(), Some(CNBC_HOST));
+        assert_eq!(
+            url.path(),
+            "/quote-html-webservice/restQuote/symbolType/symbol"
+        );
+        let pairs: Vec<(String, String)> = url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        let want = [
+            ("symbols", "ABCD|WXYZ"),
+            ("requestMethod", "itv"),
+            ("noform", "1"),
+            ("partnerId", "2"),
+            ("fund", "1"),
+            ("exthrs", "1"),
+            ("output", "json"),
+        ];
+        assert_eq!(
+            pairs,
+            want.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Vec<_>>()
+        );
+        assert!(sent[0].headers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn cnbc_11_symbols_are_two_requests_and_each_counts_against_the_budget() {
+        let fetcher = FakeFetcher::new(|url| {
+            let items: Vec<String> = cnbc_asked(url)
+                .iter()
+                .map(|s| cnbc_item(s, "10.25", "2026-12-18", "USD"))
+                .collect();
+            reply(200, &cnbc_wrap(&items))
+        });
+        let rig = Rig::keyed("cnbc-batches", fetcher);
+        let names: Vec<String> = (1..=11).map(|i| format!("T{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let r = rig.fetch("cnbc", &refs, t0()).await.unwrap();
+        assert_eq!(rig.fetcher.calls(), 2);
+        assert_eq!(r.quotes.len(), 11);
+        let sent = rig.fetcher.sent.lock().unwrap();
+        assert_eq!(cnbc_asked(&sent[0].url).len(), 10);
+        assert_eq!(cnbc_asked(&sent[1].url), ["T11"]);
+        assert_eq!(r.usage.windows[0].used, 2, "two requests counted");
+    }
+
+    #[tokio::test]
+    async fn cnbc_removes_thousands_separators_before_reading_the_price() {
+        let body = cnbc_wrap(&[cnbc_item("ABCD", "1,234.50", "2026-12-18", "USD")]);
+        let rig = Rig::keyed("cnbc-commas", FakeFetcher::new(move |_| reply(200, &body)));
+        let r = rig.fetch("cnbc", &["ABCD"], t0()).await.unwrap();
+        assert_eq!(r.quotes[0].price, "1234.5");
+    }
+
+    #[tokio::test]
+    async fn cnbc_code_1_missing_symbol_non_usd_and_no_price() {
+        let body = cnbc_wrap(&[
+            r#"{"symbol":"ABCD","code":1,"last":null,"last_time":null,"currencyCode":null}"#
+                .to_string(),
+            cnbc_item("QRST", "7.5", "2026-12-18", "CAD"),
+            cnbc_item("LMNO", "0", "2026-12-18", "USD"),
+            cnbc_item("EFGH", "3.5", "2026-12-18", "USD"),
+        ]);
+        let rig = Rig::keyed("cnbc-mixed", FakeFetcher::new(move |_| reply(200, &body)));
+        let r = rig
+            .fetch("cnbc", &["ABCD", "WXYZ", "QRST", "LMNO", "efgh"], t0())
+            .await
+            .unwrap();
+        assert_eq!(r.quotes.len(), 1);
+        assert_eq!(r.quotes[0].symbol, "efgh", "matched case-insensitively");
         assert_eq!(
             failure_codes(&r),
             vec![
-                ("ABCD".into(), FailureCode::BadResponse),
-                ("WXYZ".into(), FailureCode::BadResponse),
-                ("QRST".into(), FailureCode::BadResponse),
-                ("XAU".into(), FailureCode::BadResponse),
+                ("ABCD".into(), FailureCode::NotFound),
+                ("WXYZ".into(), FailureCode::NoPrice),
+                ("QRST".into(), FailureCode::NotAvailable),
                 ("LMNO".into(), FailureCode::NoPrice)
             ]
         );
-        let rig = Rig::keyed("av-401", FakeFetcher::new(|_| reply(401, "")));
-        let r = rig.fetch("alphavantage", &["ABCD"], t0()).await;
-        assert_eq!(code_of(&r), Some(ErrorCode::Unauthorized));
+    }
+
+    #[tokio::test]
+    async fn cnbc_bad_bodies_dates_and_statuses_are_bad_response() {
+        let bad_date = cnbc_wrap(&[cnbc_item("ABCD", "5.5", "not a date", "USD")]);
+        let bad_price = cnbc_wrap(&[cnbc_item("ABCD", "five", "2026-12-18", "USD")]);
+        let cases: Vec<(u16, String)> = vec![
+            (200, "{bad".to_string()),
+            (200, r#"{"FormattedQuoteResult":{}}"#.to_string()),
+            (200, r#"{"other":1}"#.to_string()),
+            (500, "busy".to_string()),
+            (200, bad_date),
+            (200, bad_price),
+        ];
+        for (status, body) in cases {
+            let b = body.clone();
+            let rig = Rig::keyed("cnbc-bad", FakeFetcher::new(move |_| reply(status, &b)));
+            let r = rig.fetch("cnbc", &["ABCD"], t0()).await.unwrap();
+            assert_eq!(
+                failure_codes(&r),
+                vec![("ABCD".into(), FailureCode::BadResponse)],
+                "{status} {body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn cnbc_429_blocks_the_provider_and_part_way_returns_what_it_has() {
+        let rig = Rig::keyed("cnbc-429", FakeFetcher::new(|_| reply(429, "")));
+        let e = rig.fetch("cnbc", &["ABCD"], t0()).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(e.retry_after_secs, Some(3_600));
+        let e = rig.fetch("cnbc", &["ABCD"], t0() + 10).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::BudgetExhausted);
+        assert_eq!(rig.fetcher.calls(), 1);
+
+        // The second request of an 11-symbol call is refused with 429: the first batch stays.
+        let fetcher = FakeFetcher::new(|url| {
+            let asked = cnbc_asked(url);
+            if asked.len() == 10 {
+                let items: Vec<String> = asked
+                    .iter()
+                    .map(|s| cnbc_item(s, "10.25", "2026-12-18", "USD"))
+                    .collect();
+                reply(200, &cnbc_wrap(&items))
+            } else {
+                reply(429, "")
+            }
+        });
+        let rig = Rig::keyed("cnbc-429-partway", fetcher);
+        let names: Vec<String> = (1..=11).map(|i| format!("T{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let r = rig.fetch("cnbc", &refs, t0()).await.unwrap();
+        assert_eq!(r.quotes.len(), 10);
+        assert_eq!(
+            failure_codes(&r),
+            vec![("T11".into(), FailureCode::BudgetExhausted)]
+        );
+        assert!(r.usage.blocked_until.is_some());
+    }
+
+    #[tokio::test]
+    async fn cnbc_takes_securities_only() {
+        let rig = Rig::keyed("cnbc-metal", FakeFetcher::new(|_| reply(200, "{}")));
+        let r = rig.fetch("cnbc", &["XAU"], t0()).await;
+        assert_eq!(code_of(&r), Some(ErrorCode::InvalidInput));
+        assert_eq!(rig.fetcher.calls(), 0);
     }
 
     // ---------------------------------------------------------------- what leaves the machine
 
     #[tokio::test]
-    async fn requests_go_only_to_the_three_hosts_with_only_symbol_and_auth() {
+    async fn requests_go_only_to_the_four_hosts_with_only_symbol_and_auth() {
         let fetcher = FakeFetcher::new(|url| match url.host_str() {
             Some(TIINGO_HOST) => reply(200, TIINGO_OK),
             Some(GOLDPRICE_HOST) => reply(200, GOLD_BODY),
-            _ => reply(200, r#"{"Global Quote":{}}"#),
+            Some(CNBC_HOST) => reply(200, "{}"),
+            _ => reply(200, &yahoo_ok()),
         });
         let rig = Rig::keyed("hosts", fetcher);
         rig.fetch("tiingo", &["ABCD", "WX.Y-Z"], t0())
             .await
             .unwrap();
         rig.fetch("goldprice", &["XAU", "XAG"], t0()).await.unwrap();
-        rig.fetch("alphavantage", &["ABCD", "XAU"], t0())
-            .await
-            .unwrap();
+        rig.fetch("yahoo", &["ABCD", "XAU"], t0()).await.unwrap();
+        rig.fetch("cnbc", &["ABCD", "WXYZ"], t0()).await.unwrap();
         let sent = rig.fetcher.sent.lock().unwrap();
-        assert_eq!(sent.len(), 5);
+        assert_eq!(sent.len(), 6);
         for s in sent.iter() {
             let host = s.url.host_str().unwrap();
             assert!(
-                [TIINGO_HOST, GOLDPRICE_HOST, ALPHAVANTAGE_HOST].contains(&host),
+                [TIINGO_HOST, GOLDPRICE_HOST, YAHOO_HOST, CNBC_HOST].contains(&host),
                 "{host}"
             );
             assert_eq!(s.url.scheme(), "https");
@@ -2445,9 +2907,23 @@ mod tests {
                     assert!(pairs.is_empty(), "no symbol query");
                     assert_eq!(s.headers.len(), 1);
                 }
+                YAHOO_HOST => {
+                    assert_eq!(pairs, ["range", "interval"]);
+                    assert!(s.headers.is_empty());
+                }
                 _ => {
-                    assert_eq!(s.url.path(), "/query");
-                    assert_eq!(pairs, ["function", "symbol", "apikey"]);
+                    assert_eq!(
+                        pairs,
+                        [
+                            "symbols",
+                            "requestMethod",
+                            "noform",
+                            "partnerId",
+                            "fund",
+                            "exthrs",
+                            "output"
+                        ]
+                    );
                     assert!(s.headers.is_empty());
                 }
             }
@@ -2627,41 +3103,99 @@ mod tests {
         assert_eq!(rig.fetcher.calls(), 1, "next month goes through");
     }
 
-    #[tokio::test]
-    async fn the_26th_alphavantage_request_in_24_hours_is_refused() {
-        let body = r#"{"Global Quote":{"05. price":"10.5","07. latest trading day":"2026-12-18"}}"#;
-        let rig = Rig::keyed("budget-av", FakeFetcher::new(move |_| reply(200, body)));
-        rig.prefill(|l| {
-            fill(
-                l,
-                Provider::Alphavantage,
-                true,
-                (0..25).map(|i| t0() + i * 60),
-            )
-        });
-        let e = rig
-            .fetch("alphavantage", &["ABCD"], t0() + 2_000)
-            .await
-            .unwrap_err();
-        assert_eq!(e.code, ErrorCode::BudgetExhausted);
-        assert_eq!(e.retry_after_secs, Some(DAY - 2_000));
+    /// A keyless provider refuses request number `limit + 1` in the window and frees it as the
+    /// window moves on. `spacing` keeps the other window from refusing first.
+    async fn keyless_limit_case(
+        provider: Provider,
+        id: &str,
+        body: String,
+        count: u64,
+        spacing: u64,
+        window: u64,
+    ) {
+        let rig = Rig::keyed(
+            &format!("budget-{id}-{window}"),
+            FakeFetcher::new(move |_| reply(200, &body)),
+        );
+        rig.prefill(|l| fill(l, provider, false, (0..count).map(|i| t0() + i * spacing)));
+        let now = t0() + count * spacing;
+        let e = rig.fetch(id, &["ABCD"], now).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::BudgetExhausted, "{id} {window}");
+        let first = t0();
+        assert_eq!(e.retry_after_secs, Some(first + window - now), "{id}");
         assert_eq!(rig.fetcher.calls(), 0);
-        rig.fetch("alphavantage", &["ABCD"], t0() + DAY)
-            .await
-            .unwrap();
-        assert_eq!(rig.fetcher.calls(), 1);
+        rig.fetch(id, &["ABCD"], first + window).await.unwrap();
+        assert_eq!(rig.fetcher.calls(), 1, "free when the oldest leaves");
+    }
+
+    #[tokio::test]
+    async fn the_61st_yahoo_request_in_an_hour_is_refused() {
+        keyless_limit_case(Provider::Yahoo, "yahoo", yahoo_ok(), 60, 10, HOUR).await;
+    }
+
+    #[tokio::test]
+    async fn the_501st_yahoo_request_in_24_hours_is_refused() {
+        // 170 s apart: at most 22 an hour, so the hourly window never refuses first.
+        keyless_limit_case(Provider::Yahoo, "yahoo", yahoo_ok(), 500, 170, DAY).await;
+    }
+
+    #[tokio::test]
+    async fn the_31st_cnbc_request_in_an_hour_is_refused() {
+        let body = cnbc_wrap(&[cnbc_item("ABCD", "10.5", "2026-12-18", "USD")]);
+        keyless_limit_case(Provider::Cnbc, "cnbc", body, 30, 20, HOUR).await;
+    }
+
+    #[tokio::test]
+    async fn the_301st_cnbc_request_in_24_hours_is_refused() {
+        let body = cnbc_wrap(&[cnbc_item("ABCD", "10.5", "2026-12-18", "USD")]);
+        // 280 s apart: at most 13 an hour.
+        keyless_limit_case(Provider::Cnbc, "cnbc", body, 300, 280, DAY).await;
+    }
+
+    #[test]
+    fn legacy_ledger_with_unknown_provider_loads() {
+        let dir = TempDir::new("legacy-ledger");
+        let old = format!(
+            r#"{{"version":1,
+                "tiingo":{{"requests":[{{"at":{t},"keyed":true}}],"blockedUntil":null,"symbolsMonth":null,"symbols":[]}},
+                "goldprice":{{"requests":[],"blockedUntil":null,"symbolsMonth":null,"symbols":[]}},
+                "alphavantage":{{"requests":[{{"at":{t},"keyed":true}}],"blockedUntil":{b},"symbolsMonth":null,"symbols":[]}}}}"#,
+            t = t0(),
+            b = t0() + DAY
+        );
+        std::fs::write(dir.ledger(), old).unwrap();
+        let ledger = UsageLedger::load(dir.ledger(), t0() + 10);
+        let tiingo = ledger.row(Provider::Tiingo, true, t0() + 10);
+        assert_eq!(tiingo.windows[0].used, 1, "known entries are kept");
+        for p in [Provider::Yahoo, Provider::Cnbc] {
+            let row = ledger.row(p, false, t0() + 10);
+            assert!(
+                row.windows.iter().all(|w| w.used == 0),
+                "{p:?} starts empty"
+            );
+            assert_eq!(row.blocked_until, None, "no provider is blocked");
+        }
+        assert_eq!(
+            ledger.check(Provider::Yahoo, false, None, t0() + 10),
+            Ok(())
+        );
+        let saved = std::fs::read_to_string(dir.ledger()).unwrap();
+        assert!(
+            saved.contains("alphavantage"),
+            "a plain load does not rewrite the file"
+        );
     }
 
     #[tokio::test]
     async fn a_budget_that_runs_out_part_way_marks_the_rest_budget_exhausted() {
-        let body = r#"{"Global Quote":{"05. price":"10.5","07. latest trading day":"2026-12-18"}}"#;
+        let body = yahoo_ok();
         let rig = Rig::keyed(
             "budget-partway",
-            FakeFetcher::new(move |_| reply(200, body)),
+            FakeFetcher::new(move |_| reply(200, &body)),
         );
-        rig.prefill(|l| fill(l, Provider::Alphavantage, true, (0..24).map(|i| t0() + i)));
+        rig.prefill(|l| fill(l, Provider::Yahoo, false, (0..59).map(|i| t0() + i)));
         let r = rig
-            .fetch("alphavantage", &["ABCD", "WXYZ", "QRST"], t0() + 100)
+            .fetch("yahoo", &["ABCD", "WXYZ", "QRST"], t0() + 100)
             .await
             .unwrap();
         assert_eq!(r.quotes.len(), 1);
@@ -2673,7 +3207,7 @@ mod tests {
             ]
         );
         assert_eq!(rig.fetcher.calls(), 1);
-        assert_eq!(r.usage.windows[0].used, 25);
+        assert_eq!(r.usage.windows[0].used, 60);
     }
 
     /// A fake clock in unix seconds that tests move by hand.
@@ -2722,7 +3256,8 @@ mod tests {
         assert_eq!(r.usage.windows[0].label, "hour");
         assert_eq!(r.usage.windows[0].used, 1);
         let usage = rig.usage(&rig.state, t0() + 70 * MINUTE).await;
-        assert_eq!(usage.providers[0].windows[0].used, 1);
+        assert_eq!(usage.providers[2].provider, Provider::Tiingo);
+        assert_eq!(usage.providers[2].windows[0].used, 1);
     }
 
     #[tokio::test]
@@ -2756,7 +3291,7 @@ mod tests {
         assert!(rig.dir.ledger().is_file());
         let later = at(2026, 12, 19, 1, 30, 0);
         let usage = rig.usage(&rig.restarted(), later).await;
-        let tiingo = &usage.providers[0];
+        let tiingo = &usage.providers[2];
         assert_eq!(tiingo.provider, Provider::Tiingo);
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../../tests/fixtures/price-quotes-ipc.json"))
@@ -2789,15 +3324,15 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_fetches_cannot_both_spend_the_last_unit() {
-        let body = r#"{"Global Quote":{"05. price":"10.5","07. latest trading day":"2026-12-18"}}"#;
+        let body = yahoo_ok();
         let rig = Rig::keyed(
             "budget-concurrent",
-            FakeFetcher::new(move |_| reply(200, body)),
+            FakeFetcher::new(move |_| reply(200, &body)),
         );
-        rig.prefill(|l| fill(l, Provider::Alphavantage, true, (0..24).map(|i| t0() + i)));
+        rig.prefill(|l| fill(l, Provider::Yahoo, false, (0..59).map(|i| t0() + i)));
         let (a, b) = tokio::join!(
-            rig.fetch("alphavantage", &["ABCD"], t0() + 100),
-            rig.fetch("alphavantage", &["WXYZ"], t0() + 100)
+            rig.fetch("yahoo", &["ABCD"], t0() + 100),
+            rig.fetch("yahoo", &["WXYZ"], t0() + 100)
         );
         assert_eq!(rig.fetcher.calls(), 1);
         let refused = [&a, &b]
@@ -2819,7 +3354,7 @@ mod tests {
             .await
             .unwrap();
         let status = key_status_with(&rig.state).await.unwrap();
-        assert!(status.keys.tiingo && !status.keys.goldprice && !status.keys.alphavantage);
+        assert!(status.keys.tiingo && !status.keys.goldprice);
         assert_eq!(
             rig.store.get("price-quotes.tiingo").unwrap().as_deref(),
             Some(KEY.as_bytes()),
@@ -2865,8 +3400,17 @@ mod tests {
         set_key_with(&rig.state, "goldprice", &"k".repeat(128))
             .await
             .unwrap();
-        let e = set_key_with(&rig.state, "yahoo", KEY).await.unwrap_err();
-        assert_eq!(e.code, ErrorCode::InvalidInput);
+        for keyless in ["yahoo", "cnbc"] {
+            let e = set_key_with(&rig.state, keyless, KEY).await.unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidInput, "set {keyless}");
+            let e = clear_key_with(&rig.state, keyless).await.unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidInput, "clear {keyless}");
+        }
+        assert_eq!(
+            rig.store.keys().len(),
+            2,
+            "only tiingo and goldprice are stored"
+        );
     }
 
     #[tokio::test]
@@ -2889,20 +3433,21 @@ mod tests {
         let e = clear_key_with(&rig.state, "tiingo").await.unwrap_err();
         assert_eq!(e.code, ErrorCode::NoPasswordStore);
         let usage = rig.usage(&rig.state, t0()).await;
-        assert!(!usage.providers[1].keyed, "goldprice is keyless");
+        assert!(
+            usage.providers.iter().all(|r| !r.keyed),
+            "no key is readable"
+        );
     }
 
     #[tokio::test]
-    async fn a_missing_key_is_no_key_for_tiingo_and_alphavantage() {
+    async fn a_missing_key_is_no_key_for_tiingo() {
         let rig = Rig::new(
             "keys-missing",
             always_tiingo_ok(),
             Arc::new(MemoryStore::default()),
         );
-        for p in ["tiingo", "alphavantage"] {
-            let r = rig.fetch(p, &["ABCD"], t0()).await;
-            assert_eq!(code_of(&r), Some(ErrorCode::NoKey), "{p}");
-        }
+        let r = rig.fetch("tiingo", &["ABCD"], t0()).await;
+        assert_eq!(code_of(&r), Some(ErrorCode::NoKey));
         assert_eq!(rig.fetcher.calls(), 0);
     }
 
@@ -2912,7 +3457,8 @@ mod tests {
             let sym = match url.host_str() {
                 Some(TIINGO_HOST) => tiingo_ticker(url),
                 Some(GOLDPRICE_HOST) => "GOLD".into(),
-                _ => query(url, "symbol").unwrap_or_default(),
+                Some(YAHOO_HOST) => yahoo_ticker(url),
+                _ => query(url, "symbols").unwrap_or_default(),
             };
             match sym.as_str() {
                 "OK" => reply(200, TIINGO_OK),
@@ -2925,10 +3471,8 @@ mod tests {
                 "OFFL" => Err(NetError::Offline),
                 "HUGE" => Err(NetError::BadResponse),
                 "FAIL" => Err(NetError::Failed),
-                "INFO" => reply(200, &format!(r#"{{"Information":"{KEY}"}}"#)),
-                "ERRM" => reply(200, &format!(r#"{{"Error Message":"{KEY}"}}"#)),
                 "GOLD" => reply(401, KEY),
-                _ => reply(200, r#"{"Global Quote":{}}"#),
+                _ => reply(200, "{}"),
             }
         });
         let rig = Rig::keyed("secrecy", fetcher);
@@ -2942,11 +3486,11 @@ mod tests {
             ("tiingo", &["SLOW"]),
             ("tiingo", &["OK"]),
             ("goldprice", &["XAU"]),
-            ("alphavantage", &["ERRM", "GONE"]),
-            ("alphavantage", &["UNAU"]),
-            ("alphavantage", &["INFO"]),
-            ("alphavantage", &["ABCD"]),
-            ("alphavantage", &["bad symbol"]),
+            ("yahoo", &["GONE", "BOOM", "JUNK"]),
+            ("yahoo", &["OFFL"]),
+            ("yahoo", &["SLOW"]),
+            ("cnbc", &["JUNK", "BOOM"]),
+            ("cnbc", &["bad symbol"]),
             ("nowhere", &["ABCD"]),
         ];
         let mut seen = Vec::new();
@@ -3045,7 +3589,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_a_password_store_goldprice_is_keyless_and_the_others_refuse() {
+    async fn without_a_password_store_the_keyless_services_work_and_tiingo_refuses() {
         let fetcher = FakeFetcher::new(|_| reply(200, GOLD_BODY));
         let rig = Rig::new("nostore", fetcher, Arc::new(MemoryStore::unavailable()));
         let r = rig.fetch("goldprice", &["XAU"], t0()).await.unwrap();
@@ -3062,11 +3606,24 @@ mod tests {
             .headers
             .iter()
             .all(|(n, _)| !n.eq_ignore_ascii_case("authorization")));
+        let yahoo = yahoo_ok();
+        let rig_y = Rig::new(
+            "nostore-yahoo",
+            FakeFetcher::new(move |_| reply(200, &yahoo)),
+            Arc::new(MemoryStore::unavailable()),
+        );
+        assert_eq!(
+            rig_y
+                .fetch("yahoo", &["ABCD"], t0())
+                .await
+                .unwrap()
+                .quotes
+                .len(),
+            1
+        );
         let before = rig.usage(&rig.state, t0()).await;
-        for p in ["tiingo", "alphavantage"] {
-            let r = rig.fetch(p, &["ABCD"], t0()).await;
-            assert_eq!(code_of(&r), Some(ErrorCode::NoPasswordStore), "{p}");
-        }
+        let r = rig.fetch("tiingo", &["ABCD"], t0()).await;
+        assert_eq!(code_of(&r), Some(ErrorCode::NoPasswordStore));
         assert_eq!(rig.fetcher.calls(), 1);
         assert_eq!(rig.usage(&rig.state, t0()).await, before, "usage unchanged");
     }
@@ -3076,7 +3633,7 @@ mod tests {
         let rig = Rig::keyed("invalid", always_tiingo_ok());
         let fifty_one: Vec<String> = (0..51).map(|i| format!("T{i}")).collect();
         let fifty_one: Vec<&str> = fifty_one.iter().map(String::as_str).collect();
-        let cases: [(&str, &[&str]); 9] = [
+        let cases: [(&str, &[&str]); 10] = [
             ("tiingo", &[]),
             ("tiingo", &["AB CD"]),
             ("tiingo", &["-ABC"]),
@@ -3085,7 +3642,8 @@ mod tests {
             ("tiingo", &fifty_one),
             ("goldprice", &["GOLD"]),
             ("goldprice", &["xau"]),
-            ("yahoo", &["ABCD"]),
+            ("cnbc", &["XAU"]),
+            ("yahoo", &["AB CD"]),
         ];
         for (p, s) in cases {
             let r = rig.fetch(p, s, t0()).await;

@@ -129,6 +129,14 @@ fn price_quotes_ipc_each_result_round_trips_through_the_rust_type() {
     round_trip::<KeyStatus>(&c["price_quotes_key_status"]["result"], "key status");
     round_trip::<FetchResult>(&c["price_quotes_fetch"]["result"], "fetch result");
     round_trip::<UsageReport>(&c["price_quotes_usage"]["result"], "usage report");
+    for provider in ["yahoo", "cnbc", "goldprice"] {
+        let result = &fx["fetchResults"][provider];
+        round_trip::<FetchResult>(result, &format!("{provider} fetch result"));
+        assert_eq!(result["provider"], provider);
+        assert_eq!(result["usage"]["provider"], provider);
+    }
+    let metal = &fx["fetchResults"]["yahoo"]["quotes"][1];
+    assert_eq!(metal["symbol"], "XAU", "the Yahoo example holds a metal");
     round_trip::<UsageRow>(&fx["goldpriceKeyedUsage"], "keyed goldprice usage");
     round_trip::<()>(&c["price_quotes_set_key"]["result"], "set key result");
     round_trip::<()>(&c["price_quotes_clear_key"]["result"], "clear key result");

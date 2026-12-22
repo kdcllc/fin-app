@@ -110,7 +110,7 @@ export function priceQuotesFetch(provider: QuoteProvider, symbols: string[]): Pr
   return call<FetchResult>("price_quotes_fetch", { provider, symbols });
 }
 
-/** The free-tier usage of every provider (fixed order tiingo, goldprice, alphavantage). */
+/** The free-tier usage of every provider (fixed order yahoo, cnbc, tiingo, goldprice). */
 export function priceQuotesUsage(): Promise<{ providers: ProviderUsage[] }> {
   return call<{ providers: ProviderUsage[] }>("price_quotes_usage");
 }

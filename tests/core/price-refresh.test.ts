@@ -80,7 +80,7 @@ function cmdError(code: string) {
 }
 
 function fakePort(opts: {
-  keys?: Partial<Record<QuoteProvider, boolean>>;
+  keys?: Partial<Record<"tiingo" | "goldprice", boolean>>;
   storeAvailable?: boolean;
   respond: Respond;
   log?: ReturnType<typeof memoryAttemptLog>;
@@ -88,7 +88,7 @@ function fakePort(opts: {
   const log = opts.log ?? memoryAttemptLog();
   const status: KeyStatus = {
     storeAvailable: opts.storeAvailable ?? true,
-    keys: { tiingo: false, goldprice: false, alphavantage: false, ...opts.keys },
+    keys: { tiingo: false, goldprice: false, ...opts.keys },
   };
   const fetch = vi.fn(async (provider: QuoteProvider, symbols: string[]) =>
     opts.respond(provider, symbols),
@@ -118,7 +118,7 @@ function stock(symbol: string, extra: Partial<NewCommodity> = {}): Promise<Commo
     kind: "stock",
     name: `${symbol} Invented Corp`,
     symbol,
-    quote_source: "tiingo",
+    quote_source: "yahoo",
     ...extra,
   });
 }
@@ -168,10 +168,17 @@ describe("quote settings", () => {
     expect(quoteSettingProblem("metal", "goldprice", "XPD")).toBeNull();
     expect(quoteSettingProblem("metal", "goldprice", "GOLD")).not.toBeNull();
     expect(quoteSettingProblem("etf", "goldprice", "XAU")).not.toBeNull();
-    expect(quoteSettingProblem("etf", "alphavantage", "ABC.D")).toBeNull();
-    expect(quoteSettingProblem("metal", "alphavantage", "XAG")).toBeNull();
-    expect(quoteSettingProblem("metal", "alphavantage", "XPT")).not.toBeNull();
-    expect(quoteSettingProblem("bond", "alphavantage", "ABCD")).not.toBeNull();
+    // Yahoo Finance prices securities and all four metals; CNBC and Tiingo securities only.
+    expect(quoteSettingProblem("etf", "yahoo", "ABC.D")).toBeNull();
+    for (const m of ["XAU", "XAG", "XPT", "XPD"]) {
+      expect(quoteSettingProblem("metal", "yahoo", m)).toBeNull();
+    }
+    expect(quoteSettingProblem("metal", "yahoo", "GOLD")).not.toBeNull();
+    expect(quoteSettingProblem("bond", "yahoo", "ABCD")).not.toBeNull();
+    expect(quoteSettingProblem("stock", "cnbc", "ABCD")).toBeNull();
+    expect(quoteSettingProblem("metal", "cnbc", "XAU")).toBe(
+      "CNBC prices only stocks, ETFs and mutual funds.",
+    );
     expect(quoteSettingProblem("stock", "metalcharts", "ABCD")).toMatch(/not available/);
     expect(quoteSettingProblem("stock", "tiingo", null)).not.toBeNull();
     expect(quoteSettingProblem("stock", "tiingo", "-ABCD")).not.toBeNull();
@@ -180,9 +187,9 @@ describe("quote settings", () => {
   });
 
   it("defaults by kind", () => {
-    expect(defaultQuoteSource("stock")).toBe("tiingo");
-    expect(defaultQuoteSource("etf")).toBe("tiingo");
-    expect(defaultQuoteSource("mutual_fund")).toBe("tiingo");
+    expect(defaultQuoteSource("stock")).toBe("yahoo");
+    expect(defaultQuoteSource("etf")).toBe("yahoo");
+    expect(defaultQuoteSource("mutual_fund")).toBe("yahoo");
     expect(defaultQuoteSource("metal")).toBe("goldprice");
     expect(defaultQuoteSource("bond")).toBe("none");
   });
@@ -220,7 +227,6 @@ describe("schedule", () => {
   it("a security fetched Tuesday 20:05 ET is due again only from Wednesday 20:00 ET", async () => {
     await stock("ABCD");
     const f = fakePort({
-      keys: { tiingo: true },
       respond: (p, s) =>
         result(
           p,
@@ -271,25 +277,24 @@ describe("refreshPrices on a real book", () => {
       source: "manual",
     });
     const f = fakePort({
-      keys: { tiingo: true },
       respond: (p) =>
-        p === "tiingo"
+        p === "yahoo"
           ? result(p, [quote("ABCD", "123.4567"), quote("WXYZ", "45.000001")])
           : result(p, [quote("XAU", "4012.755", "2026-12-23", "2026-12-23T03:30:00.221118+00:00")]),
     });
     const now = TUE_2300_ET; // 2026-12-23T04:00Z, 22:00 on the 22nd in Chicago
     const summary = await refreshPrices(t.repos, f.port, { now });
 
-    expect(f.calls("tiingo")).toEqual([["tiingo", ["ABCD", "WXYZ"]]]);
+    expect(f.calls("yahoo")).toEqual([["yahoo", ["ABCD", "WXYZ"]]]);
     expect(f.calls("goldprice")).toEqual([["goldprice", ["XAU"]]]);
-    expect(f.calls("alphavantage")).toEqual([]);
+    expect(f.calls("tiingo")).toEqual([]);
     expect(summary.stopped).toBeNull();
     expect(summary.failed).toEqual([]);
     expect(summary.updated).toEqual(
       expect.arrayContaining([
-        { commodityId: a.id, provider: "tiingo", date: "2026-12-22", rounded: false },
-        { commodityId: a2.id, provider: "tiingo", date: "2026-12-22", rounded: true },
-        { commodityId: w.id, provider: "tiingo", date: "2026-12-22", rounded: false },
+        { commodityId: a.id, provider: "yahoo", date: "2026-12-22", rounded: false },
+        { commodityId: a2.id, provider: "yahoo", date: "2026-12-22", rounded: true },
+        { commodityId: w.id, provider: "yahoo", date: "2026-12-22", rounded: false },
         // Re-dated to the local (Chicago) date of asOf, not the UTC date.
         { commodityId: g.id, provider: "goldprice", date: "2026-12-22", rounded: true },
       ]),
@@ -298,7 +303,7 @@ describe("refreshPrices on a real book", () => {
 
     const rowsA = await t.repos.prices.listByCommodity(a.id);
     expect(rowsA).toContainEqual(manual);
-    expect(rowsA.find((r) => r.source === "tiingo")).toMatchObject({
+    expect(rowsA.find((r) => r.source === "yahoo")).toMatchObject({
       date: "2026-12-22",
       price: 123_456_700,
       fetched_at: now.toISOString(),
@@ -319,17 +324,16 @@ describe("refreshPrices on a real book", () => {
     expect(await t.repos.prices.latest(a.id, "2026-12-22")).toEqual(manual);
   });
 
-  it("reads a zone-less Alpha Vantage asOf as UTC, never as local time", async () => {
-    const g = await metal("XAG", { quote_source: "alphavantage" });
+  it("reads a zone-less asOf as UTC, never as local time", async () => {
+    const g = await metal("XAG", { quote_source: "yahoo" });
     const f = fakePort({
-      keys: { alphavantage: true },
       respond: (p) => result(p, [quote("XAG", "31.5", "2026-12-23", "2026-12-23 03:30:00")]),
     });
     await refreshPrices(t.repos, f.port, { now: TUE_2300_ET });
     // 03:30 UTC on the 23rd is 21:30 on the 22nd in Chicago; read as local it would be the 23rd.
     expect((await t.repos.prices.listByCommodity(g.id))[0]).toMatchObject({
       date: "2026-12-22",
-      source: "alphavantage",
+      source: "yahoo",
     });
   });
 
@@ -350,7 +354,7 @@ describe("refreshPrices on a real book", () => {
       quote_source: "tiingo",
     });
     const badMetal = await metal("GOLD");
-    const f = fakePort({ keys: { tiingo: true }, respond: (p) => result(p) });
+    const f = fakePort({ respond: (p) => result(p) });
     const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
     expect(f.fetch).not.toHaveBeenCalled();
     expect(f.keyStatus).not.toHaveBeenCalled();
@@ -368,7 +372,6 @@ describe("refreshPrices on a real book", () => {
   it("splits more than 50 symbols into calls of at most 50", async () => {
     for (let i = 0; i < 51; i += 1) await stock(`T${String(i).padStart(3, "0")}`);
     const f = fakePort({
-      keys: { tiingo: true },
       respond: (p, s) =>
         result(
           p,
@@ -381,66 +384,236 @@ describe("refreshPrices on a real book", () => {
   });
 });
 
-// ------------------------------------------------------------------ AC4 fallback and stops
+// ------------------------------------------------------------------ AC4 chains and stops
 
-describe("fallback and stops", () => {
-  it("a Tiingo not_found is retried on Alpha Vantage when its key is set", async () => {
+/** Per-provider answers: a quote for every symbol unless the provider has a handler. */
+function answers(handlers: Partial<Record<QuoteProvider, Respond>>, price = "8.5"): Respond {
+  return (p, s) =>
+    handlers[p] !== undefined
+      ? handlers[p](p, s)
+      : result(
+          p,
+          s.map((x) => quote(x, price)),
+        );
+}
+
+const notFound = (symbol: string): Respond => {
+  return (p) => result(p, [], [fail(symbol, "not_found")]);
+};
+
+describe("provider chains", () => {
+  it("with no keys a security is priced by Yahoo Finance", async () => {
     const a = await stock("ABCD");
-    const f = fakePort({
-      keys: { tiingo: true, alphavantage: true },
-      respond: (p, s) =>
-        p === "tiingo"
-          ? result(p, [], [fail("ABCD", "not_found")])
-          : result(p, [quote(s[0], "8.5")]),
-    });
+    const f = fakePort({ respond: answers({}) });
     const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.calls("alphavantage")).toEqual([["alphavantage", ["ABCD"]]]);
+    expect(f.fetch.mock.calls.map(([p]) => p)).toEqual(["yahoo"]);
     expect(summary.updated).toEqual([
-      { commodityId: a.id, provider: "alphavantage", date: "2026-12-22", rounded: false },
+      { commodityId: a.id, provider: "yahoo", date: "2026-12-22", rounded: false },
     ]);
-    expect((await t.repos.prices.listByCommodity(a.id))[0].source).toBe("alphavantage");
+    expect(summary.updated[0]).not.toHaveProperty("futures");
   });
 
-  it("without an Alpha Vantage key the not_found is failed", async () => {
+  it("a Yahoo per-symbol not_found goes to CNBC", async () => {
+    const a = await stock("ABCD");
+    const f = fakePort({ respond: answers({ yahoo: notFound("ABCD") }) });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("cnbc")).toEqual([["cnbc", ["ABCD"]]]);
+    expect(summary.updated).toEqual([
+      { commodityId: a.id, provider: "cnbc", date: "2026-12-22", rounded: false },
+    ]);
+    expect(summary.failed).toEqual([]);
+    expect((await t.repos.prices.listByCommodity(a.id))[0].source).toBe("cnbc");
+  });
+
+  it("a Yahoo call-level offline goes to CNBC", async () => {
+    const a = await stock("ABCD");
+    const f = fakePort({
+      respond: answers({
+        yahoo: () => {
+          throw cmdError("offline");
+        },
+      }),
+    });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("yahoo")).toHaveLength(1);
+    expect(f.calls("cnbc")).toEqual([["cnbc", ["ABCD"]]]);
+    expect(summary.updated[0]).toMatchObject({ commodityId: a.id, provider: "cnbc" });
+    expect(summary.failed).toEqual([]);
+  });
+
+  it("only the symbols that failed move on: a round groups symbols by their next provider", async () => {
+    await stock("ABCD");
+    await stock("EFGH");
+    const f = fakePort({
+      respond: answers({
+        yahoo: (p) => result(p, [quote("ABCD", "3")], [fail("EFGH", "not_found")]),
+      }),
+    });
+    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("yahoo")).toEqual([["yahoo", ["ABCD", "EFGH"]]]);
+    expect(f.calls("cnbc")).toEqual([["cnbc", ["EFGH"]]]);
+  });
+
+  it("Yahoo and CNBC fail and a Tiingo key is saved: Tiingo prices it", async () => {
     const a = await stock("ABCD");
     const f = fakePort({
       keys: { tiingo: true },
-      respond: (p) => result(p, [], [fail("ABCD", "not_found")]),
+      respond: answers({ yahoo: notFound("ABCD"), cnbc: notFound("ABCD") }),
     });
     const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.calls("alphavantage")).toEqual([]);
-    expect(summary.failed).toEqual([
-      expect.objectContaining({ commodityId: a.id, provider: "tiingo", code: "not_found" }),
+    expect(f.fetch.mock.calls.map(([p]) => p)).toEqual(["yahoo", "cnbc", "tiingo"]);
+    expect(summary.updated).toEqual([
+      { commodityId: a.id, provider: "tiingo", date: "2026-12-22", rounded: false },
     ]);
   });
 
-  it("no Tiingo key with an Alpha Vantage key goes straight to Alpha Vantage", async () => {
+  it("Yahoo and CNBC fail with no Tiingo key: the failure is reported and Tiingo is never called", async () => {
     const a = await stock("ABCD");
-    const f = fakePort({
-      keys: { alphavantage: true },
-      respond: (p, s) => result(p, [quote(s[0], "8.5")]),
-    });
+    const f = fakePort({ respond: answers({ yahoo: notFound("ABCD"), cnbc: notFound("ABCD") }) });
     const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
     expect(f.calls("tiingo")).toEqual([]);
-    expect(f.calls("alphavantage")).toHaveLength(1);
-    expect(summary.updated[0]).toMatchObject({ commodityId: a.id, provider: "alphavantage" });
+    expect(f.fetch).toHaveBeenCalledTimes(2);
+    expect(summary.updated).toEqual([]);
+    expect(summary.failed).toEqual([
+      expect.objectContaining({ commodityId: a.id, provider: "cnbc", code: "not_found" }),
+    ]);
+  });
+
+  it("a Tiingo key with no password store is not usable: the chain stops at CNBC", async () => {
+    await stock("ABCD");
+    const f = fakePort({
+      storeAvailable: false,
+      keys: { tiingo: true },
+      respond: answers({ yahoo: notFound("ABCD"), cnbc: notFound("ABCD") }),
+    });
+    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("tiingo")).toEqual([]);
+  });
+
+  it("a security whose primary is Tiingo with no key starts at Yahoo Finance", async () => {
+    const a = await stock("ABCD", { quote_source: "tiingo" });
+    const f = fakePort({ respond: answers({}) });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.fetch.mock.calls.map(([p]) => p)).toEqual(["yahoo"]);
+    expect(summary.updated[0]).toMatchObject({ commodityId: a.id, provider: "yahoo" });
+    expect(summary.skipped).toEqual([]);
+  });
+
+  it("a security whose primary is Tiingo with a key asks Tiingo first, then the rest", async () => {
+    await stock("ABCD", { quote_source: "tiingo" });
+    const f = fakePort({
+      keys: { tiingo: true },
+      respond: answers({ tiingo: notFound("ABCD"), yahoo: notFound("ABCD") }),
+    });
+    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.fetch.mock.calls.map(([p]) => p)).toEqual(["tiingo", "yahoo", "cnbc"]);
+  });
+
+  it("a CNBC primary tries CNBC, then Yahoo", async () => {
+    await stock("ABCD", { quote_source: "cnbc" });
+    const f = fakePort({ respond: answers({ cnbc: notFound("ABCD") }) });
+    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.fetch.mock.calls.map(([p]) => p)).toEqual(["cnbc", "yahoo"]);
+  });
+
+  it("a metal whose goldprice.dev call fails is priced by Yahoo with the futures flag", async () => {
+    const g = await metal("XAU", { price_scale: 100 });
+    const f = fakePort({
+      respond: answers({ goldprice: notFound("XAU") }, "4010.5"),
+    });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.fetch.mock.calls.map(([p]) => p)).toEqual(["goldprice", "yahoo"]);
+    expect(summary.updated).toEqual([
+      { commodityId: g.id, provider: "yahoo", date: "2026-12-22", rounded: false, futures: true },
+    ]);
+    expect((await t.repos.prices.listByCommodity(g.id))[0]).toMatchObject({
+      source: "yahoo",
+      price: 401_050,
+    });
+  });
+
+  it("a metal priced by goldprice.dev has no futures flag; a Yahoo metal primary asks Yahoo first", async () => {
+    const g = await metal("XAG");
+    const y = await metal("XPT", { quote_source: "yahoo" });
+    const f = fakePort({ respond: answers({}, "31.25") });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("goldprice")).toEqual([["goldprice", ["XAG"]]]);
+    expect(f.calls("yahoo")).toEqual([["yahoo", ["XPT"]]]);
+    const byId = new Map(summary.updated.map((u) => [u.commodityId, u]));
+    expect(byId.get(g.id)).not.toHaveProperty("futures");
+    expect(byId.get(y.id)).toHaveProperty("futures", true);
+  });
+
+  it("a manual price on the same day stays untouched", async () => {
+    const a = await stock("ABCD");
+    const manual = await t.repos.prices.upsert({
+      commodity_id: a.id,
+      date: "2026-12-22",
+      price: 99_000_000,
+      source: "manual",
+    });
+    const f = fakePort({ respond: answers({}, "5") });
+    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    const rows = await t.repos.prices.listByCommodity(a.id);
+    expect(rows).toContainEqual(manual);
+    expect(rows.map((r) => r.source).sort()).toEqual(["manual", "yahoo"]);
+  });
+
+  it("a provider with a cooling budget_exhausted record is skipped to the next", async () => {
+    const a = await stock("ABCD");
+    const log = memoryAttemptLog([
+      {
+        provider: "yahoo",
+        symbol: "ABCD",
+        code: "budget_exhausted",
+        at: "2026-12-23T01:55:00.000Z",
+      },
+    ]);
+    const f = fakePort({ log, respond: answers({}) });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("yahoo")).toEqual([]);
+    expect(f.calls("cnbc")).toHaveLength(1);
+    expect(summary.updated[0]).toMatchObject({ commodityId: a.id, provider: "cnbc" });
+  });
+
+  it("a recorded failure at Yahoo stops a retry there but not at CNBC", async () => {
+    await stock("ABCD");
+    const f = fakePort({ respond: answers({ yahoo: notFound("ABCD"), cnbc: notFound("ABCD") }) });
+    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.fetch).toHaveBeenCalledTimes(2);
+    // Yahoo's record is settled; CNBC's is cleared by a later success of its own.
+    const log = memoryAttemptLog([
+      { provider: "yahoo", symbol: "ABCD", code: "not_found", at: TUE_2100_ET.toISOString() },
+    ]);
+    const g = fakePort({ log, respond: answers({}) });
+    const summary = await refreshPrices(t.repos, g.port, { now: TUE_2115_ET });
+    expect(g.calls("yahoo")).toEqual([]);
+    expect(g.calls("cnbc")).toEqual([["cnbc", ["ABCD"]]]);
+    expect(summary.updated).toHaveLength(1);
+  });
+
+  it("with no password store the keyless providers still run", async () => {
+    const a = await stock("ABCD");
+    const x = await metal("XAU");
+    const f = fakePort({ storeAvailable: false, respond: answers({}) });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("yahoo")).toEqual([["yahoo", ["ABCD"]]]);
+    expect(f.calls("goldprice")).toEqual([["goldprice", ["XAU"]]]);
+    expect(summary.updated.map((u) => u.commodityId).sort()).toEqual([a.id, x.id].sort());
   });
 
   it("book_read_only writes nothing, sets stopped and saves no attempts", async () => {
     const a = await stock("ABCD");
     const g = await metal("XAU");
     const f = fakePort({
-      keys: { tiingo: true },
-      respond: (p, s) => {
-        if (p === "goldprice") throw cmdError("book_read_only");
-        return result(
-          p,
-          s.map((x) => quote(x, "10")),
-        );
-      },
+      respond: answers({
+        goldprice: () => {
+          throw cmdError("book_read_only");
+        },
+      }),
     });
     const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.calls("tiingo")).toHaveLength(1);
+    expect(f.calls("yahoo")).toHaveLength(1);
     expect(summary.stopped).toEqual({
       code: "book_read_only",
       message: "Invented command error book_read_only.",
@@ -451,12 +624,27 @@ describe("fallback and stops", () => {
     expect(f.saveAttempts).not.toHaveBeenCalled();
   });
 
+  it("invalid_input ends the chain: failed at once, no next provider", async () => {
+    const a = await stock("ABCD");
+    const f = fakePort({
+      respond: answers({
+        yahoo: () => {
+          throw cmdError("invalid_input");
+        },
+      }),
+    });
+    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
+    expect(f.calls("cnbc")).toEqual([]);
+    expect(summary.failed).toEqual([
+      expect.objectContaining({ commodityId: a.id, provider: "yahoo", code: "invalid_input" }),
+    ]);
+  });
+
   it("two concurrent refreshes hit the port once", async () => {
     await stock("ABCD");
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => (release = r));
     const f = fakePort({
-      keys: { tiingo: true },
       respond: async (p, s) => {
         await gate;
         return result(
@@ -473,66 +661,23 @@ describe("fallback and stops", () => {
     expect(f.fetch).toHaveBeenCalledTimes(1);
     expect(f.keyStatus).toHaveBeenCalledTimes(1);
   });
-
-  it("with no password store goldprice still runs keyless; Tiingo/AV are no_key", async () => {
-    const a = await stock("ABCD");
-    const s2 = await stock("EFGH", { quote_source: "alphavantage" });
-    const g = await metal("XAU");
-    const x = await metal("XAG");
-    const f = fakePort({
-      storeAvailable: false,
-      keys: { tiingo: true, alphavantage: true },
-      respond: (p) =>
-        result(p, [quote("XAU", "4000", "2026-12-22", null)], [fail("XAG", "not_found")]),
-    });
-    const summary = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.calls("goldprice")).toEqual([["goldprice", ["XAG", "XAU"]]]);
-    expect(f.calls("tiingo")).toEqual([]);
-    expect(f.calls("alphavantage")).toEqual([]);
-    expect(summary.skipped).toEqual(
-      expect.arrayContaining([
-        { commodityId: a.id, reason: "no_key" },
-        { commodityId: s2.id, reason: "no_key" },
-      ]),
-    );
-    expect((await t.repos.prices.listByCommodity(g.id))[0].source).toBe("goldprice");
-    expect(summary.failed).toEqual([
-      expect.objectContaining({ commodityId: x.id, provider: "goldprice", code: "not_found" }),
-    ]);
-  });
-
-  it("a goldprice not_available makes no Alpha Vantage call even with no store", async () => {
-    await metal("XAG");
-    const f = fakePort({
-      storeAvailable: false,
-      respond: (p) => result(p, [], [fail("XAG", "not_available")]),
-    });
-    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.calls("alphavantage")).toEqual([]);
-  });
 });
 
 // ------------------------------------------------------------------ AC4a attempt record
 
 describe("attempt record", () => {
-  it("(a) a lasting failure on both providers waits until the next close", async () => {
+  it("(a) a lasting failure on every provider waits until the next close", async () => {
     await stock("ABCD");
     const f = fakePort({
-      keys: { tiingo: true, alphavantage: true },
       respond: (p) => result(p, [], [fail("ABCD", "not_found")]),
     });
     await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.calls("tiingo")).toHaveLength(1);
-    expect(f.calls("alphavantage")).toHaveLength(1);
+    expect(f.calls("yahoo")).toHaveLength(1);
+    expect(f.calls("cnbc")).toHaveLength(1);
     expect(await f.log.loadAttempts()).toEqual(
       expect.arrayContaining([
-        { provider: "tiingo", symbol: "ABCD", code: "not_found", at: TUE_2100_ET.toISOString() },
-        {
-          provider: "alphavantage",
-          symbol: "ABCD",
-          code: "not_found",
-          at: TUE_2100_ET.toISOString(),
-        },
+        { provider: "yahoo", symbol: "ABCD", code: "not_found", at: TUE_2100_ET.toISOString() },
+        { provider: "cnbc", symbol: "ABCD", code: "not_found", at: TUE_2100_ET.toISOString() },
       ]),
     );
     expect(await f.log.loadAttempts()).toHaveLength(2);
@@ -544,128 +689,85 @@ describe("attempt record", () => {
       ]);
     }
     await refreshPrices(t.repos, f.port, { now: WED_2000_ET });
-    expect(f.calls("tiingo")).toHaveLength(2);
-  });
-
-  it("(b) without an Alpha Vantage key, Alpha Vantage is never called", async () => {
-    await stock("ABCD");
-    const f = fakePort({
-      keys: { tiingo: true },
-      respond: (p) => result(p, [], [fail("ABCD", "not_found")]),
-    });
-    const first = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(first.failed).toHaveLength(1);
-    for (const now of [TUE_2115_ET, TUE_2300_ET, WED_1959_ET]) {
-      const s = await refreshPrices(t.repos, f.port, { now });
-      expect(s.skipped).toEqual([
-        expect.objectContaining({ reason: "waiting", code: "not_found" }),
-      ]);
-    }
-    await refreshPrices(t.repos, f.port, { now: WED_2000_ET });
-    expect(f.calls("tiingo")).toHaveLength(2);
-    expect(f.calls("alphavantage")).toEqual([]);
+    expect(f.calls("yahoo")).toHaveLength(2);
   });
 
   it("(c) an unauthorized command error records every symbol until the next close", async () => {
     await stock("ABCD");
     await stock("WXYZ");
     const f = fakePort({
-      keys: { tiingo: true },
       respond: () => {
         throw cmdError("unauthorized");
       },
     });
     await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.fetch).toHaveBeenCalledTimes(1);
-    expect((await f.log.loadAttempts()).map((r) => [r.symbol, r.code]).sort()).toEqual([
-      ["ABCD", "unauthorized"],
-      ["WXYZ", "unauthorized"],
+    expect(f.fetch).toHaveBeenCalledTimes(2);
+    expect((await f.log.loadAttempts()).map((r) => [r.provider, r.symbol, r.code]).sort()).toEqual([
+      ["cnbc", "ABCD", "unauthorized"],
+      ["cnbc", "WXYZ", "unauthorized"],
+      ["yahoo", "ABCD", "unauthorized"],
+      ["yahoo", "WXYZ", "unauthorized"],
     ]);
     for (const now of [TUE_2115_ET, WED_1959_ET]) {
       const s = await refreshPrices(t.repos, f.port, { now });
       expect(s.skipped.map((x) => x.code)).toEqual(["unauthorized", "unauthorized"]);
     }
-    expect(f.fetch).toHaveBeenCalledTimes(1);
-    await refreshPrices(t.repos, f.port, { now: WED_2000_ET });
     expect(f.fetch).toHaveBeenCalledTimes(2);
+    await refreshPrices(t.repos, f.port, { now: WED_2000_ET });
+    expect(f.fetch).toHaveBeenCalledTimes(4);
   });
 
-  // Resolution of step 3 vs AC4a(d): offline, rate_limited and budget_exhausted mean "wait",
-  // so they cool for 15 minutes and never go to Alpha Vantage, even with its key set.
+  // offline, rate_limited and budget_exhausted cool for 15 minutes at the provider that gave
+  // them; the symbol still moves on to the next provider of its chain.
   for (const code of ["offline", "rate_limited", "budget_exhausted"]) {
-    it(`(d) ${code} cools for 15 minutes and never falls back, AV key set`, async () => {
+    it(`(d) ${code} cools a provider for 15 minutes; the chain moves on`, async () => {
       await stock("ABCD");
       const f = fakePort({
-        keys: { tiingo: true, alphavantage: true },
-        respond: (p) => {
-          if (p === "alphavantage") return result(p, [quote("ABCD", "1")]);
+        respond: () => {
           throw cmdError(code);
         },
       });
-      expect(f.status.keys.alphavantage).toBe(true);
       const first = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-      expect(f.calls("tiingo")).toHaveLength(1);
-      expect(f.calls("alphavantage")).toEqual([]);
-      expect(first.failed).toEqual([expect.objectContaining({ provider: "tiingo", code })]);
+      expect(f.fetch.mock.calls.map(([p]) => p)).toEqual(["yahoo", "cnbc"]);
+      expect(first.failed).toEqual([expect.objectContaining({ provider: "cnbc", code })]);
       const cooling = await refreshPrices(t.repos, f.port, { now: TUE_2110_ET });
-      expect(f.fetch).toHaveBeenCalledTimes(1);
+      expect(f.fetch).toHaveBeenCalledTimes(2);
       expect(cooling.skipped).toEqual([expect.objectContaining({ reason: "waiting", code })]);
       await refreshPrices(t.repos, f.port, { now: TUE_2115_ET });
-      expect(f.calls("tiingo")).toHaveLength(2);
-      expect(f.calls("alphavantage")).toEqual([]);
+      expect(f.calls("yahoo")).toHaveLength(2);
+      expect(f.calls("cnbc")).toHaveLength(2);
     });
   }
 
-  it("(d) a per-symbol budget_exhausted does not fall back either", async () => {
-    await stock("ABCD");
-    const f = fakePort({
-      keys: { tiingo: true, alphavantage: true },
-      respond: (p) =>
-        p === "tiingo"
-          ? result(p, [], [fail("ABCD", "budget_exhausted")])
-          : result(p, [quote("ABCD", "1")]),
-    });
-    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    await refreshPrices(t.repos, f.port, { now: TUE_2110_ET });
-    expect(f.calls("alphavantage")).toEqual([]);
-    expect(f.calls("tiingo")).toHaveLength(1);
-  });
-
-  it("(e) goldprice not_available for XPT waits for the next local day; never AV", async () => {
+  it("(e) goldprice not_available for XPT waits for the next local day at both metal providers", async () => {
     await metal("XPT");
     const f = fakePort({
-      keys: { alphavantage: true },
       respond: (p) => result(p, [], [fail("XPT", "not_available")]),
     });
     // 10:00, 10:15 and 23:59 on the 22nd in Chicago; then 00:00 on the 23rd.
     await refreshPrices(t.repos, f.port, { now: new Date("2026-12-22T16:00:00Z") });
     expect(f.calls("goldprice")).toHaveLength(1);
-    expect(f.calls("alphavantage")).toEqual([]);
+    expect(f.calls("yahoo")).toHaveLength(1);
     for (const iso of ["2026-12-22T16:15:00Z", "2026-12-23T05:59:00Z"]) {
       const s = await refreshPrices(t.repos, f.port, { now: new Date(iso) });
-      expect(f.fetch, iso).toHaveBeenCalledTimes(1);
+      expect(f.fetch, iso).toHaveBeenCalledTimes(2);
       expect(s.skipped).toEqual([
         expect.objectContaining({ reason: "waiting", code: "not_available" }),
       ]);
     }
     await refreshPrices(t.repos, f.port, { now: new Date("2026-12-23T06:00:00Z") });
     expect(f.calls("goldprice")).toHaveLength(2);
-    expect(f.calls("alphavantage")).toEqual([]);
   });
 
   it("(f) a lasting record from before the period start does not block", async () => {
     await stock("ABCD");
     const log = memoryAttemptLog([
       // Tuesday 19:59 ET: before Tuesday's close, the period start at 21:00 ET.
-      { provider: "tiingo", symbol: "ABCD", code: "not_found", at: "2026-12-23T00:59:00.000Z" },
+      { provider: "yahoo", symbol: "ABCD", code: "not_found", at: "2026-12-23T00:59:00.000Z" },
     ]);
-    const f = fakePort({
-      keys: { tiingo: true },
-      log,
-      respond: (p) => result(p, [quote("ABCD", "3")]),
-    });
+    const f = fakePort({ log, respond: (p) => result(p, [quote("ABCD", "3")]) });
     const s = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.calls("tiingo")).toHaveLength(1);
+    expect(f.calls("yahoo")).toHaveLength(1);
     expect(s.updated).toHaveLength(1);
     // A quote removes that provider's records.
     expect(await log.loadAttempts()).toEqual([]);
@@ -674,25 +776,13 @@ describe("attempt record", () => {
   it("the same record at the period start blocks (boundary)", async () => {
     await stock("ABCD");
     const log = memoryAttemptLog([
-      { provider: "tiingo", symbol: "ABCD", code: "not_found", at: "2026-12-23T01:00:00.000Z" },
+      { provider: "yahoo", symbol: "ABCD", code: "not_found", at: "2026-12-23T01:00:00.000Z" },
+      { provider: "cnbc", symbol: "ABCD", code: "not_found", at: "2026-12-23T01:00:00.000Z" },
     ]);
-    const f = fakePort({ keys: { tiingo: true }, log, respond: (p) => result(p) });
+    const f = fakePort({ log, respond: (p) => result(p) });
     const s = await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
     expect(f.fetch).not.toHaveBeenCalled();
     expect(s.skipped).toEqual([expect.objectContaining({ reason: "waiting", code: "not_found" })]);
-  });
-
-  it("Tiingo without a key and a settled Alpha Vantage attempt is waiting, not no_key", async () => {
-    const a = await stock("ABCD");
-    const f = fakePort({
-      keys: { alphavantage: true },
-      respond: (p) => result(p, [], [fail("ABCD", "not_found")]),
-    });
-    await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
-    expect(f.calls("alphavantage")).toHaveLength(1);
-    const s = await refreshPrices(t.repos, f.port, { now: TUE_2115_ET });
-    expect(f.fetch).toHaveBeenCalledTimes(1);
-    expect(s.skipped).toEqual([{ commodityId: a.id, reason: "waiting", code: "not_found" }]);
   });
 
   it("prunes records older than 8 days and keeps the newest 1,000", async () => {
@@ -709,11 +799,7 @@ describe("attempt record", () => {
       });
     }
     const log = memoryAttemptLog(old);
-    const f = fakePort({
-      keys: { tiingo: true },
-      log,
-      respond: (p) => result(p, [quote("ABCD", "3")]),
-    });
+    const f = fakePort({ log, respond: (p) => result(p, [quote("ABCD", "3")]) });
     await refreshPrices(t.repos, f.port, { now: TUE_2100_ET });
     expect(f.saveAttempts).toHaveBeenCalledTimes(1);
     const saved = await log.loadAttempts();

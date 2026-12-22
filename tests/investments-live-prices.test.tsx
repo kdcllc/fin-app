@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   addHolding,
@@ -8,6 +8,7 @@ import {
   recordBuy,
   type Commodity,
   type LedgerAccount,
+  type PriceSource,
 } from "../src/core";
 import { resetKeyChangesForTests } from "../src/price-quotes";
 import { InvestmentsSettingsCard } from "../src/modules/investments/InvestmentsSettingsCard";
@@ -40,6 +41,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }));
 
 const SH = 1_000_000;
+/** A price source id an older version wrote; it has no label, so the raw id shows. */
+const OLD_SOURCE = ["alpha", "vantage"].join("") as PriceSource;
 const KEY = "fixture-tiingo-key-0001";
 const AUTO_REFRESH_MS = 15 * 60_000;
 /** Friday 2026-12-18, 22:00 in New York: after that day's close. */
@@ -71,11 +74,17 @@ function liveOn() {
 }
 
 function usageRow(provider: string, windows: unknown[], blockedUntil: string | null = null) {
-  return { provider, keyed: provider !== "goldprice", windows, blockedUntil };
+  return { provider, keyed: provider === "tiingo", windows, blockedUntil };
 }
 
 const USAGE = {
   providers: [
+    usageRow("yahoo", [{ label: "hour", limit: 60, used: 5, resetsAt: "2026-12-19T04:00:00Z" }]),
+    usageRow(
+      "cnbc",
+      [{ label: "day", limit: 300, used: 300, resetsAt: "2026-12-20T03:00:00Z" }],
+      "2026-12-19T09:30:00Z",
+    ),
     usageRow("tiingo", [
       { label: "hour", limit: 50, used: 3, resetsAt: "2026-12-19T04:00:00Z" },
       { label: "day", limit: 1000, used: 7, resetsAt: "2026-12-20T03:00:00Z" },
@@ -85,11 +94,6 @@ const USAGE = {
       { label: "minute", limit: 10, used: 1, resetsAt: "2026-12-19T03:01:00Z" },
       { label: "hour", limit: 100, used: 2, resetsAt: "2026-12-19T04:00:00Z" },
     ]),
-    usageRow(
-      "alphavantage",
-      [{ label: "day", limit: 25, used: 25, resetsAt: "2026-12-20T03:00:00Z" }],
-      "2026-12-19T09:30:00Z",
-    ),
   ],
 };
 
@@ -104,7 +108,7 @@ function localDateTime(iso: string): string {
 describe("Settings → Investments → Live prices", () => {
   /** Key status kept by the mock, changed by set/clear like the Rust side. */
   function keyStore(storeAvailable = true) {
-    const keys = { tiingo: false, goldprice: false, alphavantage: false };
+    const keys = { tiingo: false, goldprice: false };
     h.invoke.mockImplementation(async (cmd, args) => {
       if (cmd === "price_quotes_key_status") return { storeAvailable, keys: { ...keys } };
       if (cmd === "price_quotes_usage") return structuredClone(USAGE);
@@ -147,11 +151,8 @@ describe("Settings → Investments → Live prices", () => {
     const sw = (await renderCard()) as HTMLInputElement;
     await waitFor(() => expect(sw.disabled).toBe(false));
     expect(sw.checked).toBe(false);
-    expect(
-      screen.getByText(
-        "Only the ticker or metal symbol is sent. Keys stay in this computer's password store.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(/The default sources need no key\./)).toBeTruthy();
+    expect(screen.getByText(/typing a price still works/)).toBeTruthy();
     await waitFor(() => expect(calls("price_quotes_key_status")).toHaveLength(1));
     expect(calls("price_quotes_usage")).toHaveLength(0);
     expect(screen.queryByRole("list", { name: "Free-tier usage" })).toBeNull();
@@ -164,9 +165,10 @@ describe("Settings → Investments → Live prices", () => {
       .getAllByRole("listitem")
       .map((li) => li.textContent);
     expect(items).toEqual([
+      "Yahoo Finance: used 5 of 60 this hour",
+      `CNBC: used 300 of 300 this day. Paused until ${localDateTime("2026-12-19T09:30:00Z")}`,
       "Tiingo: used 3 of 50 this hour, used 7 of 1000 this day, used 4 of 500 symbols this month",
       "goldprice.dev: used 1 of 10 this minute, used 2 of 100 this hour",
-      `Alpha Vantage: used 25 of 25 this day. Paused until ${localDateTime("2026-12-19T09:30:00Z")}`,
     ]);
 
     await user.click(sw);
@@ -188,9 +190,11 @@ describe("Settings → Investments → Live prices", () => {
     const user = userEvent.setup();
     await renderCard();
     await waitFor(() => expect(providerRow("tiingo").textContent).toContain("No key"));
-    expect(providerRow("goldprice").textContent).toContain("goldprice.dev (key optional)");
-    expect(providerRow("alphavantage").textContent).toContain(
-      "Alpha Vantage (used when the others fail)",
+    expect(providerRow("tiingo").textContent).toContain(
+      "Tiingo (optional — used after Yahoo Finance and CNBC)",
+    );
+    expect(providerRow("goldprice").textContent).toContain(
+      "goldprice.dev (optional — raises the free limit)",
     );
 
     const input = screen.getByLabelText("Tiingo key") as HTMLInputElement;
@@ -223,13 +227,37 @@ describe("Settings → Investments → Live prices", () => {
     expect(screen.queryByRole("button", { name: "Clear key for Tiingo" })).toBeNull();
   });
 
+  it("turns on with no key, shows no key prompt, only Tiingo and goldprice.dev key rows and four usage rows", async () => {
+    keyStore();
+    const user = userEvent.setup();
+    const sw = (await renderCard()) as HTMLInputElement;
+    await waitFor(() => expect(sw.disabled).toBe(false));
+    await user.click(sw);
+    await waitFor(() => expect(h.store.get("livePrices")).toEqual({ enabled: true }));
+    const usage = await screen.findByRole("list", { name: "Free-tier usage" });
+    expect(within(usage).getAllByRole("listitem")).toHaveLength(4);
+    expect(
+      within(usage)
+        .getAllByRole("listitem")
+        .map((li) => li.querySelector("strong")?.textContent),
+    ).toEqual(["Yahoo Finance", "CNBC", "Tiingo", "goldprice.dev"]);
+    await waitFor(() => expect(document.querySelectorAll("[data-provider]")).toHaveLength(2));
+    expect(
+      Array.from(document.querySelectorAll("[data-provider]")).map((e) =>
+        e.getAttribute("data-provider"),
+      ),
+    ).toEqual(["tiingo", "goldprice"]);
+    expect(screen.queryByText(/Vantage/)).toBeNull();
+    expect(screen.queryByText(/add a key|No key is saved/i)).toBeNull();
+  });
+
   it("shows the rule from an invalid_input error", async () => {
     keyStore();
     h.invoke.mockImplementation(async (cmd) => {
       if (cmd === "price_quotes_key_status") {
         return {
           storeAvailable: true,
-          keys: { tiingo: false, goldprice: false, alphavantage: false },
+          keys: { tiingo: false, goldprice: false },
         };
       }
       if (cmd === "price_quotes_set_key") {
@@ -243,27 +271,27 @@ describe("Settings → Investments → Live prices", () => {
     });
     const user = userEvent.setup();
     await renderCard();
-    const input = await screen.findByLabelText("Alpha Vantage key");
+    const input = await screen.findByLabelText("Tiingo key");
     await user.type(input, "short");
-    await user.click(screen.getByRole("button", { name: "Save key for Alpha Vantage" }));
+    await user.click(screen.getByRole("button", { name: "Save key for Tiingo" }));
     expect(
       await screen.findByText("A key is 8 to 128 visible characters with no spaces."),
     ).toBeTruthy();
-    expect(providerRow("alphavantage").textContent).toContain("No key");
+    expect(providerRow("tiingo").textContent).toContain("No key");
   });
 
-  it("with no password store, disables every key and says goldprice.dev still works", async () => {
+  it("with no password store, disables every key and says prices still work", async () => {
     keyStore(false);
     await renderCard();
     expect(
       await screen.findByText(
-        "This computer has no password store, so keys can't be saved. goldprice.dev still works without a key.",
+        "This computer has no password store, so keys can't be saved. Prices still work without a key.",
       ),
     ).toBeTruthy();
-    for (const label of ["Tiingo key", "goldprice.dev key", "Alpha Vantage key"]) {
+    for (const label of ["Tiingo key", "goldprice.dev key"]) {
       expect((screen.getByLabelText(label) as HTMLInputElement).disabled).toBe(true);
     }
-    for (const name of ["Save key for Tiingo", "Save key for goldprice.dev", "Save key for Alpha Vantage"]) {
+    for (const name of ["Save key for Tiingo", "Save key for goldprice.dev"]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
   });
@@ -290,12 +318,12 @@ describe("Securities and prices with live prices", () => {
   const optionLabels = (el: HTMLElement) =>
     Array.from((el as HTMLSelectElement).options).map((o) => o.textContent);
 
-  it("adds a stock with Tiingo and the upper-cased quote symbol", async () => {
+  it("adds a stock with Yahoo Finance and the upper-cased quote symbol", async () => {
     liveOn();
     const user = userEvent.setup();
     const root = await renderPage();
-    await waitFor(() => expect(addLive().value).toBe("tiingo"));
-    expect(optionLabels(addLive())).toEqual(["Off", "Tiingo", "Alpha Vantage"]);
+    await waitFor(() => expect(addLive().value).toBe("yahoo"));
+    expect(optionLabels(addLive())).toEqual(["Off", "Yahoo Finance", "CNBC", "Tiingo"]);
     await user.type(within(root).getByLabelText(/^Symbol/), "abcd");
     expect((addQuote() as HTMLInputElement).value).toBe("abcd");
     await user.clear(addQuote());
@@ -305,19 +333,19 @@ describe("Securities and prices with live prices", () => {
     await screen.findByText("Added ABCD.");
 
     const [row] = await t.repos.commodities.list({ includeArchived: true });
-    expect(row.quote_source).toBe("tiingo");
+    expect(row.quote_source).toBe("yahoo");
     expect(row.quote_symbol).toBe("ABCD.X");
-    expect(await screen.findByText("Live: Tiingo close")).toBeTruthy();
+    expect(await screen.findByText("Live: Yahoo Finance close")).toBeTruthy();
   });
 
-  it("offers a metal only goldprice.dev, Alpha Vantage or Off, and blocks Alpha Vantage with XPT", async () => {
+  it("offers a metal goldprice.dev, Yahoo Finance (futures) or Off, and Yahoo Finance accepts XPT", async () => {
     liveOn();
     const user = userEvent.setup();
     const root = await renderPage();
-    await waitFor(() => expect(addLive().value).toBe("tiingo"));
+    await waitFor(() => expect(addLive().value).toBe("yahoo"));
     await user.selectOptions(within(root).getByLabelText(/^Kind/), "metal");
     expect(addLive().value).toBe("goldprice");
-    expect(optionLabels(addLive())).toEqual(["Off", "goldprice.dev", "Alpha Vantage"]);
+    expect(optionLabels(addLive())).toEqual(["Off", "goldprice.dev", "Yahoo Finance (futures)"]);
     expect(optionLabels(addQuote())).toEqual([
       "XAU gold",
       "XAG silver",
@@ -326,27 +354,50 @@ describe("Securities and prices with live prices", () => {
     ]);
     const add = screen.getByRole("button", { name: "Add security" }) as HTMLButtonElement;
 
-    await user.selectOptions(addLive(), "alphavantage");
+    await user.selectOptions(addLive(), "yahoo");
     await user.selectOptions(addQuote(), "XPT");
-    expect(
-      screen.getByText("Alpha Vantage prices only gold (XAU) and silver (XAG) among metals."),
-    ).toBeTruthy();
-    expect(add.disabled).toBe(true);
-
-    await user.selectOptions(addQuote(), "XAG");
-    expect(
-      screen.queryByText("Alpha Vantage prices only gold (XAU) and silver (XAG) among metals."),
-    ).toBeNull();
-    await user.type(within(root).getByLabelText(/^Name/), "Silver bar");
+    await user.type(within(root).getByLabelText(/^Name/), "Platinum bar");
     expect(add.disabled).toBe(false);
     await user.click(add);
-    await screen.findByText("Added Silver bar.");
+    await screen.findByText("Added Platinum bar.");
     const [row] = await t.repos.commodities.list({ includeArchived: true });
-    expect([row.kind, row.quote_source, row.quote_symbol]).toEqual([
-      "metal",
-      "alphavantage",
-      "XAG",
-    ]);
+    expect([row.kind, row.quote_source, row.quote_symbol]).toEqual(["metal", "yahoo", "XPT"]);
+  });
+
+  it("shows Yahoo Finance futures and the (futures) price label for a metal priced by Yahoo", async () => {
+    liveOn();
+    const g = await t.repos.commodities.create({
+      kind: "metal",
+      name: "Gold coin",
+      symbol: "XAU",
+      quote_source: "yahoo",
+    });
+    await t.repos.prices.upsert({
+      commodity_id: g.id,
+      date: "2020-01-02",
+      price: 2_000_000_000,
+      source: "yahoo",
+      fetched_at: "2020-01-02T10:00:00.000Z",
+    });
+    await t.repos.prices.upsert({
+      commodity_id: g.id,
+      date: "2020-01-01",
+      price: 1_990_000_000,
+      source: OLD_SOURCE,
+      fetched_at: "2020-01-01T10:00:00.000Z",
+    });
+    const user = userEvent.setup();
+    const root = await renderPage();
+    await user.click(await within(root).findByRole("button", { name: "XAU" }));
+    expect(await screen.findByText("Live: Yahoo Finance futures")).toBeTruthy();
+    const history = await screen.findByRole("table", { name: "Price history" });
+    await waitFor(() => expect(within(history).getAllByRole("row")).toHaveLength(3));
+    const sources = within(history)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell")[2].textContent);
+    // A row from a source this version no longer has shows its raw id.
+    expect(sources).toEqual([OLD_SOURCE, "Yahoo Finance (futures)"]);
   });
 
   it("defaults to Off while live prices are off", async () => {
@@ -445,7 +496,7 @@ describe("Portfolio with live prices", () => {
     holdings: LedgerAccount[];
   }
 
-  /** ABCD (10 shares, no price) and WXYZ (5 shares, manual price 2026-12-01), both Tiingo. */
+  /** ABCD (10 shares, no price) and WXYZ (5 shares, manual price 2026-12-01), both Yahoo Finance. */
   async function book(): Promise<Book> {
     const b = await createBrokerageAccount(t.repos, {
       name: "Sample Brokerage",
@@ -455,13 +506,13 @@ describe("Portfolio with live prices", () => {
       kind: "stock",
       name: "Alpha Bravo Corp",
       symbol: "ABCD",
-      quote_source: "tiingo",
+      quote_source: "yahoo",
     });
     const wxyz = await t.repos.commodities.create({
       kind: "stock",
       name: "Whiskey Yankee Corp",
       symbol: "WXYZ",
-      quote_source: "tiingo",
+      quote_source: "yahoo",
     });
     const holdings: LedgerAccount[] = [];
     for (const [c, qty, cost] of [
@@ -486,7 +537,7 @@ describe("Portfolio with live prices", () => {
     return { abcd, wxyz, holdings };
   }
 
-  function quotesPort(keys = { tiingo: true, goldprice: false, alphavantage: false }) {
+  function quotesPort(keys = { tiingo: false, goldprice: false }) {
     h.invoke.mockImplementation(async (cmd, args) => {
       if (cmd === "price_quotes_key_status") return { storeAvailable: true, keys };
       if (cmd === "price_quotes_fetch") {
@@ -549,12 +600,13 @@ describe("Portfolio with live prices", () => {
       ),
     );
     expect(calls("price_quotes_fetch")).toEqual([
-      ["price_quotes_fetch", { provider: "tiingo", symbols: ["ABCD", "WXYZ"] }],
+      ["price_quotes_fetch", { provider: "yahoo", symbols: ["ABCD", "WXYZ"] }],
+      ["price_quotes_fetch", { provider: "cnbc", symbols: ["WXYZ"] }],
     ]);
     const stored = await t.repos.prices.listByCommodity(abcd.id);
     expect(stored).toHaveLength(1);
     expect([stored[0].source, stored[0].price, stored[0].date]).toEqual([
-      "tiingo",
+      "yahoo",
       123_456_700,
       "2026-12-18",
     ]);
@@ -566,7 +618,7 @@ describe("Portfolio with live prices", () => {
     // 10 × 123.4567 = 1,234.567 → $1,234.57; the holdings reloaded after the refresh.
     await waitFor(() =>
       expect(row("ABCD").textContent).toBe(
-        "ABCD10$1,000.00123.4567 on 2026-12-18 (Tiingo)$1,234.57$234.57 (23.46%)",
+        "ABCD10$1,000.00123.4567 on 2026-12-18 (Yahoo Finance)$1,234.57$234.57 (23.46%)",
       ),
     );
     await waitFor(() =>
@@ -587,7 +639,7 @@ describe("Portfolio with live prices", () => {
         "Nothing was due. 1 will be tried again after the next close (securities) or tomorrow (metals): WXYZ (not found).",
       ),
     );
-    expect(calls("price_quotes_fetch")).toHaveLength(1);
+    expect(calls("price_quotes_fetch")).toHaveLength(2);
 
     // Unmounted: the interval is cleared.
     view.unmount();
@@ -617,7 +669,7 @@ describe("Portfolio with live prices", () => {
     await act(async () => {
       release({
         storeAvailable: true,
-        keys: { tiingo: false, goldprice: false, alphavantage: false },
+        keys: { tiingo: false, goldprice: false },
       });
     });
     const ready = (await screen.findByRole("button", {
@@ -649,11 +701,11 @@ describe("Portfolio with live prices", () => {
     expect(h.store.has("livePricesAttempts")).toBe(false);
   });
 
-  it("no key and nothing fetched points to Settings → Investments", async () => {
+  it("no key needed: the default setup refreshes with no key prompt, and the status region is in the page from the start", async () => {
     useClock();
     await book();
     liveOn();
-    quotesPort({ tiingo: false, goldprice: false, alphavantage: false });
+    quotesPort({ tiingo: false, goldprice: false });
     // Hold the key check so the refresh cannot finish yet: the status region must already be in
     // the page, empty, so screen readers announce its first message when it is filled.
     let releaseKeys = () => {};
@@ -665,20 +717,66 @@ describe("Portfolio with live prices", () => {
       if (cmd === "price_quotes_key_status") await keysHeld;
       return answer(cmd, args);
     });
-    const onOpenPage = vi.fn();
-    renderPortfolio(onOpenPage);
+    renderPortfolio();
     const summary = await screen.findByRole("status", { name: "Price refresh" });
     await waitFor(() => expect(calls("price_quotes_key_status")).toHaveLength(1));
     expect(summary.textContent).toBe("");
     releaseKeys();
+    await waitFor(() => expect(summary.textContent).toContain("Updated 1 price."));
+    expect(summary.textContent).not.toMatch(/key/i);
+    expect(within(summary).queryByRole("button")).toBeNull();
+    expect(calls("price_quotes_fetch").length).toBeGreaterThan(0);
+  });
+
+  it("names a futures fallback: a metal goldprice.dev cannot price comes from Yahoo Finance futures", async () => {
+    useClock();
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    const gold = await t.repos.commodities.create({
+      kind: "metal",
+      name: "Gold coin",
+      symbol: "XAU",
+      quote_source: "goldprice",
+    });
+    const holding = await addHolding(t.repos, b.account.id, gold.id);
+    await recordBuy(t.repos, {
+      holdingAccountId: holding.id,
+      date: "2026-12-01",
+      quantity: 2 * SH,
+      costCents: 400_000,
+    });
+    liveOn();
+    h.invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "price_quotes_key_status") {
+        return { storeAvailable: true, keys: { tiingo: false, goldprice: false } };
+      }
+      if (cmd === "price_quotes_fetch") {
+        const provider = args?.provider as string;
+        const ok = provider === "yahoo";
+        return {
+          provider,
+          quotes: ok
+            ? [{ symbol: "XAU", price: "2650.5", date: "2026-12-18", asOf: "2026-12-19T02:00:00Z" }]
+            : [],
+          failures: ok ? [] : [{ symbol: "XAU", code: "not_available", message: "No spot price." }],
+          usage: usageRow(provider, []),
+        };
+      }
+      return null;
+    });
+    renderPortfolio();
+    const summary = await screen.findByRole("status", { name: "Price refresh" });
     await waitFor(() =>
-      expect(summary.textContent).toContain(
-        "No key is saved for ABCD, WXYZ. Add one in Settings → Investments.",
+      expect(summary.textContent).toBe(
+        "Updated 1 price. Gold: futures price from Yahoo Finance (goldprice.dev gave no spot price).",
       ),
     );
-    fireEvent.click(within(summary).getByRole("button", { name: "Open Settings → Investments" }));
-    expect(onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "settings-investments" });
-    expect(calls("price_quotes_fetch")).toHaveLength(0);
+    expect(
+      calls("price_quotes_fetch").map(([, a]) => (a as { provider: string }).provider),
+    ).toEqual(["goldprice", "yahoo"]);
+    await waitFor(() => expect(row("XAU").textContent).toContain("(Yahoo Finance (futures))"));
   });
 
   it("with live prices off: no refresh, no button, no badges, no bridge calls", async () => {

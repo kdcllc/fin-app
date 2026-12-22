@@ -90,41 +90,25 @@ function TotalsLine({ label, totals }: { label: string; totals: Totals }) {
   );
 }
 
-function RefreshSummaryLine({
-  view,
-  onOpenSettings,
-}: {
-  view: RefreshView | null;
-  onOpenSettings: () => void;
-}) {
+function RefreshSummaryLine({ view }: { view: RefreshView | null }) {
   // The status region stays in the page from the start (empty until there is something to say),
   // so screen readers announce its first message too, not only later changes.
   const readOnly = view?.readOnly === true;
   const lines = view !== null && !readOnly ? view.lines : [];
   return (
     <>
-      {readOnly && (
-        <p className="investments-note investments-refresh-summary">{READ_ONLY_NOTE}</p>
-      )}
+      {readOnly && <p className="investments-note investments-refresh-summary">{READ_ONLY_NOTE}</p>}
       {view !== null && !readOnly && view.stopMessage !== null && (
         <InlineAlert tone="warning">{view.stopMessage}</InlineAlert>
       )}
       <p className="investments-refresh-summary" role="status" aria-label="Price refresh">
         {lines.join(" ")}
-        {lines.length > 0 && view?.needsKey === true && (
-          <>
-            {" "}
-            <Button size="sm" variant="ghost" onClick={onOpenSettings}>
-              Open Settings → Investments
-            </Button>
-          </>
-        )}
       </p>
     </>
   );
 }
 
-export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: ModulePageProps) {
+export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProps) {
   const [brokerages, setBrokerages] = useState<Brokerage[] | null>(null);
   const [positions, setPositions] = useState<HoldingPosition[]>([]);
   const [dialog, setDialog] = useState<DialogState>(
@@ -277,12 +261,7 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
       />
       {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-      {live && (
-        <RefreshSummaryLine
-          view={view}
-          onOpenSettings={() => onOpenPage("settings", { settingsTab: "settings-investments" })}
-        />
-      )}
+      {live && <RefreshSummaryLine view={view} />}
       {none && (
         <EmptyState
           title="No brokerage accounts yet"
@@ -351,7 +330,7 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
                         <td>
                           {p.price === null
                             ? "No price"
-                            : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${live ? priceSourceLabel(p.price.source) : p.price.source})`}
+                            : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${live ? priceSourceLabel(p.price.source, p.commodity.kind) : p.price.source})`}
                           {live && freshness.get(p.commodity.id) === "stale" && (
                             <span className="investments-badge">Stale</span>
                           )}

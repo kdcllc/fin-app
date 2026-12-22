@@ -82,7 +82,7 @@ function onlyCall() {
 
 const RECORDS: QuoteAttempt[] = [
   { provider: "tiingo", symbol: "ABCD", code: "not_found", at: "2026-12-23T02:00:00.000Z" },
-  { provider: "alphavantage", symbol: "ABCD", code: "not_found", at: "2026-12-23T02:00:01.000Z" },
+  { provider: "yahoo", symbol: "ABCD", code: "not_found", at: "2026-12-23T02:00:01.000Z" },
   { provider: "goldprice", symbol: "XPT", code: "not_available", at: "2026-12-22T16:00:00.000Z" },
   { provider: "tiingo", symbol: "WXYZ", code: "unauthorized", at: "2026-12-23T02:00:00.000Z" },
 ];
@@ -124,7 +124,7 @@ describe("price-quotes commands against the shared fixture", () => {
     invokeMock.mockResolvedValue(C.price_quotes_usage.result);
     const out = await priceQuotesUsage();
     expect(out).toEqual(C.price_quotes_usage.result);
-    expect(out.providers.map((p) => p.provider)).toEqual(["tiingo", "goldprice", "alphavantage"]);
+    expect(out.providers.map((p) => p.provider)).toEqual(["yahoo", "cnbc", "tiingo", "goldprice"]);
     const [cmd, args] = onlyCall();
     expect(cmd).toBe("price_quotes_usage");
     expect(args).toBeUndefined();
@@ -293,7 +293,12 @@ describe("key changes and the attempt record", () => {
         code: "unauthorized",
         at: "2026-12-23T01:30:00.000Z",
       };
-      await m.saveAttempts([old]);
+      // Yahoo Finance and CNBC failed for it too, so only Tiingo can take it after a new key.
+      const others: QuoteAttempt[] = (["yahoo", "cnbc"] as const).map((provider) => ({
+        ...old,
+        provider,
+      }));
+      await m.saveAttempts([old, ...others]);
 
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
@@ -304,7 +309,7 @@ describe("key changes and the attempt record", () => {
         if (cmd === "price_quotes_key_status") {
           return {
             storeAvailable: true,
-            keys: { tiingo: true, goldprice: false, alphavantage: false },
+            keys: { tiingo: true, goldprice: false },
           };
         }
         if (cmd === "price_quotes_set_key") return null;
@@ -335,13 +340,13 @@ describe("key changes and the attempt record", () => {
       expect(fetched).toEqual([["WXYZ"]]);
       vi.setSystemTime(new Date(T0.getTime() + 60_000));
       await m.priceQuotesSetKey("tiingo", "fixture-tiingo-key-0003");
-      expect(await m.loadAttempts()).toEqual([]);
+      expect(await m.loadAttempts()).toEqual(others);
       release();
       await first;
 
       const stored = backing.get("livePricesAttempts") as { records: QuoteAttempt[] };
       expect(stored.records).not.toContainEqual(old);
-      expect(await m.loadAttempts()).toEqual([]);
+      expect(await m.loadAttempts()).toEqual(others);
 
       vi.setSystemTime(new Date(T0.getTime() + 5 * 60_000));
       const next = await refreshPrices(t.repos, m.tauriPriceQuotes, { now: new Date() });

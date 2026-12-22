@@ -5,7 +5,6 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import {
-  QUOTE_PROVIDERS,
   formatLocalIsoDate,
   freshnessFor,
   quoteSettingProblem,
@@ -25,41 +24,63 @@ import { loadLivePrices, saveLivePrices } from "../../price-quotes";
 export const AUTO_REFRESH_MS = 15 * 60_000;
 
 export const PROVIDER_LABELS: Readonly<Record<QuoteProvider, string>> = {
+  yahoo: "Yahoo Finance",
+  cnbc: "CNBC",
   tiingo: "Tiingo",
   goldprice: "goldprice.dev",
-  alphavantage: "Alpha Vantage",
 };
 
 export const PROVIDER_HINTS: Readonly<Record<QuoteProvider, string | null>> = {
-  tiingo: null,
-  goldprice: "key optional",
-  alphavantage: "used when the others fail",
+  yahoo: null,
+  cnbc: null,
+  tiingo: "optional — used after Yahoo Finance and CNBC",
+  goldprice: "optional — raises the free limit",
 };
 
-/** Labels of the Live price select. */
-export const QUOTE_SOURCE_LABELS: Readonly<Record<QuoteSource, string>> = {
-  none: "Off",
-  tiingo: "Tiingo",
-  goldprice: "goldprice.dev",
-  alphavantage: "Alpha Vantage",
-  metalcharts: "MetalCharts",
-};
+/** Labels of the Live price select (Yahoo prices a metal with futures, so it says so). */
+export function quoteSourceLabel(source: QuoteSource, kind: CommodityKind): string {
+  switch (source) {
+    case "none":
+      return "Off";
+    case "yahoo":
+      return kind === "metal" ? "Yahoo Finance (futures)" : "Yahoo Finance";
+    case "cnbc":
+      return "CNBC";
+    case "tiingo":
+      return "Tiingo";
+    case "goldprice":
+      return "goldprice.dev";
+    case "metalcharts":
+      return "MetalCharts";
+  }
+}
 
-/** The selected security's price status line, per live source. */
-export const QUOTE_STATUS_LABELS: Readonly<Record<QuoteSource, string>> = {
-  none: "Manual prices only.",
-  tiingo: "Live: Tiingo close",
-  goldprice: "Live: goldprice.dev spot (15 min delayed)",
-  alphavantage: "Live: Alpha Vantage",
-  metalcharts: "Live: MetalCharts",
-};
+/** The selected commodity's price status line, per live source. */
+export function quoteStatusLabel(source: QuoteSource, kind: CommodityKind): string {
+  switch (source) {
+    case "none":
+      return "Manual prices only.";
+    case "yahoo":
+      return kind === "metal" ? "Live: Yahoo Finance futures" : "Live: Yahoo Finance close";
+    case "cnbc":
+      return "Live: CNBC close";
+    case "tiingo":
+      return "Live: Tiingo close";
+    case "goldprice":
+      return "Live: goldprice.dev spot (15 min delayed)";
+    case "metalcharts":
+      return "Live: MetalCharts";
+  }
+}
 
-export const PRICE_SOURCE_LABELS: Readonly<Record<PriceSource, string>> = {
+/** A source without an entry here (an old one) shows its raw id. */
+export const PRICE_SOURCE_LABELS: Readonly<Partial<Record<PriceSource, string>>> = {
   manual: "Manual",
   transaction: "Transaction",
+  yahoo: "Yahoo Finance",
+  cnbc: "CNBC",
   tiingo: "Tiingo",
   goldprice: "goldprice.dev",
-  alphavantage: "Alpha Vantage",
   metalcharts: "MetalCharts",
   import: "Import",
   gnucash: "GnuCash",
@@ -74,7 +95,8 @@ export const METAL_QUOTE_SYMBOLS: readonly { value: string; label: string }[] = 
 
 const METAL_VALUES = METAL_QUOTE_SYMBOLS.map((m) => m.value);
 
-export function priceSourceLabel(source: string): string {
+export function priceSourceLabel(source: string, kind?: CommodityKind): string {
+  if (source === "yahoo" && kind === "metal") return "Yahoo Finance (futures)";
   return PRICE_SOURCE_LABELS[source as PriceSource] ?? source;
 }
 
@@ -90,7 +112,10 @@ export function defaultMetalQuote(symbol: string | null): string {
  */
 export function quoteSourceChoices(kind: CommodityKind): QuoteSource[] {
   const sample = kind === "metal" ? "XAU" : "A";
-  return ["none", ...QUOTE_PROVIDERS.filter((p) => quoteSettingProblem(kind, p, sample) === null)];
+  // Metals list their spot source first; Yahoo Finance prices them with futures.
+  const order: readonly QuoteProvider[] =
+    kind === "metal" ? ["goldprice", "yahoo"] : ["yahoo", "cnbc", "tiingo"];
+  return ["none", ...order.filter((p) => quoteSettingProblem(kind, p, sample) === null)];
 }
 
 /** "used 2 of 50 this hour"; a label that already says "this" is used as is. */
@@ -144,7 +169,6 @@ const REASONS: Readonly<Record<string, string>> = {
   rate_limited: "too many requests",
   offline: "offline",
   failed: "failed",
-  no_key: "no key",
   no_password_store: "no password store",
   invalid_input: "not accepted",
 };
@@ -153,6 +177,13 @@ export function failureReason(code: string | undefined): string {
   if (code === undefined) return "failed";
   return REASONS[code] ?? code.replace(/_/g, " ");
 }
+
+const METAL_NAMES: Readonly<Record<string, string>> = {
+  XAU: "Gold",
+  XAG: "Silver",
+  XPT: "Platinum",
+  XPD: "Palladium",
+};
 
 const NAME_LIMIT = 5;
 
@@ -168,8 +199,6 @@ export interface RefreshView {
   lines: string[];
   /** The book is open read-only: show the quiet note instead. */
   readOnly: boolean;
-  /** Prices waited on a key and nothing was fetched: point to Settings → Investments. */
-  needsKey: boolean;
   /** A stop other than read-only, as a warning. */
   stopMessage: string | null;
 }
@@ -182,7 +211,7 @@ export function refreshView(
   names: ReadonlyMap<number, string>,
 ): RefreshView {
   if (summary.stopped?.code === "book_read_only") {
-    return { lines: [], readOnly: true, needsKey: false, stopMessage: null };
+    return { lines: [], readOnly: true, stopMessage: null };
   }
   const nameOf = (id: number) => names.get(id) ?? `#${id}`;
   const lines: string[] = [];
@@ -203,17 +232,18 @@ export function refreshView(
       `${items.length} will be tried again after the next close (securities) or tomorrow (metals): ${limitedList(items)}.`,
     );
   }
-  const noKey = summary.skipped.filter((s) => s.reason === "no_key");
   const fetched = n > 0 || summary.failed.length > 0;
-  const needsKey = noKey.length > 0 && !fetched;
-  if (needsKey) {
-    lines.push(
-      `No key is saved for ${limitedList(noKey.map((s) => nameOf(s.commodityId)))}. Add one in Settings → Investments.`,
-    );
+  // A metal priced by Yahoo Finance is a futures price, not a spot price: say so.
+  for (const u of summary.updated) {
+    if (u.futures === true) {
+      lines.push(
+        `${METAL_NAMES[nameOf(u.commodityId)] ?? nameOf(u.commodityId)}: futures price from Yahoo Finance (goldprice.dev gave no spot price).`,
+      );
+    }
   }
   const stopMessage = summary.stopped === null ? null : summary.stopped.message;
-  if (!fetched && !needsKey && stopMessage === null) lines.unshift("Nothing was due.");
-  return { lines, readOnly: false, needsKey, stopMessage };
+  if (!fetched && stopMessage === null) lines.unshift("Nothing was due.");
+  return { lines, readOnly: false, stopMessage };
 }
 
 // ------------------------------------------------------------------ staleness

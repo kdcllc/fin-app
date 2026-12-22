@@ -32,12 +32,12 @@ import { KIND_LABELS, errorText } from "./data";
 import { formatScaled, parseScaled, scaleDigits } from "./decimal";
 import {
   METAL_QUOTE_SYMBOLS,
-  QUOTE_SOURCE_LABELS,
-  QUOTE_STATUS_LABELS,
   defaultMetalQuote,
   formatLocalDateTime,
   freshnessById,
   priceSourceLabel,
+  quoteSourceLabel,
+  quoteStatusLabel,
   quoteSourceChoices,
   useLivePrices,
 } from "./live-prices";
@@ -74,7 +74,7 @@ function QuoteFields({ kind, source, quote, problem, onSource, onQuote }: QuoteF
         <Select value={source} onChange={(e) => onSource(e.target.value as QuoteSource)}>
           {options.map((q) => (
             <option key={q} value={q}>
-              {QUOTE_SOURCE_LABELS[q]}
+              {quoteSourceLabel(q, kind)}
             </option>
           ))}
         </Select>
@@ -364,7 +364,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
           <Card title={selected.symbol ?? selected.name}>
             {live && (
               <p className="investments-price-status">
-                {QUOTE_STATUS_LABELS[selected.quote_source]}
+                {quoteStatusLabel(selected.quote_source, selected.kind)}
                 {freshness === "stale" && <span className="investments-badge">Stale</span>}
               </p>
             )}
@@ -443,7 +443,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                     <td className="investments-num">
                       {formatScaled(p.price, selected.price_scale, 2)}
                     </td>
-                    <td>{live ? priceSourceLabel(p.source) : p.source}</td>
+                    <td>{live ? priceSourceLabel(p.source, selected.kind) : p.source}</td>
                     {live && <td>{formatLocalDateTime(p.fetched_at)}</td>}
                   </tr>
                 ))}
