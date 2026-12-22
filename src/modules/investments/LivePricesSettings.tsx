@@ -97,7 +97,7 @@ function ProviderKeyRow({ provider, saved, storeAvailable, onChanged }: KeyRowPr
           <Button
             variant="secondary"
             disabled={disabled || !hasText}
-            aria-label={`Save ${label} key`}
+            aria-label={`Save key for ${label}`}
             onClick={() => void save()}
           >
             Save key
@@ -106,7 +106,7 @@ function ProviderKeyRow({ provider, saved, storeAvailable, onChanged }: KeyRowPr
             <Button
               variant="secondary"
               disabled={disabled}
-              aria-label={`Clear ${label} key`}
+              aria-label={`Clear key for ${label}`}
               onClick={() => void clear()}
             >
               Clear key

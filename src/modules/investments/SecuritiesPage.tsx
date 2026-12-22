@@ -44,8 +44,12 @@ import {
 
 const DIGIT_CHOICES = Array.from({ length: 13 }, (_, i) => i);
 
-/** The quote symbol to store: upper-cased text, or null when empty. */
-function storedQuoteSymbol(text: string): string | null {
+/**
+ * The quote symbol to store: upper-cased text, or null when empty or when Live price is Off (so
+ * an Off metal never keeps the XAU suggestion; choosing a source suggests it again).
+ */
+function storedQuoteSymbol(source: QuoteSource, text: string): string | null {
+  if (source === "none") return null;
   const t = text.trim().toUpperCase();
   return t === "" ? null : t;
 }
@@ -211,7 +215,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
         quantity_scale: 10 ** qDigits,
         price_scale: 10 ** pDigits,
         quote_source: addSource,
-        quote_symbol: storedQuoteSymbol(addQuote),
+        quote_symbol: storedQuoteSymbol(addSource, addQuote),
       });
       setSymbol("");
       setName("");
@@ -228,7 +232,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
         name: editName,
         symbol: editSymbol.trim() === "" ? null : editSymbol.trim().toUpperCase(),
         quote_source: editSource,
-        quote_symbol: storedQuoteSymbol(editQuote),
+        quote_symbol: storedQuoteSymbol(editSource, editQuote),
       });
       return `Saved ${updated.symbol ?? updated.name}.`;
     });

@@ -83,7 +83,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         items: [
           "Open **Settings**, find the **Investments** card and, under **Live prices**, tick **Get live prices on this computer**. The card shows this once you have a brokerage account.",
           "Get a free key from Tiingo, and from Alpha Vantage if you want the backup. goldprice.dev works without a key. Type each key in its box and click **Save key**.",
-          "Open **Securities and prices** and click a security. Set **Live price** to the service and check the **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal), then click **Save changes**. New securities start with the usual service for their kind.",
+          "Open **Securities and prices** and click a security. Set **Live price** to the service and check the **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal), then click **Save changes**. New securities start with the usual service for their kind while live prices are on for this computer, and Off otherwise.",
           "Open **Portfolio**. Prices refresh when the page opens and every 15 minutes while it stays open. Click **Refresh prices** to ask now; a line on the page says what was updated.",
         ],
       },

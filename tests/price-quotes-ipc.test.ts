@@ -43,6 +43,7 @@ import {
   priceQuotesKeyStatus,
   priceQuotesSetKey,
   priceQuotesUsage,
+  resetKeyChangesForTests,
   saveAttempts,
   saveLivePrices,
   tauriPriceQuotes,
@@ -56,6 +57,7 @@ const C = fixture.commands;
 const PINNED_NOW = new Date("2026-12-22T12:00:00.000Z");
 
 beforeEach(() => {
+  resetKeyChangesForTests();
   invokeMock.mockReset();
   backing.clear();
   saves.count = 0;

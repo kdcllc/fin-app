@@ -94,28 +94,32 @@ function RefreshSummaryLine({
   view,
   onOpenSettings,
 }: {
-  view: RefreshView;
+  view: RefreshView | null;
   onOpenSettings: () => void;
 }) {
-  if (view.readOnly) {
-    return <p className="investments-note investments-refresh-summary">{READ_ONLY_NOTE}</p>;
-  }
+  // The status region stays in the page from the start (empty until there is something to say),
+  // so screen readers announce its first message too, not only later changes.
+  const readOnly = view?.readOnly === true;
+  const lines = view !== null && !readOnly ? view.lines : [];
   return (
     <>
-      {view.stopMessage !== null && <InlineAlert tone="warning">{view.stopMessage}</InlineAlert>}
-      {view.lines.length > 0 && (
-        <p className="investments-refresh-summary" role="status" aria-label="Price refresh">
-          {view.lines.join(" ")}
-          {view.needsKey && (
-            <>
-              {" "}
-              <Button size="sm" variant="ghost" onClick={onOpenSettings}>
-                Open Settings → Investments
-              </Button>
-            </>
-          )}
-        </p>
+      {readOnly && (
+        <p className="investments-note investments-refresh-summary">{READ_ONLY_NOTE}</p>
       )}
+      {view !== null && !readOnly && view.stopMessage !== null && (
+        <InlineAlert tone="warning">{view.stopMessage}</InlineAlert>
+      )}
+      <p className="investments-refresh-summary" role="status" aria-label="Price refresh">
+        {lines.join(" ")}
+        {lines.length > 0 && view?.needsKey === true && (
+          <>
+            {" "}
+            <Button size="sm" variant="ghost" onClick={onOpenSettings}>
+              Open Settings → Investments
+            </Button>
+          </>
+        )}
+      </p>
     </>
   );
 }
@@ -273,7 +277,7 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
       />
       {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-      {live && view !== null && (
+      {live && (
         <RefreshSummaryLine
           view={view}
           onOpenSettings={() => onOpenPage("settings", { settingsTab: "settings-investments" })}

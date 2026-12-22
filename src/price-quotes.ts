@@ -180,6 +180,11 @@ export function normalizeAttempts(stored: unknown): QuoteAttempt[] {
  */
 const keyChangedAt = new Map<QuoteProvider, number>();
 
+/** Tests only: forget every key change, as after an app restart. */
+export function resetKeyChangesForTests(): void {
+  keyChangedAt.clear();
+}
+
 function sinceKeyChange(records: QuoteAttempt[]): QuoteAttempt[] {
   return records.filter((r) => {
     const changed = keyChangedAt.get(r.provider);

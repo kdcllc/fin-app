@@ -9,6 +9,7 @@ import {
   type Commodity,
   type LedgerAccount,
 } from "../src/core";
+import { resetKeyChangesForTests } from "../src/price-quotes";
 import { InvestmentsSettingsCard } from "../src/modules/investments/InvestmentsSettingsCard";
 import { PortfolioCard } from "../src/modules/investments/PortfolioCard";
 import { PortfolioPage } from "../src/modules/investments/PortfolioPage";
@@ -47,6 +48,7 @@ const AFTER_CLOSE = new Date("2026-12-19T03:00:00Z");
 let t: TestDb;
 
 beforeEach(() => {
+  resetKeyChangesForTests();
   t = openTestDb();
   h.store.clear();
   h.invoke.mockReset();
@@ -193,7 +195,7 @@ describe("Settings → Investments → Live prices", () => {
 
     const input = screen.getByLabelText("Tiingo key") as HTMLInputElement;
     expect(input.type).toBe("password");
-    const save = screen.getByRole("button", { name: "Save Tiingo key" }) as HTMLButtonElement;
+    const save = screen.getByRole("button", { name: "Save key for Tiingo" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(within(providerRow("tiingo")).queryByRole("button", { name: /Clear/ })).toBeNull();
 
@@ -213,12 +215,12 @@ describe("Settings → Investments → Live prices", () => {
       for (const args of spy.mock.calls) expect(JSON.stringify(args)).not.toContain(KEY);
     }
 
-    await user.click(screen.getByRole("button", { name: "Clear Tiingo key" }));
+    await user.click(screen.getByRole("button", { name: "Clear key for Tiingo" }));
     await waitFor(() => expect(providerRow("tiingo").textContent).toContain("No key"));
     expect(calls("price_quotes_clear_key")).toEqual([
       ["price_quotes_clear_key", { provider: "tiingo" }],
     ]);
-    expect(screen.queryByRole("button", { name: "Clear Tiingo key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear key for Tiingo" })).toBeNull();
   });
 
   it("shows the rule from an invalid_input error", async () => {
@@ -243,7 +245,7 @@ describe("Settings → Investments → Live prices", () => {
     await renderCard();
     const input = await screen.findByLabelText("Alpha Vantage key");
     await user.type(input, "short");
-    await user.click(screen.getByRole("button", { name: "Save Alpha Vantage key" }));
+    await user.click(screen.getByRole("button", { name: "Save key for Alpha Vantage" }));
     expect(
       await screen.findByText("A key is 8 to 128 visible characters with no spaces."),
     ).toBeTruthy();
@@ -261,7 +263,7 @@ describe("Settings → Investments → Live prices", () => {
     for (const label of ["Tiingo key", "goldprice.dev key", "Alpha Vantage key"]) {
       expect((screen.getByLabelText(label) as HTMLInputElement).disabled).toBe(true);
     }
-    for (const name of ["Save Tiingo key", "Save goldprice.dev key", "Save Alpha Vantage key"]) {
+    for (const name of ["Save key for Tiingo", "Save key for goldprice.dev", "Save key for Alpha Vantage"]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
   });
@@ -352,6 +354,18 @@ describe("Securities and prices with live prices", () => {
     await waitFor(() => expect(within(root).getAllByLabelText(/^Live price/)).toHaveLength(1));
     expect(addLive().value).toBe("none");
     expect(h.invoke).not.toHaveBeenCalled();
+  });
+
+  it("stores no quote symbol for a metal added with Live price Off", async () => {
+    const user = userEvent.setup();
+    const root = await renderPage();
+    await user.selectOptions(within(root).getByLabelText(/^Kind/), "metal");
+    expect(addLive().value).toBe("none");
+    await user.type(within(root).getByLabelText(/^Name/), "Gold coin");
+    await user.click(screen.getByRole("button", { name: "Add security" }));
+    await screen.findByText("Added Gold coin.");
+    const [row] = await t.repos.commodities.list({ includeArchived: true });
+    expect([row.kind, row.quote_source, row.quote_symbol]).toEqual(["metal", "none", null]);
   });
 
   it("shows price status, Stale, source labels and the Fetched column; manual prices still save", async () => {
@@ -529,7 +543,11 @@ describe("Portfolio with live prices", () => {
     const view = renderPortfolio();
 
     const summary = await screen.findByRole("status", { name: "Price refresh" });
-    expect(summary.textContent).toBe("Updated 1 price. 1 could not be updated: WXYZ (not found).");
+    await waitFor(() =>
+      expect(summary.textContent).toBe(
+        "Updated 1 price. 1 could not be updated: WXYZ (not found).",
+      ),
+    );
     expect(calls("price_quotes_fetch")).toEqual([
       ["price_quotes_fetch", { provider: "tiingo", symbols: ["ABCD", "WXYZ"] }],
     ]);
@@ -636,11 +654,27 @@ describe("Portfolio with live prices", () => {
     await book();
     liveOn();
     quotesPort({ tiingo: false, goldprice: false, alphavantage: false });
+    // Hold the key check so the refresh cannot finish yet: the status region must already be in
+    // the page, empty, so screen readers announce its first message when it is filled.
+    let releaseKeys = () => {};
+    const keysHeld = new Promise<void>((resolve) => {
+      releaseKeys = resolve;
+    });
+    const answer = h.invoke.getMockImplementation() as Invoke;
+    h.invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "price_quotes_key_status") await keysHeld;
+      return answer(cmd, args);
+    });
     const onOpenPage = vi.fn();
     renderPortfolio(onOpenPage);
     const summary = await screen.findByRole("status", { name: "Price refresh" });
-    expect(summary.textContent).toContain(
-      "No key is saved for ABCD, WXYZ. Add one in Settings → Investments.",
+    await waitFor(() => expect(calls("price_quotes_key_status")).toHaveLength(1));
+    expect(summary.textContent).toBe("");
+    releaseKeys();
+    await waitFor(() =>
+      expect(summary.textContent).toContain(
+        "No key is saved for ABCD, WXYZ. Add one in Settings → Investments.",
+      ),
     );
     fireEvent.click(within(summary).getByRole("button", { name: "Open Settings → Investments" }));
     expect(onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "settings-investments" });
