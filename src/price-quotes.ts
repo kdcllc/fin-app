@@ -87,13 +87,19 @@ export function priceQuotesKeyStatus(): Promise<KeyStatus> {
   return call<KeyStatus>("price_quotes_key_status");
 }
 
-/** Save a provider's key in the password store; clears that provider's attempt records. */
+/**
+ * Save a provider's key in the password store; clears that provider's attempt records.
+ * Rejects only when the key itself was not saved.
+ */
 export async function priceQuotesSetKey(provider: QuoteProvider, key: string): Promise<void> {
   await call<null>("price_quotes_set_key", { provider, key });
   await dropAttempts(provider);
 }
 
-/** Remove a provider's key from the password store; clears that provider's attempt records. */
+/**
+ * Remove a provider's key from the password store; clears that provider's attempt records.
+ * Rejects only when the key itself was not removed.
+ */
 export async function priceQuotesClearKey(provider: QuoteProvider): Promise<void> {
   await call<null>("price_quotes_clear_key", { provider });
   await dropAttempts(provider);
@@ -166,24 +172,54 @@ export function normalizeAttempts(stored: unknown): QuoteAttempt[] {
   return out;
 }
 
-export async function loadAttempts(): Promise<QuoteAttempt[]> {
+/**
+ * When each provider's key last changed in this app session (`Date.now()`). A record from before
+ * that was made with the old key, or by a refresh that started before the change, so it no
+ * longer counts: it is left out when read and when saved. This also covers a refresh that loaded
+ * the records before a key change and saves them back after it.
+ */
+const keyChangedAt = new Map<QuoteProvider, number>();
+
+function sinceKeyChange(records: QuoteAttempt[]): QuoteAttempt[] {
+  return records.filter((r) => {
+    const changed = keyChangedAt.get(r.provider);
+    return changed === undefined || Date.parse(r.at) > changed;
+  });
+}
+
+async function readStoredAttempts(): Promise<{ raw: unknown; records: QuoteAttempt[] }> {
   try {
-    return normalizeAttempts(await store.get<unknown>(ATTEMPTS_KEY));
+    const raw = await store.get<unknown>(ATTEMPTS_KEY);
+    return { raw, records: normalizeAttempts(raw) };
   } catch {
-    return [];
+    return { raw: undefined, records: [] };
   }
 }
 
+export async function loadAttempts(): Promise<QuoteAttempt[]> {
+  return sinceKeyChange((await readStoredAttempts()).records);
+}
+
+/** Writes settings.json only when the stored value would change. */
 export async function saveAttempts(records: QuoteAttempt[]): Promise<void> {
-  await store.set(ATTEMPTS_KEY, { version: ATTEMPTS_VERSION, records });
+  const next = { version: ATTEMPTS_VERSION, records: sinceKeyChange(records) };
+  const { raw } = await readStoredAttempts();
+  if (raw !== undefined && JSON.stringify(raw) === JSON.stringify(next)) return;
+  await store.set(ATTEMPTS_KEY, next);
   await store.save();
 }
 
 /** A changed key must not wait out an old failure (e.g. `unauthorized`). */
 async function dropAttempts(provider: QuoteProvider): Promise<void> {
-  const records = await loadAttempts();
-  const kept = records.filter((r) => r.provider !== provider);
-  if (kept.length !== records.length) await saveAttempts(kept);
+  keyChangedAt.set(provider, Date.now());
+  try {
+    const { records } = await readStoredAttempts();
+    const kept = records.filter((r) => r.provider !== provider);
+    if (kept.length !== records.length) await saveAttempts(kept);
+  } catch {
+    // The key is already saved or removed, so the call must not fail as if it were not. The old
+    // records stay on disk, but `keyChangedAt` keeps them out of every read and save this session.
+  }
 }
 
 /** The core refresh's port on the real app. */
