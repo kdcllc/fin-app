@@ -1390,18 +1390,20 @@ impl Batch {
     }
 }
 
-/// Tiingo and Alpha Vantage: one request per symbol.
+/// Tiingo and Alpha Vantage: one request per symbol. The clock is read again for every
+/// request, so each one is checked and recorded at its own time.
 async fn run_per_symbol(
     provider: Provider,
     fetcher: &dyn QuoteFetcher,
     ledger: &mut UsageLedger,
     symbols: &[String],
     key: &str,
-    now: u64,
+    clock: Clock<'_>,
 ) -> Result<Batch, QuoteError> {
     let mut batch = Batch::default();
     let mut sent_any = false;
     for (i, symbol) in symbols.iter().enumerate() {
+        let now = clock();
         let (req, budget_symbol) = match provider {
             Provider::Tiingo => (
                 tiingo_request(symbol, key)?,
@@ -1476,11 +1478,12 @@ async fn run_goldprice(
     ledger: &mut UsageLedger,
     metals: &[String],
     key: Option<&str>,
-    now: u64,
+    clock: Clock<'_>,
 ) -> Result<Batch, QuoteError> {
     let provider = Provider::Goldprice;
     let mut batch = Batch::default();
     let req = goldprice_request(key)?;
+    let now = clock();
     let reply = match gated_get(ledger, fetcher, provider, key.is_some(), None, req, now).await {
         Gate::Refused(wait) => {
             return Err(QuoteError::waiting(ErrorCode::BudgetExhausted, wait));
@@ -1516,13 +1519,17 @@ async fn run_goldprice(
     }
 }
 
+/// The time source of a fetch, in unix seconds. Read after the ledger lock is held and
+/// again before every request, never once up front (tests pass a fake clock).
+pub(crate) type Clock<'a> = &'a (dyn Fn() -> u64 + Send + Sync);
+
 /// `price_quotes_fetch` without the book check (tests of the adapters and the budget).
 pub(crate) async fn fetch_checked(
     state: &PriceQuotesState,
     ledger_path: impl FnOnce() -> Option<PathBuf>,
     provider: &str,
     symbols: &[String],
-    now: u64,
+    clock: Clock<'_>,
 ) -> Result<FetchResult, QuoteError> {
     let provider = Provider::parse(provider)?;
     let symbols = validate_symbols(provider, symbols)?;
@@ -1535,18 +1542,19 @@ pub(crate) async fn fetch_checked(
     };
     let keyed = key.is_some();
     let mut slot = state.ledger.lock().await;
-    let ledger = loaded(&mut slot, ledger_path, now)?;
+    // The clock is read only now: waiting on the lock must not date requests early.
+    let ledger = loaded(&mut slot, ledger_path, clock())?;
     let fetcher = &*state.fetcher;
     let batch = match (provider, key.as_deref()) {
-        (Provider::Goldprice, key) => run_goldprice(fetcher, ledger, &symbols, key, now).await?,
-        (_, Some(key)) => run_per_symbol(provider, fetcher, ledger, &symbols, key, now).await?,
+        (Provider::Goldprice, key) => run_goldprice(fetcher, ledger, &symbols, key, clock).await?,
+        (_, Some(key)) => run_per_symbol(provider, fetcher, ledger, &symbols, key, clock).await?,
         (_, None) => return Err(QuoteError::new(ErrorCode::NoKey)),
     };
     Ok(FetchResult {
         provider,
         quotes: batch.quotes,
         failures: batch.failures,
-        usage: ledger.row(provider, keyed, now),
+        usage: ledger.row(provider, keyed, clock()),
     })
 }
 
@@ -1557,14 +1565,14 @@ pub(crate) async fn fetch_with(
     ledger_path: impl FnOnce() -> Option<PathBuf>,
     provider: &str,
     symbols: &[String],
-    now: u64,
+    clock: Clock<'_>,
 ) -> Result<FetchResult, QuoteError> {
     match db::book_kind(book) {
         Ok(Some((_, None))) => {}
         Ok(_) => return Err(QuoteError::new(ErrorCode::BookReadOnly)),
         Err(_) => return Err(QuoteError::new(ErrorCode::Failed)),
     }
-    fetch_checked(state, ledger_path, provider, symbols, now).await
+    fetch_checked(state, ledger_path, provider, symbols, clock).await
 }
 
 pub(crate) async fn usage_with(
@@ -1645,7 +1653,7 @@ pub async fn price_quotes_fetch(
         || usage_path(&app),
         &provider,
         &symbols,
-        now_secs(),
+        &now_secs,
     )
     .await
 }
@@ -1818,7 +1826,7 @@ mod tests {
                 move || Some(path),
                 provider,
                 &syms(symbols),
-                now,
+                &move || now,
             )
             .await
         }
@@ -2668,6 +2676,78 @@ mod tests {
         assert_eq!(r.usage.windows[0].used, 25);
     }
 
+    /// A fake clock in unix seconds that tests move by hand.
+    fn fake_clock(start: u64) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::new(std::sync::atomic::AtomicU64::new(start))
+    }
+
+    fn read(clock: &std::sync::atomic::AtomicU64) -> u64 {
+        clock.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn recorded_times(rig: &Rig, provider: Provider) -> Vec<u64> {
+        let slot = rig.state.ledger.lock().await;
+        let ledger = slot.as_ref().expect("the ledger was loaded");
+        ledger.log(provider).requests.iter().map(|r| r.at).collect()
+    }
+
+    #[tokio::test]
+    async fn each_request_is_recorded_at_its_own_time_not_the_start_of_the_call() {
+        // Every request takes 40 minutes of clock time, so the second one is sent at +40m.
+        let clock = fake_clock(t0());
+        let ticking = clock.clone();
+        let fetcher = FakeFetcher::new(move |_| {
+            ticking.fetch_add(40 * MINUTE, std::sync::atomic::Ordering::SeqCst);
+            reply(200, TIINGO_OK)
+        });
+        let rig = Rig::keyed("budget-own-time", fetcher);
+        let path = rig.dir.ledger();
+        let c = clock.clone();
+        let r = fetch_checked(
+            &rig.state,
+            move || Some(path),
+            "tiingo",
+            &syms(&["ABCD", "WXYZ"]),
+            &move || read(&c),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.quotes.len(), 2);
+        assert_eq!(
+            recorded_times(&rig, Provider::Tiingo).await,
+            vec![t0(), t0() + 40 * MINUTE]
+        );
+        // At +80m only the second request is still inside the 60-minute window; dated at
+        // the start of the call, both would have left it and the window would free early.
+        assert_eq!(r.usage.windows[0].label, "hour");
+        assert_eq!(r.usage.windows[0].used, 1);
+        let usage = rig.usage(&rig.state, t0() + 70 * MINUTE).await;
+        assert_eq!(usage.providers[0].windows[0].used, 1);
+    }
+
+    #[tokio::test]
+    async fn the_clock_is_read_after_waiting_for_the_ledger_lock() {
+        let clock = fake_clock(t0());
+        let rig = Rig::keyed("budget-lock-wait", always_tiingo_ok());
+        let path = rig.dir.ledger();
+        let held = rig.state.ledger.lock().await;
+        let c = clock.clone();
+        let now = move || read(&c);
+        let symbols = syms(&["ABCD"]);
+        let fetch = fetch_checked(&rig.state, move || Some(path), "tiingo", &symbols, &now);
+        let release = async {
+            // Another call held the ledger for five minutes.
+            clock.fetch_add(5 * MINUTE, std::sync::atomic::Ordering::SeqCst);
+            drop(held);
+        };
+        let (r, ()) = tokio::join!(fetch, release);
+        r.unwrap();
+        assert_eq!(
+            recorded_times(&rig, Provider::Tiingo).await,
+            vec![t0() + 5 * MINUTE]
+        );
+    }
+
     #[tokio::test]
     async fn counts_survive_a_restart_through_the_json_file() {
         let rig = Rig::keyed("budget-reload", always_tiingo_ok());
@@ -2933,7 +3013,7 @@ mod tests {
             || Some(path.clone()),
             "tiingo",
             &symbols,
-            t0(),
+            &t0,
         )
         .await;
         assert_eq!(code_of(&r), Some(ErrorCode::BookReadOnly));
@@ -2944,7 +3024,7 @@ mod tests {
             || Some(path.clone()),
             "tiingo",
             &symbols,
-            t0(),
+            &t0,
         )
         .await;
         assert_eq!(code_of(&r), Some(ErrorCode::BookReadOnly));
@@ -2957,7 +3037,7 @@ mod tests {
             || Some(path.clone()),
             "tiingo",
             &symbols,
-            t0(),
+            &t0,
         )
         .await
         .unwrap();
