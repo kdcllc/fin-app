@@ -25,7 +25,8 @@ import type { AccountStatement, StatementLine, UnparsedLine } from "./statement-
 // ---------------------------------------------------------------------------
 // Hashing and money
 
-function fnv1a64(text: string): string {
+/** 64-bit FNV-1a of the UTF-8 text, 16 hex digits; shared with the vision assembly. */
+export function fnv1a64(text: string): string {
   let h = 0xcbf29ce484222325n;
   for (const b of new TextEncoder().encode(text)) {
     h ^= BigInt(b);
@@ -396,9 +397,15 @@ const DEFAULT_CLOSING = ["Ending Balance", "Closing Balance", "New Balance"];
 const DEFAULT_PERIOD = ["Statement Period", "for the period", "through", "to", "-"];
 const DEFAULT_SKIP = ["^page \\d+ of \\d+$", "^page \\d+$"];
 
+const SUMMARY_LABEL_RE = /^\s*(?:sub-?total|total|summary)\b/i;
+
 function isHeaderLine(line: VLine): boolean {
   if (line.runs.length < 2) return false;
   if (isRiskyText(line.text)) return false;
+  // A summary label row ("Total Debits  Total Credits ...") is never a table header (T@23).
+  if (SUMMARY_LABEL_RE.test(line.text) || line.runs.some((r) => SUMMARY_LABEL_RE.test(r.text))) {
+    return false;
+  }
   const t = line.text.toLowerCase();
   return DATE_WORDS.some((w) => t.includes(w)) && AMOUNT_WORDS.some((w) => t.includes(w));
 }
@@ -615,7 +622,16 @@ function tryRow(line: VLine, layout: PdfLayout): RowAttempt {
   } else {
     const text = b.debit !== "" ? b.debit : b.credit;
     const parts = parseMoneyParts(text);
-    amount = parts === null ? null : b.debit !== "" ? 0 - parts.cents : parts.cents;
+    if (parts === null) amount = null;
+    else {
+      // A debit band takes money out whatever minus or parentheses are written (a "-45.00" or
+      // "(45.00)" Withdrawals entry is still a withdrawal); only the opposite CR marker reverses
+      // it. A credit band puts money in; a minus, parentheses or a DR marker reverses that (T@23).
+      const reversed =
+        b.debit !== "" ? parts.suffix === "CR" : parts.negative || parts.suffix === "DR";
+      const out = (b.debit !== "") !== reversed;
+      amount = out ? 0 - parts.cents : parts.cents;
+    }
   }
   if (amount === null) {
     return { kind: "bad", reason: `unreadable amount "${filled[0]}"` };
@@ -639,12 +655,43 @@ function tryRow(line: VLine, layout: PdfLayout): RowAttempt {
   };
 }
 
+/** Words that mark an undated "Ending Balance Adj 5.00" line as something other than the balance. */
+const LABEL_ADJUST_WORDS = new Set([
+  "adj",
+  "adjust",
+  "adjusts",
+  "adjusted",
+  "adjustment",
+  "adjustments",
+  "fee",
+  "fees",
+  "interest",
+  "credit",
+  "credits",
+  "debit",
+  "debits",
+]);
+
+/**
+ * Whether the text after a balance label is only what a balance line carries (an amount and plain
+ * words). An undated "Ending Balance Adj 5.00" is some other line, not the closing balance.
+ */
+function plainLabelTail(tail: string): boolean {
+  const words = tail.replace(new RegExp(MONEY_TOKEN_RE.source, "gi"), " ").match(/[a-z]+/g) ?? [];
+  return !words.some((w) => LABEL_ADJUST_WORDS.has(w));
+}
+
 function labelMatches(text: string, labels: string[], tableOpen: boolean): boolean {
   const lower = text.toLowerCase();
   const stripped = lower.replace(new RegExp(`^\\s*(?:(?:${LOOSE_DATE_SRC})\\s+)*`, "i"), "");
   const ls = labels.map((l) => l.toLowerCase()).filter((l) => l !== "");
-  return (
-    ls.some((l) => stripped.startsWith(l)) || (!tableOpen && ls.some((l) => lower.includes(l)))
+  const dated = DATE_LIKE_RE.test(text);
+  const fits = (source: string, l: string): boolean =>
+    dated || plainLabelTail(source.slice(source.indexOf(l) + l.length));
+  return ls.some(
+    (l) =>
+      (stripped.startsWith(l) && fits(stripped, l)) ||
+      (!tableOpen && lower.includes(l) && fits(lower, l)),
   );
 }
 
@@ -677,6 +724,9 @@ const OUTSIDE_TEXT_REASON = "text outside the table (not a transaction row)";
  */
 const OUTSIDE_ROW_REASON =
   "row-like line outside the table (amount, debit, credit or balance column filled after the table closed)";
+
+/** An undated page or running subtotal line ("Page total 1,234.00", "Subtotal 55.00"). */
+const SUBTOTAL_RE = /^\s*(?:(?:page|running|continued)\s+)?(?:sub-?)?totals?\b/i;
 
 type RunClass = "row" | "continuation" | "label" | "outside" | "unparsed";
 
@@ -730,6 +780,9 @@ function parseBody(
   let tableOpen = providedLayout && !lines.some(isHeaderLine);
   // Text above a page's header row is outside the table region
   let seenHeader = tableOpen;
+  // A table still open when a page with its own header row begins: rows above that header
+  // continue it (F11 only judges text above the document's first header).
+  let continuedTable = false;
   /** Index of the first header row of each page that has one. */
   const headerPages = new Map<number, number>();
   lines.forEach((l, i) => {
@@ -775,23 +828,38 @@ function parseBody(
     return opensTable ? dir : null;
   }
 
+  /** Whether a line is a transaction row, or an opening/closing balance label with an amount. */
+  function readsAsMoneyLine(line: VLine): boolean {
+    if (tryRow(line, layout).kind === "row") return true;
+    const labelled =
+      labelMatches(line.text, layout.opening_labels, tableOpen) ||
+      labelMatches(line.text, layout.closing_labels, tableOpen);
+    return labelled && lastMoneyToken(line.text) !== null;
+  }
+
   function classify(line: VLine, index: number): RunClass {
     if (line.page !== currentPage) {
       currentPage = line.page;
-      // On a page with a header row, whatever sits above that header is outside the table.
+      // On a page with a header row, whatever sits above that header is outside the table. A page
+      // WITHOUT one is a continuation: the table stays open, so rows read as rows and anything
+      // else on it (even a "Balance forward" line) is judged as inside the table (F10).
       if (headerPages.has(line.page)) {
+        continuedTable = tableOpen;
         tableOpen = false;
         seenHeader = false;
       }
     }
     if (prev !== null && prev.line.page !== line.page) prev = null;
-    if (skipRes.some((re) => re.test(line.text))) {
+    // A learned skip pattern hides page furniture, never a line that reads as a transaction row or
+    // states a balance: that line is read normally so the balance gate still sees it (F33).
+    if (skipRes.some((re) => re.test(line.text)) && !readsAsMoneyLine(line)) {
       prev = null;
       return "outside";
     }
     if (isHeaderLine(line)) {
       tableOpen = true;
       seenHeader = true;
+      continuedTable = false;
       prev = null;
       return "label";
     }
@@ -851,6 +919,18 @@ function parseBody(
         return "unparsed";
       }
     }
+    // Above the header row of its page a dated row-shaped line (a summary such as "01/31/2024
+    // Total fees 0.00") is not a transaction (F11): shown, and failing coverage unless it is a
+    // zero amount.
+    if (attempt.kind === "row" && headerPages.has(line.page) && !seenHeader && !continuedTable) {
+      prev = null;
+      addUnparsed(
+        line.text,
+        attempt.row.amount === 0 ? OUTSIDE_TEXT_REASON : OUTSIDE_ROW_REASON,
+        loc(line),
+      );
+      return "unparsed";
+    }
     if (attempt.kind === "row") {
       attempt.row.section = section;
       if (attempt.row.written === "minus") signedColumn = true;
@@ -906,6 +986,12 @@ function parseBody(
       return "continuation";
     }
     prev = null;
+    // F13: an undated page subtotal under the last row while the table is still open is a summary
+    // line, shown but not a missed transaction. The balance equation still checks the sums.
+    if (tableOpen && attempt.kind === "none" && SUBTOTAL_RE.test(line.text)) {
+      addUnparsed(line.text, OUTSIDE_TEXT_REASON, loc(line));
+      return "unparsed";
+    }
     if (tableOpen) {
       addUnparsed(
         line.text,

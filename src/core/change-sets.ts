@@ -168,7 +168,7 @@ export async function stageChangeSet(
           fail(i, "before.account_id does not match the split's current account.");
         }
         if (item.account_id !== current) {
-          fail(i, "account_id does not match the split's account");
+          fail(i, "account_id does not match the split's account.");
         }
         const guard = bookGuard(vtx, at);
         requireGuard(i, "before", before.guard, guard);
@@ -388,7 +388,7 @@ async function applyOne(
   item: ChangeItem,
   from: ChangePayload,
   to: ChangePayload,
-  creatingPayee: boolean,
+  committing: boolean,
 ): Promise<Outcome> {
   if (item.kind === "assign_tax_line") {
     if (item.account_id === null) return "changed";
@@ -428,11 +428,10 @@ async function applyOne(
   switch (item.kind) {
     case "recategorize_split": {
       if (splits[at].account_id !== (from as RecategorizeSplitPayload).account_id) return "changed";
-      if (creatingPayee) {
-        // Commit direction only: the target must still be a usable account.
-        const target = await repos.ledger.getAccount((to as RecategorizeSplitPayload).account_id);
-        if (target === null || target.archived || target.placeholder) return "changed";
-      }
+      // Both directions: the account the split moves onto must still be usable (an undo onto a
+      // closed or placeholder account would otherwise fail inside the ledger, not as stale).
+      const target = await repos.ledger.getAccount((to as RecategorizeSplitPayload).account_id);
+      if (target === null || target.archived || target.placeholder) return "changed";
       next.splits[at].account_id = (to as RecategorizeSplitPayload).account_id;
       break;
     }
@@ -443,7 +442,7 @@ async function applyOne(
       if (!exact && !memoMatchesBook(fromMemo, transaction.memo, transaction.check_number)) {
         return "changed";
       }
-      if (creatingPayee) {
+      if (committing) {
         // Commit. Clean the written memo only when the stored memo matched through the removed
         // number text; keep the book's real memo so undo can bring it back exactly.
         next.memo = exact ? toMemo : memoToWrite(toMemo, transaction.check_number);
@@ -475,8 +474,14 @@ async function applyOne(
       if (transaction.payee_id !== (from as SetPayeePayload).payee_id) return "changed";
       const target = to as SetPayeePayload;
       let payeeId = target.payee_id;
-      if (creatingPayee && payeeId === null && target.payee_name !== null) {
-        const created = await repos.payees.insert({ name: target.payee_name });
+      if (committing && payeeId === null && target.payee_name !== null) {
+        // F8: reuse a payee of the same name (ignoring case) created since the proposal.
+        const wanted = target.payee_name.trim().toLowerCase();
+        const existing = (await repos.payees.list({ includeArchived: true }))
+          .filter((p) => p.name.trim().toLowerCase() === wanted)
+          .sort((a, b) => Number(a.archived) - Number(b.archived) || a.id - b.id)[0];
+        if (existing?.archived) return "changed";
+        const created = existing ?? (await repos.payees.insert({ name: target.payee_name }));
         payeeId = created.id;
         await repos.changeSets.setItemAfter(item.id, {
           payee_id: created.id,

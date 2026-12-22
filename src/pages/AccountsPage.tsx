@@ -703,13 +703,15 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
           <ToolbarButton
             label="Reconcile"
             icon={<CheckCheck size={16} />}
-            disabled={!selectedReconcilable}
+            disabled={readOnly || !selectedReconcilable}
             title={
-              selected === null
-                ? needsSelection
-                : selectedReconcilable
-                  ? `Reconcile ${selected.name}`
-                  : "Only asset and liability accounts that are not placeholders can be reconciled."
+              readOnly
+                ? readOnlyTitle
+                : selected === null
+                  ? needsSelection
+                  : selectedReconcilable
+                    ? `Reconcile ${selected.name}`
+                    : "Only asset and liability accounts that are not placeholders can be reconciled."
             }
             onClick={() => selected !== null && onReconcile(selected.id)}
           />

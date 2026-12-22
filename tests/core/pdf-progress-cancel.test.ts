@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  PdfAiError,
   PdfCancelledError,
   extractPdfStatement,
   extractPdfWithVision,
@@ -140,5 +141,41 @@ describe("vision progress", () => {
         },
       }),
     ).resolves.toBeDefined();
+  });
+});
+
+describe("vision cancel replies (F46)", () => {
+  const cancelledProvider = (onChat?: () => void): LlmProvider => ({
+    async chat(): Promise<LlmChatResult> {
+      onChat?.();
+      return { message: { role: "assistant", content: "" }, cancelled: true };
+    },
+    async cancel() {},
+  });
+
+  it("a cancelled reply with no abort signal is the provider's PdfAiError('Cancelled'), not a PdfCancelledError", async () => {
+    const err = await extractPdfWithVision(
+      cancelledProvider(),
+      "m",
+      fakePort(1),
+      doc(1),
+      "a.pdf",
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PdfAiError);
+    expect(err).not.toBeInstanceOf(PdfCancelledError);
+    expect(err).toMatchObject({ name: "PdfAiError", message: "Cancelled" });
+  });
+
+  it("the same cancelled reply while the signal is aborted is a PdfCancelledError", async () => {
+    const ac = new AbortController();
+    const err = await extractPdfWithVision(
+      cancelledProvider(() => ac.abort()),
+      "m",
+      fakePort(1),
+      doc(1),
+      "a.pdf",
+      { signal: ac.signal },
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PdfCancelledError);
   });
 });

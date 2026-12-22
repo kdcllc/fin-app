@@ -90,6 +90,8 @@ interface SettingsPageProps {
    * first; the handler then reuses the first-run open paths.
    */
   onSwitchBook?: (target: { path: string; mode: BookMode }) => Promise<void>;
+  /** Called once the book was copied to the shared folder: the open book is read-only until restart. */
+  onBookMovedToShared?: () => void;
   /** True while import commit or backup restore is in progress. */
   appBusy?: boolean;
   /** Optional hook for app-level busy-guard during backup restore. */
@@ -160,6 +162,7 @@ export function SettingsPage({
   settings,
   onUpdate,
   onSwitchBook,
+  onBookMovedToShared,
   appBusy = false,
   onBusyChange,
   repos,
@@ -300,6 +303,7 @@ export function SettingsPage({
     try {
       const newPath = await moveBookToShared(moveTargetDir);
       moved = true;
+      onBookMovedToShared?.();
       await onUpdate({ bookPath: newPath, bookMode: "shared" });
       setMoveTargetDir(null);
       setMoveDone(true);

@@ -1,6 +1,6 @@
 # Site screenshots
 
-Regenerates the ten screenshots the website shows (`site/screenshots/*.png`) from the real
+Regenerates the thirteen screenshots the website shows (`site/screenshots/*.png`) from the real
 fin-app desktop app, running on a **fictitious demo book** that the script builds from
 scratch. It never opens a real book.
 
@@ -13,7 +13,7 @@ npm ci                                   # once
 scripts/site-screenshots/capture.sh
 ```
 
-That overwrites these ten files in `site/screenshots/` (1600×1000, light theme), in the order
+That overwrites these thirteen files in `site/screenshots/` (1600×1000, light theme), in the order
 they are captured:
 
 | File                   | What it shows                                                                                                                                                            |
@@ -28,6 +28,9 @@ they are captured:
 | `business-reports.png` | Business Reports, Profit & loss (cash basis): income and expense bars by month, income by source, expenses by category.                                                  |
 | `manage-entities.png`  | Manage Entities, Categories: grouped by purpose (Sample Studio LLC, Personal folded, Needs review), with the transactions of Software Subscriptions in the details pane. |
 | `ask.png`              | Ask: one saved chat about last month's groceries, opened from the chat list, ready with the stub's demo model. No question is sent.                                      |
+| `portfolio.png`        | Portfolio: the Current prices strip (stored prices on two dates, live prices off), Sample Brokerage with two holdings, and a closed brokerage.                           |
+| `metals.png`           | Metals: spot prices, totals by metal and place, and the lots of a gold coin and a silver bar in Sample Home Safe.                                                        |
+| `retirement.png`       | Retirement: Sample Roth IRA with one contribution, its limit progress and Value (incl. cash).                                                                            |
 
 It takes well under a minute once the debug app is built; the first run builds it
 (`npx tauri build --debug --no-bundle`, several minutes).
@@ -75,23 +78,34 @@ everything in it:
    household categories set to Personal, and Household Supplies (fed by the imported
    statement) left in Needs review; four customers (Acme Co, Globex Example Inc, Initech Demo
    Ltd, Umbrella Sample Corp) and invoices that are paid, partly paid, overdue, open, void and
-   draft, every payment linked to a deposit in checking; and one saved Ask chat (a question and an answer whose figures come from the
+   draft, every payment linked to a deposit in checking; one brokerage with two securities and prices on two dates, a closed brokerage, two metal products with spot prices, a Roth IRA with a contribution, and one saved Ask chat (a question and an answer whose figures come from the
    imported statement). Every name is made up; dates are relative to the day you run it;
    money is integer cents.
-4. **Ollama stub** (`ollama-stub.mjs`) — a Node built-ins server bound to `127.0.0.1:11434`
+4. **Ollama stub** (`ollama-stub.mjs`) — a Node built-ins server bound to a free `127.0.0.1` port (the isolated app settings point Ask at it, so a real Ollama on 11434 is never used)
    that answers only the metadata calls Ask's readiness check makes (`/api/version`,
    `/api/tags`, `/api/show`, `/api/ps`) with one fictitious tool-capable model,
    `demo-model:latest`. `/api/chat`, `/api/generate` and every other path get 404, so it never
-   produces an answer. The run fails if the port is already taken (for example by a real
-   Ollama); the stub is stopped with the other process groups.
+   produces an answer. The stub is stopped with the other process groups.
 5. **Capture** (`capture.mjs`) — `tauri-driver` + `WebKitWebDriver` drive the real app window
-   at 1600×1000 and takes the ten screenshots in the table above. Each step waits for content
+   at 1600×1000 and takes the thirteen screenshots in the table above. Each step waits for content
    from its own page (pages left open in tabs stay mounted but hidden, so it checks that the
    element is visible). Ask only opens the saved chat and waits for the ready badge with the
    demo model; nothing is typed or sent.
-6. **Publish** — only when all ten captures succeed are they copied to `site/screenshots/`.
+6. **Publish** — only when all thirteen captures succeed are they copied to `site/screenshots/`.
 
 On exit the script stops only the process groups it started (Xvfb, the Ollama stub, the app,
 tauri-driver and its WebKitWebDriver) and deletes the temp dir unless `--keep` was given. If a capture fails it
 leaves the existing screenshots alone and saves the page it got stuck on as `failure.png`
 (rerun with `--keep` to see it).
+
+## Layout checks (optional)
+
+`SITE_SHOTS_EVIDENCE=<dir> scripts/site-screenshots/capture.sh` also resizes the window to 1024×768
+after the captures, measures `.content.shell-panel` and `.metals-form` (scrollWidth against
+clientWidth) on Metals and in the Edit product dialog, opens Closed brokerages on Portfolio, checks
+Retirement's "Value (incl. cash)" and a dark-theme colour, and writes `checks.json` plus those
+screenshots to `<dir>` (never to `site/screenshots/`).
+
+If WebKitGTK stops answering a WebDriver screenshot request (it sometimes does partway through a
+run), `capture.mjs` reads the pixels of the private Xvfb display with ImageMagick's `import`
+instead.

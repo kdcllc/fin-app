@@ -5,8 +5,16 @@
  * zero-qualifying refusal and form reset, and backend write failures on the Reconcile page.
  */
 import React, { useEffect, useState } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   postTransaction,
@@ -20,6 +28,11 @@ import { RegisterPage } from "../src/pages/RegisterPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 type HostPage = "accounts" | "register" | "reconcile";
+
+// F17: findBy*/waitFor default to 1 s and a test to 5 s; under a parallel full run the shell and
+// the multi-step flows render slower than that. userEvent below uses `delay: null` (no timers).
+configure({ asyncUtilTimeout: 4000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 let t: TestDb;
 let checking: LedgerAccount;
@@ -206,7 +219,7 @@ async function reconcileChecking(user: User) {
 
 describe("Register -> Reconcile button (B19)", () => {
   it("opens the Reconcile page for the register's ASSET account", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<Host start="register" startId={checking.id} />);
     await screen.findByRole("heading", { level: 1, name: "Checking P" });
     await user.click(await screen.findByRole("button", { name: "Reconcile" }));
@@ -229,7 +242,7 @@ describe("Register -> Reconcile button (B19)", () => {
 
 describe("mixed n/c transfer across two accounts", () => {
   it("ticks all open own splits, finishes with 2 transactions, and un-reconcile confirms are account-scoped", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     // Checking-side open own splits of the transfer: n + c.
     await t.db.execute(
       "UPDATE splits SET reconcile_state = 'c' WHERE id = (SELECT MIN(id) FROM splits WHERE transaction_id = ? AND account_id = ?)",
@@ -304,7 +317,7 @@ describe("mixed n/c transfer across two accounts", () => {
 
 describe("finish resets the form and refuses an empty finish (B24)", () => {
   it("clears the balance input and records no 0-transaction history row", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     await reconcileChecking(user);
     expect((screen.getByLabelText("Ending balance") as HTMLInputElement).value).toBe("");
     expect(historyCells()).toEqual([["2020-03-15", "$950.00", "2 transactions"]]);
@@ -346,7 +359,7 @@ describe("backend write failures on the Reconcile page (B15)", () => {
   }
 
   it("shows the error when Start is refused", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<ReconcilePage repos={readOnlyRepos()} accountId={checking.id} onClose={() => {}} />);
     await startSession(user, "2020-03-15", "950.00");
     expect((await screen.findByRole("alert")).textContent).toBe("The book is read-only.");
@@ -355,7 +368,7 @@ describe("backend write failures on the Reconcile page (B15)", () => {
   });
 
   it("shows the error when ticking a transaction is refused", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     await t.repos.ledger.insertInProgressReconciliation(
       checking.id,
       "2020-03-15",

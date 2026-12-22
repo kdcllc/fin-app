@@ -167,6 +167,29 @@ describe("bank details repo", () => {
       expect(await rowCount()).toBe(0);
     });
 
+    it("refuses a non-placeholder asset account only because it is a system account (F4)", async () => {
+      // Re-type the system "uncategorized" account so that the type and placeholder checks both
+      // pass and the system-role check is the only thing left that can refuse it.
+      await t.db.execute("UPDATE accounts SET type = 'ASSET' WHERE system_role = 'uncategorized'");
+      const row = (
+        await t.db.select<{ id: number; type: string; placeholder: number; system_role: string }>(
+          "SELECT id, type, placeholder, system_role FROM accounts WHERE system_role = 'uncategorized'",
+        )
+      )[0];
+      expect(row).toMatchObject({ type: "ASSET", placeholder: 0, system_role: "uncategorized" });
+      const error = await t.repos.bankDetails.save(row.id, { bank_name: "x" }).catch((e) => e);
+      expect(error).toBeInstanceOf(ValidationError);
+      expect((error as Error).message).toBe(
+        "Bank details can only be saved on a bank, card or loan account.",
+      );
+      expect(await rowCount()).toBe(0);
+      // The same account without its system role is accepted: the role alone decided it.
+      await t.db.execute("UPDATE accounts SET system_role = NULL WHERE id = ?", [row.id]);
+      expect(await t.repos.bankDetails.save(row.id, { bank_name: "x" })).toMatchObject({
+        bank_name: "x",
+      });
+    });
+
     it("accepts a liability account", async () => {
       const id = await newAccount("Visa", "LIABILITY", "credit_card");
       const saved = await t.repos.bankDetails.save(id, { account_number: "4111111111111111" });

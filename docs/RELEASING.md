@@ -33,7 +33,7 @@ generated with an **empty password**. GitHub cannot store an empty secret value,
 a placeholder (such as a space) would be treated as the wrong password and minisign
 decryption would fail.
 
-The `tauri-apps/tauri-action@v0` step reads the token from the `GITHUB_TOKEN`
+The `tauri-apps/tauri-action` step (v1) reads the token from the `GITHUB_TOKEN`
 environment variable (it has no `token:` input); the workflow passes its own
 `GITHUB_TOKEN`.
 
@@ -57,10 +57,13 @@ Before `npm run tauri build`, run `node scripts/fetch-pdfium.mjs` to download th
 pinned PDFium library into `src-tauri/pdfium/` (`bundle.resources` in
 `tauri.conf.json` lists `pdfium`). Without it, `build.rs` creates an empty
 `src-tauri/pdfium/` and the bundle ships without PDFium, so PDF import fails at
-runtime. The fetch script extracts only the library file, so the PDFium licence
-text (`LICENSE` in the pdfium-binaries archive) is not copied into the bundle;
-this is a known gap tracked as a backlog item. Licence details are in
-`THIRD_PARTY_NOTICES.md`.
+runtime. The fetch script extracts the library and the archive's `LICENSE` (the PDFium
+licence text) into `src-tauri/pdfium/`, so both ship in the bundle; its download stamp
+lives in `src-tauri/target/pdfium-stamp/`, outside the bundled folder. Licence details are
+in `THIRD_PARTY_NOTICES.md`.
+
+On macOS, `libpdfium.dylib` ships under the app's Resources unsigned; code signing and
+notarization of the bundle with it inside have not been tested.
 
 In CI, the platform build jobs (`build-tauri`) run on PRs, pushes to `main`, and
 `v*` tags. Non-release builds disable updater artifacts via a workflow overlay

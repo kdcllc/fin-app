@@ -32,7 +32,7 @@ export interface CurrentPricesStripProps {
 const LIVE_OFF_NOTE = "Live prices are off on this computer.";
 
 function scaledText(value: bigint, scale: number): string {
-  return formatScaled(Number(value), scale, 2);
+  return formatScaled(value, scale, 2);
 }
 
 /** "+1.25" / "-0.40" / "0.00": sign is text, so the change never relies on color alone. */
@@ -137,62 +137,64 @@ export function CurrentPricesStrip({
         <p className="investments-note">No held securities yet.</p>
       )}
       {rows.length > 0 && (
-        <table className="investments-table" aria-label="Current prices">
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col" className="investments-num">
-                Price
-              </th>
-              <th scope="col">Change</th>
-              {!compact && <th scope="col">Source</th>}
-              <th scope="col">As of</th>
-              <th scope="col">
-                <span className="metals-sr">Action</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.key} data-price-key={row.key}>
-                <td>
-                  {row.name}
-                  {row.symbol !== null && row.symbol !== row.name && (
-                    <span className="investments-symbol"> {row.symbol}</span>
-                  )}
-                </td>
-                {row.commodityId === null ? (
-                  <td colSpan={cols - 2}>Not tracked yet</td>
-                ) : row.latest === null ? (
-                  <td colSpan={cols - 2}>No price yet</td>
-                ) : (
-                  <>
-                    <td className="investments-num">
-                      ${scaledText(row.latest.price, row.priceScale)}
-                    </td>
-                    <td>
-                      <ChangeCell row={row} />
-                    </td>
-                    {!compact && <td>{priceSourceLabel(row.latest.source, row.kind)}</td>}
-                    <td>{priceAsOf(row)}</td>
-                  </>
-                )}
-                <td>
-                  {row.commodityId === null && !readOnly && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Track ${row.name}`}
-                      onClick={() => void track(row)}
-                    >
-                      Track
-                    </Button>
-                  )}
-                </td>
+        <div className="metals-table-scroll">
+          <table className="investments-table" aria-label="Current prices">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col" className="investments-num">
+                  Price
+                </th>
+                <th scope="col">Change</th>
+                {!compact && <th scope="col">Source</th>}
+                <th scope="col">As of</th>
+                <th scope="col">
+                  <span className="metals-sr">Action</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.key} data-price-key={row.key}>
+                  <td>
+                    {row.name}
+                    {row.symbol !== null && row.symbol !== row.name && (
+                      <span className="investments-symbol"> {row.symbol}</span>
+                    )}
+                  </td>
+                  {row.commodityId === null ? (
+                    <td colSpan={cols - 2}>Not tracked yet</td>
+                  ) : row.latest === null ? (
+                    <td colSpan={cols - 2}>No price yet</td>
+                  ) : (
+                    <>
+                      <td className="investments-num">
+                        ${scaledText(row.latest.price, row.priceScale)}
+                      </td>
+                      <td>
+                        <ChangeCell row={row} />
+                      </td>
+                      {!compact && <td>{priceSourceLabel(row.latest.source, row.kind)}</td>}
+                      <td>{priceAsOf(row)}</td>
+                    </>
+                  )}
+                  <td>
+                    {row.commodityId === null && !readOnly && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Track ${row.name}`}
+                        onClick={() => void track(row)}
+                      >
+                        Track
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

@@ -170,7 +170,7 @@ describe("StatementOverview", () => {
     expect(screen.getByRole("status").textContent).toBe("Reading page 2");
     expect(screen.getByText("1:05")).toBeTruthy();
     expect(screen.queryByText(/transaction/)).toBeNull();
-    screen.getByRole("button", { name: "Cancel" }).click();
+    screen.getByRole("button", { name: "Cancel reading statement" }).click();
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
@@ -182,7 +182,7 @@ describe("StatementOverview", () => {
         busy={{ text: "Reading", elapsedSeconds: 0 }}
       />,
     );
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel reading statement" })).toBeNull();
     expect(
       (screen.getByRole("button", { name: "Change file…" }) as HTMLButtonElement).disabled,
     ).toBe(true);

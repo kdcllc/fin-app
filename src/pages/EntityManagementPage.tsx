@@ -151,6 +151,8 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
   const [categories, setCategories] = useState<Category[]>([]);
   const [uncategorized, setUncategorized] = useState<LedgerAccount | null>(null);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
+  // A background reload that failed: the lists may be out of date (cleared by the next success).
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
   const [payeeForm, setPayeeForm] = useState<PayeeFormState>(EMPTY_PAYEE_FORM);
   const [categoryForm, setCategoryForm] = useState<CategoryFormState>(EMPTY_CATEGORY_FORM);
@@ -217,11 +219,14 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
       setCategories(nextCategories);
       setUncategorized(nextUncategorized);
       setLoadFailure(null);
+      setRefreshFailed(false);
       setActivityVersion((n) => n + 1);
     } catch (e) {
       if (!quiet) {
         setError(toUiErrorMessage(e));
         setLoadFailure(toUiErrorMessage(e));
+      } else {
+        setRefreshFailed(true);
       }
     } finally {
       setLoadState("idle");
@@ -378,6 +383,7 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
 
   async function openNewAccount() {
     setError(null);
+    setStatus(null);
     const parentId = await repos.ledger.getSystemAccount("root_asset").then(
       (root) => root?.id ?? null,
       () => null,
@@ -450,6 +456,7 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
 
   function openNew(kind: EntityKind) {
     setError(null);
+    setStatus(null);
     if (kind === "account") {
       void openNewAccount();
       return;
@@ -464,6 +471,7 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
 
   function startPayeeEdit(payee: Payee) {
     setError(null);
+    setStatus(null);
     setPayeeForm({
       editingId: payee.id,
       name: payee.name,
@@ -492,6 +500,7 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
 
   function startCategoryEdit(category: Category) {
     setError(null);
+    setStatus(null);
     void openCategoryForm(category.id, {
       ...EMPTY_CATEGORY_FORM,
       editingId: category.id,
@@ -631,6 +640,11 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
           {pageError}
         </InlineAlert>
       )}
+      {refreshFailed && (
+        <InlineAlert tone="warning" onDismiss={() => setRefreshFailed(false)}>
+          The lists couldn&apos;t be refreshed and may be out of date.
+        </InlineAlert>
+      )}
 
       {/* Stays mounted (hidden on Accounts) so the chosen period survives tab switches. */}
       <div hidden={activeTab === "account"}>
@@ -685,6 +699,7 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
           onShowClosed={(value) => setShowClosed((c) => ({ ...c, account: value }))}
           onEdit={(id) => {
             setError(null);
+            setStatus(null);
             setAccountTarget({ mode: "edit", accountId: id });
           }}
           onClose={(id) => void startClose("account", id)}

@@ -32,6 +32,7 @@ import {
   Toast,
   type DataTableColumn,
 } from "../components";
+import { dependsOnRejected } from "./proposals/chained";
 import { ItemTable } from "./proposals/ItemTable";
 import { loadChangeNames, describe, type ChangeNames } from "./proposals/names";
 
@@ -335,7 +336,10 @@ export function ProposalsPage({ repos, focusChangeSetId = null }: ProposalsPageP
           <ul className="proposal-stale-list">
             {stale.map((i) => (
               <li key={i.id}>
-                Row {i.seq}: {describe(i, names).label} — changed since it was proposed
+                Row {i.seq}: {describe(i, names).label} —{" "}
+                {dependsOnRejected(i, set?.items ?? [], (x) => decisionOf(set as ChangeSet, x.id))
+                  ? "depends on a rejected change"
+                  : "changed since it was proposed"}
               </li>
             ))}
           </ul>

@@ -17,9 +17,9 @@ mod llm_ollama;
 mod llm_types;
 mod ocr;
 mod outlook;
+mod outlook_auth;
 #[cfg(test)]
 mod outlook_ipc_tests;
-mod outlook_auth;
 mod outlook_store;
 mod pdf;
 #[cfg(test)]

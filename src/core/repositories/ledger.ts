@@ -598,7 +598,19 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       id,
     );
     if (header === null) throw new Error("replaceTransaction produced no header update.");
+    // D5: a date edit into another calendar year moves the retirement tags' tax year with it (the
+    // same rule as `reattach`). Runs before the header so the old year is still readable.
+    const year = transaction.date.slice(0, 4);
+    const moveTags = ["retirement_contributions", "retirement_distributions"].map(
+      (table): BatchStatement => ({
+        sql: `UPDATE ${table} SET tax_year = CAST(? AS INTEGER)
+              WHERE transaction_id = ?
+                AND ? <> (SELECT substr(date, 1, 4) FROM transactions WHERE id = ?)`,
+        params: [year, id, year, id],
+      }),
+    );
     return [
+      ...moveTags,
       header,
       { sql: "DELETE FROM splits WHERE transaction_id = ?", params: [id] },
       ...splitStatements(id, transaction),

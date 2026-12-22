@@ -398,7 +398,14 @@ describe("no module installed", () => {
     const links = within(sections)
       .getAllByRole("tab")
       .map((a) => a.textContent);
-    expect(links).toEqual(["Appearance", "Backups", "Updates", "Shared book", "AI assistant", "GnuCash"]);
+    expect(links).toEqual([
+      "Appearance",
+      "Backups",
+      "Updates",
+      "Shared book",
+      "AI assistant",
+      "GnuCash",
+    ]);
     expect(screen.queryByText(/Business|Invoic/)).toBeNull();
 
     // Register toolbar: no module actions.

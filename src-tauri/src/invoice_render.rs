@@ -118,6 +118,17 @@ pub struct InvoiceRenderSpec {
     pub status: Option<RenderStatus>,
 }
 
+/// Save options shared by the three PDF renderers. printpdf 0.13 compresses content streams and
+/// merges glyph runs by default; the renderers keep uncompressed streams so the output stays
+/// byte-deterministic (`stabilise_trailer_id`, `make_deterministic`) and text-searchable, as it
+/// was before the 0.13 bump.
+pub(crate) fn pdf_save_options() -> PdfSaveOptions {
+    PdfSaveOptions {
+        optimize: false,
+        ..PdfSaveOptions::default()
+    }
+}
+
 fn is_zero_cents(cents: &i64) -> bool {
     *cents == 0
 }
@@ -914,7 +925,7 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
     let mut warnings = Vec::new();
     let bytes = doc
         .with_pages(pages)
-        .save(&PdfSaveOptions::default(), &mut warnings);
+        .save(&pdf_save_options(), &mut warnings);
     if bytes.is_empty() {
         return Err(RenderError::Pdf("empty output".into()));
     }
@@ -1964,5 +1975,38 @@ mod tests {
             render_invoice_pdf(&sixty_line_spec()).unwrap(),
         )
         .unwrap();
+    }
+
+    /// Characterization (printpdf bump): every page's MediaBox, as printpdf wrote it.
+    fn media_boxes(bytes: &[u8]) -> Vec<Vec<f32>> {
+        let text = String::from_utf8_lossy(bytes);
+        let mut out = Vec::new();
+        let mut rest: &str = &text;
+        while let Some(at) = rest.find("/MediaBox") {
+            rest = &rest[at + "/MediaBox".len()..];
+            let open = rest.find('[').expect("MediaBox array");
+            let close = rest.find(']').expect("MediaBox array end");
+            out.push(
+                rest[open + 1..close]
+                    .split_whitespace()
+                    .map(|n| n.parse::<f32>().expect("MediaBox number"))
+                    .collect(),
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn characterization_invoice_pdf_page_boxes() {
+        let bytes = render_invoice_pdf(&fixture_spec()).unwrap();
+        let boxes = media_boxes(&bytes);
+        assert_eq!(boxes.len(), page_count(&bytes));
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].len(), 4);
+        // US Letter in points (8.5 x 11 in).
+        let want = [0.0_f32, 0.0, 612.0, 792.0];
+        for (got, w) in boxes[0].iter().zip(want) {
+            assert!((got - w).abs() < 0.05, "box {:?}", boxes[0]);
+        }
     }
 }

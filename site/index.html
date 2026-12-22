@@ -6,7 +6,7 @@
     <title>fin-app · Private bookkeeping for households and small businesses</title>
     <meta
       name="description"
-      content="fin-app is a free, open-source desktop app for household and small-business finances: a double-entry ledger, statement import, reconciliation and reports for the home, plus invoices, estimates, a time log, receivables and 1099 reports for the business. It imports QuickBooks exports, and everything is stored on your own computer."
+      content="fin-app is a free, open-source desktop app for household and small-business finances: a double-entry ledger, statement import, reconciliation and reports for the home, plus invoices, estimates, a time log, receivables and 1099 reports for the business, and investments, retirement accounts and precious metals tracking. It imports QuickBooks exports, and everything is stored on your own computer."
     />
     <meta
       property="og:title"
@@ -172,15 +172,49 @@
                   <p>
                     A Bills Grid of every payee by month, with bill files kept in your book folder,
                     the payment that paid each bill linked to it, and overdue bills on the
-                    Dashboard. Insurance policy packages are kept per insurer and term, and their
-                    text can be searched.
+                    Dashboard. A payee can have several bills in one month, and you can upload
+                    several bill files at once. Insurance policy packages are kept per insurer and
+                    term, marked personal or business, and their text can be searched.
+                  </p>
+                </li>
+                <li>
+                  <h4>Investments</h4>
+                  <p>
+                    Track brokerage accounts, stocks, ETFs and funds: buys, sells, dividends, splits
+                    and fees, with lots, cost basis and short- and long-term gains. The Portfolio
+                    page shows each holding's value and unrealized gain, with a Current prices
+                    strip. Prices are typed by you or, once you turn them on in Settings, fetched
+                    from free public sources, and a price you enter is never replaced. An empty
+                    brokerage can be deleted and one with history can be closed, which keeps its
+                    history. fin-app keeps records and does not give tax or investment advice.
+                  </p>
+                </li>
+                <li>
+                  <h4>Retirement accounts</h4>
+                  <p>
+                    Retirement and HSA accounts with contributions by tax year, paycheck deferrals,
+                    employer contributions, withdrawals and rollovers. Limits are editable in
+                    Settings and progress warns when you are over a limit, without blocking you.
+                    Accounts are totalled as taxable, tax-deferred and tax-free, with an optional
+                    after-tax estimate at a rate you choose.
+                  </p>
+                </li>
+                <li>
+                  <h4>Precious metals</h4>
+                  <p>
+                    Gold, silver, platinum and palladium: products from a bullion catalog or your
+                    own, storage places, spot prices, and each lot's premium over melt value. Move
+                    pieces between places without a sale, and see totals by metal and by place on
+                    one Metals page.
                   </p>
                 </li>
                 <li>
                   <h4>Backups</h4>
                   <p>
                     Automatic timestamped backups with restore, and an optional shared book on a
-                    network drive that one computer edits at a time.
+                    network drive that one computer edits at a time. Open or switch shared books
+                    from Settings, and the default year, backup and theme settings travel with the
+                    book.
                   </p>
                 </li>
               </ul>
@@ -226,8 +260,9 @@
                   <p>
                     Keep the receipt behind each expense: add PDFs or phone photos, and fin-app
                     reads the merchant, date and total, files them by business and year, and links
-                    each to its transaction. Missing Receipts lists the business expenses that still
-                    have none, optionally only those of $75 or more.
+                    each to its transaction. A scan or photo that holds several receipts can be
+                    split into one file per receipt. Missing Receipts lists the business expenses
+                    that still have none, optionally only those of $75 or more.
                   </p>
                 </li>
                 <li>
@@ -291,7 +326,7 @@
             <figure class="shot">
               <img
                 src="screenshots/register.png"
-                alt="The Register page: a checking account's transactions with check numbers, a running balance and a split expanded"
+                alt="The Register page: a checking account's transactions with check numbers, a running balance and a split payment"
                 width="1600"
                 height="1000"
                 loading="lazy"
@@ -385,6 +420,36 @@
                 loading="lazy"
               />
               <figcaption>Ask: questions about your book, answered by a local model.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img
+                src="screenshots/portfolio.png"
+                alt="The Portfolio page: a Current prices strip, holdings with shares, cost basis, price and unrealized gain"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>Portfolio: holdings, current prices and unrealized gains.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img
+                src="screenshots/metals.png"
+                alt="The Metals page: spot prices and totals by metal and by place"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>Metals: spot prices, places and each lot.</figcaption>
+            </figure>
+            <figure class="shot">
+              <img
+                src="screenshots/retirement.png"
+                alt="The Retirement page: a Roth IRA with its contribution, limit progress and value including cash"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>Retirement: contributions, limits and value by tax treatment.</figcaption>
             </figure>
           </div>
         </div>

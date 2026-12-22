@@ -759,11 +759,11 @@ describe("StatementsPage PDF path", () => {
     // while reading, the details, transactions and account picker are hidden
     expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
     expect(screen.queryByLabelText("Import into")).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel reading statement" }));
     expect(provider.cancelled).toContain(provider.requests[1].requestId);
     expect(await screen.findByText("Reading was cancelled.")).toBeTruthy();
     expect(screen.getByText("Text", { selector: ".statements-flag" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel reading statement" })).toBeNull();
     expect(readAgainButton().disabled).toBe(false);
   });
 
@@ -774,7 +774,7 @@ describe("StatementsPage PDF path", () => {
     await choose(user, "/fx/headerless.pdf");
     await waitFor(() => expect(provider.requests).toHaveLength(1));
     expect(screen.getByRole("status").textContent).toMatch(/vision model/);
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel reading statement" })).toBeNull();
   });
 
   it("Check again re-probes and continues the read when a model is now ready", async () => {

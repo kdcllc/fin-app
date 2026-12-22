@@ -191,7 +191,10 @@ export async function buildTxfExport(
 /** Years with splits in tax-mapped accounts, newest first. */
 export async function listTxfTaxYears(repos: Repositories): Promise<number[]> {
   const { effective, lines } = await loadTaxAccounts(repos);
-  const coded = new Set(lines.filter((l) => !l.archived && l.txfCode !== null).map((l) => l.id));
+  // Informational lines are never exported, so they must not offer a year (F36).
+  const coded = new Set(
+    lines.filter((l) => !l.archived && l.txfCode !== null && l.kind !== "info").map((l) => l.id),
+  );
   const years = new Set<number>();
   for (const [accountId, lineId] of effective) {
     if (lineId === null || !coded.has(lineId)) continue;

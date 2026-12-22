@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   finish,
@@ -11,6 +11,7 @@ import {
   startOrResume,
   type LedgerAccount,
 } from "../src/core";
+import { AccountChangesContext } from "../src/account-changes";
 import { BookReadOnlyContext } from "../src/book-access";
 import { AccountsPage } from "../src/pages/AccountsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
@@ -474,7 +475,7 @@ describe("AccountsPage account dialogs", () => {
     expect((screen.getByLabelText("Parent") as HTMLSelectElement).value).toBe(String(card.id));
   });
 
-  it("offers only valid parents (no non-root placeholders)", async () => {
+  it("offers placeholder folders as parents but never a closed account", async () => {
     const user = userEvent.setup();
     const placeholder = await t.repos.ledger.insertAccount({
       name: "Placeholder Bucket",
@@ -482,13 +483,20 @@ describe("AccountsPage account dialogs", () => {
       placeholder: true,
       parent_id: (await sys("root_expense")).id,
     });
+    const closed = await t.repos.ledger.insertAccount({
+      name: "Closed Bucket",
+      type: "EXPENSE",
+      parent_id: (await sys("root_expense")).id,
+    });
+    await t.repos.ledger.updateAccount(closed.id, { archived: true });
     renderPage();
     await waitForTree();
     await openNew(user);
     const values = Array.from((screen.getByLabelText("Parent") as HTMLSelectElement).options).map(
       (o) => o.value,
     );
-    expect(values).not.toContain(String(placeholder.id));
+    expect(values).toContain(String(placeholder.id));
+    expect(values).not.toContain(String(closed.id));
     expect(values).toContain(String((await sys("root_expense")).id));
     expect(values).toContain(String(groceries.id));
   });
@@ -716,18 +724,17 @@ describe("AccountsPage details dialog", () => {
     expect(screen.queryByRole("form", { name: "Account form" })).toBeNull();
   });
 
-  it("read-only book: Edit, New, Close account and Opening balance are disabled with a reason, Details still opens", async () => {
+  it("read-only book: Edit, New, Close account, Opening balance and Reconcile are disabled with a reason, Details still opens", async () => {
     const user = userEvent.setup();
     renderPage(vi.fn(), true);
     await selectRow(user, "Groceries");
-    for (const name of ["Edit", "New", "Close account", "Opening balance"]) {
+    for (const name of ["Edit", "New", "Close account", "Opening balance", "Reconcile"]) {
       expect(toolbarButton(name).disabled).toBe(true);
       expect(toolbarButton(name).title).toBe("This book is read-only.");
     }
     expect(toolbarButton("Details").disabled).toBe(false);
     expect(toolbarButton("Open").disabled).toBe(false);
     expect(toolbarButton("Open").title).not.toBe("This book is read-only.");
-    expect(toolbarButton("Reconcile").title).not.toBe("This book is read-only.");
     await user.click(toolbarButton("Details"));
     expect(await screen.findByRole("heading", { name: "Account details" })).toBeTruthy();
   });
@@ -1518,6 +1525,32 @@ describe("AccountsPage tax lines", () => {
     expect(await screen.findByText("Export TXF")).toBeTruthy();
   });
 
+  it("the export dialog previews the mapped account's year and closes (F42)", async () => {
+    const user = userEvent.setup();
+    await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
+    renderPage();
+    await screen.findByRole("button", { name: "Groceries" });
+    await user.click(toolbarButton("Tax lines"));
+    await user.click(screen.getByRole("button", { name: "Export TXF…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Export TXF" });
+    // Only the one year with activity in a mapped account is offered, and it is selected.
+    expect(await within(dialog).findByText("1 record")).toBeTruthy();
+    const year = within(dialog).getByLabelText("Tax year") as HTMLSelectElement;
+    expect(Array.from(year.options).map((o) => o.value)).toEqual(["2020"]);
+    expect(year.value).toBe("2020");
+    expect(
+      (within(dialog).getByRole("radio", { name: /Summary/ }) as HTMLInputElement).checked,
+    ).toBe(true);
+    // The preview total is the groceries spending, as an expense (negative).
+    const totals = within(dialog).getByRole("table", { name: "TXF totals" });
+    expect(totals.textContent).toContain("120.50");
+    expect(
+      (within(dialog).getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Export TXF" })).toBeNull();
+  });
+
   it("shows a notice when tax lines fail to load and the rest of the page still works", async () => {
     await t.repos.taxLines.setAccountTaxLine(groceries.id, taxIds.get("SCH_C_SUPPLIES")!);
     vi.spyOn(t.repos.taxLines, "list").mockRejectedValue(new Error("tax boom"));
@@ -1565,5 +1598,38 @@ describe("AccountsPage tax lines", () => {
       "Food Stuff",
     );
     expect(await t.repos.taxLines.getAccountTaxLine(groceries.id)).toBeNull();
+  });
+
+  it("keeps a shown error through the reload another page caused, and only that one (F20)", async () => {
+    await t.repos.ledger.updateAccount(groceries.id, { archived: true });
+    vi.spyOn(t.repos.ledger, "updateAccount").mockRejectedValue(new Error("reopen boom"));
+    const user = userEvent.setup();
+    const ui = (version: number) => (
+      <AccountChangesContext.Provider value={{ version, notify: () => {} }}>
+        <AccountsPage repos={t.repos} onOpenRegister={onOpenRegister} />
+      </AccountChangesContext.Provider>
+    );
+    const view = render(ui(0));
+    await user.click(await screen.findByRole("checkbox", { name: "Show closed accounts" }));
+    await selectRow(user, "Groceries");
+    await user.click(toolbarButton("Reopen account"));
+    expect((await screen.findByRole("alert")).textContent).toContain("reopen boom");
+
+    // Another page announces an account change: the page reloads and keeps the shown error.
+    const listSpy = vi.spyOn(t.repos.ledger, "listAccounts");
+    view.rerender(ui(1));
+    await waitFor(() => expect(listSpy).toHaveBeenCalled());
+    // Let the reload finish (an in-memory book answers within a few ms).
+    await act(async () => {
+      await new Promise<void>((r) => setTimeout(r, 100));
+    });
+    expect(screen.queryByText("Loading accounts…")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("reopen boom");
+
+    // The next reload is an ordinary one (As of changes): the keep flag was reset, so the error clears.
+    const asOf = (await screen.findByLabelText("As of")) as HTMLInputElement;
+    await user.clear(asOf);
+    await user.type(asOf, "2020-01-02");
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });

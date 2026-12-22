@@ -299,8 +299,12 @@ fn pull_into_temp(shared_path: &Path, tmp: &Path, fp: &Fingerprint) -> Result<()
     integrity_ok_local(tmp)?;
     let conn = Connection::open(tmp).map_err(|e| BackendError::BackupNotValid(e.to_string()))?;
     // Bake the WAL header into the bytes we hash, as opening the book would.
-    conn.pragma_update(None, "journal_mode", "WAL")
-        .map_err(sql_err)?;
+    // A book saved by a newer fin-app is opened without any write (db.rs), so
+    // its bytes are hashed as they are.
+    if crate::db::user_version(&conn)? <= crate::db::latest_migration_version() {
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(sql_err)?;
+    }
     checkpoint(&conn)?;
     conn.close().map_err(|(_, e)| sql_err(e))?;
     for ext in ["-wal", "-shm"] {

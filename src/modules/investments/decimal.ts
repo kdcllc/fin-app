@@ -45,7 +45,7 @@ export function parseScaled(text: string, scale: number): number {
  * Format a scaled integer as decimal text, trimming trailing fraction zeros down to
  * `minDigits` (default 0).
  */
-export function formatScaled(value: number, scale: number, minDigits = 0): string {
+export function formatScaled(value: number | bigint, scale: number, minDigits = 0): string {
   const digits = scaleDigits(scale);
   const big = BigInt(value);
   const negative = big < 0n;

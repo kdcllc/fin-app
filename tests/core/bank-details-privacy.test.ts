@@ -264,8 +264,8 @@ describe("bank details privacy: agent tools", () => {
     };
   }
 
-  // prepare_* tools hold no account code (they act on customers, invoices and time) and need
-  // business-specific confirmation context, so they are listed for drift but not called.
+  // prepare_* tools act on customers, invoices and time; they are listed for drift and called
+  // with customer and invoice arguments in "no prepare_ tool returns a sentinel" below.
   const PREPARE_NAMES = [
     "prepare_create_customer",
     "prepare_update_customer",
@@ -320,6 +320,41 @@ describe("bank details privacy: agent tools", () => {
     expect(names(isProposal)).toEqual(Object.keys(proposeArgs()).sort());
     expect(names(isPrepare)).toEqual([...PREPARE_NAMES].sort());
     expect(names(isRead).length).toBeGreaterThanOrEqual(21);
+  });
+
+  // Fails if any prepare_ tool, called with arguments that name the customer and invoice (so most
+  // of them prepare a real action), returns a bank-details value in its result or its error, or
+  // if preparing writes anything. At least 8 must prepare an action, so the scan is not vacuous.
+  it("no prepare_ tool returns a sentinel and none writes", async () => {
+    const before = await t.db.select("SELECT * FROM account_bank_details");
+    const customersBefore = await t.db.select("SELECT id, name FROM customers ORDER BY id");
+    let prepared = 0;
+    for (const tool of catalog().filter(isPrepare)) {
+      const result = await tool.run(
+        {
+          business: "Acme Consulting",
+          customer: "Alpha Corp",
+          invoice: invoiceNumber,
+          name: "Beta Ltd",
+          description: "Dev",
+          quantity: 1,
+          unit_price: 85,
+          amount: 10,
+          date: "2026-02-10",
+          hours: 1,
+          to: "2026-12-31",
+        },
+        ctx(),
+      );
+      expect(typeof result.ok, tool.spec.name).toBe("boolean");
+      expectNoSentinel(JSON.stringify(result), tool.spec.name);
+      if (result.ok) prepared += 1;
+    }
+    expect(prepared).toBeGreaterThanOrEqual(8);
+    expect(await t.db.select("SELECT * FROM account_bank_details")).toEqual(before);
+    expect(await t.db.select("SELECT id, name FROM customers ORDER BY id")).toEqual(
+      customersBefore,
+    );
   });
 
   // Fails if any read tool, called with valid arguments, returns a bank-details value, or if

@@ -458,6 +458,8 @@ The rest of this section describes every page in detail.
   can export a TXF file: choose Summary or Detail and a year, preview the records and any
   skipped lines, then write the file. The TXF codes come from a migration; the HSA lines
   have no code. A business's own Schedule C TXF file is exported from Business Reports → Tax.
+  The file follows the TXF spec, including its departures for some codes; how TurboTax imports
+  those lines has not been verified.
   The personal TXF leaves out categories of a business that files its own return. The Tax tab's
   CSV, Excel and PDF exports end with a statement of the "other deductions" line, and meals on a
   form without a meals line are named in a note.
@@ -564,6 +566,16 @@ The rest of this section describes every page in detail.
   to **Link**. **Missing Receipts** lists a business's expense transactions for a year with no
   receipt linked (the business expense rules of Business Reports), optionally only those of $75 or
   more, with **Attach Receipt…** to store a receipt already linked to one.
+- **Investments** — a sidebar section (shown once a brokerage exists, open or closed).
+  **Portfolio** lists brokerages with their holdings, lots and gains, a **Current prices**
+  strip (latest price, change since the previous stored price, source and time) and closed
+  brokerages with **Reopen**; an empty brokerage can be deleted and one with history closed.
+  **Securities and prices** keeps typed prices and, when live prices are on in
+  Settings → Investments, keyless quotes from Yahoo Finance, CNBC and goldprice.dev.
+  **Retirement** tracks contributions against editable IRS limits, withdrawals, rollovers and
+  totals by tax treatment (values include cash). **Metals** tracks bullion products, spot
+  prices, melt value, storage places and premiums. fin-app keeps records and does not give
+  tax or investment advice.
 - **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
   grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
   import. A **Help** button on every import screen (Import, Settings → GnuCash and the

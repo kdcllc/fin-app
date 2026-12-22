@@ -12,6 +12,7 @@ import {
   setSpotPrice,
   type Commodity,
 } from "../src/core";
+import { formatScaled } from "../src/modules/investments/decimal";
 import { BookReadOnlyContext } from "../src/book-access";
 import { CurrentPricesStrip } from "../src/modules/investments/CurrentPricesStrip";
 import { MarketPricesCard } from "../src/modules/investments/MarketPricesCard";
@@ -373,10 +374,9 @@ describe("Your price dialog (metals F11)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     const [row] = await t.repos.prices.listByCommodity(commodity.id);
-    expect([row.price, row.source]).toEqual([
-      Math.round(2345.67 * commodity.price_scale),
-      "manual",
-    ]);
+    // 2,345.67 at a price scale of 1,000,000 (a literal, not float math).
+    expect(commodity.price_scale).toBe(1_000_000);
+    expect([row.price, row.source]).toEqual([2_345_670_000, "manual"]);
   });
 
   it.each([["0"], ["-5"], [""]])("refuses %j and saves nothing", async (text) => {
@@ -417,6 +417,69 @@ describe("Your price dialog (metals F11)", () => {
     renderRo(<MetalsPage {...pageProps()} />);
     await user.click(await screen.findByRole("button", { name: "Your price for Sample gold bar" }));
     expect(await screen.findByRole("dialog", { name: "Your price" })).toBeTruthy();
+  });
+});
+
+describe("Portfolio: own-price product without a price (maintenance F5)", () => {
+  it("investments-polish F5: says No price, not No spot price, for a metal valued by its own price", async () => {
+    const made = await createMetalProduct(t.repos, {
+      name: "Sample proof coin",
+      metal: "gold",
+      form: "coin",
+      finenessPpm: 999_900,
+      weightUnit: "troy_oz",
+      fineWeight: OZ,
+      valueBy: "price",
+    });
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    const holding = await addHolding(t.repos, b.account.id, made.commodity.id);
+    await recordBuy(t.repos, {
+      holdingAccountId: holding.id,
+      date: "2026-12-01",
+      quantity: 1 * OZ,
+      costCents: 100_000,
+    });
+    renderRo(<PortfolioPage {...pageProps()} />);
+    const table = await screen.findByRole("table", { name: "Holdings in Sample Brokerage" });
+    expect(within(table).getByText("No price")).toBeTruthy();
+    expect(within(table).queryByText("No spot price")).toBeNull();
+  });
+});
+
+describe("maintenance F7 / F8 / F9: Securities labels and exact price text", () => {
+  it("maintenance F7: a manual price keeps its date even if it carries a fetched time", async () => {
+    const { abcd } = await heldStock();
+    await t.repos.prices.upsert({
+      commodity_id: abcd.id,
+      date: "2026-12-11",
+      price: 52 * SH,
+      source: "manual",
+      fetched_at: "2026-12-11T15:30:00.000Z",
+    });
+    renderRo(<SecuritiesPage {...pageProps()} />);
+    const table = await screen.findByRole("table", { name: "Securities" });
+    await within(table).findByText("2026-12-11");
+    expect(within(table).queryByText(/^2026-12-1[12] \d\d:\d\d$/)).toBeNull();
+  });
+
+  it("maintenance F8: the add form names the metal source Yahoo Finance, futures", async () => {
+    h.store.set("livePrices", { enabled: true });
+    const user = userEvent.setup();
+    renderRo(<SecuritiesPage {...pageProps()} />);
+    await user.selectOptions(await screen.findByLabelText(/^Kind/), "metal");
+    const select = screen.getAllByLabelText(/^Live price/)[0] as HTMLSelectElement;
+    const labels = [...select.options].map((o) => o.textContent);
+    expect(labels).toContain("Yahoo Finance, futures");
+    expect(labels).not.toContain("Yahoo Finance (futures)");
+  });
+
+  it("maintenance F9: scaled price text is exact above 2^53", () => {
+    expect(formatScaled(9_007_199_254_740_993n, 100, 2)).toBe("90,071,992,547,409.93");
+    expect(formatScaled(-9_007_199_254_740_993n, 100, 2)).toBe("-90,071,992,547,409.93");
+    expect(formatScaled(12_345, 100, 2)).toBe("123.45");
   });
 });
 
@@ -507,6 +570,14 @@ describe("Portfolio Refresh prices tracks the metal spots (D1)", () => {
 });
 
 describe("Portfolio: melt row Stale follows the spot price (F8)", () => {
+  /** A local date `days` before today, as YYYY-MM-DD. */
+  function daysAgo(days: number): string {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
   async function meltHolding(spotDate: string) {
     h.store.set("livePrices", { enabled: true });
     quotesPort(null);
@@ -544,21 +615,44 @@ describe("Portfolio: melt row Stale follows the spot price (F8)", () => {
     return found;
   }
 
-  it("shows Stale when the spot price it is valued from is stale", async () => {
-    await meltHolding("2026-12-01");
+  it("investments-polish F13: shows Stale when the spot price it is valued from is stale", async () => {
+    await meltHolding(daysAgo(30));
     renderRo(<PortfolioPage {...pageProps()} />, true);
     const row = await goldRow();
     await waitFor(() => expect(within(row).getByText("Stale")).toBeTruthy());
   });
 
-  it("shows no Stale when the spot is fresh, whatever the product commodity holds", async () => {
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    await meltHolding(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+  it("investments-polish F13: shows no Stale when the spot is fresh, whatever the product commodity holds", async () => {
+    await meltHolding(daysAgo(0));
+    // A second holding with an old silver spot: the page finishes its freshness check once, for
+    // every row, so "Stale" on this row proves the check is done before the gold row is judged.
+    const silver = await createMetalProduct(t.repos, {
+      name: "Sample silver coin",
+      metal: "silver",
+      form: "coin",
+      finenessPpm: 999_000,
+      weightUnit: "troy_oz",
+      fineWeight: OZ,
+    });
+    await setSpotPrice(t.repos, "silver", { date: daysAgo(60), price: 25 * OZ });
+    const b = (await t.repos.ledger.listAccounts()).find((a) => a.name === "Sample Brokerage")!;
+    const holding = await addHolding(t.repos, b.id, silver.commodity.id);
+    await recordBuy(t.repos, {
+      holdingAccountId: holding.id,
+      date: "2026-11-01",
+      quantity: 1 * OZ,
+      costCents: 2_500,
+    });
     renderRo(<PortfolioPage {...pageProps()} />, true);
-    const row = await goldRow();
-    await waitFor(() => expect(calls("price_quotes_key_status").length).toBeGreaterThan(0));
-    expect(within(row).queryByText("Stale")).toBeNull();
+    const table = await screen.findByRole("table", { name: "Holdings in Sample Brokerage" });
+    const rowOf = (name: string) =>
+      within(table)
+        .getAllByRole("row")
+        .find((r) => r.textContent?.includes(name)) as HTMLElement;
+    await waitFor(() =>
+      expect(within(rowOf("Sample silver coin")).getByText("Stale")).toBeTruthy(),
+    );
+    expect(within(rowOf("Sample gold coin")).queryByText("Stale")).toBeNull();
   });
 });
 
@@ -613,7 +707,9 @@ describe("Portfolio: delete or close a brokerage", () => {
     );
     dialog = await screen.findByRole("dialog", { name: "Close brokerage" });
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(onOpenPage).toHaveBeenCalledWith("dashboard"));
+    // The closed brokerage is still reachable (Closed brokerages, Reopen): no jump to Dashboard.
+    await screen.findByText("Closed brokerages (1)");
+    expect(onOpenPage).not.toHaveBeenCalled();
     const account = (await t.repos.ledger.listAccounts()).find((a) => a.id === b.account.id);
     expect(account?.archived).toBeTruthy();
   });
@@ -625,16 +721,93 @@ describe("Portfolio: delete or close a brokerage", () => {
     expect(screen.queryByRole("button", { name: /brokerage Empty Brokerage/ })).toBeNull();
   });
 
-  it("an archived (closed) brokerage is not listed", async () => {
+  it("maintenance F1: a closed brokerage is not a card; it is under Closed brokerages with Reopen", async () => {
     const b = await createBrokerageAccount(t.repos, {
       name: "Closed Brokerage",
       kind: "brokerage",
     });
     await createBrokerageAccount(t.repos, { name: "Open Brokerage", kind: "brokerage" });
     await t.repos.ledger.archiveAccount(b.account.id);
+    const onModuleChanged = vi.fn();
+    const user = userEvent.setup();
+    renderRo(<PortfolioPage {...pageProps()} onModuleChanged={onModuleChanged} />);
+    await screen.findByRole("heading", { name: "Open Brokerage" });
+    expect(screen.queryByRole("heading", { name: "Closed Brokerage" })).toBeNull();
+    const closed = await screen.findByText("Closed brokerages (1)");
+    expect(closed.closest("details")?.textContent).toContain("Closed Brokerage");
+    await user.click(screen.getByRole("button", { name: "Reopen brokerage Closed Brokerage" }));
+    await screen.findByRole("heading", { name: "Closed Brokerage" });
+    expect(screen.queryByText(/^Closed brokerages/)).toBeNull();
+    expect(onModuleChanged).toHaveBeenCalled();
+    const account = (await t.repos.ledger.listAccounts()).find((a) => a.id === b.account.id);
+    expect(account?.archived).toBeFalsy();
+  });
+
+  it("investments-polish F5: with only closed brokerages the module stays active and Portfolio offers Reopen", async () => {
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Closed Brokerage",
+      kind: "brokerage",
+    });
+    await t.repos.ledger.archiveAccount(b.account.id);
+    expect(await investmentsModule.isActive(t.repos)).toBe(true);
+    const user = userEvent.setup();
     renderRo(<PortfolioPage {...pageProps()} />);
+    await screen.findByText("No brokerage accounts yet");
+    await screen.findByText("Closed brokerages (1)");
+    await user.click(screen.getByRole("button", { name: "Reopen brokerage Closed Brokerage" }));
+    await screen.findByRole("heading", { name: "Closed Brokerage" });
+    expect(screen.queryByText("No brokerage accounts yet")).toBeNull();
+  });
+
+  it("investments-polish F5: removing the last open brokerage stays on Portfolio while a closed one remains", async () => {
+    const old = await createBrokerageAccount(t.repos, { name: "Old Brokerage", kind: "brokerage" });
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    await t.repos.ledger.archiveAccount(old.account.id);
+    const onOpenPage = vi.fn();
+    const user = userEvent.setup();
+    renderRo(<PortfolioPage {...pageProps(onOpenPage)} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Delete brokerage Sample Brokerage" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Delete brokerage" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await screen.findByText("No brokerage accounts yet");
+    await screen.findByText("Closed brokerages (1)");
+    expect(onOpenPage).not.toHaveBeenCalled();
+  });
+
+  it("maintenance F1: a read-only book shows no Closed brokerages and no Reopen", async () => {
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Closed Brokerage",
+      kind: "brokerage",
+    });
+    await createBrokerageAccount(t.repos, { name: "Open Brokerage", kind: "brokerage" });
+    await t.repos.ledger.archiveAccount(b.account.id);
+    renderRo(<PortfolioPage {...pageProps()} />, true);
     await screen.findByText("Open Brokerage");
+    expect(screen.queryByText(/^Closed brokerages/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Reopen/ })).toBeNull();
     expect(screen.queryByText("Closed Brokerage")).toBeNull();
+  });
+
+  it("maintenance F9: Portfolio reads the Delete/Close choice for all brokerages together", async () => {
+    async function listCalls(names: string[], total: number) {
+      cleanup();
+      const spy = vi.spyOn(t.repos.ledger, "listAccounts");
+      for (const name of names) await createBrokerageAccount(t.repos, { name, kind: "brokerage" });
+      spy.mockClear();
+      renderRo(<PortfolioPage {...pageProps()} />);
+      await screen.findByRole("heading", { name: names[names.length - 1] });
+      await waitFor(() =>
+        expect(screen.getAllByRole("button", { name: /^Delete brokerage / })).toHaveLength(total),
+      );
+      const n = spy.mock.calls.length;
+      spy.mockRestore();
+      return n;
+    }
+    const one = await listCalls(["Alpha Brokerage"], 1);
+    const four = await listCalls(["Beta Brokerage", "Gamma Brokerage", "Delta Brokerage"], 4);
+    expect(four).toBe(one);
   });
 });
 
@@ -663,7 +836,7 @@ describe("Metal product dialog: year range", () => {
     expect(await t.repos.metalProducts.list()).toHaveLength(0);
   });
 
-  it("accepts 1000 and 9999", async () => {
+  it.each([["1000"], ["9999"]])("investments-polish F6: accepts the bound %s", async (year) => {
     const onSaved = vi.fn();
     const user = userEvent.setup();
     render(
@@ -678,9 +851,25 @@ describe("Metal product dialog: year range", () => {
     await user.type(within(dialog).getByLabelText(/^Name/), "Sample bar");
     await user.type(within(dialog).getByLabelText(/^Fineness/), "0.999");
     await user.type(within(dialog).getByRole("textbox", { name: /^Fine weight/ }), "1");
-    await user.type(within(dialog).getByLabelText(/^Year/), "9999");
+    await user.type(within(dialog).getByLabelText(/^Year/), year);
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect((await t.repos.metalProducts.list()).map((p) => p.year)).toEqual([Number(year)]);
+  });
+
+  it("maintenance F6: the Metals page shows the year error from the product dialog it opened", async () => {
+    const user = userEvent.setup();
+    renderRo(<MetalsPage {...pageProps()} />);
+    await user.click(await screen.findByRole("button", { name: "Add product" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText(/^Name/), "Sample bar");
+    await user.type(within(dialog).getByLabelText(/^Fineness/), "0.999");
+    await user.type(within(dialog).getByRole("textbox", { name: /^Fine weight/ }), "1");
+    await user.type(within(dialog).getByLabelText(/^Year/), "10000");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.some((a) => /1000 to 9999/.test(a.textContent ?? ""))).toBe(true);
+    expect(await t.repos.metalProducts.list()).toHaveLength(0);
   });
 
   it("is bounded to the viewport with no horizontal overflow rules missing", () => {

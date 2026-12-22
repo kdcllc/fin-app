@@ -4,7 +4,7 @@
  * come from files or models and render as plain text; money is integer cents.
  */
 import type { ReactNode } from "react";
-import { Button, Card, Money } from "../../components";
+import { Button, Card, Money, Spinner } from "../../components";
 
 export interface StatementOverviewProps {
   fileName: string;
@@ -69,12 +69,14 @@ export function StatementOverview({
     return (
       <Card title={title} actions={changeButton} className="statements-overview">
         <p className="statements-overview__busy">
-          <span className="ui-spinner" aria-hidden="true">
-            <span className="ui-spinner__dot" />
-          </span>
+          <Spinner decorative />
           <span role="status">{busy.text}</span>
           <span className="statements-overview__elapsed">{formatElapsed(busy.elapsedSeconds)}</span>
-          {busy.onCancel !== undefined && <Button onClick={busy.onCancel}>Cancel</Button>}
+          {busy.onCancel !== undefined && (
+            <Button aria-label="Cancel reading statement" onClick={busy.onCancel}>
+              Cancel
+            </Button>
+          )}
         </p>
       </Card>
     );

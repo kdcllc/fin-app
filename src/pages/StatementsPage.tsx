@@ -413,7 +413,8 @@ export function StatementsPage({
     return () => {
       cancelled = true;
     };
-  }, [repos, refreshKey]);
+    // `changes`: an account renamed, closed or added on another page.
+  }, [repos, refreshKey, changes]);
 
   // Loaded on its own: the page works without the payee list.
   useEffect(() => {
@@ -448,11 +449,12 @@ export function StatementsPage({
       wasInactive.current = false;
       refreshPending.current = true;
     }
-    if (refreshPending.current && !pdfBusy) {
+    // Returning during a PDF action or an import commit waits until it ends.
+    if (refreshPending.current && !pdfBusy && !busy) {
       refreshPending.current = false;
       setRefreshKey((k) => k + 1);
     }
-  }, [active, pdfBusy]);
+  }, [active, pdfBusy, busy]);
 
   // The refresh-on-reactivate path re-probes the AI setup, only while a PDF is open.
   const { refreshSetup } = pdf;
@@ -658,7 +660,14 @@ export function StatementsPage({
   function adoptRun(next: PdfImportRun) {
     if (!mounted.current) return;
     setSaveLayout(next.outcome.method === "layout_ai");
-    if (next.outcome.statement === null || accountIdRef.current !== "") return;
+    // A pick the user made stays through a retry; only an empty choice is suggested for.
+    if (
+      next.outcome.statement === null ||
+      accountIdRef.current !== "" ||
+      accountPickedRef.current
+    ) {
+      return;
+    }
     const seq = fileSeq.current;
     void suggestAccountForPdf(repos, next.outcome.fingerprint)
       .then((id) => {
@@ -686,6 +695,7 @@ export function StatementsPage({
     setSaveLayout(false);
     setCommitted(false);
     applyAccountId("");
+    accountPickedRef.current = false;
     await pdf.open(path);
   }
 

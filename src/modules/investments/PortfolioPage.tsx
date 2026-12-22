@@ -15,11 +15,14 @@ import {
   PageHeader,
 } from "../../components";
 import {
-  brokerageRemoval,
+  brokerageRemovals,
   closeBrokerageAccount,
   deleteBrokerageAccount,
   holdings,
+  listClosedBrokerages,
   localToday,
+  reopenBrokerageAccount,
+  type ClosedBrokerage,
   type HoldingPosition,
   type PriceFreshness,
   type Repositories,
@@ -38,7 +41,7 @@ import {
   KIND_LABELS,
   errorText,
   gainPercent,
-  hasBrokerage,
+  hasAnyBrokerage,
   listBrokerages,
   type Brokerage,
 } from "./data";
@@ -189,6 +192,10 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
   const readOnly = useBookReadOnly();
   const [removals, setRemovals] = useState<ReadonlyMap<number, RemovalKind>>(new Map());
   const [brokerages, setBrokerages] = useState<Brokerage[] | null>(null);
+  const [closed, setClosed] = useState<ClosedBrokerage[]>([]);
+  // Metal products valued by their own price: without one they say "No price", not "No spot price".
+  const [ownPriceIds, setOwnPriceIds] = useState<ReadonlySet<number>>(new Set());
+  const [reopening, setReopening] = useState<number | null>(null);
   const [positions, setPositions] = useState<HoldingPosition[]>([]);
   const [dialog, setDialog] = useState<DialogState>(
     params?.setup === true ? { kind: "add" } : null,
@@ -271,10 +278,20 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
         const list = await listBrokerages(repos);
         const all = list.length === 0 ? [] : await holdings(repos, { asOf: localToday() });
         if (cancelled) return;
-        const kinds = new Map<number, RemovalKind>();
-        for (const b of list) kinds.set(b.account.id, await brokerageRemoval(repos, b.account.id));
+        const kinds = await brokerageRemovals(
+          repos,
+          list.map((b) => b.account.id),
+        );
+        const closedList = await listClosedBrokerages(repos);
+        const ownPrice = new Set(
+          (await repos.metalProducts.list())
+            .filter((product) => product.value_by === "price")
+            .map((product) => product.commodity_id),
+        );
         if (cancelled) return;
+        setOwnPriceIds(ownPrice);
         setBrokerages(list);
+        setClosed(closedList);
         setPositions(all);
         setRemovals(kinds);
       } catch (e) {
@@ -298,9 +315,22 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
     onModuleChanged();
     // The last brokerage is gone: the module's pages are no longer there, so land on Dashboard.
     try {
-      if (!(await hasBrokerage(repos))) onOpenPage("dashboard");
+      if (!(await hasAnyBrokerage(repos))) onOpenPage("dashboard");
     } catch {
       // Stay put; the shell re-checks the module on its own.
+    }
+  }
+
+  async function reopen(item: ClosedBrokerage) {
+    setReopening(item.account.id);
+    try {
+      await reopenBrokerageAccount(repos, item.account.id);
+      done(`${item.account.name} reopened.`);
+      onModuleChanged();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      if (mounted.current) setReopening(null);
     }
   }
 
@@ -458,7 +488,7 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
                           {p.valuation === "melt" && p.spotPrice != null
                             ? `Melt value (spot on ${p.spotPrice.date})`
                             : p.price === null
-                              ? p.commodity.kind === "metal"
+                              ? p.commodity.kind === "metal" && !ownPriceIds.has(p.commodity.id)
                                 ? "No spot price"
                                 : "No price"
                               : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${live ? priceSourceLabel(p.price.source, p.commodity.kind) : p.price.source})`}
@@ -496,6 +526,27 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
           </Card>
         );
       })}
+      {!readOnly && closed.length > 0 && (
+        <details className="investments-closed">
+          <summary>Closed brokerages ({closed.length})</summary>
+          <ul>
+            {closed.map((item) => (
+              <li key={item.account.id}>
+                <span>{item.account.name}</span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={reopening !== null}
+                  aria-label={`Reopen brokerage ${item.account.name}`}
+                  onClick={() => void reopen(item)}
+                >
+                  Reopen
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {detail !== null && (
         <HoldingDetail
           repos={repos}

@@ -112,13 +112,13 @@ export interface ToolbarButtonProps extends Omit<
 
 export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
   function ToolbarButton(
-    { label, icon, shortcut, variant = "secondary", className, ...rest },
+    { label, icon, shortcut, variant = "secondary", className, title, ...rest },
     ref,
   ) {
     return (
       <Button
-        title={shortcut ? `${label} (${shortcut})` : label}
         {...rest}
+        title={title ?? (shortcut ? `${label} (${shortcut})` : label)}
         ref={ref}
         variant={variant}
         data-toolbar-item=""
