@@ -13,8 +13,6 @@ exported from the barrel. Operations and views come in task 03.
 ## Dependencies
 
 - `01-schema` (tables, CHECK lists and seeds)
-- **External (phase 2):** `investments-live-prices` task `02-core-refresh` must be committed
-  first, because both tasks edit `src/core/index.ts` (goal.md, Cross-goal dependencies).
 
 ```yaml
 # --- task ownership contract ---
@@ -22,12 +20,12 @@ writes:
   - src/core/retirement-types.ts                    # new: kinds, lists, row types, settings type
   - src/core/repositories/contribution-limits.ts    # new
   - src/core/repositories/retirement-tags.ts        # new
-  - src/core/retirement-settings.ts                 # new: load/save book setting, parsePercentToBp, formatBp
+  - src/core/retirement-settings.ts                 # new: load/save book setting, parseTaxRateBp, formatBp
   - src/core/index.ts                               # Repositories members, wiring in createRepositories, barrel exports (targeted-insertion)
   - tests/core/retirement-repositories.test.ts      # new
 reads:
-  - docs/investments/phase-3-goal/goal.md           # Q&A rows 1, 6, P2-P4, P9-P10
-  - src-tauri/migrations/0034_investments.sql       # sections 6-8 (task 01)
+  - _memory/work/goals/investments-retirement/goal.md           # Q&A rows 1, 6, P2-P4, P9-P10
+  - src-tauri/migrations/0037_retirement.sql        # sections 6-8 (task 01)
   - src/core/investment-types.ts                    # RetirementType, InvestmentAccount, list-constant style
   - src/core/repositories/investment-accounts.ts    # repo style, ValidationError messages
   - src/core/repositories/lots.ts                   # repo style, db.transaction for check-then-insert
@@ -41,7 +39,7 @@ reads:
   - .claude/rules/typescript-ui.md
   - .claude/rules/tests.md
 depends_on: ["01-schema"]
-depends_on_external: ["investments-live-prices/02-core-refresh"]
+depends_on_external: []
 owner: implementer
 rewrite_semantics: whole-file          # new files; src/core/index.ts: targeted-insertion
 eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow test) consume these exports
@@ -123,13 +121,13 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
       (`assumedTaxRateBp` integer 0-10,000 or null; `birthYear` integer 1900-2100 or null;
       coverage keys `^\d{4}$` with values `self`/`family`) and throws `ValidationError`
       otherwise. No other `book_settings` key is read or written.
-- [ ] `parsePercentToBp(text): number` — accepts `"22"`, `"22.5"`, `"22.25"`, `"0"`,
+- [ ] `parseTaxRateBp(text): number` — accepts `"22"`, `"22.5"`, `"22.25"`, `"0"`,
       `"100"` and surrounding spaces and an optional trailing `%`; refuses more than two
       decimals, a sign, exponent, empty text, or a value over 100 (`ValidationError`). Pure
       string/BigInt or integer-digit arithmetic; no `Number()`/`parseFloat` of the decimal
       text. `formatBp(bp): string` gives `"22.5%"`-style text (no trailing zeros).
 
-### `src/core/index.ts` (targeted-insertion; rebase on phase 2's version first)
+### `src/core/index.ts` (targeted-insertion)
 - [ ] `Repositories` gains `contributionLimits: ContributionLimitsRepo` and
       `retirementTags: RetirementTagsRepo`, wired in `createRepositories` (also inside
       `withTransaction`, which re-wires).
@@ -152,10 +150,10 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
       ones and those touching an excluded account, honours the date range.
 - [ ] Settings: round trip; malformed JSON/wrong version → defaults; one bad field →
       that field default; save refuses each invalid field; other keys untouched.
-- [ ] `parsePercentToBp`: `"22"` → 2200, `"22.5"` → 2250, `"22.25%"` → 2225, `" 7 "` → 700,
+- [ ] `parseTaxRateBp`: `"22"` → 2200, `"22.5"` → 2250, `"22.25%"` → 2225, `" 7 "` → 700,
       `"100"` → 10000, `"0"` → 0; refused: `"22.125"`, `"-1"`, `"1e2"`, `""`, `"100.01"`,
       `"abc"`; `formatBp(2250)` → `"22.5%"`, `formatBp(2200)` → `"22%"`.
-- [ ] The kind lists equal the CHECK lists parsed from `0034_investments.sql`.
+- [ ] The kind lists equal the CHECK lists parsed from `0037_retirement.sql`.
 
 ## Acceptance Criteria
 
@@ -166,10 +164,10 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
 3. No float parsing in the settings file — verification: command output
    `grep -nE "parseFloat|toFixed|Math\.(round|floor|ceil|pow)" src/core/retirement-settings.ts`
    prints nothing (exit 1); true positive on a scratch file recorded in
-   `docs/investments/phase-3-goal/criteria-evidence.md`, true negative recorded by the evaluator.
-4. Only this task's lines change in `src/core/index.ts` — verification: command output
-   `git diff HEAD~1 -- src/core/index.ts` (on the task commit) shows only added lines for
-   the two members, two wiring lines and the new export block.
+   `_memory/work/goals/investments-retirement/criteria-evidence.md`, true negative recorded by the evaluator.
+4. Only additions in `src/core/index.ts` — verification: command output
+   `git diff --numstat 96ec718 -- src/core/index.ts | cut -f2` prints 0 (no deleted lines), and
+   the evaluator reads the added lines: the two members, the wiring lines and the new export block.
 5. Full suite, lint, typecheck green — verification: `npm test`, `npm run lint`, `npm run typecheck`.
 
 ## Files to Read
@@ -185,7 +183,7 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
 - Must: SQL only in the two repository files; integers only; invented values (rule 6);
   plain-English error messages.
 - Must NOT: change `investments.ts`, `investment-types.ts`, existing repositories, any
-  schema, UI, or any phase 2 file; add packages.
+  schema or UI; undo any phase 2 line; add packages.
 
 ## Verification
 

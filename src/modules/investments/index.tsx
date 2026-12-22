@@ -1,10 +1,12 @@
 /** Investments module: Portfolio, Securities and prices, the Portfolio card and its setup. */
-import { Coins, TrendingUp } from "lucide-react";
+import { Coins, PiggyBank, TrendingUp } from "lucide-react";
 import type { AppModule } from "../types";
 import { hasBrokerage } from "./data";
 import { InvestmentsSettingsCard } from "./InvestmentsSettingsCard";
 import { PortfolioCard } from "./PortfolioCard";
 import { PortfolioPage } from "./PortfolioPage";
+import { RetirementPage } from "./RetirementPage";
+import { RetirementSettingsCard } from "./RetirementSettingsCard";
 import { SecuritiesPage } from "./SecuritiesPage";
 
 export const investmentsModule: AppModule = {
@@ -18,10 +20,17 @@ export const investmentsModule: AppModule = {
       icon: Coins,
       component: SecuritiesPage,
     },
+    {
+      id: "investments-retirement",
+      label: "Retirement",
+      icon: PiggyBank,
+      component: RetirementPage,
+    },
   ],
   isActive: hasBrokerage,
   dashboardCards: [{ id: "portfolio", component: PortfolioCard }],
   settingsSections: [
     { id: "settings-investments", label: "Investments", component: InvestmentsSettingsCard },
+    { id: "settings-retirement", label: "Retirement", component: RetirementSettingsCard },
   ],
 };

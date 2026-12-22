@@ -29,7 +29,7 @@ writes:
   - tests/investments-retirement.test.tsx                # new
   - tests/modules/shell-registry.test.tsx                # pinned page ids gain investments-retirement
 reads:
-  - docs/investments/phase-3-goal/goal.md
+  - _memory/work/goals/investments-retirement/goal.md
   - src/core/retirement.ts                    # task 03
   - src/core/retirement-types.ts              # task 02
   - src/core/retirement-settings.ts           # task 02
@@ -74,9 +74,9 @@ Phase 2 fence: this task must not write `PortfolioPage.tsx`, `PortfolioCard.tsx`
 - [ ] **Accounts** table: name, plan type, tax treatment, value (`Money`), and
       "N holdings have no price" when any; totals row.
 - [ ] **Contributions for {year}**: one row per progress group: label, contributed, limit
-      (with "includes catch-up" when applied, or "Catch-up if 50 or older: $X" when birth
-      year is unset), remaining, a progress bar (`role="progressbar"`, `aria-valuenow` in
-      whole percent, capped at 100 visually), and the status: Under / At limit / **Over
+      (with "includes catch-up" when applied, or "Catch-up if 50 or older: $X" (HSA: "if 55 or older") when birth
+      year is unset), remaining, a progress bar (`role="progressbar"`, `aria-valuenow` = whole percent from the group's
+      `percentBp` (half away), bar width capped at 100%; no Number division of cents), and the status: Under / At limit / **Over
       limit** (warning tone) / "No limit entered" with a link to Settings → Retirement. Group
       `message` and `tagWarnings` show as notes. A footer line: "Limits come from your
       Retirement settings. fin-app keeps records; it does not give tax advice."
@@ -130,7 +130,7 @@ Phase 2 fence: this task must not write `PortfolioPage.tsx`, `PortfolioCard.tsx`
       the latest year into a new year typed by the user via `copyYear`, then the user edits
       it). A note: "Seeded from IRS figures for 2025-2027. Check irs.gov each fall and edit
       the new year's values."
-- [ ] **Assumed tax rate** (percent text → `parsePercentToBp`; blank clears), **Birth year**
+- [ ] **Assumed tax rate** (percent text → `parseTaxRateBp`; blank clears), **Birth year**
       (optional, used only for catch-up), **HSA coverage** for the selected year (Self-only /
       Family / Not set) → `saveRetirementSettings`. Invalid input shows the core message.
 
@@ -161,12 +161,10 @@ Phase 2 fence: this task must not write `PortfolioPage.tsx`, `PortfolioCard.tsx`
    tests green — verification: `npx vitest run tests/modules`.
 5. Existing investments UI tests unchanged and green; full suite, lint, typecheck green —
    verification: `npm test`, `npm run lint`, `npm run typecheck`.
-6. One browser check of the Retirement page and Settings → Retirement in a dev build (at
-   most 6 screenshots) — verification: screenshot, in this task's evaluation only if the
-   evaluator's browser can reach a dev server; otherwise the component tests stand as the
-   screen evidence and the user looks at the screens in a dev build.
-7. No limit amount hard-coded — verification: command output of the grep in task 03
-   AC8 (`criteria-evidence.md`) over `src/core src/modules` prints nothing (exit 1).
+6. Screens are proven by component tests only — verification: unit test (no browser check:
+   a dev build would migrate the user's real book; the user looks at the screens on a test book).
+7. No limit amount hard-coded — verification: command output of the scoped `rg` in task 03
+   AC8 prints nothing (exit 1).
 
 ## Files to Read
 
@@ -180,7 +178,7 @@ Phase 2 fence: this task must not write `PortfolioPage.tsx`, `PortfolioCard.tsx`
 
 - Must: invented names and amounts in tests (CLAUDE.md rule 6); `Money`/`formatScaled` for
   display; follow existing Card, Field, Dialog and DataTable patterns; plain sentences.
-- Must NOT: change core, Rust, schema, any phase 2 file (fence above), or add packages.
+- Must NOT: change core, Rust, schema, any phase 2 file (fence above), add packages, or run the app / `tauri dev`.
 
 ## Verification
 

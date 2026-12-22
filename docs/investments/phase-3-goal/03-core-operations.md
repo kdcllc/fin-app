@@ -21,7 +21,7 @@ writes:
   - src/core/index.ts                      # barrel exports for retirement.ts (targeted-insertion; ordered after task 02)
   - tests/core/retirement.test.ts          # new
 reads:
-  - docs/investments/phase-3-goal/goal.md  # Q&A rows 1-12, P1-P12
+  - _memory/work/goals/investments-retirement/goal.md  # Q&A rows 1-12, P1-P14
   - src/core/retirement-types.ts           # task 02
   - src/core/retirement-settings.ts        # task 02: loadRetirementSettings
   - src/core/repositories/contribution-limits.ts   # task 02
@@ -109,11 +109,12 @@ eval_depth: full   # task 04 (UI) and task 05 (flow test) consume these exports;
       (`contributionLimits.list(taxYear)`) and settings. Groups per Q&A row P7, each
       `{ id, label, accountIds, contributedCents, baseLimitCents | null, catchUpCents | null,
       catchUpIfEligibleCents | null, limitCents | null, remainingCents | null,
-      status: "under" | "at" | "over" | "no_limit", message }`; group ids
+      percentBp: bigint | null, status: "under" | "at" | "over" | "no_limit", message }`
+      (`percentBp` per Q&A row P13: contributed × 10,000 ÷ limit, half away from zero once, BigInt; null without a limit); group ids
       `deferrals_401k`, `deferrals_457b`, `deferrals_simple`, `ira`, `hsa`, and
-      `additions:{accountId}` per 401k/403b/roth_401k/sep_ira account. A group appears when
+      `additions:{accountId}` per 401k/403b/roth_401k/sep_ira account (a sep_ira's group counts its **employer** contributions only; its personal contributions count toward `ira`, Q&A rows P6-P7). A group appears when
       the book has an account of its plan types or a tag in that year. Catch-up per Q&A row
-      P2: age = taxYear − birthYear; 60-63 uses the `*_catch_up_60_63` row when present for
+      P2 (the `deferrals_457b` group uses the elective catch-up rows, `elective_catch_up_50` / `elective_catch_up_60_63`): age = taxYear − birthYear; 60-63 uses the `*_catch_up_60_63` row when present for
       the year, else the age-50 row; IRA catch-up at 50+; HSA catch-up at 55+; with no birth
       year `catchUpCents` is null and `catchUpIfEligibleCents` holds the age-50 amount (HSA:
       the 55+ amount). HSA limit uses `hsa_family` when the settings say family for that
@@ -182,8 +183,8 @@ year 2031 with `contributionLimits.set` (one case also reads the 2026 seed rows)
    `grep -nE "parseFloat|toFixed|Math\.(round|floor|ceil|pow)" src/core/retirement.ts`
    prints nothing (exit 1); true positive recorded in `criteria-evidence.md`.
 8. No limit amount in code — verification: command output
-   `grep -rnE '\b(2350000|2450000|2550000|700000|750000|430000|440000|450000|855000|875000|900000|7000000|7200000|7500000)\b' src/core src/modules`
-   prints nothing (exit 1); true negative and positive recorded in `criteria-evidence.md`.
+   `rg -n -e '\b(2350000|2450000|2550000|700000|750000|430000|440000|450000|855000|875000|900000|7000000|7200000|7500000)\b' -g 'retirement*.ts' -g 'contribution-limits.ts' -g 'retirement-tags.ts' -g 'Retirement*.tsx' -g 'ContributionDialog.tsx' -g 'WithdrawalDialog.tsx' -g 'retirement-labels.ts' src`
+   prints nothing (exit 1; scoped to phase 3 files, since other code may legitimately hold these numbers); true negative and positive recorded in `criteria-evidence.md`.
 9. Full suite, lint, typecheck green — verification: `npm test`, `npm run lint`, `npm run typecheck`.
 
 ## Files to Read
@@ -201,7 +202,7 @@ year 2031 with `contributionLimits.set` (one case also reads the 2026 seed rows)
   pass `asOf`/`date`); invented values (rule 6); plain-English messages that never give tax
   advice ("fin-app records; it doesn't give tax advice" is the help topic's job).
 - Must NOT: change lot, gain or Retirement Gains posting; change any repository, schema,
-  UI, or any phase 2 file; add packages.
+  UI; undo any phase 2 line; add packages.
 
 ## Verification
 

@@ -1933,18 +1933,25 @@ export async function replaceInvestmentTransaction<K extends InvestmentKind>(
       }
       return recordEntry(tx, entry);
     };
-    if (await isTransferInKind(tx, existing)) {
-      return replaceTransfer(tx, existing, entry, picks, options);
-    }
-    if (existing.splits.some((s) => (s.quantity ?? 0) < 0)) {
+    // Retirement tags go with the old id when it is deleted; they follow the new one.
+    const tags = await tx.retirementTags.getForTransaction(transactionId);
+    const replaced = async (): Promise<Transaction> => {
+      if (await isTransferInKind(tx, existing)) {
+        return replaceTransfer(tx, existing, entry, picks, options);
+      }
+      if (existing.splits.some((s) => (s.quantity ?? 0) < 0)) {
+        await remove();
+        return record();
+      }
+      const recorded = await record();
       await remove();
-      return record();
-    }
-    const recorded = await record();
-    await remove();
-    const stored = await tx.ledger.getTransaction(recorded.id);
-    if (stored === null) throw new ValidationError("The transaction could not be read back.");
-    return stored;
+      const stored = await tx.ledger.getTransaction(recorded.id);
+      if (stored === null) throw new ValidationError("The transaction could not be read back.");
+      return stored;
+    };
+    const result = await replaced();
+    await tx.retirementTags.reattach(result.id, tags);
+    return result;
   });
 }
 

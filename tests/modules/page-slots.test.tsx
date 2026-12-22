@@ -336,9 +336,9 @@ describe("settings slots", () => {
     expect(
       within(await screen.findByRole("tablist"))
         .getAllByRole("tab")
-        .slice(-2)
+        .slice(-3)
         .map((tab) => tab.textContent),
-    ).toEqual(["Business", "Investments"]);
+    ).toEqual(["Business", "Investments", "Retirement"]);
     await user.click(screen.getByRole("tab", { name: "Business" }));
     expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Set up your business" }));

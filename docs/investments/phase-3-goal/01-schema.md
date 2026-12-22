@@ -1,8 +1,8 @@
-# Task 01: Retirement schema (extend migration 0034)
+# Task 01: Retirement schema (new migration 0037)
 
 ## Objective
 
-Migration 0034 (not shipped yet) gains three additive, integer-only tables: an editable
+A new migration file, `src-tauri/migrations/0037_retirement.sql` (version 37), adds three additive, integer-only tables: an editable
 `contribution_limits` table seeded with the 38 IRS-verified rows of the goal's
 **Contribution limits seeded by task 01** table, and two tag tables,
 `retirement_contributions` and `retirement_distributions`, that mark a ledger transaction as
@@ -11,38 +11,37 @@ Rust schema test and a new TS schema test pin the result. No product code change
 
 ## Dependencies
 
-- none (phase 1 is on the branch; phase 2 does not write any file of this task)
+- none (phases 1 and 2 are on `main`)
 
 ```yaml
 # --- task ownership contract ---
 writes:
-  - src-tauri/migrations/0034_investments.sql   # append sections 6-8 and seed rows; extend the header comment
-  - src-tauri/src/db.rs                          # EXPECTED_TABLES (+3 names, sorted) and one new seed test in the tests module
+  - src-tauri/migrations/0037_retirement.sql     # new: header comment + sections 6-8 and seed rows
+  - src-tauri/src/db.rs                          # MIGRATIONS (+37), LATEST_VERSION assertion, EXPECTED_TABLES (+3 names, sorted) and one new seed test
   - tests/core/retirement-schema.test.ts         # new
 reads:
-  - docs/investments/phase-3-goal/goal.md        # seed table + source URLs, Q&A rows P4-P7
-  - src-tauri/migrations/0034_investments.sql    # existing sections 1-5, comment style
+  - _memory/work/goals/investments-retirement/goal.md        # seed table + source URLs, Q&A rows P4-P7
+  - src-tauri/migrations/0035_investments.sql    # sections 1-5, header and banner style (read only)
   - src-tauri/migrations/0015_ledger_chat.sql    # seeded-table style (tax_lines INSERT)
   - src-tauri/migrations/0009_double_entry_ledger.sql  # transactions(id), accounts(id)
   - src-tauri/src/db.rs                          # MIGRATIONS, EXPECTED_TABLES, test helpers (fresh book, inspect, table_names, index_names)
   - tests/support/test-db.ts                     # openTestDb({ upToVersion }), applyRemainingMigrations
-  - tests/core/investment-repositories.test.ts   # TS test style on the 0034 tables
+  - tests/core/investment-repositories.test.ts   # TS test style on the 0035 tables
   - .claude/rules/rust-backend.md
   - .claude/rules/tests.md
 depends_on: []
 depends_on_external: []
 owner: implementer
-rewrite_semantics: targeted-insertion   # 0034 and db.rs: append/insert only; the new test file whole-file
+rewrite_semantics: targeted-insertion   # db.rs: insert only; the new migration and test file whole-file
 eval_depth: full   # contract task: tasks 02-05 build on the table names, columns, CHECK lists and seed rows
 ```
 
 ## Requirements (exhaustive — the evaluator verifies every item)
 
-### Migration text (append after section 5; sections 1-5 unchanged byte for byte)
-- [ ] The header comment gains one paragraph saying the migration also holds retirement
-      contribution limits and contribution/distribution tags (phase 3), still additive and
-      integer-only. No other existing line changes (`git diff` shows only added lines plus
-      that header paragraph).
+### Migration text (new file `0037_retirement.sql`; its sections are numbered 6-8 to continue 0035's investment sections)
+- [ ] A header comment in 0035's style says the migration holds retirement contribution
+      limits and contribution/distribution tags (phase 3), additive and integer-only. No
+      existing migration file changes.
 - [ ] **Section 6 `contribution_limits`**:
       `id INTEGER PRIMARY KEY`, `tax_year INTEGER NOT NULL CHECK (tax_year BETWEEN 2000 AND 2100)`,
       `limit_kind TEXT NOT NULL CHECK (limit_kind IN ('elective_deferral',
@@ -73,12 +72,12 @@ eval_depth: full   # contract task: tasks 02-05 build on the table names, column
       `kind IN ('qualified', 'early', 'rollover', 'rmd')`, indexes
       `idx_retirement_distributions_account_year` and `idx_retirement_distributions_tax_year`.
 - [ ] No REAL/FLOAT/DOUBLE/NUMERIC column, no trigger, no view, no change to an existing
-      table, no `ALTER TABLE`, no new migration file; `MIGRATIONS` in `db.rs` unchanged
-      (still `(34, …0034_investments.sql)`), `LATEST_VERSION` still 34.
+      table, no `ALTER TABLE`; `MIGRATIONS` in `db.rs` gains `(37, include_str!("../migrations/0037_retirement.sql"))`
+      and the `LATEST_VERSION` assertion says 37.
 
 ### Rust (`src-tauri/src/db.rs`, tests module only)
 - [ ] `EXPECTED_TABLES` gains `"contribution_limits"`, `"retirement_contributions"`,
-      `"retirement_distributions"` in sorted position; its doc comment still says 0001-0034.
+      `"retirement_distributions"` in sorted position; its doc comment says 0001-0037.
 - [ ] One new `#[test]` on a fresh temp book: `contribution_limits` has 38 rows; the 2026
       `ira` row is `750000` with source URL starting `https://www.irs.gov/`; no 2027
       `hsa_catch_up_55` row; the four new indexes exist; inserting a duplicate
@@ -96,7 +95,7 @@ eval_depth: full   # contract task: tasks 02-05 build on the table names, column
       or a non-investment account is refused; deleting the transaction deletes its tags;
       deleting the `investment_accounts` row (or its account) deletes its tags. Values are
       invented (accounts named like "Sample IRA", amounts like 123456).
-- [ ] Upgrade path: `openTestDb({ upToVersion: 33 })` with one invented account and
+- [ ] Upgrade path: `openTestDb({ upToVersion: 36 })` with one invented account and
       transaction, then `applyRemainingMigrations()`: the old rows are unchanged and the new
       tables exist with 38 seeds.
 
@@ -108,13 +107,12 @@ eval_depth: full   # contract task: tasks 02-05 build on the table names, column
    `cargo test --manifest-path src-tauri/Cargo.toml db::` and
    `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings`.
 3. No floating-point column type in code lines of the migration — verification: command
-   output `grep -vE '^\s*--' src-tauri/migrations/0034_investments.sql | grep -niE '\b(REAL|FLOAT|DOUBLE|NUMERIC)\b'`
+   output `grep -vE '^\s*--' src-tauri/migrations/0037_retirement.sql | grep -niE '\b(REAL|FLOAT|DOUBLE|NUMERIC)\b'`
    prints nothing (exit 1); true negative and true positive recorded in
-   `docs/investments/phase-3-goal/criteria-evidence.md`.
-4. Sections 1-5 unchanged — verification: command output
-   `git diff --numstat 4a13545 -- src-tauri/migrations/0034_investments.sql | cut -f2` prints 0
-   (deleted-line count; it prints nothing while the file is unchanged; only additions,
-   the header paragraph is added, not rewritten).
+   `_memory/work/goals/investments-retirement/criteria-evidence.md`.
+4. Existing migrations unchanged — verification: command output
+   `git diff --exit-code 96ec718 -- src-tauri/migrations/0035_investments.sql src-tauri/migrations/0036_keyless_price_sources.sql`
+   exits 0.
 5. Existing suites unchanged and green — verification: `npm test`, `cargo test`
    (rung 3 via `terminal`).
 
@@ -130,7 +128,7 @@ eval_depth: full   # contract task: tasks 02-05 build on the table names, column
 
 - Must: integers only; seed values and URLs exactly as in goal.md (public IRS figures, not
   user data); invented values in tests (CLAUDE.md rule 6).
-- Must NOT: add a migration file, touch sections 1-5, any `src/` file, or any phase 2 file.
+- Must NOT: edit an existing migration, add any migration other than 0037, touch any `src/` file, or run the app / `tauri dev`.
 
 ## Verification
 

@@ -119,6 +119,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         36,
         include_str!("../migrations/0036_keyless_price_sources.sql"),
     ),
+    (37, include_str!("../migrations/0037_retirement.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1182,7 +1183,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0036).
+    /// Tables after all shipped migrations (0001–0037).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1207,6 +1208,7 @@ mod tests {
         "chat_messages",
         "chat_tool_calls",
         "commodities",
+        "contribution_limits",
         "csv_profiles",
         "custom_fields",
         "customer_1099",
@@ -1251,6 +1253,8 @@ mod tests {
         "recurring_bill_suggestion_dismissals",
         "recurring_bills",
         "recurring_schedules",
+        "retirement_contributions",
+        "retirement_distributions",
         "splits",
         "statement_accounts",
         "statement_import_lines",
@@ -1354,7 +1358,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 36, "latest migration should be version 36");
+        assert_eq!(LATEST_VERSION, 37, "latest migration should be version 37");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2467,6 +2471,54 @@ mod tests {
             )
             .is_err(),
             "an empty check number should be rejected"
+        );
+    }
+
+    #[test]
+    fn migration_37_seeds_contribution_limits_and_adds_retirement_tag_tables() {
+        let book = TempBook::new("retirement37");
+        let state = open_session(&book.path_str());
+
+        assert_eq!(count(&state, "contribution_limits"), 38);
+        let conn = inspect(&book.path);
+        let (cents, url): (i64, String) = conn
+            .query_row(
+                "SELECT amount_cents, source_url FROM contribution_limits
+                 WHERE tax_year = 2026 AND limit_kind = 'ira'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(cents, 750_000);
+        assert!(url.starts_with("https://www.irs.gov/"));
+        let missing: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM contribution_limits
+                 WHERE tax_year = 2027 AND limit_kind = 'hsa_catch_up_55'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(missing, 0);
+
+        let indexes = index_names(&conn);
+        for name in [
+            "idx_retirement_contributions_account_year",
+            "idx_retirement_contributions_tax_year",
+            "idx_retirement_distributions_account_year",
+            "idx_retirement_distributions_tax_year",
+        ] {
+            assert!(indexes.contains(&name.to_string()), "missing index {name}");
+        }
+
+        let duplicate = conn.execute(
+            "INSERT INTO contribution_limits (tax_year, limit_kind, amount_cents)
+             VALUES (2026, 'ira', 1)",
+            [],
+        );
+        assert!(
+            duplicate.is_err(),
+            "duplicate (tax_year, limit_kind) must fail"
         );
     }
 

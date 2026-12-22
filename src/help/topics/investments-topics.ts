@@ -26,6 +26,13 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       "tiingo",
       "gold",
       "stale",
+      "retirement",
+      "401k",
+      "ira",
+      "roth",
+      "hsa",
+      "contribution limit",
+      "rollover",
     ],
     body: [
       {
@@ -98,11 +105,42 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
           "**Stale** next to a price means it is out of date: a stock or fund price is older than the close before the latest one, or a metal price was last fetched more than an hour ago. The last known price is still used.",
         ],
       },
+      { kind: "heading", text: "Retirement accounts" },
+      {
+        kind: "text",
+        text: "A retirement account is an investment account with a plan type: 401(k), 403(b), 457(b), Roth 401(k), Traditional IRA, Roth IRA, SEP IRA, SIMPLE IRA or HSA. An account of kind HSA counts too. Open **Retirement** under **Investments** in the menu to see them, with their contributions, limits and withdrawals. Contributions and withdrawals are normal transactions that you mark with a tax year or a type, so they still show in the register.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "On **Retirement**, click **Add retirement account** (or add one under **Settings**), then pick its **Retirement type**.",
+          "To record a contribution, click **Record contribution**. Pick the **Account** and the **Kind**: **Paycheck deferral**, **Personal contribution** or **Employer contribution**. Enter the date, the amount and **From account**, and check the **Tax year**.",
+          "An employer contribution is income to the account. Leave **From account** blank and it comes from the **Employer Contributions** income account.",
+          "A paycheck is usually a split transaction in the register: income in, your bank account and the retirement account's Cash out. Enter it there, then find it under **Not marked yet** on **Retirement** and click **Mark as contribution**.",
+          "To take money out, click **Record withdrawal**. Pick the **Type** (**Qualified withdrawal**, **Early withdrawal** or **Required minimum distribution**), the **Gross amount** and **To account**. If tax was withheld, enter **Tax withheld** and **Withheld amount goes to**. A withdrawal already in the register can be marked with **Mark as withdrawal**.",
+          "To move money between two retirement accounts, click **Rollover**. Choose **Move**: **Cash** or **Shares**. Shares keep their open date and cost, so nothing is sold.",
+        ],
+      },
+      {
+        kind: "list",
+        items: [
+          "The **Tax year** of a paycheck deferral is the year of its date. A personal or employer contribution can count for its own year or the year before; until the April deadline (April 15, or the next Monday), the year before is offered first. After the deadline fin-app shows a warning, but keeps what you entered.",
+          "A rollover is not income and is not a contribution or a withdrawal for limits. It shows as **Rollover in** and **Rollover out** and is never counted.",
+          "**Contributions for** the year lists each limit with what you put in, what is left and a bar. Limits come from **Settings → Retirement**, which is filled with IRS figures for 2025-2027. For a later year, check irs.gov and add or edit the values there.",
+          "The catch-up amounts apply from the **Birth year** you set in **Settings → Retirement** (age 50, or 55 for an HSA), and the HSA limit follows **HSA coverage** (**Self-only** or **Family**) for that year. There is one person per book.",
+          "A limit only warns. Going over, or past the deadline, never stops you from saving: the entry is kept and marked **Over limit**.",
+          "**By tax treatment** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**. Enter an **Assumed tax rate (%)** in **Settings → Retirement** to see **Estimate: value after tax**, which takes that rate off the tax-deferred money only. It is an estimate at the rate you chose.",
+        ],
+      },
+      {
+        kind: "note",
+        text: "fin-app keeps records; it does not give tax advice. The limits are public figures you can edit; check them against the IRS before you rely on them.",
+      },
       { kind: "heading", text: "Not in this release" },
       {
         kind: "list",
         items: [
-          "Retirement views, such as contributions and required withdrawals.",
+          "Required minimum distribution amounts and Roth conversions.",
           "Details for precious metals, such as weight and purity.",
           "Importing trades from your brokerage.",
           "Investment reports.",

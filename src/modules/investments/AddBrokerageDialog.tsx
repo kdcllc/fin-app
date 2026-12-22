@@ -10,16 +10,24 @@ import {
   type RetirementType,
 } from "../../core";
 import { KIND_LABELS, errorText } from "./data";
+import { PLAN_TYPE_LABELS, TREATMENT_LABELS, defaultTreatment } from "./retirement-labels";
 
 export interface AddBrokerageDialogProps {
   repos: Repositories;
   onClose: () => void;
   onSaved: (accountId: number) => void;
+  /** Preselects the account kind (the Retirement page opens it with "retirement"). */
+  initialKind?: InvestmentAccountKind;
 }
 
-export function AddBrokerageDialog({ repos, onClose, onSaved }: AddBrokerageDialogProps) {
+export function AddBrokerageDialog({
+  repos,
+  onClose,
+  onSaved,
+  initialKind,
+}: AddBrokerageDialogProps) {
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<InvestmentAccountKind>("brokerage");
+  const [kind, setKind] = useState<InvestmentAccountKind>(initialKind ?? "brokerage");
   const [retirementType, setRetirementType] = useState<RetirementType>("traditional_ira");
   const [institution, setInstitution] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -77,14 +85,19 @@ export function AddBrokerageDialog({ repos, onClose, onSaved }: AddBrokerageDial
               value={retirementType}
               onChange={(e) => setRetirementType(e.target.value as RetirementType)}
             >
-              {RETIREMENT_TYPES.map((r) => (
+              {RETIREMENT_TYPES.filter((r) => r !== "hsa").map((r) => (
                 <option key={r} value={r}>
-                  {r.replace(/_/g, " ").toUpperCase()}
+                  {PLAN_TYPE_LABELS[r]}
                 </option>
               ))}
             </Select>
           </Field>
         )}
+        <p className="investments-note">
+          Tax treatment:{" "}
+          {TREATMENT_LABELS[defaultTreatment(kind, kind === "retirement" ? retirementType : null)]}.
+          {kind === "hsa" ? " An HSA is tracked here with its own contribution limits." : ""}
+        </p>
         <Field label="Institution">
           <TextInput value={institution} onChange={(e) => setInstitution(e.target.value)} />
         </Field>
