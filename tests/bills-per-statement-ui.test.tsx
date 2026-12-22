@@ -337,3 +337,46 @@ describe("deleting a bill", () => {
     expect(notices.join(" ")).toMatch(/Bill deleted/);
   });
 });
+
+describe("Link manually", () => {
+  // Fails if the dialog lists every outflow in the range instead of the bill's payee first.
+  it("starts on the bill's payee and month, and All payees and search widen or narrow it", async () => {
+    const user = userEvent.setup();
+    const bank = await t.repos.accounts.insert({ name: "Invented Bank", kind: "checking" });
+    const other = await t.repos.payees.insert({ name: "Corner Grocer" });
+    const pay = (payee_id: number, date: string, amount_cents: number) =>
+      t.repos.payments.insert({
+        payee_id,
+        account_id: bank.id,
+        category_id: null,
+        date,
+        amount_cents,
+        memo: null,
+        source: "manual",
+      });
+    await pay(payeeId, "2026-11-20", 1234);
+    await pay(other.id, "2026-11-21", 5678);
+    await pay(other.id, "2026-11-22", 910);
+    const bill = (await t.repos.bills.listForYear(YEAR)).find((b) => b.id === secondId)!;
+    const { ManualLinkDialog } = await import("../src/pages/bills/BillMatching");
+    render(
+      <ManualLinkDialog
+        repos={t.repos}
+        bill={bill}
+        onClose={() => undefined}
+        onLinked={() => undefined}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Link a payment to Lumen Satellite" });
+    const rowsShown = () =>
+      within(within(dialog).getByRole("table")).getAllByRole("row").length - 1;
+    await within(dialog).findByText(/1 payment from/);
+    expect(rowsShown()).toBe(1);
+    expect(within(dialog).getByRole("status").textContent).toMatch(/2 more from other payees/);
+    await user.click(within(dialog).getByRole("button", { name: "All payees" }));
+    expect(rowsShown()).toBe(3);
+    await user.type(within(dialog).getByLabelText("Search"), "grocer 9.10");
+    expect(rowsShown()).toBe(1);
+    expect(within(dialog).getByText("2026-11-22")).toBeTruthy();
+  });
+});

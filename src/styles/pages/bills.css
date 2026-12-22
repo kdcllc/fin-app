@@ -529,3 +529,21 @@
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
+
+/* Link manually: filters on top, results scroll inside the dialog. */
+.bills-link-filters {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.bills-link-results {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.bills-link-results thead th {
+  position: sticky;
+  top: 0;
+  background: var(--color-surface-raised);
+}
