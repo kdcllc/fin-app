@@ -943,6 +943,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
           }
           onOpenBill={(billId) => setBillPanel({ ...billPanel, billId })}
           onPaymentLinked={(billId) => setBillPanel({ ...billPanel, billId, payment: null })}
+          onBillDeleted={() => setBillPanel({ ...billPanel, billId: null, payment: null })}
           onClose={() => setBillPanel(null)}
         />
       )}

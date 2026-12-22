@@ -159,6 +159,11 @@ export interface BillsRepo {
   /** Every bill of the payee's month, oldest first, with what the placement rule needs. */
   listBillsForMonth(payeeId: number, period: string): Promise<BillMonthEntry[]>;
   getBill(id: number): Promise<Bill | null>;
+  /**
+   * Delete a bill with its document rows, page text and payment links (the transactions stay).
+   * False for an unknown bill. Files are the caller's job (`deleteBillWithFiles`).
+   */
+  deleteBill(id: number): Promise<boolean>;
   /** Set the given fields; always records `reviewed`. Returns null for an unknown bill. */
   updateFields(billId: number, update: BillFieldsUpdate): Promise<Bill | null>;
   /** Add a document (and its pages); an identical file (sha256) on the bill is not added twice. */
@@ -342,6 +347,11 @@ export function createBillsRepo(db: Database): BillsRepo {
     listBillsForMonth,
 
     getBill,
+
+    async deleteBill(id) {
+      const result = await db.execute("DELETE FROM bills WHERE id = ?", [id]);
+      return result.rowsAffected > 0;
+    },
 
     async updateFields(billId, update) {
       assertCents(update.amount_due_cents, "Amount due");

@@ -63,3 +63,37 @@ describe("chooseBillForDocument newBill", () => {
     });
   });
 });
+
+describe("bills.deleteBill", () => {
+  it("removes the bill with its documents and page text", async () => {
+    const { payee, bill } = await seed();
+    const other = await t.repos.bills.createBill(payee.id, "2026-11");
+    await t.repos.bills.addDocument(other.id, {
+      kind: "statement",
+      archived_path: "bills/Tailspin Card/2026/11-s.pdf",
+      sha256: "9".repeat(64),
+      original_name: "statement.pdf",
+      source: "upload",
+      pages: [{ page_no: 1, text: "Invented zebra statement text." }],
+    });
+    const bank = await t.repos.accounts.insert({ name: "Invented Bank", kind: "checking" });
+    const paid = await t.repos.payments.insert({
+      payee_id: payee.id,
+      account_id: bank.id,
+      category_id: null,
+      date: "2026-11-12",
+      amount_cents: 3456,
+      memo: null,
+      source: "manual",
+    });
+    await t.repos.bills.linkPayment(other.id, paid.id, 3456, "manual");
+    expect(await t.repos.bills.deleteBill(other.id)).toBe(true);
+    // The link to the transaction goes with the bill; the transaction itself stays.
+    expect(await t.repos.bills.listLinks()).toEqual([]);
+    expect(await t.repos.payments.get(paid.id)).not.toBeNull();
+    expect(await t.repos.bills.getBill(other.id)).toBeNull();
+    expect(await t.repos.bills.searchPages("zebra", 10)).toEqual([]);
+    expect(await t.repos.bills.getBill(bill.id)).not.toBeNull();
+    expect(await t.repos.bills.deleteBill(other.id)).toBe(false);
+  });
+});

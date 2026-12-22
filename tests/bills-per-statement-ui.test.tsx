@@ -303,3 +303,37 @@ describe("one payment at a time in a cell with several", () => {
     ).toBeTruthy();
   });
 });
+
+describe("deleting a bill", () => {
+  // Fails if an extra bill made by mistake cannot be removed from the month.
+  it("deletes the bill shown and keeps the month's other bills", async () => {
+    const user = userEvent.setup();
+    const notices: string[] = [];
+    let deleted = false;
+    render(
+      <BillMonthPanel
+        repos={t.repos}
+        payeeId={payeeId}
+        payeeName="Lumen Satellite"
+        year={YEAR}
+        month={11}
+        billId={secondId}
+        onChanged={() => undefined}
+        onNotice={(m) => notices.push(m)}
+        onUpload={() => undefined}
+        onBillDeleted={() => {
+          deleted = true;
+        }}
+        onClose={() => undefined}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Delete bill" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete bill" });
+    expect(confirm.textContent).toMatch(/cannot be undone/);
+    await user.click(within(confirm).getByRole("button", { name: "Delete bill" }));
+    await vi.waitFor(() => expect(deleted).toBe(true));
+    const left = await t.repos.bills.listBillsForMonth(payeeId, "2026-11");
+    expect(left.map((e) => e.bill.id)).toEqual([firstId]);
+    expect(notices.join(" ")).toMatch(/Bill deleted/);
+  });
+});

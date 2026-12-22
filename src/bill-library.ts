@@ -697,3 +697,26 @@ export async function linkPaymentToBill(
     return { bill, warning: `The index files could not be updated: ${messageOf(e)}` };
   }
 }
+
+/**
+ * Delete a bill: each of its documents first (their files leave the bills folder unless
+ * another document uses them), then the bill and its payment links. The payments' ledger
+ * transactions are not touched. Notes about files that stayed are returned.
+ */
+export async function deleteBillWithFiles(
+  repos: Repositories,
+  billId: number,
+): Promise<{ notes: string[] }> {
+  const notes: string[] = [];
+  for (const doc of await repos.bills.listDocuments(billId)) {
+    const result = await removeLibraryDocument(repos, "bill", doc);
+    if (result.fileNote) notes.push(`${doc.original_name}: ${result.fileNote}`);
+  }
+  if (!(await repos.bills.deleteBill(billId))) throw new Error("That bill no longer exists.");
+  try {
+    await rewriteIndexes(repos);
+  } catch (e) {
+    notes.push(`The index files could not be updated: ${messageOf(e)}`);
+  }
+  return { notes };
+}

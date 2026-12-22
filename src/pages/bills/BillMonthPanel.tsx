@@ -22,6 +22,7 @@ import type {
   Repositories,
 } from "../../core";
 import {
+  deleteBillWithFiles,
   linkPaymentToBill,
   moveToBill,
   openLibraryFile,
@@ -68,6 +69,8 @@ export interface BillMonthPanelProps {
   payment?: BillPayGridCellPayment | null;
   /** The clicked payment was linked to this bill. */
   onPaymentLinked?: (billId: number) => void;
+  /** The bill shown was deleted; the grid shows the month's next bill or closes the panel. */
+  onBillDeleted?: () => void;
   onClose: () => void;
 }
 
@@ -89,6 +92,7 @@ export function BillMonthPanel({
   onOpenBill,
   payment = null,
   onPaymentLinked,
+  onBillDeleted,
   onClose,
 }: BillMonthPanelProps) {
   const period = periodOf(year, month);
@@ -106,6 +110,7 @@ export function BillMonthPanel({
   const [reviewed, setReviewed] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<BillDocument | null>(null);
   const [pendingUnlink, setPendingUnlink] = useState<LinkView | null>(null);
+  const [pendingDelete, setPendingDelete] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -236,6 +241,20 @@ export function BillMonthPanel({
       const warn = await refreshIndexes();
       onNotice(`Payment unlinked.${warn}`);
       await changed();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function deleteBill() {
+    setPendingDelete(false);
+    if (bill === null) return;
+    try {
+      const { notes } = await deleteBillWithFiles(repos, bill.id);
+      onNotice(["Bill deleted.", ...notes].join(" "));
+      onChanged();
+      if (onBillDeleted) onBillDeleted();
+      else await load();
     } catch (e) {
       setError(errorText(e));
     }
@@ -426,7 +445,12 @@ export function BillMonthPanel({
                   <dd>{bill.notes ?? "None"}</dd>
                 </div>
                 <div>
-                  <Button onClick={beginEdit}>Edit bill</Button>
+                  <div className="entity-actions-cell">
+                    <Button onClick={beginEdit}>Edit bill</Button>
+                    <Button variant="danger" onClick={() => setPendingDelete(true)}>
+                      Delete bill
+                    </Button>
+                  </div>
                 </div>
               </dl>
             ) : (
@@ -561,6 +585,27 @@ export function BillMonthPanel({
             if (pendingRemove) void removeDocument(pendingRemove);
           }}
           onCancel={() => setPendingRemove(null)}
+        />
+        <ConfirmDialog
+          open={pendingDelete && bill !== null}
+          title="Delete bill"
+          message={
+            bill === null
+              ? ""
+              : `Delete this ${title} bill?${
+                  bill.documents.length > 0
+                    ? ` Its ${bill.documents.length === 1 ? "file is" : `${bill.documents.length} files are`} deleted from the bills folder too.`
+                    : ""
+                }${
+                  links.length > 0
+                    ? ` ${links.length === 1 ? "Its payment is" : "Its payments are"} unlinked; the transactions stay in your books.`
+                    : ""
+                } This cannot be undone.`
+          }
+          confirmLabel="Delete bill"
+          tone="danger"
+          onConfirm={() => void deleteBill()}
+          onCancel={() => setPendingDelete(false)}
         />
         <ConfirmDialog
           open={pendingUnlink !== null}
