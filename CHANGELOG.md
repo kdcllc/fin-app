@@ -3,7 +3,7 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
-## [0.32.0] - 2026-12-21
+## [0.32.0] - 2026-12-22
 
 ### What's new
 - **Investments.** A new **Investments** group in the sidebar tracks brokerage accounts, stocks, ETFs and funds. Start from **Settings → Investments → Add brokerage account**; the group appears once a brokerage account exists. Each brokerage account gets a **Cash** account for money moving in and out, and one account for each security you hold.
@@ -17,6 +17,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 
 ### Upgrade note
 - **This version upgrades your book** (it adds places for securities, share quantities, prices and lots; existing transactions are unchanged). Once it has opened a shared book, the other computers need this version too before they can edit it; until then they open it read-only. Update every computer that uses the shared book.
+
 ## [0.31.0] - 2026-12-21
 
 ### What's new

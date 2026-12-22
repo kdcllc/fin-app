@@ -46,12 +46,29 @@ Phase 1 is complete on draft PR 76. Nothing is merged; merging is the user's cal
 
 ## Next (resume here)
 
-1. If CI's "Lint, Typecheck, and Vitest" is red on the task 02 commit, fix that first.
-2. Finish /feature Phase 2 bookkeeping: run the Searches with `terminal`, fill Consumers,
-   Phase 3 goal evaluation, then the run/token estimate to the user (CLAUDE.md limits).
-3. Look at the screens in a dev build (no screen check has been done), then the user
-   decides on merging 0.31.0. After that, phase 2 (live prices) per the research brief.
-   No version bump yet. No merge without the user's word.
+Updated 2026-12-22. The user asked to wrap up and merge PR 76, so phase 1 ships alone as
+**0.32.0** (main took 0.31.0 from PR 77, which also used migration 34; the investments
+schema is now `src-tauri/migrations/0035_investments.sql`, version 35).
+
+Because 0035 ships in 0.32.0, later phases must add **new** migration files (0036 onward).
+The phase 3 and 4 specs still say "extend 0034"; fix that when you resume them.
+
+Left for later, in order:
+
+1. **Phase 2, live prices.** Specs in `docs/investments/phase-2-goal/` passed their plan
+   check. Task 01 (Rust `price_quotes.rs`: Tiingo, goldprice.dev, Alpha Vantage adapters,
+   budget guard, keychain keys, 5 commands, 47 tests) is built but **not reviewed**; it is
+   parked on branch `feat/investments-live-prices` (commit e148a42, based on the docs
+   commits, before the main merge). Next: rebase that branch on main, run the task 01
+   evaluator, then tasks 02-04. Error message wording in its IPC fixture is the contract
+   task 02 must match.
+2. **Phase 3, retirement.** Specs in `docs/investments/phase-3-goal/`; plan check returned
+   NEEDS REVISION: rename `parsePercentToBp` (collides with business-parse), fill
+   criteria-evidence for every command criterion, scope the `900000` grep to phase 3
+   files, add a BigInt `percent` field for progress bars; note P6/P7 SEP inconsistency.
+3. **Phase 4, metals.** Specs in `docs/investments/phase-4-goal/`; no plan check yet.
+4. **Phase 5 import** and **phase 6 reports**: not specified yet (see the research brief).
+5. Still no dev-build screen check of the phase 1 screens.
 
 ## Follow-ups from evaluations (carry into tasks 03-05)
 
