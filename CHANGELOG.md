@@ -3,6 +3,22 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.33.0] - 2026-12-22
+
+### What's new
+- **Live prices.** fin-app can now fetch prices for you instead of you typing each one. Stocks, ETFs and mutual funds get each weekday's closing price from Tiingo after the market closes (after 8 PM Eastern); gold, silver, platinum and palladium get spot prices from goldprice.dev, 15 minutes delayed and at most every 15 minutes. When one of them can't give a price, Alpha Vantage is asked instead. Live prices are off until you turn them on.
+- **Turn them on in Settings.** In **Settings → Investments → Live prices**, tick **Get live prices on this computer** and enter your own free keys: one from Tiingo, and from Alpha Vantage if you want the backup (goldprice.dev works without a key; a key is optional). Click **Save key** for each. Keys are kept in this computer's password store and are never shown again. Each computer has its own switch and keys.
+- **Choose what each security uses.** On **Investments → Securities and prices**, each security has a **Live price** (Off, or the service) and a **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal). New securities start with the usual service for their kind; securities you added in 0.32.0 start Off, so turn on the ones you want.
+- **Private and inside the free limits.** Only the ticker or metal symbol leaves your computer. fin-app keeps each service inside its free limits and pauses it when a limit is reached; **Settings** shows how much of each limit is used. A symbol a service doesn't know is tried again after the next close, or the next day for a metal.
+- **Refresh prices.** The **Portfolio** page refreshes prices when it opens and every 15 minutes while it stays open, and **Refresh prices** asks right away. A line on the page says what was updated, what could not be and why.
+- **Your prices still win.** A price you enter yourself is never replaced, and it is used over a live price for the same date.
+- **Out-of-date prices.** When prices can't be refreshed (offline, a limit reached), the last known price is kept and marked **Stale** on **Portfolio** and **Securities and prices**, and the dashboard's Portfolio card says how many prices are out of date.
+- **Shared books.** Only the computer that has a shared book open for editing fetches prices. A book opened read-only never does.
+- **Help.** The **Investments** help topic now explains live prices.
+
+### Upgrade note
+- This version does not upgrade your book. Computers still on 0.32.0 can keep using a shared book with it.
+
 ## [0.32.0] - 2026-12-22
 
 ### What's new
