@@ -177,6 +177,10 @@ pub enum BackendError {
     SharedTargetExists(String),
     /// The shared book file is missing at the shared path.
     SharedBookMissing(String),
+    /// The book is encrypted and no key is held (it is locked).
+    BookLocked,
+    /// The book needs a newer fin-app (the value is the version required).
+    AppTooOld(String),
 }
 
 impl fmt::Display for BackendError {
@@ -237,6 +241,8 @@ impl fmt::Display for BackendError {
                 f,
                 "the shared book was not found at {path}; check that the shared folder is connected"
             ),
+            Self::BookLocked => write!(f, "book is encrypted and locked"),
+            Self::AppTooOld(version) => write!(f, "this book needs fin-app {version} or newer"),
         }
     }
 }

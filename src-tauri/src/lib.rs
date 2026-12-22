@@ -1,5 +1,6 @@
 mod archive_files;
 mod backup;
+mod book_crypto;
 mod bill_files;
 #[cfg(test)]
 mod bill_files_tests;
@@ -206,6 +207,8 @@ pub fn run() {
     builder
         .manage(db::OpenBookState::new())
         .manage(shared_book::SharedSession::new())
+        .manage(book_crypto::BookKeyState::default())
+        .manage(book_crypto::session::SessionState::default())
         .manage(llm_ollama::LlmState::default())
         .manage(outlook::OutlookState::default())
         .manage(price_quotes::PriceQuotesState::production())
@@ -220,6 +223,7 @@ pub fn run() {
                     pdf::set_resource_dir(dir.join("pdfium"));
                 }
             }
+            book_crypto::session::start(app.handle());
             price_quotes::clear_retired_keys_in_background();
             #[cfg(desktop)]
             apply_window_layout(app.handle());
@@ -231,6 +235,19 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             db::open_book,
+            book_crypto::keys::security_check_passphrase,
+            book_crypto::lifecycle::security_prepare_setup,
+            book_crypto::lifecycle::security_enable,
+            book_crypto::session::security_status,
+            book_crypto::session::security_unlock,
+            book_crypto::session::security_unlock_device,
+            book_crypto::session::security_set_new_passphrase,
+            book_crypto::session::security_change_passphrase,
+            book_crypto::session::security_set_convenience,
+            book_crypto::session::security_lock,
+            book_crypto::session::security_activity,
+            book_crypto::session::security_set_idle_minutes,
+            book_crypto::session::security_forget_device,
             db::db_select,
             db::db_execute,
             db::db_batch,
