@@ -87,6 +87,9 @@ Tauri commands (arguments camelCase, results camelCase, like `outlook_*`). Provi
   the UTC date of `asOf` (task 02 re-dates metals to the user's local date of `asOf`).
 - `asOf` is the provider's ISO timestamp (metals) or `null`.
 - Metal symbols in `symbols` are always `XAU`, `XAG`, `XPT` or `XPD`.
+- With no password store on the computer, `price_quotes_fetch` for `goldprice` is a
+  keyless call (keyless budget, `usage.keyed` false); for `tiingo` and `alphavantage` it
+  is the command error `no_password_store` with no request and no budget use.
 - Per-symbol failure codes: `not_found`, `no_price`, `not_available`, `bad_response`,
   `budget_exhausted` (the budget ran out part-way; remaining symbols get it).
 - Command errors (the whole call fails) serialize as
@@ -105,6 +108,11 @@ Tauri commands (arguments camelCase, results camelCase, like `outlook_*`). Provi
 - [ ] A manual price for the same date still wins and is never changed by a refresh.
 - [ ] A second refresh on the same trading day (securities) or within 15 minutes
       (metals) makes no network request.
+- [ ] A symbol that failed with a lasting code (`not_found`, `no_price`, `not_available`,
+      `unauthorized`) is not asked again, on its provider or the Alpha Vantage fallback,
+      until the next close (securities) or the next local day (metals); the per-computer
+      attempt record (`settings.json` key `livePricesAttempts`) survives restarts.
+      Transient failures retry no sooner than 15 minutes later.
 - [ ] The Rust budget guard refuses a request that would pass any free-tier limit in
       decision row 7, across app restarts (persisted per computer).
 - [ ] A key can be saved, reported as set, and cleared; no command returns it, and no

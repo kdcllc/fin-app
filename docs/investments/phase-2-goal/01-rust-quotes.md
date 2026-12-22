@@ -61,13 +61,13 @@ eval_depth: full   # contract task: task 02 consumes the command names, shapes a
 ### Adapters (pure parse functions + the request plan, each unit-tested with invented bodies)
 - [ ] **Tiingo**: one `GET https://api.tiingo.com/tiingo/daily/<ticker>/prices` per symbol,
       header `Authorization: Token <key>`; key required (`no_key` command error when
-      unset). 200 + JSON array → take the row with the greatest `date`; `close` → price;
+      unset; `no_password_store` when the store is unavailable, see **Keys**). 200 + JSON array → take the row with the greatest `date`; `close` → price;
       `date[..10]` → date; `asOf` null. `[]` or null `close` → `no_price`. 400 or 404 →
       `not_found` for that symbol. 401/403 → command error
       `unauthorized` (stop the batch). 429 → `rate_limited` (cooldown, below).
 - [ ] **goldprice.dev**: one `GET https://api.goldprice.dev/v1/prices` (no `symbol`) per
       call, whatever the number of metals; header `Authorization: Bearer <key>` only when
-      a key is set. From `symbols[]` keep rows with `quote_currency` `USD`,
+      a key is set (no key, or no password store at all, is a keyless call; see **Keys**). From `symbols[]` keep rows with `quote_currency` `USD`,
       `contract_type` `spot`, `unit` `troy_ounce`, whose `symbol` is `XAU` or
       `XAU-USD-SPOT` (same for XAG, XPT, XPD); `price` (a JSON string, or a number token)
       → price; `computed_at` → `asOf`, and its first 10 chars → `date` (when absent:
@@ -75,7 +75,8 @@ eval_depth: full   # contract task: task 02 consumes the command names, shapes a
       `not_available`. 401 → `unauthorized`; 403 `plan_gated` → every symbol
       `not_available`; 429 → `rate_limited`; 400/422/5xx → `bad_response`.
 - [ ] **Alpha Vantage**: one request per symbol to `https://www.alphavantage.co/query`
-      with `apikey` as a query pair; key required. Securities: `function=GLOBAL_QUOTE`,
+      with `apikey` as a query pair; key required (`no_key` when unset,
+      `no_password_store` when the store is unavailable). Securities: `function=GLOBAL_QUOTE`,
       read `Global Quote` → `05. price` (string) and `07. latest trading day`; an empty
       `Global Quote` object → `not_found`. Metals: only `XAU` and `XAG`
       (`function=GOLD_SILVER_SPOT&symbol=XAU|XAG`; `XPT`/`XPD` → `not_available` with no
@@ -109,7 +110,12 @@ eval_depth: full   # contract task: task 02 consumes the command names, shapes a
       with `retryAfterSecs` (seconds until the first window frees); part-way → the
       remaining symbols get per-symbol `budget_exhausted` and the call returns what it has.
 - [ ] Stored as JSON at `app_local_data_dir()/price-quotes-usage.json`, written
-      atomically (temp file + rename) after each request; timestamps are unix seconds
+      atomically (temp file + rename) after each request. The path is resolved lazily:
+      `PriceQuotesState` is built in `.manage(...)` before any `AppHandle` exists, so it
+      holds the ledger unloaded (e.g. `Mutex<Option<UsageLedger>>` or a `OnceLock`) and
+      the first command that needs it resolves `app.path().app_local_data_dir()` from the
+      command's `AppHandle`, loads the file and caches it; tests pass a temp-dir path
+      directly. Timestamps are unix seconds
       (u64); entries older than the longest window are pruned. An unreadable or damaged
       file is replaced, and every provider is treated as blocked for 60 minutes (fail
       closed). The clock is injected (a `now: u64` parameter or a clock trait) so tests
@@ -123,6 +129,16 @@ eval_depth: full   # contract task: task 02 consumes the command names, shapes a
       `KeyringStore` (service `fin-app`), entry names `price-quotes.tiingo`,
       `price-quotes.goldprice`, `price-quotes.alphavantage`; store calls run in
       `spawn_blocking`. `outlook_store.rs` itself is not changed.
+- [ ] No password store (`StoreError::NoStore` from the key read in `price_quotes_fetch`):
+      - **goldprice**: treated as keyless. The request carries no `Authorization` header,
+        it is checked and recorded against the **keyless** windows (10/min, 100/hour), and
+        the result's `usage.keyed` is `false`. The call succeeds as any keyless call.
+      - **Tiingo** and **Alpha Vantage**: command error `no_password_store`, with no
+        fetcher call and no budget use. (A working store with no key saved for them is
+        `no_key`, as above.)
+      - `price_quotes_set_key` / `price_quotes_clear_key` return `no_password_store`;
+        `price_quotes_key_status` returns `storeAvailable: false` (all keys false);
+        `price_quotes_usage` reports goldprice with `keyed: false`.
 - [ ] `price_quotes_set_key` validates: trimmed, 8-128 chars, ASCII graphic only; else
       `invalid_input` (message says the rule, never echoes the value). Saving replaces.
 - [ ] No command returns a key; `price_quotes_key_status` returns booleans only, and
@@ -162,6 +178,10 @@ eval_depth: full   # contract task: task 02 consumes the command names, shapes a
 3. Budget: the 51st Tiingo request in an hour, the 11th goldprice request in a minute,
    the 101st keyless goldprice request in an hour, the 26th Alpha Vantage request in 24 h
    and the 501st distinct Tiingo symbol in a month are refused without calling the fetcher;
+   the 1,001st Tiingo request in 24 h (spread over 21+ hours so the hourly window never
+   refuses first) and the 5,001st keyed goldprice request in a UTC calendar month (spread
+   so the minute window never refuses first) are refused the same way, and the 1st request
+   of the next day / month goes through;
    a refused call before the first request is `budget_exhausted` with `retryAfterSecs`;
    counts survive a reload from the JSON file; a damaged file blocks for 60 minutes;
    windows free up when the injected clock moves on; a 429 with `Retry-After: 120` blocks
@@ -173,11 +193,19 @@ eval_depth: full   # contract task: task 02 consumes the command names, shapes a
    searches the serialized outputs) — verification: unit test.
 5. `book_read_only` is returned with no fetcher call when the book state is read-only or
    no book is open — verification: unit test.
+5a. No password store (a store that returns `StoreError::NoStore`, e.g. `MemoryStore`
+   set unavailable): a goldprice fetch with a recording fake fetcher succeeds, the
+   recorded request has no `authorization` header, the ledger counts it in the keyless
+   windows and `usage.keyed` is `false`; a Tiingo fetch and an Alpha Vantage fetch each
+   return `no_password_store` with zero fetcher calls and unchanged usage — verification:
+   unit test (`cargo test --manifest-path src-tauri/Cargo.toml price_quotes`).
 6. The IPC fixture round-trips and covers every command and code — verification:
    `cargo test --manifest-path src-tauri/Cargo.toml price_quotes_ipc`.
 7. No new crates; `arbitrary_precision` absent — verification: command output
-   `git diff main -- src-tauri/Cargo.lock` shows no added `[[package]]`, and
-   `grep -n arbitrary_precision src-tauri/Cargo.toml` prints nothing.
+   `git diff main -- src-tauri/Cargo.lock | grep -c '^+\[\[package\]\]'` prints 0, and
+   `grep -n arbitrary_precision src-tauri/Cargo.toml` prints nothing (exit 1). Both were
+   run before this task with a true negative on the current tree and a true positive on a
+   scratch copy: `docs/investments/phase-2-goal/criteria-evidence.md`.
 8. Whole Rust suite and lints green — verification:
    `cargo test --manifest-path src-tauri/Cargo.toml` and
    `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings`;

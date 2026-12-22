@@ -17,6 +17,7 @@ writes:
   - tests/core/price-refresh-flow.test.ts     # new
   - src/help/topics/investments-topics.ts     # live prices section (targeted-insertion)
   - tests/help/help-content.test.ts           # only if a pinned count or keyword list must change
+  - tests/help/help-search.test.ts            # only if a pinned search result or count must change
   - CHANGELOG.md                              # edit the existing ## [0.32.0] section only
 reads:
   - docs/investments/phase-2-goal/goal.md
@@ -37,8 +38,12 @@ eval_depth: light   # tests and docs; nothing builds on them
 
 ## Requirements (exhaustive — the evaluator verifies every item)
 
-- [ ] Flow test on `openTestDb()` with a fake `PriceQuotePort` (invented tickers `ABCD`
-      stock, `EFGH` mutual fund, a gold metal `XAU`; invented prices, keys and dates):
+- [ ] Flow test on `openTestDb()` with a fake `PriceQuotePort` (attempts through
+      `memoryAttemptLog()`; invented tickers `ABCD` stock, `EFGH` and `IJKL` mutual
+      funds, a gold metal `XAU`; invented prices, keys and dates). The file pins the time zone
+      (`process.env.TZ = "America/Chicago"` set in `beforeAll`, restored in `afterAll`,
+      as in `tests/core/local-date.test.ts`) because metal dates and "Stale" use the local
+      day:
       1. create a brokerage, add holdings, record buys (phase 1 API);
       2. set `quote_source`/`quote_symbol` (Tiingo for both securities, goldprice for gold);
       3. refresh at an injected Tuesday 21:00 ET: three rows stored with the right sources,
@@ -50,6 +55,9 @@ eval_depth: light   # tests and docs; nothing builds on them
          gold is fetched;
       6. Tiingo returns `not_found` for `EFGH` with an Alpha Vantage key set: stored with
          source `alphavantage`;
+      6a. Tiingo and Alpha Vantage both return `not_found` for `IJKL`: a
+         refresh 15 minutes later makes no call for `IJKL` (summary `waiting`), and the
+         next trading day's refresh tries it again;
       7. the port throws `budget_exhausted`: nothing is written, the last prices stay, and
          two trading days later `priceFreshness` is `stale` for the securities;
       8. the port throws `book_read_only`: nothing is written and `stopped` is set;
@@ -63,7 +71,9 @@ eval_depth: light   # tests and docs; nothing builds on them
       price and Quote symbol), privacy (only the symbol leaves the computer; keys stay in
       this computer's password store; each computer has its own switch and keys; a book
       opened read-only never fetches), limits (stays inside each free tier and pauses when
-      a limit is reached), manual prices win for the same date, what "Stale" means.
+      a limit is reached; a symbol a service does not know is tried again only after the next
+      close, or the next day for metals), manual prices win for the same date, what
+      "Stale" means.
       Keywords add `live prices`, `quotes`, `tiingo`, `gold`, `stale`. The "not in this
       release" list no longer names live prices.
 - [ ] CHANGELOG `## [0.32.0]` (date unchanged unless the orchestrator re-dates the
@@ -81,7 +91,8 @@ eval_depth: light   # tests and docs; nothing builds on them
 3. CHANGELOG edit is limited to the 0.32.0 section and the old sentence is gone —
    verification: command output `git diff main -- CHANGELOG.md` shows hunks only between
    `## [0.32.0]` and `## [0.30.0]`, and `grep -c "come in a later version" CHANGELOG.md`
-   prints 0 (true positive: the same grep prints 1 on the parent commit).
+   prints 0 (true positive: the same grep prints 1 on the tree before this task, recorded
+   in `docs/investments/phase-2-goal/criteria-evidence.md`).
 4. Full suite, lint and typecheck green; Rust suite green — verification: `npm test`,
    `npm run lint`, `npm run typecheck`, `cargo test --manifest-path src-tauri/Cargo.toml`.
 

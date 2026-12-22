@@ -84,7 +84,10 @@ eval_depth: light   # no later task builds on these screens as an interface
 - [ ] A summary line after a refresh: "Updated N prices." plus "M could not be updated:
       ABCD (not found), …" (at most five names, then "and K more"), "Rounded to the
       security's price decimals: …" when any `rounded`, and "Nothing was due" when nothing
-      ran. `stopped.code === "book_read_only"` shows the quiet note "This book is open
+      ran. Skipped entries with reason `waiting` list as "K will be tried again after
+      the next close (securities) or tomorrow (metals): ABCD (not found), …" (same
+      five-name limit), so a lasting failure stays visible while it is not retried.
+      `stopped.code === "book_read_only"` shows the quiet note "This book is open
       read-only, so prices are not refreshed here." (not an error). `no_key` with nothing
       fetched points to **Settings → Investments**.
 - [ ] Each holding row shows the price source label next to the price date and a
