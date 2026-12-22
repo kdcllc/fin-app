@@ -143,3 +143,12 @@ describe("ounces and premium", () => {
     expect(premiumOf(90, 100)).toEqual({ premiumCents: -10, premiumBp: -1000 });
   });
 });
+
+describe("fineFromGross input guards", () => {
+  it("F4: refuses negative or zero gross weight and fineness", () => {
+    expect(() => fineFromGross(-1_000_000, 916_700)).toThrow(ValidationError);
+    expect(() => fineFromGross(0, 916_700)).toThrow(ValidationError);
+    expect(() => fineFromGross(1_000_000, 0)).toThrow(ValidationError);
+    expect(() => fineFromGross(1_000_000, -5)).toThrow(ValidationError);
+  });
+});

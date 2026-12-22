@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { executeReceiptAction } from "../../src/core";
 import type { AgentToolContext, PreparedReceiptAction, ToolResult } from "../../src/core";
+import { createBillToolCatalog } from "../../src/core/agent-bill-tools";
 import { createReceiptToolCatalog } from "../../src/core/agent-receipt-tools";
 import { resolveCategory, resolveFundingAccount } from "../../src/core/agent-action-helpers";
 import { openTestDb, type TestDb } from "../support/test-db";
@@ -182,5 +183,80 @@ describe("receipts_prepare_record with a path-form account", () => {
     if (!out.ok) return;
     const tx = await t.repos.ledger.getTransaction(out.transactionId);
     expect(tx?.splits.some((x) => x.account_id === main.id && x.amount_cents === -1250)).toBe(true);
+  });
+});
+
+describe("investments-polish: account matching follow-ups", () => {
+  it("F11: digits-only text that is not an active funding account id never reaches the contains step", async () => {
+    const { bank } = await seed();
+    await child("Card 1234", bank.id);
+    const msg = await rejection(resolveFundingAccount(ctx(), "1234", null));
+    expect(msg).toContain("no account with the id 1234");
+    expect(msg).toContain("Card 1234");
+  });
+
+  it("F11: an active funding account id still matches, even one that is also in a name", async () => {
+    const { spare, bank } = await seed();
+    await child(`Card ${spare.id}`, bank.id);
+    expect((await resolveFundingAccount(ctx(), String(spare.id), null)).id).toBe(spare.id);
+  });
+
+  it("F12: a bare name matching by suffix and by prefix asks instead of picking silently", async () => {
+    const { bank } = await seed();
+    await child("Checking Reserve", bank.id);
+    const msg = await rejection(resolveFundingAccount(ctx(), "Checking", null));
+    expect(msg).toContain("more than one account");
+    expect(msg).toContain("Bank:Main Checking");
+    expect(msg).toContain("Bank:Checking Reserve");
+  });
+
+  it("F12: an account whose name equals the text wins over longer names", async () => {
+    const { bank } = await seed();
+    await child("Checking Reserve", bank.id);
+    const exact = await child("Checking", bank.id);
+    expect((await resolveFundingAccount(ctx(), "checking", null)).id).toBe(exact.id);
+  });
+
+  it("F13: an archived account is not matched and the result names the open ones", async () => {
+    const { spare, main } = await seed();
+    await t.repos.ledger.archiveAccount(spare.id);
+    const msg = await rejection(resolveFundingAccount(ctx(), "Spare Savings", null));
+    expect(msg).toMatch(/^no account matches "Spare Savings"/);
+    expect(msg).toContain("Bank:Main Checking");
+    expect(msg).not.toContain("Spare Savings,");
+    expect(msg.split("ask the user which of: ")[1]).not.toContain("Spare");
+    expect(main.id).toBeGreaterThan(0);
+  });
+
+  it("F13: an archived account's id is not matched", async () => {
+    const { spare } = await seed();
+    await t.repos.ledger.archiveAccount(spare.id);
+    const msg = await rejection(resolveFundingAccount(ctx(), String(spare.id), null));
+    expect(msg).toContain(`no account with the id ${spare.id}`);
+  });
+
+  it("F13: a placeholder (non-funding) account's id is not matched", async () => {
+    const { bank } = await seed();
+    const msg = await rejection(resolveFundingAccount(ctx(), String(bank.id), null));
+    expect(msg).toContain(`no account with the id ${bank.id}`);
+  });
+
+  it("F13: record_bill_payment accepts an account written as a path", async () => {
+    const { main } = await seed();
+    const tool = createBillToolCatalog().find((x) => x.spec.name.includes("record_payment"));
+    if (tool === undefined) throw new Error("tool missing");
+    const r: ToolResult = await tool.run(
+      {
+        payee: "Tailspin Water",
+        amount: 40.5,
+        paid_date: "2026-05-10",
+        account: "Assets:Bank:Main Checking",
+        new_payee: true,
+      },
+      ctx(),
+    );
+    expect(r.ok).toBe(true);
+    const data = (r.ok ? r.data : null) as unknown as { action: { payment: unknown } };
+    expect(data.action.payment).toMatchObject({ create: { accountId: main.id } });
   });
 });

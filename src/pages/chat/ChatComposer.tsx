@@ -45,6 +45,7 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const attachRef = useRef<HTMLButtonElement>(null);
   const attachHintId = useId();
+  const inputHintId = useId();
   // Grows with the text; the stylesheet caps it at about eight lines, then it scrolls.
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -70,7 +71,7 @@ export function ChatComposer({
           className="chat-input"
           name="question"
           aria-label="Your question"
-          aria-describedby="chat-input-hint"
+          aria-describedby={inputHintId}
           placeholder={
             ready
               ? cardOpen
@@ -119,7 +120,7 @@ export function ChatComposer({
           )}
         </div>
       </div>
-      <span id="chat-input-hint" className="chat-hint">
+      <span id={inputHintId} className="chat-hint">
         {ready
           ? "Enter sends, Shift+Enter adds a line."
           : "Set up a local model in Settings to enable questions."}

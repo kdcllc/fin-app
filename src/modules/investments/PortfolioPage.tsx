@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Card,
+  Dialog,
   EmptyState,
   InlineAlert,
   Money,
@@ -14,29 +15,40 @@ import {
   PageHeader,
 } from "../../components";
 import {
+  brokerageRemoval,
+  closeBrokerageAccount,
+  deleteBrokerageAccount,
   holdings,
   localToday,
-  refreshPrices,
   type HoldingPosition,
   type PriceFreshness,
+  type Repositories,
 } from "../../core";
-import { tauriPriceQuotes } from "../../price-quotes";
+import { useBookReadOnly } from "../../book-access";
 import type { ModulePageProps } from "../types";
 import { ActivityDialog } from "./ActivityDialog";
 import { ACTIVITY_TITLES, ALL_ACTIVITIES, type ActivityKind } from "./activities";
 import { AddBrokerageDialog } from "./AddBrokerageDialog";
 import { BuyDialog } from "./BuyDialog";
+import { CurrentPricesStrip } from "./CurrentPricesStrip";
 import { HoldingDetail } from "./HoldingDetail";
 import { InvestmentEditDialog } from "./InvestmentEditDialog";
 import { SellDialog } from "./SellDialog";
-import { KIND_LABELS, errorText, gainPercent, listBrokerages, type Brokerage } from "./data";
+import {
+  KIND_LABELS,
+  errorText,
+  gainPercent,
+  hasBrokerage,
+  listBrokerages,
+  type Brokerage,
+} from "./data";
 import { formatScaled } from "./decimal";
 import {
   AUTO_REFRESH_MS,
   READ_ONLY_NOTE,
   freshnessById,
   priceSourceLabel,
-  refreshView,
+  runLiveRefresh,
   useLivePrices,
   type RefreshView,
 } from "./live-prices";
@@ -47,6 +59,7 @@ type DialogState =
   | { kind: "sell"; holdingId: number | null }
   | { kind: "activity"; activity: ActivityKind; holdingId: number | null }
   | { kind: "edit"; transactionId: number }
+  | { kind: "remove"; brokerage: Brokerage }
   | null;
 
 interface Totals {
@@ -108,7 +121,73 @@ function RefreshSummaryLine({ view }: { view: RefreshView | null }) {
   );
 }
 
-export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProps) {
+type RemovalKind = "delete" | "close";
+
+/** Confirm Delete or Close of one brokerage; core's refusal text shows inside the dialog. */
+function RemoveBrokerageDialog({
+  repos,
+  brokerage,
+  action,
+  onClose,
+  onDone,
+}: {
+  repos: Repositories;
+  brokerage: Brokerage;
+  action: RemovalKind;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const name = brokerage.account.name;
+  const isDelete = action === "delete";
+
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (isDelete) await deleteBrokerageAccount(repos, brokerage.account.id);
+      else await closeBrokerageAccount(repos, brokerage.account.id);
+      onDone(isDelete ? `${name} deleted.` : `${name} closed.`);
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      title={isDelete ? "Delete brokerage" : "Close brokerage"}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={busy} onClick={() => void confirm()}>
+            {isDelete ? "Delete" : "Close"}
+          </Button>
+        </>
+      }
+    >
+      <p>
+        {isDelete
+          ? `Delete ${name}? It has no transactions, so it is removed for good.`
+          : `Close ${name}? It is hidden from Portfolio and its history is kept.`}
+      </p>
+      {error !== null && (
+        <p className="investments-error" role="alert">
+          {error}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: ModulePageProps) {
+  const readOnly = useBookReadOnly();
+  const [removals, setRemovals] = useState<ReadonlyMap<number, RemovalKind>>(new Map());
   const [brokerages, setBrokerages] = useState<Brokerage[] | null>(null);
   const [positions, setPositions] = useState<HoldingPosition[]>([]);
   const [dialog, setDialog] = useState<DialogState>(
@@ -134,10 +213,8 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
   const refreshLive = useCallback(async () => {
     setRefreshing(true);
     try {
-      const summary = await refreshPrices(repos, tauriPriceQuotes, { now: new Date() });
-      const all = await repos.commodities.list({ includeArchived: true });
-      const names = new Map(all.map((c) => [c.id, c.symbol ?? c.quote_symbol ?? c.name]));
-      if (mounted.current) setView(refreshView(summary, names));
+      const next = await runLiveRefresh(repos, !readOnly);
+      if (mounted.current) setView(next);
     } catch (e) {
       if (mounted.current) setError(errorText(e));
     } finally {
@@ -146,7 +223,7 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
         setRefresh((n) => n + 1);
       }
     }
-  }, [repos]);
+  }, [repos, readOnly]);
 
   // Live prices on: refresh once on open, then every 15 minutes while the page is open.
   useEffect(() => {
@@ -163,11 +240,19 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
   useEffect(() => {
     if (!live || positions.length === 0) return;
     let cancelled = false;
-    void freshnessById(
-      repos,
-      positions.map((p) => p.commodity),
-      new Date(),
-    )
+    // A melt row is as fresh as the spot price it is valued from.
+    const spotIds = new Set(
+      positions.flatMap((p) => (p.spotPrice ? [p.spotPrice.commodity_id] : [])),
+    );
+    void repos.commodities
+      .list({ includeArchived: true })
+      .then((all) =>
+        freshnessById(
+          repos,
+          [...positions.map((p) => p.commodity), ...all.filter((c) => spotIds.has(c.id))],
+          new Date(),
+        ),
+      )
       .then((m) => {
         if (!cancelled) setFreshness(m);
       })
@@ -186,8 +271,12 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
         const list = await listBrokerages(repos);
         const all = list.length === 0 ? [] : await holdings(repos, { asOf: localToday() });
         if (cancelled) return;
+        const kinds = new Map<number, RemovalKind>();
+        for (const b of list) kinds.set(b.account.id, await brokerageRemoval(repos, b.account.id));
+        if (cancelled) return;
         setBrokerages(list);
         setPositions(all);
+        setRemovals(kinds);
       } catch (e) {
         if (!cancelled) setError(errorText(e));
       }
@@ -202,6 +291,17 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
     setStatus(message);
     setError(null);
     setRefresh((n) => n + 1);
+  }
+
+  async function removed(message: string) {
+    done(message);
+    onModuleChanged();
+    // The last brokerage is gone: the module's pages are no longer there, so land on Dashboard.
+    try {
+      if (!(await hasBrokerage(repos))) onOpenPage("dashboard");
+    } catch {
+      // Stay put; the shell re-checks the module on its own.
+    }
   }
 
   const detail = positions.find((p) => p.accountId === detailId) ?? null;
@@ -262,6 +362,16 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
       {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {live && <RefreshSummaryLine view={view} />}
+      {!none && (
+        <Card title="Current prices">
+          <CurrentPricesStrip
+            repos={repos}
+            section="all"
+            refreshKey={refresh}
+            onOpenSettings={() => onOpenPage("settings", { settingsTab: "settings-investments" })}
+          />
+        </Card>
+      )}
       {none && (
         <EmptyState
           title="No brokerage accounts yet"
@@ -271,10 +381,27 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
       {brokerages !== null && brokerages.length > 0 && (
         <TotalsLine label="Portfolio totals" totals={totalsOf(positions)} />
       )}
-      {brokerages?.map(({ account, details }) => {
+      {brokerages?.map((brokerage) => {
+        const { account, details } = brokerage;
         const own = positions.filter((p) => p.brokerageId === account.id);
+        const removal = removals.get(account.id);
         return (
-          <Card key={account.id} title={account.name}>
+          <Card
+            key={account.id}
+            title={account.name}
+            actions={
+              !readOnly && removal !== undefined ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`${removal === "delete" ? "Delete" : "Close"} brokerage ${account.name}`}
+                  onClick={() => setDialog({ kind: "remove", brokerage })}
+                >
+                  {removal === "delete" ? "Delete brokerage" : "Close brokerage"}
+                </Button>
+              ) : undefined
+            }
+          >
             <p className="investments-meta">
               {KIND_LABELS[details.kind] ?? details.kind} ·{" "}
               {KIND_LABELS[details.tax_treatment] ?? details.tax_treatment}
@@ -331,11 +458,16 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
                           {p.valuation === "melt" && p.spotPrice != null
                             ? `Melt value (spot on ${p.spotPrice.date})`
                             : p.price === null
-                              ? "No price"
+                              ? p.commodity.kind === "metal"
+                                ? "No spot price"
+                                : "No price"
                               : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${live ? priceSourceLabel(p.price.source, p.commodity.kind) : p.price.source})`}
-                          {live && freshness.get(p.commodity.id) === "stale" && (
-                            <span className="investments-badge">Stale</span>
-                          )}
+                          {live &&
+                            freshness.get(
+                              p.valuation === "melt" && p.spotPrice != null
+                                ? p.spotPrice.commodity_id
+                                : p.commodity.id,
+                            ) === "stale" && <span className="investments-badge">Stale</span>}
                         </td>
                         <td className="investments-num">
                           {p.marketValueCents === null ? (
@@ -416,6 +548,15 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
           holdingAccountId={dialog.holdingId}
           onClose={() => setDialog(null)}
           onSaved={done}
+        />
+      )}
+      {dialog?.kind === "remove" && (
+        <RemoveBrokerageDialog
+          repos={repos}
+          brokerage={dialog.brokerage}
+          action={removals.get(dialog.brokerage.account.id) ?? "close"}
+          onClose={() => setDialog(null)}
+          onDone={(m) => void removed(m)}
         />
       )}
       {dialog?.kind === "edit" && (

@@ -45,8 +45,7 @@ INSERT INTO contribution_limits (tax_year, limit_kind, amount_cents, source_url,
     (2025, 'hsa_family', 855000, 'https://www.irs.gov/pub/irs-drop/rp-24-25.pdf', 0),
     (2025, 'hsa_catch_up_55', 100000, 'https://www.irs.gov/publications/p969', 0),
     (2025, 'annual_additions', 7000000, 'https://www.irs.gov/pub/irs-drop/n-24-80.pdf', 0),
--- 2026: IR-2025-111 (retirement rows), the IRS COLA table (415(c) and 457(b)), Rev. Proc. 2025-19 (HSA self/family),
--- Publication 969 early-release draft (HSA catch-up).
+-- 2026: IR-2025-111 (retirement rows), IRS COLA table (415(c), 457(b)), Rev. Proc. 2025-19 (HSA), Pub. 969 draft (HSA catch-up).
     (2026, 'elective_deferral', 2450000, 'https://www.irs.gov/newsroom/401k-limit-increases-to-24500-for-2026-ira-limit-increases-to-7500', 0),
     (2026, 'elective_catch_up_50', 800000, 'https://www.irs.gov/newsroom/401k-limit-increases-to-24500-for-2026-ira-limit-increases-to-7500', 0),
     (2026, 'elective_catch_up_60_63', 1125000, 'https://www.irs.gov/newsroom/401k-limit-increases-to-24500-for-2026-ira-limit-increases-to-7500', 0),

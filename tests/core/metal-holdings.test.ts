@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addHolding,
   createBrokerageAccount,
@@ -173,5 +173,34 @@ describe("holdings() with metal products", () => {
       ].sort(),
     );
     expect(s.marketValueCents).toBe(3_600);
+  });
+});
+
+describe("holdings() loading", () => {
+  let t: TestDb;
+  beforeEach(() => {
+    t = openTestDb();
+  });
+  afterEach(() => t.close());
+
+  it("F6: loads metal products and commodities once per call, however many product rows", async () => {
+    const loc = await createMetalLocation(t.repos, { name: "Sample Home Safe" });
+    for (const name of ["Sample Coin A", "Sample Coin B", "Sample Coin C"]) {
+      const p = await createMetalProduct(t.repos, { ...COIN, name });
+      await recordMetalBuy(t.repos, {
+        date: DAY,
+        locationId: loc.account.id,
+        commodityId: p.commodity.id,
+        quantity: 1,
+        costCents: 100_000,
+      });
+    }
+    await setSpotPrice(t.repos, "gold", { date: DAY, price: SPOT });
+    const products = vi.spyOn(t.repos.metalProducts, "list");
+    const commodities = vi.spyOn(t.repos.commodities, "list");
+    const rows = await holdings(t.repos, { asOf: "2031-06-01" });
+    expect(rows.filter((r) => r.quantity !== 0)).toHaveLength(3);
+    expect(products).toHaveBeenCalledTimes(1);
+    expect(commodities).toHaveBeenCalledTimes(1);
   });
 });

@@ -293,8 +293,10 @@ export function RetirementPage({ repos, onOpenPage }: ModulePageProps) {
                       {a.unpricedHoldings > 0 && (
                         <span className="investments-note">
                           {" "}
-                          {a.unpricedHoldings} holding{a.unpricedHoldings === 1 ? "" : "s"} have no
-                          price
+                          {a.unpricedHoldings}{" "}
+                          {a.unpricedHoldings === 1
+                            ? "holding has no price"
+                            : "holdings have no price"}
                         </span>
                       )}
                     </td>
@@ -651,8 +653,9 @@ export function RetirementPage({ repos, onOpenPage }: ModulePageProps) {
               </div>
               {unpricedTotal > 0 && (
                 <p className="investments-note">
-                  {unpricedTotal} holding{unpricedTotal === 1 ? "" : "s"} have no price and are left
-                  out of the values.
+                  {unpricedTotal} {unpricedTotal === 1 ? "holding has" : "holdings have"} no price
+                  and
+                  {unpricedTotal === 1 ? " is" : " are"} left out of the values.
                 </p>
               )}
             </Card>

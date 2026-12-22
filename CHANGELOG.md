@@ -3,6 +3,19 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.36.0] - 2026-12-22
+
+### What's new
+- **Current prices you can see.** **Portfolio** now opens with a **Current prices** strip: each security you hold and gold, silver, platinum and palladium spot, with the latest price, the change since the previous stored price, where it came from and when. The **Metals** page has the same strip for the four metals with its own **Refresh prices** button, the dashboard has a **Market prices** card, and **Securities and prices** always shows each security's latest price and its date.
+- **All four metals, held or not.** When live prices refresh on a book you can edit, fin-app starts tracking any metal spot it doesn't track yet, so all four always have a price. A metal that isn't tracked yet says **Not tracked yet** and has a **Track** button. With live prices off you see your last saved prices and a **Turn on in Settings** link.
+- **Your price for a metal product.** On **Metals**, **Your price** sets a product's own price right there. A metal product can no longer be given a live price source, so a refresh never stores a spot price as a product's own price.
+- **Delete or close a brokerage.** On **Portfolio**, an empty brokerage can be deleted for good. One with history can be closed: it is hidden and its history is kept. Closing waits until its holdings and cash are sold or moved.
+- **Fixes.** The metal product dialog no longer scrolls sideways in a small window, and the **Metals** page fits a narrow window better. A price answer without a currency is now read as US dollars instead of being dropped, a CNBC symbol it doesn't know is reported as not found, and the leftover key from the old Alpha Vantage service is removed from this computer's password store. Retirement: editing a contribution or withdrawal on an investment page so it moves into another year updates its tax year, changing the limits year in **Settings → Retirement** keeps the rate and birth year you were typing, a SEP personal contribution no longer repeats the employer's over-limit warning, and "1 holding has no price" reads correctly. **Ask** no longer picks an account when the name you typed matches more than one.
+- **Help.** The **Investments** help topic explains current prices, **Your price**, deleting and closing a brokerage, and the limits of the retirement figures.
+
+### Upgrade note
+- This version does not change your book; computers that share a book can update one at a time.
+
 ## [0.35.0] - 2026-12-22
 
 ### What's new

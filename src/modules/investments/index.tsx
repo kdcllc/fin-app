@@ -3,6 +3,7 @@ import { Coins, Gem, PiggyBank, TrendingUp } from "lucide-react";
 import type { AppModule } from "../types";
 import { hasBrokerage } from "./data";
 import { InvestmentsSettingsCard } from "./InvestmentsSettingsCard";
+import { MarketPricesCard } from "./MarketPricesCard";
 import { MetalsPage } from "./MetalsPage";
 import { PortfolioCard } from "./PortfolioCard";
 import { PortfolioPage } from "./PortfolioPage";
@@ -30,7 +31,10 @@ export const investmentsModule: AppModule = {
     { id: "investments-metals", label: "Metals", icon: Gem, component: MetalsPage },
   ],
   isActive: hasBrokerage,
-  dashboardCards: [{ id: "portfolio", component: PortfolioCard }],
+  dashboardCards: [
+    { id: "portfolio", component: PortfolioCard },
+    { id: "market-prices", component: MarketPricesCard },
+  ],
   settingsSections: [
     { id: "settings-investments", label: "Investments", component: InvestmentsSettingsCard },
     { id: "settings-retirement", label: "Retirement", component: RetirementSettingsCard },

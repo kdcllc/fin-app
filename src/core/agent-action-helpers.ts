@@ -131,15 +131,22 @@ function matchFundingAccount(
   const key = normalizeText(accountText);
   const norm = new Map(accounts.map((a) => [a.id, normalizeText(accountLabel(a, paths))]));
   const idText = accountText.trim();
+  const numericOnly = /^\d+$/.test(idText);
   const steps: ((a: Account) => boolean)[] = [
     (a) => key !== "" && normalizeText(a.name) === key,
     (a) => key !== "" && norm.get(a.id) === key,
-    (a) => key !== "" && (norm.get(a.id) ?? "").endsWith(` ${key}`),
+    // Whole-word path suffix or whole-word name prefix: both count, so "Checking" cannot
+    // silently pick "Main Checking" when "Checking Reserve" exists too.
+    (a) =>
+      key !== "" &&
+      ((norm.get(a.id) ?? "").endsWith(` ${key}`) || normalizeText(a.name).startsWith(`${key} `)),
     (a) => /^[1-9]\d*$/.test(idText) && a.id === Number(idText),
     (a) =>
       key !== "" && (normalizeText(a.name).includes(key) || (norm.get(a.id) ?? "").includes(key)),
   ];
-  for (const step of steps) {
+  // Digits-only text is an exact name or an account id, nothing looser.
+  const usable = numericOnly ? [steps[0], steps[3]] : steps;
+  for (const step of usable) {
     const hits = accounts.filter(step);
     if (hits.length === 1) return hits[0];
     if (hits.length > 1) {
@@ -148,6 +155,12 @@ function matchFundingAccount(
         `more than one account matches "${clean(accountText)}"; ask the user which of: ${accountCandidates(hits, paths, accountText)}`,
       );
     }
+  }
+  if (numericOnly) {
+    throw new AgentToolError(
+      "needs_input",
+      `no account with the id ${clean(idText)} is open for payments; ask the user which of: ${accountCandidates(accounts, paths, accountText)}`,
+    );
   }
   throw new AgentToolError(
     "needs_input",

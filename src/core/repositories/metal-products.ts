@@ -26,7 +26,7 @@ function text(value: string | null | undefined, label: string): string | null {
   if (value === undefined || value === null) return null;
   const t = value.trim();
   if (t === "") return null;
-  if (t.length > 100) {
+  if ([...t].length > 100) {
     throw new ValidationError(`${label} can be at most 100 characters.`);
   }
   return t;
@@ -73,7 +73,10 @@ export function createMetalProductsRepo(db: Database): MetalProductsRepo {
         throw new ValidationError("Fine weight must be a positive whole number.");
       }
       const gross = input.gross_weight ?? null;
-      if (gross !== null && (!Number.isSafeInteger(gross) || gross < input.fine_weight)) {
+      if (gross !== null && !Number.isSafeInteger(gross)) {
+        throw new ValidationError("Gross weight must be a whole number.");
+      }
+      if (gross !== null && gross < input.fine_weight) {
         throw new ValidationError("Gross weight cannot be less than the fine weight.");
       }
       const series = text(input.series, "Series");

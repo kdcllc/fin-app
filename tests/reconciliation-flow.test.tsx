@@ -6,7 +6,15 @@
  */
 import React, { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { listHistory, postTransaction, type LedgerAccount, type Transaction } from "../src/core";
 import { AccountsPage } from "../src/pages/AccountsPage";
@@ -38,6 +46,9 @@ let showAllEpoch = 0;
 afterEach(() => {
   showAllEpoch += 1; // a waiter left over from one test must not click in the next
 });
+
+// findBy*/waitFor default to 1 s; under a parallel full run the shell renders slower than that.
+configure({ asyncUtilTimeout: 4000 });
 
 function showAllDatesSoon(count = 1) {
   const epoch = showAllEpoch;
@@ -207,9 +218,11 @@ async function tickOpeningAndFood(user: User) {
   await waitFor(() => expect(difference()).toBe("$0.00"));
 }
 
-describe("reconciliation flow", () => {
+// Slow step named: each flow drives the whole reconciliation screen over a real SQLite book
+// (about 0.5-2 s alone); the 5 s default is too tight when the full suite runs in parallel.
+describe("reconciliation flow", { timeout: 30_000 }, () => {
   it("Flow A: asset account reconciles, locks rows, un-reconciles, and updates Accounts", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<Host />);
     await openReconcileFor(user, "Checking F");
     await startSession(user, "2020-02-15", "470.00");
@@ -275,7 +288,7 @@ describe("reconciliation flow", () => {
   });
 
   it("Flow B: credit card statement owed is positive and Finish succeeds", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<Host />);
     await openReconcileFor(user, "Card F");
     await startSession(user, "2020-02-28", "40.00");
@@ -299,7 +312,7 @@ describe("reconciliation flow", () => {
   });
 
   it("Flow C: Save and close then reopen keeps values and ticks; later rows hidden until toggled", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<Host />);
     await openReconcileFor(user, "Checking F");
     await startSession(user, "2020-02-15", "470.00");
@@ -330,7 +343,7 @@ describe("reconciliation flow", () => {
   });
 
   it("Flow D: unsaved edits to the statement values keep Finish disabled until Update", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<Host />);
     await openReconcileFor(user, "Checking F");
     await startSession(user, "2020-02-15", "480.00");
@@ -357,7 +370,7 @@ describe("reconciliation flow", () => {
 
   it("Flow D: a later-dated cleared split never affects the balance and stays c after Finish", async () => {
     await t.repos.ledger.setSplitStates(checking.id, later.id, ["n"], "c");
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<Host />);
     await openReconcileFor(user, "Checking F");
     await startSession(user, "2020-02-15", "470.00");

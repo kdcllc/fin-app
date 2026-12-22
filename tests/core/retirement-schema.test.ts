@@ -118,7 +118,7 @@ describe("retirement schema (migration 0037)", () => {
       await insertLimit(2030, "ira", 123_456, 1); // a valid user row works
     });
 
-    it("rejects bad tag rows and duplicates", async () => {
+    it("F4: rejects bad tag rows (tax_year 1999 on both tables) and duplicates", async () => {
       const { accountId, txnId } = await fixture();
       const add = (table: string, kind: string, year = 2026) =>
         t.db.execute(
@@ -128,6 +128,7 @@ describe("retirement schema (migration 0037)", () => {
       await expect(add("retirement_contributions", "bogus")).rejects.toThrow();
       await expect(add("retirement_distributions", "bogus")).rejects.toThrow();
       await expect(add("retirement_contributions", "personal", 1999)).rejects.toThrow();
+      await expect(add("retirement_distributions", "rmd", 1999)).rejects.toThrow(); // F4
       await add("retirement_contributions", "personal");
       await expect(add("retirement_contributions", "employer")).rejects.toThrow();
       await add("retirement_distributions", "rmd");
@@ -179,7 +180,7 @@ describe("retirement schema (migration 0037)", () => {
   });
 
   describe("upgrade from version 36", () => {
-    it("keeps old rows and adds the new tables with 38 seeds", async () => {
+    it("F4: keeps old rows, the transactions row too, and adds the new tables with 38 seeds", async () => {
       const old = openTestDb({ upToVersion: 36 });
       try {
         const root = await old.db.select<{ id: number }>(
@@ -198,6 +199,7 @@ describe("retirement schema (migration 0037)", () => {
           [txn.lastInsertId, acct.lastInsertId],
         );
         const before = await old.db.select("SELECT * FROM splits");
+        const txnBefore = await old.db.select("SELECT * FROM transactions"); // F4
         const tablesBefore = (
           await old.db.select<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table'")
         ).map((r) => r.name);
@@ -206,6 +208,7 @@ describe("retirement schema (migration 0037)", () => {
         old.applyRemainingMigrations();
 
         expect(await old.db.select("SELECT * FROM splits")).toEqual(before);
+        expect(await old.db.select("SELECT * FROM transactions")).toEqual(txnBefore);
         const acctRows = await old.db.select<{ name: string }>(
           "SELECT name FROM accounts WHERE id = ?",
           [acct.lastInsertId],

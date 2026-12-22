@@ -2,7 +2,7 @@
  * Settings section: the yearly contribution limits (editable), the assumed tax rate, the birth year
  * used for catch-up and the HSA coverage per year. fin-app keeps records; it gives no tax advice.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, Field, InlineAlert, Select, TextInput } from "../../components";
 import {
   LIMIT_KINDS,
@@ -37,6 +37,9 @@ export function RetirementSettingsCard({ repos }: ModuleSlotProps) {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  // Rate and birth year do not depend on the year: only the first load fills them, so a year
+  // change keeps unsaved edits.
+  const personalLoaded = useRef(false);
 
   useEffect(() => {
     if (repos === undefined) return;
@@ -55,12 +58,15 @@ export function RetirementSettingsCard({ repos }: ModuleSlotProps) {
         setRows(new Map(limits.map((l) => [l.limit_kind, l])));
         setDrafts(Object.fromEntries(limits.map((l) => [l.limit_kind, moneyText(l.amount_cents)])));
         setSettings(loaded);
-        setRate(
-          loaded.assumedTaxRateBp === null
-            ? ""
-            : formatBp(loaded.assumedTaxRateBp).replace("%", ""),
-        );
-        setBirth(loaded.birthYear === null ? "" : String(loaded.birthYear));
+        if (!personalLoaded.current) {
+          personalLoaded.current = true;
+          setRate(
+            loaded.assumedTaxRateBp === null
+              ? ""
+              : formatBp(loaded.assumedTaxRateBp).replace("%", ""),
+          );
+          setBirth(loaded.birthYear === null ? "" : String(loaded.birthYear));
+        }
         setCoverage(loaded.hsaCoverage[String(chosen)] ?? "");
       } catch (e) {
         if (!cancelled) setLimitError(errorText(e));

@@ -32,7 +32,7 @@ import {
   type MetalValueBy,
   type WeightUnit,
 } from "./metal-types";
-import { metalProductValue, spotCommodity } from "./metal-valuation";
+import { loadMetalContext, spotCommodity } from "./metal-valuation";
 import { divRoundHalfAway } from "./money-math";
 
 const SPOT_NAMES: Readonly<Record<Metal, string>> = {
@@ -147,7 +147,7 @@ export async function createMetalProduct(
   return repos.withTransaction(async (tx) => {
     const commodity = await tx.commodities.create({
       kind: "metal",
-      name: input.name,
+      name: input.name.trim(),
       symbol: input.symbol ?? null,
       quantity_scale: 1,
       quote_source: "none",
@@ -204,7 +204,7 @@ export async function updateMetalProduct(
     const current = await tx.metalProducts.get(commodityId);
     if (current === null) throw new ValidationError("This commodity is not a metal product.");
     const commodity = await tx.commodities.update(commodityId, {
-      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.symbol !== undefined ? { symbol: patch.symbol } : {}),
       ...(patch.collectible !== undefined ? { collectible: patch.collectible } : {}),
     });
@@ -525,6 +525,17 @@ export async function metalLots(
   if (commodity === null) throw new ValidationError("This commodity no longer exists.");
   const product = await repos.metalProducts.get(commodity.id);
   const spot = product === null ? null : await spotCommodity(repos, product.metal);
+  return lotRows(repos, holdingAccountId, commodity, product, spot);
+}
+
+/** The lot rows of a holding whose commodity, product and spot are already loaded. */
+async function lotRows(
+  repos: Repositories,
+  holdingAccountId: number,
+  commodity: Commodity,
+  product: MetalProduct | null,
+  spot: Commodity | null,
+): Promise<MetalLotRow[]> {
   const out: MetalLotRow[] = [];
   for (const lot of await repos.lots.listByAccount(holdingAccountId)) {
     const assigned = await repos.lots.listAssignmentsByLot(lot.id);
@@ -657,6 +668,7 @@ async function positionOf(
   metal: Metal,
   asOf: string,
   locationName: string,
+  spots: ReadonlyMap<Metal, MetalSpotRow>,
 ): Promise<MetalPosition> {
   const base = {
     accountId: h.accountId,
@@ -683,15 +695,27 @@ async function positionOf(
       lotsWithoutSpot: 0,
     };
   }
-  const v = await metalProductValue(repos, {
-    commodity: h.commodity,
-    product,
-    quantity: h.quantity,
-    asOf,
-  });
+  // holdings() already valued the row; reuse its value and only derive the melt (no reload).
+  const spot = spots.get(product.metal);
+  const melt =
+    spot?.commodity != null && h.spotPrice != null
+      ? meltValueCents(
+          h.quantity,
+          h.commodity.quantity_scale,
+          product,
+          h.spotPrice.price,
+          spot.commodity.price_scale,
+        )
+      : null;
   let premium: number | null = null;
   let without = 0;
-  for (const lot of await metalLots(repos, h.accountId)) {
+  for (const lot of await lotRows(
+    repos,
+    h.accountId,
+    h.commodity,
+    product,
+    spot?.commodity ?? null,
+  )) {
     if (lot.piecesOpen <= 0) continue;
     if (lot.openPremiumCents === null) without += 1;
     else premium = (premium ?? 0) + lot.openPremiumCents;
@@ -699,9 +723,9 @@ async function positionOf(
   return {
     ...base,
     fineOunces: fineOunces(h.quantity, h.commodity.quantity_scale, product),
-    meltCents: v.meltCents,
-    valueCents: v.valueCents,
-    valuation: v.valuation,
+    meltCents: melt,
+    valueCents: h.marketValueCents,
+    valuation: h.valuation ?? null,
     ownPrice: await repos.prices.latest(h.commodity.id, asOf),
     premiumCents: premium,
     lotsWithoutSpot: without,
@@ -717,13 +741,15 @@ export async function metalsOverview(
   const accounts = await repos.ledger.listAccounts();
   const nameOf = new Map(accounts.map((a) => [a.id, a.name]));
 
+  const metalContext = await loadMetalContext(repos, new Set(products.keys()));
   const spots: MetalSpotRow[] = [];
   for (const metal of METALS) {
-    const commodity = await spotCommodity(repos, metal);
+    const commodity = await spotCommodity(repos, metal, metalContext);
     const price = commodity === null ? null : await repos.prices.latest(commodity.id, opts.today);
     spots.push({ metal, commodity, price });
   }
 
+  const spotByMetal = new Map(spots.map((r) => [r.metal, r] as const));
   const positions: MetalPosition[] = [];
   for (const h of await holdings(repos, { asOf: opts.today })) {
     if (h.quantity === 0 || h.commodity.kind !== "metal") continue;
@@ -731,7 +757,9 @@ export async function metalsOverview(
     const metal = product !== null ? product.metal : metalOfSpotSymbol(h.commodity.symbol);
     if (metal === null) continue;
     const locationName = h.brokerageId === null ? "" : (nameOf.get(h.brokerageId) ?? "");
-    positions.push(await positionOf(repos, h, product, metal, opts.today, locationName));
+    positions.push(
+      await positionOf(repos, h, product, metal, opts.today, locationName, spotByMetal),
+    );
   }
 
   const byMetal = METALS.flatMap((metal) => {

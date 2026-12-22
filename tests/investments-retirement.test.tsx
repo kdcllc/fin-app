@@ -4,7 +4,10 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import {
   contributionProgress,
+  addHolding,
   createBrokerageAccount,
+  localToday,
+  recordBuy,
   loadRetirementSettings,
   postTransaction,
   recordContribution,
@@ -18,6 +21,18 @@ import { RetirementSettingsCard } from "../src/modules/investments/RetirementSet
 import { WithdrawalDialog } from "../src/modules/investments/WithdrawalDialog";
 import { barWidth, wholePercent } from "../src/modules/investments/retirement-labels";
 import { openTestDb, type TestDb } from "./support/test-db";
+
+const rolloverStub = vi.hoisted(() => ({ result: null as unknown }));
+vi.mock("../src/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/core")>();
+  return {
+    ...actual,
+    recordRollover: (...args: Parameters<typeof actual.recordRollover>) =>
+      rolloverStub.result === null
+        ? actual.recordRollover(...args)
+        : Promise.resolve(rolloverStub.result),
+  };
+});
 
 // Invented account names, memos and amounts only (CLAUDE.md rule 6). Limits are read from the table.
 type User = ReturnType<typeof userEvent.setup>;
@@ -415,10 +430,160 @@ describe("Retirement settings", () => {
   });
 });
 
+describe("F10 / F11 / F12 / F13 follow-ups", () => {
+  it("F10: says '1 holding has no price' and 'N holdings have no price' at both spots", async () => {
+    const ira = await plan("Sample IRA", "traditional_ira");
+    const bank = await checking();
+    await postTransaction(t.repos.ledger, {
+      date: "2025-01-02",
+      splits: [
+        { account_id: bank.id, amount_cents: -100_000 },
+        { account_id: ira.cash.id, amount_cents: 100_000 },
+      ],
+    });
+    for (const [i, sym] of ["EXA", "EXB"].entries()) {
+      const c = await t.repos.commodities.create({
+        kind: "stock",
+        name: `Example ${sym}`,
+        symbol: sym,
+      });
+      const h = await addHolding(t.repos, ira.account.id, c.id);
+      await recordBuy(t.repos, {
+        holdingAccountId: h.id,
+        date: `2025-01-0${i + 3}`,
+        quantity: 1_000_000,
+        costCents: 1_000,
+      });
+      if (i === 0) {
+        cleanup();
+        render(<RetirementPage {...pageProps()} />);
+        await screen.findByText("1 holding has no price");
+        expect(
+          screen.getByText(/1 holding has no price and is left out of the values\./),
+        ).toBeTruthy();
+      }
+    }
+    cleanup();
+    render(<RetirementPage {...pageProps()} />);
+    await screen.findByText("2 holdings have no price");
+    expect(
+      screen.getByText(/2 holdings have no price and are left out of the values\./),
+    ).toBeTruthy();
+  });
+
+  it("F11: changing the limits year keeps unsaved rate and birth-year edits", async () => {
+    const user = userEvent.setup();
+    render(<RetirementSettingsCard repos={t.repos} />);
+    const rate = (await screen.findByLabelText(/^Assumed tax rate/)) as HTMLInputElement;
+    const birth = screen.getByLabelText(/^Birth year/) as HTMLInputElement;
+    const year = (await screen.findByLabelText("Tax year")) as HTMLSelectElement;
+    await waitFor(() => expect(year.value).not.toBe(""));
+    await user.type(rate, "19.5");
+    await user.type(birth, "1975");
+    const other = [...year.options].map((o) => o.value).find((v) => v !== year.value)!;
+    await user.selectOptions(year, other);
+    await waitFor(() => expect(year.value).toBe(other));
+    await screen.findByLabelText("IRA contributions amount");
+    await waitFor(() => expect(year.value).toBe(other));
+    expect(rate.value).toBe("19.5");
+    expect(birth.value).toBe("1975");
+  });
+
+  it("F12: a rollover save hands the core warnings to the page", async () => {
+    const user = userEvent.setup();
+    const a = await plan("Sample IRA", "traditional_ira");
+    await plan("Other IRA", "traditional_ira");
+    const choices = await Promise.all(
+      (await t.repos.ledger.listAccounts())
+        .filter((x) => x.placeholder && x.parent_id)
+        .map(async (x) => {
+          const d = (await t.repos.investmentAccounts.get(x.id))!;
+          return {
+            id: x.id,
+            name: x.name,
+            planType: d.retirement_type!,
+            treatment: d.tax_treatment,
+          };
+        }),
+    );
+    rolloverStub.result = { warnings: ["Invented rollover warning."] };
+    const onSaved = vi.fn();
+    try {
+      render(
+        <WithdrawalDialog
+          repos={t.repos}
+          accounts={choices}
+          target={{ mode: "rollover", accountId: a.account.id }}
+          onClose={() => undefined}
+          onSaved={onSaved}
+        />,
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Rollover" });
+      await fill(user, dialog, /^Amount/, "10");
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(onSaved).toHaveBeenCalledWith("Rollover recorded.", ["Invented rollover warning."]),
+      );
+    } finally {
+      rolloverStub.result = null;
+    }
+  });
+
+  it("F13: an HSA row says 'Catch-up if 55 or older'", async () => {
+    await createBrokerageAccount(t.repos, { name: "Sample HSA", kind: "hsa" });
+    render(<RetirementPage {...pageProps()} />);
+    await screen.findByRole("table", { name: /Contribution progress/ });
+    expect((await screen.findAllByText(/Catch-up if 55 or older/)).length).toBeGreaterThan(0);
+  });
+
+  it("F13: the page shows an edited limit", async () => {
+    const year = Number(localToday().slice(0, 4));
+    await plan("Sample IRA", "traditional_ira");
+    await t.repos.contributionLimits.set(year, "ira", 123_456);
+    render(<RetirementPage {...pageProps()} />);
+    const progress = await screen.findByRole("table", { name: `Contribution progress ${year}` });
+    const row = progress.querySelector('[data-group="ira"]') as HTMLElement;
+    expect(within(row).getAllByText("$1,234.56").length).toBeGreaterThan(0);
+  });
+
+  it("F13: the tax-treatment card shows the exact amount per treatment", async () => {
+    const bank = await checking();
+    const accounts = [
+      await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" }),
+      await plan("Sample IRA", "traditional_ira"),
+      await plan("Sample Roth", "roth_ira"),
+    ];
+    for (const [i, a] of accounts.entries()) {
+      await postTransaction(t.repos.ledger, {
+        date: "2025-01-02",
+        splits: [
+          { account_id: bank.id, amount_cents: -(i + 1) * 100_000 },
+          { account_id: a.cash.id, amount_cents: (i + 1) * 100_000 },
+        ],
+      });
+    }
+    render(<RetirementPage {...pageProps()} />);
+    const card = (await screen.findByRole("heading", { name: "By tax treatment" })).closest(
+      "section",
+    ) as HTMLElement;
+    for (const [label, amount] of [
+      ["Taxable", "$1,000.00"],
+      ["Tax-deferred", "$2,000.00"],
+      ["Tax-free", "$3,000.00"],
+      ["Total", "$6,000.00"],
+    ]) {
+      const stat = within(card).getByText(label).parentElement as HTMLElement;
+      expect(within(stat).getByText(amount)).toBeTruthy();
+    }
+  });
+});
+
 describe("percent helpers", () => {
   it("round half away from zero and cap the bar", () => {
     expect(wholePercent(10_050n)).toBe(101);
     expect(wholePercent(10_049n)).toBe(100);
+    expect(wholePercent(-10_050n)).toBe(-101);
+    expect(wholePercent(-10_049n)).toBe(-100);
     expect(barWidth(12_000n)).toBe(100);
     expect(barWidth(2_550n)).toBe(25.5);
   });

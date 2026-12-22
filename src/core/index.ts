@@ -730,7 +730,11 @@ export {
   INVESTMENT_FEES_PATH,
   INVESTMENT_INCOME_PATHS,
   addHolding,
+  brokerageRemoval,
+  closeBrokerageAccount,
   createBrokerageAccount,
+  defaultInvestmentTaxTreatment,
+  deleteBrokerageAccount,
   deleteInvestmentTransaction,
   holdingTerm,
   holdings,
@@ -911,6 +915,8 @@ export {
 } from "./metal-math";
 export { METAL_CATALOG, defaultProductName, formatMetalWeight } from "./metal-catalog";
 export type { MetalCatalogEntry } from "./metal-catalog";
+export { currentPrices } from "./current-prices";
+export type { CurrentPriceRow, CurrentPrices } from "./current-prices";
 export { metalProductValue, spotCommodity } from "./metal-valuation";
 export type { MetalProductValue } from "./metal-valuation";
 export {

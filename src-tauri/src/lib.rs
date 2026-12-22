@@ -220,6 +220,7 @@ pub fn run() {
                     pdf::set_resource_dir(dir.join("pdfium"));
                 }
             }
+            price_quotes::clear_retired_keys_in_background();
             #[cfg(desktop)]
             apply_window_layout(app.handle());
             let handle = app.handle().clone();

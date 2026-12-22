@@ -6,6 +6,7 @@ import {
   QUANTITY_SCALES,
   QUOTE_SOURCES,
   type Commodity,
+  type QuoteSource,
   type CommodityPatch,
   type NewCommodity,
 } from "../investment-types";
@@ -30,6 +31,9 @@ export interface CommoditiesRepo {
 
 const COLUMNS = `id, kind, symbol, name, exchange, cusip, quantity_scale, price_scale,
   quote_source, quote_symbol, collectible, archived, created_at`;
+
+/** Quote sources that fetch a live price (never allowed on a metal product, follow-up F10). */
+const LIVE_QUOTE_SOURCES: readonly QuoteSource[] = ["tiingo", "yahoo", "cnbc", "goldprice"];
 
 function trimOrNull(value: string | null | undefined): string | null {
   if (value === undefined || value === null) return null;
@@ -112,6 +116,17 @@ export function createCommoditiesRepo(db: Database): CommoditiesRepo {
     async update(id, patch) {
       validate(patch);
       const current = await mustGet(id);
+      if (patch.quote_source !== undefined && LIVE_QUOTE_SOURCES.includes(patch.quote_source)) {
+        const product = await db.select<{ one: number }>(
+          "SELECT 1 AS one FROM metal_products WHERE commodity_id = ?",
+          [id],
+        );
+        if (product.length > 0) {
+          throw new ValidationError(
+            "A metal product is valued from spot or your own price; it cannot use a live price source.",
+          );
+        }
+      }
       const changesScaleOrKind =
         (patch.quantity_scale !== undefined && patch.quantity_scale !== current.quantity_scale) ||
         (patch.price_scale !== undefined && patch.price_scale !== current.price_scale) ||

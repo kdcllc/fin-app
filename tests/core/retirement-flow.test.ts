@@ -371,6 +371,7 @@ describe("retirement flow", () => {
     // 10. Deleting the paycheck removes its tag and the 401(k) deferral progress.
     expect(await deleteTransaction(t.repos.ledger, paycheck.id)).toBe(true);
     expect(await t.repos.retirementTags.getForTransaction(paycheck.id)).toEqual({
+      date: "",
       contributions: [],
       distributions: [],
     });

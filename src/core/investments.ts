@@ -22,7 +22,7 @@
  * pick) and restored afterwards; a choice that no longer fits falls back to FIFO.
  */
 import type { LedgerAccount, NewSplit, NewTransaction, Split, Transaction } from "./entities";
-import { ForeignKeyViolationError, ValidationError } from "./errors";
+import { EntityInUseError, ForeignKeyViolationError, ValidationError } from "./errors";
 import type { Repositories } from "./index";
 import type {
   Commodity,
@@ -41,7 +41,7 @@ import {
   updateHoldingTransaction,
   type StaleGuardOptions,
 } from "./ledger";
-import { metalProductValue } from "./metal-valuation";
+import { loadMetalContext, metalProductValue, type MetalContext } from "./metal-valuation";
 import { divRoundHalfAway, valueCents } from "./money-math";
 
 // ---------------------------------------------------------------------------
@@ -153,10 +153,14 @@ export interface BrokerageAccount {
   details: InvestmentAccount;
 }
 
-function defaultTaxTreatment(input: BrokerageAccountInput): InvestmentTaxTreatment {
-  if (input.kind === "hsa") return "tax_free";
-  if (input.kind !== "retirement") return "taxable";
-  const type = input.retirementType ?? null;
+/** The tax treatment a new account of `kind` (and retirement type) gets by default. */
+export function defaultInvestmentTaxTreatment(
+  kind: InvestmentAccountKind,
+  retirementType: RetirementType | null | undefined,
+): InvestmentTaxTreatment {
+  if (kind === "hsa") return "tax_free";
+  if (kind !== "retirement") return "taxable";
+  const type = retirementType ?? null;
   if (type === "roth_401k" || type === "roth_ira" || type === "hsa") return "tax_free";
   return "tax_deferred";
 }
@@ -187,7 +191,8 @@ export async function createBrokerageAccount(
     const details = await tx.investmentAccounts.set(account.id, {
       kind: input.kind,
       retirement_type: input.retirementType ?? null,
-      tax_treatment: input.taxTreatment ?? defaultTaxTreatment(input),
+      tax_treatment:
+        input.taxTreatment ?? defaultInvestmentTaxTreatment(input.kind, input.retirementType),
       institution: input.institution ?? null,
       cost_basis_method: input.costBasisMethod ?? "fifo",
     });
@@ -2025,6 +2030,8 @@ export async function holdings(
   const metalProducts = new Map(
     (await repos.metalProducts.list()).map((p) => [p.commodity_id, p] as const),
   );
+  // Loaded once, on the first product row (follow-up F6).
+  let metalContext: MetalContext | undefined;
   for (const account of accounts) {
     if (account.commodity_id === undefined || account.commodity_id === null) continue;
     if (!within(account)) continue;
@@ -2042,11 +2049,13 @@ export async function holdings(
     const product =
       ctx.commodity.kind === "metal" ? metalProducts.get(ctx.commodity.id) : undefined;
     if (product !== undefined) {
+      metalContext ??= await loadMetalContext(repos, new Set(metalProducts.keys()));
       const v = await metalProductValue(repos, {
         commodity: ctx.commodity,
         product,
         quantity: units,
         asOf: opts.asOf,
+        context: metalContext,
       });
       const row: HoldingPosition = {
         accountId: account.id,
@@ -2079,4 +2088,102 @@ export async function holdings(
     });
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Removing a brokerage account (goal investments-polish, D10)
+// ---------------------------------------------------------------------------
+
+/** The brokerage account and every account under it, parents before children. */
+async function brokerageTree(repos: Repositories, id: number): Promise<LedgerAccount[]> {
+  if ((await repos.investmentAccounts.get(id)) === null) {
+    throw new ValidationError("This account is not an investment account.");
+  }
+  const all = await repos.ledger.listAccounts();
+  const root = all.find((a) => a.id === id);
+  if (root === undefined) throw new ValidationError("This account no longer exists.");
+  const tree: LedgerAccount[] = [root];
+  for (let i = 0; i < tree.length; i += 1) {
+    tree.push(...all.filter((a) => a.parent_id === tree[i].id));
+  }
+  return tree;
+}
+
+async function treeHasSplits(
+  repos: Repositories,
+  tree: readonly LedgerAccount[],
+): Promise<boolean> {
+  const ids = new Set(tree.map((a) => a.id));
+  return (await repos.ledger.sumSplitsByAccount()).some((row) => ids.has(row.account_id));
+}
+
+/** Which action applies: `delete` when nothing was ever posted to the brokerage, else `close`. */
+export async function brokerageRemoval(
+  repos: Repositories,
+  investmentAccountId: number,
+): Promise<"delete" | "close"> {
+  const tree = await brokerageTree(repos, investmentAccountId);
+  return (await treeHasSplits(repos, tree)) ? "close" : "delete";
+}
+
+/**
+ * Delete a brokerage that has no transactions: its details row, every child account and the
+ * parent, in one transaction. Refuses with `EntityInUseError` when any split references the tree.
+ */
+export async function deleteBrokerageAccount(
+  repos: Repositories,
+  investmentAccountId: number,
+): Promise<void> {
+  await repos.withTransaction(async (tx) => {
+    const tree = await brokerageTree(tx, investmentAccountId);
+    if (await treeHasSplits(tx, tree)) {
+      throw new EntityInUseError(
+        "This brokerage has transactions. Close it instead to keep its history.",
+      );
+    }
+    // A business deposit account link would block the delete (foreign key); refuse in plain words.
+    const treeIds = new Set(tree.map((a) => a.id));
+    for (const business of await tx.businesses.listBusinesses(true)) {
+      const linked = await tx.businesses.listDepositAccountIds(business.id);
+      if (linked.some((id) => treeIds.has(id))) {
+        throw new EntityInUseError(
+          "This brokerage's cash account is a business deposit account. Remove it there first.",
+        );
+      }
+    }
+    // Lots need an opening split (lots.open_split_id NOT NULL), so a tree with no splits has none.
+    await tx.investmentAccounts.delete(investmentAccountId);
+    // Children before parents; the ledger refuses (EntityInUseError) when a payee default,
+    // reconciliation or import still points at one of them.
+    for (const account of [...tree].reverse()) {
+      await tx.ledger.deleteAccount(account.id);
+    }
+  });
+}
+
+/**
+ * Close a brokerage that has history: archive the parent and every child. Refused while any
+ * account in the tree holds a position or the Cash account has a balance. Safe to repeat.
+ */
+export async function closeBrokerageAccount(
+  repos: Repositories,
+  investmentAccountId: number,
+): Promise<void> {
+  await repos.withTransaction(async (tx) => {
+    const tree = await brokerageTree(tx, investmentAccountId);
+    const open = (await holdings(tx, { accountId: investmentAccountId, asOf: "9999-12-31" })).some(
+      (h) => h.quantity !== 0,
+    );
+    // Cash accounts only: holding accounts carry cost basis, which the position check covers.
+    const ids = new Set(
+      tree.filter((a) => a.commodity_id === undefined || a.commodity_id === null).map((a) => a.id),
+    );
+    const cashLeft = (await tx.ledger.sumSplitsByAccount()).some(
+      (row) => ids.has(row.account_id) && row.balance_cents !== 0,
+    );
+    if (open || cashLeft) throw new EntityInUseError("Sell or move its holdings and cash first.");
+    for (const account of [...tree].reverse()) {
+      if (!account.archived) await tx.ledger.archiveAccount(account.id);
+    }
+  });
 }

@@ -613,15 +613,17 @@ fn goldprice_request(key: Option<&str>) -> Result<HttpGet, QuoteError> {
     Ok(HttpGet { url, headers })
 }
 
-/// The Yahoo symbol of a request symbol: the four metals go through their futures.
+/// The Yahoo symbol of a request symbol: uppercased. Metals arrive as their futures symbols
+/// (`GC=F`, `SI=F`, `PL=F`, `PA=F`); a ticker such as XAU is a plain security here.
 fn yahoo_symbol(symbol: &str) -> String {
-    match symbol {
-        "XAU" => "GC=F".to_string(),
-        "XAG" => "SI=F".to_string(),
-        "XPT" => "PL=F".to_string(),
-        "XPD" => "PA=F".to_string(),
-        other => other.to_ascii_uppercase(),
-    }
+    symbol.to_ascii_uppercase()
+}
+
+/// The only symbols with an `=` that Yahoo accepts: the four metal futures.
+const YAHOO_FUTURES: [&str; 4] = ["GC=F", "SI=F", "PL=F", "PA=F"];
+
+fn is_yahoo_future(symbol: &str) -> bool {
+    YAHOO_FUTURES.iter().any(|f| f.eq_ignore_ascii_case(symbol))
 }
 
 fn yahoo_request(symbol: &str) -> Result<HttpGet, QuoteError> {
@@ -674,7 +676,7 @@ fn validate_symbols(provider: Provider, symbols: &[String]) -> Result<Vec<String
     let invalid = || {
         QuoteError::with_message(
             ErrorCode::InvalidInput,
-            "Give 1 to 50 symbols: tickers of up to 16 letters, digits, dots or dashes, or the metals XAU, XAG, XPT and XPD.",
+            "Give 1 to 50 symbols: tickers of up to 16 letters, digits, dots or dashes, or the metals XAU, XAG, XPT and XPD (Yahoo: the futures GC=F, SI=F, PL=F and PA=F).",
         )
     };
     let mut out: Vec<String> = Vec::new();
@@ -683,7 +685,7 @@ fn validate_symbols(provider: Provider, symbols: &[String]) -> Result<Vec<String
             Provider::Goldprice => is_metal(s),
             Provider::Tiingo => valid_security(s),
             Provider::Cnbc => valid_security(s) && !is_metal(s),
-            Provider::Yahoo => is_metal(s) || valid_security(s),
+            Provider::Yahoo => is_yahoo_future(s) || valid_security(s),
         };
         if !ok {
             return Err(invalid());
@@ -877,7 +879,8 @@ fn parse_yahoo(symbol: &str, reply: &HttpReply, now: u64) -> Parsed {
         return Parsed::Fail(FailureCode::NotFound);
     };
     let meta = result.meta;
-    if meta.currency.as_deref() != Some("USD") {
+    // A response without a currency field is read as USD; an explicit other currency is refused.
+    if meta.currency.as_deref().is_some_and(|c| c != "USD") {
         return Parsed::Fail(FailureCode::NotAvailable);
     }
     let price = match read_price(meta.regular_market_price.as_deref()) {
@@ -935,6 +938,7 @@ fn parse_cnbc(
     let all = |code: FailureCode| Ok(symbols.iter().map(|_| Err(code)).collect());
     match reply.status {
         200 => {}
+        404 => return all(FailureCode::NotFound),
         429 => return Err(retry_until(reply.retry_after_secs, now)),
         _ => return all(FailureCode::BadResponse),
     }
@@ -968,7 +972,7 @@ fn parse_cnbc(
             if !code_zero {
                 return Err(FailureCode::NotFound);
             }
-            if item.currency_code.as_deref() != Some("USD") {
+            if item.currency_code.as_deref().is_some_and(|c| c != "USD") {
                 return Err(FailureCode::NotAvailable);
             }
             let price = match item.last.as_deref() {
@@ -1332,6 +1336,29 @@ async fn read_key(store: &Arc<dyn SecretStore>, provider: Provider) -> Result<Ke
         Err(StoreError::NoStore) => Ok(KeyRead::NoStore),
         Err(StoreError::Failed(_)) => Err(store_failed()),
     }
+}
+
+/// Password-store entries of price services that no longer exist: dev builds saved an Alpha
+/// Vantage key under this name (service `fin-app`) before the service was dropped.
+const RETIRED_KEY_ENTRIES: [&str; 1] = ["price-quotes.alphavantage"];
+
+/// Best-effort removal of the retired entries at app start. A missing entry is fine; any other
+/// failure is logged (without any value) and never stops the app.
+pub fn clear_retired_keys(store: &dyn SecretStore) {
+    for entry in RETIRED_KEY_ENTRIES {
+        match store.delete(entry) {
+            Ok(()) => {}
+            Err(StoreError::NoStore) => eprintln!("price keys: no password store; {entry} left"),
+            Err(StoreError::Failed(_)) => eprintln!("price keys: could not remove {entry}"),
+        }
+    }
+}
+
+/// `clear_retired_keys` on the system password store, off the start-up path.
+pub fn clear_retired_keys_in_background() {
+    let _ = std::thread::Builder::new()
+        .name("price-keys-cleanup".into())
+        .spawn(|| clear_retired_keys(&KeyringStore));
 }
 
 fn store_error(e: StoreError) -> QuoteError {
@@ -2507,17 +2534,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn yahoo_metals_go_through_futures_and_keep_the_asked_symbol() {
+    async fn yahoo_metal_futures_are_asked_as_given_and_keep_the_asked_symbol() {
         let rig = Rig::keyed(
             "yahoo-metals",
             FakeFetcher::new(|_| reply(200, &yahoo_ok())),
         );
         let r = rig
-            .fetch("yahoo", &["XAU", "XAG", "XPT", "XPD"], t0())
+            .fetch("yahoo", &["GC=F", "SI=F", "PL=F", "pa=f"], t0())
             .await
             .unwrap();
         let symbols: Vec<&str> = r.quotes.iter().map(|q| q.symbol.as_str()).collect();
-        assert_eq!(symbols, ["XAU", "XAG", "XPT", "XPD"]);
+        assert_eq!(symbols, ["GC=F", "SI=F", "PL=F", "pa=f"]);
         let sent = rig.fetcher.sent.lock().unwrap();
         let paths: Vec<&str> = sent.iter().map(|s| s.url.path()).collect();
         assert_eq!(
@@ -2584,6 +2611,53 @@ mod tests {
                 ("QRST".into(), FailureCode::NoPrice)
             ]
         );
+    }
+
+    #[test]
+    fn yahoo_symbol_only_uppercases() {
+        assert_eq!(yahoo_symbol("XAU"), "XAU");
+        assert_eq!(yahoo_symbol("gc=f"), "GC=F");
+        assert_eq!(yahoo_symbol("abcd"), "ABCD");
+    }
+
+    #[tokio::test]
+    async fn yahoo_a_ticker_named_like_a_metal_is_asked_as_that_ticker() {
+        let rig = Rig::keyed("yahoo-xau", FakeFetcher::new(|_| reply(200, &yahoo_ok())));
+        rig.fetch("yahoo", &["XAU"], t0()).await.unwrap();
+        let sent = rig.fetcher.sent.lock().unwrap();
+        assert_eq!(sent[0].url.path(), "/v8/finance/chart/XAU");
+    }
+
+    #[tokio::test]
+    async fn yahoo_futures_pass_validation_and_other_equals_symbols_are_refused() {
+        let rig = Rig::keyed("yahoo-eq", FakeFetcher::new(|_| reply(200, &yahoo_ok())));
+        let r = rig.fetch("yahoo", &["GC=F"], t0()).await.unwrap();
+        assert_eq!(r.quotes.len(), 1);
+        assert_eq!(
+            rig.fetcher.sent.lock().unwrap()[0].url.path(),
+            "/v8/finance/chart/GC=F"
+        );
+        let calls = rig.fetcher.calls();
+        for bad in ["X=Y", "GC=X", "GC=F=F", "=F"] {
+            let e = rig.fetch("yahoo", &[bad], t0()).await;
+            assert_eq!(code_of(&e), Some(ErrorCode::InvalidInput), "{bad}");
+        }
+        assert_eq!(rig.fetcher.calls(), calls, "refused before any request");
+        // The futures are Yahoo's alone.
+        for other in ["tiingo", "cnbc", "goldprice"] {
+            let e = rig.fetch(other, &["GC=F"], t0()).await;
+            assert_eq!(code_of(&e), Some(ErrorCode::InvalidInput), "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn yahoo_a_response_without_a_currency_is_read_as_usd() {
+        let body = yahoo_ok().replace("\"currency\":\"USD\",", "");
+        assert!(!body.contains("currency"), "precondition");
+        let rig = Rig::keyed("yahoo-nocur", FakeFetcher::new(move |_| reply(200, &body)));
+        let r = rig.fetch("yahoo", &["ABCD"], t0()).await.unwrap();
+        assert_eq!(r.quotes.len(), 1);
+        assert_eq!(r.quotes[0].price, "123.4567");
     }
 
     #[tokio::test]
@@ -2853,6 +2927,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cnbc_an_item_without_a_currency_is_read_as_usd_and_other_currencies_are_refused() {
+        let body = cnbc_wrap(&[
+            cnbc_item("ABCD", "7.5", "2026-12-18", "USD").replace(",\"currencyCode\":\"USD\"", ""),
+            cnbc_item("QRST", "7.5", "2026-12-18", "CAD"),
+        ]);
+        assert!(!body.contains("USD"), "precondition");
+        let rig = Rig::keyed("cnbc-nocur", FakeFetcher::new(move |_| reply(200, &body)));
+        let r = rig.fetch("cnbc", &["ABCD", "QRST"], t0()).await.unwrap();
+        assert_eq!(r.quotes.len(), 1);
+        assert_eq!(r.quotes[0].symbol, "ABCD");
+        assert_eq!(
+            failure_codes(&r),
+            vec![("QRST".into(), FailureCode::NotAvailable)]
+        );
+    }
+
+    #[tokio::test]
+    async fn cnbc_http_404_is_not_found_and_other_statuses_stay_bad_response() {
+        let rig = Rig::keyed("cnbc-404", FakeFetcher::new(|_| reply(404, "")));
+        let r = rig.fetch("cnbc", &["ABCD", "WXYZ"], t0()).await.unwrap();
+        assert_eq!(
+            failure_codes(&r),
+            vec![
+                ("ABCD".into(), FailureCode::NotFound),
+                ("WXYZ".into(), FailureCode::NotFound)
+            ]
+        );
+        let rig = Rig::keyed("cnbc-500", FakeFetcher::new(|_| reply(500, "")));
+        let r = rig.fetch("cnbc", &["ABCD"], t0()).await.unwrap();
+        assert_eq!(
+            failure_codes(&r),
+            vec![("ABCD".into(), FailureCode::BadResponse)]
+        );
+    }
+
+    #[test]
+    fn retired_alpha_vantage_key_is_removed_and_a_missing_one_is_fine() {
+        let store = MemoryStore::default();
+        store
+            .set("price-quotes.alphavantage", b"fixture-retired-key-0001")
+            .unwrap();
+        store
+            .set("price-quotes.tiingo", b"fixture-tiingo-key-0001")
+            .unwrap();
+        clear_retired_keys(&store);
+        assert_eq!(
+            store.keys(),
+            ["price-quotes.tiingo"],
+            "only the retired entry goes"
+        );
+        clear_retired_keys(&store); // already missing: still fine
+        assert_eq!(store.keys(), ["price-quotes.tiingo"]);
+    }
+
+    #[test]
+    fn retired_key_cleanup_never_fails_without_a_password_store() {
+        clear_retired_keys(&MemoryStore::unavailable());
+    }
+
+    #[tokio::test]
     async fn cnbc_takes_securities_only() {
         let rig = Rig::keyed("cnbc-metal", FakeFetcher::new(|_| reply(200, "{}")));
         let r = rig.fetch("cnbc", &["XAU"], t0()).await;
@@ -2875,7 +3009,7 @@ mod tests {
             .await
             .unwrap();
         rig.fetch("goldprice", &["XAU", "XAG"], t0()).await.unwrap();
-        rig.fetch("yahoo", &["ABCD", "XAU"], t0()).await.unwrap();
+        rig.fetch("yahoo", &["ABCD", "GC=F"], t0()).await.unwrap();
         rig.fetch("cnbc", &["ABCD", "WXYZ"], t0()).await.unwrap();
         let sent = rig.fetcher.sent.lock().unwrap();
         assert_eq!(sent.len(), 6);

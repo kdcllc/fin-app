@@ -85,7 +85,12 @@ export function fineFromGross(
   grossWeight: number,
   finenessPpm: number,
 ): { fine: number; rounded: boolean } {
-  const product = safeBig(grossWeight, "grossWeight") * safeBig(finenessPpm, "finenessPpm");
+  const gross = safeBig(grossWeight, "grossWeight");
+  const ppm = safeBig(finenessPpm, "finenessPpm");
+  if (gross <= 0n || ppm <= 0n) {
+    throw new ValidationError("Gross weight and fineness must be above zero.");
+  }
+  const product = gross * ppm;
   const fine = divRoundHalfAway(product, MILLION);
   if (fine === 0n) {
     throw new ValidationError("The fine weight works out to zero; check the weight and fineness.");

@@ -10,6 +10,7 @@ import {
   type LedgerAccount,
   type PriceSource,
 } from "../src/core";
+import { BookReadOnlyContext } from "../src/book-access";
 import { resetKeyChangesForTests } from "../src/price-quotes";
 import { InvestmentsSettingsCard } from "../src/modules/investments/InvestmentsSettingsCard";
 import { PortfolioCard } from "../src/modules/investments/PortfolioCard";
@@ -397,7 +398,7 @@ describe("Securities and prices with live prices", () => {
       .slice(1)
       .map((r) => within(r).getAllByRole("cell")[2].textContent);
     // A row from a source this version no longer has shows its raw id.
-    expect(sources).toEqual([OLD_SOURCE, "Yahoo Finance (futures)"]);
+    expect(sources).toEqual([OLD_SOURCE, "Yahoo Finance, futures"]);
   });
 
   it("defaults to Off while live prices are off", async () => {
@@ -561,14 +562,21 @@ describe("Portfolio with live prices", () => {
     });
   }
 
-  function renderPortfolio(onOpenPage = vi.fn()) {
+  /**
+   * These tests pin the refresh of the securities and metals they create; a writable book also
+   * tracks (and quotes) the four metal spots (D1, covered in investments-current-prices), so they
+   * render read-only-aware: `readOnly` true leaves the spots untracked.
+   */
+  function renderPortfolio(onOpenPage = vi.fn(), readOnly = true) {
     return render(
-      <PortfolioPage
-        repos={t.repos}
-        params={null}
-        onOpenPage={onOpenPage}
-        onModuleChanged={vi.fn()}
-      />,
+      <BookReadOnlyContext.Provider value={readOnly}>
+        <PortfolioPage
+          repos={t.repos}
+          params={null}
+          onOpenPage={onOpenPage}
+          onModuleChanged={vi.fn()}
+        />
+      </BookReadOnlyContext.Provider>,
     );
   }
 
@@ -728,8 +736,8 @@ describe("Portfolio with live prices", () => {
     expect(calls("price_quotes_fetch").length).toBeGreaterThan(0);
   });
 
-  it("names a futures fallback: a metal goldprice.dev cannot price comes from Yahoo Finance futures", async () => {
-    useClock();
+  /** Gold held with a chosen source; goldprice.dev answers `goldAnswers`, Yahoo Finance answers GC=F. */
+  async function goldBook(source: "goldprice" | "yahoo", goldBlockedUntil: string | null = null) {
     const b = await createBrokerageAccount(t.repos, {
       name: "Sample Brokerage",
       kind: "brokerage",
@@ -738,7 +746,7 @@ describe("Portfolio with live prices", () => {
       kind: "metal",
       name: "Gold coin",
       symbol: "XAU",
-      quote_source: "goldprice",
+      quote_source: source,
     });
     const holding = await addHolding(t.repos, b.account.id, gold.id);
     await recordBuy(t.repos, {
@@ -752,13 +760,23 @@ describe("Portfolio with live prices", () => {
       if (cmd === "price_quotes_key_status") {
         return { storeAvailable: true, keys: { tiingo: false, goldprice: false } };
       }
+      if (cmd === "price_quotes_usage") {
+        return { providers: [usageRow("goldprice", [], goldBlockedUntil)] };
+      }
       if (cmd === "price_quotes_fetch") {
         const provider = args?.provider as string;
         const ok = provider === "yahoo";
         return {
           provider,
           quotes: ok
-            ? [{ symbol: "XAU", price: "2650.5", date: "2026-12-18", asOf: "2026-12-19T02:00:00Z" }]
+            ? [
+                {
+                  symbol: "GC=F",
+                  price: "2650.5",
+                  date: "2026-12-18",
+                  asOf: "2026-12-19T02:00:00Z",
+                },
+              ]
             : [],
           failures: ok ? [] : [{ symbol: "XAU", code: "not_available", message: "No spot price." }],
           usage: usageRow(provider, []),
@@ -766,6 +784,11 @@ describe("Portfolio with live prices", () => {
       }
       return null;
     });
+  }
+
+  it("names a futures fallback: a metal goldprice.dev cannot price comes from Yahoo Finance futures", async () => {
+    useClock();
+    await goldBook("goldprice");
     renderPortfolio();
     const summary = await screen.findByRole("status", { name: "Price refresh" });
     await waitFor(() =>
@@ -776,7 +799,31 @@ describe("Portfolio with live prices", () => {
     expect(
       calls("price_quotes_fetch").map(([, a]) => (a as { provider: string }).provider),
     ).toEqual(["goldprice", "yahoo"]);
-    await waitFor(() => expect(row("XAU").textContent).toContain("(Yahoo Finance (futures))"));
+    await waitFor(() => expect(row("XAU").textContent).toContain("(Yahoo Finance, futures)"));
+  });
+
+  it("names Yahoo Finance as the reason when it is the chosen source (live F5)", async () => {
+    useClock();
+    await goldBook("yahoo");
+    renderPortfolio();
+    const summary = await screen.findByRole("status", { name: "Price refresh" });
+    await waitFor(() =>
+      expect(summary.textContent).toBe(
+        "Updated 1 price. Gold: futures price from Yahoo Finance (Yahoo Finance is the chosen source).",
+      ),
+    );
+  });
+
+  it("names goldprice.dev cooling down as the reason (live F5)", async () => {
+    useClock();
+    await goldBook("goldprice", "2026-12-19T09:30:00Z");
+    renderPortfolio();
+    const summary = await screen.findByRole("status", { name: "Price refresh" });
+    await waitFor(() =>
+      expect(summary.textContent).toBe(
+        "Updated 1 price. Gold: futures price from Yahoo Finance (goldprice.dev is cooling down).",
+      ),
+    );
   });
 
   it("with live prices off: no refresh, no button, no badges, no bridge calls", async () => {

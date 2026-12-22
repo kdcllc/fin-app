@@ -126,3 +126,62 @@ describe("metalProducts repository", () => {
     expect(await t.repos.metalProducts.get(a.id)).toBeNull();
   });
 });
+
+describe("metalProducts and commodities guards", () => {
+  let t: TestDb;
+  beforeEach(() => {
+    t = openTestDb();
+  });
+  afterEach(() => t.close());
+
+  const base: MetalProductInput = {
+    metal: "gold",
+    form: "coin",
+    fineness_ppm: 916700,
+    weight_unit: "troy_oz",
+    fine_weight: 1000000,
+  };
+  const make = (name: string) => t.repos.commodities.create({ kind: "metal", name });
+
+  it("F3: the 100-character limit counts characters, not UTF-16 units", async () => {
+    const c = await make("Sample Coin");
+    const hundred = "\u{1F600}".repeat(100);
+    expect((await t.repos.metalProducts.set(c.id, { ...base, series: hundred })).series).toBe(
+      hundred,
+    );
+    await expect(
+      t.repos.metalProducts.set(c.id, { ...base, series: hundred + "x" }),
+    ).rejects.toThrow(/at most 100 characters/);
+  });
+
+  it("F3: a gross weight that is not a safe integer gets its own message", async () => {
+    const c = await make("Sample Coin");
+    const err = await t.repos.metalProducts
+      .set(c.id, { ...base, gross_weight: 2 ** 53 })
+      .catch((e: unknown) => e as Error);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toMatch(/whole number/);
+    expect((err as Error).message).not.toMatch(/less than/);
+  });
+
+  it("F10: refuses every live quote source on a commodity that has a product", async () => {
+    const c = await make("Sample Coin");
+    await t.repos.metalProducts.set(c.id, base);
+    for (const source of ["tiingo", "yahoo", "cnbc", "goldprice"] as const) {
+      await expect(
+        t.repos.commodities.update(c.id, { quote_source: source }),
+        source,
+      ).rejects.toThrow(/cannot use a live price source/);
+    }
+    expect((await t.repos.commodities.update(c.id, { quote_source: "none" })).quote_source).toBe(
+      "none",
+    );
+  });
+
+  it("F10: a commodity without a product can still take a live source", async () => {
+    const c = await make("Sample Spot Like");
+    expect(
+      (await t.repos.commodities.update(c.id, { quote_source: "goldprice" })).quote_source,
+    ).toBe("goldprice");
+  });
+});

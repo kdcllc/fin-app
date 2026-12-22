@@ -120,6 +120,27 @@ describe("price-quotes commands against the shared fixture", () => {
     expect(typeof out.quotes[0].price).toBe("string");
   });
 
+  it("Yahoo and CNBC fetch results round-trip through the TS mapping unchanged", async () => {
+    const F = fixture.fetchResults;
+    for (const [provider, symbols] of [
+      ["yahoo", ["ABCD", "GC=F", "WXYZ"]],
+      ["cnbc", ["EFGH", "QRST", "WXYZ"]],
+    ] as const) {
+      invokeMock.mockReset();
+      invokeMock.mockResolvedValue(F[provider]);
+      const out = await priceQuotesFetch(provider, symbols);
+      expect(out).toEqual(F[provider]);
+      expect(onlyCall()).toEqual(["price_quotes_fetch", { provider, symbols }]);
+      expect(out.provider).toBe(provider);
+      // Prices stay decimal strings; nothing is turned into a float on the way.
+      expect(out.quotes.every((x) => typeof x.price === "string")).toBe(true);
+    }
+    // Yahoo carries a metal future by its futures symbol; CNBC reports a not_found failure.
+    expect(F.yahoo.quotes.find((x) => x.symbol === "GC=F")?.price).toBe("4100.5");
+    expect(F.cnbc.failures.find((f) => f.symbol === "WXYZ")?.code).toBe("not_found");
+    expect(F.yahoo.failures.map((f) => f.code)).toEqual(["not_found"]);
+  });
+
   it("price_quotes_usage takes no arguments and returns the fixture", async () => {
     invokeMock.mockResolvedValue(C.price_quotes_usage.result);
     const out = await priceQuotesUsage();
