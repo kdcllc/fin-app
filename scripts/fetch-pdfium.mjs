@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fetch the pinned PDFium shared library (bblanchon/pdfium-binaries) into src-tauri/pdfium/.
 // Usage: node scripts/fetch-pdfium.mjs [--target linux-x64|win-x64|mac-arm64|mac-x64]
-//                                      [--out <dir>] [--expect-sha256 <hex>]
+//                                      [--out <dir>] [--stamp-dir <dir>] [--expect-sha256 <hex>]
 //                                      [--soft] [--base-url <url>]
 // --soft: for automatic runs (npm postinstall, `npm run pdfium:dev` before `tauri dev`). It does
 //   nothing when CI is set (to anything but "", "0" or "false") or FIN_SKIP_PDFIUM=1, and any
@@ -9,7 +9,11 @@
 //   command and exits 0 instead of 1. Argument errors still exit 1.
 // --base-url: for tests only; replaces the release base URL the archive is fetched from. The
 //   pinned SHA-256 is still enforced for every base URL.
-// Node >= 20, no npm deps; extraction uses the system `tar`.
+// The archive's LICENSE is extracted next to the library (the folder is bundled whole). The
+//   install stamp is written outside that folder: src-tauri/target/pdfium-stamp/ by default, a
+//   sibling `<out>-stamp` directory when --out is given, or --stamp-dir.
+// Node >= 20, no npm deps; extraction uses the system `tar` (on Windows the OS bsdtar in
+//   %SystemRoot%\System32, because GNU tar from Git for Windows misreads `C:` paths).
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
@@ -22,7 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const TAG = "chromium/7543";
@@ -34,24 +38,28 @@ const TARGETS = {
     asset: "pdfium-linux-x64.tgz",
     sha256: "9329a3c4b19b3c8d0a93af5440f44be84e4bd879a204e47b1a7a160e96809da4",
     inner: "lib/libpdfium.so",
+    license: "LICENSE",
     lib: "libpdfium.so",
   },
   "win-x64": {
     asset: "pdfium-win-x64.tgz",
     sha256: "0b08b606792a6cc593426efdefc6622611bce446d9e0270743846956ea1554ca",
     inner: "bin/pdfium.dll",
+    license: "LICENSE",
     lib: "pdfium.dll",
   },
   "mac-arm64": {
     asset: "pdfium-mac-arm64.tgz",
     sha256: "41c269723b4711793de70ff34e65c00fa79907d6c023741837579e906b846faa",
     inner: "lib/libpdfium.dylib",
+    license: "LICENSE",
     lib: "libpdfium.dylib",
   },
   "mac-x64": {
     asset: "pdfium-mac-x64.tgz",
     sha256: "2510460ac106f14b884598a0da3f53a99e23d79512acf027c5e101c2bb2f26cb",
     inner: "lib/libpdfium.dylib",
+    license: "LICENSE",
     lib: "libpdfium.dylib",
   },
 };
@@ -74,7 +82,13 @@ function parseArgs(argv) {
   const opts = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--target" || a === "--out" || a === "--expect-sha256" || a === "--base-url") {
+    if (
+      a === "--target" ||
+      a === "--out" ||
+      a === "--stamp-dir" ||
+      a === "--expect-sha256" ||
+      a === "--base-url"
+    ) {
       const v = argv[++i];
       if (v === undefined) fail(`${a} needs a value`);
       opts[a.slice(2)] = v;
@@ -106,6 +120,15 @@ function softSkipReason(env) {
   return null;
 }
 
+/** The tar to run: the OS bsdtar on Windows (Git's GNU tar misreads `C:` paths), else `tar`. */
+function tarCommand(env = process.env, platform = process.platform) {
+  if (platform === "win32" && env.SystemRoot) {
+    const system = join(env.SystemRoot, "System32", "tar.exe");
+    if (existsSync(system)) return system;
+  }
+  return "tar";
+}
+
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
 const opts = parseArgs(process.argv.slice(2));
@@ -120,10 +143,17 @@ async function install() {
   const outDir = resolve(opts.out ?? join(root, "src-tauri", "pdfium"));
   const expected = (opts["expect-sha256"] ?? target.sha256).toLowerCase();
   const libPath = join(outDir, target.lib);
-  const stampPath = join(outDir, `${target.lib}.stamp.json`);
+  const licensePath = join(outDir, target.license);
+  const stampDir = resolve(
+    opts["stamp-dir"] ??
+      (opts.out
+        ? join(dirname(outDir), `${basename(outDir)}-stamp`)
+        : join(root, "src-tauri", "target", "pdfium-stamp")),
+  );
+  const stampPath = join(stampDir, `${target.lib}.stamp.json`);
 
   // Idempotence: skip when the library is present and matches the recorded hash for this pin.
-  if (existsSync(libPath) && existsSync(stampPath)) {
+  if (existsSync(libPath) && existsSync(licensePath) && existsSync(stampPath)) {
     try {
       const stamp = JSON.parse(readFileSync(stampPath, "utf8"));
       if (
@@ -167,13 +197,17 @@ async function install() {
     const archivePath = join(work, target.asset);
     writeFileSync(archivePath, archive);
     try {
-      execFileSync("tar", ["-xzf", archivePath, "-C", work, target.inner], { stdio: "pipe" });
+      execFileSync(tarCommand(), ["-xzf", archivePath, "-C", work, target.inner, target.license], {
+        stdio: "pipe",
+      });
     } catch (e) {
       stop(`tar extraction failed: ${errorMessage(e)}`);
     }
     mkdirSync(outDir, { recursive: true });
     copied = true;
     copyFileSync(join(work, target.inner), libPath);
+    copyFileSync(join(work, target.license), licensePath);
+    mkdirSync(stampDir, { recursive: true });
     // The stamp is written only after the library is copied, so a later run never skips a
     // partial install.
     writeFileSync(
@@ -192,7 +226,7 @@ async function install() {
     console.log(`fetch-pdfium: installed ${libPath}`);
   } catch (e) {
     if (copied) {
-      for (const p of [libPath, stampPath]) {
+      for (const p of [libPath, licensePath, stampPath]) {
         try {
           rmSync(p, { force: true });
         } catch {

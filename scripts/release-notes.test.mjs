@@ -108,7 +108,8 @@ describe("parseChangelog", () => {
   });
 
   test("text before the first section and non-version ## headings are not sections", () => {
-    const text = "# T\nintro\n## [1.0.0] - 2026-01-01\n- a\n## Notes\n- not a release\n## [0.1.0] - 2025-01-01\n- b\n";
+    const text =
+      "# T\nintro\n## [1.0.0] - 2026-01-01\n- a\n## Notes\n- not a release\n## [0.1.0] - 2025-01-01\n- b\n";
     const sections = parseChangelog(text);
     assert.deepEqual(
       sections.map((s) => [s.version, s.body]),
@@ -314,8 +315,22 @@ describe("real CHANGELOG.md", () => {
   const text = readFileSync(REAL_CHANGELOG, "utf8");
   const sections = parseChangelog(text);
   const released = [
-    "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.5.1", "0.6.0", "0.7.0", "0.8.0",
-    "0.9.0", "0.9.1", "0.9.2", "0.10.0", "0.11.0", "0.12.0", "0.13.0", "0.14.0",
+    "0.2.0",
+    "0.3.0",
+    "0.4.0",
+    "0.5.0",
+    "0.5.1",
+    "0.6.0",
+    "0.7.0",
+    "0.8.0",
+    "0.9.0",
+    "0.9.1",
+    "0.9.2",
+    "0.10.0",
+    "0.11.0",
+    "0.12.0",
+    "0.13.0",
+    "0.14.0",
   ];
 
   test("has at least 16 version sections", () => {

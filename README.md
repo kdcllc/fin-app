@@ -33,16 +33,16 @@ bring your history with you.
 
 ## What you can do
 
-| Area | Highlights |
-| --- | --- |
-| **Ledger** | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction |
-| **Import** | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates |
-| **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
-| **Reports** | Spending by category, payee, account and year, plus trends over time |
-| **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
-| **Ask** | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval |
-| **Help** | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module |
-| **Safety** | Automatic timestamped backups, restore, and an optional shared book on a network drive |
+| Area          | Highlights                                                                                                                                                                                                       |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ledger**    | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction                                                         |
+| **Import**    | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates              |
+| **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history                                                                                                                         |
+| **Reports**   | Spending by category, payee, account and year, plus trends over time                                                                                                                                             |
+| **Business**  | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
+| **Ask**       | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval     |
+| **Help**      | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module                                                                                                          |
+| **Safety**    | Automatic timestamped backups, restore, and an optional shared book on a network drive                                                                                                                           |
 
 ## Download and install
 
@@ -50,11 +50,11 @@ Installers for each release are on the
 [Releases page](https://github.com/kdcllc/fin-app/releases/latest). Pick the file for
 your system:
 
-| System | File to download |
-| --- | --- |
-| **Windows 10/11** | `fin-app_<version>_x64-setup.exe` (or the `.msi`) |
-| **macOS (Apple Silicon)** | `fin-app_<version>_aarch64.dmg` |
-| **Linux** | `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE) |
+| System                    | File to download                                                             |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| **Windows 10/11**         | `fin-app_<version>_x64-setup.exe` (or the `.msi`)                            |
+| **macOS (Apple Silicon)** | `fin-app_<version>_aarch64.dmg`                                              |
+| **Linux**                 | `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE) |
 
 The installers are not signed with a Windows or Apple certificate, so the first launch
 shows a warning:
