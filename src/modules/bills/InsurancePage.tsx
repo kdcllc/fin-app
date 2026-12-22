@@ -9,6 +9,8 @@ import { pagesReadText } from "./document-text";
 import { PolicyDetail } from "./PolicyDetail";
 import { PolicyForm } from "./PolicyForm";
 
+type OwnerFilter = "all" | "personal" | "business";
+
 type Mode = { kind: "none" } | { kind: "new" } | { kind: "edit"; policy: InsurancePolicy };
 
 function term(p: InsurancePolicy): string {
@@ -32,6 +34,7 @@ export function InsurancePage({ repos }: ModulePageProps) {
   const [policies, setPolicies] = useState<InsurancePolicy[]>([]);
   const [docs, setDocs] = useState<Record<number, InsuranceDocument[]>>({});
   const [payees, setPayees] = useState<Payee[]>([]);
+  const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>("all");
   const [selected, setSelected] = useState<number | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: "none" });
   const [error, setError] = useState<string | null>(null);
@@ -65,6 +68,9 @@ export function InsurancePage({ repos }: ModulePageProps) {
   }, [repos, tick, changes]);
 
   const current = policies.find((p) => p.id === selected) ?? null;
+  const shown = policies.filter((p) => ownerFilter === "all" || p.owner === ownerFilter);
+  const coversText = (p: InsurancePolicy): string =>
+    p.owner === "business" ? "Business" : "Personal";
 
   return (
     <section className="page insurance-page">
@@ -95,12 +101,28 @@ export function InsurancePage({ repos }: ModulePageProps) {
           }}
         />
       ) : null}
+      {policies.length > 0 ? (
+        <div role="group" aria-label="Show policies" className="entity-actions-cell">
+          {(["all", "personal", "business"] as const).map((f) => (
+            <Button
+              key={f}
+              size="sm"
+              variant={ownerFilter === f ? "primary" : undefined}
+              aria-pressed={ownerFilter === f}
+              onClick={() => setOwnerFilter(f)}
+            >
+              {f === "all" ? "All" : f === "personal" ? "Personal" : "Business"}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       {policies.length === 0 ? (
         <EmptyState title="No policies yet" description="Create a policy to store its documents." />
       ) : (
         <table className="insurance-table">
           <thead>
             <tr>
+              <th scope="col">Covers</th>
               <th scope="col">Insurer</th>
               <th scope="col">Policy</th>
               <th scope="col">Policy number</th>
@@ -113,8 +135,9 @@ export function InsurancePage({ repos }: ModulePageProps) {
             </tr>
           </thead>
           <tbody>
-            {policies.map((p) => (
+            {shown.map((p) => (
               <tr key={p.id} aria-selected={p.id === selected}>
+                <td>{coversText(p)}</td>
                 <td>{p.insurer}</td>
                 <td>{p.label}</td>
                 <td>{p.policy_number ?? ""}</td>

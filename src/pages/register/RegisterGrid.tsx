@@ -221,7 +221,11 @@ export function RegisterGrid({
             <th role="columnheader" scope="col">
               Memo
             </th>
-            <th role="columnheader" scope="col">
+            <th
+              role="columnheader"
+              scope="col"
+              title="The other side of the transaction: a category such as Groceries, or another account for a transfer. Left blank, it goes to Uncategorized."
+            >
               Transfer
             </th>
             <th role="columnheader" scope="col" className="register-r">

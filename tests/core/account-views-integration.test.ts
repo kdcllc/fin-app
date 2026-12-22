@@ -136,7 +136,7 @@ describe("account views: migration upgrade 13 -> 14", () => {
     t.applyRemainingMigrations();
 
     // Migration 25 only adds the nullable check_number column to transactions;
-    // migration 34 only adds nullable accounts.commodity_id and splits.quantity.
+    // migration 35 only adds nullable accounts.commodity_id and splits.quantity.
     expect(await snapshot()).toEqual({
       ...before,
       accounts: (before.accounts as object[]).map((row) => ({ ...row, commodity_id: null })),

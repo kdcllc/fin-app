@@ -54,8 +54,12 @@ export interface BillPaymentLink {
   created_at: string;
 }
 
+/** Whom a policy covers: the household or a business. */
+export type PolicyOwner = "personal" | "business";
+
 export interface InsurancePolicy {
   id: number;
+  owner: PolicyOwner;
   insurer: string;
   payee_id: number | null;
   label: string;
@@ -135,6 +139,8 @@ export interface BillFieldsUpdate {
 
 export interface NewInsurancePolicy {
   insurer: string;
+  /** Default `"personal"`. */
+  owner?: PolicyOwner;
   label: string;
   payee_id?: number | null;
   policy_number?: string | null;
@@ -174,6 +180,8 @@ export interface BillDocumentTarget {
   billId?: number | null;
   /** sha256 of the file; a bill that already holds it is chosen. */
   sha256?: string | null;
+  /** The user asked for a separate bill: always a new one (an identical file still wins). */
+  newBill?: boolean;
 }
 
 export type BillChoiceReason =
@@ -252,6 +260,8 @@ export interface BillForMatch {
   /** From the payment document, when present: preferred target. */
   payment_amount_cents?: number | null;
   payment_date?: string | null;
+  /** The bill's month `YYYY-MM`: the date window when the bill has no dates of its own. */
+  period?: string | null;
 }
 
 export interface BillMatchSuggestion {

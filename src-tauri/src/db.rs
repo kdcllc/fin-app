@@ -110,7 +110,11 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         33,
         include_str!("../migrations/0033_bills_per_statement.sql"),
     ),
-    (34, include_str!("../migrations/0034_investments.sql")),
+    (
+        34,
+        include_str!("../migrations/0034_insurance_policy_owner.sql"),
+    ),
+    (35, include_str!("../migrations/0035_investments.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1174,7 +1178,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0034).
+    /// Tables after all shipped migrations (0001–0035).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1346,7 +1350,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 34, "latest migration should be version 34");
+        assert_eq!(LATEST_VERSION, 35, "latest migration should be version 35");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),

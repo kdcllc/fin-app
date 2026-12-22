@@ -191,9 +191,11 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
 
   /** Bill status per payee and month; stays empty when the repos have no bills repository. */
   const [statuses, setStatuses] = useState<Map<number, BillMonthStatus>>(new Map());
-  const [billPanel, setBillPanel] = useState<(SelectedCell & { billId?: number | null }) | null>(
-    null,
-  );
+  const [billPanel, setBillPanel] = useState<
+    (SelectedCell & { billId?: number | null; payment?: BillPayGridCellPayment | null }) | null
+  >(null);
+  /** The bill each linked payment (transaction id) belongs to. */
+  const [billOfPayment, setBillOfPayment] = useState<Map<number, number>>(new Map());
   const [panelVersion, setPanelVersion] = useState(0);
   const [uploadTarget, setUploadTarget] = useState<UploadTarget | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -220,7 +222,11 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   const refreshStatuses = useCallback(async () => {
     if (!billsRepo) return [];
     try {
-      const list = await billsRepo.getStatusForYear(year, todayIso());
+      const [list, links] = await Promise.all([
+        billsRepo.getStatusForYear(year, todayIso()),
+        billsRepo.listLinks(),
+      ]);
+      setBillOfPayment(new Map(links.map((l) => [l.transaction_id, l.bill_id] as const)));
       setStatuses(
         new Map(list.flatMap((st) => (st.bill_id === null ? [] : [[st.bill_id, st] as const]))),
       );
@@ -228,6 +234,7 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     } catch {
       // Status markers are an extra: a failure here never blocks the payment grid.
       setStatuses(new Map());
+      setBillOfPayment(new Map());
       return [];
     }
   }, [billsRepo, year]);
@@ -297,6 +304,15 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     if (!selectedRow || !selectedCell) return null;
     return selectedRow.cells[selectedCell.month - 1] ?? null;
   }, [selectedRow, selectedCell]);
+
+  /** One payment of a cell with several: open the bill it is linked to, or offer to link it. */
+  function openPayment(payeeId: number, month: number, payment: BillPayGridCellPayment) {
+    selectCell(payeeId, month);
+    if (!billsRepo) return;
+    const billId = billOfPayment.get(payment.id) ?? null;
+    setBillPanel({ payeeId, month, billId, payment: billId === null ? payment : null });
+    setMatchAllOpen(false);
+  }
 
   function selectCell(payeeId: number, month: number) {
     setSelectedCell({ payeeId, month });
@@ -634,21 +650,52 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                         key={cell.month}
                         className={isSelected ? "bills-grid-cell--selected" : undefined}
                       >
-                        <button
-                          type="button"
-                          className="grid-cell-trigger"
-                          onClick={() => selectCell(row.payee_id, cell.month)}
-                          aria-pressed={isSelected}
-                          aria-label={`Open ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}`}
-                        >
-                          {cell.payments.length === 0 ? (
-                            <span className="bills-grid-none">-</span>
-                          ) : (
-                            cell.payments.map((payment) => (
-                              <PaymentLine key={payment.id} payment={payment} />
-                            ))
-                          )}
-                        </button>
+                        {cell.payments.length > 1 ? (
+                          <div
+                            className="grid-cell-trigger grid-cell-trigger--split"
+                            role="group"
+                            aria-label={`Payments ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}`}
+                          >
+                            {cell.payments.map((payment) => (
+                              <button
+                                key={payment.id}
+                                type="button"
+                                className="grid-cell-payment"
+                                aria-pressed={isSelected && billPanel?.payment?.id === payment.id}
+                                aria-label={`Open payment ${row.payee_name} ${payment.date} ${toAmountText(payment.amount_cents)}`}
+                                title="Open this payment's bill"
+                                onClick={() => openPayment(row.payee_id, cell.month, payment)}
+                              >
+                                <PaymentLine payment={payment} />
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              className="grid-cell-payment grid-cell-payment--all"
+                              aria-pressed={isSelected && !billPanel?.payment}
+                              aria-label={`Open ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}`}
+                              onClick={() => selectCell(row.payee_id, cell.month)}
+                            >
+                              All payments
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="grid-cell-trigger"
+                            onClick={() => selectCell(row.payee_id, cell.month)}
+                            aria-pressed={isSelected}
+                            aria-label={`Open ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}`}
+                          >
+                            {cell.payments.length === 0 ? (
+                              <span className="bills-grid-none">-</span>
+                            ) : (
+                              cell.payments.map((payment) => (
+                                <PaymentLine key={payment.id} payment={payment} />
+                              ))
+                            )}
+                          </button>
+                        )}
                         {(() => {
                           const monthBills = billsOfMonth(
                             statuses,
@@ -877,22 +924,26 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
 
       {billsRepo && billPanel && grid && (
         <BillMonthPanel
-          key={`${billPanel.payeeId}-${billPanel.month}-${billPanel.billId ?? "first"}-${year}-${panelVersion}`}
+          key={`${billPanel.payeeId}-${billPanel.month}-${billPanel.billId ?? "first"}-${billPanel.payment?.id ?? ""}-${year}-${panelVersion}`}
           repos={repos}
           payeeId={billPanel.payeeId}
           payeeName={grid.rows.find((r) => r.payee_id === billPanel.payeeId)?.payee_name ?? "Payee"}
           year={year}
           month={billPanel.month}
           billId={billPanel.billId ?? null}
+          payment={billPanel.payment ?? null}
           onChanged={billChanged}
           onNotice={(message) => setStatus(message)}
-          onUpload={() =>
+          onUpload={(billId) =>
             setUploadTarget({
               payeeId: billPanel.payeeId,
               month: billPanel.month,
-              billId: billPanel.billId ?? null,
+              billId: billId ?? billPanel.billId ?? null,
             })
           }
+          onOpenBill={(billId) => setBillPanel({ ...billPanel, billId })}
+          onPaymentLinked={(billId) => setBillPanel({ ...billPanel, billId, payment: null })}
+          onBillDeleted={() => setBillPanel({ ...billPanel, billId: null, payment: null })}
           onClose={() => setBillPanel(null)}
         />
       )}

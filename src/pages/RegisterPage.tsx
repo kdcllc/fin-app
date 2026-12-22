@@ -1040,6 +1040,7 @@ export function RegisterPage({
       firstColumn: columns.first,
       secondColumn: columns.second,
       checkColumn: showCheck,
+      uncategorizedId: accounts.find((a) => a.system_role === "uncategorized")?.id ?? null,
     });
     if (!result.ok) {
       setEntryError(target, {

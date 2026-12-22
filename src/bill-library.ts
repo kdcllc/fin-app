@@ -294,6 +294,8 @@ export interface StoreBillInput {
   documentFields?: { amountCents: number | null; docDate: string | null };
   /** The bill to attach a payment/other file to (a statement never uses it to overwrite). */
   billId?: number | null;
+  /** Start a separate bill for this file even though the month already has one. */
+  newBill?: boolean;
 }
 
 export interface StoreBillResult {
@@ -374,6 +376,7 @@ export async function storeBillDocument(
         amountCents: input.documentFields?.amountCents ?? null,
         billId: input.billId ?? null,
         sha256: archive.sha256,
+        newBill: input.newBill === true,
       });
       const { document, added } = await tx.bills.addDocument(bill.id, {
         kind: input.kind,
@@ -635,4 +638,85 @@ export async function indexLibraryInsuranceFile(
   const textWarning =
     text.error === undefined ? undefined : `The text of the PDF could not be read: ${text.error}`;
   return { added, pagesUnread: text.pagesUnread, warning: joinWarnings(textWarning, indexWarning) };
+}
+
+/**
+ * Move a payment link or a document off a bill onto another bill of the same payee and month,
+ * or onto a new bill (`"new"`). Used to separate two payments that landed on one bill.
+ * Returns the target bill and a warning when the index files could not be rewritten.
+ */
+export async function moveToBill(
+  repos: Repositories,
+  from: Bill,
+  target: number | "new",
+  items: { transactionIds?: readonly number[]; documentIds?: readonly number[] },
+): Promise<{ bill: Bill; warning?: string }> {
+  const bill = await repos.withTransaction(async (tx) => {
+    const to =
+      target === "new"
+        ? await tx.bills.createBill(from.payee_id, from.period)
+        : await tx.bills.getBill(target);
+    if (to === null) throw new Error("That bill no longer exists.");
+    await tx.bills.moveItems(from.id, to.id, items);
+    return to;
+  });
+  try {
+    await rewriteIndexes(repos);
+    return { bill };
+  } catch (e) {
+    return { bill, warning: `The index files could not be updated: ${messageOf(e)}` };
+  }
+}
+
+/**
+ * Link a payment (a ledger transaction) to a bill of its payee's month, or to a new bill
+ * (`"new"`), so each payment of a month can have its own bill and files.
+ */
+export async function linkPaymentToBill(
+  repos: Repositories,
+  target: number | "new",
+  month: { payeeId: number; period: string },
+  payment: { transactionId: number; amountCents: number },
+): Promise<{ bill: Bill; warning?: string }> {
+  const bill = await repos.withTransaction(async (tx) => {
+    const to =
+      target === "new"
+        ? await tx.bills.createBill(month.payeeId, month.period)
+        : await tx.bills.getBill(target);
+    if (to === null) throw new Error("That bill no longer exists.");
+    if (to.payee_id !== month.payeeId || to.period !== month.period) {
+      throw new Error("That bill belongs to another payee or month.");
+    }
+    await tx.bills.linkPayment(to.id, payment.transactionId, payment.amountCents, "manual");
+    return to;
+  });
+  try {
+    await rewriteIndexes(repos);
+    return { bill };
+  } catch (e) {
+    return { bill, warning: `The index files could not be updated: ${messageOf(e)}` };
+  }
+}
+
+/**
+ * Delete a bill: each of its documents first (their files leave the bills folder unless
+ * another document uses them), then the bill and its payment links. The payments' ledger
+ * transactions are not touched. Notes about files that stayed are returned.
+ */
+export async function deleteBillWithFiles(
+  repos: Repositories,
+  billId: number,
+): Promise<{ notes: string[] }> {
+  const notes: string[] = [];
+  for (const doc of await repos.bills.listDocuments(billId)) {
+    const result = await removeLibraryDocument(repos, "bill", doc);
+    if (result.fileNote) notes.push(`${doc.original_name}: ${result.fileNote}`);
+  }
+  if (!(await repos.bills.deleteBill(billId))) throw new Error("That bill no longer exists.");
+  try {
+    await rewriteIndexes(repos);
+  } catch (e) {
+    notes.push(`The index files could not be updated: ${messageOf(e)}`);
+  }
+  return { notes };
 }

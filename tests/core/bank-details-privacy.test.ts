@@ -86,6 +86,16 @@ beforeEach(async () => {
     return typeof value === "string" && value !== "" ? [value] : [];
   });
   const payee = await t.repos.payees.insert({ name: "Corner Store" });
+  const policy = await t.repos.insurance.createPolicy({ insurer: "Fabrikam", label: "Home" });
+  await t.repos.insurance.addDocument(policy.id, {
+    kind: "policy",
+    archived_path: "insurance/Fabrikam/Home/policy.pdf",
+    sha256: "f".repeat(64),
+    original_name: "policy.pdf",
+    source: "upload",
+    page_count: 1,
+    pages: [{ page_no: 1, text: "Coverage limit applies per occurrence." }],
+  });
   const food = await t.repos.ledger.insertAccount({
     name: "Food",
     type: "EXPENSE",
@@ -184,6 +194,7 @@ describe("bank details privacy: agent tools", () => {
     recurring_bills: {},
     bills_list: {},
     documents_search: { query: "x" },
+    documents_read_page: { file: "insurance/Fabrikam/Home/policy.pdf" },
     insurance_policies_list: {},
     receipts_list: {},
     receipts_prepare_record: {

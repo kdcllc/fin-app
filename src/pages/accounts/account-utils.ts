@@ -67,6 +67,15 @@ export const SUBTYPES_BY_TYPE: Partial<Record<AccountType, readonly AccountSubty
   LIABILITY: ["credit_card", "loan"],
 };
 
+/** One line on what an account of each type holds; shown under the Parent picker. */
+export const TYPE_HINTS: Record<AccountType, string> = {
+  ASSET: "Asset: money and things you own, such as checking, savings and cash.",
+  LIABILITY: "Liability: money you owe, such as credit cards and loans.",
+  INCOME: "Income: where money you earn comes from, such as salary or interest.",
+  EXPENSE: "Expense: a spending category, such as groceries or utilities.",
+  EQUITY: "Equity: opening balances and the book's net worth. Rarely needed.",
+};
+
 export const TYPE_LABELS: Record<AccountType, string> = {
   ASSET: "Asset",
   LIABILITY: "Liability",

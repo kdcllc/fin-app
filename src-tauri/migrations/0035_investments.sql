@@ -1,4 +1,4 @@
--- Migration 34 — investment schema (goal investments phase 1, task 01).
+-- Migration 35 — investment schema (goal investments phase 1, task 01).
 --
 -- Lets a book hold securities, metal products, investment account details,
 -- share quantities on splits, prices and tax lots. Every change is additive:

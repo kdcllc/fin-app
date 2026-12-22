@@ -480,7 +480,11 @@ export function BillUploadDialog({
           file: item.file,
           fields: ready.fields,
           documentFields: ready.documentFields,
-          billId: item.kind === "statement" || item.billId === "" ? null : Number(item.billId),
+          billId:
+            item.kind === "statement" || item.billId === "" || item.billId === "new"
+              ? null
+              : Number(item.billId),
+          newBill: item.kind !== "statement" && item.billId === "new",
         });
         saved.push(item.key);
         notes.push(
@@ -653,12 +657,13 @@ export function BillUploadDialog({
             <option value="other">{kindLabel("other")}</option>
           </Select>
         </Field>
-        {selected !== null && kind !== "statement" && monthEntries.length > 1 && (
+        {selected !== null && kind !== "statement" && monthEntries.length > 0 && (
           <Field label="Bill">
             <Select
               value={
-                selected.billId !== "" &&
-                monthEntries.some((e) => String(e.bill.id) === selected.billId)
+                selected.billId === "new" ||
+                (selected.billId !== "" &&
+                  monthEntries.some((e) => String(e.bill.id) === selected.billId))
                   ? selected.billId
                   : String(
                       chooseBillForDocument(monthEntries, {
@@ -674,6 +679,7 @@ export function BillUploadDialog({
                   {billOptionLabel(e)}
                 </option>
               ))}
+              <option value="new">A new bill (a separate payment this month)</option>
             </Select>
           </Field>
         )}

@@ -12,10 +12,19 @@ import {
   Field,
   InlineAlert,
   Money,
+  Select,
   TextInput,
 } from "../../components";
-import type { BillDocument, BillWithDetails, Repositories } from "../../core";
+import type {
+  BillDocument,
+  BillPayGridCellPayment,
+  BillWithDetails,
+  Repositories,
+} from "../../core";
 import {
+  deleteBillWithFiles,
+  linkPaymentToBill,
+  moveToBill,
   openLibraryFile,
   removeLibraryDocument,
   revealLibraryFile,
@@ -52,8 +61,22 @@ export interface BillMonthPanelProps {
   /** Called after any change so the grid can refresh its status markers. */
   onChanged: () => void;
   onNotice: (message: string) => void;
-  onUpload: () => void;
+  /** Upload a file to the bill shown (null when the month has no bill yet). */
+  onUpload: (billId: number | null) => void;
+  /** Show another bill of the same month. */
+  onOpenBill?: (billId: number) => void;
+  /** A payment clicked in the grid that no bill holds yet: the panel offers to link it. */
+  payment?: BillPayGridCellPayment | null;
+  /** The clicked payment was linked to this bill. */
+  onPaymentLinked?: (billId: number) => void;
+  /** The bill shown was deleted; the grid shows the month's next bill or closes the panel. */
+  onBillDeleted?: () => void;
   onClose: () => void;
+}
+
+/** Short name of one bill among the month's bills. */
+function billName(b: BillWithDetails, index: number): string {
+  return b.statement_date !== null ? `Bill of ${b.statement_date}` : `Bill ${index + 1}`;
 }
 
 export function BillMonthPanel({
@@ -66,10 +89,15 @@ export function BillMonthPanel({
   onChanged,
   onNotice,
   onUpload,
+  onOpenBill,
+  payment = null,
+  onPaymentLinked,
+  onBillDeleted,
   onClose,
 }: BillMonthPanelProps) {
   const period = periodOf(year, month);
   const [bill, setBill] = useState<BillWithDetails | null>(null);
+  const [monthBills, setMonthBills] = useState<BillWithDetails[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [links, setLinks] = useState<LinkView[]>([]);
   const [policyLabel, setPolicyLabel] = useState<string | null>(null);
@@ -82,6 +110,7 @@ export function BillMonthPanel({
   const [reviewed, setReviewed] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<BillDocument | null>(null);
   const [pendingUnlink, setPendingUnlink] = useState<LinkView | null>(null);
+  const [pendingDelete, setPendingDelete] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -93,6 +122,7 @@ export function BillMonthPanel({
         monthBills[0] ??
         null;
       setBill(found);
+      setMonthBills(monthBills);
       if (found === null) {
         setLinks([]);
         setPolicyLabel(null);
@@ -216,6 +246,84 @@ export function BillMonthPanel({
     }
   }
 
+  async function deleteBill() {
+    setPendingDelete(false);
+    if (bill === null) return;
+    try {
+      const { notes } = await deleteBillWithFiles(repos, bill.id);
+      onNotice(["Bill deleted.", ...notes].join(" "));
+      onChanged();
+      if (onBillDeleted) onBillDeleted();
+      else await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  /** Link the payment clicked in the grid to the bill shown or to a new bill. */
+  async function linkClicked(target: number | "new") {
+    if (payment === null) return;
+    try {
+      const result = await linkPaymentToBill(
+        repos,
+        target,
+        { payeeId, period },
+        { transactionId: payment.id, amountCents: Math.abs(payment.amount_cents) },
+      );
+      onNotice(
+        `Payment of ${payment.date} linked to ${target === "new" ? "a new bill" : "this bill"}.${
+          result.warning ? ` ${result.warning}` : ""
+        }`,
+      );
+      onChanged();
+      onPaymentLinked?.(result.bill.id);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  /** Move one payment or document to another bill of the month, or to a new one. */
+  async function move(
+    value: string,
+    items: { transactionIds?: number[]; documentIds?: number[] },
+    what: string,
+  ) {
+    if (bill === null || value === "") return;
+    try {
+      const target = value === "new" ? "new" : Number(value);
+      const result = await moveToBill(repos, bill, target, items);
+      onNotice(
+        `${what} moved to ${value === "new" ? "a new bill" : "the other bill"} for this month.${
+          result.warning ? ` ${result.warning}` : ""
+        }`,
+      );
+      await changed();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  const otherBills = monthBills
+    .map((b, index) => ({ b, name: billName(b, index) }))
+    .filter(({ b }) => b.id !== bill?.id);
+  /** Moving makes sense when this bill holds more than one item or the month has more bills. */
+  const canMove =
+    bill !== null && (otherBills.length > 0 || links.length + bill.documents.length > 1);
+
+  function moveSelect(label: string, onPick: (value: string) => void) {
+    return (
+      <Select aria-label={label} value="" onChange={(e) => onPick(e.currentTarget.value)}>
+        <option value="">Move to…</option>
+        {otherBills.map(({ b, name }) => (
+          <option key={b.id} value={String(b.id)}>
+            {name}
+          </option>
+        ))}
+        <option value="new">A new bill</option>
+      </Select>
+    );
+  }
+
   async function fileAction(action: "open" | "reveal", doc: BillDocument) {
     try {
       if (action === "open") await openLibraryFile(doc.archived_path);
@@ -235,7 +343,7 @@ export function BillMonthPanel({
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onUpload}>Upload file</Button>
+          <Button onClick={() => onUpload(bill?.id ?? null)}>Upload file</Button>
           <Button onClick={onClose}>Close</Button>
         </>
       }
@@ -248,6 +356,45 @@ export function BillMonthPanel({
         )}
         {loaded && bill === null && (
           <p className="muted">No bill for this month yet. Upload a statement or payment file.</p>
+        )}
+        {payment !== null && loaded && (
+          <InlineAlert tone="info">
+            <span>
+              The payment of {payment.date} (<Money cents={Math.abs(payment.amount_cents)} />) is
+              not linked to a bill yet. Link it to give it its own bill and files.
+            </span>{" "}
+            <span className="entity-actions-cell">
+              {bill !== null && (
+                <Button size="sm" onClick={() => void linkClicked(bill.id)}>
+                  Link to this bill
+                </Button>
+              )}
+              <Button size="sm" variant="primary" onClick={() => void linkClicked("new")}>
+                Link to a new bill
+              </Button>
+            </span>
+          </InlineAlert>
+        )}
+        {monthBills.length > 1 && bill !== null && (
+          <div className="entity-actions-cell" role="group" aria-label="Bills this month">
+            {monthBills.map((b, index) => (
+              <Button
+                key={b.id}
+                size="sm"
+                variant={b.id === bill.id ? "primary" : undefined}
+                aria-pressed={b.id === bill.id}
+                onClick={() => (b.id === bill.id ? undefined : onOpenBill?.(b.id))}
+              >
+                {billName(b, index)}
+              </Button>
+            ))}
+          </div>
+        )}
+        {canMove && (
+          <p className="muted">
+            Two separate payments on one bill? Use Move to on a payment or file to give it its own
+            bill.
+          </p>
         )}
         {bill !== null && (
           <>
@@ -298,7 +445,12 @@ export function BillMonthPanel({
                   <dd>{bill.notes ?? "None"}</dd>
                 </div>
                 <div>
-                  <Button onClick={beginEdit}>Edit bill</Button>
+                  <div className="entity-actions-cell">
+                    <Button onClick={beginEdit}>Edit bill</Button>
+                    <Button variant="danger" onClick={() => setPendingDelete(true)}>
+                      Delete bill
+                    </Button>
+                  </div>
                 </div>
               </dl>
             ) : (
@@ -342,13 +494,20 @@ export function BillMonthPanel({
                     <span>
                       {l.date} - {l.account} - <Money cents={l.amount_cents} />
                     </span>
-                    <Button
-                      size="sm"
-                      aria-label={`Unlink payment ${l.date}`}
-                      onClick={() => setPendingUnlink(l)}
-                    >
-                      Unlink
-                    </Button>
+                    <div className="entity-actions-cell">
+                      {canMove &&
+                        moveSelect(
+                          `Move payment ${l.date}`,
+                          (v) => void move(v, { transactionIds: [l.transaction_id] }, "Payment"),
+                        )}
+                      <Button
+                        size="sm"
+                        aria-label={`Unlink payment ${l.date}`}
+                        onClick={() => setPendingUnlink(l)}
+                      >
+                        Unlink
+                      </Button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -377,6 +536,11 @@ export function BillMonthPanel({
                       </div>
                     </div>
                     <div className="entity-actions-cell">
+                      {canMove &&
+                        moveSelect(
+                          `Move ${doc.original_name}`,
+                          (v) => void move(v, { documentIds: [doc.id] }, doc.original_name),
+                        )}
                       <Button
                         size="sm"
                         aria-label={`Open ${doc.original_name}`}
@@ -421,6 +585,27 @@ export function BillMonthPanel({
             if (pendingRemove) void removeDocument(pendingRemove);
           }}
           onCancel={() => setPendingRemove(null)}
+        />
+        <ConfirmDialog
+          open={pendingDelete && bill !== null}
+          title="Delete bill"
+          message={
+            bill === null
+              ? ""
+              : `Delete this ${title} bill?${
+                  bill.documents.length > 0
+                    ? ` Its ${bill.documents.length === 1 ? "file is" : `${bill.documents.length} files are`} deleted from the bills folder too.`
+                    : ""
+                }${
+                  links.length > 0
+                    ? ` ${links.length === 1 ? "Its payment is" : "Its payments are"} unlinked; the transactions stay in your books.`
+                    : ""
+                } This cannot be undone.`
+          }
+          confirmLabel="Delete bill"
+          tone="danger"
+          onConfirm={() => void deleteBill()}
+          onCancel={() => setPendingDelete(false)}
         />
         <ConfirmDialog
           open={pendingUnlink !== null}

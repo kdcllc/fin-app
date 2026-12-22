@@ -35,7 +35,7 @@ describe("migration 0027", () => {
 
     t.applyRemainingMigrations();
 
-    // Migration 34 adds only the nullable accounts.commodity_id and splits.quantity.
+    // Migration 35 adds only the nullable accounts.commodity_id and splits.quantity.
     expect(await snapshot()).toEqual({
       ...before,
       accounts: (before.accounts as object[]).map((row) => ({ ...row, commodity_id: null })),

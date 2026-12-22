@@ -1,5 +1,6 @@
 /** Loads match suggestions and transaction details for the Bills UI; data access via core repos only. */
 import {
+  statementNameKey,
   suggestBillMatches,
   type BillForMatch,
   type BillMatchSuggestion,
@@ -24,7 +25,13 @@ function shiftDays(iso: string, days: number): string {
 /** Date window that covers every given bill's dates plus slack on both sides. */
 export function matchWindow(bills: readonly BillForMatch[]): { from: string; to: string } {
   const dates = bills
-    .flatMap((b) => [b.due_date, b.statement_date, b.payment_date ?? null])
+    .flatMap((b) => [
+      b.due_date,
+      b.statement_date,
+      b.payment_date ?? null,
+      // A bill with only its month still needs that month (and the next) in the window.
+      b.period ? `${b.period}-01` : null,
+    ])
     .filter((d): d is string => d !== null && d !== "")
     .sort();
   if (dates.length === 0) {
@@ -91,8 +98,87 @@ export interface ManualCandidate {
   transaction_id: number;
   date: string;
   account: string;
+  payee_id: number | null;
   payee: string;
+  memo: string;
   amount_cents: number;
+}
+
+/** Date ranges the manual picker offers. */
+export type ManualRange = "bill" | "3m" | "12m" | "custom";
+
+function monthBounds(period: string): { first: string; last: string } {
+  const [y, m] = period.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  return { first: `${period}-01`, last };
+}
+
+/**
+ * The window of a preset around a bill: its dates when set, else its month. "bill" is the
+ * month (or statement-to-due span) with a little slack; "3m" and "12m" reach further back.
+ */
+export function manualWindow(
+  bill: { period: string; due_date: string | null; statement_date: string | null },
+  range: Exclude<ManualRange, "custom">,
+): { from: string; to: string } {
+  const month = monthBounds(bill.period);
+  const start = bill.statement_date ?? bill.due_date ?? month.first;
+  const end = bill.due_date ?? bill.statement_date ?? month.last;
+  const lo = start < end ? start : end;
+  const hi = start < end ? end : start;
+  if (range === "bill") return { from: shiftDays(lo, -10), to: shiftDays(hi, 20) };
+  if (range === "3m") return { from: shiftDays(lo, -60), to: shiftDays(hi, 30) };
+  return { from: shiftDays(lo, -365), to: shiftDays(hi, 30) };
+}
+
+const plain = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/** True when the row is (probably) a payment to the bill's payee. */
+export function isBillPayee(
+  row: ManualCandidate,
+  bill: { payee_id: number; payee_name: string },
+): boolean {
+  if (row.payee_id !== null && row.payee_id === bill.payee_id) return true;
+  const key = statementNameKey(bill.payee_name);
+  if (key !== null && row.payee !== "" && statementNameKey(row.payee) === key) return true;
+  // A transaction with no payee yet: its memo may still name the payee.
+  const name = plain(bill.payee_name);
+  return row.payee_id === null && name !== "" && plain(row.memo).includes(name);
+}
+
+/**
+ * The rows to show: the bill's payee only (unless `allPayees`), then the search text over
+ * payee, memo, account and amount. An amount equal to the bill's amount due comes first,
+ * then by date nearest the bill.
+ */
+export function filterManualCandidates(
+  rows: readonly ManualCandidate[],
+  bill: { payee_id: number; payee_name: string; amount_due_cents: number | null; anchor: string },
+  opts: { allPayees: boolean; search: string },
+): ManualCandidate[] {
+  const words = plain(opts.search).split(" ").filter(Boolean);
+  const anchorDay = Date.parse(`${bill.anchor}T00:00:00Z`);
+  const distance = (r: ManualCandidate): number =>
+    Math.abs(Date.parse(`${r.date}T00:00:00Z`) - anchorDay);
+  return rows
+    .filter((r) => opts.allPayees || isBillPayee(r, bill))
+    .filter((r) => {
+      if (words.length === 0) return true;
+      const amount = (r.amount_cents / 100).toFixed(2);
+      const text = `${plain(r.payee)} ${plain(r.memo)} ${plain(r.account)} ${amount} ${r.date}`;
+      return words.every((w) => text.includes(w));
+    })
+    .sort(
+      (a, b) =>
+        Number(b.amount_cents === bill.amount_due_cents) -
+          Number(a.amount_cents === bill.amount_due_cents) ||
+        distance(a) - distance(b) ||
+        a.transaction_id - b.transaction_id,
+    );
 }
 
 /**
@@ -122,7 +208,9 @@ export async function loadManualCandidates(
         transaction_id: s.transaction_id,
         date: s.date,
         account: account.name,
+        payee_id: s.payee_id,
         payee: s.payee_id === null ? "" : (payeeName.get(s.payee_id) ?? ""),
+        memo: s.transaction_memo ?? s.split_memo ?? "",
         amount_cents: -s.amount_cents,
       });
     }

@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from "react";
 import { Button, DateInput, Field, InlineAlert, Select, TextInput } from "../../components";
 import { rewriteIndexes } from "../../bill-library";
-import type { InsurancePolicy, Payee, Repositories } from "../../core";
+import type { InsurancePolicy, Payee, PolicyOwner, Repositories } from "../../core";
 
 export interface PolicyFormProps {
   repos: Repositories;
@@ -14,6 +14,7 @@ export interface PolicyFormProps {
 }
 
 export function PolicyForm({ repos, policy, payees, onSaved, onCancel }: PolicyFormProps) {
+  const [owner, setOwner] = useState<PolicyOwner>(policy?.owner ?? "personal");
   const [insurer, setInsurer] = useState(policy?.insurer ?? "");
   const [label, setLabel] = useState(policy?.label ?? "");
   const [number, setNumber] = useState(policy?.policy_number ?? "");
@@ -37,6 +38,7 @@ export function PolicyForm({ repos, policy, payees, onSaved, onCancel }: PolicyF
         term_start: start === "" ? null : start,
         term_end: end === "" ? null : end,
         payee_id: payeeId === "" ? null : Number(payeeId),
+        owner,
       };
       const saved =
         policy === null
@@ -58,6 +60,15 @@ export function PolicyForm({ repos, policy, payees, onSaved, onCancel }: PolicyF
 
   return (
     <form className="insurance-form" onSubmit={(e) => void submit(e)} aria-label="Policy">
+      <Field
+        label="Covers"
+        hint="Personal: home, auto, life, health. Business: a business you own."
+      >
+        <Select value={owner} onChange={(e) => setOwner(e.target.value as PolicyOwner)}>
+          <option value="personal">Personal</option>
+          <option value="business">Business</option>
+        </Select>
+      </Field>
       <Field label="Insurer" required>
         <TextInput value={insurer} onChange={(e) => setInsurer(e.target.value)} />
       </Field>

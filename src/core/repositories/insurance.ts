@@ -13,6 +13,7 @@ import { insertDocumentPages } from "./bills";
 const KINDS = new Set(["declarations", "policy", "endorsement", "other"]);
 const SOURCES = new Set(["upload", "sync"]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const OWNERS = new Set(["personal", "business"]);
 
 function assertDate(value: string | null | undefined, label: string): void {
   if (value !== null && value !== undefined && !ISO_DATE.test(value)) {
@@ -57,6 +58,9 @@ export function createInsuranceRepo(db: Database): InsuranceRepo {
     }
     assertDate(p.term_start, "Term start");
     assertDate(p.term_end, "Term end");
+    if (p.owner !== undefined && !OWNERS.has(p.owner)) {
+      throw new ValidationError(`Unknown policy owner: ${String(p.owner)}.`);
+    }
   }
 
   return {
@@ -65,8 +69,8 @@ export function createInsuranceRepo(db: Database): InsuranceRepo {
       if (policy.insurer.trim() === "") throw new ValidationError("Insurer is required.");
       const result = await db.execute(
         `INSERT INTO insurance_policies
-           (insurer, payee_id, label, policy_number, term_start, term_end, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+           (insurer, payee_id, label, policy_number, term_start, term_end, notes, owner)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           policy.insurer.trim(),
           policy.payee_id ?? null,
@@ -75,6 +79,7 @@ export function createInsuranceRepo(db: Database): InsuranceRepo {
           policy.term_start ?? null,
           policy.term_end ?? null,
           policy.notes ?? null,
+          policy.owner ?? "personal",
         ],
       );
       const created = await getPolicy(result.lastInsertId);
@@ -99,6 +104,7 @@ export function createInsuranceRepo(db: Database): InsuranceRepo {
       add("term_start", patch.term_start);
       add("term_end", patch.term_end);
       add("notes", patch.notes);
+      add("owner", patch.owner);
       if (sets.length > 0) {
         await db.execute(`UPDATE insurance_policies SET ${sets.join(", ")} WHERE id = ?`, [
           ...params,
@@ -112,7 +118,7 @@ export function createInsuranceRepo(db: Database): InsuranceRepo {
 
     listPolicies() {
       return db.select<InsurancePolicy>(
-        "SELECT * FROM insurance_policies ORDER BY insurer, label, term_start, id",
+        "SELECT * FROM insurance_policies ORDER BY owner DESC, insurer, label, term_start, id",
       );
     },
 
