@@ -263,3 +263,43 @@ describe("separating two payments on one bill", () => {
     );
   });
 });
+
+describe("one payment at a time in a cell with several", () => {
+  // Fails if a cell with two payments can only be opened as a whole: each payment must open
+  // on its own and be linkable to a bill of its own.
+  it("opens one payment and links it to a new bill", async () => {
+    const user = userEvent.setup();
+    const bank = await t.repos.accounts.insert({ name: "Invented Bank", kind: "checking" });
+    const base = { payee_id: payeeId, account_id: bank.id, category_id: null, memo: null };
+    await t.repos.payments.insert({
+      ...base,
+      date: "2026-11-08",
+      amount_cents: 7001,
+      source: "manual",
+    });
+    const second = await t.repos.payments.insert({
+      ...base,
+      date: "2026-11-21",
+      amount_cents: 2002,
+      source: "manual",
+    });
+    render(<BillsGridPage repos={t.repos} initialYear={YEAR} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Open payment Lumen Satellite 2026-11-21 20.02" }),
+    );
+    const panel = await screen.findByRole("dialog", {
+      name: `Bill: Lumen Satellite - November ${YEAR}`,
+    });
+    expect(await within(panel).findByText(/not linked to a bill yet/)).toBeTruthy();
+    await user.click(within(panel).getByRole("button", { name: "Link to a new bill" }));
+    await vi.waitFor(async () => {
+      const links = await t.repos.bills.listLinks();
+      expect(links.map((l) => l.transaction_id)).toEqual([second.id]);
+    });
+    const [link] = await t.repos.bills.listLinks();
+    expect([firstId, secondId]).not.toContain(link.bill_id);
+    expect(
+      screen.getByRole("button", { name: `Open Lumen Satellite November ${YEAR}` }),
+    ).toBeTruthy();
+  });
+});

@@ -12,6 +12,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 
 ### Fixes
 - **Separate payments to one payee in the same month.** A payment file always joined the month's existing bill, so two separate payments and their files ended up on one bill. When you upload a payment, **Bill** now offers **A new bill**. On a bill that already holds both, open it and use **Move to** next to a payment or file to give it a bill of its own or move it to another bill of the month. When a month has several bills, buttons at the top of the bill switch between them, and **Upload file** adds to the bill shown.
+- **Click one payment at a time on Bills.** When a month's cell holds several payments, each payment is now its own link. Clicking one opens the bill it belongs to; a payment that no bill holds yet opens with **Link to this bill** and **Link to a new bill**, so each payment gets its own bill and files. **All payments** under them opens the whole cell as before.
 - **A blank Transfer no longer blocks saving.** In the register, a row with no **Transfer** is now saved to **Uncategorized**, so you can sort it out later. Hover over the **Transfer** heading to see what it means: the other side of the transaction, such as a category like Groceries or another account.
 
 ### Upgrade note

@@ -667,3 +667,33 @@ export async function moveToBill(
     return { bill, warning: `The index files could not be updated: ${messageOf(e)}` };
   }
 }
+
+/**
+ * Link a payment (a ledger transaction) to a bill of its payee's month, or to a new bill
+ * (`"new"`), so each payment of a month can have its own bill and files.
+ */
+export async function linkPaymentToBill(
+  repos: Repositories,
+  target: number | "new",
+  month: { payeeId: number; period: string },
+  payment: { transactionId: number; amountCents: number },
+): Promise<{ bill: Bill; warning?: string }> {
+  const bill = await repos.withTransaction(async (tx) => {
+    const to =
+      target === "new"
+        ? await tx.bills.createBill(month.payeeId, month.period)
+        : await tx.bills.getBill(target);
+    if (to === null) throw new Error("That bill no longer exists.");
+    if (to.payee_id !== month.payeeId || to.period !== month.period) {
+      throw new Error("That bill belongs to another payee or month.");
+    }
+    await tx.bills.linkPayment(to.id, payment.transactionId, payment.amountCents, "manual");
+    return to;
+  });
+  try {
+    await rewriteIndexes(repos);
+    return { bill };
+  } catch (e) {
+    return { bill, warning: `The index files could not be updated: ${messageOf(e)}` };
+  }
+}

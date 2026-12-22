@@ -127,6 +127,42 @@
   background: var(--color-hover);
 }
 
+.grid-cell-trigger--split {
+  cursor: default;
+}
+
+.grid-cell-trigger--split:hover {
+  background: transparent;
+}
+
+.grid-cell-payment {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.grid-cell-payment:hover,
+.grid-cell-payment[aria-pressed="true"] {
+  background: var(--color-hover);
+}
+
+.grid-cell-payment--all {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.grid-cell-payment:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
 .grid-cell-line {
   display: block;
   white-space: nowrap;

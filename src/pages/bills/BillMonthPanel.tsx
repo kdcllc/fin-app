@@ -15,8 +15,14 @@ import {
   Select,
   TextInput,
 } from "../../components";
-import type { BillDocument, BillWithDetails, Repositories } from "../../core";
+import type {
+  BillDocument,
+  BillPayGridCellPayment,
+  BillWithDetails,
+  Repositories,
+} from "../../core";
 import {
+  linkPaymentToBill,
   moveToBill,
   openLibraryFile,
   removeLibraryDocument,
@@ -58,6 +64,10 @@ export interface BillMonthPanelProps {
   onUpload: (billId: number | null) => void;
   /** Show another bill of the same month. */
   onOpenBill?: (billId: number) => void;
+  /** A payment clicked in the grid that no bill holds yet: the panel offers to link it. */
+  payment?: BillPayGridCellPayment | null;
+  /** The clicked payment was linked to this bill. */
+  onPaymentLinked?: (billId: number) => void;
   onClose: () => void;
 }
 
@@ -77,6 +87,8 @@ export function BillMonthPanel({
   onNotice,
   onUpload,
   onOpenBill,
+  payment = null,
+  onPaymentLinked,
   onClose,
 }: BillMonthPanelProps) {
   const period = periodOf(year, month);
@@ -229,6 +241,28 @@ export function BillMonthPanel({
     }
   }
 
+  /** Link the payment clicked in the grid to the bill shown or to a new bill. */
+  async function linkClicked(target: number | "new") {
+    if (payment === null) return;
+    try {
+      const result = await linkPaymentToBill(
+        repos,
+        target,
+        { payeeId, period },
+        { transactionId: payment.id, amountCents: Math.abs(payment.amount_cents) },
+      );
+      onNotice(
+        `Payment of ${payment.date} linked to ${target === "new" ? "a new bill" : "this bill"}.${
+          result.warning ? ` ${result.warning}` : ""
+        }`,
+      );
+      onChanged();
+      onPaymentLinked?.(result.bill.id);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
   /** Move one payment or document to another bill of the month, or to a new one. */
   async function move(
     value: string,
@@ -303,6 +337,24 @@ export function BillMonthPanel({
         )}
         {loaded && bill === null && (
           <p className="muted">No bill for this month yet. Upload a statement or payment file.</p>
+        )}
+        {payment !== null && loaded && (
+          <InlineAlert tone="info">
+            <span>
+              The payment of {payment.date} (<Money cents={Math.abs(payment.amount_cents)} />) is
+              not linked to a bill yet. Link it to give it its own bill and files.
+            </span>{" "}
+            <span className="entity-actions-cell">
+              {bill !== null && (
+                <Button size="sm" onClick={() => void linkClicked(bill.id)}>
+                  Link to this bill
+                </Button>
+              )}
+              <Button size="sm" variant="primary" onClick={() => void linkClicked("new")}>
+                Link to a new bill
+              </Button>
+            </span>
+          </InlineAlert>
         )}
         {monthBills.length > 1 && bill !== null && (
           <div className="entity-actions-cell" role="group" aria-label="Bills this month">
