@@ -24,6 +24,9 @@ mod outlook_store;
 mod pdf;
 #[cfg(test)]
 mod pdf_fixtures_tests;
+mod price_quotes;
+#[cfg(test)]
+mod price_quotes_ipc_tests;
 mod readonly_sql;
 mod receipt_image;
 mod report_csv;
@@ -205,6 +208,7 @@ pub fn run() {
         .manage(shared_book::SharedSession::new())
         .manage(llm_ollama::LlmState::default())
         .manage(outlook::OutlookState::default())
+        .manage(price_quotes::PriceQuotesState::production())
         .setup(|app| {
             #[cfg(desktop)]
             if cfg!(target_os = "macos") {
@@ -289,7 +293,12 @@ pub fn run() {
             outlook::outlook_disconnect,
             outlook::outlook_has_sign_in,
             outlook::outlook_export_sign_in,
-            outlook::outlook_import_sign_in
+            outlook::outlook_import_sign_in,
+            price_quotes::price_quotes_key_status,
+            price_quotes::price_quotes_set_key,
+            price_quotes::price_quotes_clear_key,
+            price_quotes::price_quotes_fetch,
+            price_quotes::price_quotes_usage
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

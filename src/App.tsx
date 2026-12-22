@@ -770,7 +770,7 @@ export function KeepAlivePinnedPages(props: PinnedPageProps) {
   return (
     <>
       {visited.map((id) => (
-        <div key={`keep-alive:${id}`} hidden={id !== pageId}>
+        <div key={`keep-alive:${id}`} data-keep-alive="" hidden={id !== pageId}>
           <PinnedPage {...props} pageId={id} active={id === pageId} />
         </div>
       ))}

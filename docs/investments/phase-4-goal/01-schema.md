@@ -1,5 +1,7 @@
 # Task 01: Metals schema (extend migration 0034)
 
+> **Revised 2026-12-22:** the table goes into a new migration file `0037_metal_products.sql` (registered as version 37), not into 0034; reconcile the writes, criteria and version lines below in the plan check. The table gains the P16 columns shown in the SQL.
+
 ## Objective
 
 Migration 0034 (not shipped yet) gains one additive, integer-only table, `metal_products`:
@@ -54,7 +56,11 @@ eval_depth: full   # contract task: tasks 02-05 build on the table name, columns
           weight_unit TEXT NOT NULL CHECK (weight_unit IN ('troy_oz', 'gram')),
           fine_weight INTEGER NOT NULL CHECK (fine_weight > 0),
           gross_weight INTEGER CHECK (gross_weight IS NULL OR gross_weight >= fine_weight),
-          value_by TEXT NOT NULL DEFAULT 'melt' CHECK (value_by IN ('melt', 'price'))
+          value_by TEXT NOT NULL DEFAULT 'melt' CHECK (value_by IN ('melt', 'price')),
+          series TEXT CHECK (series IS NULL OR length(series) BETWEEN 1 AND 100),
+          mint TEXT CHECK (mint IS NULL OR length(mint) BETWEEN 1 AND 100),
+          country TEXT CHECK (country IS NULL OR length(country) BETWEEN 1 AND 100),
+          year INTEGER CHECK (year IS NULL OR year BETWEEN 1000 AND 9999)
       );
       CREATE INDEX idx_metal_products_metal ON metal_products (metal);
       ```

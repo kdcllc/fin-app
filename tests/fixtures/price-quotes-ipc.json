@@ -1,0 +1,384 @@
+{
+  "commands": {
+    "price_quotes_key_status": {
+      "args": null,
+      "result": {
+        "storeAvailable": true,
+        "keys": {
+          "tiingo": true,
+          "goldprice": false
+        }
+      }
+    },
+    "price_quotes_set_key": {
+      "args": {
+        "provider": "tiingo",
+        "key": "fixture-tiingo-key-0001"
+      },
+      "result": null
+    },
+    "price_quotes_clear_key": {
+      "args": {
+        "provider": "tiingo"
+      },
+      "result": null
+    },
+    "price_quotes_fetch": {
+      "args": {
+        "provider": "tiingo",
+        "symbols": [
+          "ABCD",
+          "WXYZ"
+        ]
+      },
+      "result": {
+        "provider": "tiingo",
+        "quotes": [
+          {
+            "symbol": "ABCD",
+            "price": "123.4567",
+            "date": "2026-12-18",
+            "asOf": null
+          }
+        ],
+        "failures": [
+          {
+            "symbol": "WXYZ",
+            "code": "not_found",
+            "message": "Tiingo has no prices for WXYZ."
+          }
+        ],
+        "usage": {
+          "provider": "tiingo",
+          "keyed": true,
+          "windows": [
+            {
+              "label": "hour",
+              "limit": 50,
+              "used": 2,
+              "resetsAt": "2026-12-19T02:00:00Z"
+            },
+            {
+              "label": "day",
+              "limit": 1000,
+              "used": 2,
+              "resetsAt": "2026-12-20T01:00:00Z"
+            },
+            {
+              "label": "symbols this month",
+              "limit": 500,
+              "used": 2,
+              "resetsAt": "2027-01-01T00:00:00Z"
+            }
+          ],
+          "blockedUntil": null
+        }
+      }
+    },
+    "price_quotes_usage": {
+      "args": null,
+      "result": {
+        "providers": [
+          {
+            "provider": "yahoo",
+            "keyed": false,
+            "windows": [
+              {
+                "label": "hour",
+                "limit": 60,
+                "used": 3,
+                "resetsAt": "2026-12-19T02:00:00Z"
+              },
+              {
+                "label": "day",
+                "limit": 500,
+                "used": 3,
+                "resetsAt": "2026-12-20T01:00:00Z"
+              }
+            ],
+            "blockedUntil": null
+          },
+          {
+            "provider": "cnbc",
+            "keyed": false,
+            "windows": [
+              {
+                "label": "hour",
+                "limit": 30,
+                "used": 1,
+                "resetsAt": "2026-12-19T02:10:00Z"
+              },
+              {
+                "label": "day",
+                "limit": 300,
+                "used": 1,
+                "resetsAt": "2026-12-20T01:10:00Z"
+              }
+            ],
+            "blockedUntil": null
+          },
+          {
+            "provider": "tiingo",
+            "keyed": true,
+            "windows": [
+              {
+                "label": "hour",
+                "limit": 50,
+                "used": 2,
+                "resetsAt": "2026-12-19T02:00:00Z"
+              },
+              {
+                "label": "day",
+                "limit": 1000,
+                "used": 2,
+                "resetsAt": "2026-12-20T01:00:00Z"
+              },
+              {
+                "label": "symbols this month",
+                "limit": 500,
+                "used": 2,
+                "resetsAt": "2027-01-01T00:00:00Z"
+              }
+            ],
+            "blockedUntil": null
+          },
+          {
+            "provider": "goldprice",
+            "keyed": false,
+            "windows": [
+              {
+                "label": "minute",
+                "limit": 10,
+                "used": 1,
+                "resetsAt": "2026-12-19T01:31:00Z"
+              },
+              {
+                "label": "hour",
+                "limit": 100,
+                "used": 1,
+                "resetsAt": "2026-12-19T02:30:00Z"
+              }
+            ],
+            "blockedUntil": null
+          }
+        ]
+      }
+    }
+  },
+  "goldpriceKeyedUsage": {
+    "provider": "goldprice",
+    "keyed": true,
+    "windows": [
+      {
+        "label": "minute",
+        "limit": 10,
+        "used": 1,
+        "resetsAt": "2026-12-19T01:31:00Z"
+      },
+      {
+        "label": "month",
+        "limit": 5000,
+        "used": 41,
+        "resetsAt": "2027-01-01T00:00:00Z"
+      }
+    ],
+    "blockedUntil": null
+  },
+  "errors": [
+    {
+      "code": "invalid_input",
+      "message": "The request to the price service is not valid.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "no_key",
+      "message": "No API key for this price service is saved on this computer.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "no_password_store",
+      "message": "This computer has no unlocked password store to keep price service keys in.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "book_read_only",
+      "message": "Prices are fetched only when the book is open for editing.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "budget_exhausted",
+      "message": "The free limit of this price service is used up for now.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "rate_limited",
+      "message": "The price service asks to wait before trying again.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "unauthorized",
+      "message": "The price service did not accept the API key.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "offline",
+      "message": "Could not reach the price service. Check the internet connection.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "bad_response",
+      "message": "The price service sent an answer that could not be read.",
+      "retryAfterSecs": null
+    },
+    {
+      "code": "failed",
+      "message": "Fetching prices failed.",
+      "retryAfterSecs": null
+    }
+  ],
+  "budgetWithWait": {
+    "code": "budget_exhausted",
+    "message": "The free limit of this price service is used up for now.",
+    "retryAfterSecs": 1800
+  },
+  "failures": [
+    {
+      "symbol": "WXYZ",
+      "code": "not_found",
+      "message": "Tiingo has no prices for WXYZ."
+    },
+    {
+      "symbol": "ABCD",
+      "code": "no_price",
+      "message": "Tiingo gave no price for ABCD."
+    },
+    {
+      "symbol": "QRST",
+      "code": "not_available",
+      "message": "Tiingo does not offer a price for QRST."
+    },
+    {
+      "symbol": "LMNO",
+      "code": "bad_response",
+      "message": "Tiingo sent an answer for LMNO that could not be read."
+    },
+    {
+      "symbol": "EFGH",
+      "code": "budget_exhausted",
+      "message": "The free Tiingo limit is used up; EFGH was not asked for."
+    }
+  ],
+  "fetchResults": {
+    "yahoo": {
+      "provider": "yahoo",
+      "quotes": [
+        {
+          "symbol": "ABCD",
+          "price": "123.4567",
+          "date": "2026-12-18",
+          "asOf": "2026-12-18T15:00:00Z"
+        },
+        {
+          "symbol": "XAU",
+          "price": "4100.5",
+          "date": "2026-12-18",
+          "asOf": "2026-12-18T14:59:00Z"
+        }
+      ],
+      "failures": [
+        {
+          "symbol": "WXYZ",
+          "code": "not_found",
+          "message": "Yahoo Finance has no prices for WXYZ."
+        }
+      ],
+      "usage": {
+        "provider": "yahoo",
+        "keyed": false,
+        "windows": [
+          {
+            "label": "hour",
+            "limit": 60,
+            "used": 3,
+            "resetsAt": "2026-12-19T02:00:00Z"
+          },
+          {
+            "label": "day",
+            "limit": 500,
+            "used": 3,
+            "resetsAt": "2026-12-20T01:00:00Z"
+          }
+        ],
+        "blockedUntil": null
+      }
+    },
+    "cnbc": {
+      "provider": "cnbc",
+      "quotes": [
+        {
+          "symbol": "EFGH",
+          "price": "52.41",
+          "date": "2026-12-18",
+          "asOf": null
+        }
+      ],
+      "failures": [
+        {
+          "symbol": "QRST",
+          "code": "no_price",
+          "message": "CNBC gave no price for QRST."
+        }
+      ],
+      "usage": {
+        "provider": "cnbc",
+        "keyed": false,
+        "windows": [
+          {
+            "label": "hour",
+            "limit": 30,
+            "used": 1,
+            "resetsAt": "2026-12-19T02:10:00Z"
+          },
+          {
+            "label": "day",
+            "limit": 300,
+            "used": 1,
+            "resetsAt": "2026-12-20T01:10:00Z"
+          }
+        ],
+        "blockedUntil": null
+      }
+    },
+    "goldprice": {
+      "provider": "goldprice",
+      "quotes": [
+        {
+          "symbol": "XAG",
+          "price": "31.205",
+          "date": "2026-12-18",
+          "asOf": "2026-12-18T14:45:00+00:00"
+        }
+      ],
+      "failures": [],
+      "usage": {
+        "provider": "goldprice",
+        "keyed": false,
+        "windows": [
+          {
+            "label": "minute",
+            "limit": 10,
+            "used": 1,
+            "resetsAt": "2026-12-19T01:31:00Z"
+          },
+          {
+            "label": "hour",
+            "limit": 100,
+            "used": 1,
+            "resetsAt": "2026-12-19T02:30:00Z"
+          }
+        ],
+        "blockedUntil": null
+      }
+    }
+  }
+}

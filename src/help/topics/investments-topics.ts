@@ -21,6 +21,11 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       "cost basis",
       "capital gains",
       "fifo",
+      "live prices",
+      "quotes",
+      "tiingo",
+      "gold",
+      "stale",
     ],
     body: [
       {
@@ -68,11 +73,35 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
           "A sale is long term when it is after the one-year anniversary of the lot's date. Otherwise it is short term. Short and long term gains go to their own income categories.",
         ],
       },
+      { kind: "heading", text: "Live prices" },
+      {
+        kind: "text",
+        text: "Live prices are off until you turn them on. When they are on, fin-app gets each weekday's closing price for stocks, ETFs and mutual funds from Yahoo Finance after 8 PM Eastern, with CNBC as the backup and Tiingo only if you add its key. Gold, silver, platinum and palladium get spot prices from goldprice.dev, at most every 15 minutes, with Yahoo Finance futures as the backup (a futures price can differ slightly from the spot price). No keys are needed. The sources are free, unofficial public quote services that can change or stop working; a price you type always works and always wins.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Open **Settings**, find the **Investments** card and, under **Live prices**, tick **Get live prices on this computer**. The card shows this once you have a brokerage account.",
+          "Nothing to sign up for: the default sources need no key. If you like, type a Tiingo key (used after Yahoo Finance and CNBC) or a goldprice.dev key (raises the free limit) in its box and click **Save key**.",
+          "Open **Securities and prices** and click a security. Set **Live price** to the service and check the **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal), then click **Save changes**. New securities start with the usual service for their kind while live prices are on for this computer, and Off otherwise.",
+          "Open **Portfolio**. Prices refresh when the page opens and every 15 minutes while it stays open. Click **Refresh prices** to ask now; a line on the page says what was updated.",
+        ],
+      },
+      {
+        kind: "list",
+        items: [
+          "Only the ticker or metal symbol leaves your computer. Keys stay in this computer's password store and are never shown again.",
+          "Each computer has its own switch and its own keys. A book opened read-only never fetches prices; only the computer editing a shared book does.",
+          "fin-app stays inside each service's free limits and pauses that service when a limit is reached. **Settings** shows how much of each limit is used.",
+          "A symbol a service doesn't know is tried again after the next close, or the next day for a metal.",
+          "A price you enter yourself always wins over a live price for the same date.",
+          "**Stale** next to a price means it is out of date: a stock or fund price is older than the close before the latest one, or a metal price was last fetched more than an hour ago. The last known price is still used.",
+        ],
+      },
       { kind: "heading", text: "Not in this release" },
       {
         kind: "list",
         items: [
-          "Live prices. You type prices yourself for now.",
           "Retirement views, such as contributions and required withdrawals.",
           "Details for precious metals, such as weight and purity.",
           "Importing trades from your brokerage.",

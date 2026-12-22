@@ -77,7 +77,9 @@ const recordReceipt = defineTool(
         ),
       ),
       category: text("Category when there are no items. Default: the payee's."),
-      account: text("Paying account (only when no transaction matches)."),
+      account: text(
+        "Paying account: its name or its path from list_accounts (only when no transaction matches).",
+      ),
       memo: text(""),
       new_payee: bool("True only after the user said to create a new payee.", false),
       receipt_id: int("Receipt from receipts_list to link.", { minimum: 1 }),

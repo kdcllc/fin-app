@@ -1,5 +1,14 @@
 # Goal: investments-metals (phase 4 of the investment module)
 
+> **Revision 2026-12-22 (user decisions, before the plan check).** (1) Products store
+> **series, mint, country and year** as their own fields (Q&A P16), and the product dialog
+> offers a **built-in list of common bullion products** that pre-fills them (P17). (2) The
+> schema no longer extends 0034: 0035 shipped in 0.32.0 and 0036 is PR 78's keyless price
+> sources, so phase 4 adds a **new migration file, `0037_metal_products.sql`**, and the
+> version, CHANGELOG section and PR are set when the goal is resumed. Every remaining
+> reference to "extend 0034", `LATEST_VERSION` 34, 0.32.0 or PR 76 in this folder is
+> superseded and must be reconciled in the plan check.
+
 ## Problem Statement
 
 Phases 1 and 2 can hold a metal only as a commodity counted in troy ounces and priced at
@@ -36,7 +45,7 @@ P1-P15 are planner decisions where the plan was silent; the user should hear abo
 | 7 | Valuation | Melt value and market/manual value both shown; a product may be valued by the user's own prices instead of melt (numismatic). |
 | 8 | Collectible flag | Kept on the commodity (`commodities.collectible`, phase 1 column) for phase 6's capital gains report; no tax math here. |
 | 9 | Metals page | In the Investments module: holdings by metal and by location, total fine ounces per metal, melt value, premium paid. |
-| 10 | Schema / version / process | Extend `src-tauri/migrations/0034_investments.sql` (unreleased; the orchestrator renumbers it later) additively and integer-only; update `EXPECTED_TABLES` in `src-tauri/src/db.rs` in the same task. Version stays 0.32.0; CHANGELOG `## [0.32.0]` and the Investments help topic get phase 4 lines. `/feature` workflow, draft PR 76, no merge without the user's word. |
+| 10 | Schema / version / process | **New migration file `src-tauri/migrations/0037_metal_products.sql`** (revised 2026-12-22: 0035 shipped in 0.32.0, 0036 is PR 78), additive and integer-only; register it in `MIGRATIONS` and update `EXPECTED_TABLES` in `src-tauri/src/db.rs` in the same task. Version, CHANGELOG section and PR are chosen when the goal is resumed; the Investments help topic gets phase 4 lines. `/feature` workflow, no merge without the user's word. |
 | P1 | Where spot lives | One **spot commodity per metal**: kind `metal`, symbol `XAU`, `XAG`, `XPT` or `XPD`, no product row, `quote_source 'goldprice'`, `quote_symbol` = the symbol, price per troy ounce at its `price_scale`. Phase 2 already refreshes exactly that shape. A product never has a live quote source and may not use those four symbols. The spot commodity is created on demand (first product of that metal, or the first typed spot price). |
 | P2 | Fineness storage | Integer parts per million (`fineness_ppm`, 1-1,000,000): 0.9999 → 999,900; 0.9167 → 916,700; 0.99999 → 999,990. Typed as a fraction ("0.9999", ".999", "1") or in parts per thousand ("999.9", "916.7"; 100-1000). More precision than ppm is refused, never rounded. |
 | P3 | Weight unit | Stored **in the unit the user typed**, troy ounces or grams, scaled by 10^6 (`fine_weight`, `gross_weight`), so a 1 kg bar stays exactly 1000 g. Grams become troy ounces only inside the melt and ounce formulas, with the exact definition 1 troy oz = 31.1034768 g (fraction 311034768 / 10^7), and the single rounding happens at the end. No stored value is ever converted. |
@@ -52,6 +61,8 @@ P1-P15 are planner decisions where the plan was silent; the user should hear abo
 | P13 | Ounce holdings | A holding of a spot commodity itself (phase 1/2 style, quantity in troy ounces) counts on the Metals page as "ounces" of that metal at melt = its own spot value; no premium (no product). A metal commodity with neither product details nor a spot symbol is listed under **Needs details** with an **Add details** action. |
 | P14 | Display rounding | Fine ounces are exact fractions in the core; the page shows them to 4 decimals (half away from zero, display only). Premium percent is basis points of melt, rounded half away once. Totals of melt per metal and per location are sums of the per-holding rounded cents, so rows add up to the total. |
 | P15 | Selling | Phase 1's **Sell** dialog is reused unchanged from the Metals page (holding preselected); its share count is the number of pieces, and the help says so. Its gains and lots work as for any holding. |
+| P16 | Product identity | A product row also stores optional **series** (e.g. "American Silver Eagle"), **mint** (e.g. "U.S. Mint", "Royal Canadian Mint"), **country** (e.g. "United States") as trimmed text (≤ 100 characters each, empty → NULL) and **year** (integer 1000–9999, NULL = random or unknown year). They are descriptive only: never used in melt, premium or tax math. The product name defaults to "<year> <series> <weight> <form>" built from the fields (e.g. "2027 American Silver Eagle 1 oz coin") and stays editable; once the user edits the name it is no longer rebuilt. Grade, certification, denomination, packaging and size stay in the name (user choice 2026-12-22). |
+| P17 | Common bullion list | The product dialog has **Start from a common product** (optional): a built-in, read-only list in `src/core/metal-catalog.ts` of widely traded bullion — American Gold Eagle (1, 1/2, 1/4, 1/10 oz), American Silver Eagle 1 oz, American Gold Buffalo 1 oz, Canadian Gold and Silver Maple Leaf 1 oz, South African Krugerrand 1 oz, British Gold and Silver Britannia 1 oz, Austrian Philharmonic gold 1 oz and silver 1 oz, and generic rounds/bars (1 oz, 10 oz, 100 oz silver; 1 oz, 10 g, 1 kg gold). Picking one fills metal, form, fineness, fine weight, unit, gross weight when published, series, mint and country from the issuers' published specifications; the user still types year, quantity and price, and may change any filled field. Nothing is fetched from a dealer or the network; the list is plain data with a test that every entry's fine weight equals gross weight × fineness within 10^-6 where both are given. |
 
 ## Recalled memory
 
@@ -141,8 +152,9 @@ only metal-product rows, and task 03 runs phase 3's retirement tests as a regres
 
 - Price history back-fill from any service; MetalCharts; non-USD spot; dealer buy/sell
   spreads or bid/ask; premium for metal held in an ounce holding (P13).
-- Numismatic grading fields (grade, certificate number, population), mint and year
-  columns (the name holds them), pictures of pieces.
+- Numismatic grading fields (grade, certificate number, population), denomination,
+  packaging, diameter and thickness (the name holds them), pictures of pieces. (Series,
+  mint, country and year are in scope since 2026-12-22: P16.)
 - Tax math of any kind, including the collectibles rate (phase 6 reads the flag); IRA
   metals rules; sales tax on purchases.
 - Allocated vs. unallocated pool accounting beyond P13; storage fees as anything but the

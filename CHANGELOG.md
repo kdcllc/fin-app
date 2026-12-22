@@ -3,6 +3,27 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.33.0] - 2026-12-22
+
+### What's new
+- **Live prices.** fin-app can now fetch prices for you instead of you typing each one. Stocks, ETFs and mutual funds get each weekday's closing price from Yahoo Finance after the market closes (after 8 PM Eastern), with CNBC as the backup and Tiingo only if you add its key; gold, silver, platinum and palladium get spot prices from goldprice.dev, at most every 15 minutes, with Yahoo Finance futures as the backup (a futures price can differ slightly from spot). No keys are needed. Live prices are off until you turn them on.
+- **Free, unofficial sources.** The default sources are free public quote services that fin-app does not control. They can change or stop working; when that happens, typing a price still works.
+- **Turn them on in Settings.** In **Settings → Investments → Live prices**, tick **Get live prices on this computer**. A Tiingo key (used after Yahoo Finance and CNBC) and a goldprice.dev key (raises the free limit) are optional: click **Save key** for each. Keys are kept in this computer's password store and are never shown again. Each computer has its own switch and keys.
+- **Choose what each security uses.** On **Investments → Securities and prices**, each security has a **Live price** (Off, or the service) and a **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal). New securities start with Yahoo Finance (metals with goldprice.dev) while live prices are on for this computer, and Off otherwise; securities you added in 0.32.0 start Off, so turn on the ones you want.
+- **Private and inside the free limits.** Only the ticker or metal symbol leaves your computer. fin-app keeps each service inside its free limits and pauses it when a limit is reached; **Settings** shows how much of each limit is used. A symbol a service doesn't know is tried at the next service, and again after the next close, or the next day for a metal.
+- **Refresh prices.** The **Portfolio** page refreshes prices when it opens and every 15 minutes while it stays open, and **Refresh prices** asks right away. A line on the page says what was updated, what could not be and why, and names a metal priced from futures.
+- **Your prices still win.** A price you enter yourself is never replaced, and it is used over a live price for the same date.
+- **Out-of-date prices.** When prices can't be refreshed (offline, a limit reached), the last known price is kept and marked **Stale** on **Portfolio** and **Securities and prices**, and the dashboard's Portfolio card says how many prices are out of date.
+- **Shared books.** Only the computer that has a shared book open for editing fetches prices. A book opened read-only never does.
+- **Help.** The **Investments** help topic now explains live prices.
+
+### Fixes
+- **Ask finds your accounts.** Ask now finds an account given by its name or its full path, and lists the closest accounts when it is unsure, so it can record a transaction from any of your bank accounts.
+- **Ask question box stays in view.** The Ask question box stays visible at the bottom while you scroll the conversation.
+
+### Upgrade note
+- This version upgrades your book (it adds the new price sources), so every computer that shares a book needs 0.33.0.
+
 ## [0.32.0] - 2026-12-22
 
 ### What's new

@@ -60,7 +60,8 @@ eval_depth: full   # contract task: task 03 (operations), 04 (UI) and 05 (flow t
       silver XAG, platinum XPT, palladium XPD) and `metalOfSpotSymbol(symbol: string | null): Metal | null`
       (case-insensitive, trimmed; null for anything else).
 - [ ] `WEIGHT_SCALE = 1_000_000`, `FINENESS_SCALE = 1_000_000` (ppm).
-- [ ] `MetalProduct { commodity_id; metal: Metal; form: MetalForm; fineness_ppm; weight_unit: WeightUnit; fine_weight; gross_weight: number | null; value_by: MetalValueBy }`
+- [ ] `MetalProduct { commodity_id; metal: Metal; form: MetalForm; fineness_ppm; weight_unit: WeightUnit; fine_weight; gross_weight: number | null; value_by: MetalValueBy; series: string | null; mint: string | null; country: string | null; year: number | null }` (revised 2026-12-22, P16: the repository trims text, turns empty into null, refuses > 100 characters and a year outside 1000–9999 with a ValidationError).
+- [ ] (revised 2026-12-22, P17) `src/core/metal-catalog.ts`: `METAL_CATALOG: readonly MetalCatalogEntry[]` (id, label, metal, form, fineness_ppm, weight_unit, fine_weight, gross_weight | null, series, mint, country) and `defaultProductName({ year, series, fine_weight, weight_unit, form })`; add both paths to this task's writes in the plan check.
       (mirrors the columns) and `MetalProductInput` (same minus `commodity_id`;
       `gross_weight` and `value_by` optional, defaults null and `"melt"`).
 - [ ] `Fraction { num: bigint; den: bigint }` (den > 0) for exact ounces.

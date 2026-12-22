@@ -1,5 +1,9 @@
-/** Portfolio page: brokerage accounts, their holdings and values, Buy / Sell / holding detail. */
-import { useEffect, useState } from "react";
+/**
+ * Portfolio page: brokerage accounts, their holdings and values, Buy / Sell / holding detail.
+ * With live prices on (this computer): Refresh prices, a refresh on open and every 15 minutes,
+ * the refresh summary and Stale badges.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Card,
@@ -9,7 +13,14 @@ import {
   OverflowMenu,
   PageHeader,
 } from "../../components";
-import { holdings, localToday, type HoldingPosition } from "../../core";
+import {
+  holdings,
+  localToday,
+  refreshPrices,
+  type HoldingPosition,
+  type PriceFreshness,
+} from "../../core";
+import { tauriPriceQuotes } from "../../price-quotes";
 import type { ModulePageProps } from "../types";
 import { ActivityDialog } from "./ActivityDialog";
 import { ACTIVITY_TITLES, ALL_ACTIVITIES, type ActivityKind } from "./activities";
@@ -20,6 +31,15 @@ import { InvestmentEditDialog } from "./InvestmentEditDialog";
 import { SellDialog } from "./SellDialog";
 import { KIND_LABELS, errorText, gainPercent, listBrokerages, type Brokerage } from "./data";
 import { formatScaled } from "./decimal";
+import {
+  AUTO_REFRESH_MS,
+  READ_ONLY_NOTE,
+  freshnessById,
+  priceSourceLabel,
+  refreshView,
+  useLivePrices,
+  type RefreshView,
+} from "./live-prices";
 
 type DialogState =
   | { kind: "add" }
@@ -70,6 +90,24 @@ function TotalsLine({ label, totals }: { label: string; totals: Totals }) {
   );
 }
 
+function RefreshSummaryLine({ view }: { view: RefreshView | null }) {
+  // The status region stays in the page from the start (empty until there is something to say),
+  // so screen readers announce its first message too, not only later changes.
+  const readOnly = view?.readOnly === true;
+  const lines = view !== null && !readOnly ? view.lines : [];
+  return (
+    <>
+      {readOnly && <p className="investments-note investments-refresh-summary">{READ_ONLY_NOTE}</p>}
+      {view !== null && !readOnly && view.stopMessage !== null && (
+        <InlineAlert tone="warning">{view.stopMessage}</InlineAlert>
+      )}
+      <p className="investments-refresh-summary" role="status" aria-label="Price refresh">
+        {lines.join(" ")}
+      </p>
+    </>
+  );
+}
+
 export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProps) {
   const [brokerages, setBrokerages] = useState<Brokerage[] | null>(null);
   const [positions, setPositions] = useState<HoldingPosition[]>([]);
@@ -80,6 +118,66 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
   const [refresh, setRefresh] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const live = useLivePrices().enabled === true;
+  const [refreshing, setRefreshing] = useState(false);
+  const [view, setView] = useState<RefreshView | null>(null);
+  const [freshness, setFreshness] = useState<Map<number, PriceFreshness>>(new Map());
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const refreshLive = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const summary = await refreshPrices(repos, tauriPriceQuotes, { now: new Date() });
+      const all = await repos.commodities.list({ includeArchived: true });
+      const names = new Map(all.map((c) => [c.id, c.symbol ?? c.quote_symbol ?? c.name]));
+      if (mounted.current) setView(refreshView(summary, names));
+    } catch (e) {
+      if (mounted.current) setError(errorText(e));
+    } finally {
+      if (mounted.current) {
+        setRefreshing(false);
+        setRefresh((n) => n + 1);
+      }
+    }
+  }, [repos]);
+
+  // Live prices on: refresh once on open, then every 15 minutes while the page is open.
+  useEffect(() => {
+    if (!live) return;
+    // Started from a timer, so the first refresh's state updates are not made in the effect.
+    const first = setTimeout(() => void refreshLive(), 0);
+    const timer = setInterval(() => void refreshLive(), AUTO_REFRESH_MS);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [live, refreshLive]);
+
+  useEffect(() => {
+    if (!live || positions.length === 0) return;
+    let cancelled = false;
+    void freshnessById(
+      repos,
+      positions.map((p) => p.commodity),
+      new Date(),
+    )
+      .then((m) => {
+        if (!cancelled) setFreshness(m);
+      })
+      .catch(() => {
+        if (!cancelled) setFreshness(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, positions, live]);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,6 +214,15 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
         subtitle="Brokerage accounts, holdings and their value at the latest price."
         actions={
           <>
+            {live && (
+              <Button
+                variant="secondary"
+                disabled={refreshing || none}
+                onClick={() => void refreshLive()}
+              >
+                {refreshing ? "Refreshing…" : "Refresh prices"}
+              </Button>
+            )}
             <Button
               variant={none ? "primary" : "secondary"}
               onClick={() => setDialog({ kind: "add" })}
@@ -154,6 +261,7 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
       />
       {status !== null && <InlineAlert tone="success">{status}</InlineAlert>}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {live && <RefreshSummaryLine view={view} />}
       {none && (
         <EmptyState
           title="No brokerage accounts yet"
@@ -222,7 +330,10 @@ export function PortfolioPage({ repos, params, onModuleChanged }: ModulePageProp
                         <td>
                           {p.price === null
                             ? "No price"
-                            : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${p.price.source})`}
+                            : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${live ? priceSourceLabel(p.price.source, p.commodity.kind) : p.price.source})`}
+                          {live && freshness.get(p.commodity.id) === "stale" && (
+                            <span className="investments-badge">Stale</span>
+                          )}
                         </td>
                         <td className="investments-num">
                           {p.marketValueCents === null ? (

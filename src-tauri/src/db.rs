@@ -115,6 +115,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0034_insurance_policy_owner.sql"),
     ),
     (35, include_str!("../migrations/0035_investments.sql")),
+    (
+        36,
+        include_str!("../migrations/0036_keyless_price_sources.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1178,7 +1182,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0035).
+    /// Tables after all shipped migrations (0001–0036).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1350,7 +1354,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 35, "latest migration should be version 35");
+        assert_eq!(LATEST_VERSION, 36, "latest migration should be version 36");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2464,6 +2468,150 @@ mod tests {
             .is_err(),
             "an empty check number should be rejected"
         );
+    }
+
+    #[test]
+    fn migration_36_allows_keyless_sources_and_keeps_every_row() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..35]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 35);
+        conn.execute_batch(
+            "INSERT INTO commodities (id, kind, symbol, name, quote_source, quote_symbol)
+                 VALUES (7, 'stock', 'ABCD', 'Abcd Corp', 'alphavantage', 'ABCD'),
+                        (8, 'metal', 'XAU', 'Gold', 'goldprice', NULL),
+                        (9, 'etf', 'WXYZ', 'Wxyz Fund', 'tiingo', NULL);
+             INSERT INTO prices (id, commodity_id, date, price, source, fetched_at)
+                 VALUES (21, 7, '2026-12-01', 12500000, 'alphavantage', '2026-12-01T10:00:00Z'),
+                        (22, 7, '2026-12-02', 12600000, 'manual', NULL),
+                        (23, 8, '2026-12-02', 4000000000, 'goldprice', NULL);
+             INSERT INTO accounts (id, name, type, subtype, parent_id, commodity_id)
+                 VALUES (900, 'Abcd holding', 'ASSET', NULL,
+                         (SELECT id FROM accounts WHERE system_role = 'root_asset'), 7);
+             INSERT INTO transactions (id, date, memo, source)
+                 VALUES (1, '2026-12-01', 'buy', 'manual');
+             INSERT INTO splits (id, transaction_id, account_id, amount_cents, quantity)
+                 VALUES (1, 1, 900, 1000, 5000000);
+             INSERT INTO lots (id, account_id, commodity_id, open_split_id, open_date,
+                               quantity, cost_cents)
+                 VALUES (3, 900, 7, 1, '2026-12-01', 5000000, 1000);",
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn, &MIGRATIONS[35..36]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 36);
+
+        let sources: Vec<(i64, String)> = conn
+            .prepare("SELECT id, quote_source FROM commodities ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            sources,
+            vec![
+                (7, "yahoo".to_string()),
+                (8, "goldprice".to_string()),
+                (9, "tiingo".to_string())
+            ],
+            "alphavantage becomes yahoo, ids and other sources stay"
+        );
+        let prices: Vec<(i64, i64, String, i64, String)> = conn
+            .prepare("SELECT id, commodity_id, date, price, source FROM prices ORDER BY id")
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            prices,
+            vec![
+                (
+                    21,
+                    7,
+                    "2026-12-01".to_string(),
+                    12_500_000,
+                    "alphavantage".to_string()
+                ),
+                (
+                    22,
+                    7,
+                    "2026-12-02".to_string(),
+                    12_600_000,
+                    "manual".to_string()
+                ),
+                (
+                    23,
+                    8,
+                    "2026-12-02".to_string(),
+                    4_000_000_000,
+                    "goldprice".to_string()
+                ),
+            ],
+            "every price keeps its id, value and source"
+        );
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+        let linked: (i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT commodity_id FROM accounts WHERE id = 900),
+                        (SELECT commodity_id FROM lots WHERE id = 3)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(linked, (7, 7), "account and lot still point at commodity 7");
+
+        // The new sources are accepted; alphavantage is no longer a quote source.
+        conn.execute(
+            "UPDATE commodities SET quote_source = 'cnbc' WHERE id = 9",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO prices (commodity_id, date, price, source)
+             VALUES (9, '2026-12-03', 1, 'yahoo')",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "UPDATE commodities SET quote_source = 'alphavantage' WHERE id = 9",
+                []
+            )
+            .is_err());
+
+        // UNIQUE (commodity_id, date, source) still rejects a duplicate.
+        assert!(conn
+            .execute(
+                "INSERT INTO prices (commodity_id, date, price, source)
+                 VALUES (7, '2026-12-02', 5, 'manual')",
+                [],
+            )
+            .is_err());
+
+        // ON DELETE CASCADE on prices still works (nothing else references commodity 8).
+        conn.execute("DELETE FROM commodities WHERE id = 8", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM prices WHERE commodity_id = 8",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "deleting a commodity deletes its prices");
+        let index_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
+                 AND name IN ('idx_commodities_kind_symbol', 'idx_prices_commodity_date')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index_count, 2);
     }
 
     #[test]
