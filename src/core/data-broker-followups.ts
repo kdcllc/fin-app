@@ -4,7 +4,13 @@
  * claim, cap and record path as the first letters. Recipients come from the catalog only.
  */
 import { composeReminder, type QueuedLetter } from "./data-broker-queue";
-import { sendBatch, withSendLock, type SendLetter, type SendReport } from "./data-broker-send";
+import {
+  roomLeft,
+  sendBatch,
+  withSendLock,
+  type SendLetter,
+  type SendReport,
+} from "./data-broker-send";
 import type { Repositories } from "./index";
 import type { PrivacyLetter } from "./repositories/privacy-letters";
 
@@ -52,11 +58,14 @@ export function sendFollowups(
 ): Promise<SendReport> {
   return withSendLock(async () => {
     const due = await dueFollowups(repos, now());
-    return sendBatch(
+    const room = await roomLeft(repos, now());
+    const report = await sendBatch(
       repos,
-      due.map((d) => d.reminder),
+      due.slice(0, room).map((d) => d.reminder),
       send,
       now,
     );
+    if (due.length > room) report.stoppedAtCap = true;
+    return report;
   });
 }

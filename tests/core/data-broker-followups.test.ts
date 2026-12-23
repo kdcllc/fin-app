@@ -112,6 +112,28 @@ describe("sendFollowups", () => {
   });
 });
 
+describe("sendFollowups batch limit", () => {
+  it("only tries the first `room` due reminders even when an earlier one fails", async () => {
+    await setUp(3);
+    await t.repos.privacySettings.save({
+      ...(await t.repos.privacySettings.get()),
+      daily_cap: 2,
+    });
+    const shown = (await dueFollowups(t.repos, LATER()))
+      .slice(0, 2)
+      .map((d) => d.reminder.recipient);
+    let n = 0;
+    const flaky = async (m: LetterMessage) => {
+      calls.push(m);
+      n += 1;
+      if (n === 1) throw { code: "bad_address", message: "x" };
+    };
+    await sendFollowups(t.repos, flaky, LATER);
+    expect(calls.map((c) => c.to[0])).toEqual(shown);
+    expect(calls).toHaveLength(2);
+  });
+});
+
 describe("retry of a reminder", () => {
   it("a failed reminder sent again goes out as a Re: follow-up and updates only the reminder row", async () => {
     await setUp(1);
