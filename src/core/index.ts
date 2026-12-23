@@ -390,6 +390,7 @@ export { createBusinessFinanceRepo } from "./repositories/business-finance";
 export * from "./business-parse";
 export * from "./businesses";
 export * from "./invoice-numbering";
+export { parseAddressLine, stateCode } from "./data-broker-address";
 export * from "./invoice-math";
 export * from "./invoices";
 export * from "./invoice-matching";
