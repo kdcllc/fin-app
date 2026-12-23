@@ -264,8 +264,7 @@ fn backoff_refuses_the_sixth_attempt_then_recovers_after_30_seconds() {
     assert_eq!(e.kind, CryptoErrorKind::WrongSecret);
     assert!(
         e.message.starts_with("too many attempts; try again in "),
-        "{}",
-        e.message
+        "backoff message"
     );
     assert!(e.message.ends_with(" seconds"));
     assert!(!fx.keys.is_unlocked());
