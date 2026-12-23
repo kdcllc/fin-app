@@ -167,7 +167,19 @@ One-time setup:
 
    The token expires after a year by default; make a new one then.
 
-To release to everyone, install the `edge` build, try it, then promote its revision:
+To release to everyone, install the `edge` build and try it, then run the **Snap release**
+workflow (`.github/workflows/snap-release.yml`) from the Actions tab: pick the target channel
+(`stable` by default) and either promote what is in a channel (`edge` by default) or give a
+revision number. It needs its own secret, `SNAPCRAFT_RELEASE_CREDENTIALS`, a token that can
+only move revisions between channels:
+
+```sh
+snapcraft export-login --snaps=fin-app --channels=beta,candidate,stable \
+  --acls=package_access,package_release release-token.txt
+```
+
+The job runs in the `snap-store` environment; add required reviewers there (Settings →
+Environments) to make every release wait for an approval. From a terminal the same step is:
 
 ```sh
 snapcraft status fin-app

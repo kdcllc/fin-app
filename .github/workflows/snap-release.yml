@@ -1,0 +1,82 @@
+name: Snap release
+
+# Manual only: moves a snap that CI already uploaded to the store into another channel.
+# By default it promotes whatever is in edge; give a revision to release that one instead.
+# It never builds or uploads a snap. Setup and the token it needs: docs/RELEASING.md.
+on:
+  workflow_dispatch:
+    inputs:
+      to_channel:
+        description: "Channel to release to"
+        type: choice
+        options:
+          - stable
+          - candidate
+          - beta
+        default: stable
+      from_channel:
+        description: "Channel to promote from (ignored when a revision is given)"
+        type: choice
+        options:
+          - edge
+          - beta
+          - candidate
+        default: edge
+      revision:
+        description: "Revision to release instead (a number; empty = promote from the channel above)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snap-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release fin-app to ${{ inputs.to_channel }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Add required reviewers to this environment (Settings → Environments) to make
+    # every store release wait for an approval.
+    environment: snap-store
+    steps:
+      - name: Install snapcraft
+        run: sudo snap install snapcraft --classic
+
+      # Inputs reach the shell only through env and are checked before any store call.
+      - name: Release
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_RELEASE_CREDENTIALS }}
+          TO_CHANNEL: ${{ inputs.to_channel }}
+          FROM_CHANNEL: ${{ inputs.from_channel }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SNAPCRAFT_STORE_CREDENTIALS}" ]; then
+            echo "::error::The SNAPCRAFT_RELEASE_CREDENTIALS secret is not set (see docs/RELEASING.md)."
+            exit 1
+          fi
+          case "${TO_CHANNEL}" in stable|candidate|beta) ;; *) echo "::error::Invalid target channel."; exit 1 ;; esac
+          case "${FROM_CHANNEL}" in edge|beta|candidate) ;; *) echo "::error::Invalid source channel."; exit 1 ;; esac
+
+          echo "Before:"
+          snapcraft status fin-app
+          if [ -n "${REVISION}" ]; then
+            if ! [[ "${REVISION}" =~ ^[0-9]+$ ]]; then
+              echo "::error::The revision must be a number."
+              exit 1
+            fi
+            snapcraft release fin-app "${REVISION}" "${TO_CHANNEL}"
+          else
+            if [ "${FROM_CHANNEL}" = "${TO_CHANNEL}" ]; then
+              echo "::error::The source and target channel are the same."
+              exit 1
+            fi
+            snapcraft promote fin-app --from-channel "${FROM_CHANNEL}" --to-channel "${TO_CHANNEL}" --yes
+          fi
+          echo "After:"
+          snapcraft status fin-app
