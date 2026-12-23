@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager, State};
 
+use crate::book_crypto::BookKeyState;
 use crate::db::{self, BackendError, OpenBookState};
 use crate::shared_lock::{self, AcquireOutcome, HeartbeatOutcome};
 use crate::shared_sync;
@@ -54,6 +55,18 @@ pub(crate) struct SharedCtx {
     /// A close failed and no write-back has succeeded since; the app-exit hook
     /// then leaves the lock and book alone (the user chose to keep them).
     pub(crate) close_failed: bool,
+    /// Steps of an open that wait for the first keyed open (encrypted book opened with no key).
+    pub(crate) deferred: Option<Deferred>,
+    /// The book was locked (connection closed); the session keeps its share lock.
+    pub(crate) locked: bool,
+    /// The write-back at lock time failed: the next keyed open marks the book unsaved.
+    pub(crate) needs_write_back: bool,
+}
+
+/// What an open of an encrypted shared book with no key leaves for the keyed open.
+pub(crate) struct Deferred {
+    write_back_after_open: Option<Option<Fingerprint>>,
+    new_book: bool,
 }
 
 /// Managed state for the open shared book, if any.
@@ -117,7 +130,7 @@ fn is_dirty(env: &Env) -> bool {
 }
 
 fn status_of(env: &Env, ctx: &SharedCtx) -> SharedBookStatus {
-    let state = if ctx.state == SharedState::Saved && is_dirty(env) {
+    let state = if ctx.state == SharedState::Saved && (ctx.needs_write_back || is_dirty(env)) {
         SharedState::Unsaved
     } else {
         ctx.state
@@ -206,8 +219,20 @@ pub(crate) fn status_impl(env: &Env) -> Result<SharedBookStatus, BackendError> {
 // open
 // ---------------------------------------------------------------------------
 
+/// Open with no key held: an encrypted book follows the keyless path.
+#[cfg(test)]
 pub(crate) fn open_impl(
     env: &Env,
+    path: &str,
+    intent: OpenIntent,
+    recovery: Option<RecoveryChoice>,
+) -> Result<SharedOpenResult, BackendError> {
+    open_impl_keyed(env, &BookKeyState::default(), path, intent, recovery)
+}
+
+pub(crate) fn open_impl_keyed(
+    env: &Env,
+    keys: &BookKeyState,
     path: &str,
     intent: OpenIntent,
     recovery: Option<RecoveryChoice>,
@@ -228,12 +253,14 @@ pub(crate) fn open_impl(
         })?;
         return Err(BackendError::BookAlreadyOpen { open_path });
     }
+    // A book that needs a newer fin-app is refused before any lock or copy, for every intent.
+    shared_sync::check_min_app_version(&shared_path)?;
     let ctx = match intent {
         OpenIntent::Write | OpenIntent::TakeOver => {
-            open_for_write(env, &shared_path, intent, recovery)?
+            open_for_write(env, keys, &shared_path, intent, recovery)?
         }
-        OpenIntent::ReadOnly => open_shared_read_only(env, &shared_path)?,
-        OpenIntent::LocalCopyReadOnly => open_local_copy_read_only(env, &shared_path)?,
+        OpenIntent::ReadOnly => open_shared_read_only(env, keys, &shared_path)?,
+        OpenIntent::LocalCopyReadOnly => open_local_copy_read_only(env, keys, &shared_path)?,
     };
     let result = open_result(env, &ctx);
     *guard = Some(ctx);
@@ -252,6 +279,7 @@ fn shared_options(shared_path: &Path, read_only: Option<String>, backups: PathBu
 
 fn open_for_write(
     env: &Env,
+    keys: &BookKeyState,
     shared_path: &Path,
     intent: OpenIntent,
     recovery: Option<RecoveryChoice>,
@@ -261,8 +289,10 @@ fn open_for_write(
             parent_of(shared_path).display().to_string(),
         ));
     }
+    // A book that needs a newer fin-app is refused before the lock or any copy.
+    shared_sync::check_min_app_version(shared_path)?;
     let lock = acquire(env, shared_path, intent)?;
-    match open_locked(env, shared_path, recovery, lock) {
+    match open_locked(env, keys, shared_path, recovery, lock) {
         Ok(ctx) => Ok(ctx),
         Err(e) => {
             // No book stays open and no lock stays held after a failed open.
@@ -338,6 +368,7 @@ fn preserve_unknown_working_copy(
 /// requires it. On error the caller releases the lock and closes the book.
 fn open_locked(
     env: &Env,
+    keys: &BookKeyState,
     shared_path: &Path,
     recovery: Option<RecoveryChoice>,
     lock: LockInfo,
@@ -446,12 +477,6 @@ fn open_locked(
         conflict_copy_reason = Some(REASON_UNSAVED.to_string());
     }
 
-    db::open_book_with(
-        env.book,
-        &working,
-        shared_options(shared_path, None, parent_of(shared_path).join("backups")),
-    )?;
-
     let mut ctx = SharedCtx {
         shared_path: shared_path.to_path_buf(),
         local_dir,
@@ -469,29 +494,88 @@ fn open_locked(
         conflict_copy_path: conflict_copy.map(|p| p.to_string_lossy().into_owned()),
         conflict_copy_reason,
         close_failed: false,
+        deferred: None,
+        locked: false,
+        needs_write_back: false,
     };
 
+    let encrypted = crate::backup::is_encrypted(&working)?;
+    let dek = keys.with_key_for(&working, |k| db::copy_dek(&k.dek));
+    if encrypted && dek.is_none() {
+        // No key held: the session holds the lock with no connection. The read-only check
+        // and the write-back wait for the first keyed open of this path.
+        ctx.deferred = Some(Deferred {
+            write_back_after_open,
+            new_book,
+        });
+        return Ok(ctx);
+    }
+    let pristine = encrypted && is_pristine(&ctx);
+    db::open_book_with_dek(
+        env.book,
+        &working,
+        shared_options(shared_path, None, parent_of(shared_path).join("backups")),
+        dek.as_ref(),
+    )?;
+    after_open(env, &mut ctx, write_back_after_open, new_book, pristine)?;
+    Ok(ctx)
+}
+
+/// True when the working copy is byte-equal to the copy last synced (a just-pulled,
+/// unmodified encrypted copy).
+fn is_pristine(ctx: &SharedCtx) -> bool {
+    let Some(sync) = ctx.sync.as_ref() else {
+        return false;
+    };
+    ctx.local_path.is_file()
+        && shared_sync::sha256_of(&ctx.local_path)
+            .map(|sha| sha == sync.local_sha256)
+            .unwrap_or(false)
+}
+
+/// Steps that follow a successful open of the book: the newer-schema check and the
+/// write-back the recovery or a new book asked for. For an encrypted copy that was pristine
+/// the first keyed open (which switches the file to WAL) re-records the local hash so the
+/// copy does not look modified.
+fn after_open(
+    env: &Env,
+    ctx: &mut SharedCtx,
+    write_back_after_open: Option<Option<Fingerprint>>,
+    new_book: bool,
+    pristine: bool,
+) -> Result<(), BackendError> {
     let (_, read_only) = db::book_kind(env.book)?.ok_or(BackendError::NoBookOpen)?;
     if let Some(reason) = read_only {
         // Newer schema: open read-only and give the lock back.
-        shared_lock::release(shared_path, me)?;
+        shared_lock::release(&ctx.shared_path, &ctx.identity)?;
         ctx.state = SharedState::ReadOnly;
         ctx.holds_lock = false;
         ctx.read_only_reason = Some(reason);
         ctx.lock_holder = None;
-        return Ok(ctx);
+        return Ok(());
+    }
+
+    if pristine && !is_dirty(env) {
+        // Fixes the sync state's local hash (header bytes the keyed open wrote).
+        db::with_conn(env.book, |conn| {
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .map_err(|e| BackendError::Sqlite(e.to_string()))
+        })?;
+        if let Some(sync) = ctx.sync.as_mut() {
+            shared_sync::rerecord_local_hash(&ctx.local_dir, &ctx.local_path, sync)?;
+        }
     }
 
     if let Some(expected) = write_back_after_open {
-        if let Err(e) = do_write_back(env, &mut ctx, expected) {
+        if let Err(e) = do_write_back(env, ctx, expected) {
             if new_book {
                 let _ = db::close_book(env.book);
-                remove_book_files(&working);
+                remove_book_files(&ctx.local_path);
             }
             return Err(e);
         }
     }
-    Ok(ctx)
+    Ok(())
 }
 
 fn read_only_reason_for(lock: Option<&LockInfo>) -> String {
@@ -501,7 +585,28 @@ fn read_only_reason_for(lock: Option<&LockInfo>) -> String {
     }
 }
 
-fn open_shared_read_only(env: &Env, shared_path: &Path) -> Result<SharedCtx, BackendError> {
+/// Open a read-only snapshot when a key is held; with none, the encrypted snapshot stays
+/// closed until the first keyed `open_book` of its path.
+fn open_snapshot_if_keyed(
+    env: &Env,
+    keys: &BookKeyState,
+    snapshot: &Path,
+    opts: BookOptions,
+) -> Result<(), BackendError> {
+    if crate::backup::is_encrypted(snapshot)? {
+        let Some(dek) = keys.with_key(|k| db::copy_dek(&k.dek)) else {
+            return Ok(());
+        };
+        return db::open_book_with_dek(env.book, snapshot, opts, Some(&dek));
+    }
+    db::open_book_with(env.book, snapshot, opts)
+}
+
+fn open_shared_read_only(
+    env: &Env,
+    keys: &BookKeyState,
+    shared_path: &Path,
+) -> Result<SharedCtx, BackendError> {
     if !folder_reachable(shared_path) {
         return Err(BackendError::ShareUnreachable(
             parent_of(shared_path).display().to_string(),
@@ -517,8 +622,9 @@ fn open_shared_read_only(env: &Env, shared_path: &Path) -> Result<SharedCtx, Bac
     let snapshot = shared_sync::readonly_snapshot_path(&local_dir);
     shared_sync::pull_shared(shared_path, &snapshot, &env.identity.lock_id, env.now_unix)?;
     let reason = read_only_reason_for(lock.as_ref());
-    db::open_book_with(
-        env.book,
+    open_snapshot_if_keyed(
+        env,
+        keys,
         &snapshot,
         shared_options(
             shared_path,
@@ -536,7 +642,11 @@ fn open_shared_read_only(env: &Env, shared_path: &Path) -> Result<SharedCtx, Bac
     ))
 }
 
-fn open_local_copy_read_only(env: &Env, shared_path: &Path) -> Result<SharedCtx, BackendError> {
+fn open_local_copy_read_only(
+    env: &Env,
+    keys: &BookKeyState,
+    shared_path: &Path,
+) -> Result<SharedCtx, BackendError> {
     let local_dir = shared_sync::local_dir_for(env.local_root, shared_path);
     let working = shared_sync::working_copy_path(&local_dir);
     if !working.is_file() {
@@ -547,8 +657,9 @@ fn open_local_copy_read_only(env: &Env, shared_path: &Path) -> Result<SharedCtx,
     let snapshot = shared_sync::readonly_snapshot_path(&local_dir);
     shared_sync::snapshot_file(&working, &snapshot)?;
     let reason = LOCAL_COPY_REASON.to_string();
-    db::open_book_with(
-        env.book,
+    open_snapshot_if_keyed(
+        env,
+        keys,
         &snapshot,
         shared_options(
             shared_path,
@@ -591,6 +702,9 @@ fn read_only_ctx(
         conflict_copy_path: None,
         conflict_copy_reason: None,
         close_failed: false,
+        deferred: None,
+        locked: false,
+        needs_write_back: false,
     }
 }
 
@@ -675,6 +789,13 @@ fn mark_lock_lost(env: &Env, ctx: &mut SharedCtx, holder: Option<LockInfo>) {
             .filter(|info| info.lock_id != ctx.identity.lock_id)
     });
     if is_dirty(env) {
+        if crate::backup::is_encrypted(&ctx.local_path).unwrap_or(false) {
+            // The encrypted conflict copy is a byte copy: flush the `-wal` into the file first.
+            let _ = db::with_conn(env.book, |conn| {
+                conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                    .map_err(|e| BackendError::Sqlite(e.to_string()))
+            });
+        }
         match shared_sync::save_conflict_copy(
             &ctx.local_path,
             &ctx.shared_path,
@@ -698,6 +819,131 @@ fn read_only_error(ctx: &SharedCtx) -> BackendError {
 // ---------------------------------------------------------------------------
 // save / close / tick
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// keyed open under a session, lock, publish header
+// ---------------------------------------------------------------------------
+
+/// The `open_book` command: attach to the book at `path`. When the shared session holds a
+/// context for `path` with no connection (encrypted book opened keyless, or locked), the
+/// book is opened keyed with the session's options and the deferred steps run now; any
+/// failure closes the book, releases the share lock and clears the session.
+pub(crate) fn open_book_with_session(
+    book: &OpenBookState,
+    keys: &BookKeyState,
+    session: &SharedSession,
+    path: &str,
+) -> Result<String, BackendError> {
+    let book_path = require_absolute(path)?;
+    let mut guard = lock_session(session);
+    let waiting = guard
+        .as_ref()
+        .is_some_and(|ctx| ctx.local_path == book_path)
+        && db::book_kind(book)?.is_none();
+    if !waiting {
+        return db::open_book_impl_keyed(book, keys, path);
+    }
+    let Some(ctx) = guard.as_mut() else {
+        return db::open_book_impl_keyed(book, keys, path);
+    };
+    let working = shared_sync::working_copy_path(&ctx.local_dir);
+    let backups = if ctx.local_path == working {
+        parent_of(&ctx.shared_path).join("backups")
+    } else {
+        ctx.local_dir.join("readonly").join("backups")
+    };
+    let encrypted = crate::backup::is_encrypted(&book_path)?;
+    let dek = if encrypted {
+        keys.with_key_for(&book_path, |k| db::copy_dek(&k.dek))
+            .or_else(|| keys.with_key(|k| db::copy_dek(&k.dek)))
+    } else {
+        None
+    };
+    let opts = shared_options(&ctx.shared_path, ctx.read_only_reason.clone(), backups);
+    let pristine = encrypted && ctx.deferred.is_some() && is_pristine(ctx);
+    db::open_book_with_dek(book, &book_path, opts, dek.as_ref())?;
+    ctx.locked = false;
+    if ctx.needs_write_back {
+        let _ = db::mark_dirty(book);
+        ctx.needs_write_back = false;
+    }
+    if let Some(deferred) = ctx.deferred.take() {
+        let identity = ctx.identity.clone();
+        let local_dir = ctx.local_dir.clone();
+        let env = Env {
+            book,
+            session,
+            local_root: &local_dir,
+            identity: &identity,
+            now_unix: unix_now(),
+        };
+        if let Err(e) = after_open(
+            &env,
+            ctx,
+            deferred.write_back_after_open,
+            deferred.new_book,
+            pristine,
+        ) {
+            let holds = ctx.holds_lock;
+            let shared = ctx.shared_path.clone();
+            let _ = db::close_book(book);
+            if holds {
+                let _ = shared_lock::release(&shared, &identity);
+            }
+            *guard = None;
+            return Err(e);
+        }
+    }
+    Ok(path.to_string())
+}
+
+/// Lock the open book: checkpoint, write a dirty shared book back now, drop the connection.
+/// The shared session keeps its share lock and remembers it is locked. A failed write-back
+/// still closes the connection, returns the error and keeps the unsaved state (the exit
+/// backstop then leaves the lock for the recovery flow).
+pub(crate) fn lock_impl(env: &Env) -> Result<(), BackendError> {
+    let mut guard = lock_session(env.session);
+    if db::book_kind(env.book)?.is_none() {
+        return Ok(());
+    }
+    let mut write_err = None;
+    if let Some(ctx) = guard.as_mut() {
+        if ctx.holds_lock
+            && !matches!(ctx.state, SharedState::ReadOnly | SharedState::LockLost)
+            && is_dirty(env)
+        {
+            if let Err(e) = write_back_step(env, ctx) {
+                ctx.close_failed = true;
+                ctx.needs_write_back = true;
+                write_err = Some(e);
+            }
+        }
+        ctx.locked = true;
+    }
+    db::drop_book(env.book);
+    match write_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Copy the local key header to the share under the held share lock (shared mode only).
+pub(crate) fn publish_header_impl(env: &Env) -> Result<(), BackendError> {
+    let guard = lock_session(env.session);
+    let Some(ctx) = guard.as_ref() else {
+        return Ok(());
+    };
+    if !ctx.holds_lock {
+        return Err(BackendError::Io(
+            "the share lock is not held; the key header was not published".into(),
+        ));
+    }
+    match shared_lock::read_lock(&ctx.shared_path)? {
+        Some(info) if info.lock_id == env.identity.lock_id => {}
+        _ => return Err(BackendError::LockLost),
+    }
+    shared_sync::publish_header_to_share(&ctx.local_path, &ctx.shared_path)
+}
 
 pub(crate) fn save_impl(env: &Env) -> Result<SharedBookStatus, BackendError> {
     let mut guard = lock_session(env.session);
@@ -735,6 +981,13 @@ fn close_session(
         db::close_book(env.book)?;
         **guard = None;
         return Ok(SharedBookStatus::local());
+    }
+    if ctx.needs_write_back && db::book_kind(env.book)?.is_none() {
+        // The lock-time write-back failed and the book is locked: keep the lock and session.
+        return Err(BackendError::Io(
+            "the book has unsaved changes that could not be written back; unlock it and save first"
+                .to_string(),
+        ));
     }
     let mut attempts = 0;
     while is_dirty(env) {
@@ -857,12 +1110,12 @@ fn unix_now() -> u64 {
 
 static IDENTITY: OnceLock<LockIdentity> = OnceLock::new();
 
-fn with_env<T>(
+pub(crate) fn with_env<T, E: From<BackendError>>(
     app: &AppHandle,
     book: &OpenBookState,
     session: &SharedSession,
-    f: impl FnOnce(&Env) -> Result<T, BackendError>,
-) -> Result<T, BackendError> {
+    f: impl FnOnce(&Env) -> Result<T, E>,
+) -> Result<T, E> {
     let local_root = app
         .path()
         .app_local_data_dir()
@@ -903,7 +1156,7 @@ pub(crate) fn heartbeat_loop(app: AppHandle) {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             let book = app.state::<OpenBookState>();
             let session = app.state::<SharedSession>();
-            with_env(&app, &book, &session, |env| {
+            with_env::<(), BackendError>(&app, &book, &session, |env| {
                 tick(env);
                 Ok(())
             })
@@ -931,12 +1184,13 @@ pub fn shared_book_open(
     app: tauri::AppHandle,
     book: State<'_, OpenBookState>,
     session: State<'_, SharedSession>,
+    keys: State<'_, BookKeyState>,
     path: String,
     intent: OpenIntent,
     recovery: Option<RecoveryChoice>,
 ) -> Result<SharedOpenResult, BackendError> {
     with_env(&app, &book, &session, |env| {
-        open_impl(env, &path, intent, recovery)
+        open_impl_keyed(env, &keys, &path, intent, recovery)
     })
 }
 

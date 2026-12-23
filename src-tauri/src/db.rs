@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::State;
 
+use crate::book_crypto::{BookCryptoError, BookKeyState, CryptoErrorKind, Dek};
 use crate::shared_types::{BookKind, BookOptions};
 
 /// All schema migrations in order: (`user_version` after applying, SQL).
@@ -270,6 +271,23 @@ struct Book {
     read_only: Option<String>,
     backups_dir: PathBuf,
     dirty: bool,
+    /// The data key of an encrypted book (a private copy, wiped when the book closes), so
+    /// reopen after restore and re-encryption of a restored plaintext backup need no
+    /// further lookup.
+    dek: Option<Dek>,
+}
+
+/// An independent copy of a key (the type is deliberately not `Clone`).
+pub(crate) fn copy_dek(dek: &Dek) -> Dek {
+    Dek::from_bytes(*dek.expose())
+}
+
+/// Map a crypto-layer failure of a keyed open onto the backend error type.
+fn crypto_to_backend(e: BookCryptoError) -> BackendError {
+    match e.kind {
+        CryptoErrorKind::BookLocked | CryptoErrorKind::WrongSecret => BackendError::BookLocked,
+        _ => BackendError::Sqlite(e.message),
+    }
 }
 
 /// Tauri managed state: at most one open book per session (same rule as the
@@ -325,8 +343,13 @@ pub struct BatchStatement {
 /// pool instead of the main thread — SQLite work (and waiting on the book
 /// mutex) must never block the UI.
 #[tauri::command(async)]
-pub fn open_book(state: State<'_, OpenBookState>, path: String) -> Result<String, BackendError> {
-    open_book_impl(&state, &path)
+pub fn open_book(
+    state: State<'_, OpenBookState>,
+    keys: State<'_, BookKeyState>,
+    session: State<'_, crate::shared_book::SharedSession>,
+    path: String,
+) -> Result<String, BackendError> {
+    crate::shared_book::open_book_with_session(&state, &keys, &session, &path)
 }
 
 /// Run a read statement and return the rows as JSON objects keyed by column
@@ -438,9 +461,11 @@ fn open_book_slot(
     kind: BookKind,
     requested_read_only: Option<String>,
     backups_dir: PathBuf,
+    key: Option<&Dek>,
 ) -> Result<(), BackendError> {
     crate::materialize_book_file(&book_path).map_err(BackendError::Io)?;
-    let (conn, migrated) = open_book_connection_with(&book_path, &kind, &backups_dir)?;
+    remove_stale_migration_temp(&book_path);
+    let (conn, migrated) = open_book_connection_with(&book_path, &kind, &backups_dir, key)?;
     let read_only = effective_read_only(&conn, &kind, requested_read_only)?;
     if read_only.is_some() {
         set_query_only(&conn, true)?;
@@ -452,14 +477,49 @@ fn open_book_slot(
         read_only,
         backups_dir,
         dirty: migrated,
+        dek: key.map(copy_dek),
     });
     Ok(())
 }
 
+/// Path of the half-written encrypted copy a migration leaves behind if the process dies.
+pub(crate) fn migration_temp_path(book_path: &Path) -> PathBuf {
+    let mut s = book_path.as_os_str().to_owned();
+    s.push(".enc.tmp");
+    PathBuf::from(s)
+}
+
+/// A stale `<book>.enc.tmp` is never the book: delete it when the book is opened.
+fn remove_stale_migration_temp(book_path: &Path) {
+    let _ = std::fs::remove_file(migration_temp_path(book_path));
+}
+
+/// Open with no key: plaintext books open as always, an encrypted book is `BookLocked`.
 pub(crate) fn open_book_with(
     state: &OpenBookState,
     local_path: &Path,
     opts: BookOptions,
+) -> Result<(), BackendError> {
+    open_book_with_dek(state, local_path, opts, None)
+}
+
+/// Open with the key `keys` holds for `local_path` (if any).
+#[allow(dead_code)]
+pub(crate) fn open_book_with_keyed(
+    state: &OpenBookState,
+    keys: &BookKeyState,
+    local_path: &Path,
+    opts: BookOptions,
+) -> Result<(), BackendError> {
+    let dek = keys.with_key_for(local_path, |k| copy_dek(&k.dek));
+    open_book_with_dek(state, local_path, opts, dek.as_ref())
+}
+
+pub(crate) fn open_book_with_dek(
+    state: &OpenBookState,
+    local_path: &Path,
+    opts: BookOptions,
+    key: Option<&Dek>,
 ) -> Result<(), BackendError> {
     if !local_path.is_absolute() {
         return Err(BackendError::PathNotAbsolute(
@@ -481,6 +541,7 @@ pub(crate) fn open_book_with(
         opts.kind,
         opts.read_only,
         backups_dir,
+        key,
     )
 }
 
@@ -493,6 +554,98 @@ pub(crate) fn set_read_only(
     set_query_only(&book.conn, reason.is_some())?;
     book.read_only = reason;
     Ok(())
+}
+
+/// What `SlotGuard::close` remembers so the same book can be reopened.
+pub(crate) struct ClosedBook {
+    pub(crate) path: PathBuf,
+    pub(crate) kind: BookKind,
+    pub(crate) read_only: Option<String>,
+    pub(crate) backups_dir: PathBuf,
+}
+
+/// The book slot held locked across several steps (migration to encryption): no other
+/// command can touch the book while this guard lives.
+pub(crate) struct SlotGuard<'a>(std::sync::MutexGuard<'a, Option<Book>>);
+
+pub(crate) fn lock_slot(state: &OpenBookState) -> SlotGuard<'_> {
+    SlotGuard(lock_book(state))
+}
+
+impl SlotGuard<'_> {
+    pub(crate) fn is_open(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn path(&self) -> Option<PathBuf> {
+        self.0.as_ref().map(|b| b.path.clone())
+    }
+
+    pub(crate) fn read_only(&self) -> Option<String> {
+        self.0.as_ref().and_then(|b| b.read_only.clone())
+    }
+
+    pub(crate) fn conn(&self) -> Option<&Connection> {
+        self.0.as_ref().map(|b| &b.conn)
+    }
+
+    /// Verified backup of the open book through its connection (the normal backup path).
+    pub(crate) fn backup(&self) -> Result<PathBuf, BackendError> {
+        let book = self.0.as_ref().ok_or(BackendError::NoBookOpen)?;
+        backup_open_book(
+            &book.kind,
+            &book.path,
+            &book.backups_dir,
+            crate::backup::DEFAULT_RETENTION,
+            &book.conn,
+        )
+    }
+
+    /// Drop the connection and empty the slot.
+    pub(crate) fn close(&mut self) -> Option<ClosedBook> {
+        self.0.take().map(|b| ClosedBook {
+            path: b.path.clone(),
+            kind: b.kind.clone(),
+            read_only: b.read_only.clone(),
+            backups_dir: b.backups_dir.clone(),
+        })
+    }
+
+    /// Reopen a closed book (keyed when `key` is given).
+    pub(crate) fn reopen(
+        &mut self,
+        closed: &ClosedBook,
+        dirty: bool,
+        key: Option<&Dek>,
+    ) -> Result<(), BackendError> {
+        let book = reopen_book(
+            &closed.path,
+            &closed.kind,
+            &closed.read_only,
+            &closed.backups_dir,
+            dirty,
+            key,
+        )?;
+        *self.0 = Some(book);
+        Ok(())
+    }
+}
+
+/// Mark the open book as having unsaved changes (after a failed write-back at lock time).
+pub(crate) fn mark_dirty(state: &OpenBookState) -> Result<(), BackendError> {
+    let mut guard = lock_book(state);
+    guard.as_mut().ok_or(BackendError::NoBookOpen)?.dirty = true;
+    Ok(())
+}
+
+/// Close the book for a lock: checkpoint best-effort, then drop the connection (and the key
+/// copy it holds) whatever the checkpoint reported.
+pub(crate) fn drop_book(state: &OpenBookState) {
+    let mut guard = lock_book(state);
+    if let Some(book) = guard.as_ref() {
+        let _ = book.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+    *guard = None;
 }
 
 pub(crate) fn has_unsaved_changes(state: &OpenBookState) -> Result<bool, BackendError> {
@@ -566,7 +719,27 @@ pub(crate) fn with_conn_saving<T>(
     Ok(value)
 }
 
+/// Open with no key: plaintext books open as always, an encrypted book is `BookLocked`.
+#[cfg(test)]
 pub(crate) fn open_book_impl(state: &OpenBookState, path: &str) -> Result<String, BackendError> {
+    open_book_impl_dek(state, path, None)
+}
+
+/// Open with the key `keys` holds for `path` (if any).
+pub(crate) fn open_book_impl_keyed(
+    state: &OpenBookState,
+    keys: &BookKeyState,
+    path: &str,
+) -> Result<String, BackendError> {
+    let dek = keys.with_key_for(Path::new(path), |k| copy_dek(&k.dek));
+    open_book_impl_dek(state, path, dek.as_ref())
+}
+
+fn open_book_impl_dek(
+    state: &OpenBookState,
+    path: &str,
+    key: Option<&Dek>,
+) -> Result<String, BackendError> {
     let book_path = PathBuf::from(path);
     if !book_path.is_absolute() {
         return Err(BackendError::PathNotAbsolute(path.to_string()));
@@ -588,7 +761,14 @@ pub(crate) fn open_book_impl(state: &OpenBookState, path: &str) -> Result<String
     }
 
     let backups_dir = crate::backup::backups_dir_for_book(&book_path);
-    open_book_slot(&mut guard, book_path, BookKind::Local, None, backups_dir)?;
+    open_book_slot(
+        &mut guard,
+        book_path,
+        BookKind::Local,
+        None,
+        backups_dir,
+        key,
+    )?;
     Ok(path.to_string())
 }
 
@@ -600,6 +780,7 @@ fn open_book_connection_with(
     path: &Path,
     kind: &BookKind,
     backups_dir: &Path,
+    key: Option<&Dek>,
 ) -> Result<(Connection, bool), BackendError> {
     #[cfg(test)]
     if FORCE_OPEN_BOOK_CONNECTION_FAILURE.with(|flag| {
@@ -614,7 +795,14 @@ fn open_book_connection_with(
         ));
     }
 
+    // An encrypted file is opened only with its key, applied as the first statement. With
+    // no key the open stops here: nothing is read, migrated or backed up.
+    let encrypted = crate::backup::is_encrypted(path)?;
     let mut conn = Connection::open(path)?;
+    if encrypted {
+        let dek = key.ok_or(BackendError::BookLocked)?;
+        crate::book_crypto::sqlcipher::apply_key(&conn, dek).map_err(crypto_to_backend)?;
+    }
 
     assert_not_legacy_book(&conn, path)?;
 
@@ -630,7 +818,7 @@ fn open_book_connection_with(
     Ok((conn, migrated))
 }
 
-fn latest_migration_version() -> i64 {
+pub(crate) fn latest_migration_version() -> i64 {
     MIGRATIONS[MIGRATIONS.len() - 1].0
 }
 
@@ -745,8 +933,9 @@ fn reopen_book(
     read_only: &Option<String>,
     backups_dir: &Path,
     dirty: bool,
+    key: Option<&Dek>,
 ) -> Result<Book, BackendError> {
-    let (conn, _migrated) = open_book_connection_with(path, kind, backups_dir)?;
+    let (conn, _migrated) = open_book_connection_with(path, kind, backups_dir, key)?;
     let read_only = effective_read_only(&conn, kind, read_only.clone())?;
     if read_only.is_some() {
         set_query_only(&conn, true)?;
@@ -758,6 +947,7 @@ fn reopen_book(
         read_only,
         backups_dir: backups_dir.to_path_buf(),
         dirty,
+        dek: key.map(copy_dek),
     })
 }
 
@@ -768,7 +958,7 @@ pub(crate) fn restore_backup_impl(
     let backup_path = PathBuf::from(backup_path);
     let mut guard = lock_book(state);
 
-    let (book_path, kind, read_only, backups_dir, was_dirty) = {
+    let (book_path, kind, read_only, backups_dir, was_dirty, dek) = {
         let book = guard.as_ref().ok_or(BackendError::NoBookOpen)?;
         if let Some(reason) = &book.read_only {
             return Err(BackendError::ReadOnlyBook(reason.clone()));
@@ -787,6 +977,7 @@ pub(crate) fn restore_backup_impl(
             book.read_only.clone(),
             book.backups_dir.clone(),
             book.dirty,
+            book.dek.as_ref().map(copy_dek),
         )
     };
 
@@ -797,14 +988,33 @@ pub(crate) fn restore_backup_impl(
             let scratch = book_path.parent().ok_or_else(|| {
                 BackendError::RestoreFailed("book path has no parent directory".into())
             })?;
-            let local = crate::backup::probe_backup_via_local_copy(&backup_path, scratch)?;
+            let local = crate::backup::probe_backup_via_local_copy_keyed(
+                &backup_path,
+                scratch,
+                dek.as_ref(),
+            )?;
             (local.clone(), Some(local))
         }
         BookKind::Local => {
-            crate::backup::probe_backup_integrity(&backup_path)?;
+            crate::backup::probe_backup_integrity_keyed(&backup_path, dek.as_ref())?;
             (backup_path.clone(), None)
         }
     };
+
+    // A plaintext backup restored into an encrypted book is re-encrypted with the current
+    // key first, so the restored book is encrypted.
+    let reencrypted = match reencrypt_if_plain(&install_source, &book_path, dek.as_ref()) {
+        Ok(path) => path,
+        Err(err) => {
+            if let Some(local) = probe_copy {
+                let _ = std::fs::remove_file(&local);
+            }
+            return Err(err);
+        }
+    };
+    let install_path = reencrypted
+        .clone()
+        .unwrap_or_else(|| install_source.clone());
 
     let result = restore_install(
         &mut guard,
@@ -813,8 +1023,12 @@ pub(crate) fn restore_backup_impl(
         &read_only,
         &backups_dir,
         was_dirty,
-        &install_source,
+        &install_path,
+        dek.as_ref(),
     );
+    if let Some(tmp) = reencrypted {
+        let _ = std::fs::remove_file(tmp);
+    }
 
     if let Some(local) = probe_copy {
         let _ = std::fs::remove_file(&local);
@@ -825,6 +1039,49 @@ pub(crate) fn restore_backup_impl(
     result
 }
 
+/// When the book is encrypted (`dek` held) and `source` is a plain backup, write a copy of
+/// it encrypted with `dek` next to the book and return its path.
+fn reencrypt_if_plain(
+    source: &Path,
+    book_path: &Path,
+    dek: Option<&Dek>,
+) -> Result<Option<PathBuf>, BackendError> {
+    let Some(dek) = dek else {
+        return Ok(None);
+    };
+    if crate::backup::is_encrypted(source)? {
+        return Ok(None);
+    }
+    let mut name = book_path.as_os_str().to_owned();
+    name.push(".restore-enc.tmp");
+    let dest = PathBuf::from(name);
+    let _ = std::fs::remove_file(&dest);
+    // The export attaches the encrypted file for writing, so the plain side is a scratch
+    // copy opened read-write; the backup itself is never opened for writing.
+    let mut scratch_name = book_path.as_os_str().to_owned();
+    scratch_name.push(".restore-plain.tmp");
+    let scratch = PathBuf::from(scratch_name);
+    let cleanup = |scratch: &Path| {
+        for ext in ["", "-wal", "-shm", "-journal"] {
+            let mut s = scratch.as_os_str().to_owned();
+            s.push(ext);
+            let _ = std::fs::remove_file(PathBuf::from(s));
+        }
+    };
+    cleanup(&scratch);
+    let result = (|| -> Result<(), BackendError> {
+        crate::backup::copy_contents(source, &scratch)
+            .map_err(|e| BackendError::RestoreFailed(format!("re-encrypting the backup: {e}")))?;
+        let plain = Connection::open(&scratch)?;
+        crate::book_crypto::sqlcipher::export_encrypted(&plain, &dest, dek)
+            .map_err(|e| BackendError::RestoreFailed(format!("re-encrypting the backup: {e}")))
+    })();
+    cleanup(&scratch);
+    result?;
+    Ok(Some(dest))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn restore_install(
     guard: &mut std::sync::MutexGuard<'_, Option<Book>>,
     book_path: &Path,
@@ -833,6 +1090,7 @@ fn restore_install(
     backups_dir: &Path,
     was_dirty: bool,
     install_source: &Path,
+    dek: Option<&Dek>,
 ) -> Result<(), BackendError> {
     let safety_backup_path = {
         let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
@@ -855,7 +1113,7 @@ fn restore_install(
     let reopen_original = |guard: &mut std::sync::MutexGuard<'_, Option<Book>>,
                            err: BackendError|
      -> Result<(), BackendError> {
-        let book = reopen_book(book_path, kind, read_only, backups_dir, was_dirty)?;
+        let book = reopen_book(book_path, kind, read_only, backups_dir, was_dirty, dek)?;
         **guard = Some(book);
         Err(err)
     };
@@ -870,20 +1128,19 @@ fn restore_install(
     }
 
     // Step 7 — reopen through the normal path (migrations re-apply when needed).
-    match reopen_book(book_path, kind, read_only, backups_dir, true) {
+    match reopen_book(book_path, kind, read_only, backups_dir, true, dek) {
         Ok(book) => {
             **guard = Some(book);
             Ok(())
         }
         Err(err) => {
             let _ = crate::backup::rollback_book_from_backup(&safety_backup_path, book_path);
-            let book = reopen_book(book_path, kind, read_only, backups_dir, was_dirty).map_err(
-                |reopen_err| {
+            let book = reopen_book(book_path, kind, read_only, backups_dir, was_dirty, dek)
+                .map_err(|reopen_err| {
                     BackendError::RestoreFailed(format!(
                         "{err}; rollback reopen also failed: {reopen_err}"
                     ))
-                },
-            )?;
+                })?;
             **guard = Some(book);
             Err(BackendError::RestoreFailed(err.to_string()))
         }

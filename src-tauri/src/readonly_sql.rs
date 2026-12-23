@@ -18,6 +18,7 @@ use rusqlite::{params_from_iter, Batch, Connection, ErrorCode, OpenFlags};
 use serde_json::Value as JsonValue;
 use tauri::State;
 
+use crate::book_crypto::{BookKeyState, Dek};
 use crate::db::{open_book_path, OpenBookState};
 use crate::llm_types::{LlmError, LlmErrorKind, ReadonlySqlResult};
 
@@ -138,23 +139,38 @@ fn quote_ident(name: &str) -> String {
 
 /// Copy the rows of the four views into a fresh in-memory database. The only
 /// SQL that touches the book is the fixed `SELECT * FROM v_ai_*` set above.
-fn build_snapshot(path: &Path) -> Result<Connection, LlmError> {
-    build_snapshot_with(path, |_| {})
-}
-
 /// `between_views` runs after each view is copied (a test seam for the
 /// one-read-transaction guarantee); production passes a no-op.
+#[cfg(test)]
 fn build_snapshot_with(
     path: &Path,
+    between_views: impl FnMut(&str),
+) -> Result<Connection, LlmError> {
+    build_snapshot_keyed(path, None, between_views)
+}
+
+/// Like [`build_snapshot_with`], keying the source connection when the book is encrypted.
+/// An encrypted book with no key is a failure that says the book is locked.
+fn build_snapshot_keyed(
+    path: &Path,
+    key: Option<&Dek>,
     mut between_views: impl FnMut(&str),
 ) -> Result<Connection, LlmError> {
     let db_err = |e: rusqlite::Error| failed(e.to_string());
 
-    let mut source = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| failed(format!("could not open book read-only: {e}")))?;
+    let encrypted = crate::backup::is_encrypted(path)
+        .map_err(|e| failed(format!("could not open book read-only: {e}")))?;
+    let mut source = if encrypted {
+        let dek = key.ok_or_else(|| failed("the book is locked"))?;
+        crate::book_crypto::sqlcipher::open_keyed_connection(path, dek, true)
+            .map_err(|e| failed(format!("could not open book read-only: {}", e.message)))?
+    } else {
+        Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| failed(format!("could not open book read-only: {e}")))?
+    };
     source
         .pragma_update(None, "query_only", 1)
         .map_err(db_err)?;
@@ -205,13 +221,24 @@ fn build_snapshot_with(
 }
 
 /// Run one SELECT against a per-call snapshot of the book's `v_ai_*` views.
+#[cfg(test)]
 pub(crate) fn run_readonly(
     path: &Path,
     sql: &str,
     max_rows: u32,
 ) -> Result<ReadonlySqlResult, LlmError> {
+    run_readonly_keyed(path, None, sql, max_rows)
+}
+
+/// [`run_readonly`] with the key of an encrypted book.
+pub(crate) fn run_readonly_keyed(
+    path: &Path,
+    key: Option<&Dek>,
+    sql: &str,
+    max_rows: u32,
+) -> Result<ReadonlySqlResult, LlmError> {
     let cap = clamp_rows(max_rows);
-    let mut conn = build_snapshot(path)?;
+    let mut conn = build_snapshot_keyed(path, key, |_| {})?;
 
     let denied: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let denied_in_hook = Arc::clone(&denied);
@@ -296,14 +323,18 @@ pub(crate) fn run_readonly(
 #[tauri::command]
 pub async fn readonly_sql_query(
     state: State<'_, OpenBookState>,
+    keys: State<'_, BookKeyState>,
     sql: String,
     max_rows: u32,
 ) -> Result<ReadonlySqlResult, LlmError> {
     let path = open_book_path(&state)
         .ok_or_else(|| LlmError::new(LlmErrorKind::NoBook, "no book is open"))?;
-    tauri::async_runtime::spawn_blocking(move || run_readonly(&path, &sql, max_rows))
-        .await
-        .map_err(|e| failed(format!("query task failed: {e}")))?
+    let dek = keys.with_key_for(&path, |k| crate::db::copy_dek(&k.dek));
+    tauri::async_runtime::spawn_blocking(move || {
+        run_readonly_keyed(&path, dek.as_ref(), &sql, max_rows)
+    })
+    .await
+    .map_err(|e| failed(format!("query task failed: {e}")))?
 }
 
 #[cfg(test)]
@@ -883,5 +914,29 @@ mod tests {
         assert_eq!(sha(&fx.book), book_before);
         assert_eq!(wal_bytes(&fx.book), Some(wal_before));
         drop(writer);
+    }
+    #[test]
+    fn encrypted_book_snapshot_needs_the_key() {
+        let fx = fixture("encrypted");
+        let plain = Connection::open(&fx.book).unwrap();
+        let enc = fx.dir.join("encrypted.sqlite");
+        let dek = Dek::from_bytes([9u8; 32]);
+        crate::book_crypto::sqlcipher::export_encrypted(&plain, &enc, &dek).unwrap();
+        drop(plain);
+
+        let expected = run_readonly(&fx.book, "SELECT count(*) FROM v_ai_splits", 10).unwrap();
+        let ok =
+            run_readonly_keyed(&enc, Some(&dek), "SELECT count(*) FROM v_ai_splits", 10).unwrap();
+        assert_eq!(ok.rows, expected.rows);
+
+        let before = sha(&enc);
+        let locked =
+            run_readonly_keyed(&enc, None, "SELECT count(*) FROM v_ai_splits", 10).unwrap_err();
+        assert_eq!(locked.kind, LlmErrorKind::SqlFailed);
+        assert!(locked.message.contains("locked"), "{}", locked.message);
+        let wrong = Dek::from_bytes([1u8; 32]);
+        let err = run_readonly_keyed(&enc, Some(&wrong), "SELECT 1", 10).unwrap_err();
+        assert_eq!(err.kind, LlmErrorKind::SqlFailed);
+        assert_eq!(sha(&enc), before, "a refused open must not change the file");
     }
 }
