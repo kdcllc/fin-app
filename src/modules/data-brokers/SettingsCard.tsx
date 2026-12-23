@@ -134,7 +134,7 @@ export function DataBrokersSettingsCard({ repos, onOpenPage }: ModuleSlotProps) 
 }
 
 const NOTICE =
-  "Turning this on sends the name, city and state of consenting adults in your family to Tavily, an outside search service, to find which data brokers list them. Nothing is sent for children or for people marked Skipped. Searches run only when you press Search now.";
+  "Turning this on sends the names (the full name and any other names), city and state of consenting adults in your family to Tavily, an outside search service, to find which data brokers list them. Nothing is sent for children or for people marked Skipped. Searches run only when you press Search now.";
 
 /** The optional Tavily key and the sightings switch. The key is never read back or shown. */
 function SightingsSettings({ repos }: { repos: Repositories }) {

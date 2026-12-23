@@ -107,7 +107,9 @@ describe("Settings: Sightings section", () => {
 
     const dialog = await screen.findByRole("dialog");
     const text = within(dialog).getByText(/Tavily, an outside search service/).textContent ?? "";
-    expect(text).toMatch(/name, city and state of consenting adults/);
+    expect(text).toMatch(
+      /names \(the full name and any other names\), city and state of consenting adults/,
+    );
     expect(text).toMatch(/Nothing is sent for children or for people marked Skipped/);
     expect(text).toMatch(/only when you press Search now/);
     expect((await t.repos.privacySettings.sightings()).enabled).toBe(false);

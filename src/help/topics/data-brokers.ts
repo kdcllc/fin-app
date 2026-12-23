@@ -95,7 +95,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Sightings (optional)" },
       {
         kind: "text",
-        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name, city and state, and nothing else. Children and dependents (Guardian) and people marked Skipped are never searched.",
+        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name and each of their other names (such as a maiden name), with their city and state, and nothing else. Every name is searched, three searches per name. Children and dependents (Guardian) and people marked Skipped are never searched.",
       },
       {
         kind: "steps",

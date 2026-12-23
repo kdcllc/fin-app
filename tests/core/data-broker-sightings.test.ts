@@ -66,11 +66,30 @@ describe("queriesFor", () => {
     expect(queriesFor(person({ full_name: ' " " ' }), BROKER_CATALOG)).toEqual([]);
   });
 
-  it("never carries other names, birth year, street, phone, email or relatives", () => {
+  it("searches every other name too, three queries each, once per name whatever its case", () => {
+    const q = queriesFor(
+      person({ other_names: ["Quinn Avery", "  ", 'quinn  "Q" marlowe', "QUINN AVERY"] }),
+      BROKER_CATALOG,
+    );
+    expect(q.map((x) => x.text)).toEqual([
+      '"Quinn Q Marlowe" Oakmere WA',
+      '"Quinn Q Marlowe" WA',
+      '"Quinn Q Marlowe" Oakmere WA',
+      '"Quinn Avery" Oakmere WA',
+      '"Quinn Avery" WA',
+      '"Quinn Avery" Oakmere WA',
+    ]);
+    expect(q[5].includeDomains).toEqual(q[2].includeDomains);
+    // An empty full name still searches the other names.
+    expect(
+      queriesFor(person({ full_name: "", other_names: ["Quinn Avery"] }), BROKER_CATALOG),
+    ).toHaveLength(3);
+  });
+
+  it("never carries birth year, street, phone, email or relatives", () => {
     const p = person({ other_names: ["Zed Alias"] });
     const text = JSON.stringify(queriesFor(p, BROKER_CATALOG));
     for (const secret of [
-      "Zed Alias",
       "1980",
       "Birch",
       "42",

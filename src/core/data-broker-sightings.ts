@@ -1,6 +1,7 @@
 /**
  * Sightings: where household members are listed on broker sites. One pass (`runSightings`, on
- * "Search now") builds three queries per consenting adult from name, city and state only, asks an
+ * "Search now") builds three queries per name of each consenting adult (the full name and every
+ * other name) from that name, city and state only, asks an
  * injected search port, keeps hits on catalog broker domains, labels them with fixed rules
  * ported from the source project's `search/match.py`, and stores URL + label per member and
  * broker (`sightings.py` `record_pass`: seen, gone after two misses once a letter was sent, back
@@ -80,24 +81,41 @@ const AGE_YEARS_OLD = /(?<![0-9])(\d{1,3})\s+years?\s+old/;
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Three queries: name + city + state, name + state, and the first limited to people-search domains. */
+/** A name as one quoted search phrase: quotes dropped, whitespace collapsed. */
+function searchName(raw: string): string {
+  return raw.replace(/"/g, "").split(/\s+/).filter(Boolean).join(" ");
+}
+
+/**
+ * Three queries per name, for the full name and then every other name (maiden name, nickname…),
+ * each once whatever its case: name + city + state, name + state, and the first limited to
+ * people-search domains.
+ */
 export function queriesFor(person: PersonProfile, brokers: readonly Broker[]): SightingQuery[] {
   if (person.addresses.length === 0) return [];
-  const name = person.full_name.replace(/"/g, "").split(/\s+/).filter(Boolean).join(" ");
-  if (name === "") return [];
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [person.full_name, ...person.other_names]) {
+    const name = searchName(raw);
+    if (name === "" || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    names.push(name);
+  }
+  if (names.length === 0) return [];
   const address = person.addresses[0];
-  const first = `"${name}" ${address.city} ${address.state}`;
-  const second = `"${name}" ${address.state}`;
   const people = brokers.filter((b) => b.kind === "people_search");
   const domains: string[] = [];
   for (const host of [...people.map((b) => b.domain), ...people.flatMap((b) => [...b.aliases])]) {
     if (!domains.includes(host)) domains.push(host);
   }
-  return [
-    { text: first, includeDomains: [] },
-    { text: second, includeDomains: [] },
-    { text: first, includeDomains: domains.slice(0, MAX_DOMAINS) },
-  ];
+  return names.flatMap((name) => {
+    const first = `"${name}" ${address.city} ${address.state}`;
+    return [
+      { text: first, includeDomains: [] },
+      { text: `"${name}" ${address.state}`, includeDomains: [] },
+      { text: first, includeDomains: domains.slice(0, MAX_DOMAINS) },
+    ];
+  });
 }
 
 function cleanHost(host: string): string {
