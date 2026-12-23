@@ -586,6 +586,16 @@ The rest of this section describes every page in detail.
   totals by tax treatment (values include cash). **Metals** tracks bullion products, spot
   prices, melt value, storage places and premiums. fin-app keeps records and does not give
   tax or investment advice.
+- **Data brokers** — an optional module (from 0.38.0): a **Privacy** sidebar group (Family,
+  Brokers, Letters) shown once the book has a member; add the first one from **Settings → Data
+  brokers** → **Open Family**. **Family** adds, edits and archives each person with a consent
+  value (self, agreed, guardian or none; none is skipped). **Brokers** has **Include every
+  registered broker** (on by default) and turns single brokers off. **Settings → Data brokers**
+  sets the state of residence, an optional letter intro and closing, and letters per day (1 to
+  50, default 10). **Letters** previews each letter with the law it cites and connects Outlook
+  (the application (client) ID is set in Business settings → Email); **Send** asks you to
+  confirm the recipients, failed letters wait under **Not sent** with **Send again** (which
+  warns when a letter may already have been sent), and every letter is recorded in the book.
 - **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
   grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
   import. A **Help** button on every import screen (Import, Settings → GnuCash and the
