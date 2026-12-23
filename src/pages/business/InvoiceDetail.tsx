@@ -940,6 +940,25 @@ export function InvoiceDetail({
                 </tr>
               ))}
             </tbody>
+            {detail.lines.length > 0 && (
+              <tfoot>
+                <tr className="invoice-detail__lines-total">
+                  <th scope="row" colSpan={3}>
+                    Total
+                  </th>
+                  <td className="invoice-detail__num" data-testid="lines-total-qty">
+                    {milliToText(detail.lines.reduce((sum, l) => sum + l.quantity_milli, 0))}
+                  </td>
+                  <td aria-hidden="true" />
+                  <td className="invoice-detail__num" data-testid="lines-total-amount">
+                    <Money
+                      cents={detail.lines.reduce((sum, l) => sum + l.amount_cents, 0)}
+                      tone="none"
+                    />
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </Card>
 
