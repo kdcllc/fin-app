@@ -147,6 +147,45 @@ CI on a release run:
   the GitHub Release for the tag on `kdcllc/fin-app`.
 - Runs `verify-release` to ensure `latest.json` includes Linux, Windows, and macOS.
 
+## Snap Store
+
+`snap/snapcraft.yaml` repackages the `.deb` as a strictly confined snap. The CI job
+"Snap package" builds it on every run. On a release run it also uploads the snap to the
+`edge` channel, if the `SNAPCRAFT_STORE_CREDENTIALS` secret exists; without the secret the
+job only builds. A snap problem never blocks the GitHub release.
+
+One-time setup:
+
+1. Register the name `fin-app` at <https://snapcraft.io/register-snap>.
+2. Make a token that can only upload this snap to `edge`, and save the content of the file as
+   the repo secret `SNAPCRAFT_STORE_CREDENTIALS`. Then delete the file.
+
+   ```sh
+   snapcraft export-login --snaps=fin-app --channels=edge \
+     --acls=package_access,package_push,package_update,package_release snap-token.txt
+   ```
+
+   The token expires after a year by default; make a new one then.
+
+To release to everyone, install the `edge` build, try it, then promote its revision:
+
+```sh
+snapcraft status fin-app
+snapcraft release fin-app <revision> stable
+```
+
+What differs in the snap:
+
+- The store updates the app, so the in-app updater is off (`src-tauri/src/snap.rs`).
+- App data is in `~/snap/fin-app/common/.local/share/com.kdcllc.finapp`. The launcher
+  (`snap/local/launcher/fin-app-launch`) sets this, because the default folder changes with
+  every update. `snap remove` deletes the folder, so keep the book somewhere else.
+- The password store and removable drives need a `snap connect`; the commands are in the
+  store description.
+
+To build locally, put a `.deb` at `snap/local/build/fin-app.deb` and run `snapcraft pack`
+(it needs LXD).
+
 ## Release notes
 
 `CHANGELOG.md` holds one `## [X.Y.Z] - YYYY-MM-DD` section per version, newest first.

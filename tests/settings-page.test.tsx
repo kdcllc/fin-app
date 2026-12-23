@@ -394,6 +394,17 @@ describe("SettingsPage updates section", () => {
     await screen.findByText(`Backed up ${SAMPLE_BACKUP.fileName}`);
   });
 
+  it("says the store updates the app when it came from the store", async () => {
+    checkForUpdateMock.mockResolvedValueOnce({ status: "store-managed" });
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: "Check for updates" }));
+
+    expect(await screen.findByText(/came from the Ubuntu store/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download and install" })).toBeNull();
+  });
+
   it("shows up-to-date message after check", async () => {
     const user = userEvent.setup();
     render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);

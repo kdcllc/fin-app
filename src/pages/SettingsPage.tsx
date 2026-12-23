@@ -734,6 +734,13 @@ export function SettingsPage({
                   <InlineAlert tone="success">You&apos;re up to date.</InlineAlert>
                 )}
 
+                {updateCheckResult?.status === "store-managed" && (
+                  <InlineAlert tone="info">
+                    This copy came from the Ubuntu store, which updates it for you. To update now,
+                    run <code>sudo snap refresh fin-app</code>.
+                  </InlineAlert>
+                )}
+
                 {updateCheckResult?.status === "available" && !updateInstalled && (
                   <div className="settings-stack">
                     <p>
