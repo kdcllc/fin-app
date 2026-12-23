@@ -245,7 +245,7 @@ export const BOOKS_TOPICS: readonly HelpTopic[] = [
           "**Remember on this computer** opens the book without typing. **Keep a recovery copy on each of my computers** lets you reset a forgotten passphrase without the kit; it is weaker if a laptop without disk encryption is stolen.",
           "If you lose your passphrase, your recovery kit and every recovery copy, the book cannot be opened. Nobody can recover it for you.",
           "fin-app locks after 15 minutes without activity, when the screen locks and when the computer sleeps. Change the time, lock now, change the passphrase or forget this computer in the **Security** tab.",
-          "A shared book can be encrypted only after every computer that uses it runs this version or newer. The other computer then asks once for the passphrase.",
+          "A shared book can be encrypted only after every computer that uses it runs this version or newer. The other computer then asks once for the passphrase. A fin-app older than 0.37.0 cannot open an encrypted book, not even read-only.",
           "The wizard keeps an unencrypted copy named **fin-app.db.plaintext-premigration** next to the book, and older backups stay unencrypted. Delete that copy once the encrypted book opens on every computer.",
         ],
       },
