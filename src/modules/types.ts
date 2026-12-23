@@ -35,6 +35,8 @@ export interface ModulePage {
 export interface ModuleSlotProps {
   repos: Repositories | undefined;
   onOpenPage?: OpenPage;
+  /** Asks the shell to re-check which modules are active (settings sections that switch a module). */
+  onModuleChanged?: () => void;
 }
 
 export interface ModuleSettingsSection {

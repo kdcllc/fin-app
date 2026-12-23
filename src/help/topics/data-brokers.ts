@@ -64,6 +64,15 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
           "Replies from brokers appear under **Replies**, with the person and broker they belong to. A reply that could not be tied to one letter appears under **Not matched to a letter**; click **Mark handled** when you have dealt with a reply.",
         ],
       },
+      { kind: "heading", text: "Turn off or delete" },
+      {
+        kind: "steps",
+        items: [
+          "Open **Settings → Data brokers** and scroll to **Turn off or delete**.",
+          "**Turn off Data brokers** hides the Privacy pages and stops Sightings. Nothing is deleted; **Turn on Data brokers** brings everything back.",
+          "**Delete all Data brokers data…** makes a backup, then removes family members, letters, replies, sightings, this module's Outlook sign-in and the Tavily key. Type DELETE to confirm. Business email is not touched.",
+        ],
+      },
       { kind: "heading", text: "What each category means" },
       {
         kind: "list",

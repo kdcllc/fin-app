@@ -876,6 +876,7 @@ function CorePinnedPage({
   focusChangeSetId,
   onOpenPage = () => {},
   params = null,
+  onModuleChanged,
   active = true,
 }: PinnedPageProps & { pageId: CorePageId }) {
   switch (pageId) {
@@ -891,6 +892,7 @@ function CorePinnedPage({
           repos={repos}
           bookOpenPath={openPath ?? null}
           onOpenPage={onOpenPage}
+          onModuleChanged={onModuleChanged}
           params={params}
         />
       );

@@ -82,6 +82,7 @@ import {
   createBusinessOutlookRepo,
   type BusinessOutlookRepo,
 } from "./repositories/business-outlook";
+import { createPrivacyDataRepo, type PrivacyDataRepo } from "./repositories/privacy-data";
 import { createPrivacyOutlookRepo, type PrivacyOutlookRepo } from "./repositories/privacy-outlook";
 import { createPrivacyMembersRepo, type PrivacyMembersRepo } from "./repositories/privacy-members";
 import {
@@ -454,6 +455,8 @@ export {
   type ReplyModel,
 } from "./data-broker-replies";
 export { dueFollowups, sendFollowups, type DueFollowup } from "./data-broker-followups";
+export type { PrivacyDataRepo } from "./repositories/privacy-data";
+export { isModuleOff, moduleOffKey, setModuleOff } from "./module-switch";
 export type { PrivacyOutlookConnection, PrivacyOutlookRepo } from "./repositories/privacy-outlook";
 export {
   DEFAULT_RESPONSE_DAYS,
@@ -1134,6 +1137,7 @@ export interface Repositories {
   privacyReplies: PrivacyRepliesRepo;
   privacyOutlook: PrivacyOutlookRepo;
   privacySightings: PrivacySightingsRepo;
+  privacyData: PrivacyDataRepo;
   bookSettings: BookSettingsRepo;
   payments: PaymentsRepo;
   quickbooks: QuickbooksRepo;
@@ -1199,6 +1203,7 @@ export function createRepositories(db: Database): Repositories {
       privacyReplies: createPrivacyRepliesRepo(database),
       privacyOutlook: createPrivacyOutlookRepo(database),
       privacySightings: createPrivacySightingsRepo(database),
+      privacyData: createPrivacyDataRepo(database),
       bookSettings: createBookSettingsRepo(database),
       payments: createPaymentsRepo(database, ledger),
       quickbooks: createQuickbooksRepo(database),

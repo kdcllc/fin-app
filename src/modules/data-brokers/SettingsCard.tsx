@@ -18,9 +18,10 @@ import {
 } from "../../core";
 import { tavilyClearKey, tavilyKeyStatus, tavilySetKey } from "../../data-brokers-ipc";
 import type { ModuleSlotProps } from "../types";
+import { ModuleControls } from "./ModuleControls";
 import { US_STATES, errorText, searchErrorText } from "./labels";
 
-export function DataBrokersSettingsCard({ repos, onOpenPage }: ModuleSlotProps) {
+export function DataBrokersSettingsCard({ repos, onOpenPage, onModuleChanged }: ModuleSlotProps) {
   const [settings, setSettings] = useState<PrivacySettings | null>(null);
   const [cap, setCap] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -129,6 +130,7 @@ export function DataBrokersSettingsCard({ repos, onOpenPage }: ModuleSlotProps) 
         </div>
       </Card>
       <SightingsSettings repos={repos} />
+      <ModuleControls repos={repos} onModuleChanged={onModuleChanged} />
     </>
   );
 }

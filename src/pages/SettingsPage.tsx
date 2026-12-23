@@ -104,6 +104,8 @@ interface SettingsPageProps {
   bookOpenPath?: string | null;
   /** Opens another page (module sections link to their pages). */
   onOpenPage?: OpenPage;
+  /** Re-checks which modules are active, after a settings section switched one. */
+  onModuleChanged?: () => void;
   /**
    * Params the page was opened with. A new object with `settingsTab` selects that tab and moves
    * focus to it; without one the current tab stays (Appearance on first open).
@@ -172,6 +174,7 @@ export function SettingsPage({
   repos,
   bookOpenPath = null,
   onOpenPage,
+  onModuleChanged,
   params = null,
 }: SettingsPageProps) {
   const [tab, setTab] = useState<string>(() => requestedTab(params) ?? "appearance");
@@ -1083,7 +1086,11 @@ export function SettingsPage({
                 aria-label={section.label}
               >
                 <ModuleSlot modules={INSTALLED_MODULES} slot={section}>
-                  <section.component repos={repos} onOpenPage={onOpenPage} />
+                  <section.component
+                    repos={repos}
+                    onOpenPage={onOpenPage}
+                    onModuleChanged={onModuleChanged}
+                  />
                 </ModuleSlot>
               </section>
             </TabPanel>
