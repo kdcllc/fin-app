@@ -6,12 +6,16 @@ personal information and keeps track of the replies. It moves the
 Azure Container Apps) into fin-app, so each household keeps its own data on its own
 computer instead of in a hosted service.
 
-Status: phase 1 shipped in 0.38.0. The book holds the household's members, its broker
-choices, the module's Outlook sign-in and a record of every letter (migration 0039). The
-**Data brokers** module (`src/modules/data-brokers/`) has Family, Brokers and Letters pages
-and a **Settings → Data brokers** section; letters are previewed and sent through Outlook.
-Phase 2 (replies and follow-ups) is next. The phase 1 plan is in
-[phase-1-goal/goal.md](phase-1-goal/goal.md).
+Status: phases 1 and 2 shipped (0.38.0 and 0.39.0). The book holds the household's
+members, its broker choices, the module's Outlook sign-in, a record of every letter and
+every broker reply (migrations 0039 and 0040). The **Data brokers** module
+(`src/modules/data-brokers/`) has Family, Brokers, Letters and Replies pages and a
+**Settings → Data brokers** section: letters are previewed and sent through Outlook,
+replies are read from the module's mailbox (read-only), sorted and matched to their letter,
+and one follow-up per overdue letter waits for approval. Phase 3 (sightings and import) is
+next: [phase-3-goal/goal.md](phase-3-goal/goal.md) (draft, needs answers before it starts).
+The plans of the shipped phases are in [phase-1-goal/goal.md](phase-1-goal/goal.md) and
+[phase-2-goal/goal.md](phase-2-goal/goal.md).
 
 ## What the module does
 
@@ -35,9 +39,9 @@ Phase 2 (replies and follow-ups) is next. The phase 1 plan is in
    connection), at most the daily cap (a setting, 1 to 50, default 10) a day, only after
    the owner has read the previews and pressed Send.
 5. **Replies and follow-ups** (phase 2). The broker mailbox is read (never marked,
-   moved or deleted); a reply is matched to its letter by the broker's domain and sorted
-   (done, needs more information, confirmation link, refused, no record). A letter with
-   no answer by its legal deadline (usually 45 days) gets one follow-up. A confirmation
+   moved or deleted); a reply is matched to its letter by the letter's ref (or the only letter sent to that broker) and sorted
+   (done, needs more information, confirmation link, refused, no record, acknowledged, automatic reply, needs review). A letter with
+   no closing reply (done, no record or refused, from a proved sender) by its deadline (45 days under a state law, otherwise 30) gets one follow-up. A confirmation
    link is opened only for an authenticated mail from that broker, only on the broker's
    own domain, and only after the owner approves.
 6. **Sightings** (phase 3, optional). A search service (Tavily) can show which catalog
@@ -68,8 +72,9 @@ Phase 2 (replies and follow-ups) is next. The phase 1 plan is in
 | household YAML, settings YAML, ledger JSON | book tables `privacy_members`, `privacy_settings`, `privacy_letters` (migration 0039) behind `repos.privacyMembers`, `repos.privacySettings`, `repos.privacyLetters`; the queue in `src/core/data-broker-queue.ts` (done) |
 | web UI pages (Family, Brokers, Sending) | the `data-brokers` `AppModule` in `src/modules/data-brokers/`: Family, Brokers, Letters and the Data brokers settings section (done) |
 | SMTP / Outlook.com sending | fin-app's `outlook_send` command (Mail.Send) through `src/core/data-broker-send.ts`; the module's own Outlook connection is kept in the book (`privacy_outlook`, `repos.privacyOutlook`) like Business sign-ins (done) |
-| IMAP / Outlook.com reading, reply agent | phase 2: Graph `Mail.Read` scope, rules + the local Ollama model (`llm-bridge`) |
-| 15-minute Azure job | checks while the app is open (deadlines are days, not minutes) |
+| IMAP / Outlook.com reading, reply agent | `outlook_list_messages` (Graph, GET only; `Mail.Read` asked only by the module's sign-in) and `src/core/data-broker-replies.ts`: sender authentication from the topmost `Authentication-Results` header, rules first, then the local Ollama model, else "needs review"; replies kept in `privacy_replies` (`repos.privacyReplies`) (done) |
+| follow-up planner (`followups.py`) | `src/core/data-broker-followups.ts`: one `reminder` per letter past its `due_at` with no authenticated closing reply, sent only after the owner confirms, within the daily cap (done) |
+| 15-minute Azure job | a check when the Replies page opens and on **Check replies**; nothing runs in the background (deadlines are days, not minutes) (done) |
 | Tavily sightings | phase 3, opt-in |
 | Azure Key Vault secrets | the OS password store (`keyring`), as fin-app already does |
 
@@ -79,8 +84,12 @@ Phase 2 (replies and follow-ups) is next. The phase 1 plan is in
    schema, repositories, the module's pages, letter previews and sending through Outlook,
    tests and help. Every catalog broker with a privacy mailbox is on by default; the daily
    cap is a setting (1 to 50, default 10); replies go to the connected Outlook account.
-2. **Replies and follow-ups** — add `Mail.Read`, read the mailbox, match and sort
-   replies (rules first, local Ollama for the rest), follow-ups by deadline, confirmation
-   links behind approval.
-3. **Sightings and import** — optional Tavily search with a clear notice; import a
-   household, settings and ledger exported from the source project.
+2. **Replies and follow-ups** (shipped in 0.39.0) — [phase-2-goal](phase-2-goal/goal.md):
+   `Mail.Read` for the module sign-in only, the inbox read oldest first (never marked, moved
+   or deleted), replies matched by the letter's ref (or the only letter to that broker) and
+   sorted, confirmation links shown only when the mail is authenticated and the link is on the broker's own domain
+   and opened only by the owner, one follow-up per overdue letter after approval; letters that
+   may already have been sent count toward the cap, and a letter is claimed before it is sent.
+3. **Sightings and import** (next) — [phase-3-goal](phase-3-goal/goal.md) (draft): optional
+   Tavily search with a clear notice; import a household, settings and ledger exported from
+   the source project.

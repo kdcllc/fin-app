@@ -15,7 +15,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 
 ### Upgrade note
 
-- Your book upgrades to schema 40; the change only adds a table for replies. The Data brokers sign-in asks once more, with **Sign in again**, so fin-app can read replies; a work or school Microsoft account may need Mail.Read added to the app registration. Business email is unchanged and does not read mail.
+- Your book upgrades to schema 40: it adds a table for broker replies, lets the letter record hold follow-ups, and remembers when replies were last checked; existing letters are kept. The Data brokers sign-in asks once more, with **Sign in again**, so fin-app can read replies; a work or school Microsoft account may need Mail.Read added to the app registration. Business email is unchanged and does not read mail.
 
 ## [0.38.0] - 2026-12-23
 

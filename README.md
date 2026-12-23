@@ -38,7 +38,7 @@ bring your history with you.
 | **Ledger**       | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction                                                         |
 | **Import**       | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates              |
 | **Reconcile**    | Tick transactions against a statement until the difference is $0.00, with a full history                                                                                                                         |
-| **Data brokers** | Optional module: a family list, a broker list and letters that ask data brokers to delete your household's personal information, sent from your Outlook account and kept in the book                             |
+| **Data brokers** | Optional module: a family list, a broker list, letters that ask data brokers to delete your household's personal information, sent from your Outlook account, replies sorted for you and follow-ups you approve  |
 | **Reports**      | Spending by category, payee, account and year, plus trends over time                                                                                                                                             |
 | **Business**     | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
 | **Ask**          | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval     |
@@ -587,7 +587,7 @@ The rest of this section describes every page in detail.
   prices, melt value, storage places and premiums. fin-app keeps records and does not give
   tax or investment advice.
 - **Data brokers** — an optional module (from 0.38.0): a **Privacy** sidebar group (Family,
-  Brokers, Letters) shown once the book has a member; add the first one from **Settings → Data
+  Brokers, Letters, Replies) shown once the book has a member; add the first one from **Settings → Data
   brokers** → **Open Family**. **Family** adds, edits and archives each person with a consent
   value (self, agreed, guardian or none; none is skipped). **Brokers** has **Include every
   registered broker** (on by default) and turns single brokers off. **Settings → Data brokers**
@@ -596,6 +596,13 @@ The rest of this section describes every page in detail.
   (the application (client) ID is set in Business settings → Email); **Send** asks you to
   confirm the recipients, failed letters wait under **Not sent** with **Send again** (which
   warns when a letter may already have been sent), and every letter is recorded in the book.
+  **Replies** (from 0.39.0) checks the module's Outlook inbox when it opens and on **Check
+  replies** (read-only; the module's sign-in asks once more for Mail.Read), sorts each broker
+  reply (rules first, then the local Ask model, else **Needs review**), shows a confirmation
+  link only when the mail is authenticated and the link is on the broker's own domain, and opens it only when you
+  confirm, and lets you mark a reply handled. **Letters** lists **Follow-ups due** (one per
+  letter past its deadline with no closing reply) and sends them after you confirm, within the
+  daily limit.
 - **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
   grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
   import. A **Help** button on every import screen (Import, Settings → GnuCash and the
