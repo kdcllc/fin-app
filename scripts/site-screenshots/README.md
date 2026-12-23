@@ -1,6 +1,6 @@
 # Site screenshots
 
-Regenerates the fourteen screenshots the website shows (`site/screenshots/*.png`) from the real
+Regenerates the fifteen screenshots the website shows (`site/screenshots/*.png`) from the real
 fin-app desktop app, running on a **fictitious demo book** that the script builds from
 scratch. It never opens a real book.
 
@@ -13,25 +13,26 @@ npm ci                                   # once
 scripts/site-screenshots/capture.sh
 ```
 
-That overwrites these fourteen files in `site/screenshots/` (1600×1000, light theme), in the order
+That overwrites these fifteen files in `site/screenshots/` (1600×1000, light theme), in the order
 they are captured:
 
-| File                   | What it shows                                                                                                                                                                          |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `accounts.png`         | Accounts: the account tree and balances, Sample Bank Checking selected.                                                                                                                |
-| `register.png`         | The checking Register with the Check # column (numbered checks) and a split auto-loan payment open in the split editor.                                                                |
-| `reconcile.png`        | Reconcile: the in-progress checking statement, most lines ticked, two still open.                                                                                                      |
-| `search.png`           | Search: every transaction for the payee Fresh Market across the book, newest first.                                                                                                    |
-| `reports.png`          | Reports: "Where the money goes" for the calendar year, with its chart.                                                                                                                 |
-| `import.png`           | Import: the one Import page with Choose file and the statement import history (the Example Visa CSV statement) below it.                                                               |
-| `invoices.png`         | Invoices: Sample Studio LLC's invoices, paid, partly paid, overdue, open, void and draft.                                                                                              |
-| `business-reports.png` | Business Reports, Profit & loss (cash basis): income and expense bars by month, income by source, expenses by category.                                                                |
-| `manage-entities.png`  | Manage Entities, Categories: grouped by purpose (Sample Studio LLC, Personal folded, Needs review), with the transactions of Software Subscriptions in the details pane.               |
-| `data-brokers.png`     | Data brokers, Replies: stored replies sorted for the family (done, confirmation link, needs more information, needs review); no Outlook is connected and Check replies is not pressed. |
-| `ask.png`              | Ask: one saved chat about last month's groceries, opened from the chat list, ready with the stub's demo model. No question is sent.                                                    |
-| `portfolio.png`        | Portfolio: the Current prices strip (stored prices on two dates, live prices off), Sample Brokerage with two holdings, and a closed brokerage.                                         |
-| `metals.png`           | Metals: spot prices, totals by metal and place, and the lots of a gold coin and a silver bar in Sample Home Safe.                                                                      |
-| `retirement.png`       | Retirement: Sample Roth IRA with one contribution, its limit progress and Value (incl. cash).                                                                                          |
+| File                         | What it shows                                                                                                                                                                          |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts.png`               | Accounts: the account tree and balances, Sample Bank Checking selected.                                                                                                                |
+| `register.png`               | The checking Register with the Check # column (numbered checks) and a split auto-loan payment open in the split editor.                                                                |
+| `reconcile.png`              | Reconcile: the in-progress checking statement, most lines ticked, two still open.                                                                                                      |
+| `search.png`                 | Search: every transaction for the payee Fresh Market across the book, newest first.                                                                                                    |
+| `reports.png`                | Reports: "Where the money goes" for the calendar year, with its chart.                                                                                                                 |
+| `import.png`                 | Import: the one Import page with Choose file and the statement import history (the Example Visa CSV statement) below it.                                                               |
+| `invoices.png`               | Invoices: Sample Studio LLC's invoices, paid, partly paid, overdue, open, void and draft.                                                                                              |
+| `business-reports.png`       | Business Reports, Profit & loss (cash basis): income and expense bars by month, income by source, expenses by category.                                                                |
+| `manage-entities.png`        | Manage Entities, Categories: grouped by purpose (Sample Studio LLC, Personal folded, Needs review), with the transactions of Software Subscriptions in the details pane.               |
+| `data-brokers.png`           | Data brokers, Replies: stored replies sorted for the family (done, confirmation link, needs more information, needs review); no Outlook is connected and Check replies is not pressed. |
+| `data-brokers-sightings.png` | Data brokers, Sightings: stored listings for the family labelled Seen, Gone and Back, under the no-key notice; Search now is not pressed and nothing is sent.                          |
+| `ask.png`                    | Ask: one saved chat about last month's groceries, opened from the chat list, ready with the stub's demo model. No question is sent.                                                    |
+| `portfolio.png`              | Portfolio: the Current prices strip (stored prices on two dates, live prices off), Sample Brokerage with two holdings, and a closed brokerage.                                         |
+| `metals.png`                 | Metals: spot prices, totals by metal and place, and the lots of a gold coin and a silver bar in Sample Home Safe.                                                                      |
+| `retirement.png`             | Retirement: Sample Roth IRA with one contribution, its limit progress and Value (incl. cash).                                                                                          |
 
 It takes well under a minute once the debug app is built; the first run builds it
 (`npx tauri build --debug --no-bundle`, several minutes).
@@ -88,11 +89,11 @@ everything in it:
    `demo-model:latest`. `/api/chat`, `/api/generate` and every other path get 404, so it never
    produces an answer. The stub is stopped with the other process groups.
 5. **Capture** (`capture.mjs`) — `tauri-driver` + `WebKitWebDriver` drive the real app window
-   at 1600×1000 and takes the fourteen screenshots in the table above. Each step waits for content
+   at 1600×1000 and takes the fifteen screenshots in the table above. Each step waits for content
    from its own page (pages left open in tabs stay mounted but hidden, so it checks that the
    element is visible). Ask only opens the saved chat and waits for the ready badge with the
    demo model; nothing is typed or sent.
-6. **Publish** — only when all fourteen captures succeed are they copied to `site/screenshots/`.
+6. **Publish** — only when all fifteen captures succeed are they copied to `site/screenshots/`.
 
 On exit the script stops only the process groups it started (Xvfb, the Ollama stub, the app,
 tauri-driver and its WebKitWebDriver) and deletes the temp dir unless `--keep` was given. If a capture fails it

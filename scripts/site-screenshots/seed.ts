@@ -931,6 +931,43 @@ async function main(): Promise<void> {
     "Thanks for getting in touch. Someone will look at this.",
   );
 
+  // Sightings (0.40): on, with a notice time, and invented listings in each status. No key is
+  // stored in the isolated app, so the page lists these under its no-key notice.
+  await repos.privacySettings.setSightings(true, `${addDays(today, -10)}T09:00:00Z`);
+  const listing = async (
+    memberId: number,
+    brokerId: string,
+    path: string,
+    label: "possible" | "likely" | "confirmed",
+    status: "seen" | "gone" | "back",
+    daysAgo: number,
+  ) => {
+    const rows = await repos.privacySightings.listFor(memberId);
+    const url = `https://www.${brokerId}.com/${path}`;
+    await repos.privacySightings.upsertSeen(
+      { member_id: memberId, broker_id: brokerId, url, label, status: "seen" },
+      `${addDays(today, -daysAgo)}T11:00:00Z`,
+    );
+    if (status !== "seen") {
+      const row = (await repos.privacySightings.listFor(memberId)).find(
+        (r) => r.url === url && !rows.some((p) => p.id === r.id),
+      );
+      if (row === undefined) throw new Error("seeded sighting not found");
+      await repos.privacySightings.setStatus(row.id, status);
+    }
+  };
+  await listing(owner.id, "spokeo", "Alex-Sample/CA/Springfield/p100", "confirmed", "gone", 3);
+  await listing(owner.id, "whitepages", "name/Alex-Sample/CA/Springfield", "likely", "seen", 1);
+  await listing(relative.id, "radaris", "p/Jamie/Sample/", "confirmed", "back", 1);
+  await listing(relative.id, "intelius", "people/Jamie-Sample/", "possible", "seen", 1);
+  await repos.privacySightings.recordSearch(owner.id, `${addDays(today, -1)}T11:00:00Z`, 2, null);
+  await repos.privacySightings.recordSearch(
+    relative.id,
+    `${addDays(today, -1)}T11:00:00Z`,
+    2,
+    null,
+  );
+
   const counts = await file.db.select<{ t: number; s: number; i: number }>(
     `SELECT (SELECT COUNT(*) FROM transactions) AS t, (SELECT COUNT(*) FROM splits) AS s,
             (SELECT COUNT(*) FROM invoices) AS i`,
