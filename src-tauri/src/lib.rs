@@ -312,6 +312,7 @@ pub fn run() {
             outlook::outlook_has_sign_in,
             outlook::outlook_export_sign_in,
             outlook::outlook_import_sign_in,
+            outlook::outlook_list_messages,
             price_quotes::price_quotes_key_status,
             price_quotes::price_quotes_set_key,
             price_quotes::price_quotes_clear_key,

@@ -2,6 +2,7 @@
   "commands": {
     "outlook_connect": {
       "args": { "clientId": "0a1b2c3d-4e5f-6789-abcd-ef0123456789", "connectionId": "c0123456789abcdef" },
+      "optionalArgs": ["readMail"],
       "result": { "address": "pat@example.com", "name": "Pat Example" }
     },
     "outlook_cancel_connect": { "args": null, "result": null },
@@ -25,6 +26,31 @@
     "outlook_import_sign_in": {
       "args": { "connectionId": "c0123456789abcdef", "refreshToken": "fixture-refresh-token" },
       "result": null
+    },
+    "outlook_list_messages": {
+      "args": {
+        "clientId": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+        "connectionId": "c0123456789abcdef",
+        "since": "2026-01-01T00:00:00Z",
+        "max": 50
+      },
+      "result": {
+        "messages": [
+          {
+            "id": "AAMk-fixture-0001",
+            "internetMessageId": "<reply-0001@broker.test>",
+            "subject": "Re: Your request",
+            "fromAddress": "privacy@broker.test",
+            "fromName": "Sample Broker Privacy",
+            "receivedAt": "2026-01-02T03:04:05Z",
+            "bodyType": "text",
+            "body": "We have removed the record.",
+            "headers": [{ "name": "Authentication-Results", "value": "spf=pass dkim=pass" }],
+            "truncated": false
+          }
+        ],
+        "more": false
+      }
     }
   },
   "errors": [
@@ -41,7 +67,8 @@
     { "code": "bad_attachment", "message": "A file to attach is not in the invoice archive or cannot be read." },
     { "code": "bad_address", "message": "An email address is not valid." },
     { "code": "send_unknown", "message": "The message may have been sent. Check Sent Items before trying again." },
-    { "code": "rejected", "message": "Microsoft refused the request." }
+    { "code": "rejected", "message": "Microsoft refused the request." },
+    { "code": "needs_read_permission", "message": "This sign-in cannot read mail yet. Sign in again to allow reading broker replies." }
   ],
   "busyWithWait": { "code": "busy", "message": "Microsoft asks to try again later.", "retryAfterSecs": 30 }
 }

@@ -27,7 +27,8 @@ export type OutlookErrorCode =
   | "bad_attachment"
   | "bad_address"
   | "send_unknown"
-  | "rejected";
+  | "rejected"
+  | "needs_read_permission";
 
 const CODES: ReadonlySet<string> = new Set<OutlookErrorCode>([
   "invalid_client_id",
@@ -44,6 +45,7 @@ const CODES: ReadonlySet<string> = new Set<OutlookErrorCode>([
   "bad_address",
   "send_unknown",
   "rejected",
+  "needs_read_permission",
 ]);
 
 export class OutlookError extends Error {
@@ -88,6 +90,22 @@ export interface OutlookAccount {
   name: string | null;
 }
 
+/** One inbox message, as `outlook_list_messages` returns it (read-only). */
+export interface OutlookInboxMessage {
+  id: string;
+  internetMessageId: string | null;
+  subject: string;
+  fromAddress: string;
+  fromName: string | null;
+  /** ISO-8601 UTC. */
+  receivedAt: string;
+  bodyType: "text" | "html";
+  body: string;
+  headers: { name: string; value: string }[];
+  /** True when the body or a header value was cut to its limit. */
+  truncated: boolean;
+}
+
 export interface OutlookMessage {
   to: string[];
   cc: string[];
@@ -106,8 +124,16 @@ export function newConnectionId(): string {
 }
 
 /** Sign in in the system browser; resolves when the account is connected. */
-export function outlookConnect(clientId: string, connectionId: string): Promise<OutlookAccount> {
-  return call<OutlookAccount>("outlook_connect", { clientId, connectionId });
+export function outlookConnect(
+  clientId: string,
+  connectionId: string,
+  readMail?: boolean,
+): Promise<OutlookAccount> {
+  // `readMail` (Data brokers only) also asks for Mail.Read; Business sends exactly the two ids.
+  return call<OutlookAccount>(
+    "outlook_connect",
+    readMail ? { clientId, connectionId, readMail: true } : { clientId, connectionId },
+  );
 }
 
 export function outlookCancelConnect(): Promise<void> {
@@ -140,6 +166,37 @@ export async function outlookSend(
     await send();
   }
   await publishSignIn(connectionId);
+}
+
+/**
+ * List inbox messages (oldest first, read-only). Uses the same book-token sync as `outlookSend`.
+ * `more` is true when the list stopped at `max` with mail left.
+ */
+export async function outlookListMessages(
+  clientId: string,
+  connectionId: string,
+  opts: { since?: string; max: number },
+): Promise<{ messages: OutlookInboxMessage[]; more: boolean }> {
+  const args: Record<string, unknown> = { clientId, connectionId, max: opts.max };
+  if (opts.since !== undefined) args.since = opts.since;
+  const list = () =>
+    call<{ messages: OutlookInboxMessage[]; more: boolean }>("outlook_list_messages", args);
+  if (bookRepo === null) return list();
+  await fillLocalSignIn(connectionId);
+  let result: { messages: OutlookInboxMessage[]; more: boolean };
+  try {
+    result = await list();
+  } catch (e) {
+    const err = toOutlookError(e);
+    if (err.code !== "sign_in_expired") throw err;
+    const shared = await sharedToken(connectionId).catch(() => null);
+    const local = await outlookExportSignIn(connectionId).catch(() => null);
+    if (shared === null || shared === local) throw err;
+    await outlookImportSignIn(connectionId, shared);
+    result = await list();
+  }
+  await publishSignIn(connectionId);
+  return result;
 }
 
 export function outlookDisconnect(connectionId: string): Promise<void> {
@@ -458,9 +515,11 @@ export async function connectOutlookAccount(args: {
   key: string;
   oldConnectionId: string | null;
   isGone: () => boolean;
+  /** Also ask to read the inbox (the Data brokers connection only). */
+  readMail?: boolean;
 }): Promise<ConnectedAccount | null> {
   const connectionId = newConnectionId();
-  const account = await outlookConnect(args.clientId, connectionId);
+  const account = await outlookConnect(args.clientId, connectionId, args.readMail);
   if (args.isGone()) {
     await outlookDisconnect(connectionId).catch(() => undefined);
     return null;

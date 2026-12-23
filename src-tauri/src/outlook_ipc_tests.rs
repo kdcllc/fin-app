@@ -32,12 +32,13 @@ fn all_codes() -> Vec<ErrorCode> {
         BadAddress,
         SendUnknown,
         Rejected,
+        NeedsReadPermission,
     ];
     for c in &all {
         match c {
             InvalidClientId | Cancelled | Timeout | Denied | AdminApproval | SignInExpired
             | NoPasswordStore | Offline | Busy | TooLarge | BadAttachment | BadAddress
-            | SendUnknown | Rejected => {}
+            | SendUnknown | Rejected | NeedsReadPermission => {}
         }
     }
     all
@@ -170,7 +171,7 @@ fn camel(snake: &str) -> String {
 fn each_command_exists_is_registered_and_takes_the_fixture_arguments() {
     let fx = fixture();
     let commands = fx["commands"].as_object().unwrap();
-    assert_eq!(commands.len(), 7);
+    assert_eq!(commands.len(), 8);
     for (name, spec) in commands {
         assert!(
             LIB_SOURCE.contains(&format!("outlook::{name}")),
@@ -186,9 +187,62 @@ fn each_command_exists_is_registered_and_takes_the_fixture_arguments() {
             Some(o) => o.keys().cloned().collect(),
             None => vec![],
         };
+        // Optional arguments the page may leave out are listed in `optionalArgs`; a Rust
+        // parameter is accepted when it is in `args` or listed there, and no other.
+        let optional: Vec<String> = spec["optionalArgs"]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_str().unwrap().to_string()).collect())
+            .unwrap_or_default();
+        for o in &optional {
+            assert!(
+                !expected.contains(o),
+                "{name}: {o} is both in args and optionalArgs"
+            );
+            assert!(
+                from_page.contains(o),
+                "{name}: optional {o} is not a parameter"
+            );
+        }
+        expected.extend(optional);
         expected.sort();
         let mut got = from_page;
         got.sort();
         assert_eq!(got, expected, "arguments of {name}");
     }
+}
+
+#[test]
+fn the_list_result_serializes_to_the_fixture_result() {
+    use crate::outlook::{InboxHeader, InboxMessage, ListResult};
+    let fx = fixture();
+    let m = &fx["commands"]["outlook_list_messages"]["result"]["messages"][0];
+    let result = ListResult {
+        messages: vec![InboxMessage {
+            id: m["id"].as_str().unwrap().into(),
+            internet_message_id: Some(m["internetMessageId"].as_str().unwrap().into()),
+            subject: m["subject"].as_str().unwrap().into(),
+            from_address: m["fromAddress"].as_str().unwrap().into(),
+            from_name: Some(m["fromName"].as_str().unwrap().into()),
+            received_at: m["receivedAt"].as_str().unwrap().into(),
+            body_type: m["bodyType"].as_str().unwrap().into(),
+            body: m["body"].as_str().unwrap().into(),
+            headers: m["headers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| InboxHeader {
+                    name: h["name"].as_str().unwrap().into(),
+                    value: h["value"].as_str().unwrap().into(),
+                })
+                .collect(),
+            truncated: m["truncated"].as_bool().unwrap(),
+        }],
+        more: fx["commands"]["outlook_list_messages"]["result"]["more"]
+            .as_bool()
+            .unwrap(),
+    };
+    assert_eq!(
+        serde_json::to_value(result).unwrap(),
+        fx["commands"]["outlook_list_messages"]["result"]
+    );
 }
