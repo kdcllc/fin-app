@@ -76,6 +76,12 @@ jobs:
               echo "::error::The source and target channel are the same."
               exit 1
             fi
+            # snapcraft promote crashes instead of explaining when the channel is empty.
+            if ! snapcraft status fin-app | awk -v ch="${FROM_CHANNEL}" \
+              '{ for (i = 1; i < NF - 1; i++) if ($i == ch && $(i + 2) ~ /^[0-9]+$/) found = 1 } END { exit !found }'; then
+              echo "::error::Nothing is released to ${FROM_CHANNEL} yet. A release run (a version bump merged to main) uploads the snap to edge first; see docs/RELEASING.md."
+              exit 1
+            fi
             snapcraft promote fin-app --from-channel "${FROM_CHANNEL}" --to-channel "${TO_CHANNEL}" --yes
           fi
           echo "After:"
