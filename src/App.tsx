@@ -47,7 +47,8 @@ import { UnlockScreen } from "./pages/security/UnlockScreen";
 import { ensureUnlocked, lockReasonText } from "./pages/security/security-flow";
 import { useIdleActivity } from "./pages/security/use-idle-activity";
 import { SharedBookGate } from "./SharedBookGate";
-import { SharedStatusBar } from "./SharedStatusBar";
+import { SharedStatusAlerts, SharedStatusPanel } from "./SharedStatusBar";
+import { hasSharedAlerts, useSharedBookStatus } from "./shared-book-status";
 import { BookReadOnlyContext } from "./book-access";
 import { AccountChangesContext } from "./account-changes";
 import {
@@ -1137,6 +1138,14 @@ function ReadyShell({
   const [liveSharedState, setLiveSharedState] = useState<SharedBookStatus["state"] | undefined>(
     undefined,
   );
+  const handleSharedStatusChange = useCallback(
+    (next: SharedBookStatus) => setLiveSharedState(next.state),
+    [],
+  );
+  const shared = useSharedBookStatus(
+    sharedStatus?.mode === "shared" ? sharedStatus : null,
+    handleSharedStatusChange,
+  );
   const sharedState = liveSharedState !== undefined ? liveSharedState : sharedStatus?.state;
   const bookReadOnly =
     localReadOnlyReason !== null || sharedState === "read_only" || sharedState === "lock_lost";
@@ -1231,20 +1240,18 @@ function ReadyShell({
           onToggleCollapsed={() => setCollapsed((c) => !c)}
           onOpenSearch={openPalette}
           activeModuleIds={activeModuleIds}
+          footer={
+            shared !== null ? <SharedStatusPanel shared={shared} collapsed={collapsed} /> : null
+          }
         />
         <main className="shell-main" id="main-content" tabIndex={-1}>
-          {(sharedStatus?.mode === "shared" ||
+          {((shared !== null && hasSharedAlerts(shared)) ||
             localReadOnlyReason !== null ||
             backupNotice !== null ||
             updateNotice !== null ||
             archiveNotice !== null) && (
             <div className="shell-banners">
-              {sharedStatus?.mode === "shared" && (
-                <SharedStatusBar
-                  initialStatus={sharedStatus}
-                  onStatusChange={(next) => setLiveSharedState(next.state)}
-                />
-              )}
+              {shared !== null && <SharedStatusAlerts shared={shared} />}
               {localReadOnlyReason !== null && (
                 <InlineAlert tone="warning">
                   <p>

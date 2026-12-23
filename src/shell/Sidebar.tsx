@@ -1,4 +1,5 @@
 /** Grouped, collapsible main navigation. */
+import type { ReactNode } from "react";
 import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { IconButton } from "../components";
 import type { BookMode } from "../settings";
@@ -14,6 +15,8 @@ export interface SidebarProps {
   onOpenSearch: () => void;
   /** Ids of the active modules; their groups are shown. Default: none. */
   activeModuleIds?: ReadonlySet<string>;
+  /** Shown above Help and Settings (the shared-book status). */
+  footer?: ReactNode;
 }
 
 const NO_MODULES: ReadonlySet<string> = new Set();
@@ -51,6 +54,7 @@ export function Sidebar({
   onToggleCollapsed,
   onOpenSearch,
   activeModuleIds = NO_MODULES,
+  footer = null,
 }: SidebarProps) {
   const bottomPages = [pageDef("help"), pageDef("settings")];
   return (
@@ -109,6 +113,7 @@ export function Sidebar({
           </div>
         ))}
         <div className="nav-group nav-group--bottom">
+          {footer}
           {bottomPages.map((p) => (
             <NavItem
               key={p.id}
