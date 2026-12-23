@@ -6,16 +6,19 @@ personal information and keeps track of the replies. It moves the
 Azure Container Apps) into fin-app, so each household keeps its own data on its own
 computer instead of in a hosted service.
 
-Status: phases 1 and 2 shipped (0.38.0 and 0.39.0). The book holds the household's
-members, its broker choices, the module's Outlook sign-in, a record of every letter and
-every broker reply (migrations 0039 and 0040). The **Data brokers** module
-(`src/modules/data-brokers/`) has Family, Brokers, Letters and Replies pages and a
-**Settings → Data brokers** section: letters are previewed and sent through Outlook,
+Status: phases 1, 2 and 3 shipped (0.38.0, 0.39.0 and 0.40.0); the migration is
+feature-complete. The book holds the household's members, its broker choices, the module's
+Outlook sign-in, a record of every letter, every broker reply, every sighting and every
+import (migrations 0039, 0040 and 0041). The **Data brokers** module
+(`src/modules/data-brokers/`) has Family, Brokers, Letters, Replies and Sightings pages and
+a **Settings → Data brokers** section: letters are previewed and sent through Outlook,
 replies are read from the module's mailbox (read-only), sorted and matched to their letter,
-and one follow-up per overdue letter waits for approval. Phase 3 (sightings and import) is
-next: [phase-3-goal/goal.md](phase-3-goal/goal.md) (draft, needs answers before it starts).
-The plans of the shipped phases are in [phase-1-goal/goal.md](phase-1-goal/goal.md) and
-[phase-2-goal/goal.md](phase-2-goal/goal.md).
+one follow-up per overdue letter waits for approval, optional Tavily sightings show which
+brokers list a consenting adult, and **Family → Import from data-broker-removal…** brings in
+a household from the source project. An optional hardening phase is drafted in
+[phase-4-goal/goal.md](phase-4-goal/goal.md). The plans of the shipped phases are in
+[phase-1-goal/goal.md](phase-1-goal/goal.md), [phase-2-goal/goal.md](phase-2-goal/goal.md)
+and [phase-3-goal/goal.md](phase-3-goal/goal.md).
 
 ## What the module does
 
@@ -46,8 +49,17 @@ The plans of the shipped phases are in [phase-1-goal/goal.md](phase-1-goal/goal.
    own domain, and only after the owner approves.
 6. **Sightings** (phase 3, optional). A search service (Tavily) can show which catalog
    brokers list a consenting adult, so the owner can see a listing disappear after the
-   letter. It sends names and towns to an outside service, so it is off unless the user
-   turns it on, and it is never used for minors.
+   letter. It sends the name, city and state of people with consent `self` or `agreed` to
+   an outside service, so it is off until the owner stores a Tavily key and accepts a
+   notice, it runs only on **Search now**, and it is never used for minors or skipped
+   people. Only the address and a match label (possible, likely, confirmed) are kept; the
+   pages' text is read to judge the match and never stored. A listing that two searches in
+   a row miss after its letter is **Gone** (never a Possible one), and **Back** if it reappears.
+7. **Import** (phase 3). The source project's data folder (household YAML, settings YAML,
+   ledger JSON) can be imported (again without adding a letter twice): a report lists every person, setting, letter and file
+   as imported or not, with the reason; for a person already in the book the owner chooses
+   keep, replace or add; letters the source sent come in as sent letters (closed ones get no
+   follow-up), and everything is applied in one step or not at all.
 
 ## Rules to keep (from the source project)
 
@@ -70,12 +82,13 @@ The plans of the shipped phases are in [phase-1-goal/goal.md](phase-1-goal/goal.
 | `src/dbr/letters.py` | `src/core/data-broker-letters.ts` (done) |
 | `src/dbr/models.py` (household, broker) | `src/core/data-broker-types.ts` (done) |
 | household YAML, settings YAML, ledger JSON | book tables `privacy_members`, `privacy_settings`, `privacy_letters` (migration 0039) behind `repos.privacyMembers`, `repos.privacySettings`, `repos.privacyLetters`; the queue in `src/core/data-broker-queue.ts` (done) |
-| web UI pages (Family, Brokers, Sending) | the `data-brokers` `AppModule` in `src/modules/data-brokers/`: Family, Brokers, Letters and the Data brokers settings section (done) |
+| web UI pages (Family, Brokers, Sending) | the `data-brokers` `AppModule` in `src/modules/data-brokers/`: Family, Brokers, Letters, Replies and Sightings pages and the Data brokers settings section (done) |
 | SMTP / Outlook.com sending | fin-app's `outlook_send` command (Mail.Send) through `src/core/data-broker-send.ts`; the module's own Outlook connection is kept in the book (`privacy_outlook`, `repos.privacyOutlook`) like Business sign-ins (done) |
 | IMAP / Outlook.com reading, reply agent | `outlook_list_messages` (Graph, GET only; `Mail.Read` asked only by the module's sign-in) and `src/core/data-broker-replies.ts`: sender authentication from the topmost `Authentication-Results` header, rules first, then the local Ollama model, else "needs review"; replies kept in `privacy_replies` (`repos.privacyReplies`) (done) |
 | follow-up planner (`followups.py`) | `src/core/data-broker-followups.ts`: one `reminder` per letter past its `due_at` with no authenticated closing reply, sent only after the owner confirms, within the daily cap (done) |
 | 15-minute Azure job | a check when the Replies page opens and on **Check replies**; nothing runs in the background (deadlines are days, not minutes) (done) |
-| Tavily sightings | phase 3, opt-in |
+| Tavily sightings (`search/`, `sightings.py`) | `data_brokers_tavily_search` (Rust, POST to Tavily only, key in the OS password store) and `src/core/data-broker-sightings.ts` (the source's three queries, match labels, seen / gone / back) behind `repos.privacySightings` (done) |
+| household YAML, settings YAML and ledger JSON from a running source install | `data_brokers_read_export` (Rust, read-only, bounded) and `src/core/data-broker-import.ts` (plan, per-person choices, one transaction, `repos.privacyImports`) (done) |
 | Azure Key Vault secrets | the OS password store (`keyring`), as fin-app already does |
 
 ## Phases
@@ -90,6 +103,11 @@ The plans of the shipped phases are in [phase-1-goal/goal.md](phase-1-goal/goal.
    sorted, confirmation links shown only when the mail is authenticated and the link is on the broker's own domain
    and opened only by the owner, one follow-up per overdue letter after approval; letters that
    may already have been sent count toward the cap, and a letter is claimed before it is sent.
-3. **Sightings and import** (next) — [phase-3-goal](phase-3-goal/goal.md) (draft): optional
-   Tavily search with a clear notice; import a household, settings and ledger exported from
-   the source project.
+3. **Sightings and import** (shipped in 0.40.0) — [phase-3-goal](phase-3-goal/goal.md):
+   opt-in Tavily sightings for consenting adults (name, city and state only; key in the OS
+   password store; nothing sent until turned on), the import of the source project's data
+   folder with a full report and per-person choices, and phase-2 fixes (Microsoft `compauth`
+   veto, more hidden-text forms, malformed mail to Needs review, only a rules-sorted
+   closing reply cancels a follow-up).
+4. **Hardening** (optional, draft) — [phase-4-goal](phase-4-goal/goal.md): the follow-ups
+   the three goals left open, for the owner to pick from.

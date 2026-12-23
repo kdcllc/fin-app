@@ -38,7 +38,7 @@ bring your history with you.
 | **Ledger**       | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction                                                         |
 | **Import**       | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates              |
 | **Reconcile**    | Tick transactions against a statement until the difference is $0.00, with a full history                                                                                                                         |
-| **Data brokers** | Optional module: a family list, a broker list, letters that ask data brokers to delete your household's personal information, sent from your Outlook account, replies sorted for you and follow-ups you approve  |
+| **Data brokers** | Optional module: family list, broker list, letters sent from your Outlook, replies sorted for you, follow-ups you approve, opt-in sightings and an import                                                        |
 | **Reports**      | Spending by category, payee, account and year, plus trends over time                                                                                                                                             |
 | **Business**     | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
 | **Ask**          | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval     |
@@ -587,7 +587,7 @@ The rest of this section describes every page in detail.
   prices, melt value, storage places and premiums. fin-app keeps records and does not give
   tax or investment advice.
 - **Data brokers** — an optional module (from 0.38.0): a **Privacy** sidebar group (Family,
-  Brokers, Letters, Replies) shown once the book has a member; add the first one from **Settings → Data
+  Brokers, Letters, Replies, Sightings) shown once the book has a member; add the first one from **Settings → Data
   brokers** → **Open Family**. **Family** adds, edits and archives each person with a consent
   value (self, agreed, guardian or none; none is skipped). **Brokers** has **Include every
   registered broker** (on by default) and turns single brokers off. **Settings → Data brokers**
@@ -602,7 +602,14 @@ The rest of this section describes every page in detail.
   link only when the mail is authenticated and the link is on the broker's own domain, and opens it only when you
   confirm, and lets you mark a reply handled. **Letters** lists **Follow-ups due** (one per
   letter past its deadline with no closing reply) and sends them after you confirm, within the
-  daily limit.
+  daily limit. **Sightings** (from 0.40.0, optional) searches Tavily for which brokers list a
+  consenting adult (only name, city and state are sent, only when you press **Search now**,
+  never for children or skipped people); it stays off until you store a Tavily key and accept
+  the notice in **Settings → Data brokers**, keeps only each listing's address and match label,
+  and marks a Likely or Confirmed listing **Gone** after two searches miss it following its letter (**Back** if it
+  returns). **Family → Import from data-broker-removal…** reads that project's data folder,
+  lists everything it will and will not import with the reason, asks keep / replace / add for a
+  person already in the book, and brings letters it sent in as sent letters, all in one step.
 - **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
   grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
   import. A **Help** button on every import screen (Import, Settings → GnuCash and the
