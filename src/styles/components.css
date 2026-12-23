@@ -144,6 +144,34 @@
   color: var(--color-text);
 }
 
+/* Vertical tabs: a stacked list with the selection marked on the leading edge. */
+.ui-tabs[data-orientation="vertical"] {
+  flex-direction: column;
+  gap: 2px;
+  border-bottom: none;
+  border-inline-end: 1px solid var(--color-border);
+  overflow-x: visible;
+  overflow-y: auto;
+}
+
+.ui-tabs[data-orientation="vertical"] .ui-tab {
+  display: flex;
+  border-bottom: none;
+  border-inline-start: 2px solid transparent;
+}
+
+.ui-tabs[data-orientation="vertical"] .ui-tab[data-selected] {
+  border-inline-start-color: var(--color-accent);
+  background-color: var(--color-hover);
+}
+
+.ui-tabs[data-orientation="vertical"] .ui-tab__button {
+  flex: 1;
+  justify-content: flex-start;
+  min-width: 0;
+  text-align: start;
+}
+
 .ui-tab__close {
   min-height: var(--control-height);
   min-width: var(--control-height);

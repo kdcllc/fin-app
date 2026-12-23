@@ -539,548 +539,556 @@ export function SettingsPage({
                     ? "Downloading update…"
                     : ""}
       </p>
-      <Tabs
-        aria-label="Settings sections"
-        idPrefix={TABS_PREFIX}
-        tabs={tabItems}
-        selectedId={tab}
-        onSelect={setTab}
-        className="settings-tabs"
-      />
-      <div className="settings-sections">
-        <TabPanel
+      <div className="settings-layout">
+        <Tabs
+          aria-label="Settings sections"
           idPrefix={TABS_PREFIX}
-          id="appearance"
-          selected={tab === "appearance"}
-          keepMounted
-        >
-          <section
-            id="settings-appearance"
-            className="settings-section"
-            tabIndex={-1}
-            aria-label="Appearance"
-          >
-            <AppearanceSection settings={settings} onUpdate={onUpdate} readOnly={readOnly} />
-          </section>
-        </TabPanel>
-
-        <TabPanel idPrefix={TABS_PREFIX} id="backups" selected={tab === "backups"} keepMounted>
-          <section
-            id="settings-backups"
-            className="settings-section"
-            tabIndex={-1}
-            aria-label="Backups"
-          >
-            <Card title="Backups">
-              <div className="settings-stack">
-                {!waitingForRestart && (
-                  <p>
-                    Folder:{" "}
-                    {folderPath !== null ? (
-                      <code>{folderPath}</code>
-                    ) : (
-                      <span className="settings-note">(set a book location first)</span>
-                    )}
-                  </p>
-                )}
-
-                <Checkbox
-                  label="Enable automatic backups"
-                  checked={settings.backups.enabled}
-                  disabled={readOnly}
-                  onChange={(e) => {
-                    const enabled = e.currentTarget.checked;
-                    void run(() =>
-                      onUpdate({ backups: mergeBackups(settings.backups, { enabled }) }),
-                    );
-                  }}
-                />
-
-                <Field label="Retention (max backups)">
-                  <TextInput
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    value={settings.backups.retention}
-                    disabled={readOnly}
-                    onChange={(e) => {
-                      const parsed = Number.parseInt(e.currentTarget.value, 10);
-                      if (!Number.isInteger(parsed) || parsed < 1) {
-                        return;
-                      }
-                      void run(() =>
-                        onUpdate({
-                          backups: mergeBackups(settings.backups, { retention: parsed }),
-                        }),
-                      );
-                    }}
-                  />
-                </Field>
-
-                <Field label="Backup interval (days)">
-                  <TextInput
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    value={settings.backups.intervalDays}
-                    disabled={readOnly}
-                    onChange={(e) => {
-                      const parsed = Number.parseInt(e.currentTarget.value, 10);
-                      if (!Number.isInteger(parsed) || parsed < 1) {
-                        return;
-                      }
-                      void run(() =>
-                        onUpdate({
-                          backups: mergeBackups(settings.backups, { intervalDays: parsed }),
-                        }),
-                      );
-                    }}
-                  />
-                </Field>
-
-                <p>
-                  Last backup: <span>{formatBackupTime(settings.backups.lastBackupAt)}</span>
-                </p>
-
-                <div className="settings-actions">
-                  <Button
-                    disabled={backupBusy || settings.bookPath === null || readOnly}
-                    onClick={() => void handleBackupNow()}
-                  >
-                    {backupBusy ? "Backing up…" : "Back up now"}
-                  </Button>
-                </div>
-                {readOnly && (
-                  <p className="settings-note">
-                    Backups are unavailable while the book is read-only.
-                  </p>
-                )}
-                <Toast
-                  message={backupMessage}
-                  durationMs={TOAST_LONG_DURATION_MS}
-                  onDismiss={() => setBackupMessage(null)}
-                />
-
-                <h3 className="settings-subheading">Available backups</h3>
-                {waitingForRestart ? (
-                  <p className="settings-note">
-                    Restart fin-app to see the shared book&apos;s backups.
-                  </p>
-                ) : backupsLoading ? (
-                  <Spinner label="Loading backups…" />
-                ) : backups.length === 0 ? (
-                  <EmptyState
-                    title="No backups yet."
-                    description={readOnly ? undefined : "Use Back up now to create the first one."}
-                  />
-                ) : (
-                  <ul className="settings-backup-list">
-                    {backups.map((backup) => (
-                      <li key={backup.path}>
-                        <span className="settings-backup-info">
-                          <code>{backup.fileName}</code> — {formatBackupTime(backup.createdAt)} —{" "}
-                          {formatBytes(backup.sizeBytes)}
-                        </span>
-                        <Button
-                          size="sm"
-                          disabled={restoreBusy || restoreTarget !== null || readOnly}
-                          aria-label={`Restore ${backup.fileName}`}
-                          onClick={() => {
-                            setRestoreError(null);
-                            setRestoreTarget(backup);
-                          }}
-                        >
-                          Restore
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                {error !== null && (
-                  <InlineAlert tone="error" onDismiss={() => setError(null)}>
-                    {error}
-                  </InlineAlert>
-                )}
-              </div>
-            </Card>
-          </section>
-        </TabPanel>
-
-        <TabPanel idPrefix={TABS_PREFIX} id="updates" selected={tab === "updates"} keepMounted>
-          <section
-            id="settings-updates"
-            className="settings-section"
-            tabIndex={-1}
-            aria-label="Updates"
-          >
-            <Card title="Updates">
-              <div className="settings-stack">
-                <p>
-                  Current version: <code>{currentVersion}</code>
-                </p>
-
-                <div className="settings-actions">
-                  <Button
-                    disabled={updateCheckBusy || updateDownloadBusy}
-                    onClick={() => void handleCheckForUpdates()}
-                  >
-                    {updateCheckBusy ? "Checking…" : "Check for updates"}
-                  </Button>
-                </div>
-
-                {/* Stays inline: it describes the current state, not a finished action. */}
-                {updateCheckResult?.status === "up-to-date" && (
-                  <InlineAlert tone="success">You&apos;re up to date.</InlineAlert>
-                )}
-
-                {updateCheckResult?.status === "store-managed" && (
-                  <InlineAlert tone="info">
-                    This copy came from the Ubuntu store, which updates it for you. To update now,
-                    run <code>sudo snap refresh fin-app</code>.
-                  </InlineAlert>
-                )}
-
-                {updateCheckResult?.status === "available" && !updateInstalled && (
-                  <div className="settings-stack">
-                    <p>
-                      Version <strong>{updateCheckResult.version}</strong> is available (
-                      {formatUpdateDate(updateCheckResult.date)}).
-                    </p>
-                    {updateCheckResult.notes.trim().length > 0 && (
-                      <pre className="settings-notes">{updateCheckResult.notes}</pre>
-                    )}
-                    <div className="settings-actions">
-                      <Button
-                        variant="primary"
-                        disabled={updateDownloadBusy || updateCheckBusy}
-                        onClick={() => void handleDownloadAndInstall()}
-                      >
-                        {updateDownloadBusy ? "Downloading…" : "Download and install"}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {updateDownloadBusy && updateDownloadProgress !== null && (
-                  <div className="settings-progress">
-                    <label htmlFor="update-download-progress">Download progress</label>
-                    {updateDownloadProgress.total !== null && updateDownloadProgress.total > 0 ? (
-                      <progress
-                        id="update-download-progress"
-                        value={updateDownloadProgress.downloaded}
-                        max={updateDownloadProgress.total}
-                      />
-                    ) : (
-                      <progress id="update-download-progress" />
-                    )}
-                  </div>
-                )}
-
-                {updateInstalled && (
-                  <div className="settings-stack">
-                    {/* Stays inline: it stays true until the app restarts. */}
-                    <InlineAlert tone="success">
-                      Update installed. Restart the app to finish.
-                    </InlineAlert>
-                    {appBusy ? (
-                      <InlineAlert tone="warning">
-                        Finish current work first, then restart to apply the update.
-                      </InlineAlert>
-                    ) : (
-                      <div className="settings-actions">
-                        <Button disabled={relaunchBusy} onClick={() => void handleRelaunch()}>
-                          {relaunchBusy ? "Restarting…" : "Restart now"}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {updateActionError !== null && (
-                  <InlineAlert tone="error" onDismiss={() => setUpdateActionError(null)}>
-                    {updateActionError}
-                  </InlineAlert>
-                )}
-              </div>
-            </Card>
-          </section>
-        </TabPanel>
-
-        <TabPanel
-          idPrefix={TABS_PREFIX}
-          id="shared-book"
-          selected={tab === "shared-book"}
-          keepMounted
-        >
-          <section
-            id="settings-shared-book"
-            className="settings-section"
-            tabIndex={-1}
-            aria-label="Shared book"
-          >
-            <Card title="Shared book">
-              <div className="settings-stack">
-                {isShared ? (
-                  <div className="settings-stack">
-                    <p>
-                      Location: <code>{settings.bookPath ?? "(not set)"}</code>
-                    </p>
-                    {sharedStatus !== null && statusLabel(sharedStatus, sharedStatusAt) !== "" && (
-                      <p className="settings-note">{statusLabel(sharedStatus, sharedStatusAt)}</p>
-                    )}
-                    {readOnly && !moveDone && sharedStatus?.readOnlyReason != null && (
-                      <p className="settings-note">{sharedStatus.readOnlyReason}</p>
-                    )}
-                  </div>
-                ) : (
-                  <p>
-                    Location: <code>{settings.bookPath ?? "(not set)"}</code>
-                  </p>
-                )}
-                <div className="settings-actions">
-                  <Button
-                    disabled={settings.bookPath === null}
-                    onClick={() =>
-                      run(async () => {
-                        if (settings.bookPath !== null) {
-                          await revealItemInDir(settings.bookPath);
-                        }
-                      }, setBookError)
-                    }
-                  >
-                    Open book folder
-                  </Button>
-                </div>
-
-                {onSwitchBook !== undefined && (
-                  <div className="settings-stack">
-                    <div className="settings-actions">
-                      <Button
-                        disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
-                        onClick={() => void handlePickBookFolder("shared")}
-                      >
-                        Open a shared book…
-                      </Button>
-                      <Button
-                        disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
-                        onClick={() => void handlePickBookFolder("local")}
-                      >
-                        Switch to a local book…
-                      </Button>
-                      {!isShared && settings.lastSharedPath != null && (
-                        <Button
-                          disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
-                          onClick={() =>
-                            setSwitchTarget({
-                              path: settings.lastSharedPath ?? "",
-                              mode: "shared",
-                            })
-                          }
-                        >
-                          Reopen shared book ({settings.lastSharedPath})
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {!isShared && moveTargetDir === null && !moveDone && (
-                  <div className="settings-stack">
-                    <p className="settings-note">
-                      Keep one book on a network folder and use it from several computers, one at a
-                      time.
-                    </p>
-                    <div className="settings-actions">
-                      <Button
-                        disabled={settings.bookPath === null || moveBusy || appBusy || readOnly}
-                        onClick={() => void handlePickSharedFolder()}
-                      >
-                        Move book to shared location…
-                      </Button>
-                    </div>
-                    {readOnly && (
-                      <p className="settings-note">
-                        You can&apos;t move the book while it is read-only.
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {moveTargetDir !== null && (
-                  <div className="settings-stack">
-                    <p>
-                      Move your book to <code>{joinPath(moveTargetDir, BOOK_FILE_NAME)}</code>? Your
-                      current book stays where it is as a fallback. After the move, restart fin-app
-                      to open the shared book.
-                    </p>
-                    <div className="settings-actions">
-                      <Button
-                        variant="primary"
-                        disabled={moveBusy || appBusy || readOnly}
-                        onClick={() => void handleMoveConfirm()}
-                      >
-                        {moveBusy ? "Moving…" : "Move"}
-                      </Button>
-                      <Button
-                        disabled={moveBusy}
-                        onClick={() => {
-                          setMoveTargetDir(null);
-                          setMoveError(null);
-                        }}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                    {readOnly && (
-                      <p className="settings-note">
-                        You can&apos;t move the book while it is read-only.
-                      </p>
-                    )}
-                  </div>
-                )}
-                {moveError !== null && (
-                  <InlineAlert tone="error" onDismiss={() => setMoveError(null)}>
-                    {moveError}
-                  </InlineAlert>
-                )}
-                {existsDir !== null && onSwitchBook !== undefined && moveError !== null && (
-                  <div className="settings-actions">
-                    <Button
-                      disabled={switchBusy || appBusy}
-                      onClick={() =>
-                        setSwitchTarget({
-                          path: joinPath(existsDir, BOOK_FILE_NAME),
-                          mode: "shared",
-                        })
-                      }
-                    >
-                      Open that shared book instead
-                    </Button>
-                  </div>
-                )}
-                {moveDone && (
-                  <div className="settings-stack">
-                    <p className="settings-note">
-                      The book was copied to the shared folder. Restart fin-app to open it; until
-                      then this book is read-only.
-                    </p>
-                    <div className="settings-actions">
-                      <Button
-                        disabled={relaunchBusy || appBusy}
-                        onClick={() => void handleMoveRestart()}
-                      >
-                        {relaunchBusy ? "Restarting…" : "Restart now"}
-                      </Button>
-                    </div>
-                    {moveRelaunchError !== null && (
-                      <InlineAlert tone="error" onDismiss={() => setMoveRelaunchError(null)}>
-                        {moveRelaunchError}
-                      </InlineAlert>
-                    )}
-                  </div>
-                )}
-
-                <h3 className="settings-subheading">Defaults</h3>
-                <Field label="Default year">
-                  <TextInput
-                    type="number"
-                    inputMode="numeric"
-                    placeholder="current year"
-                    value={settings.defaultYear ?? ""}
-                    disabled={readOnly}
-                    onChange={(e) => {
-                      const raw = e.currentTarget.value;
-                      const year = raw === "" ? null : Number.parseInt(raw, 10);
-                      if (year === null || Number.isInteger(year)) {
-                        void run(() => onUpdate({ defaultYear: year }), setBookError);
-                      }
-                    }}
-                  />
-                </Field>
-                {readOnly && (
-                  <p className="settings-note">
-                    The default year is saved in the book, so it can&apos;t change while the book is
-                    read-only.
-                  </p>
-                )}
-                {bookError !== null && (
-                  <InlineAlert tone="error" onDismiss={() => setBookError(null)}>
-                    {bookError}
-                  </InlineAlert>
-                )}
-              </div>
-            </Card>
-          </section>
-        </TabPanel>
-
-        <TabPanel idPrefix={TABS_PREFIX} id="ai" selected={tab === "ai"} keepMounted>
-          <section
-            id="settings-ai"
-            className="settings-section"
-            tabIndex={-1}
-            aria-label="AI assistant"
-          >
-            <AiSettingsSection />
-          </section>
-        </TabPanel>
-
-        <TabPanel idPrefix={TABS_PREFIX} id="gnucash" selected={tab === "gnucash"}>
-          <section
-            id="settings-gnucash"
-            className="settings-section"
-            tabIndex={-1}
-            aria-label="GnuCash"
-          >
-            {repos !== undefined ? (
-              <GnuCashSetupSection repos={repos} />
-            ) : (
-              <InlineAlert tone="info">GnuCash setup needs an open book.</InlineAlert>
-            )}
-          </section>
-        </TabPanel>
-
-        <TabPanel idPrefix={TABS_PREFIX} id="security" selected={tab === "security"}>
-          <section
-            id="settings-security"
-            className="settings-section"
-            tabIndex={-1}
-            aria-label="Security"
-          >
-            {bookOpenPath !== null ? (
-              <SecuritySettingsSection
-                path={bookOpenPath}
-                shared={isShared}
-                readOnly={readOnly}
-                idleMinutes={settings.idleLockMinutes ?? 15}
-                onIdleMinutesChange={(minutes) => onUpdate({ idleLockMinutes: minutes })}
-              />
-            ) : (
-              <InlineAlert tone="info">Security needs an open book.</InlineAlert>
-            )}
-          </section>
-        </TabPanel>
-
-        {moduleSections.map((section) => (
+          tabs={tabItems}
+          selectedId={tab}
+          onSelect={setTab}
+          orientation="vertical"
+          className="settings-tabs"
+        />
+        <div className="settings-sections">
           <TabPanel
-            key={section.id}
             idPrefix={TABS_PREFIX}
-            id={section.id}
-            selected={tab === section.id}
+            id="appearance"
+            selected={tab === "appearance"}
             keepMounted
           >
             <section
-              id={section.id}
+              id="settings-appearance"
               className="settings-section"
               tabIndex={-1}
-              aria-label={section.label}
+              aria-label="Appearance"
             >
-              <ModuleSlot modules={INSTALLED_MODULES} slot={section}>
-                <section.component repos={repos} onOpenPage={onOpenPage} />
-              </ModuleSlot>
+              <AppearanceSection settings={settings} onUpdate={onUpdate} readOnly={readOnly} />
             </section>
           </TabPanel>
-        ))}
+
+          <TabPanel idPrefix={TABS_PREFIX} id="backups" selected={tab === "backups"} keepMounted>
+            <section
+              id="settings-backups"
+              className="settings-section"
+              tabIndex={-1}
+              aria-label="Backups"
+            >
+              <Card title="Backups">
+                <div className="settings-stack">
+                  {!waitingForRestart && (
+                    <p>
+                      Folder:{" "}
+                      {folderPath !== null ? (
+                        <code>{folderPath}</code>
+                      ) : (
+                        <span className="settings-note">(set a book location first)</span>
+                      )}
+                    </p>
+                  )}
+
+                  <Checkbox
+                    label="Enable automatic backups"
+                    checked={settings.backups.enabled}
+                    disabled={readOnly}
+                    onChange={(e) => {
+                      const enabled = e.currentTarget.checked;
+                      void run(() =>
+                        onUpdate({ backups: mergeBackups(settings.backups, { enabled }) }),
+                      );
+                    }}
+                  />
+
+                  <Field label="Retention (max backups)">
+                    <TextInput
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      value={settings.backups.retention}
+                      disabled={readOnly}
+                      onChange={(e) => {
+                        const parsed = Number.parseInt(e.currentTarget.value, 10);
+                        if (!Number.isInteger(parsed) || parsed < 1) {
+                          return;
+                        }
+                        void run(() =>
+                          onUpdate({
+                            backups: mergeBackups(settings.backups, { retention: parsed }),
+                          }),
+                        );
+                      }}
+                    />
+                  </Field>
+
+                  <Field label="Backup interval (days)">
+                    <TextInput
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      value={settings.backups.intervalDays}
+                      disabled={readOnly}
+                      onChange={(e) => {
+                        const parsed = Number.parseInt(e.currentTarget.value, 10);
+                        if (!Number.isInteger(parsed) || parsed < 1) {
+                          return;
+                        }
+                        void run(() =>
+                          onUpdate({
+                            backups: mergeBackups(settings.backups, { intervalDays: parsed }),
+                          }),
+                        );
+                      }}
+                    />
+                  </Field>
+
+                  <p>
+                    Last backup: <span>{formatBackupTime(settings.backups.lastBackupAt)}</span>
+                  </p>
+
+                  <div className="settings-actions">
+                    <Button
+                      disabled={backupBusy || settings.bookPath === null || readOnly}
+                      onClick={() => void handleBackupNow()}
+                    >
+                      {backupBusy ? "Backing up…" : "Back up now"}
+                    </Button>
+                  </div>
+                  {readOnly && (
+                    <p className="settings-note">
+                      Backups are unavailable while the book is read-only.
+                    </p>
+                  )}
+                  <Toast
+                    message={backupMessage}
+                    durationMs={TOAST_LONG_DURATION_MS}
+                    onDismiss={() => setBackupMessage(null)}
+                  />
+
+                  <h3 className="settings-subheading">Available backups</h3>
+                  {waitingForRestart ? (
+                    <p className="settings-note">
+                      Restart fin-app to see the shared book&apos;s backups.
+                    </p>
+                  ) : backupsLoading ? (
+                    <Spinner label="Loading backups…" />
+                  ) : backups.length === 0 ? (
+                    <EmptyState
+                      title="No backups yet."
+                      description={
+                        readOnly ? undefined : "Use Back up now to create the first one."
+                      }
+                    />
+                  ) : (
+                    <ul className="settings-backup-list">
+                      {backups.map((backup) => (
+                        <li key={backup.path}>
+                          <span className="settings-backup-info">
+                            <code>{backup.fileName}</code> — {formatBackupTime(backup.createdAt)} —{" "}
+                            {formatBytes(backup.sizeBytes)}
+                          </span>
+                          <Button
+                            size="sm"
+                            disabled={restoreBusy || restoreTarget !== null || readOnly}
+                            aria-label={`Restore ${backup.fileName}`}
+                            onClick={() => {
+                              setRestoreError(null);
+                              setRestoreTarget(backup);
+                            }}
+                          >
+                            Restore
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {error !== null && (
+                    <InlineAlert tone="error" onDismiss={() => setError(null)}>
+                      {error}
+                    </InlineAlert>
+                  )}
+                </div>
+              </Card>
+            </section>
+          </TabPanel>
+
+          <TabPanel idPrefix={TABS_PREFIX} id="updates" selected={tab === "updates"} keepMounted>
+            <section
+              id="settings-updates"
+              className="settings-section"
+              tabIndex={-1}
+              aria-label="Updates"
+            >
+              <Card title="Updates">
+                <div className="settings-stack">
+                  <p>
+                    Current version: <code>{currentVersion}</code>
+                  </p>
+
+                  <div className="settings-actions">
+                    <Button
+                      disabled={updateCheckBusy || updateDownloadBusy}
+                      onClick={() => void handleCheckForUpdates()}
+                    >
+                      {updateCheckBusy ? "Checking…" : "Check for updates"}
+                    </Button>
+                  </div>
+
+                  {/* Stays inline: it describes the current state, not a finished action. */}
+                  {updateCheckResult?.status === "up-to-date" && (
+                    <InlineAlert tone="success">You&apos;re up to date.</InlineAlert>
+                  )}
+
+                  {updateCheckResult?.status === "store-managed" && (
+                    <InlineAlert tone="info">
+                      This copy came from the Ubuntu store, which updates it for you. To update now,
+                      run <code>sudo snap refresh fin-app</code>.
+                    </InlineAlert>
+                  )}
+
+                  {updateCheckResult?.status === "available" && !updateInstalled && (
+                    <div className="settings-stack">
+                      <p>
+                        Version <strong>{updateCheckResult.version}</strong> is available (
+                        {formatUpdateDate(updateCheckResult.date)}).
+                      </p>
+                      {updateCheckResult.notes.trim().length > 0 && (
+                        <pre className="settings-notes">{updateCheckResult.notes}</pre>
+                      )}
+                      <div className="settings-actions">
+                        <Button
+                          variant="primary"
+                          disabled={updateDownloadBusy || updateCheckBusy}
+                          onClick={() => void handleDownloadAndInstall()}
+                        >
+                          {updateDownloadBusy ? "Downloading…" : "Download and install"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {updateDownloadBusy && updateDownloadProgress !== null && (
+                    <div className="settings-progress">
+                      <label htmlFor="update-download-progress">Download progress</label>
+                      {updateDownloadProgress.total !== null && updateDownloadProgress.total > 0 ? (
+                        <progress
+                          id="update-download-progress"
+                          value={updateDownloadProgress.downloaded}
+                          max={updateDownloadProgress.total}
+                        />
+                      ) : (
+                        <progress id="update-download-progress" />
+                      )}
+                    </div>
+                  )}
+
+                  {updateInstalled && (
+                    <div className="settings-stack">
+                      {/* Stays inline: it stays true until the app restarts. */}
+                      <InlineAlert tone="success">
+                        Update installed. Restart the app to finish.
+                      </InlineAlert>
+                      {appBusy ? (
+                        <InlineAlert tone="warning">
+                          Finish current work first, then restart to apply the update.
+                        </InlineAlert>
+                      ) : (
+                        <div className="settings-actions">
+                          <Button disabled={relaunchBusy} onClick={() => void handleRelaunch()}>
+                            {relaunchBusy ? "Restarting…" : "Restart now"}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {updateActionError !== null && (
+                    <InlineAlert tone="error" onDismiss={() => setUpdateActionError(null)}>
+                      {updateActionError}
+                    </InlineAlert>
+                  )}
+                </div>
+              </Card>
+            </section>
+          </TabPanel>
+
+          <TabPanel
+            idPrefix={TABS_PREFIX}
+            id="shared-book"
+            selected={tab === "shared-book"}
+            keepMounted
+          >
+            <section
+              id="settings-shared-book"
+              className="settings-section"
+              tabIndex={-1}
+              aria-label="Shared book"
+            >
+              <Card title="Shared book">
+                <div className="settings-stack">
+                  {isShared ? (
+                    <div className="settings-stack">
+                      <p>
+                        Location: <code>{settings.bookPath ?? "(not set)"}</code>
+                      </p>
+                      {sharedStatus !== null &&
+                        statusLabel(sharedStatus, sharedStatusAt) !== "" && (
+                          <p className="settings-note">
+                            {statusLabel(sharedStatus, sharedStatusAt)}
+                          </p>
+                        )}
+                      {readOnly && !moveDone && sharedStatus?.readOnlyReason != null && (
+                        <p className="settings-note">{sharedStatus.readOnlyReason}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <p>
+                      Location: <code>{settings.bookPath ?? "(not set)"}</code>
+                    </p>
+                  )}
+                  <div className="settings-actions">
+                    <Button
+                      disabled={settings.bookPath === null}
+                      onClick={() =>
+                        run(async () => {
+                          if (settings.bookPath !== null) {
+                            await revealItemInDir(settings.bookPath);
+                          }
+                        }, setBookError)
+                      }
+                    >
+                      Open book folder
+                    </Button>
+                  </div>
+
+                  {onSwitchBook !== undefined && (
+                    <div className="settings-stack">
+                      <div className="settings-actions">
+                        <Button
+                          disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
+                          onClick={() => void handlePickBookFolder("shared")}
+                        >
+                          Open a shared book…
+                        </Button>
+                        <Button
+                          disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
+                          onClick={() => void handlePickBookFolder("local")}
+                        >
+                          Switch to a local book…
+                        </Button>
+                        {!isShared && settings.lastSharedPath != null && (
+                          <Button
+                            disabled={moveBusy || appBusy || switchBusy || relaunchBusy}
+                            onClick={() =>
+                              setSwitchTarget({
+                                path: settings.lastSharedPath ?? "",
+                                mode: "shared",
+                              })
+                            }
+                          >
+                            Reopen shared book ({settings.lastSharedPath})
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {!isShared && moveTargetDir === null && !moveDone && (
+                    <div className="settings-stack">
+                      <p className="settings-note">
+                        Keep one book on a network folder and use it from several computers, one at
+                        a time.
+                      </p>
+                      <div className="settings-actions">
+                        <Button
+                          disabled={settings.bookPath === null || moveBusy || appBusy || readOnly}
+                          onClick={() => void handlePickSharedFolder()}
+                        >
+                          Move book to shared location…
+                        </Button>
+                      </div>
+                      {readOnly && (
+                        <p className="settings-note">
+                          You can&apos;t move the book while it is read-only.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {moveTargetDir !== null && (
+                    <div className="settings-stack">
+                      <p>
+                        Move your book to <code>{joinPath(moveTargetDir, BOOK_FILE_NAME)}</code>?
+                        Your current book stays where it is as a fallback. After the move, restart
+                        fin-app to open the shared book.
+                      </p>
+                      <div className="settings-actions">
+                        <Button
+                          variant="primary"
+                          disabled={moveBusy || appBusy || readOnly}
+                          onClick={() => void handleMoveConfirm()}
+                        >
+                          {moveBusy ? "Moving…" : "Move"}
+                        </Button>
+                        <Button
+                          disabled={moveBusy}
+                          onClick={() => {
+                            setMoveTargetDir(null);
+                            setMoveError(null);
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                      {readOnly && (
+                        <p className="settings-note">
+                          You can&apos;t move the book while it is read-only.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {moveError !== null && (
+                    <InlineAlert tone="error" onDismiss={() => setMoveError(null)}>
+                      {moveError}
+                    </InlineAlert>
+                  )}
+                  {existsDir !== null && onSwitchBook !== undefined && moveError !== null && (
+                    <div className="settings-actions">
+                      <Button
+                        disabled={switchBusy || appBusy}
+                        onClick={() =>
+                          setSwitchTarget({
+                            path: joinPath(existsDir, BOOK_FILE_NAME),
+                            mode: "shared",
+                          })
+                        }
+                      >
+                        Open that shared book instead
+                      </Button>
+                    </div>
+                  )}
+                  {moveDone && (
+                    <div className="settings-stack">
+                      <p className="settings-note">
+                        The book was copied to the shared folder. Restart fin-app to open it; until
+                        then this book is read-only.
+                      </p>
+                      <div className="settings-actions">
+                        <Button
+                          disabled={relaunchBusy || appBusy}
+                          onClick={() => void handleMoveRestart()}
+                        >
+                          {relaunchBusy ? "Restarting…" : "Restart now"}
+                        </Button>
+                      </div>
+                      {moveRelaunchError !== null && (
+                        <InlineAlert tone="error" onDismiss={() => setMoveRelaunchError(null)}>
+                          {moveRelaunchError}
+                        </InlineAlert>
+                      )}
+                    </div>
+                  )}
+
+                  <h3 className="settings-subheading">Defaults</h3>
+                  <Field label="Default year">
+                    <TextInput
+                      type="number"
+                      inputMode="numeric"
+                      placeholder="current year"
+                      value={settings.defaultYear ?? ""}
+                      disabled={readOnly}
+                      onChange={(e) => {
+                        const raw = e.currentTarget.value;
+                        const year = raw === "" ? null : Number.parseInt(raw, 10);
+                        if (year === null || Number.isInteger(year)) {
+                          void run(() => onUpdate({ defaultYear: year }), setBookError);
+                        }
+                      }}
+                    />
+                  </Field>
+                  {readOnly && (
+                    <p className="settings-note">
+                      The default year is saved in the book, so it can&apos;t change while the book
+                      is read-only.
+                    </p>
+                  )}
+                  {bookError !== null && (
+                    <InlineAlert tone="error" onDismiss={() => setBookError(null)}>
+                      {bookError}
+                    </InlineAlert>
+                  )}
+                </div>
+              </Card>
+            </section>
+          </TabPanel>
+
+          <TabPanel idPrefix={TABS_PREFIX} id="ai" selected={tab === "ai"} keepMounted>
+            <section
+              id="settings-ai"
+              className="settings-section"
+              tabIndex={-1}
+              aria-label="AI assistant"
+            >
+              <AiSettingsSection />
+            </section>
+          </TabPanel>
+
+          <TabPanel idPrefix={TABS_PREFIX} id="gnucash" selected={tab === "gnucash"}>
+            <section
+              id="settings-gnucash"
+              className="settings-section"
+              tabIndex={-1}
+              aria-label="GnuCash"
+            >
+              {repos !== undefined ? (
+                <GnuCashSetupSection repos={repos} />
+              ) : (
+                <InlineAlert tone="info">GnuCash setup needs an open book.</InlineAlert>
+              )}
+            </section>
+          </TabPanel>
+
+          <TabPanel idPrefix={TABS_PREFIX} id="security" selected={tab === "security"}>
+            <section
+              id="settings-security"
+              className="settings-section"
+              tabIndex={-1}
+              aria-label="Security"
+            >
+              {bookOpenPath !== null ? (
+                <SecuritySettingsSection
+                  path={bookOpenPath}
+                  shared={isShared}
+                  readOnly={readOnly}
+                  idleMinutes={settings.idleLockMinutes ?? 15}
+                  onIdleMinutesChange={(minutes) => onUpdate({ idleLockMinutes: minutes })}
+                />
+              ) : (
+                <InlineAlert tone="info">Security needs an open book.</InlineAlert>
+              )}
+            </section>
+          </TabPanel>
+
+          {moduleSections.map((section) => (
+            <TabPanel
+              key={section.id}
+              idPrefix={TABS_PREFIX}
+              id={section.id}
+              selected={tab === section.id}
+              keepMounted
+            >
+              <section
+                id={section.id}
+                className="settings-section"
+                tabIndex={-1}
+                aria-label={section.label}
+              >
+                <ModuleSlot modules={INSTALLED_MODULES} slot={section}>
+                  <section.component repos={repos} onOpenPage={onOpenPage} />
+                </ModuleSlot>
+              </section>
+            </TabPanel>
+          ))}
+        </div>
       </div>
 
       <Dialog
