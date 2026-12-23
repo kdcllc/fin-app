@@ -66,7 +66,7 @@ describe("queriesFor", () => {
     expect(queriesFor(person({ full_name: ' " " ' }), BROKER_CATALOG)).toEqual([]);
   });
 
-  it("searches every other name too, three queries each, once per name whatever its case", () => {
+  it("searches each other name once by name and state, once per name whatever its case", () => {
     const q = queriesFor(
       person({ other_names: ["Quinn Avery", "  ", 'quinn  "Q" marlowe', "QUINN AVERY"] }),
       BROKER_CATALOG,
@@ -75,15 +75,21 @@ describe("queriesFor", () => {
       '"Quinn Q Marlowe" Oakmere WA',
       '"Quinn Q Marlowe" WA',
       '"Quinn Q Marlowe" Oakmere WA',
+      '"Quinn Avery" WA',
+    ]);
+    expect(q[3].includeDomains).toEqual([]);
+    // With no full name the first other name gets the full set of three.
+    expect(
+      queriesFor(
+        person({ full_name: "", other_names: ["Quinn Avery", "Q Avery"] }),
+        BROKER_CATALOG,
+      ).map((x) => x.text),
+    ).toEqual([
       '"Quinn Avery" Oakmere WA',
       '"Quinn Avery" WA',
       '"Quinn Avery" Oakmere WA',
+      '"Q Avery" WA',
     ]);
-    expect(q[5].includeDomains).toEqual(q[2].includeDomains);
-    // An empty full name still searches the other names.
-    expect(
-      queriesFor(person({ full_name: "", other_names: ["Quinn Avery"] }), BROKER_CATALOG),
-    ).toHaveLength(3);
   });
 
   it("never carries birth year, street, phone, email or relatives", () => {
@@ -379,6 +385,42 @@ describe("runSightings", () => {
     const report = await runSightings(t.repos, r.port, NOW);
     expect(report.kept).toBe(0);
     expect(await t.repos.privacySightings.list()).toEqual([]);
+  });
+
+  it("Not this person marks the listing, keeps it out of later passes, and Restore brings it back", async () => {
+    const m = await setUp();
+    await runSightings(t.repos, recorder(() => ok([FOUND])).port, new Date("2026-06-01T00:00:00Z"));
+    const [row] = await t.repos.privacySightings.listFor(m.id);
+    const marked = await t.repos.privacySightings.dismiss(row.id, "2026-06-02T00:00:00Z");
+    expect(marked).toMatchObject({
+      member_id: m.id,
+      url: row.url,
+      broker_id: row.broker_id,
+      label: row.label,
+      dismissed_at: "2026-06-02T00:00:00Z",
+    });
+    expect(await t.repos.privacySightings.listFor(m.id)).toEqual([]);
+    expect(await t.repos.privacySightings.listDismissed()).toEqual([marked]);
+    expect(await t.repos.privacySightings.dismiss(row.id, "2026-06-02T00:00:00Z")).toBeNull();
+
+    const again = await runSightings(
+      t.repos,
+      recorder(() => ok([FOUND])).port,
+      new Date("2026-07-01T00:00:00Z"),
+    );
+    expect([again.kept, again.newSeen]).toEqual([0, 0]);
+    expect(await t.repos.privacySightings.listFor(m.id)).toEqual([]);
+
+    await t.repos.privacySightings.restore(m.id, row.url);
+    const [back] = await t.repos.privacySightings.listFor(m.id);
+    expect(back).toMatchObject({
+      url: row.url,
+      broker_id: row.broker_id,
+      label: row.label,
+      status: row.status,
+      first_seen_at: row.first_seen_at,
+    });
+    expect(await t.repos.privacySightings.listDismissed()).toEqual([]);
   });
 
   it("goes seen, gone after two misses once a letter was sent, then back; letters untouched", async () => {

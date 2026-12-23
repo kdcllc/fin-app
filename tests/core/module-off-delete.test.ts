@@ -13,6 +13,7 @@ const TABLES = [
   "privacy_letters",
   "privacy_replies",
   "privacy_sightings",
+  "privacy_sighting_dismissals",
   "privacy_searches",
   "privacy_imports",
 ];
@@ -71,6 +72,12 @@ describe("privacyData.deleteAll", () => {
       [m.id],
     );
     await t.db.execute(
+      `INSERT INTO privacy_sighting_dismissals
+         (member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at)
+       VALUES (?, 'https://b1.example.test/y', 'b1', 'possible', 'seen', '2026-01-01', '2026-01-01', '2026-01-02')`,
+      [m.id],
+    );
+    await t.db.execute(
       `INSERT INTO privacy_letters (member_id, broker_id, kind, recipient, subject, legal_basis, state)
        VALUES (?, 'b1', 'direct', 'privacy@b1.example.test', 'Request', 'voluntary', 'queued')`,
       [m.id],
@@ -91,6 +98,7 @@ describe("privacyData.deleteAll", () => {
       "privacy_letters",
       "privacy_replies",
       "privacy_sightings",
+      "privacy_sighting_dismissals",
       "privacy_searches",
     ])
       expect(await count(tb), tb).toBe(1);

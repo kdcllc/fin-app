@@ -500,6 +500,7 @@ export {
 export {
   SIGHTING_LABELS,
   SIGHTING_STATUSES,
+  type DismissedSighting,
   type PrivacySearch,
   type PrivacySighting,
   type PrivacySightingInput,

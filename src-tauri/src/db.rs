@@ -132,6 +132,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0041_data_broker_sightings.sql"),
     ),
     (42, include_str!("../migrations/0042_outlook_send_as.sql")),
+    (
+        43,
+        include_str!("../migrations/0043_privacy_sighting_dismissals.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1462,7 +1466,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0042).
+    /// Tables after all shipped migrations (0001–0043).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1532,6 +1536,7 @@ mod tests {
         "privacy_replies",
         "privacy_searches",
         "privacy_settings",
+        "privacy_sighting_dismissals",
         "privacy_sightings",
         "quickbooks_import_accounts",
         "quickbooks_import_txns",
@@ -1646,7 +1651,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 42, "latest migration should be version 42");
+        assert_eq!(LATEST_VERSION, 43, "latest migration should be version 43");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2854,7 +2859,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 42);
+        assert_eq!(user_version(&conn).unwrap(), 43);
         let tables = table_names(&conn);
         for t in [
             "privacy_members",
@@ -3157,6 +3162,31 @@ mod tests {
                 .unwrap();
             assert_eq!(v, None, "{t}");
         }
+    }
+
+    #[test]
+    fn migration_43_adds_sighting_dismissals_keyed_by_member_and_url() {
+        let conn = conn_at_41();
+        conn.execute_batch(
+            "INSERT INTO privacy_sighting_dismissals
+               (member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at)
+               VALUES (1, 'https://example.test/p/1', 'spokeo', 'possible', 'seen',
+                       '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');",
+        )
+        .unwrap();
+        let dup = conn.execute(
+            "INSERT INTO privacy_sighting_dismissals
+               (member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at)
+               VALUES (1, 'https://example.test/p/1', 'spokeo', 'possible', 'seen',
+                       '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-03T00:00:00Z')",
+            [],
+        );
+        assert!(dup.is_err(), "one dismissal per member and URL");
+        conn.execute("DELETE FROM privacy_members WHERE id = 1", []).unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM privacy_sighting_dismissals", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0, "removed with the member");
     }
 
     fn conn_at_41() -> Connection {

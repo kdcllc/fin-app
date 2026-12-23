@@ -1,7 +1,8 @@
 /**
  * Sightings: where household members are listed on broker sites. One pass (`runSightings`, on
- * "Search now") builds three queries per name of each consenting adult (the full name and every
- * other name) from that name, city and state only, asks an
+ * "Search now") builds three queries for each consenting adult's full name and one (name +
+ * state) for each other name, from name, city and state only, skips listings marked "Not this
+ * person", asks an
  * injected search port, keeps hits on catalog broker domains, labels them with fixed rules
  * ported from the source project's `search/match.py`, and stores URL + label per member and
  * broker (`sightings.py` `record_pass`: seen, gone after two misses once a letter was sent, back
@@ -88,9 +89,9 @@ function searchName(raw: string): string {
 }
 
 /**
- * Three queries per name, for the full name and then every other name (maiden name, nickname…),
- * each once whatever its case: name + city + state, name + state, and the first limited to
- * people-search domains.
+ * Three queries for the full name: name + city + state, name + state, and the first limited to
+ * people-search domains. Then one query per other name (maiden name, nickname…): name + state.
+ * Each name is searched once whatever its case.
  */
 export function queriesFor(person: PersonProfile, brokers: readonly Broker[]): SightingQuery[] {
   if (person.addresses.length === 0) return [];
@@ -109,11 +110,13 @@ export function queriesFor(person: PersonProfile, brokers: readonly Broker[]): S
   for (const host of [...people.map((b) => b.domain), ...people.flatMap((b) => [...b.aliases])]) {
     if (!domains.includes(host)) domains.push(host);
   }
-  return names.flatMap((name) => {
+  return names.flatMap((name, i) => {
     const first = `"${name}" ${address.city} ${address.state}`;
+    const byState = { text: `"${name}" ${address.state}`, includeDomains: [] };
+    if (i > 0) return [byState];
     return [
       { text: first, includeDomains: [] },
-      { text: `"${name}" ${address.state}`, includeDomains: [] },
+      byState,
       { text: first, includeDomains: domains.slice(0, MAX_DOMAINS) },
     ];
   });
@@ -365,6 +368,7 @@ export async function runSightings(
       }
       report.people += 1;
 
+      const dismissed = await repos.privacySightings.dismissedUrls(member.id);
       const best = new Map<string, MatchedHit & { label: SightingLabel }>();
       let error: string | null = null;
       for (const q of queries) {
@@ -378,7 +382,7 @@ export async function runSightings(
         }
         for (const hit of result.results) {
           const m = matchHit(person, hit, BROKER_CATALOG, year);
-          if (m === null || m.label === "not_me") continue;
+          if (m === null || m.label === "not_me" || dismissed.has(m.url)) continue;
           const cur = best.get(m.url);
           if (!cur || RANK[m.label] > RANK[cur.label]) {
             best.set(m.url, m as MatchedHit & { label: SightingLabel });

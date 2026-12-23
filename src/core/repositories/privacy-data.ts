@@ -1,5 +1,5 @@
 /**
- * Removes everything the data-broker module keeps in the book (migrations 0039-0041) in one
+ * Removes everything the data-broker module keeps in the book (migrations 0039-0041 and 0043) in one
  * batch, and its off switch. Touches no other table. Secrets outside the book (Tavily key,
  * Outlook sign-in) are cleared by the caller.
  */
@@ -13,6 +13,7 @@ export interface PrivacyDataRepo {
 /** Child tables first, so no foreign key blocks a later delete. */
 const TABLES = [
   "privacy_replies",
+  "privacy_sighting_dismissals",
   "privacy_sightings",
   "privacy_searches",
   "privacy_imports",

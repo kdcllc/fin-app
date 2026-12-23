@@ -217,6 +217,46 @@ describe("Sightings page", () => {
     expect(searchErrorText({ code: "offline" })).toMatch(/internet/);
   });
 
+  it("Not this person moves a listing to the marked list; Undo and Restore put it back", async () => {
+    const m = await addAdult();
+    await turnOn();
+    await t.repos.privacySightings.upsertSeen(
+      {
+        member_id: m.id,
+        broker_id: "spokeo",
+        url: "https://spokeo.test/p/7",
+        label: "possible",
+        status: "seen",
+      },
+      "2026-12-02T00:00:00Z",
+    );
+    const user = userEvent.setup();
+    render(<SightingsPage {...props()} />);
+    const notMe = /^Not this person: remove the listing on spokeo\.test/;
+    await user.click(await screen.findByRole("button", { name: notMe }));
+    expect(await screen.findByText(/as not this person\. Later searches skip it\./)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Open listing on spokeo.test" })).toBeNull(),
+    );
+    expect(screen.getByText("Marked not this person (1)")).toBeTruthy();
+    expect(
+      (await t.repos.privacySightings.dismissedUrls(m.id)).has("https://spokeo.test/p/7"),
+    ).toBe(true);
+
+    // Undo in the notice puts it back at once.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: "Open listing on spokeo.test" })).toBeTruthy();
+    expect(screen.queryByText(/Marked not this person \(/)).toBeNull();
+
+    // Restore from the marked list works later too.
+    await user.click(screen.getByRole("button", { name: notMe }));
+    await screen.findByText("Marked not this person (1)");
+    await user.click(screen.getByText("Marked not this person (1)"));
+    await user.click(screen.getByRole("button", { name: /^Restore the listing on spokeo\.test/ }));
+    expect(await screen.findByRole("button", { name: "Open listing on spokeo.test" })).toBeTruthy();
+    expect((await t.repos.privacySightings.dismissedUrls(m.id)).size).toBe(0);
+  });
+
   it("renders status, label and host as text and opens a link only after confirming", async () => {
     const m = await addAdult();
     await turnOn();

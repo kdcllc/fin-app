@@ -104,7 +104,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Sightings (optional)" },
       {
         kind: "text",
-        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name and each of their other names (such as a maiden name), with their city and state, and nothing else. Every name is searched, three searches per name. Children and dependents (Guardian) and people marked Skipped are never searched.",
+        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name and each of their other names (such as a maiden name), with their city and state, and nothing else. The full name gets three searches and each other name one, by name and state. Children and dependents (Guardian) and people marked Skipped are never searched.",
       },
       {
         kind: "steps",
@@ -113,6 +113,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
           "Click **Turn on sightings** and read the notice: it says what is sent and to whom. Confirm to turn it on. **Turn off sightings** stops it again.",
           "Open **Sightings** and click **Search now**. Searches run only when you click it, never by themselves.",
           "Each listing found on a registered broker's site is saved as its address and a label (Possible, Likely or Confirmed), shown as plain text. fin-app asks Tavily for the found pages' text only to judge whether a listing is the person, and never keeps that text: only the address and the label are saved. Click **Open listing** to visit it; it asks first.",
+          "If a listing is someone else, click **Not this person**. It moves to **Marked not this person** under the person, and later searches skip it. **Undo** in the message, or **Restore** in that list, puts it back.",
           "A listing is **Seen** when found. After a letter was sent to that broker, a listing that two searches in a row no longer find is marked **Gone** (only a label; nothing else changes), and **Back** if a later search finds it again. A Possible listing is never marked Gone.",
           "A search that ends with a Tavily problem, such as no searches left or a key that was not accepted, says so in a sentence and stops.",
         ],
