@@ -131,6 +131,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         41,
         include_str!("../migrations/0041_data_broker_sightings.sql"),
     ),
+    (42, include_str!("../migrations/0042_outlook_send_as.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1461,7 +1462,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0041).
+    /// Tables after all shipped migrations (0001–0042).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1645,7 +1646,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 41, "latest migration should be version 41");
+        assert_eq!(LATEST_VERSION, 42, "latest migration should be version 42");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2853,7 +2854,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 41);
+        assert_eq!(user_version(&conn).unwrap(), 42);
         let tables = table_names(&conn);
         for t in [
             "privacy_members",
@@ -3137,6 +3138,25 @@ mod tests {
         assert_eq!(replies, 1);
         let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
         assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    #[test]
+    fn migration_42_adds_nullable_send_as_to_both_outlook_tables() {
+        let conn = conn_at_41();
+        conn.execute_batch(
+            "INSERT INTO businesses (id, name) VALUES (1, 'Acme Test');
+             INSERT INTO outlook_connections (business_id, connection_id, address)
+               VALUES (1, 'conn-test-0001', 'a@example.test');
+             INSERT INTO privacy_outlook (id, connection_id, address)
+               VALUES (1, 'conn-test-0002', 'b@example.test');",
+        )
+        .unwrap();
+        for t in ["outlook_connections", "privacy_outlook"] {
+            let v: Option<String> = conn
+                .query_row(&format!("SELECT send_as FROM {t}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(v, None, "{t}");
+        }
     }
 
     fn conn_at_41() -> Connection {

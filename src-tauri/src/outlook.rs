@@ -475,6 +475,9 @@ pub struct OutlookMessage {
     /// Archived file paths, inside the open book's invoice archive.
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// An alias of the signed-in account to send as; `None` or blank sends as the account.
+    #[serde(default)]
+    pub send_as: Option<String>,
 }
 
 fn valid_address(a: &str) -> bool {
@@ -551,12 +554,25 @@ pub fn build_body(
             }));
         }
     }
+    let send_as = msg
+        .send_as
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty());
+    if let Some(a) = send_as {
+        if !valid_address(a) {
+            return Err(OutlookError::new(ErrorCode::BadAddress));
+        }
+    }
     let mut message = serde_json::json!({
         "subject": msg.subject,
         "body": { "contentType": "Text", "content": msg.body },
         "toRecipients": recipients(&msg.to),
         "ccRecipients": recipients(&msg.cc),
     });
+    if let Some(a) = send_as {
+        message["from"] = serde_json::json!({ "emailAddress": { "address": a } });
+    }
     if !attachments.is_empty() {
         message["attachments"] = attachments.into();
     }
@@ -611,6 +627,29 @@ async fn access_token_for(
     Ok(tokens.access)
 }
 
+/// Whether a 403 answer names `ErrorSendAsDenied` (the alias is not the account's own).
+async fn send_as_denied(resp: reqwest::Response) -> bool {
+    resp.text()
+        .await
+        .map(|t| t.contains("ErrorSendAsDenied"))
+        .unwrap_or(false)
+}
+
+/// Check the sign-in without sending: a fresh access token and the profile, the account's
+/// address as Microsoft reports it.
+pub async fn check_connection(
+    env: &Env,
+    client_id: &str,
+    connection_id: &str,
+) -> Result<ConnectResult, OutlookError> {
+    if !auth::is_guid(client_id) {
+        return Err(OutlookError::new(ErrorCode::InvalidClientId));
+    }
+    check_connection_id(connection_id)?;
+    let access = access_token(env, client_id, connection_id).await?;
+    read_me(env, &access).await
+}
+
 pub async fn send(
     env: &Env,
     client_id: &str,
@@ -649,6 +688,15 @@ pub async fn send(
             401 => return Err(OutlookError::new(ErrorCode::SignInExpired)),
             413 => return Err(OutlookError::new(ErrorCode::TooLarge)),
             429 | 503 => return Err(busy_error(&resp)),
+            403 => {
+                let alias = msg.send_as.as_deref().map(str::trim).unwrap_or_default();
+                if !alias.is_empty() && send_as_denied(resp).await {
+                    return Err(OutlookError::rejected_with(&format!(
+                        "Outlook would not send as {alias}. Add it as an alias of the signed-in account at account.microsoft.com, or clear Send as."
+                    )));
+                }
+                return Err(OutlookError::rejected_status(403));
+            }
             // An answer after the request arrived: the message may have gone out.
             200..=299 | 500 | 502 | 504 => return Err(OutlookError::new(ErrorCode::SendUnknown)),
             other => return Err(OutlookError::rejected_status(other)),
@@ -1002,6 +1050,16 @@ pub async fn outlook_list_messages(
     list_messages(&env, &client_id, &connection_id, since.as_deref(), max).await
 }
 
+/// Test the sign-in without sending anything; returns the account Microsoft reports.
+#[tauri::command]
+pub async fn outlook_check_connection(
+    client_id: String,
+    connection_id: String,
+) -> Result<ConnectResult, OutlookError> {
+    let env = Env::production()?;
+    check_connection(&env, &client_id, &connection_id).await
+}
+
 #[tauri::command]
 pub async fn outlook_disconnect(connection_id: String) -> Result<(), OutlookError> {
     check_connection_id(&connection_id)?;
@@ -1263,6 +1321,7 @@ mod tests {
             subject: "Invoice 7".into(),
             body: "Hello,\nplease find it attached.".into(),
             attachments: vec![],
+            send_as: None,
         }
     }
 
@@ -1506,6 +1565,93 @@ mod tests {
         });
         assert_eq!(got, want);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn from_is_sent_only_when_send_as_is_set_and_blank_means_none() {
+        let f = ms(|_, _| json(202, "")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let e = env(&f, &store);
+        send(&e, CLIENT, CONN, &msg(), None).await.unwrap();
+        let mut blank = msg();
+        blank.send_as = Some("  ".into());
+        send(&e, CLIENT, CONN, &blank, None).await.unwrap();
+        let mut aliased = msg();
+        aliased.send_as = Some(" alias@outlook.test ".into());
+        send(&e, CLIENT, CONN, &aliased, None).await.unwrap();
+        let reqs = f.all("/v1.0/me/sendMail");
+        let body =
+            |i: usize| -> serde_json::Value { serde_json::from_slice(&reqs[i].body).unwrap() };
+        assert!(body(0)["message"].get("from").is_none());
+        assert!(body(1)["message"].get("from").is_none());
+        assert_eq!(
+            body(2)["message"]["from"],
+            serde_json::json!({"emailAddress": {"address": "alias@outlook.test"}})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_send_as_address_fails_before_any_network_call() {
+        let f = ms(|_, _| json(202, "")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let mut m = msg();
+        m.send_as = Some("not an address".into());
+        let err = send(&env(&f, &store), CLIENT, CONN, &m, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadAddress);
+        assert_eq!(f.count("/v1.0/me/sendMail"), 0);
+    }
+
+    #[tokio::test]
+    async fn send_as_denied_names_the_alias_and_the_fix() {
+        let f = ms(|_, _| {
+            json(
+                403,
+                r#"{"error":{"code":"ErrorSendAsDenied","message":"secret detail"}}"#,
+            )
+        })
+        .await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let mut m = msg();
+        m.send_as = Some("alias@outlook.test".into());
+        let err = send(&env(&f, &store), CLIENT, CONN, &m, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Rejected);
+        assert!(err.message.contains("would not send as alias@outlook.test"));
+        assert!(err.message.contains("account.microsoft.com"));
+        assert!(!err.message.contains("secret detail"));
+        // A 403 with no alias set stays the plain refusal.
+        let err = send(&env(&f, &store), CLIENT, CONN, &msg(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.message, "Microsoft refused the request (HTTP 403).");
+    }
+
+    #[tokio::test]
+    async fn check_connection_reads_the_profile_and_never_sends() {
+        let f = ms(|_, _| json(202, "")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let who = check_connection(&env(&f, &store), CLIENT, CONN)
+            .await
+            .unwrap();
+        assert_eq!(who.address, "pat@example.com");
+        assert_eq!(f.count("/v1.0/me"), 1);
+        assert_eq!(f.count("/v1.0/me/sendMail"), 0);
+        let gone = Arc::new(MemoryStore::default());
+        let err = check_connection(&env(&f, &gone), CLIENT, CONN)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::SignInExpired);
+        let err = check_connection(&env(&f, &store), "nope", CONN)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidClientId);
     }
 
     #[tokio::test]

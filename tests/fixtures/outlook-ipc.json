@@ -22,6 +22,10 @@
     },
     "outlook_disconnect": { "args": { "connectionId": "c0123456789abcdef" }, "result": null },
     "outlook_has_sign_in": { "args": { "connectionId": "c0123456789abcdef" }, "result": true },
+    "outlook_check_connection": {
+      "args": { "clientId": "0a1b2c3d-4e5f-6789-abcd-ef0123456789", "connectionId": "c0123456789abcdef" },
+      "result": { "address": "pat@example.com", "name": "Pat Example" }
+    },
     "outlook_export_sign_in": { "args": { "connectionId": "c0123456789abcdef" }, "result": "fixture-refresh-token" },
     "outlook_import_sign_in": {
       "args": { "connectionId": "c0123456789abcdef", "refreshToken": "fixture-refresh-token" },
