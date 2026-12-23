@@ -61,7 +61,9 @@ describe("DataBrokersOutlook send as and tests", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Emails will be sent as letters-alias@outlook.test.");
     expect(savedSendAs()).toBe("letters-alias@outlook.test");
-    expect(await screen.findByText("letters-alias@outlook.test", { selector: "strong" })).toBeTruthy();
+    expect(
+      await screen.findByText("letters-alias@outlook.test", { selector: "strong" }),
+    ).toBeTruthy();
     await user.clear(screen.getByLabelText("Send as (alias)"));
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Send as cleared.");
