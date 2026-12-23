@@ -159,9 +159,35 @@ describe("Replies page checking", () => {
     render(<RepliesPage {...props()} />);
     expect(await screen.findByText(/1 new, 1 need review/)).toBeTruthy();
     expect(screen.getByText(/too long to read fully/)).toBeTruthy();
-    expect(screen.getByText(/rules only/)).toBeTruthy();
+    expect(screen.getByText(/rules only/).textContent).toMatch(
+      /Settings → AI assistant → Ask model/,
+    );
     expect(screen.getAllByText("Needs review").length).toBeGreaterThan(0);
     expect(screen.getByText(/Not sorted/)).toBeTruthy();
+  });
+
+  it("shows the same rules-only note, naming the setting, when a model is set but every call failed", async () => {
+    h.model = "test-model";
+    h.list.mockResolvedValue({
+      messages: [
+        {
+          id: "m9",
+          internetMessageId: "<m9@mail.test>",
+          subject: "Hello",
+          fromAddress: SENDER,
+          fromName: null,
+          receivedAt: "2026-12-02T10:00:00Z",
+          bodyType: "text",
+          body: "zzz qqq xxx",
+          headers: [],
+          truncated: false,
+        },
+      ],
+      more: false,
+    });
+    render(<RepliesPage {...props()} />);
+    const note = await screen.findByText(/sorted by rules only/);
+    expect(note.textContent).toMatch(/Settings → AI assistant → Ask model/);
   });
 
   it("says so and links to settings when no account is connected, still listing stored replies", async () => {

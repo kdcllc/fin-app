@@ -1,0 +1,213 @@
+/**
+ * Sightings page: where consenting adults are listed on broker sites. A pass runs only when
+ * "Search now" is pressed. Listings show as text; a link opens only after a confirmation.
+ */
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useCallback, useEffect, useState } from "react";
+import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
+import {
+  BROKER_CATALOG,
+  runSightings,
+  type PrivacyMember,
+  type PrivacySearch,
+  type PrivacySighting,
+  type SightingsReport,
+} from "../../core";
+import { tavilyKeyStatus, tavilySearch } from "../../data-brokers-ipc";
+import type { ModulePageProps } from "../types";
+import {
+  CONSENT_LABELS,
+  SIGHTING_LABEL_TEXT,
+  SIGHTING_STATUS_TEXT,
+  errorText,
+  searchErrorText,
+} from "./labels";
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "an unknown site";
+  }
+}
+
+const brokerName = (id: string) => BROKER_CATALOG.find((b) => b.id === id)?.name ?? id;
+
+const NOT_SEARCHED: Readonly<Record<string, string>> = {
+  guardian: "Not searched: a child or dependent.",
+  none: "Not searched: skipped, no consent.",
+};
+
+export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
+  const [members, setMembers] = useState<PrivacyMember[]>([]);
+  const [sightings, setSightings] = useState<PrivacySighting[]>([]);
+  const [searches, setSearches] = useState<PrivacySearch[]>([]);
+  const [ready, setReady] = useState<{ on: boolean; key: boolean } | null>(null);
+  const [running, setRunning] = useState(false);
+  const [report, setReport] = useState<SightingsReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [linkToOpen, setLinkToOpen] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [m, s, l, sw] = await Promise.all([
+        repos.privacyMembers.list(),
+        repos.privacySightings.list(),
+        repos.privacySightings.lastSearches(),
+        repos.privacySettings.sightings(),
+      ]);
+      setMembers(m);
+      setSightings(s);
+      setSearches(l);
+      let key = false;
+      try {
+        key = (await tavilyKeyStatus()).stored;
+      } catch {
+        key = false;
+      }
+      setReady({ on: sw.enabled && sw.notice_at !== null, key });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, [repos]);
+
+  useEffect(() => {
+    void Promise.resolve().then(load);
+  }, [load]);
+
+  async function searchNow() {
+    setRunning(true);
+    setError(null);
+    setReport(null);
+    try {
+      const r = await runSightings(repos, (q, d, m) => tavilySearch(q, [...d], m), new Date());
+      setReport(r);
+    } catch (e) {
+      setError(searchErrorText(e));
+    } finally {
+      setRunning(false);
+      await load();
+    }
+  }
+
+  async function openLink() {
+    const url = linkToOpen;
+    setLinkToOpen(null);
+    if (url === null) return;
+    try {
+      await openUrl(url);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  const canSearch = ready !== null && ready.on && ready.key;
+  const searched = members.filter((m) => m.consent === "self" || m.consent === "agreed");
+  const notSearched = members.filter((m) => m.consent === "guardian" || m.consent === "none");
+
+  const person = (m: PrivacyMember) => {
+    const last = searches.find((s) => s.member_id === m.id);
+    const mine = sightings.filter((s) => s.member_id === m.id);
+    const brokers = [...new Set(mine.map((s) => s.broker_id))];
+    return (
+      <Card key={m.id} title={m.full_name}>
+        <p>
+          {last === undefined
+            ? "Not searched yet."
+            : `Last searched ${last.searched_at.slice(0, 10)}.`}
+          {last?.error_code ? ` ${searchErrorText(last.error_code)}` : ""}
+        </p>
+        {brokers.length === 0 && last !== undefined && last.error_code === null && (
+          <p>No listings found.</p>
+        )}
+        {brokers.map((b) => (
+          <div key={b}>
+            <strong>{brokerName(b)}</strong>
+            <ul className="data-brokers-list">
+              {mine
+                .filter((s) => s.broker_id === b)
+                .map((s) => (
+                  <li key={s.id} className="data-brokers-row">
+                    <div>
+                      <span className={`data-brokers-status data-brokers-status--${s.status}`}>
+                        {SIGHTING_STATUS_TEXT[s.status]}
+                      </span>{" "}
+                      · {SIGHTING_LABEL_TEXT[s.label]} · {hostOf(s.url)}
+                    </div>
+                    <Button
+                      variant="secondary"
+                      aria-label={`Open listing on ${hostOf(s.url)}`}
+                      onClick={() => setLinkToOpen(s.url)}
+                    >
+                      Open listing
+                    </Button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ))}
+      </Card>
+    );
+  };
+
+  return (
+    <section className="page data-brokers-page">
+      <PageHeader
+        title="Sightings"
+        subtitle="Where consenting adults in your family are listed on data broker sites."
+        actions={
+          <Button
+            variant="primary"
+            disabled={running || !canSearch}
+            onClick={() => void searchNow()}
+          >
+            {running ? "Searching..." : "Search now"}
+          </Button>
+        }
+      />
+      {ready !== null && !canSearch && (
+        <InlineAlert tone="info">
+          {ready.on
+            ? "No Tavily key is stored, so nothing can be searched."
+            : "Sightings are off, so nothing is searched."}{" "}
+          <Button onClick={() => onOpenPage("settings", { settingsTab: "settings-data-brokers" })}>
+            Open Data brokers settings
+          </Button>
+        </InlineAlert>
+      )}
+      {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {report !== null && (
+        <InlineAlert tone={report.errorCode === null ? "success" : "warning"}>
+          {`${report.people} searched, ${report.newSeen} new, ${report.gone} gone, ${report.back} back.`}
+          {report.errorCode === null ? "" : ` ${searchErrorText(report.errorCode)}`}
+        </InlineAlert>
+      )}
+      {members.length === 0 && (
+        <EmptyState title="No one added yet" description="Add a family member first." />
+      )}
+      {searched.map(person)}
+      {notSearched.length > 0 && (
+        <Card title="Never searched">
+          <ul className="data-brokers-list">
+            {notSearched.map((m) => (
+              <li key={m.id} className="data-brokers-row">
+                <div>
+                  <strong>{m.full_name}</strong> · {CONSENT_LABELS[m.consent]}
+                  <div>{NOT_SEARCHED[m.consent]}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      <ConfirmDialog
+        open={linkToOpen !== null}
+        title="Open listing"
+        message={`This opens ${linkToOpen === null ? "" : hostOf(linkToOpen)} in your browser. Only continue if you expect this site.`}
+        confirmLabel="Open link"
+        onConfirm={() => void openLink()}
+        onCancel={() => setLinkToOpen(null)}
+      />
+    </section>
+  );
+}
