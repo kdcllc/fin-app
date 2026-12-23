@@ -88,8 +88,13 @@ import {
   createPrivacySettingsRepo,
   type PrivacySettingsRepo,
 } from "./repositories/privacy-settings";
+import { createPrivacyImportsRepo, type PrivacyImportsRepo } from "./repositories/privacy-imports";
 import { createPrivacyLettersRepo, type PrivacyLettersRepo } from "./repositories/privacy-letters";
 import { createPrivacyRepliesRepo, type PrivacyRepliesRepo } from "./repositories/privacy-replies";
+import {
+  createPrivacySightingsRepo,
+  type PrivacySightingsRepo,
+} from "./repositories/privacy-sightings";
 import { createBookSettingsRepo, type BookSettingsRepo } from "./repositories/book-settings";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
@@ -412,7 +417,13 @@ export type {
 } from "./repositories/privacy-members";
 export type { PrivacySettings, PrivacySettingsRepo } from "./repositories/privacy-settings";
 export type {
+  PrivacyImport,
+  PrivacyImportInput,
+  PrivacyImportsRepo,
+} from "./repositories/privacy-imports";
+export type {
   PrivacyLetter,
+  PrivacyLetterImport,
   PrivacyLetterInput,
   PrivacyLetterKind,
   PrivacyLetterState,
@@ -472,6 +483,41 @@ export {
 } from "./data-broker-send";
 export { BROKER_CATALOG, defaultOffIds, brokersOff } from "./data-broker-catalog";
 export { checkWording } from "./data-broker-letters";
+export {
+  brokerForHost,
+  matchHit,
+  queriesFor,
+  runSightings,
+  type SearchHit,
+  type SearchPort,
+  type SearchResult,
+  type SightingsReport,
+} from "./data-broker-sightings";
+export {
+  SIGHTING_LABELS,
+  SIGHTING_STATUSES,
+  type PrivacySearch,
+  type PrivacySighting,
+  type PrivacySightingInput,
+  type PrivacySightingsRepo,
+  type SightingLabel,
+  type SightingStatus,
+} from "./repositories/privacy-sightings";
+export {
+  applyImport,
+  planImport,
+  readSourceExport,
+  type ConflictChoice,
+  type ImportChoices,
+  type ImportPlan,
+  type ImportResult,
+  type NotImportedItem,
+  type ParsedExport,
+  type PlannedLetter,
+  type PlannedPerson,
+  type PlannedSettings,
+  type SourceExport,
+} from "./data-broker-import";
 export { CONSENTS } from "./data-broker-types";
 export type {
   Address as DataBrokerAddress,
@@ -1084,8 +1130,10 @@ export interface Repositories {
   privacyMembers: PrivacyMembersRepo;
   privacySettings: PrivacySettingsRepo;
   privacyLetters: PrivacyLettersRepo;
+  privacyImports: PrivacyImportsRepo;
   privacyReplies: PrivacyRepliesRepo;
   privacyOutlook: PrivacyOutlookRepo;
+  privacySightings: PrivacySightingsRepo;
   bookSettings: BookSettingsRepo;
   payments: PaymentsRepo;
   quickbooks: QuickbooksRepo;
@@ -1147,8 +1195,10 @@ export function createRepositories(db: Database): Repositories {
       privacyMembers: createPrivacyMembersRepo(database),
       privacySettings: createPrivacySettingsRepo(database),
       privacyLetters: createPrivacyLettersRepo(database),
+      privacyImports: createPrivacyImportsRepo(database),
       privacyReplies: createPrivacyRepliesRepo(database),
       privacyOutlook: createPrivacyOutlookRepo(database),
+      privacySightings: createPrivacySightingsRepo(database),
       bookSettings: createBookSettingsRepo(database),
       payments: createPaymentsRepo(database, ledger),
       quickbooks: createQuickbooksRepo(database),

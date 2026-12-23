@@ -306,7 +306,11 @@ describe("modelCategory", () => {
       const p = provider(() => new Promise<string>(() => undefined));
       const pending = modelCategory({ provider: p, model: "m" }, "x");
       await vi.advanceTimersByTimeAsync(30_001);
-      expect(await pending).toEqual({ category: "needs_review", decided_by: "none" });
+      expect(await pending).toEqual({
+        category: "needs_review",
+        decided_by: "none",
+        failed: true,
+      });
       expect(p.cancel).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -373,6 +377,8 @@ describe("checkReplies", () => {
       needsReview: 1,
       truncated: 0,
       more: false,
+      modelCalls: 0,
+      modelFailed: 0,
     });
     const rows = await t.repos.privacyReplies.list();
     expect(rows.map((x) => x.category).sort()).toEqual(["done", "needs_info", "needs_review"]);
@@ -496,5 +502,107 @@ describe("checkReplies", () => {
       code: "needs_read_permission",
     });
     expect(await t.repos.privacyReplies.list()).toHaveLength(1);
+  });
+});
+
+describe("compauth veto", () => {
+  const from = "noreply@example.test";
+  const ok = (v: string) => replyAuthenticated([H("Authentication-Results", v)], from, B);
+  it("refuses dmarc or spf pass when compauth failed (Microsoft forms)", () => {
+    expect(
+      ok(
+        "spf=pass smtp.mailfrom=example.test; dmarc=pass header.from=example.test; compauth=fail reason=000",
+      ),
+    ).toBe(false);
+    expect(ok("dkim=pass header.d=example.test; compauth=softfail reason=201")).toBe(false);
+    expect(ok("dmarc=pass header.from=example.test compauth=fail")).toBe(false);
+    expect(
+      ok(
+        "spf=pass smtp.mailfrom=example.test; dmarc=pass header.from=example.test; compauth=pass reason=100",
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("visibleText: unclosed attribute quote", () => {
+  const body = '<span title="x>hidden-1</span><a href="https://www.spokeo.com/x">t</a>';
+  it("hides the text and the link after an unclosed quote", () => {
+    expect(visibleText({ body, bodyType: "html" })).not.toContain("hidden-1");
+    expect(collectLinks({ body, bodyType: "html" })).toEqual([]);
+  });
+});
+
+describe("visibleText: more hidden forms", () => {
+  const vis = (html: string) => visibleText({ bodyType: "html", body: `<p>seen</p>${html}` });
+  it.each([
+    ["css comment", "<span style='display:/*x*/none'>gone-1</span>"],
+    ["visibility collapse", "<span style='visibility:collapse'>gone-1</span>"],
+    ["font-size 1px", "<span style='font-size:1px'>gone-1</span>"],
+    ["font-size 0.5pt", "<span style='font-size:0.5pt'>gone-1</span>"],
+    ["font-size 0em", "<span style='font-size:0em'>gone-1</span>"],
+    ["white on white", "<span style='color:#fff;background:#ffffff'>gone-1</span>"],
+    ["white, no background", "<span style='color:white'>gone-1</span>"],
+    ["colour equals background", "<span style='color:#336699;background-color:#369'>gone-1</span>"],
+    ["opacity 0", "<span style='opacity:0'>gone-1</span>"],
+    ["unclosed comment", "<!-- start <p>gone-1</p>"],
+  ])("drops text hidden by %s", (_n, html) => {
+    const out = vis(html);
+    expect(out).toContain("seen");
+    expect(out).not.toContain("gone-1");
+  });
+  it("keeps ordinary styled text and a closed comment's surroundings", () => {
+    const out = vis("<!-- c --><span style='color:#000;font-size:12px'>shown-1</span>");
+    expect(out).toContain("shown-1");
+  });
+  it("collects no URL after an unclosed comment or from an unbalanced-quote tag", () => {
+    const msg = (body: string) => ({ bodyType: "html" as const, body });
+    expect(collectLinks(msg("<!-- x <a href='https://a.test/1'>t</a>"))).toEqual([]);
+    const links = collectLinks(msg('<a href="https://b.test/2>text</a> after'));
+    expect(links).toEqual([]);
+    expect(visibleText(msg(`<a href="https://b.test/2>text</a> after`))).not.toContain("text");
+  });
+});
+
+describe("checkReplies: unbalanced-quote tag", () => {
+  it("gives no rules verdict for a message with an unbalanced quote", async () => {
+    t = openTestDb();
+    const body =
+      "<p>Your listing has been removed.</p><img alt=Dave's src=logo.png><p>Please send a copy of your ID.</p>";
+    await checkReplies(t.repos, mailbox([mail(1, { bodyType: "html", body })]).list, null, NOW);
+    const [row] = await t.repos.privacyReplies.list();
+    expect(row.decided_by).not.toBe("rules");
+    expect(row.category).toBe("needs_review");
+  });
+  it("does not send a message with no visible text to the model", async () => {
+    t = openTestDb();
+    const chat = vi.fn();
+    const provider = { cancel: async () => undefined, chat } as unknown as LlmProvider;
+    const msg = mail(1, { bodyType: "html", body: "<p style='display:none'>hidden</p>" });
+    const r = await checkReplies(t.repos, mailbox([msg]).list, { provider, model: "m" }, NOW);
+    expect(chat).not.toHaveBeenCalled();
+    expect(r.modelCalls).toBe(0);
+    expect((await t.repos.privacyReplies.list())[0].category).toBe("needs_review");
+  });
+});
+
+describe("checkReplies model counts", () => {
+  it("counts attempted calls and failed ones, not an unknown answer", async () => {
+    t = openTestDb();
+    const answers = ["boom", "unknown", '{"category":"needs_info"}'];
+    let i = 0;
+    const provider: LlmProvider = {
+      cancel: async () => undefined,
+      async chat() {
+        const a = answers[i++];
+        if (a === "boom") throw new Error("down");
+        const content = a === "unknown" ? '{"category":"unknown"}' : a;
+        return { message: { role: "assistant", content }, cancelled: false };
+      },
+    };
+    const msgs = [1, 2, 3].map((n) =>
+      mail(n, { body: `Our offices close early today number ${n}.` }),
+    );
+    const r = await checkReplies(t.repos, mailbox(msgs).list, { provider, model: "m" }, NOW);
+    expect(r).toMatchObject({ added: 3, modelCalls: 3, modelFailed: 1 });
   });
 });

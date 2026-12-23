@@ -12,6 +12,14 @@ import { openTestDb, type TestDb } from "../support/test-db";
 
 // Invented people, .test domains and 555-01xx phones only (CLAUDE.md rule 6).
 
+vi.mock("../../src/data-brokers-ipc", () => ({
+  tavilyKeyStatus: async () => ({ stored: false }),
+  tavilySetKey: vi.fn(),
+  tavilyClearKey: vi.fn(),
+  tavilySearch: vi.fn(),
+  readExport: vi.fn(),
+}));
+
 let t: TestDb;
 beforeEach(() => {
   t = openTestDb();

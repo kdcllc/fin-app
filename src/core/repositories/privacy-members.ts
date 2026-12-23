@@ -44,6 +44,11 @@ export interface PrivacyMembersRepo {
   create(input: PrivacyMemberInput): Promise<PrivacyMember>;
   /** Replace every field of a member; throws when there is no such member. */
   update(id: number, input: PrivacyMemberInput): Promise<PrivacyMember>;
+  /**
+   * Overwrite every field of an existing member with another person's (an import's "replace");
+   * the id, creation time and archive flag stay. Throws when there is no such member.
+   */
+  replace(id: number, fields: PrivacyMemberInput): Promise<PrivacyMember>;
   archive(id: number): Promise<void>;
 }
 
@@ -123,6 +128,21 @@ export function createPrivacyMembersRepo(db: Database): PrivacyMembersRepo {
     return rows[0] ? toMember(rows[0]) : null;
   }
 
+  async function overwrite(id: number, input: PrivacyMemberInput): Promise<PrivacyMember> {
+    const p = validate(input);
+    const res = await db.execute(
+      `UPDATE privacy_members
+          SET full_name = ?, other_names = ?, birth_year = ?, addresses = ?, phones = ?,
+              emails = ?, relatives = ?, consent = ?
+        WHERE id = ?`,
+      [...params(p), id],
+    );
+    if (res.rowsAffected === 0) throw new ValidationError("member: no member with that id");
+    const updated = await get(id);
+    if (!updated) throw new Error("privacy member was not saved");
+    return updated;
+  }
+
   return {
     async list(includeArchived = false) {
       const rows = await db.select<Row>(
@@ -146,20 +166,9 @@ export function createPrivacyMembersRepo(db: Database): PrivacyMembersRepo {
       return created;
     },
 
-    async update(id, input) {
-      const p = validate(input);
-      const res = await db.execute(
-        `UPDATE privacy_members
-            SET full_name = ?, other_names = ?, birth_year = ?, addresses = ?, phones = ?,
-                emails = ?, relatives = ?, consent = ?
-          WHERE id = ?`,
-        [...params(p), id],
-      );
-      if (res.rowsAffected === 0) throw new ValidationError("member: no member with that id");
-      const updated = await get(id);
-      if (!updated) throw new Error("privacy member was not saved");
-      return updated;
-    },
+    update: overwrite,
+
+    replace: overwrite,
 
     async archive(id) {
       await db.execute("UPDATE privacy_members SET archived = 1 WHERE id = ?", [id]);

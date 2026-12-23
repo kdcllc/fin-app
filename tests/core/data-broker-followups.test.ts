@@ -171,3 +171,45 @@ describe("retry of a reminder", () => {
     expect(await dueFollowups(t.repos, LATER())).toEqual([]);
   });
 });
+
+describe("follow-ups: closed and model-decided", () => {
+  async function replyBy(letterId: number, decidedBy: "rules" | "model") {
+    await t.repos.privacyReplies.insertIfNew({
+      message_key: `kk${letterId}${decidedBy}`,
+      letter_id: letterId,
+      broker_id: null,
+      received_at: "2026-03-20T00:00:00Z",
+      sender: "a@x.test",
+      subject: "s",
+      category: "done",
+      decided_by: decidedBy,
+      authenticated: true,
+      link_url: null,
+      excerpt: "e",
+    });
+  }
+  it("a model-decided closing reply no longer cancels the follow-up; a rules-decided one does", async () => {
+    await setUp(3);
+    const letters = await t.repos.privacyLetters.list();
+    const first = letters[0];
+    await replyBy(first.id, "model");
+    const due = await dueFollowups(t.repos, LATER());
+    expect(due.some((d) => d.direct.id === first.id)).toBe(true);
+    await replyBy(first.id, "rules");
+    expect((await dueFollowups(t.repos, LATER())).some((d) => d.direct.id === first.id)).toBe(
+      false,
+    );
+  });
+  it("skips a letter with closed_at set", async () => {
+    await setUp(3);
+    const first = (await t.repos.privacyLetters.list())[0];
+    expect((await dueFollowups(t.repos, LATER())).some((d) => d.direct.id === first.id)).toBe(true);
+    await t.db.execute("UPDATE privacy_letters SET closed_at = ? WHERE id = ?", [
+      "2026-04-01T00:00:00Z",
+      first.id,
+    ]);
+    expect((await dueFollowups(t.repos, LATER())).some((d) => d.direct.id === first.id)).toBe(
+      false,
+    );
+  });
+});

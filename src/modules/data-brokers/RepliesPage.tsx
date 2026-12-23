@@ -153,6 +153,8 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
       : `${memberName(owner.member)} / ${brokerName(owner.broker)}`;
   };
 
+  const modelFailed =
+    report !== null && report.modelCalls > 0 && report.modelFailed === report.modelCalls;
   const open = replies.filter((r) => r.handled_at === null);
   const handled = replies.filter((r) => r.handled_at !== null);
   const matched = open.filter((r) => r.letter_id !== null);
@@ -211,10 +213,13 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
           </Button>
         </InlineAlert>
       )}
-      {noModel && (
+      {(noModel || modelFailed) && (
         <InlineAlert tone="info">
-          No local model is set, so replies are sorted by rules only. Unsorted replies are marked
-          &quot;Needs review&quot;.
+          {noModel
+            ? "No local model is set, so replies are sorted by rules only."
+            : "The local model did not answer, so replies are sorted by rules only."}{" "}
+          Unsorted replies are marked &quot;Needs review&quot;. Choose a model in Settings → AI
+          assistant → Ask model.
         </InlineAlert>
       )}
       {report !== null && (

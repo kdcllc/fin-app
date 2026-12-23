@@ -1,6 +1,12 @@
 /** Plain labels and helpers for the data-brokers pages. */
 import { outlookErrorText } from "../../components";
-import type { DataBrokerConsent, PrivacyReplyCategory, PrivacyReplyDecidedBy } from "../../core";
+import type {
+  DataBrokerConsent,
+  PrivacyReplyCategory,
+  PrivacyReplyDecidedBy,
+  SightingLabel,
+  SightingStatus,
+} from "../../core";
 import { OutlookError } from "../../outlook";
 
 export const CONSENT_LABELS: Readonly<Record<DataBrokerConsent, string>> = {
@@ -136,4 +142,63 @@ export function lines(text: string): string[] {
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l !== "");
+}
+
+export const SIGHTING_LABEL_TEXT: Readonly<Record<SightingLabel, string>> = {
+  possible: "Possible",
+  likely: "Likely",
+  confirmed: "Confirmed",
+};
+
+export const SIGHTING_STATUS_TEXT: Readonly<Record<SightingStatus, string>> = {
+  seen: "Seen",
+  gone: "Gone",
+  back: "Back",
+};
+
+const SEARCH_CODE_TEXT: Readonly<Record<string, string>> = {
+  no_key: "No Tavily key is stored. Add one in settings.",
+  invalid_key: "Tavily did not accept the key. Check it in settings.",
+  quota: "The Tavily plan has no searches left for now. Try again later.",
+  busy: "Tavily is busy. Try again in a moment.",
+  offline: "Could not reach Tavily. Check the internet connection and try again.",
+  already_searching: "A search is already running. Wait for it to finish.",
+  sightings_off: "Sightings are off. Turn them on in settings first.",
+  no_address: "No address to search with.",
+  rejected: "Tavily could not complete the search.",
+  too_large: "Tavily sent back more than fin-app can read.",
+  invalid_request: "The search could not be built for this person.",
+  store_failed: "This computer's password store is not available.",
+};
+
+/** A plain sentence for a search error code or a `Error("code")` message. */
+export function searchErrorText(e: unknown): string {
+  const code =
+    typeof e === "string"
+      ? e
+      : typeof e === "object" && e !== null && typeof (e as { code?: unknown }).code === "string"
+        ? (e as { code: string }).code
+        : e instanceof Error
+          ? e.message
+          : "";
+  return SEARCH_CODE_TEXT[code] ?? GENERIC_ERROR;
+}
+
+/** Why a folder could not be read; the reader's own messages are never shown. */
+export function folderErrorText(e: unknown): string {
+  const code = typeof e === "object" && e !== null ? (e as { code?: unknown }).code : undefined;
+  if (code === "invalid_request") return "That folder can't be read. Choose the export folder.";
+  if (code === "too_large") return "That folder has too many or too large files to import.";
+  if (code === "rejected") return "Some files in that folder could not be read.";
+  return GENERIC_ERROR;
+}
+
+const IMPORT_CODE_TEXT: Readonly<Record<string, string>> = {
+  missing_choice: "Choose keep, replace or add for every person that is already in the book.",
+  duplicate_replace: "Two people cannot both replace the same person in the book.",
+};
+
+export function importErrorText(e: unknown): string {
+  const m = e instanceof Error ? e.message.trim() : "";
+  return IMPORT_CODE_TEXT[m] ?? (LOOKS_LIKE_CODE.test(m) || m === "" ? GENERIC_ERROR : m);
 }

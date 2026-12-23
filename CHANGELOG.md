@@ -3,6 +3,20 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.40.0] - 2026-12-23
+
+### What's new
+
+- **Sightings (optional).** **Sightings** shows where the consenting adults in your household are listed on data broker sites. It is off until you turn it on in **Settings → Data brokers**, and it needs your own Tavily API key. Only then does fin-app send a person's name, city and state to Tavily, an outside search service, and only when you click **Search now**. Children, dependents and people marked Skipped are never searched. The key is kept in your computer's password store.
+- **Seen, Gone and Back.** Each listing is saved as its address and a label (Possible, Likely or Confirmed); the text of the pages is used to judge a match and is never kept. After a letter was sent to a broker, a Likely or Confirmed listing that two searches in a row no longer find is marked **Gone**, and **Back** if it returns. These are labels only; they change nothing else.
+- **Import from data-broker-removal.** On **Family**, **Import from data-broker-removal** reads the export folder of the standalone project and shows a full report first: the people, settings and letters it would add, and everything it leaves out with the reason. For a person already in your book you choose to keep, replace or add. The ledger's letters come in as sent letters, and importing the same folder again adds no letters twice.
+- **Replies fixes.** A reply that failed its sender check no longer counts as proof from the broker; hidden text in broker mail is handled more safely; a closing reply sorted by the local model no longer cancels a follow-up, only one the rules sorted from a proved sender; the note shown when the model fails now names **Settings → AI assistant → Ask model**.
+- **Help.** The **Data brokers** help topic explains sightings, the Tavily key and the import.
+
+### Upgrade note
+
+- Your book upgrades to schema 41: it adds tables for sightings and for imports; existing data is kept. Sightings are off until you turn them on, and nothing is sent to Tavily without a key and your confirmation of the notice.
+
 ## [0.39.0] - 2026-12-23
 
 ### What's new

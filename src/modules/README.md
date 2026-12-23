@@ -5,7 +5,7 @@ actions and chat tools. Its pages are listed only when it applies to the open bo
 its cards, settings sections and register actions always render, so each must handle a
 book the module does not apply to. Business (invoices, estimates, customers) and
 Bills (the Insurance page, the Bills due card and the bill and policy chat tools) are the
-installed modules, as are Receipts, Investments and Data brokers (letters asking data brokers to remove a household's listings, their replies and follow-ups).
+installed modules, as are Receipts, Investments and Data brokers (letters asking data brokers to remove a household's listings, their replies and follow-ups, optional sightings and an import from data-broker-removal).
 
 ## What a module is, and is not
 

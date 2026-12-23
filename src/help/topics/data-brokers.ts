@@ -18,6 +18,9 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       "outlook",
       "replies",
       "follow-ups",
+      "sightings",
+      "tavily",
+      "import",
     ],
     body: [
       {
@@ -77,7 +80,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "Each reply says whether rules or a local model sorted it. A model, when one is set in the Ask settings, only picks one of these labels; it cannot send anything or open anything. Without a model, replies the rules cannot read are marked **Needs review**.",
+        text: "Each reply says whether rules or a local model sorted it. A model, when one is set in **Settings → AI assistant → Ask model**, only picks one of these labels; it cannot send anything or open anything. Without a model, replies the rules cannot read are marked **Needs review**.",
       },
       { kind: "heading", text: "Confirmation links" },
       {
@@ -89,8 +92,34 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
         kind: "text",
         text: "**Letters** lists **Follow-ups due**: letters past their answer date with no closing reply. A closing reply (done, no record or refused) counts only when the mail was proved to come from the broker; a forged one does not cancel a follow-up. Click **Send follow-ups** and confirm. One follow-up is sent per letter, on the same thread, within the daily cap, and the same letter is never followed up twice.",
       },
+      { kind: "heading", text: "Sightings (optional)" },
+      {
+        kind: "text",
+        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name, city and state, and nothing else. Children and dependents (Guardian) and people marked Skipped are never searched.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Get an API key from Tavily. In **Settings → Data brokers → Sightings (optional)** paste it and click **Save key**. The key is stored in your computer's password store, never in the book, and is never shown again.",
+          "Click **Turn on sightings** and read the notice: it says what is sent and to whom. Confirm to turn it on. **Turn off sightings** stops it again.",
+          "Open **Sightings** and click **Search now**. Searches run only when you click it, never by themselves.",
+          "Each listing found on a registered broker's site is saved as its address and a label (Possible, Likely or Confirmed), shown as plain text. fin-app asks Tavily for the found pages' text only to judge whether a listing is the person, and never keeps that text: only the address and the label are saved. Click **Open listing** to visit it; it asks first.",
+          "A listing is **Seen** when found. After a letter was sent to that broker, a listing that two searches in a row no longer find is marked **Gone** (only a label; nothing else changes), and **Back** if a later search finds it again. A Possible listing is never marked Gone.",
+          "A search that ends with a Tavily problem, such as no searches left or a key that was not accepted, says so in a sentence and stops.",
+        ],
+      },
+      { kind: "heading", text: "Importing from data-broker-removal" },
+      {
+        kind: "steps",
+        items: [
+          "On **Family** click **Import from data-broker-removal** and choose the export folder of that project. fin-app only reads the folder.",
+          "Read the report. It lists the people to add, the settings, the letters to add, and everything that is not imported, each with the reason.",
+          "For a person already in the book, choose **Keep**, **Replace** or **Add as another person**. **Import** stays off until every such person has a choice; a replace shows the fields it would change.",
+          "Confirm. The people, settings and the ledger's sent letters are added in one step; if anything fails, nothing is changed. Letters come in as sent letters, a closed one gets no follow-up, and importing the same folder again adds no letters twice.",
+        ],
+      },
     ],
     related: ["getting-started", "backup-shared"],
-    page: { id: "data-brokers-replies", label: "Replies" },
+    page: { id: "data-brokers-sightings", label: "Sightings" },
   },
 ];

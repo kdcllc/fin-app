@@ -18,6 +18,7 @@ import {
   type PrivacyMemberInput,
 } from "../../core";
 import type { ModulePageProps } from "../types";
+import { ImportDialog } from "./ImportDialog";
 import { CONSENT_LABELS, errorText, lines } from "./labels";
 
 interface Draft {
@@ -113,6 +114,7 @@ export function FamilyPage({ repos, onModuleChanged }: ModulePageProps) {
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(BLANK);
   const [error, setError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(async () => {
     setMembers(await repos.privacyMembers.list());
@@ -168,9 +170,12 @@ export function FamilyPage({ repos, onModuleChanged }: ModulePageProps) {
         title="Family"
         subtitle="The people the removal letters are written for. Each needs their consent."
         actions={
-          <Button variant="primary" onClick={() => start(null)}>
-            Add a person
-          </Button>
+          <>
+            <Button onClick={() => setImporting(true)}>Import from data-broker-removal…</Button>
+            <Button variant="primary" onClick={() => start(null)}>
+              Add a person
+            </Button>
+          </>
         }
       />
       {error !== null && editing === null && <InlineAlert tone="error">{error}</InlineAlert>}
@@ -283,6 +288,17 @@ export function FamilyPage({ repos, onModuleChanged }: ModulePageProps) {
           ))}
         </ul>
       )}
+      <ImportDialog
+        repos={repos}
+        open={importing}
+        onClose={() => setImporting(false)}
+        onImported={() => {
+          const before = members?.length ?? 0;
+          void load().then(() => {
+            if (before === 0) onModuleChanged();
+          });
+        }}
+      />
     </section>
   );
 }

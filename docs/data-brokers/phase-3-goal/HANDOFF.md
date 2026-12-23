@@ -1,9 +1,7 @@
 # Handoff — data-brokers-sightings (phase 3)
 
-Draft written when phase 2 shipped in 0.39.0. To start: run `/feature` and answer the
-**Decisions needed** in [goal.md](goal.md); the orchestrator then writes the goal folder under
-`_memory/work/goals/data-brokers-sightings/` with full task files and acceptance criteria.
-
-- Phase 2's open follow-ups (sender authentication edge cases, hidden-text gaps, Junk folder,
-  conversation matching, wording) are listed in the PR that shipped 0.39.0; pick any to fold in.
-- The source project is MIT and has the same owner; port code only, never its data files.
+Shipped in 0.40.0. These files are the evaluated plan the goal ran from (it replaced the
+draft written when phase 2 shipped); the shipped behavior is described in
+[../README.md](../README.md) and the Data brokers help topic. The open follow-ups are listed
+in the pull request that shipped it and collected in
+[../phase-4-goal/goal.md](../phase-4-goal/goal.md).
