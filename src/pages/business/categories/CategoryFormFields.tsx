@@ -232,7 +232,10 @@ export function CategoryFormFields({
 
   return (
     <>
-      <Field label="Purpose">
+      <Field
+        label="Purpose"
+        hint="Choose the business to count this category's spending in its reports and to pick from its tax lines. Personal keeps it out of business reports."
+      >
         <Select
           value={value.purpose}
           onChange={(event) => {

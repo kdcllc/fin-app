@@ -255,6 +255,19 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
         kind: "text",
         text: "A payment split between categories is decided line by line. One part can be business while another is personal.",
       },
+      { kind: "heading", text: "Getting a new category into the business reports" },
+      {
+        kind: "steps",
+        items: [
+          "Open **Business settings**, **Categories** tab, and add the category or click it to edit.",
+          "Set **Purpose** to the business. A **Tax line** alone does not do it: with Purpose set to **Personal**, the tax line is a personal one and the category stays out of the business reports.",
+          "Pick the **Tax line** from the business's tax form, then save. Spending in the category for the report's year then shows in **Profit & loss**, **Expenses** and **Tax**.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "The reports name a category by its path without the top-level Expenses or Income, for example **Office supplies:Paper**.",
+      },
       { kind: "heading", text: "Where to change it" },
       {
         kind: "list",
