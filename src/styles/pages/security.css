@@ -76,6 +76,26 @@
   transition: width var(--duration-fast);
 }
 
+.security-meter__fill--s0 {
+  width: 20%;
+}
+
+.security-meter__fill--s1 {
+  width: 40%;
+}
+
+.security-meter__fill--s2 {
+  width: 60%;
+}
+
+.security-meter__fill--s3 {
+  width: 80%;
+}
+
+.security-meter__fill--s4 {
+  width: 100%;
+}
+
 .security-meter__bar[data-score="2"] .security-meter__fill {
   background: var(--color-warning);
 }
@@ -113,8 +133,8 @@
     left: 0;
     width: 100%;
     padding: 2rem;
-    color: #000;
-    background: #fff;
+    color: var(--color-print-ink);
+    background: var(--color-print-paper);
   }
 
   .recovery-kit-sheet__key {

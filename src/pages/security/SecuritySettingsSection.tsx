@@ -28,7 +28,6 @@ import { IDLE_LOCK_CHOICES } from "../../settings";
 import { PassphraseFields } from "./UnlockScreen";
 import { SecuritySetupWizard } from "./SecuritySetupWizard";
 import { cryptoErrorText, passphraseReady, usePassphraseCheck } from "./security-flow";
-import "../../styles/pages/security.css";
 
 export interface SecuritySettingsSectionProps {
   /** The open book (the working copy in shared mode). */

@@ -21,7 +21,6 @@ import {
   passphraseReady,
   usePassphraseCheck,
 } from "./security-flow";
-import "../../styles/pages/security.css";
 
 const STRENGTH_LABELS = ["Very weak", "Weak", "Fair", "Good", "Strong"];
 
@@ -42,7 +41,7 @@ export function PassphraseMeter({ check }: { check: PassphraseCheck | null }) {
         aria-valuetext={STRENGTH_LABELS[score]}
         data-score={score}
       >
-        <span className="security-meter__fill" style={{ width: `${(score + 1) * 20}%` }} />
+        <span className={`security-meter__fill security-meter__fill--s${score}`} />
       </div>
       <p className="security-meter__text">
         {STRENGTH_LABELS[score]}

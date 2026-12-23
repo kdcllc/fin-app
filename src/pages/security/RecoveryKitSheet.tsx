@@ -2,7 +2,6 @@
  * Print-only recovery kit: title, key, book id, date and short instructions. Hidden on screen,
  * the only thing shown when printing. It holds no financial data.
  */
-import "../../styles/pages/security.css";
 
 export interface RecoveryKitSheetProps {
   recoveryKey: string;

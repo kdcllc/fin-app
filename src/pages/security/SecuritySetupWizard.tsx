@@ -17,7 +17,6 @@ import { Button, Card, Checkbox, Field, InlineAlert, Spinner, TextInput } from "
 import { PassphraseFields } from "./UnlockScreen";
 import { RecoveryKitSheet } from "./RecoveryKitSheet";
 import { cryptoErrorText, passphraseReady, usePassphraseCheck } from "./security-flow";
-import "../../styles/pages/security.css";
 
 export interface SecuritySetupWizardProps {
   /** The open book (the working copy in shared mode). */

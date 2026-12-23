@@ -297,6 +297,7 @@ describe("settings slots", () => {
       "Shared book",
       "AI assistant",
       "GnuCash",
+      "Security",
       "Alpha",
       "Beta",
     ]);
