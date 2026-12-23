@@ -33,6 +33,10 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
+        text: "To keep your existing invoice numbers going, open **Invoices & estimates**, click **Match my existing invoice numbers**, type your most recent number (for example INV-2026-0042) and its date, then click **Use this pattern and continue from 43**. **What the tokens mean** lists {YYYY}, {YY}, {MM}, {CUST} and {SEQ:n}.",
+      },
+      {
+        kind: "text",
         text: "Business settings has a **Categories** tab too. It appears once the business is saved. It decides which spending categories count as business. See Business categories.",
       },
       {

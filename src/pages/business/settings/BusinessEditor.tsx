@@ -54,6 +54,7 @@ import {
 } from "../../../core";
 import { readLogoPng } from "../../../invoice-files";
 import { CategoriesTab } from "./CategoriesTab";
+import { NumberPatternHelper } from "./NumberPatternHelper";
 import { OutlookConnection } from "./OutlookConnection";
 import { CustomFieldsEditor } from "../CustomFieldsEditor";
 import {
@@ -805,6 +806,15 @@ export function BusinessEditor({
                 autoComplete="off"
               />
             </Field>
+            <NumberPatternHelper
+              disabled={disabled}
+              canSetNext={scope !== "customer"}
+              onUse={(next, seq) => {
+                setPattern(next);
+                if (seq !== null) setNextSeq(String(seq));
+                setSaveError(null);
+              }}
+            />
             <Field
               label="Next invoice number"
               error={show(nextSeqError)}

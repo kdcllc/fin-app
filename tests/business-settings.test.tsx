@@ -118,6 +118,37 @@ describe("BusinessSettingsSection", () => {
     expect((await listBusinesses(repos))[0].name).toBe("Acme");
   });
 
+  it("builds the number pattern from an existing invoice number and carries on its counter", async () => {
+    const b = await createBusiness(repos, { name: "Acme" });
+    const user = userEvent.setup();
+    renderSection();
+    await ready();
+    await goto(user, "Invoices & estimates");
+
+    await user.click(screen.getByText("Match my existing invoice numbers"));
+    await user.type(screen.getByLabelText("Most recent invoice number"), "INV-2026-0042");
+    const date = screen.getByLabelText("Its date") as HTMLInputElement;
+    await user.clear(date);
+    await user.type(date, "2026-07-15");
+    const match = screen
+      .getByText("Match my existing invoice numbers")
+      .closest("details") as HTMLElement;
+    expect(await within(match).findByText("INV-{YYYY}-{SEQ:4}")).toBeTruthy();
+    expect(within(match).getByText("INV-2026-0043")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Use this pattern and continue from 43" }));
+    expect((screen.getByLabelText("Invoice number pattern") as HTMLInputElement).value).toBe(
+      "INV-{YYYY}-{SEQ:4}",
+    );
+    expect((screen.getByLabelText("Next invoice number") as HTMLInputElement).value).toBe("43");
+    await user.click(screen.getByRole("button", { name: "Save business" }));
+    await waitFor(async () => {
+      const saved = (await listBusinesses(repos)).find((x) => x.id === b.id);
+      expect(saved?.number_pattern).toBe("INV-{YYYY}-{SEQ:4}");
+      expect(saved?.next_seq).toBe(43);
+    });
+  });
+
   it("saves edits, converting the tax percent to basis points", async () => {
     const b = await createBusiness(repos, { name: "Acme" });
     const user = userEvent.setup();
