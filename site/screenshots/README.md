@@ -17,6 +17,7 @@ for prerequisites and options.
 | `invoices.png`         | Invoices                                                               |
 | `business-reports.png` | Business Reports (Profit & loss for Sample Studio LLC)                 |
 | `manage-entities.png`  | Manage Entities (Categories grouped by purpose, details pane)          |
+| `data-brokers.png`     | Data brokers, Replies (invented family, stored replies; no mailbox)    |
 | `ask.png`              | Ask (a saved chat about the demo book; local model stub, nothing sent) |
 | `portfolio.png`        | Portfolio (Current prices strip, two holdings)                         |
 | `metals.png`           | Metals (spot prices, totals, a gold coin and a silver bar in a safe)   |
