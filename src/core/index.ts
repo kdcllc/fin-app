@@ -426,8 +426,22 @@ export {
   type NextLetters,
   type QueuedLetter,
   type RetryableLetter,
+  emailBrokersOn,
   type RetryableLetters,
 } from "./data-broker-queue";
+export { BROKER_CATALOG, defaultOffIds, brokersOff } from "./data-broker-catalog";
+export { checkWording } from "./data-broker-letters";
+export { CONSENTS } from "./data-broker-types";
+export type {
+  Address as DataBrokerAddress,
+  Broker as DataBroker,
+  Consent as DataBrokerConsent,
+} from "./data-broker-types";
+export {
+  DEFAULT_PRIVACY_SETTINGS,
+  MAX_DAILY_CAP,
+  MIN_DAILY_CAP,
+} from "./repositories/privacy-settings";
 export type { BookSettingsRepo } from "./repositories/book-settings";
 export * from "./business-reports";
 export * from "./invoice-donations";
