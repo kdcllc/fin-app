@@ -5,7 +5,8 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
     id: "data-brokers",
     title: "Data brokers",
     section: "Books",
-    summary: "Ask data brokers to delete your household's personal information, by email.",
+    summary:
+      "Ask data brokers to delete your household's personal information, by email, and read their replies.",
     keywords: [
       "data brokers",
       "privacy",
@@ -15,6 +16,8 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       "family",
       "consent",
       "outlook",
+      "replies",
+      "follow-ups",
     ],
     body: [
       {
@@ -24,7 +27,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Family and consent" },
       {
         kind: "text",
-        text: "Add each person on **Family** (the module appears once you add the first one, from **Settings → Data brokers**). Each person has a consent value: **self** for you, **agreed** for an adult who said yes, **guardian** for a child you act for, and **none**. A person with consent **none** is skipped and gets no letters.",
+        text: "Add each person on **Family** (the module appears once you add the first one, from **Settings → Data brokers**). Each person has a consent choice: **Myself** for you, **Agreed — adult family member** for an adult who said yes, **Guardian — minor or dependent** for a child or dependent you act for, and **Skipped — no consent**. A person marked **Skipped — no consent** gets no letters.",
       },
       { kind: "heading", text: "Brokers" },
       {
@@ -35,10 +38,12 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Letters** to connect Outlook. Enter the client id from **Business → Email** and sign in.",
+          "Set your state of residence first in **Settings → Data brokers**. No letters are built without it.",
+          "Open **Letters** to connect Outlook. The application (client) ID is set in **Business settings**, on the **Email** tab; enter it there first, then come back and click **Connect Outlook**.",
+          "Microsoft shows what fin-app asks for: to send mail as you, to read your mail so replies can be found, and to sign you in. Read the list before you accept.",
           "Read each letter before it is sent; **Letters** shows every one.",
           "Click **Send**. It asks you to confirm the recipients first.",
-          "A daily cap limits how many letters go out in one day. Set it in **Settings → Data brokers**, from 1 to 50; the default is 10.",
+          "A daily cap limits how many letters go out in one day. Set it in **Settings → Data brokers**, from 1 to 50; the default is 10. A letter that may have been sent counts toward the cap.",
           "Letters that could not be sent appear under **Not sent**. Click **Send again** on one to retry it. If the letter says it **may already have been sent**, check your Sent folder first.",
         ],
       },
@@ -46,13 +51,46 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
         kind: "note",
         text: "As with Business email, the book holds this module's Outlook sign-in and the members' details. Anyone who can read the book can see them and send as that account.",
       },
-      { kind: "heading", text: "Not done yet" },
+      { kind: "heading", text: "Replies" },
+      {
+        kind: "steps",
+        items: [
+          "Open **Replies**. fin-app checks your Outlook inbox when the page opens and each time you click **Check replies**; it never checks by itself in between.",
+          "Only the Inbox is read. If a broker's answer went to Junk, look there yourself.",
+          "If **Replies** asks you to **Sign in again**, do so once: this sign-in also lets fin-app read mail. A work or school Microsoft account may need Mail.Read added to the app registration first.",
+          "Replies from brokers appear under **Replies**, with the person and broker they belong to. A reply that could not be tied to one letter appears under **Not matched to a letter**; click **Mark handled** when you have dealt with a reply.",
+        ],
+      },
+      { kind: "heading", text: "What each category means" },
+      {
+        kind: "list",
+        items: [
+          "**Done**: the broker says the information was removed.",
+          "**No record**: the broker found nothing about you.",
+          "**Refused**: the broker will not remove it.",
+          "**Needs more information**: the broker asks for something, such as proof of identity.",
+          "**Confirmation link**: the broker asks you to confirm by clicking a link.",
+          "**Acknowledged**: the broker only confirms it received the request.",
+          "**Automatic reply**: an out-of-office or automated answer.",
+          "**Needs review**: fin-app could not tell; read it yourself.",
+        ],
+      },
       {
         kind: "text",
-        text: "Reading replies and sending follow-ups come in a later version.",
+        text: "Each reply says whether rules or a local model sorted it. A model, when one is set in the Ask settings, only picks one of these labels; it cannot send anything or open anything. Without a model, replies the rules cannot read are marked **Needs review**.",
+      },
+      { kind: "heading", text: "Confirmation links" },
+      {
+        kind: "text",
+        text: "**Open confirmation link** appears only when the mail was proved to come from the broker, asks for a confirmation and nothing else, and holds exactly one link on the broker's own site. It shows the site's name and asks before it opens the link in your browser. fin-app never opens a link by itself. If a reply has no button, open the mail in Outlook and decide yourself.",
+      },
+      { kind: "heading", text: "Follow-ups" },
+      {
+        kind: "text",
+        text: "**Letters** lists **Follow-ups due**: letters past their answer date with no closing reply. A closing reply (done, no record or refused) counts only when the mail was proved to come from the broker; a forged one does not cancel a follow-up. Click **Send follow-ups** and confirm. One follow-up is sent per letter, on the same thread, within the daily cap, and the same letter is never followed up twice.",
       },
     ],
     related: ["getting-started", "backup-shared"],
-    page: { id: "data-brokers-letters", label: "Letters" },
+    page: { id: "data-brokers-replies", label: "Replies" },
   },
 ];
