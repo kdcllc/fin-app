@@ -21,6 +21,9 @@ pub const LOCK_FILE_VERSION: u32 = 1;
 pub const SYNC_STATE_VERSION: u32 = 1;
 /// Version of the `fin-app.db.lastwrite.json` record on the share.
 pub const LAST_WRITE_VERSION: u32 = 1;
+/// Oldest fin-app that can open an encrypted book. Raise it only when the
+/// encrypted format changes.
+pub(crate) const ENCRYPTED_BOOK_MIN_APP_VERSION: &str = "0.37.0";
 
 /// The lock-file JSON (`fin-app.db.lock`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

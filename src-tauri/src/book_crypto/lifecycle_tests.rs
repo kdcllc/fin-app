@@ -516,8 +516,16 @@ fn shared_encrypted_write_back_publishes_file_header_and_record() {
     )
     .unwrap();
     assert_eq!(record["encrypted"], true);
-    assert_eq!(record["minAppVersion"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        record["minAppVersion"],
+        crate::shared_types::ENCRYPTED_BOOK_MIN_APP_VERSION
+    );
     assert_eq!(record["version"], 1);
+    assert!(shared_sync::check_min_app_version_for(&s.shared_path, "0.37.0").is_ok());
+    assert!(matches!(
+        shared_sync::check_min_app_version_for(&s.shared_path, "0.36.9"),
+        Err(BackendError::AppTooOld(_))
+    ));
 }
 
 #[test]

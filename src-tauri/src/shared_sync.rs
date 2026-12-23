@@ -284,7 +284,8 @@ fn write_last_write(
         computer: computer.to_string(),
         written_unix: now_unix,
         encrypted,
-        min_app_version: encrypted.then(|| env!("CARGO_PKG_VERSION").to_string()),
+        min_app_version: encrypted
+            .then(|| crate::shared_types::ENCRYPTED_BOOK_MIN_APP_VERSION.to_string()),
     };
     let path = last_write_path(shared_path);
     let tmp = with_suffix(&path, ".tmp");

@@ -385,7 +385,10 @@ fn scenario_2_two_computers_share_an_encrypted_book() {
         serde_json::from_slice(&std::fs::read(shared_sync::last_write_path(&s.path)).unwrap())
             .unwrap();
     assert_eq!(record["encrypted"], true);
-    assert_eq!(record["minAppVersion"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        record["minAppVersion"],
+        crate::shared_types::ENCRYPTED_BOOK_MIN_APP_VERSION
+    );
 
     // B: fresh keychain, no key; the shared open returns a path without BookLocked
     let b = Machine::new(&root, "b");
