@@ -960,6 +960,38 @@ function PinnedPage(props: PinnedPageProps) {
   );
 }
 
+interface ModuleTabPageProps {
+  pageId: PageId;
+  repos: Repositories;
+  params: PageParams | null;
+  onOpenPage: OpenPage;
+  onModuleChanged: () => void;
+  onCloseTab: () => void;
+}
+
+/** A module page in its own closable tab; nothing when the page's module is gone. */
+function ModuleTabPage({
+  pageId,
+  repos,
+  params,
+  onOpenPage,
+  onModuleChanged,
+  onCloseTab,
+}: ModuleTabPageProps) {
+  const modulePage = findModulePage(INSTALLED_MODULES, pageId);
+  if (modulePage === null) return null;
+  const Page = modulePage.component;
+  return (
+    <Page
+      repos={repos}
+      onOpenPage={onOpenPage}
+      params={params}
+      onModuleChanged={onModuleChanged}
+      onCloseTab={onCloseTab}
+    />
+  );
+}
+
 const bookEpochs = new WeakMap<object, number>();
 let nextBookEpoch = 1;
 /** A number that is the same for one book's repositories and differs for another's. */
@@ -1169,6 +1201,21 @@ function ReadyShell({
       );
       return;
     }
+    // A module page asked for its own tab (for example one invoice): one tab per key.
+    const inTab = params?.openInTab as { key?: unknown; label?: unknown } | undefined;
+    if (inTab !== undefined && typeof inTab.key === "string" && typeof inTab.label === "string") {
+      const rest = Object.fromEntries(
+        Object.entries(params ?? {}).filter(([name]) => name !== "openInTab"),
+      );
+      dispatch({
+        type: "openPageTab",
+        pageId: resolvePageId(pageId),
+        key: inTab.key,
+        label: inTab.label,
+        params: rest,
+      });
+      return;
+    }
     setPageParams(params ?? null);
     dispatch({ type: "selectPage", pageId: resolvePageId(pageId) });
   }, []);
@@ -1347,6 +1394,15 @@ function ReadyShell({
                       onOpenPage={openPage}
                       params={pageParams}
                       onModuleChanged={refreshModules}
+                    />
+                  ) : tab.kind === "pageTab" ? (
+                    <ModuleTabPage
+                      pageId={tab.pageId ?? "dashboard"}
+                      repos={repos}
+                      params={tab.params ?? null}
+                      onOpenPage={openPage}
+                      onModuleChanged={refreshModules}
+                      onCloseTab={() => requestClose(tab.id)}
                     />
                   ) : tab.kind === "register" ? (
                     <RegisterPage

@@ -76,6 +76,10 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
           "Click **Send**. A review window opens with the customer's billing emails in **To** (add more, separated by commas), the subject, the message and the PDF. With an Outlook account connected in **Business settings**, **Email** tab, **Send** sends it and marks the invoice sent. Otherwise **Open in mail program** opens a draft; attach the PDF yourself, then click **Mark sent**.",
         ],
       },
+      {
+        kind: "text",
+        text: "Clicking an invoice in the list opens it in its own tab, like an account register, so the list keeps its filters. Each invoice gets one tab; **Back to invoices** or the tab's close button closes it. The **Lines** table ends with the total quantity and amount.",
+      },
       { kind: "heading", text: "Get paid" },
       {
         kind: "text",

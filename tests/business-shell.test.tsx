@@ -81,12 +81,38 @@ vi.mock("../src/pages/DashboardPage", () => ({
   ),
 }));
 vi.mock("../src/pages/business/InvoicesPage", () => ({
-  InvoicesPage: (props: { focusInvoiceId?: number | null }) => (
-    <section className="page">
-      <h1>Invoices</h1>
-      <p data-testid="focus-invoice">{String(props.focusInvoiceId ?? "none")}</p>
-    </section>
-  ),
+  InvoicesPage: (props: {
+    focusInvoiceId?: number | null;
+    onCloseTab?: () => void;
+    onOpenPage: (
+      id: "invoices",
+      opts?: { invoiceId?: number; openInTab?: { key: string; label: string } },
+    ) => void;
+  }) =>
+    props.onCloseTab !== undefined ? (
+      <section className="page">
+        <p data-testid="tab-invoice">{String(props.focusInvoiceId ?? "none")}</p>
+        <button type="button" onClick={props.onCloseTab}>
+          Back to invoices
+        </button>
+      </section>
+    ) : (
+      <section className="page">
+        <h1>Invoices</h1>
+        <p data-testid="focus-invoice">{String(props.focusInvoiceId ?? "none")}</p>
+        <button
+          type="button"
+          onClick={() =>
+            props.onOpenPage("invoices", {
+              invoiceId: 7,
+              openInTab: { key: "7", label: "Invoice INV-7" },
+            })
+          }
+        >
+          Open invoice 7
+        </button>
+      </section>
+    ),
 }));
 vi.mock("../src/pages/SettingsPage", () => ({
   SettingsPage: (props: { onOpenPage?: (id: "business-settings") => void }) => (
@@ -253,6 +279,38 @@ describe("App Business group detection", () => {
     await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
     await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+  });
+
+  it("opens an invoice from the list in its own closable tab, keeping the list", async () => {
+    countActiveMock.mockResolvedValue(1);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", {
+        name: "Invoices",
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Open invoice 7" }));
+
+    const strip = screen.getByRole("tablist", { name: "Open pages" });
+    const tab = within(strip).getByRole("tab", { name: /Invoice INV-7/ });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("tab-invoice").textContent).toBe("7");
+    // The pinned Invoices list is still mounted, only hidden.
+    expect(screen.getByTestId("focus-invoice").textContent).toBe("none");
+
+    // Opening the same invoice again selects the existing tab.
+    await user.click(within(strip).getAllByRole("tab")[0]);
+    await user.click(screen.getByRole("button", { name: "Open invoice 7" }));
+    expect(within(strip).getAllByRole("tab", { name: /Invoice INV-7/ })).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Back to invoices" }));
+    await waitFor(() =>
+      expect(within(strip).queryByRole("tab", { name: /Invoice INV-7/ })).toBeNull(),
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "Invoices" })).toBeTruthy();
   });
 
   it("clears the focused invoice when a page is opened from the sidebar", async () => {
