@@ -3,6 +3,17 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.37.0] - 2026-12-22
+
+### What's new
+- **Encrypt your book.** **Settings → Security → Encrypt this book…** turns your book into an encrypted file that only opens with your passphrase, a printed recovery key, or a key this computer remembers. The wizard checks that your passphrase is strong, has you print and confirm a recovery kit, and checks the encrypted book before it replaces the old one.
+- **Unlock and lock.** A computer that remembers the book opens it without typing. Otherwise fin-app asks for the passphrase, and after three wrong tries offers the recovery key or this computer's recovery copy. fin-app locks after 15 minutes without activity, when the screen locks and when the computer sleeps; the **Security** tab sets the time (1 to 60 minutes, or never), locks now, changes the passphrase, turns the recovery copies on or off and forgets this computer.
+- **Shared books stay shared.** An encrypted shared book opens on your other computer with the passphrase, because a small **fin-app.db.keys** file travels with it. Saving, conflict copies and closing work the same way, also while the app is locked.
+- **Help.** The **Backups and shared books** help topic explains encryption, the recovery kit and the lock.
+
+### Upgrade note
+- This version does not change a plain book. Encrypting is your choice. Encrypt a shared book only after every computer that uses it runs 0.37.0 or newer; an older fin-app cannot open an encrypted book. The wizard keeps an unencrypted copy (**fin-app.db.plaintext-premigration**) and your older backups stay unencrypted; delete that copy once the encrypted book opens everywhere.
+
 ## [0.36.0] - 2026-12-22
 
 ### What's new

@@ -412,6 +412,15 @@ The rest of this section describes every page in detail.
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and
   backing up, restoring or moving the book is refused.
+- **Encryption and app lock** — from 0.37.0, Settings → Security → **Encrypt this book…** turns the
+  book into an encrypted file (SQLCipher) that only opens with your passphrase, a printed recovery
+  key, or a key this computer remembers. A small `fin-app.db.keys` file next to the book (and next
+  to a shared book) holds the locked key; do not delete it. The wizard keeps a plaintext copy
+  (`fin-app.db.plaintext-premigration`) and older backups unencrypted until a later version offers to
+  remove them. The app locks after 15 minutes without activity (Settings → Security sets 1–60
+  minutes or never), when the screen locks and when the computer sleeps. Encrypt a shared book only
+  after every computer that uses it runs 0.37.0 or newer. If you lose the passphrase, the recovery
+  kit and every computer's recovery copy, the book cannot be opened.
 - **Ask page** — a local chat over the open book, laid out as a list of chats (grouped by date,
   with search and rename; renaming keeps a chat in its date group) next to the conversation,
   with one box for your question and attached files. It uses only a local Ollama model over

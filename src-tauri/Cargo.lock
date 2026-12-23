@@ -1468,7 +1468,7 @@ dependencies = [
 
 [[package]]
 name = "fin-app"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
