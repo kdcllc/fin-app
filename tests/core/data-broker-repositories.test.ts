@@ -111,6 +111,124 @@ describe("privacyLetters", () => {
   });
 });
 
+describe("privacyLetters cap and claims", () => {
+  const baseOf = (member_id: number, broker_id = "broker-a") => ({
+    member_id,
+    broker_id,
+    recipient: "privacy@example.test",
+    subject: "Subject [ref 0123456789]",
+    legal_basis: "voluntary" as const,
+    law_state: null,
+  });
+  const noon = new Date(2026, 5, 15, 12, 0, 0).toISOString();
+
+  it("B1: counts send_unknown rows by their queued day, and nothing else that failed or queued", async () => {
+    t = openTestDb();
+    const m = await t.repos.privacyMembers.create(member());
+    const L = t.repos.privacyLetters;
+    await L.record({
+      ...baseOf(m.id, "a"),
+      state: "failed",
+      error_code: "send_unknown",
+      queued_at: noon,
+    });
+    await L.record({
+      ...baseOf(m.id, "b"),
+      state: "failed",
+      error_code: "offline",
+      queued_at: noon,
+    });
+    await L.record({ ...baseOf(m.id, "c"), state: "queued", queued_at: noon });
+    await L.record({ ...baseOf(m.id, "d"), state: "sent", sent_at: noon, queued_at: noon });
+    expect(await L.sentCountOn("2026-06-15")).toBe(2);
+    expect(await L.sentCountOn("2026-06-16")).toBe(0);
+  });
+
+  it("records a reminder beside its direct letter and keeps them apart", async () => {
+    t = openTestDb();
+    const m = await t.repos.privacyMembers.create(member());
+    const L = t.repos.privacyLetters;
+    const d = await L.record({ ...baseOf(m.id), state: "sent", sent_at: noon });
+    const r = await L.record({
+      ...baseOf(m.id),
+      kind: "reminder",
+      state: "failed",
+      error_code: "offline",
+    });
+    expect(d.kind).toBe("direct");
+    expect(r.kind).toBe("reminder");
+    expect(r.id).not.toBe(d.id);
+    expect((await L.list()).map((x) => x.state)).toEqual(["sent", "failed"]);
+  });
+
+  it("B8: a batch claim inserts only when no row exists and never overwrites", async () => {
+    t = openTestDb();
+    const m = await t.repos.privacyMembers.create(member());
+    const L = t.repos.privacyLetters;
+    expect(await L.claim({ ...baseOf(m.id), state: "queued" })).toBe(true);
+    expect(await L.claim({ ...baseOf(m.id), state: "queued" })).toBe(false);
+    await L.record({ ...baseOf(m.id), state: "sent", sent_at: noon });
+    expect(await L.claim({ ...baseOf(m.id), state: "queued" })).toBe(false);
+    expect((await L.list())[0].state).toBe("sent");
+    expect(await L.claim({ ...baseOf(m.id), kind: "reminder", state: "queued" })).toBe(true);
+  });
+
+  it("B8: a send-again claim needs the state the owner saw and never takes a sent row", async () => {
+    t = openTestDb();
+    const m = await t.repos.privacyMembers.create(member());
+    const L = t.repos.privacyLetters;
+    const row = await L.record({ ...baseOf(m.id), state: "failed", error_code: "send_unknown" });
+    const input = { ...baseOf(m.id), state: "queued" as const };
+    expect(await L.claimAgain(row.id, "queued", input)).toBe(false);
+    expect(await L.claimAgain(row.id, "failed", input)).toBe(true);
+    expect((await L.list())[0]).toMatchObject({ state: "queued", error_code: null });
+    expect(await L.claimAgain(row.id, "failed", input)).toBe(false);
+    expect(await L.claimAgain(row.id, "queued", input)).toBe(true);
+    await L.record({ ...baseOf(m.id), state: "sent", sent_at: noon });
+    expect(await L.claimAgain(row.id, "sent", input)).toBe(false);
+  });
+});
+
+describe("privacyReplies and replies_checked_at", () => {
+  const input = (key: string, at = "2026-03-01T00:00:00Z") => ({
+    message_key: key,
+    letter_id: null,
+    broker_id: null,
+    received_at: at,
+    sender: "a@example.test",
+    subject: "s",
+    category: "done" as const,
+    decided_by: "rules" as const,
+    authenticated: true,
+    link_url: null,
+    excerpt: "e",
+  });
+  it("stores a message once, lists newest first, finds by letter and marks handled", async () => {
+    t = openTestDb();
+    const R = t.repos.privacyReplies;
+    expect(await R.insertIfNew(input("k1", "2026-03-01T00:00:00Z"))).toBe(true);
+    expect(await R.insertIfNew({ ...input("k1"), subject: "changed" })).toBe(false);
+    expect(await R.insertIfNew(input("k2", "2026-03-02T00:00:00Z"))).toBe(true);
+    const all = await R.list();
+    expect(all.map((x) => x.message_key)).toEqual(["k2", "k1"]);
+    expect(all[1].subject).toBe("s");
+    expect(all[0].authenticated).toBe(true);
+    expect(await R.forLetter(99)).toEqual([]);
+    await R.markHandled(all[0].id, "2026-03-03T00:00:00Z");
+    expect((await R.list())[0].handled_at).toBe("2026-03-03T00:00:00Z");
+    await expect(R.insertIfNew({ ...input("k3"), excerpt: "x".repeat(2001) })).rejects.toThrow();
+  });
+  it("reads and writes replies_checked_at, and saving settings keeps it", async () => {
+    t = openTestDb();
+    const S = t.repos.privacySettings;
+    expect(await S.repliesCheckedAt()).toBeNull();
+    await S.setRepliesCheckedAt("2026-03-01T00:00:00Z");
+    expect(await S.repliesCheckedAt()).toBe("2026-03-01T00:00:00Z");
+    await S.save({ ...(await S.get()), residence_state: "OR" });
+    expect(await S.repliesCheckedAt()).toBe("2026-03-01T00:00:00Z");
+  });
+});
+
 describe("privacyOutlook", () => {
   it("upserts, stores a token, clears it on a new connection and removes", async () => {
     t = openTestDb();

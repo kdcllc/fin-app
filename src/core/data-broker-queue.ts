@@ -4,7 +4,13 @@
  * from the catalog (`channelFor`), never from user input or a reply.
  */
 import { BROKER_CATALOG, brokersOff, defaultOffIds } from "./data-broker-catalog";
-import { channelFor, checkWording, composeDirect } from "./data-broker-letters";
+import {
+  channelFor,
+  checkWording,
+  composeDirect,
+  composeFollowup,
+  type ThreadFacts,
+} from "./data-broker-letters";
 import { STATE_LAWS } from "./data-broker-legal";
 import type { Broker, Household, LegalBasis, PersonProfile } from "./data-broker-types";
 import type { Repositories } from "./index";
@@ -19,6 +25,8 @@ export const DEFAULT_RESPONSE_DAYS = 30;
 export const SEND_UNKNOWN = "send_unknown";
 
 export interface QueuedLetter {
+  /** `direct` when absent. */
+  kind?: "direct" | "reminder";
   member_id: number;
   broker_id: string;
   recipient: string;
@@ -35,6 +43,8 @@ export interface NextLetters {
 
 export interface RetryableLetter {
   letter: PrivacyLetter;
+  /** The row's kind: a failed reminder is sent again as a reminder. */
+  kind: "direct" | "reminder";
   error_code: string | null;
   /** True for `send_unknown`: it may already have been sent. */
   mayAlreadyBeSent: boolean;
@@ -108,7 +118,9 @@ export async function nextLetters(repos: Repositories, now: Date): Promise<NextL
   const members = await repos.privacyMembers.list();
   const household = bookHousehold(settings, members);
   const existing = new Set(
-    (await repos.privacyLetters.list()).map((l) => `${l.member_id}:${l.broker_id}`),
+    (await repos.privacyLetters.list())
+      .filter((l) => l.kind === "direct")
+      .map((l) => `${l.member_id}:${l.broker_id}`),
   );
   const sentToday = await repos.privacyLetters.sentCountOn(localDay(now));
   const room = Math.max(0, settings.daily_cap - sentToday);
@@ -147,6 +159,7 @@ export async function retryableLetters(
   const rows = await repos.privacyLetters.list();
   const wrap = (letter: PrivacyLetter): RetryableLetter => ({
     letter,
+    kind: letter.kind,
     error_code: letter.error_code,
     mayAlreadyBeSent: letter.error_code === SEND_UNKNOWN,
   });
@@ -154,4 +167,61 @@ export async function retryableLetters(
     failed: rows.filter((l) => l.state === "failed").map(wrap),
     staleQueued: sendRunning ? [] : rows.filter((l) => l.state === "queued").map(wrap),
   };
+}
+
+const REF = /\[ref ([0-9a-f]{10})\]/i;
+
+/** The ref token of a letter subject, lowercase; null when there is none. */
+export function refOf(subject: string): string | null {
+  const m = REF.exec(subject);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** The thread facts of a stored direct letter (key from its subject ref). Null without a ref. */
+export function threadFactsOf(direct: PrivacyLetter): ThreadFacts | null {
+  const key = refOf(direct.subject);
+  if (key === null || direct.sent_at === null) return null;
+  return {
+    person_id: memberPersonId(direct.member_id),
+    key,
+    first_sent_at: new Date(direct.sent_at),
+    law_state: direct.law_state,
+    listing_url: null,
+  };
+}
+
+/**
+ * The reminder for a sent direct letter, recomposed from the book and the catalog; null when the
+ * member may no longer be acted for, the broker is gone or has no mailbox, or no ref is stored.
+ */
+export async function composeReminder(
+  repos: Repositories,
+  direct: PrivacyLetter,
+  now: Date,
+): Promise<QueuedLetter | null> {
+  const facts = threadFactsOf(direct);
+  if (facts === null) return null;
+  const settings = await repos.privacySettings.get();
+  if (settings.residence_state === null) return null;
+  const broker = BROKER_CATALOG.find((b) => b.id === direct.broker_id);
+  if (broker === undefined) return null;
+  const members = await repos.privacyMembers.list();
+  const member = members.find((m) => m.id === direct.member_id);
+  if (member === undefined || member.archived || member.consent === "none") return null;
+  try {
+    const a = composeFollowup("reminder", bookHousehold(settings, members), broker, facts, now);
+    if (a.channel !== "email" || a.to === null) return null;
+    return {
+      kind: "reminder",
+      member_id: direct.member_id,
+      broker_id: direct.broker_id,
+      recipient: a.to,
+      subject: a.subject,
+      body: a.body,
+      legal_basis: a.legal_basis,
+      law_state: a.law_state,
+    };
+  } catch {
+    return null;
+  }
 }

@@ -36,6 +36,9 @@ export interface PrivacySettingsRepo {
   get(): Promise<PrivacySettings>;
   /** Validate and save every setting; intro and closing are normalised by `checkWording`. */
   save(input: PrivacySettings): Promise<PrivacySettings>;
+  /** When replies were last checked (newest mail time seen, ISO UTC); null = never. */
+  repliesCheckedAt(): Promise<string | null>;
+  setRepliesCheckedAt(at: string): Promise<void>;
 }
 
 interface Row {
@@ -91,6 +94,21 @@ export function createPrivacySettingsRepo(db: Database): PrivacySettingsRepo {
 
   return {
     get,
+
+    async repliesCheckedAt() {
+      const rows = await db.select<{ at: string | null }>(
+        "SELECT replies_checked_at AS at FROM privacy_settings WHERE id = 1",
+      );
+      return rows[0]?.at ?? null;
+    },
+
+    async setRepliesCheckedAt(at) {
+      await db.execute(
+        `INSERT INTO privacy_settings (id, replies_checked_at) VALUES (1, ?)
+         ON CONFLICT(id) DO UPDATE SET replies_checked_at = excluded.replies_checked_at`,
+        [at],
+      );
+    },
 
     async save(input) {
       const state = input.residence_state;

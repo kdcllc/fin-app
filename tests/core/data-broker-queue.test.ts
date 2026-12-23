@@ -136,6 +136,26 @@ describe("nextLetters", () => {
   });
 });
 
+describe("nextLetters and send_unknown (B1)", () => {
+  it("a send_unknown row counts toward today's allowance, so the preview shrinks", async () => {
+    await setup({ daily_cap: 3 });
+    await addMember("self");
+    const first = (await nextLetters(t.repos, NOW)).letters;
+    expect(first).toHaveLength(3);
+    await t.repos.privacyLetters.record({
+      ...first[0],
+      state: "failed",
+      error_code: "send_unknown",
+      queued_at: NOW.toISOString(),
+    });
+    const next = (await nextLetters(t.repos, NOW)).letters;
+    expect(next).toHaveLength(2);
+    expect(next.map((l) => l.broker_id)).not.toContain(first[0].broker_id);
+    const tomorrow = new Date(2026, 5, 16, 12, 0, 0);
+    expect((await nextLetters(t.repos, tomorrow)).letters).toHaveLength(3);
+  });
+});
+
 describe("dueAtFor", () => {
   it("adds the state law's response days, or 30 for a voluntary letter", () => {
     expect(STATE_LAWS.get("CA")?.response_days).toBe(45);

@@ -158,3 +158,113 @@ async function setCapAndPreview(cap: number) {
   await setCap(cap);
   return nextLetters(t.repos, NOW());
 }
+
+describe("cap and claims (B1, B8)", () => {
+  const rowOf = async (brokerId: string) =>
+    (await t.repos.privacyLetters.list()).find((r) => r.broker_id === brokerId)!;
+  const asOtherSender = async (l: Awaited<ReturnType<typeof nextLetters>>["letters"][number]) =>
+    t.repos.privacyLetters.record({
+      member_id: l.member_id,
+      broker_id: l.broker_id,
+      recipient: l.recipient,
+      subject: l.subject,
+      legal_basis: l.legal_basis,
+      law_state: l.law_state,
+      state: "queued",
+    });
+
+  it("B1: a send_unknown letter from today uses up the cap", async () => {
+    await setUp(2);
+    const [first] = (await nextLetters(t.repos, NOW())).letters;
+    await t.repos.privacyLetters.record({
+      member_id: first.member_id,
+      broker_id: first.broker_id,
+      recipient: first.recipient,
+      subject: first.subject,
+      legal_basis: first.legal_basis,
+      law_state: first.law_state,
+      state: "failed",
+      error_code: "send_unknown",
+      queued_at: "2026-03-10T15:00:00Z",
+    });
+    const r = await sendNextLetters(t.repos, fakeSend, NOW);
+    expect(r).toMatchObject({ sent: 1, failed: 0 });
+    expect(calls).toHaveLength(1);
+    expect(await sendNextLetters(t.repos, fakeSend, NOW)).toMatchObject({ sent: 0 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("B8: a pair another sender queued first is not sent again", async () => {
+    await setUp(3);
+    const [a, b] = (await nextLetters(t.repos, NOW())).letters;
+    const slow = async (m: LetterMessage) => {
+      calls.push(m);
+      if (m.to[0] === a.recipient) await asOtherSender(b);
+    };
+    const r = await sendNextLetters(t.repos, slow, NOW);
+    expect(calls.map((c) => c.to[0])).not.toContain(b.recipient);
+    expect(r.sent).toBe(2);
+    expect((await rowOf(b.broker_id)).state).toBe("queued");
+  });
+
+  it("B8: send again still works for send_unknown and for a stale queued row", async () => {
+    await setUp(3);
+    const [a, b] = (await nextLetters(t.repos, NOW())).letters;
+    fail.set(a.recipient, { code: "send_unknown", message: "?" });
+    await sendNextLetters(t.repos, fakeSend, NOW);
+    fail.clear();
+    await asOtherSender(b); // already a row; becomes the stale-queued case
+    await t.repos.privacyLetters.record({
+      member_id: b.member_id,
+      broker_id: b.broker_id,
+      recipient: b.recipient,
+      subject: b.subject,
+      legal_basis: b.legal_basis,
+      law_state: b.law_state,
+      state: "queued",
+    });
+    await setCap(50);
+    calls = [];
+    expect(await sendLetterAgain(t.repos, await rowOf(a.broker_id), fakeSend, NOW)).toEqual({
+      outcome: "sent",
+    });
+    expect(await sendLetterAgain(t.repos, await rowOf(b.broker_id), fakeSend, NOW)).toEqual({
+      outcome: "sent",
+    });
+    expect(calls).toHaveLength(2);
+    expect((await rowOf(a.broker_id)).state).toBe("sent");
+    expect((await rowOf(b.broker_id)).state).toBe("sent");
+  });
+
+  it("B8: send again does nothing when another sender moved or sent the row meanwhile", async () => {
+    await setUp(3);
+    const [a, b] = (await nextLetters(t.repos, NOW())).letters;
+    fail.set(a.recipient, { code: "offline", message: "x" });
+    fail.set(b.recipient, { code: "offline", message: "x" });
+    await sendNextLetters(t.repos, fakeSend, NOW);
+    fail.clear();
+    await setCap(50);
+    calls = [];
+    const shownA = await rowOf(a.broker_id);
+    const shownB = await rowOf(b.broker_id);
+    // The other sender marked A sent, and took B (queued) after the owner saw it failed.
+    await t.repos.privacyLetters.record({
+      member_id: a.member_id,
+      broker_id: a.broker_id,
+      recipient: a.recipient,
+      subject: a.subject,
+      legal_basis: a.legal_basis,
+      law_state: a.law_state,
+      state: "sent",
+      sent_at: "2026-03-10T15:00:00Z",
+    });
+    await asOtherSender(b);
+    expect(await sendLetterAgain(t.repos, shownA, fakeSend, NOW)).toEqual({
+      outcome: "unavailable",
+    });
+    expect(await sendLetterAgain(t.repos, shownB, fakeSend, NOW)).toEqual({
+      outcome: "unavailable",
+    });
+    expect(calls).toHaveLength(0);
+  });
+});

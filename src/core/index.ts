@@ -89,6 +89,7 @@ import {
   type PrivacySettingsRepo,
 } from "./repositories/privacy-settings";
 import { createPrivacyLettersRepo, type PrivacyLettersRepo } from "./repositories/privacy-letters";
+import { createPrivacyRepliesRepo, type PrivacyRepliesRepo } from "./repositories/privacy-replies";
 import { createBookSettingsRepo, type BookSettingsRepo } from "./repositories/book-settings";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
@@ -413,9 +414,35 @@ export type { PrivacySettings, PrivacySettingsRepo } from "./repositories/privac
 export type {
   PrivacyLetter,
   PrivacyLetterInput,
+  PrivacyLetterKind,
   PrivacyLetterState,
   PrivacyLettersRepo,
 } from "./repositories/privacy-letters";
+export {
+  REPLY_CATEGORIES,
+  type PrivacyReply,
+  type PrivacyReplyCategory,
+  type PrivacyReplyDecidedBy,
+  type PrivacyReplyInput,
+  type PrivacyRepliesRepo,
+} from "./repositories/privacy-replies";
+export {
+  authenticated as replyAuthenticated,
+  checkReplies,
+  collectLinks,
+  confirmLink,
+  identifyBroker,
+  isChecking,
+  matchLetter,
+  modelCategory,
+  ruleCategory,
+  visibleText,
+  type CheckReport,
+  type InboxMessage,
+  type ListInbox,
+  type ReplyModel,
+} from "./data-broker-replies";
+export { dueFollowups, sendFollowups, type DueFollowup } from "./data-broker-followups";
 export type { PrivacyOutlookConnection, PrivacyOutlookRepo } from "./repositories/privacy-outlook";
 export {
   DEFAULT_RESPONSE_DAYS,
@@ -430,6 +457,8 @@ export {
   type RetryableLetter,
   emailBrokersOn,
   type RetryableLetters,
+  composeReminder,
+  refOf,
 } from "./data-broker-queue";
 export {
   isSending,
@@ -1055,6 +1084,7 @@ export interface Repositories {
   privacyMembers: PrivacyMembersRepo;
   privacySettings: PrivacySettingsRepo;
   privacyLetters: PrivacyLettersRepo;
+  privacyReplies: PrivacyRepliesRepo;
   privacyOutlook: PrivacyOutlookRepo;
   bookSettings: BookSettingsRepo;
   payments: PaymentsRepo;
@@ -1117,6 +1147,7 @@ export function createRepositories(db: Database): Repositories {
       privacyMembers: createPrivacyMembersRepo(database),
       privacySettings: createPrivacySettingsRepo(database),
       privacyLetters: createPrivacyLettersRepo(database),
+      privacyReplies: createPrivacyRepliesRepo(database),
       privacyOutlook: createPrivacyOutlookRepo(database),
       bookSettings: createBookSettingsRepo(database),
       payments: createPaymentsRepo(database, ledger),
