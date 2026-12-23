@@ -126,6 +126,10 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
         text: "To send with Outlook, open **Business settings**, choose the business, open the **Email** tab, enter the application (client) ID and click **Connect Outlook…**. Click **Send test email** to check the connection: it sends a short email to your own address. The ID, the account and the sign-in are saved in the book, so every computer that opens the book can send without signing in again; anyone who can open or copy the book file can send as that account until you click **Disconnect**.",
       },
       {
+        kind: "text",
+        text: "The **Email** tab also lists the **Email templates** for invoices, reminders and estimates, each marked **Default** or **Customized**. Double-click one (or select it and press Enter, or click **Edit**) to change its subject and text. Buttons such as **{customer}** and **{total}** insert a placeholder, and the **Preview** beside them shows the email filled with sample values. Click **Done**, then **Save business**. A blank field uses the default.",
+      },
+      {
         kind: "note",
         text: "An invoice number is never reused after you delete an invoice.",
       },
