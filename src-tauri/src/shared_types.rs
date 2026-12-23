@@ -21,6 +21,9 @@ pub const LOCK_FILE_VERSION: u32 = 1;
 pub const SYNC_STATE_VERSION: u32 = 1;
 /// Version of the `fin-app.db.lastwrite.json` record on the share.
 pub const LAST_WRITE_VERSION: u32 = 1;
+/// Oldest fin-app that can open an encrypted book. Raise it only when the
+/// encrypted format changes.
+pub(crate) const ENCRYPTED_BOOK_MIN_APP_VERSION: &str = "0.37.0";
 
 /// The lock-file JSON (`fin-app.db.lock`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +146,12 @@ pub struct LastWriteRecord {
     pub fingerprint: Fingerprint,
     pub computer: String,
     pub written_unix: u64,
+    /// The shared file is an encrypted book (older records: false).
+    #[serde(default)]
+    pub encrypted: bool,
+    /// Oldest fin-app version that can open the book (set for encrypted books).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_app_version: Option<String>,
 }
 
 /// State of the local working copy relative to the last sync.

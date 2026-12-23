@@ -89,6 +89,75 @@ fn checkpoint(conn: &Connection) -> Result<(), BackendError> {
         .map_err(sql_err)
 }
 
+/// Encrypted same-key copy of a keyed connection (never a raw `VACUUM INTO`).
+fn copy_encrypted_into(conn: &Connection, dest: &Path) -> Result<(), BackendError> {
+    crate::book_crypto::sqlcipher::copy_encrypted(conn, dest)
+        .map_err(|e| BackendError::Sqlite(e.message))
+}
+
+/// SHA-256 hex of a file.
+pub(crate) fn sha256_of(path: &Path) -> Result<String, BackendError> {
+    sha256_file(path).map(|(_, sha)| sha)
+}
+
+/// Record the working copy's current hash in the sync state (after the first keyed open of a
+/// just-pulled, unmodified encrypted copy changed header bytes).
+pub(crate) fn rerecord_local_hash(
+    local_dir: &Path,
+    working: &Path,
+    state: &mut SyncState,
+) -> Result<(), BackendError> {
+    let sha = sha256_of(working)?;
+    if sha != state.local_sha256 {
+        state.local_sha256 = sha;
+        write_sync_state(local_dir, state)?;
+    }
+    Ok(())
+}
+
+fn is_encrypted(path: &Path) -> Result<bool, BackendError> {
+    backup::is_encrypted(path)
+}
+
+/// Path of the key-header sidecar of a book file (`<book>.keys`).
+fn header_of(book: &Path) -> PathBuf {
+    crate::book_crypto::keys::sidecar_path(book)
+}
+
+/// Copy `from` to `to` atomically (temp + fsync + rename) and verify the SHA-256.
+fn copy_atomic_verified(from: &Path, to: &Path) -> Result<(), BackendError> {
+    let (_, sha) = sha256_file(from)?;
+    let tmp = with_suffix(to, ".tmp");
+    let _ = fs::remove_file(&tmp);
+    let result = copy_synced_verified(from, &tmp, &sha)
+        .and_then(|()| fs::rename(&tmp, to).map_err(io_err))
+        .and_then(|()| {
+            let (_, now) = sha256_file(to)?;
+            if now == sha {
+                Ok(())
+            } else {
+                Err(BackendError::Io("header copy verification failed".into()))
+            }
+        });
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Copy the local key header of `working` to the share (`<shared>.keys`) when the book is
+/// encrypted. Atomic, verified by SHA-256. Missing local header: nothing to copy.
+pub(crate) fn publish_header_to_share(
+    working: &Path,
+    shared_path: &Path,
+) -> Result<(), BackendError> {
+    let local = header_of(working);
+    if !local.is_file() {
+        return Err(BackendError::Io("the key header file is missing".into()));
+    }
+    copy_atomic_verified(&local, &header_of(shared_path))
+}
+
 fn vacuum_into(conn: &Connection, dest: &Path) -> Result<(), BackendError> {
     let dest_str = dest
         .to_str()
@@ -207,12 +276,16 @@ fn write_last_write(
     fp: &Fingerprint,
     computer: &str,
     now_unix: u64,
+    encrypted: bool,
 ) -> Result<(), BackendError> {
     let record = LastWriteRecord {
         version: LAST_WRITE_VERSION,
         fingerprint: fp.clone(),
         computer: computer.to_string(),
         written_unix: now_unix,
+        encrypted,
+        min_app_version: encrypted
+            .then(|| crate::shared_types::ENCRYPTED_BOOK_MIN_APP_VERSION.to_string()),
     };
     let path = last_write_path(shared_path);
     let tmp = with_suffix(&path, ".tmp");
@@ -239,6 +312,31 @@ fn remove_last_write(shared_path: &Path) {
 fn read_last_write(shared_path: &Path) -> Option<LastWriteRecord> {
     let bytes = fs::read(last_write_path(shared_path)).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+fn version_parts(v: &str) -> Vec<u64> {
+    v.split(['.', '-', '+'])
+        .map_while(|p| p.parse::<u64>().ok())
+        .collect()
+}
+
+/// Refuse a shared book whose last-write record needs a newer fin-app than this one.
+/// Runs before the lock is taken or anything is copied.
+pub(crate) fn check_min_app_version(shared_path: &Path) -> Result<(), BackendError> {
+    check_min_app_version_for(shared_path, env!("CARGO_PKG_VERSION"))
+}
+
+pub(crate) fn check_min_app_version_for(
+    shared_path: &Path,
+    this_version: &str,
+) -> Result<(), BackendError> {
+    let Some(required) = read_last_write(shared_path).and_then(|r| r.min_app_version) else {
+        return Ok(());
+    };
+    if version_parts(&required) > version_parts(this_version) {
+        return Err(BackendError::AppTooOld(required));
+    }
+    Ok(())
 }
 
 /// True when the shared file differs from this computer's last sync AND from
@@ -276,6 +374,11 @@ pub(crate) fn pull_shared(
     });
     remove_with_sidecars(&tmp);
     result?;
+    // The key header travels with an encrypted book (atomic, SHA-256 verified).
+    let share_header = header_of(shared_path);
+    if is_encrypted(dest)? && share_header.is_file() {
+        copy_atomic_verified(&share_header, &header_of(dest))?;
+    }
     let (_, local_sha256) = sha256_file(dest)?;
     Ok(SyncState {
         version: SYNC_STATE_VERSION,
@@ -293,6 +396,13 @@ fn pull_into_temp(shared_path: &Path, tmp: &Path, fp: &Fingerprint) -> Result<()
     let (_, sha) = sha256_file(tmp)?;
     if sha != fp.sha256 {
         return Err(BackendError::Io("copy verification failed".into()));
+    }
+    // An encrypted copy is verified by the hash alone; the SQLite-level check runs at the
+    // next keyed open.
+    // (A damaged plain file also lacks the SQLite header, so the key header on the share
+    // is what marks a book as encrypted here.)
+    if is_encrypted(tmp)? && header_of(shared_path).is_file() {
+        return Ok(());
     }
     // Integrity first, on its own read-only connection (a checkpoint on a
     // connection that already ran integrity_check reports "table is locked").
@@ -332,14 +442,26 @@ pub(crate) fn classify_local(
         Err(BackendError::Io(_)) => None,
         Err(e) => return Err(e),
     };
-    {
-        let conn = Connection::open(&working).map_err(sql_err)?;
-        checkpoint(&conn)?;
-        conn.close().map_err(|(_, e)| sql_err(e))?;
-    }
-    let (_, sha) = sha256_file(&working)?;
-    if sha == state.local_sha256 {
-        return Ok(LocalCopyState::Clean);
+    let encrypted = is_encrypted(&working)?;
+    if encrypted {
+        // No key at the gate: hashes only, SQLite is never opened. A non-empty `-wal` is
+        // unsaved local work, never Clean.
+        let wal_len = fs::metadata(with_suffix(&working, "-wal"))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if wal_len == 0 && sha256_file(&working)?.1 == state.local_sha256 {
+            return Ok(LocalCopyState::Clean);
+        }
+    } else {
+        {
+            let conn = Connection::open(&working).map_err(sql_err)?;
+            checkpoint(&conn)?;
+            conn.close().map_err(|(_, e)| sql_err(e))?;
+        }
+        let (_, sha) = sha256_file(&working)?;
+        if sha == state.local_sha256 {
+            return Ok(LocalCopyState::Clean);
+        }
     }
     let local_modified_unix = fs::metadata(&working)
         .and_then(|m| m.modified())
@@ -445,20 +567,46 @@ fn write_back_steps(
     // (c) consistent local copy
     checkpoint(conn)?;
     remove_with_sidecars(local_tmp);
-    vacuum_into(conn, local_tmp)?;
-    integrity_ok_local(local_tmp)?;
+    let working = working_copy_path(local_dir);
+    let encrypted = is_encrypted(&working)?;
+    if encrypted {
+        // The keyed connection writes an encrypted copy; its content is checked by the hash
+        // below and by a quick_check of the live (keyed) book.
+        let quick: String = conn
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))
+            .map_err(sql_err)?;
+        if quick != "ok" {
+            return Err(BackendError::BackupNotValid(format!(
+                "quick_check returned {quick}"
+            )));
+        }
+        copy_encrypted_into(conn, local_tmp)?;
+    } else {
+        vacuum_into(conn, local_tmp)?;
+        integrity_ok_local(local_tmp)?;
+    }
     let (_, local_tmp_sha) = sha256_file(local_tmp)?;
     // (d) copy to the share temp and verify
     let _ = fs::remove_file(share_tmp);
     copy_synced_verified(local_tmp, share_tmp, &local_tmp_sha)?;
     // (e) caller's lock-ownership check
     precheck()?;
+    // (e2) the key header first, so the share never holds an encrypted file without it
+    if encrypted && header_of(&working).is_file() {
+        copy_atomic_verified(&header_of(&working), &header_of(shared_path))?;
+    }
     // (f) atomic replace
     fs::rename(share_tmp, shared_path)
         .map_err(|e| BackendError::Io(format!("replace {}: {e}", shared_path.display())))?;
     let shared_fingerprint = fingerprint(shared_path)?;
     // (f2) last-write record: best effort, never fails the write-back
-    if let Err(e) = write_last_write(shared_path, &shared_fingerprint, computer, now_unix) {
+    if let Err(e) = write_last_write(
+        shared_path,
+        &shared_fingerprint,
+        computer,
+        now_unix,
+        encrypted,
+    ) {
         eprintln!("shared book: could not write the last-write record: {e}");
         remove_last_write(shared_path);
     }
@@ -481,6 +629,17 @@ pub(crate) fn snapshot_file(source_db: &Path, dest: &Path) -> Result<(), Backend
         fs::create_dir_all(parent).map_err(io_err)?;
     }
     remove_with_sidecars(dest);
+    let _ = fs::remove_file(header_of(dest));
+    if is_encrypted(source_db)? {
+        // An encrypted book is copied as bytes (file, non-empty `-wal`, key header); no
+        // SQLite open, so no key is needed. The caller's source is closed or checkpointed.
+        let result = copy_encrypted_set(source_db, dest);
+        if result.is_err() {
+            remove_with_sidecars(dest);
+            let _ = fs::remove_file(header_of(dest));
+        }
+        return result;
+    }
     let result = (|| -> Result<(), BackendError> {
         let conn = Connection::open_with_flags(source_db, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(sql_err)?;
@@ -491,6 +650,24 @@ pub(crate) fn snapshot_file(source_db: &Path, dest: &Path) -> Result<(), Backend
         remove_with_sidecars(dest);
     }
     result
+}
+
+/// Byte-copy an encrypted book and what travels with it: the non-empty `-wal` and the key
+/// header, each verified by SHA-256.
+fn copy_encrypted_set(source: &Path, dest: &Path) -> Result<(), BackendError> {
+    let (_, sha) = sha256_file(source)?;
+    copy_synced_verified(source, dest, &sha)?;
+    let wal = with_suffix(source, "-wal");
+    if fs::metadata(&wal).map(|m| m.len() > 0).unwrap_or(false) {
+        let (_, wal_sha) = sha256_file(&wal)?;
+        copy_synced_verified(&wal, &with_suffix(dest, "-wal"), &wal_sha)?;
+    }
+    let header = header_of(source);
+    if header.is_file() {
+        let (_, h_sha) = sha256_file(&header)?;
+        copy_synced_verified(&header, &header_of(dest), &h_sha)?;
+    }
+    Ok(())
 }
 
 fn sanitize_computer(computer: &str) -> String {
@@ -544,7 +721,9 @@ pub(crate) fn save_conflict_copy(
         compact_utc(now_unix)
     );
     let result = (|| -> Result<PathBuf, BackendError> {
-        if source_db == shared_path {
+        if is_encrypted(source_db)? {
+            copy_encrypted_set(source_db, &local_tmp)?;
+        } else if source_db == shared_path {
             let (_, src_sha) = sha256_file(source_db)?;
             fs::copy(source_db, &local_tmp).map_err(io_err)?;
             let (_, copy_sha) = sha256_file(&local_tmp)?;
@@ -562,11 +741,13 @@ pub(crate) fn save_conflict_copy(
                 fs::create_dir_all(&dir).map_err(io_err)?;
                 let target = unique_target(&dir, &stem);
                 fs::rename(&local_tmp, &target).map_err(io_err)?;
+                move_companions(&local_tmp, &target)?;
                 Ok(target)
             }
         }
     })();
     remove_with_sidecars(&local_tmp);
+    let _ = fs::remove_file(header_of(&local_tmp));
     result
 }
 
@@ -587,7 +768,31 @@ fn place_on_share(
     let target = unique_target(&dir, stem);
     let share_tmp = dir.join(format!(".{stem}.tmp"));
     copy_verify_rename(local_tmp, &share_tmp, &target, sha)?;
+    // An encrypted conflict copy brings its `-wal` and key header along.
+    for (from, to) in [
+        (with_suffix(local_tmp, "-wal"), with_suffix(&target, "-wal")),
+        (header_of(local_tmp), header_of(&target)),
+    ] {
+        if from.is_file() {
+            let (_, companion_sha) = sha256_file(&from)?;
+            let companion_tmp = dir.join(format!(".{stem}.companion.tmp"));
+            copy_verify_rename(&from, &companion_tmp, &to, &companion_sha)?;
+        }
+    }
     Ok(target)
+}
+
+/// Rename the `-wal` and key header that sit next to `from` to sit next to `to`.
+fn move_companions(from: &Path, to: &Path) -> Result<(), BackendError> {
+    for (a, b) in [
+        (with_suffix(from, "-wal"), with_suffix(to, "-wal")),
+        (header_of(from), header_of(to)),
+    ] {
+        if a.is_file() {
+            fs::rename(&a, &b).map_err(io_err)?;
+        }
+    }
+    Ok(())
 }
 
 /// Copy a local file to a share temp, verify it, and rename it to `target`.
@@ -633,9 +838,20 @@ pub(crate) fn copy_book_to_share(
     let share_tmp = target_dir.join(".fin-app.db.move.tmp");
     let result = (|| -> Result<(), BackendError> {
         remove_with_sidecars(&local_tmp);
-        vacuum_into(conn, &local_tmp)?;
-        integrity_ok_local(&local_tmp)?;
+        let encrypted = is_encrypted(Path::new(book_path))?;
+        if encrypted {
+            copy_encrypted_into(conn, &local_tmp)?;
+        } else {
+            vacuum_into(conn, &local_tmp)?;
+            integrity_ok_local(&local_tmp)?;
+        }
         let (_, sha) = sha256_file(&local_tmp)?;
+        if encrypted {
+            let header = header_of(Path::new(book_path));
+            if header.is_file() {
+                copy_atomic_verified(&header, &header_of(&target))?;
+            }
+        }
         copy_verify_rename(&local_tmp, &share_tmp, &target, &sha)
     })();
     remove_with_sidecars(&local_tmp);

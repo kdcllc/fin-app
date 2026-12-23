@@ -40,6 +40,7 @@ import { INSTALLED_MODULES } from "../modules/installed";
 import { settingsSections } from "../modules/registry";
 import type { OpenPage, PageParams } from "../modules/types";
 import { GnuCashSetupSection } from "./gnucash/GnuCashSetupSection";
+import { SecuritySettingsSection } from "./security/SecuritySettingsSection";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import {
   closeSharedBook,
@@ -60,6 +61,7 @@ const SETTINGS_TABS: TabItem[] = [
   { id: "shared-book", label: "Shared book" },
   { id: "ai", label: "AI assistant" },
   { id: "gnucash", label: "GnuCash" },
+  { id: "security", label: "Security" },
 ];
 
 /** Reads the tab a page-open request names; null when it names none. */
@@ -98,6 +100,8 @@ interface SettingsPageProps {
   onBusyChange?: (busy: boolean) => void;
   /** Handed to module settings sections. */
   repos?: Repositories;
+  /** The open book file (the working copy in shared mode); the Security tab needs it. */
+  bookOpenPath?: string | null;
   /** Opens another page (module sections link to their pages). */
   onOpenPage?: OpenPage;
   /**
@@ -166,6 +170,7 @@ export function SettingsPage({
   appBusy = false,
   onBusyChange,
   repos,
+  bookOpenPath = null,
   onOpenPage,
   params = null,
 }: SettingsPageProps) {
@@ -1024,6 +1029,27 @@ export function SettingsPage({
               <GnuCashSetupSection repos={repos} />
             ) : (
               <InlineAlert tone="info">GnuCash setup needs an open book.</InlineAlert>
+            )}
+          </section>
+        </TabPanel>
+
+        <TabPanel idPrefix={TABS_PREFIX} id="security" selected={tab === "security"}>
+          <section
+            id="settings-security"
+            className="settings-section"
+            tabIndex={-1}
+            aria-label="Security"
+          >
+            {bookOpenPath !== null ? (
+              <SecuritySettingsSection
+                path={bookOpenPath}
+                shared={isShared}
+                readOnly={readOnly}
+                idleMinutes={settings.idleLockMinutes ?? 15}
+                onIdleMinutesChange={(minutes) => onUpdate({ idleLockMinutes: minutes })}
+              />
+            ) : (
+              <InlineAlert tone="info">Security needs an open book.</InlineAlert>
             )}
           </section>
         </TabPanel>

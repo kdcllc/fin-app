@@ -405,6 +405,7 @@ describe("no module installed", () => {
       "Shared book",
       "AI assistant",
       "GnuCash",
+      "Security",
     ]);
     expect(screen.queryByText(/Business|Invoic/)).toBeNull();
 

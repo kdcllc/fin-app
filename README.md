@@ -139,7 +139,7 @@ The rest of this section describes every page in detail.
   the active tab (on macOS ⌘W stays Close Window); Ctrl+Tab and Ctrl+Shift+Tab cycle
   tabs. The theme follows the OS, with a light/dark override under Settings → Appearance,
   plus a comfortable or compact density. Settings is organised in tabs: Appearance, Backups,
-  Updates, Shared book, AI assistant and Business.
+  Updates, Shared book, AI assistant, GnuCash, Security and Business.
 - **Accounts page** — the account tree as a table with a toolbar (Open, Details, Edit, New,
   Close account or Reopen account, Reconcile, Opening balance, Tax lines), keyboard navigation, and a column
   chooser, with balances rolled up to a date; add, edit, close and reopen accounts, and set
@@ -158,7 +158,7 @@ The rest of this section describes every page in detail.
   statement for the account and its account number is empty, the form can suggest the
   account number and, for bank and savings accounts, the routing number; nothing is saved
   until you choose "Use these numbers" and save. Routing numbers are checked and an
-  invalid one is not saved. The details are stored unencrypted in the book and its
+  invalid one is not saved. The details are stored in the book (encrypted only if the book is) and its
   backups. In a read-only book you can view and copy them but not change them. Asset and liability accounts (not
   placeholders) also show the reconciled balance in a Reconciled column (hovering it shows the
   last reconciled statement date, or "Never reconciled"), and the toolbar's Reconcile button opens them. An "Account view" selector offers presets (All
@@ -412,6 +412,15 @@ The rest of this section describes every page in detail.
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and
   backing up, restoring or moving the book is refused.
+- **Encryption and app lock** — from 0.37.0, Settings → Security → **Encrypt this book…** turns the
+  book into an encrypted file (SQLCipher) that only opens with your passphrase, a printed recovery
+  key, or a key this computer remembers. A small `fin-app.db.keys` file next to the book (and next
+  to a shared book) holds the locked key; do not delete it. The wizard keeps a plaintext copy
+  (`fin-app.db.plaintext-premigration`) and older backups unencrypted; delete that copy once the encrypted book opens on every computer. The app locks after 15 minutes without activity (Settings → Security sets 1–60
+  minutes or never), when the screen locks and when the computer sleeps. Encrypt a shared book only
+  after every computer that uses it runs 0.37.0 or newer: a fin-app older than 0.37.0 cannot open an
+  encrypted book, not even read-only. If you lose the passphrase, the recovery
+  kit and every computer's recovery copy, the book cannot be opened.
 - **Ask page** — a local chat over the open book, laid out as a list of chats (grouped by date,
   with search and rename; renaming keeps a chat in its date group) next to the conversation,
   with one box for your question and attached files. It uses only a local Ollama model over
@@ -597,6 +606,9 @@ The rest of this section describes every page in detail.
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
     --default-toolchain stable --component rustfmt --component clippy
   ```
+- **Perl** (and `make` on Linux/macOS): the encrypted-book build compiles a vendored OpenSSL for
+  SQLCipher. Linux and macOS usually have Perl already; on Windows install Strawberry Perl (GitHub's
+  Windows runners include it).
 
 ### Linux
 
