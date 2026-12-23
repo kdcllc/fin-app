@@ -41,6 +41,7 @@ import { BusinessPicker } from "./BusinessPicker";
 import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
 import { InvoiceDetail, StatusBadge } from "./InvoiceDetail";
 import { InvoiceEditor } from "./InvoiceEditor";
+import { notifyInvoicesChanged, onInvoicesChanged } from "./invoice-changes";
 import { InvoiceXlsxImportWizard } from "./InvoiceXlsxImportWizard";
 import { TrackerImportWizard } from "./TrackerImportWizard";
 
@@ -90,8 +91,22 @@ function countLabel(n: number): string {
 type View =
   { kind: "list" } | { kind: "detail"; id: number } | { kind: "editor"; id: number | null };
 
-export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPageProps) {
-  const [businessId, setBusinessId] = useState<number | null>(null);
+export interface InvoicesPageProps extends BusinessPageProps {
+  /** Shown in its own tab (one invoice): closes that tab. Absent: the All invoices page. */
+  onCloseTab?: () => void;
+  /** In a tab: the invoice's business (for Edit draft). */
+  tabBusinessId?: number | null;
+}
+
+export function InvoicesPage({
+  repos,
+  onOpenPage,
+  focusInvoiceId,
+  onCloseTab,
+  tabBusinessId = null,
+}: InvoicesPageProps) {
+  const inTab = onCloseTab !== undefined;
+  const [businessId, setBusinessId] = useState<number | null>(tabBusinessId);
   const [view, setView] = useState<View>({ kind: "list" });
   const [invoices, setInvoices] = useState<InvoiceWithBalance[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -133,8 +148,21 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
   const yearValid = /^\d{4}$/.test(yearText.trim());
   const year = yearValid ? Number(yearText.trim()) : null;
 
+  // The list reloads when an invoice changes in its own tab.
+  useEffect(
+    () =>
+      inTab
+        ? undefined
+        : onInvoicesChanged((message) => {
+            if (message !== undefined) pendingNotice.current = message;
+            reload();
+          }),
+    [inTab, reload],
+  );
+
   useEffect(() => {
-    if (businessId === null) return;
+    // An invoice tab shows one invoice: no list, no recurring catch-up run.
+    if (businessId === null || inTab) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -200,7 +228,7 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
     return () => {
       cancelled = true;
     };
-  }, [repos, businessId, customerFilter, text, year, tick]);
+  }, [repos, businessId, customerFilter, text, year, tick, inTab]);
 
   // Drafts first (display only); the sort is stable so each group keeps the core order.
   const rows = useMemo(() => {
@@ -282,9 +310,7 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
   }
 
   function rowMenuItems(inv: InvoiceWithBalance): OverflowMenuItem[] {
-    const items: OverflowMenuItem[] = [
-      { label: "Open", onSelect: () => setView({ kind: "detail", id: inv.id }) },
-    ];
+    const items: OverflowMenuItem[] = [{ label: "Open", onSelect: () => openInvoice(inv.id) }];
     const info = eligibility[inv.id];
     if (info === "pending") {
       items.push({ label: "Checking delete options…", disabled: true, onSelect: () => {} });
@@ -408,9 +434,29 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
     },
   ];
 
+  /** Opens an invoice from the list in its own tab, so the list and its filters stay put. */
+  function openInvoice(id: number) {
+    const inv = invoices.find((i) => i.id === id);
+    const label =
+      inv?.number !== null && inv?.number !== undefined ? `Invoice ${inv.number}` : "Draft invoice";
+    onOpenPage("invoices", {
+      invoiceId: id,
+      businessId: businessId ?? undefined,
+      openInTab: { key: String(id), label },
+    });
+  }
+
   const backToList = () => {
+    if (onCloseTab !== undefined) {
+      onCloseTab();
+      return;
+    }
     setView({ kind: "list" });
     reload();
+  };
+  const changed = () => {
+    if (inTab) notifyInvoicesChanged();
+    else reload();
   };
 
   let body;
@@ -426,6 +472,7 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
         }
         onDone={(id, message) => {
           setNotice(message);
+          if (inTab) notifyInvoicesChanged();
           if (id === null) backToList();
           else setView({ kind: "detail", id });
         }}
@@ -439,13 +486,17 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
         invoiceId={view.id}
         onBack={backToList}
         onEditDraft={(id) => setView({ kind: "editor", id })}
-        onChanged={reload}
+        onChanged={changed}
         onOpenInvoice={(id) => setView({ kind: "detail", id })}
         onOpenCustomers={() => onOpenPage("customers")}
         onOpenEmailSettings={(businessId) =>
           onOpenPage("business-settings", { businessId, businessTab: "email" })
         }
         onDeleted={(message) => {
+          if (inTab) {
+            notifyInvoicesChanged(message);
+            return;
+          }
           pendingNotice.current = message;
           reload();
         }}
@@ -535,7 +586,7 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
               rows={rows}
               getRowId={(i) => String(i.id)}
               zebra
-              onSelect={(id) => setView({ kind: "detail", id: Number(id) })}
+              onSelect={(id) => openInvoice(Number(id))}
               emptyState={
                 firstRun ? (
                   <EmptyState
@@ -586,6 +637,20 @@ export function InvoicesPage({ repos, onOpenPage, focusInvoiceId }: BusinessPage
           onCancel={() => setDeleteTarget(null)}
         />
       </div>
+    );
+  }
+
+  if (inTab) {
+    return (
+      <section className="page">
+        <Toast message={notice} onDismiss={() => setNotice(null)} />
+        {pageError !== null && (
+          <InlineAlert tone="error" onDismiss={() => setPageError(null)}>
+            {pageError}
+          </InlineAlert>
+        )}
+        {body}
+      </section>
     );
   }
 

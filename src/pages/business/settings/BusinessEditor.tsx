@@ -21,9 +21,7 @@ import { tabPanelId } from "../../../components/tab-ids";
 import {
   allowedTaxTreatments,
   createBusiness,
-  DEFAULT_EMAIL_TEMPLATES,
   defaultTaxTreatment,
-  EMAIL_PLACEHOLDERS,
   formatBpAsPercent,
   formatLocalIsoDate,
   listBusinessAccounts,
@@ -44,6 +42,8 @@ import {
   validateNumberPattern,
   type Business,
   type Customer,
+  type EmailTemplate,
+  type EmailTemplateKind,
   type LateFeeKind,
   type LedgerAccount,
   type LegalStructure,
@@ -54,6 +54,8 @@ import {
 } from "../../../core";
 import { readLogoPng } from "../../../invoice-files";
 import { CategoriesTab } from "./CategoriesTab";
+import { EmailTemplates } from "./EmailTemplates";
+import { NumberPatternHelper } from "./NumberPatternHelper";
 import { OutlookConnection } from "./OutlookConnection";
 import { CustomFieldsEditor } from "../CustomFieldsEditor";
 import {
@@ -69,7 +71,6 @@ import {
   lateFeeValueText,
   NEW_BUSINESS_DEFAULTS,
   TAX_TREATMENT_LABELS,
-  unknownPlaceholders,
   type EditorTabId,
   type EmailDrafts,
 } from "./business-editor-state";
@@ -805,6 +806,15 @@ export function BusinessEditor({
                 autoComplete="off"
               />
             </Field>
+            <NumberPatternHelper
+              disabled={disabled}
+              canSetNext={scope !== "customer"}
+              onUse={(next, seq) => {
+                setPattern(next);
+                if (seq !== null) setNextSeq(String(seq));
+                setSaveError(null);
+              }}
+            />
             <Field
               label="Next invoice number"
               error={show(nextSeqError)}
@@ -934,60 +944,19 @@ export function BusinessEditor({
           <OutlookConnection businessId={business?.id ?? null} />
           <fieldset className="settings-radio-group">
             <legend>Email templates</legend>
-            <p className="ui-field__hint">
-              Leave a field blank to use the default. Placeholders:{" "}
-              {EMAIL_PLACEHOLDERS.map((placeholder) => (
-                <code
-                  key={placeholder}
-                  className="business-settings-placeholder"
-                >{`{${placeholder}}`}</code>
-              ))}
-            </p>
-            {EMAIL_KINDS.map(({ kind, label }, index) => {
-              const draft = emails[kind];
-              const unknown = unknownPlaceholders(`${draft.subject}\n${draft.body}`);
-              const setDraft = (patch: Partial<{ subject: string; body: string }>) =>
-                setEmails((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }));
-              return (
-                <div key={kind} className="business-settings-template">
-                  <Field label={`${label} email subject`}>
-                    <TextInput
-                      value={draft.subject}
-                      placeholder={DEFAULT_EMAIL_TEMPLATES[kind].subject}
-                      onChange={(e) => setDraft({ subject: e.target.value })}
-                      disabled={disabled}
-                    />
-                  </Field>
-                  <Field label={`${label} email body`}>
-                    <textarea
-                      rows={5}
-                      value={draft.body}
-                      placeholder={DEFAULT_EMAIL_TEMPLATES[kind].body}
-                      onChange={(e) => setDraft({ body: e.target.value })}
-                      disabled={disabled}
-                    />
-                  </Field>
-                  {unknown.length > 0 && (
-                    <InlineAlert tone="warning">{`Unknown placeholder: ${unknown.join(", ")}`}</InlineAlert>
-                  )}
-                  <div
-                    className="business-settings-template__preview"
-                    aria-label={`${label} email preview`}
-                  >
-                    <p>{`Subject: ${emailPreviews[index].subject}`}</p>
-                    <pre>{emailPreviews[index].body}</pre>
-                  </div>
-                  <Button
-                    disabled={disabled}
-                    onClick={() =>
-                      setEmails((current) => ({ ...current, [kind]: { subject: "", body: "" } }))
-                    }
-                  >
-                    {`Reset ${label.toLowerCase()} email to default`}
-                  </Button>
-                </div>
-              );
-            })}
+            <EmailTemplates
+              drafts={emails}
+              resolved={
+                Object.fromEntries(
+                  EMAIL_KINDS.map(({ kind }, i) => [kind, emailPreviews[i]]),
+                ) as Record<EmailTemplateKind, EmailTemplate>
+              }
+              businessName={name}
+              disabled={disabled}
+              onChange={(kind, patch) =>
+                setEmails((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }))
+              }
+            />
           </fieldset>
         </>,
       )}

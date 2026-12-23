@@ -82,20 +82,14 @@ describe("Categories tab list", () => {
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
     const row = (path: string) => settingOf(path).closest("tr") as HTMLElement;
+    expect(within(row("Office Supplies")).getAllByText("Always Alpha").length).toBeGreaterThan(0);
+    expect(within(row("Groceries")).getAllByText("Never business").length).toBeGreaterThan(0);
     expect(
-      within(row("Expenses:Office Supplies")).getAllByText("Always Alpha").length,
-    ).toBeGreaterThan(0);
-    expect(within(row("Expenses:Groceries")).getAllByText("Never business").length).toBeGreaterThan(
-      0,
-    );
-    expect(
-      within(row("Expenses:Office Supplies:Paper")).getByText(
+      within(row("Office Supplies:Paper")).getByText(
         "Automatic: follows Office Supplies (Always Alpha)",
       ),
     ).toBeTruthy();
-    expect(
-      within(row("Expenses:Business Travel")).getAllByText("Automatic").length,
-    ).toBeGreaterThan(0);
+    expect(within(row("Business Travel")).getAllByText("Automatic").length).toBeGreaterThan(0);
   });
 
   it("names a parent set to Never business", async () => {
@@ -112,10 +106,10 @@ describe("Categories tab list", () => {
     await t.db.execute("UPDATE businesses SET archived = 1 WHERE id IN (?, ?)", [gamma, delta]);
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    const own = settingOf("Expenses:Groceries");
+    const own = settingOf("Groceries");
     expect(within(own).getByRole("option", { name: "Always Gamma (archived)" })).toBeTruthy();
     expect(own.value).toBe(`b:${gamma}`);
-    const other = settingOf("Expenses:Office Supplies");
+    const other = settingOf("Office Supplies");
     expect(within(other).queryByRole("option", { name: /Gamma|Delta/ })).toBeNull();
   });
 
@@ -139,7 +133,7 @@ describe("Categories tab list", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search categories" }), "supplies:pap");
     expect(screen.queryByText("Groceries")).toBeNull();
     // While searching, the full path is shown so same-named children can be told apart.
-    expect(screen.getByText("Expenses:Office Supplies:Paper")).toBeTruthy();
+    expect(screen.getByText("Office Supplies:Paper")).toBeTruthy();
     await user.clear(screen.getByRole("searchbox", { name: "Search categories" }));
     await user.selectOptions(screen.getByLabelText("Show"), "Never business");
     expect(screen.getByText("Groceries")).toBeTruthy();
@@ -175,11 +169,11 @@ describe("Categories tab changes", () => {
     const user = userEvent.setup();
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.selectOptions(settingOf("Expenses:Groceries"), "Always Beta");
+    await user.selectOptions(settingOf("Groceries"), "Always Beta");
     await waitFor(async () => expect(await choiceOf("Groceries")).toBe(beta));
     await user.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(async () => expect(await choiceOf("Groceries")).toBe("auto"));
-    expect(settingOf("Expenses:Groceries").value).toBe("auto");
+    expect(settingOf("Groceries").value).toBe("auto");
   });
 
   it("a failed save keeps the old value and shows an error", async () => {
@@ -189,9 +183,9 @@ describe("Categories tab changes", () => {
     vi.spyOn(repos.businessFinance, "setCategoryRules").mockRejectedValueOnce(
       new Error("disk full"),
     );
-    await user.selectOptions(settingOf("Expenses:Groceries"), "Never business");
+    await user.selectOptions(settingOf("Groceries"), "Never business");
     expect(await screen.findByText(/The change was not saved\. disk full/)).toBeTruthy();
-    expect(settingOf("Expenses:Groceries").value).toBe("auto");
+    expect(settingOf("Groceries").value).toBe("auto");
     expect(await choiceOf("Groceries")).toBe("auto");
   });
 
@@ -200,8 +194,8 @@ describe("Categories tab changes", () => {
     await setCategoryBusiness(repos, [{ account_id: ids["Groceries"], choice: beta }]);
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.click(screen.getByRole("checkbox", { name: "Pick Expenses:Groceries" }));
-    await user.click(screen.getByRole("checkbox", { name: "Pick Expenses:Office Supplies" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick Groceries" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick Office Supplies" }));
     await user.selectOptions(screen.getByLabelText("Set selected to…"), "Never business");
     await waitFor(async () => expect(await choiceOf("Groceries")).toBe("never"));
     expect(await choiceOf("Office Supplies")).toBe("never");
@@ -214,7 +208,7 @@ describe("Categories tab changes", () => {
     const user = userEvent.setup();
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.click(screen.getByRole("checkbox", { name: "Pick Expenses:Groceries" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick Groceries" }));
     await user.type(screen.getByRole("searchbox", { name: "Search categories" }), "office");
     await user.click(screen.getByRole("checkbox", { name: "Select all shown" }));
     expect(screen.getByText("2 selected")).toBeTruthy();
@@ -230,10 +224,10 @@ describe("Categories tab changes", () => {
     await screen.findByRole("table", { name: "Expense categories" });
     await user.selectOptions(screen.getByLabelText("Show"), "Automatic");
     // Order: Business Travel, Groceries, Office Supplies, Paper.
-    await user.selectOptions(settingOf("Expenses:Groceries"), "Never business");
+    await user.selectOptions(settingOf("Groceries"), "Never business");
     await waitFor(() => expect(screen.queryByRole("combobox", { name: /Groceries/ })).toBeNull());
-    expect(document.activeElement).toBe(settingOf("Expenses:Office Supplies"));
-    await user.selectOptions(settingOf("Expenses:Office Supplies:Paper"), "Never business");
+    expect(document.activeElement).toBe(settingOf("Office Supplies"));
+    await user.selectOptions(settingOf("Office Supplies:Paper"), "Never business");
     await waitFor(() => expect(screen.queryByRole("combobox", { name: /:Paper/ })).toBeNull());
     // Paper was last: focus falls to the heading once no row follows.
     expect(document.activeElement).toBe(
@@ -245,15 +239,15 @@ describe("Categories tab changes", () => {
     const user = userEvent.setup();
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.selectOptions(settingOf("Expenses:Groceries"), "Never business");
+    await user.selectOptions(settingOf("Groceries"), "Never business");
     await waitFor(async () => expect(await choiceOf("Groceries")).toBe("never"));
-    expect(document.activeElement).toBe(settingOf("Expenses:Groceries"));
+    expect(document.activeElement).toBe(settingOf("Groceries"));
   });
 
   it("disables the controls with the reason on a read-only book", async () => {
     renderTab(true);
     await screen.findByRole("table", { name: "Expense categories" });
-    const select = settingOf("Expenses:Groceries");
+    const select = settingOf("Groceries");
     expect(select.disabled).toBe(true);
     expect(select.title).toBe("This book is read-only.");
     expect((screen.getByLabelText("Set selected to…") as HTMLSelectElement).disabled).toBe(true);
@@ -265,7 +259,7 @@ describe("Categories tab suggestions", () => {
     const user = userEvent.setup();
     renderTab();
     const panel = await screen.findByRole("region", { name: "Suggested categories" });
-    expect(within(panel).getByText("Expenses:Business Travel")).toBeTruthy();
+    expect(within(panel).getByText("Business Travel")).toBeTruthy();
     expect(await choiceOf("Business Travel")).toBe("auto");
     const accept = within(panel).getByRole("button", {
       name: "Mark as business",
@@ -281,7 +275,7 @@ describe("Categories tab suggestions", () => {
     const user = userEvent.setup();
     renderTab();
     const panel = await screen.findByRole("region", { name: "Suggested categories" });
-    await user.click(within(panel).getByRole("checkbox", { name: "Expenses:Business Travel" }));
+    await user.click(within(panel).getByRole("checkbox", { name: "Business Travel" }));
     expect(
       (within(panel).getByRole("button", { name: "Mark as business" }) as HTMLButtonElement)
         .disabled,
@@ -314,10 +308,10 @@ describe("Categories tab details", () => {
     const user = userEvent.setup();
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.selectOptions(settingOf("Expenses:Groceries"), "Never business");
+    await user.selectOptions(settingOf("Groceries"), "Never business");
     await user.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(async () => expect(await choiceOf("Groceries")).toBe("auto"));
-    await waitFor(() => expect(document.activeElement).toBe(settingOf("Expenses:Groceries")));
+    await waitFor(() => expect(document.activeElement).toBe(settingOf("Groceries")));
   });
 
   it("says so when a bulk change would change nothing, and focuses the heading", async () => {
@@ -325,7 +319,7 @@ describe("Categories tab details", () => {
     await setCategoryBusiness(repos, [{ account_id: ids["Groceries"], choice: "never" }]);
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.click(screen.getByRole("checkbox", { name: "Pick Expenses:Groceries" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick Groceries" }));
     await user.selectOptions(screen.getByLabelText("Set selected to…"), "Never business");
     expect(await screen.findByText("These categories already have that setting.")).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(heading()));
@@ -335,10 +329,10 @@ describe("Categories tab details", () => {
     const user = userEvent.setup();
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.selectOptions(settingOf("Expenses:Groceries"), "Never business");
+    await user.selectOptions(settingOf("Groceries"), "Never business");
     await waitFor(async () => expect(await choiceOf("Groceries")).toBe("never"));
     await screen.findByRole("button", { name: "Undo" });
-    await user.click(screen.getByRole("checkbox", { name: "Pick Expenses:Groceries" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick Groceries" }));
     await user.selectOptions(screen.getByLabelText("Set selected to…"), "Never business");
     expect(await screen.findByText(/Undo reverts your earlier change/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Undo" }));
@@ -358,17 +352,17 @@ describe("Categories tab details", () => {
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
     expect(screen.queryByRole("columnheader", { name: "Result" })).toBeNull();
-    const paper = settingOf("Expenses:Office Supplies:Paper");
+    const paper = settingOf("Office Supplies:Paper");
     const hint = document.getElementById(paper.getAttribute("aria-describedby") ?? "");
     expect(hint?.textContent).toBe("Automatic: follows Office Supplies (Always Alpha)");
-    expect(settingOf("Expenses:Groceries").getAttribute("aria-describedby")).toBeNull();
+    expect(settingOf("Groceries").getAttribute("aria-describedby")).toBeNull();
   });
 
   it("moves focus to the heading after a bulk change", async () => {
     const user = userEvent.setup();
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.click(screen.getByRole("checkbox", { name: "Pick Expenses:Groceries" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick Groceries" }));
     await user.selectOptions(screen.getByLabelText("Set selected to…"), "Never business");
     await waitFor(async () => expect(await choiceOf("Groceries")).toBe("never"));
     await waitFor(() => expect(document.activeElement).toBe(heading()));
@@ -400,12 +394,12 @@ describe("Categories tab details", () => {
       await gate;
       return real(c);
     });
-    await user.selectOptions(settingOf("Expenses:Groceries"), "Never business");
-    expect(settingOf("Expenses:Groceries").disabled).toBe(true);
-    expect(settingOf("Expenses:Office Supplies").disabled).toBe(true);
+    await user.selectOptions(settingOf("Groceries"), "Never business");
+    expect(settingOf("Groceries").disabled).toBe(true);
+    expect(settingOf("Office Supplies").disabled).toBe(true);
     release();
-    await waitFor(() => expect(settingOf("Expenses:Groceries").disabled).toBe(false));
-    expect(document.activeElement).toBe(settingOf("Expenses:Groceries"));
+    await waitFor(() => expect(settingOf("Groceries").disabled).toBe(false));
+    expect(document.activeElement).toBe(settingOf("Groceries"));
   });
 
   it("reports a save as saved, with Undo, when only the reload fails", async () => {
@@ -413,7 +407,7 @@ describe("Categories tab details", () => {
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
     vi.spyOn(repos.businessFinance, "listCategoryRules").mockRejectedValueOnce(new Error("slow"));
-    await user.selectOptions(settingOf("Expenses:Groceries"), "Never business");
+    await user.selectOptions(settingOf("Groceries"), "Never business");
     expect(
       await screen.findByText(/The change was saved, but the list could not be refreshed/),
     ).toBeTruthy();
@@ -431,7 +425,7 @@ describe("Categories tab details", () => {
     ]);
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.selectOptions(settingOf("Expenses:Office Supplies:Paper"), "Automatic");
+    await user.selectOptions(settingOf("Office Supplies:Paper"), "Automatic");
     expect(
       await screen.findByText("Set Paper to Automatic: follows Office Supplies (Always Alpha)."),
     ).toBeTruthy();
@@ -441,7 +435,7 @@ describe("Categories tab details", () => {
     await addExpense("Old Business Costs", null, true);
     renderTab();
     const panel = await screen.findByRole("region", { name: "Suggested categories" });
-    expect(within(panel).getByText("Expenses:Old Business Costs (closed)")).toBeTruthy();
+    expect(within(panel).getByText("Old Business Costs (closed)")).toBeTruthy();
   });
 
   it("counts only the rows that really changed", async () => {
@@ -449,8 +443,8 @@ describe("Categories tab details", () => {
     await setCategoryBusiness(repos, [{ account_id: ids["Groceries"], choice: "never" }]);
     renderTab();
     await screen.findByRole("table", { name: "Expense categories" });
-    await user.click(screen.getByRole("checkbox", { name: "Pick Expenses:Groceries" }));
-    await user.click(screen.getByRole("checkbox", { name: "Pick Expenses:Office Supplies" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick Groceries" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick Office Supplies" }));
     await user.selectOptions(screen.getByLabelText("Set selected to…"), "Never business");
     expect(await screen.findByText("Set 1 category to Never business.")).toBeTruthy();
   });

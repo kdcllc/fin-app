@@ -59,7 +59,10 @@ describe("fluid page layout", () => {
     }
   });
 
-  it("settings keeps its readable column", () => {
-    expect(readFileSync("src/styles/pages/settings.css", "utf8")).toContain("max-width: 64rem");
+  it("settings keeps its readable column beside the section list", () => {
+    const css = readFileSync("src/styles/pages/settings.css", "utf8");
+    // 80rem = a section list of at most 14rem plus a panel of about 64rem.
+    expect(css).toContain("max-width: 80rem");
+    expect(css).toContain("grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr)");
   });
 });

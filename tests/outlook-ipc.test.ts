@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import {
   OutlookError,
   outlookCancelConnect,
+  outlookCheckConnection,
   outlookConnect,
   outlookDisconnect,
   outlookHasSignIn,
@@ -110,6 +111,16 @@ describe("outlook commands against the shared fixture", () => {
       "subject",
       "to",
     ]);
+  });
+
+  it("outlook_check_connection sends the fixture arguments and returns the account", async () => {
+    invokeMock.mockResolvedValue(C.outlook_check_connection.result);
+    const out = await outlookCheckConnection(
+      C.outlook_check_connection.args.clientId,
+      C.outlook_check_connection.args.connectionId,
+    );
+    expect(out).toEqual(C.outlook_check_connection.result);
+    expect(lastCall()).toEqual(["outlook_check_connection", C.outlook_check_connection.args]);
   });
 
   it("outlook_disconnect and outlook_has_sign_in send connectionId and return the fixture", async () => {

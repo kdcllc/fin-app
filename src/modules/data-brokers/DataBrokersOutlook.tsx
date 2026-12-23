@@ -1,12 +1,13 @@
 /** The Outlook account the letters go from: connect, disconnect, and where to set the app ID. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Card, InlineAlert } from "../../components";
+import { Button, Card, InlineAlert, OutlookAccountTools } from "../../components";
 import {
   connectOutlookAccount,
   loadOutlookSettings,
   outlookDisconnect,
   outlookModuleKey,
   saveOutlookConnection,
+  setOutlookSendAs,
   toOutlookError,
 } from "../../outlook";
 import { loadSettings } from "../../settings";
@@ -16,7 +17,7 @@ export const MODULE_ID = "data-brokers";
 
 export interface ModuleOutlookState {
   clientId: string | null;
-  connection: { address: string; connectionId: string } | null;
+  connection: { address: string; connectionId: string; sendAs: string | null } | null;
 }
 
 export function DataBrokersOutlook({
@@ -51,7 +52,11 @@ export function DataBrokersOutlook({
         clientId: outlook.clientId,
         connection:
           stored && outlook.clientId
-            ? { address: stored.address, connectionId: stored.connectionId }
+            ? {
+                address: stored.address,
+                connectionId: stored.connectionId,
+                sendAs: stored.sendAs ?? null,
+              }
             : null,
       };
     } catch {
@@ -107,6 +112,12 @@ export function DataBrokersOutlook({
     }
   }
 
+  async function saveSendAs(value: string) {
+    if (key === null) return;
+    await setOutlookSendAs(key, value);
+    await reload();
+  }
+
   if (state === null) return null;
   return (
     <Card title="Outlook account">
@@ -126,8 +137,20 @@ export function DataBrokersOutlook({
       ) : (
         <>
           <p>
-            Letters are sent from <strong>{state.connection.address}</strong>.
+            Letters are sent from{" "}
+            <strong>{state.connection.sendAs ?? state.connection.address}</strong>
+            {state.connection.sendAs ? <> (signed in as {state.connection.address})</> : null}.
           </p>
+          {state.clientId !== null && (
+            <OutlookAccountTools
+              clientId={state.clientId}
+              connectionId={state.connection.connectionId}
+              address={state.connection.address}
+              sendAs={state.connection.sendAs}
+              onSaveSendAs={saveSendAs}
+              disabled={busy || readOnly === true}
+            />
+          )}
           {needsReadSignIn === true && (
             <>
               <p>Sign in again so fin-app can read broker replies.</p>

@@ -47,7 +47,8 @@ import { UnlockScreen } from "./pages/security/UnlockScreen";
 import { ensureUnlocked, lockReasonText } from "./pages/security/security-flow";
 import { useIdleActivity } from "./pages/security/use-idle-activity";
 import { SharedBookGate } from "./SharedBookGate";
-import { SharedStatusBar } from "./SharedStatusBar";
+import { SharedStatusAlerts, SharedStatusPanel } from "./SharedStatusBar";
+import { hasSharedAlerts, useSharedBookStatus } from "./shared-book-status";
 import { BookReadOnlyContext } from "./book-access";
 import { AccountChangesContext } from "./account-changes";
 import {
@@ -875,6 +876,7 @@ function CorePinnedPage({
   focusChangeSetId,
   onOpenPage = () => {},
   params = null,
+  onModuleChanged,
   active = true,
 }: PinnedPageProps & { pageId: CorePageId }) {
   switch (pageId) {
@@ -890,6 +892,7 @@ function CorePinnedPage({
           repos={repos}
           bookOpenPath={openPath ?? null}
           onOpenPage={onOpenPage}
+          onModuleChanged={onModuleChanged}
           params={params}
         />
       );
@@ -956,6 +959,38 @@ function PinnedPage(props: PinnedPageProps) {
   const Page = modulePage.component;
   return (
     <Page repos={repos} onOpenPage={onOpenPage} params={params} onModuleChanged={onModuleChanged} />
+  );
+}
+
+interface ModuleTabPageProps {
+  pageId: PageId;
+  repos: Repositories;
+  params: PageParams | null;
+  onOpenPage: OpenPage;
+  onModuleChanged: () => void;
+  onCloseTab: () => void;
+}
+
+/** A module page in its own closable tab; nothing when the page's module is gone. */
+function ModuleTabPage({
+  pageId,
+  repos,
+  params,
+  onOpenPage,
+  onModuleChanged,
+  onCloseTab,
+}: ModuleTabPageProps) {
+  const modulePage = findModulePage(INSTALLED_MODULES, pageId);
+  if (modulePage === null) return null;
+  const Page = modulePage.component;
+  return (
+    <Page
+      repos={repos}
+      onOpenPage={onOpenPage}
+      params={params}
+      onModuleChanged={onModuleChanged}
+      onCloseTab={onCloseTab}
+    />
   );
 }
 
@@ -1137,6 +1172,14 @@ function ReadyShell({
   const [liveSharedState, setLiveSharedState] = useState<SharedBookStatus["state"] | undefined>(
     undefined,
   );
+  const handleSharedStatusChange = useCallback(
+    (next: SharedBookStatus) => setLiveSharedState(next.state),
+    [],
+  );
+  const shared = useSharedBookStatus(
+    sharedStatus?.mode === "shared" ? sharedStatus : null,
+    handleSharedStatusChange,
+  );
   const sharedState = liveSharedState !== undefined ? liveSharedState : sharedStatus?.state;
   const bookReadOnly =
     localReadOnlyReason !== null || sharedState === "read_only" || sharedState === "lock_lost";
@@ -1158,6 +1201,21 @@ function ReadyShell({
           ? { type: "openRegister", accountId: params.accountId, transactionId }
           : { type: "openRegister", accountId: params.accountId },
       );
+      return;
+    }
+    // A module page asked for its own tab (for example one invoice): one tab per key.
+    const inTab = params?.openInTab as { key?: unknown; label?: unknown } | undefined;
+    if (inTab !== undefined && typeof inTab.key === "string" && typeof inTab.label === "string") {
+      const rest = Object.fromEntries(
+        Object.entries(params ?? {}).filter(([name]) => name !== "openInTab"),
+      );
+      dispatch({
+        type: "openPageTab",
+        pageId: resolvePageId(pageId),
+        key: inTab.key,
+        label: inTab.label,
+        params: rest,
+      });
       return;
     }
     setPageParams(params ?? null);
@@ -1231,20 +1289,18 @@ function ReadyShell({
           onToggleCollapsed={() => setCollapsed((c) => !c)}
           onOpenSearch={openPalette}
           activeModuleIds={activeModuleIds}
+          footer={
+            shared !== null ? <SharedStatusPanel shared={shared} collapsed={collapsed} /> : null
+          }
         />
         <main className="shell-main" id="main-content" tabIndex={-1}>
-          {(sharedStatus?.mode === "shared" ||
+          {((shared !== null && hasSharedAlerts(shared)) ||
             localReadOnlyReason !== null ||
             backupNotice !== null ||
             updateNotice !== null ||
             archiveNotice !== null) && (
             <div className="shell-banners">
-              {sharedStatus?.mode === "shared" && (
-                <SharedStatusBar
-                  initialStatus={sharedStatus}
-                  onStatusChange={(next) => setLiveSharedState(next.state)}
-                />
-              )}
+              {shared !== null && <SharedStatusAlerts shared={shared} />}
               {localReadOnlyReason !== null && (
                 <InlineAlert tone="warning">
                   <p>
@@ -1340,6 +1396,15 @@ function ReadyShell({
                       onOpenPage={openPage}
                       params={pageParams}
                       onModuleChanged={refreshModules}
+                    />
+                  ) : tab.kind === "pageTab" ? (
+                    <ModuleTabPage
+                      pageId={tab.pageId ?? "dashboard"}
+                      repos={repos}
+                      params={tab.params ?? null}
+                      onOpenPage={openPage}
+                      onModuleChanged={refreshModules}
+                      onCloseTab={() => requestClose(tab.id)}
                     />
                   ) : tab.kind === "register" ? (
                     <RegisterPage

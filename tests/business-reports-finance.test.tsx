@@ -513,11 +513,10 @@ describe("Expenses tab", () => {
 
   it("changes a category from its row; totals follow and Undo restores them", async () => {
     await openExpenses();
-    const select = () =>
-      screen.getByRole("combobox", { name: "Business setting for Expenses:Supplies" });
+    const select = () => screen.getByRole("combobox", { name: "Business setting for Supplies" });
     await userEvent.selectOptions(select(), "Never business");
     await waitFor(() => expect(screen.getByText(/Total expenses/).textContent).toContain("$60.00"));
-    expect(screen.getByText("Set Expenses:Supplies to Never business.")).toBeTruthy();
+    expect(screen.getByText("Set Supplies to Never business.")).toBeTruthy();
     expect((await listCategoryBusiness(repos)).find((r) => r.name === "Supplies")?.choice).toBe(
       "never",
     );
@@ -537,10 +536,10 @@ describe("Expenses tab", () => {
     }
     const paper = within(table).getByText("Paper Co").closest("tr") as HTMLElement;
     expect(paper.textContent).toContain("By account");
-    const software = within(table).getByText("Expenses:Software").closest("tr") as HTMLElement;
+    const software = within(table).getByText("Software").closest("tr") as HTMLElement;
     expect(software.textContent).toContain("Chosen");
     await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Business setting for Expenses:Supplies" }),
+      screen.getByRole("combobox", { name: "Business setting for Supplies" }),
       "Always Alpha",
     );
     await waitFor(() =>
@@ -563,15 +562,13 @@ describe("Expenses tab", () => {
     const before = names();
     expect(before.length).toBeGreaterThan(1);
     await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Business setting for Expenses:Supplies" }),
+      screen.getByRole("combobox", { name: "Business setting for Supplies" }),
       "Never business",
     );
     await waitFor(() =>
-      expect(
-        screen.queryByRole("combobox", { name: "Business setting for Expenses:Supplies" }),
-      ).toBeNull(),
+      expect(screen.queryByRole("combobox", { name: "Business setting for Supplies" })).toBeNull(),
     );
-    const next = before[before.indexOf("Business setting for Expenses:Supplies") + 1];
+    const next = before[before.indexOf("Business setting for Supplies") + 1];
     await waitFor(() =>
       expect(document.activeElement?.getAttribute("aria-label")).toBe(next ?? "By category"),
     );
@@ -584,14 +581,10 @@ describe("Expenses tab", () => {
     await txn("2026-05-03", tiny, bank, 100);
     await openExpenses();
     const rows = screen.getAllByRole("combobox", { name: /^Business setting for / });
-    expect(rows[rows.length - 1].getAttribute("aria-label")).toBe(
-      "Business setting for Expenses:Zeta",
-    );
+    expect(rows[rows.length - 1].getAttribute("aria-label")).toBe("Business setting for Zeta");
     await userEvent.selectOptions(rows[rows.length - 1], "Never business");
     await waitFor(() =>
-      expect(
-        screen.queryByRole("combobox", { name: "Business setting for Expenses:Zeta" }),
-      ).toBeNull(),
+      expect(screen.queryByRole("combobox", { name: "Business setting for Zeta" })).toBeNull(),
     );
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("heading", { name: "By category" })),
@@ -600,7 +593,7 @@ describe("Expenses tab", () => {
 
   it("puts focus back on the row's Select after Undo", async () => {
     await openExpenses();
-    const name = "Business setting for Expenses:Supplies";
+    const name = "Business setting for Supplies";
     await userEvent.selectOptions(screen.getByRole("combobox", { name }), "Never business");
     await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() =>
@@ -647,7 +640,7 @@ describe("Expenses tab", () => {
     await setCategoryBusiness(repos, [{ account_id: supplies.account_id, choice: biz }]);
     await openExpenses();
     const select = screen.getByRole("combobox", {
-      name: "Business setting for Expenses:Supplies:Stamps",
+      name: "Business setting for Supplies:Stamps",
     });
     const hint = document.getElementById(select.getAttribute("aria-describedby") ?? "");
     expect(hint?.textContent).toBe("Automatic: follows Supplies (Always Alpha)");
@@ -661,7 +654,7 @@ describe("Expenses tab", () => {
     );
     await userEvent.click(await screen.findByRole("tab", { name: "Expenses" }));
     const select = (await screen.findByRole("combobox", {
-      name: "Business setting for Expenses:Supplies",
+      name: "Business setting for Supplies",
     })) as HTMLSelectElement;
     expect(select.disabled).toBe(true);
     expect(select.title).toBe("This book is read-only.");

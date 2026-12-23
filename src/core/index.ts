@@ -82,6 +82,7 @@ import {
   createBusinessOutlookRepo,
   type BusinessOutlookRepo,
 } from "./repositories/business-outlook";
+import { createPrivacyDataRepo, type PrivacyDataRepo } from "./repositories/privacy-data";
 import { createPrivacyOutlookRepo, type PrivacyOutlookRepo } from "./repositories/privacy-outlook";
 import { createPrivacyMembersRepo, type PrivacyMembersRepo } from "./repositories/privacy-members";
 import {
@@ -389,6 +390,7 @@ export { createBusinessFinanceRepo } from "./repositories/business-finance";
 export * from "./business-parse";
 export * from "./businesses";
 export * from "./invoice-numbering";
+export { parseAddressLine, stateCode } from "./data-broker-address";
 export * from "./invoice-math";
 export * from "./invoices";
 export * from "./invoice-matching";
@@ -454,6 +456,8 @@ export {
   type ReplyModel,
 } from "./data-broker-replies";
 export { dueFollowups, sendFollowups, type DueFollowup } from "./data-broker-followups";
+export type { PrivacyDataRepo } from "./repositories/privacy-data";
+export { isModuleOff, moduleOffKey, setModuleOff } from "./module-switch";
 export type { PrivacyOutlookConnection, PrivacyOutlookRepo } from "./repositories/privacy-outlook";
 export {
   DEFAULT_RESPONSE_DAYS,
@@ -487,15 +491,18 @@ export {
   brokerForHost,
   matchHit,
   queriesFor,
+  UNLISTED_PREFIX,
   runSightings,
   type SearchHit,
   type SearchPort,
   type SearchResult,
+  type SentQuery,
   type SightingsReport,
 } from "./data-broker-sightings";
 export {
   SIGHTING_LABELS,
   SIGHTING_STATUSES,
+  type DismissedSighting,
   type PrivacySearch,
   type PrivacySighting,
   type PrivacySightingInput,
@@ -1134,6 +1141,7 @@ export interface Repositories {
   privacyReplies: PrivacyRepliesRepo;
   privacyOutlook: PrivacyOutlookRepo;
   privacySightings: PrivacySightingsRepo;
+  privacyData: PrivacyDataRepo;
   bookSettings: BookSettingsRepo;
   payments: PaymentsRepo;
   quickbooks: QuickbooksRepo;
@@ -1199,6 +1207,7 @@ export function createRepositories(db: Database): Repositories {
       privacyReplies: createPrivacyRepliesRepo(database),
       privacyOutlook: createPrivacyOutlookRepo(database),
       privacySightings: createPrivacySightingsRepo(database),
+      privacyData: createPrivacyDataRepo(database),
       bookSettings: createBookSettingsRepo(database),
       payments: createPaymentsRepo(database, ledger),
       quickbooks: createQuickbooksRepo(database),

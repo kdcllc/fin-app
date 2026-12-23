@@ -10,13 +10,16 @@ import { InvoicesPage } from "../../pages/business/InvoicesPage";
 import { ReceivablesPage } from "../../pages/business/ReceivablesPage";
 import { TimeLogPage } from "../../pages/business/TimeLogPage";
 
-export function InvoicesModulePage({ repos, onOpenPage, params }: ModulePageProps) {
+export function InvoicesModulePage({ repos, onOpenPage, params, onCloseTab }: ModulePageProps) {
   const invoiceId = params?.invoiceId;
+  const businessId = params?.businessId;
   return (
     <InvoicesPage
       repos={repos}
       onOpenPage={onOpenPage}
       focusInvoiceId={typeof invoiceId === "number" ? invoiceId : null}
+      tabBusinessId={typeof businessId === "number" ? businessId : null}
+      onCloseTab={onCloseTab}
     />
   );
 }

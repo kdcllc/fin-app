@@ -94,6 +94,11 @@ const byTotalThenLabel = (
 ): number => b.total_cents - a.total_cents || a.label.localeCompare(b.label);
 
 /** Full account path ("Root:Parent:Name") for every account id. */
+/**
+ * Account labels for the business reports and category lists: the path from the top category
+ * down, without the system root ("Expenses", "Income"), which every row would repeat; the
+ * report's own section already says which side a row is on. A root account itself keeps its name.
+ */
 async function accountPaths(repos: Repositories): Promise<Map<number, string>> {
   const accounts = await repos.ledger.listAccounts();
   const byId = new Map(accounts.map((a) => [a.id, a]));
@@ -104,6 +109,7 @@ async function accountPaths(repos: Repositories): Promise<Map<number, string>> {
     let current: typeof account | undefined = account;
     while (current && !seen.has(current.id)) {
       seen.add(current.id);
+      if (current !== account && current.system_role?.startsWith("root_")) break;
       names.unshift(current.name);
       current = current.parent_id === null ? undefined : byId.get(current.parent_id);
     }

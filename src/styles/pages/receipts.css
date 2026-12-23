@@ -186,6 +186,25 @@
   justify-content: flex-end;
 }
 
+/* Receipt detail in a dialog over the grid */
+.ui-dialog.receipts-dialog {
+  width: min(48rem, calc(100vw - var(--space-6)));
+  max-width: min(48rem, calc(100vw - var(--space-6)));
+  max-height: calc(100vh - var(--space-6));
+}
+
+.receipts-dialog .ui-dialog__title {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.receipts-detail[data-in-dialog] {
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
 /* Split a multi-receipt scan */
 .receipt-split {
   width: min(52rem, 92vw);

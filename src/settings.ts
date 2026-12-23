@@ -26,6 +26,8 @@ export interface OutlookConnection {
   connectionId: string;
   address: string;
   name: string | null;
+  /** Alias of the account to send as; absent or null sends as the account itself. */
+  sendAs?: string | null;
 }
 
 /** Outlook sending settings; read and written by `src/outlook.ts` under the `outlook` key. */

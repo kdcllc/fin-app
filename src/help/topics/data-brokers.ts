@@ -42,7 +42,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "Set your state of residence first in **Settings → Data brokers**. No letters are built without it.",
-          "Open **Letters** to connect Outlook. The application (client) ID is set in **Business settings**, on the **Email** tab; enter it there first, then come back and click **Connect Outlook**.",
+          "Open **Letters** to connect Outlook. The application (client) ID is set in **Business settings**, on the **Email** tab; enter it there first, then come back and click **Connect Outlook**. To send the letters from an alias of that account (a second address of the same Microsoft account), enter it in **Send as (alias)** and click **Save**; add the alias to the Microsoft account first. **Test connection** checks the sign-in without sending, and **Send test email** sends a test from the alias to your own address, or to the address typed in **Send test email to**.",
           "Microsoft shows what fin-app asks for: to send mail as you, to read your mail so replies can be found, and to sign you in. Read the list before you accept.",
           "Read each letter before it is sent; **Letters** shows every one.",
           "Click **Send**. It asks you to confirm the recipients first.",
@@ -62,6 +62,15 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
           "Only the Inbox is read. If a broker's answer went to Junk, look there yourself.",
           "If **Replies** asks you to **Sign in again**, do so once: this sign-in also lets fin-app read mail. A work or school Microsoft account may need Mail.Read added to the app registration first.",
           "Replies from brokers appear under **Replies**, with the person and broker they belong to. A reply that could not be tied to one letter appears under **Not matched to a letter**; click **Mark handled** when you have dealt with a reply.",
+        ],
+      },
+      { kind: "heading", text: "Turn off or delete" },
+      {
+        kind: "steps",
+        items: [
+          "Open **Settings → Data brokers** and scroll to **Turn off or delete**.",
+          "**Turn off Data brokers** hides the Privacy pages and stops Sightings. Nothing is deleted; **Turn on Data brokers** brings everything back.",
+          "**Delete all Data brokers data…** makes a backup, then removes family members, letters, replies, sightings, this module's Outlook sign-in and the Tavily key. Type DELETE to confirm. Business email is not touched.",
         ],
       },
       { kind: "heading", text: "What each category means" },
@@ -95,7 +104,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Sightings (optional)" },
       {
         kind: "text",
-        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name, city and state, and nothing else. Children and dependents (Guardian) and people marked Skipped are never searched.",
+        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name and each of their other names (such as a maiden name), with their city and state, and nothing else. The full name gets four searches (one of them worded like a people-search listing: name, city and state followed by “phone address age relatives”) and each other name one, by name and state. Children and dependents (Guardian) and people marked Skipped are never searched.",
       },
       {
         kind: "steps",
@@ -104,6 +113,9 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
           "Click **Turn on sightings** and read the notice: it says what is sent and to whom. Confirm to turn it on. **Turn off sightings** stops it again.",
           "Open **Sightings** and click **Search now**. Searches run only when you click it, never by themselves.",
           "Each listing found on a registered broker's site is saved as its address and a label (Possible, Likely or Confirmed), shown as plain text. fin-app asks Tavily for the found pages' text only to judge whether a listing is the person, and never keeps that text: only the address and the label are saved. Click **Open listing** to visit it; it asks first.",
+          "After **Search now**, **Searches sent to Tavily** lists every search: the person, the exact search text, whether it covered the whole web or only people-search sites, how many results came back (**Returned**, at most 10), how many were on a known data broker's site (**On broker sites**) and how many became listings (**Kept**). A page is kept when it names the person, unless the age on it is more than two years off; the same page found by several searches is one listing.",
+          "Broker sites often block page reading, so fin-app judges results by the title and snippet the search engine returns. A result on a site that is not on fin-app's broker list is shown as **Unlisted site (possible data broker)** when its title and snippet name the person, read like a people-search listing (phone, address, age, relatives, public records…) and show one more detail such as the city or age.",
+          "If a listing is someone else, click **Not this person**. It moves to **Marked not this person** under the person, and later searches skip it. **Undo** in the message, or **Restore** in that list, puts it back.",
           "A listing is **Seen** when found. After a letter was sent to that broker, a listing that two searches in a row no longer find is marked **Gone** (only a label; nothing else changes), and **Back** if a later search finds it again. A Possible listing is never marked Gone.",
           "A search that ends with a Tavily problem, such as no searches left or a key that was not accepted, says so in a sentence and stops.",
         ],

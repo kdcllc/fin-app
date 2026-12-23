@@ -1,6 +1,6 @@
 /** Tracks which modules are active for the open book. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Repositories } from "../core";
+import { isModuleOff, type Repositories } from "../core";
 import { INSTALLED_MODULES } from "./installed";
 import type { AppModule } from "./types";
 
@@ -38,6 +38,7 @@ export function useActiveModules(
       const results = await Promise.all(
         modules.map(async (m) => {
           try {
+            if (await isModuleOff(repos.bookSettings, m.id)) return null;
             return (await m.isActive(repos)) ? m.id : null;
           } catch {
             return null;

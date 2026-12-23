@@ -44,7 +44,16 @@ vi.mock("../src/SharedBookGate", () => ({
     </button>
   ),
 }));
-vi.mock("../src/SharedStatusBar", () => ({ SharedStatusBar: () => null }));
+vi.mock("../src/SharedStatusBar", () => ({
+  SharedStatusBar: () => null,
+  SharedStatusPanel: () => null,
+  SharedStatusAlerts: () => null,
+}));
+vi.mock("../src/shared-book-status", () => ({
+  STATUS_POLL_MS: 15_000,
+  useSharedBookStatus: () => null,
+  hasSharedAlerts: () => false,
+}));
 vi.mock("../src/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),

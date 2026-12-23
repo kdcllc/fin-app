@@ -82,3 +82,43 @@
 .data-brokers-choice {
   display: block;
 }
+
+.data-brokers-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.data-brokers-marked {
+  margin-top: var(--space-3);
+}
+
+.data-brokers-marked summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+}
+
+.data-brokers-sent summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-medium);
+}
+
+.data-brokers-sent table {
+  margin-top: var(--space-2);
+}
+
+.data-brokers-sent code {
+  overflow-wrap: anywhere;
+}
+
+.data-brokers-sent__num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-brokers-sent__note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

@@ -1,7 +1,7 @@
 ---
 name: test-writer
 description: Coverage-obsessed test writer for fin-app. Launch for the dedicated test task of a goal, with the list of implemented modules/functions. Writes outcome-verifying tests with all external services mocked.
-model: sonnet
+model: claude-sonnet-5-5
 effort: medium
 ---
 

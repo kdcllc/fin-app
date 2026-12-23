@@ -153,9 +153,11 @@ describe("businessProfitLoss", () => {
     });
     expect(r.income_cents).toBe(158500);
     expect(r.expenses.map((c) => [c.label, c.total_cents, c.transaction_count])).toEqual([
-      [`${expRoot}:Supplies`, 8000, 2],
-      [`${expRoot}:Software`, 6000, 1],
+      ["Supplies", 8000, 2],
+      ["Software", 6000, 1],
     ]);
+    // Labels start at the top category, never at the system root.
+    expect(r.expenses.some((c) => c.label.startsWith(`${expRoot}:`))).toBe(false);
     expect(r.expense_cents).toBe(14000);
     expect(r.profit_cents).toBe(144500);
     expect(r.sales_tax_cents).toBe(8000);

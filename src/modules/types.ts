@@ -16,6 +16,11 @@ export interface ModulePageProps {
   params: PageParams | null;
   /** Asks the shell to re-check which modules are active. */
   onModuleChanged: () => void;
+  /**
+   * Set when the page is shown in its own closable tab (opened with `params.openInTab`); closes
+   * that tab. A page opened with `openInTab: { key, label }` gets a tab per key.
+   */
+  onCloseTab?: () => void;
 }
 
 export interface ModulePage {
@@ -30,6 +35,8 @@ export interface ModulePage {
 export interface ModuleSlotProps {
   repos: Repositories | undefined;
   onOpenPage?: OpenPage;
+  /** Asks the shell to re-check which modules are active (settings sections that switch a module). */
+  onModuleChanged?: () => void;
 }
 
 export interface ModuleSettingsSection {

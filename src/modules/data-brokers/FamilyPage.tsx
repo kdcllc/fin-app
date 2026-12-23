@@ -12,6 +12,7 @@ import {
 } from "../../components";
 import {
   CONSENTS,
+  parseAddressLine,
   type DataBrokerAddress,
   type DataBrokerConsent,
   type PrivacyMember,
@@ -50,27 +51,6 @@ function addressLine(a: DataBrokerAddress): string {
     .join(", ");
 }
 
-function parseAddress(line: string): DataBrokerAddress {
-  const parts = line.split(",").map((p) => p.trim());
-  if (parts.length === 2) {
-    return { city: parts[0] ?? "", state: parts[1] ?? "", street: null, postal_code: null };
-  }
-  if (parts.length === 3) {
-    return {
-      street: parts[0] ?? "",
-      city: parts[1] ?? "",
-      state: parts[2] ?? "",
-      postal_code: null,
-    };
-  }
-  return {
-    street: parts[0] ?? "",
-    city: parts[1] ?? "",
-    state: parts[2] ?? "",
-    postal_code: parts[3] ?? null,
-  };
-}
-
 function toDraft(m: PrivacyMember): Draft {
   return {
     full_name: m.full_name,
@@ -84,13 +64,21 @@ function toDraft(m: PrivacyMember): Draft {
   };
 }
 
+/** Thrown by `toInput` for an address line it cannot read; shown under the Addresses field. */
+class AddressLineError extends Error {}
+
 function toInput(d: Draft): PrivacyMemberInput {
   const year = d.birth_year.trim();
+  const addresses = lines(d.addresses).map((text, i) => {
+    const r = parseAddressLine(text, i + 1);
+    if ("error" in r) throw new AddressLineError(`member.addresses: ${r.error}`);
+    return r.address;
+  });
   return {
     full_name: d.full_name.trim(),
     other_names: lines(d.other_names),
     birth_year: year === "" ? null : Number(year),
-    addresses: lines(d.addresses).map(parseAddress),
+    addresses,
     phones: lines(d.phones),
     emails: lines(d.emails),
     relatives: lines(d.relatives),
@@ -211,7 +199,7 @@ export function FamilyPage({ repos, onModuleChanged }: ModulePageProps) {
             </Field>
             <Field
               label="Addresses"
-              hint="One per line: street, city, state, postal code."
+              hint="One per line, for example 42 Birch Lane, Oakmere, WA 99999. City and state are needed; street and ZIP code are optional. The state can be a code or a full name."
               error={fieldError("addresses")}
             >
               <textarea

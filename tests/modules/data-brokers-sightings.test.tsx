@@ -107,7 +107,9 @@ describe("Settings: Sightings section", () => {
 
     const dialog = await screen.findByRole("dialog");
     const text = within(dialog).getByText(/Tavily, an outside search service/).textContent ?? "";
-    expect(text).toMatch(/name, city and state of consenting adults/);
+    expect(text).toMatch(
+      /names \(the full name and any other names\), city and state of consenting adults/,
+    );
     expect(text).toMatch(/Nothing is sent for children or for people marked Skipped/);
     expect(text).toMatch(/only when you press Search now/);
     expect((await t.repos.privacySettings.sightings()).enabled).toBe(false);
@@ -165,6 +167,19 @@ describe("Sightings page", () => {
     expect(calls).toBeGreaterThan(0);
     expect(await screen.findByText(/Last searched/)).toBeTruthy();
     expect(h.search.mock.calls.length).toBe(calls);
+    // Every search sent is listed with its exact text.
+    expect(screen.getByText(`Searches sent to Tavily (${calls})`)).toBeTruthy();
+    const sent = screen.getByRole("table", { name: "Searches sent" });
+    const texts = within(sent)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.querySelector("code")?.textContent);
+    expect(texts).toEqual(h.search.mock.calls.map((c) => c[0]));
+    expect(within(sent).getAllByText("Whole web")).toHaveLength(3);
+    expect(within(sent).getAllByText(/people-search sites/)).toHaveLength(1);
+    for (const header of ["Returned", "On broker sites", "Kept"]) {
+      expect(within(sent).getByRole("columnheader", { name: header })).toBeTruthy();
+    }
   });
 
   it("disables the button while a pass runs", async () => {
@@ -213,6 +228,46 @@ describe("Sightings page", () => {
     }
     expect(searchErrorText(new Error("sightings_off"))).toMatch(/off/);
     expect(searchErrorText({ code: "offline" })).toMatch(/internet/);
+  });
+
+  it("Not this person moves a listing to the marked list; Undo and Restore put it back", async () => {
+    const m = await addAdult();
+    await turnOn();
+    await t.repos.privacySightings.upsertSeen(
+      {
+        member_id: m.id,
+        broker_id: "spokeo",
+        url: "https://spokeo.test/p/7",
+        label: "possible",
+        status: "seen",
+      },
+      "2026-12-02T00:00:00Z",
+    );
+    const user = userEvent.setup();
+    render(<SightingsPage {...props()} />);
+    const notMe = /^Not this person: remove the listing on spokeo\.test/;
+    await user.click(await screen.findByRole("button", { name: notMe }));
+    expect(await screen.findByText(/as not this person\. Later searches skip it\./)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Open listing on spokeo.test" })).toBeNull(),
+    );
+    expect(screen.getByText("Marked not this person (1)")).toBeTruthy();
+    expect(
+      (await t.repos.privacySightings.dismissedUrls(m.id)).has("https://spokeo.test/p/7"),
+    ).toBe(true);
+
+    // Undo in the notice puts it back at once.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: "Open listing on spokeo.test" })).toBeTruthy();
+    expect(screen.queryByText(/Marked not this person \(/)).toBeNull();
+
+    // Restore from the marked list works later too.
+    await user.click(screen.getByRole("button", { name: notMe }));
+    await screen.findByText("Marked not this person (1)");
+    await user.click(screen.getByText("Marked not this person (1)"));
+    await user.click(screen.getByRole("button", { name: /^Restore the listing on spokeo\.test/ }));
+    expect(await screen.findByRole("button", { name: "Open listing on spokeo.test" })).toBeTruthy();
+    expect((await t.repos.privacySightings.dismissedUrls(m.id)).size).toBe(0);
   });
 
   it("renders status, label and host as text and opens a link only after confirming", async () => {

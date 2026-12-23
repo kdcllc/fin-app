@@ -33,6 +33,10 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
+        text: "To keep your existing invoice numbers going, open **Invoices & estimates**, click **Match my existing invoice numbers**, type your most recent number (for example INV-2026-0042) and its date, then click **Use this pattern and continue from 43**. **What the tokens mean** lists {YYYY}, {YY}, {MM}, {CUST} and {SEQ:n}.",
+      },
+      {
+        kind: "text",
         text: "Business settings has a **Categories** tab too. It appears once the business is saved. It decides which spending categories count as business. See Business categories.",
       },
       {
@@ -76,6 +80,10 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
           "Click **Send**. A review window opens with the customer's billing emails in **To** (add more, separated by commas), the subject, the message and the PDF. With an Outlook account connected in **Business settings**, **Email** tab, **Send** sends it and marks the invoice sent. Otherwise **Open in mail program** opens a draft; attach the PDF yourself, then click **Mark sent**.",
         ],
       },
+      {
+        kind: "text",
+        text: "Clicking an invoice in the list opens it in its own tab, like an account register, so the list keeps its filters. Each invoice gets one tab; **Back to invoices** or the tab's close button closes it. The **Lines** table ends with the total quantity and amount.",
+      },
       { kind: "heading", text: "Get paid" },
       {
         kind: "text",
@@ -115,7 +123,11 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "To send with Outlook, open **Business settings**, choose the business, open the **Email** tab, enter the application (client) ID and click **Connect Outlook…**. Click **Send test email** to check the connection: it sends a short email to your own address. The ID, the account and the sign-in are saved in the book, so every computer that opens the book can send without signing in again; anyone who can open or copy the book file can send as that account until you click **Disconnect**.",
+        text: "To send with Outlook, open **Business settings**, choose the business, open the **Email** tab, enter the application (client) ID and click **Connect Outlook…**. Click **Test connection** to check the sign-in without sending anything, or **Send test email** to send a short email to your own address, or type another address in **Send test email to** first. To send from an alias of the account (a second address of the same Microsoft account), enter it in **Send as (alias)** and click **Save**; add the alias to the Microsoft account first, and leave the field blank to send as the account itself. The test email then goes out from the alias, so check that it shows the alias as the sender. The ID, the account and the sign-in are saved in the book, so every computer that opens the book can send without signing in again; anyone who can open or copy the book file can send as that account until you click **Disconnect**.",
+      },
+      {
+        kind: "text",
+        text: "The **Email** tab also lists the **Email templates** for invoices, reminders and estimates, each marked **Default** or **Customized**. Double-click one (or select it and press Enter, or click **Edit**) to change its subject and text. Buttons such as **{customer}** and **{total}** insert a placeholder, and the **Preview** beside them shows the email filled with sample values. Click **Done**, then **Save business**. A blank field uses the default.",
       },
       {
         kind: "note",
@@ -178,7 +190,7 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
           "If one page holds several receipts, click **Several receipts on this page** and drag a box around each receipt, or click **Side by side** or **Top and bottom**. When the app can tell the receipts apart from their text, the boxes are already drawn (also for a one-page PDF), and **Suggest boxes** draws them again. Each box is saved as its own receipt with only the text inside it. Click **One receipt on this page** to remove the boxes.",
           "A photo (JPG or PNG) of several receipts opens the same window when the receipts can be told apart, and each box is saved as its own picture.",
           "Already added a scan or photo that holds several receipts? Select it and click **Split into Several Receipts…**. The receipts you mark replace it in the list; the original file stays in the folder. Unlink the receipt from its transaction first.",
-          "Click a receipt to check those details against the file. Add the business purpose in **Notes**, then click **Save Receipt**. The file is renamed to match, for example **2026-04-02 Blue Heron Cafe.pdf**: the date, then the payee (or the merchant when no payee is set). A changed business or year moves it to that folder.",
+          "Click a receipt, or its **Edit** button, to open it in a window over the list and check those details against the file. Add the business purpose in **Notes**, then click **Save Receipt**. The file is renamed to match, for example **2026-04-02 Blue Heron Cafe.pdf**: the date, then the payee (or the merchant when no payee is set). A changed business or year moves it to that folder.",
         ],
       },
       {
@@ -254,6 +266,19 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "text",
         text: "A payment split between categories is decided line by line. One part can be business while another is personal.",
+      },
+      { kind: "heading", text: "Getting a new category into the business reports" },
+      {
+        kind: "steps",
+        items: [
+          "Open **Business settings**, **Categories** tab, and add the category or click it to edit.",
+          "Set **Purpose** to the business. A **Tax line** alone does not do it: with Purpose set to **Personal**, the tax line is a personal one and the category stays out of the business reports.",
+          "Pick the **Tax line** from the business's tax form, then save. Spending in the category for the report's year then shows in **Profit & loss**, **Expenses** and **Tax**.",
+        ],
+      },
+      {
+        kind: "text",
+        text: "The reports name a category by its path without the top-level Expenses or Income, for example **Office supplies:Paper**.",
       },
       { kind: "heading", text: "Where to change it" },
       {

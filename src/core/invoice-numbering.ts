@@ -157,3 +157,115 @@ export function nextNumberPreview(
     customerExternalId: customer?.external_id ?? null,
   });
 }
+
+/** A number pattern worked out from one existing number (see `suggestNumberPattern`). */
+export interface NumberPatternSuggestion {
+  pattern: string;
+  /** The counter after the example's: the next number to issue. */
+  next_seq: number;
+  /** The number the pattern gives with `next_seq` on the example's date. */
+  next_number: string;
+  /** Plain-language notes on what the pattern keeps and what it changes. */
+  notes: string[];
+}
+
+/**
+ * Work out a number pattern from an existing invoice number and its date (ISO yyyy-mm-dd): the
+ * last run of digits is the counter `{SEQ:n}` (n = its digits, so leading zeros stay); the
+ * date's four-digit year becomes `{YYYY}`, also when the counter is glued to it (20260042); a
+ * two-digit year `{YY}` and a month `{MM}` right after the year are recognised; the rest stays
+ * as typed. Returns an error when the number has no digits or uses braces.
+ */
+export function suggestNumberPattern(
+  example: string,
+  date: string,
+): NumberPatternSuggestion | { error: string } {
+  const text = example.trim();
+  if (text === "") return { error: "Type one of your existing invoice numbers." };
+  if (/[{}]/.test(text)) return { error: "The number cannot contain { or }." };
+  let parts: { year: string; month: string };
+  try {
+    parts = dateParts(date);
+  } catch {
+    return { error: "Enter the date of that invoice." };
+  }
+  const yy = parts.year.slice(2);
+  const runs = text.match(/\d+|\D+/g) ?? [];
+  let seqIndex = -1;
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    if (/^\d/.test(runs[i])) {
+      seqIndex = i;
+      break;
+    }
+  }
+  if (seqIndex < 0) return { error: "The number needs digits for its counter, e.g. INV-0042." };
+
+  const out: string[] = [];
+  let yearSeen = false;
+  let lastWasYear = false;
+  const pushYear = (token: "{YYYY}" | "{YY}") => {
+    out.push(token);
+    yearSeen = true;
+    lastWasYear = true;
+  };
+  for (let i = 0; i < seqIndex; i += 1) {
+    const run = runs[i];
+    if (!/^\d/.test(run)) {
+      out.push(run);
+      // One separator between the year and the month still counts as "right after".
+      if (run.length > 1) lastWasYear = false;
+      continue;
+    }
+    if (!yearSeen && run === parts.year) pushYear("{YYYY}");
+    else if (!yearSeen && run === yy) pushYear("{YY}");
+    else if (lastWasYear && run === parts.month) {
+      out.push("{MM}");
+      lastWasYear = false;
+    } else {
+      out.push(run);
+      lastWasYear = false;
+    }
+  }
+
+  let seqText = runs[seqIndex];
+  if (!yearSeen && seqText.length > 4 && seqText.startsWith(parts.year)) {
+    pushYear("{YYYY}");
+    seqText = seqText.slice(4);
+    if (seqText.length > 4 && seqText.startsWith(parts.month)) {
+      out.push("{MM}");
+      seqText = seqText.slice(2);
+    }
+  } else if (lastWasYear && seqText.length > 4 && seqText.startsWith(parts.month)) {
+    out.push("{MM}");
+    seqText = seqText.slice(2);
+  }
+  if (seqText.length > 9) return { error: "The counter part is too long (at most 9 digits)." };
+  const seq = Number(seqText);
+  out.push(`{SEQ:${seqText.length}}`);
+  for (let i = seqIndex + 1; i < runs.length; i += 1) out.push(runs[i]);
+
+  const pattern = out.join("");
+  if (
+    validateNumberPattern(pattern) !== null ||
+    formatInvoiceNumber(pattern, { date, seq }) !== text
+  ) {
+    return { error: "This number could not be turned into a pattern; type the pattern instead." };
+  }
+  const notes: string[] = [];
+  if (pattern.includes("{YYYY}") || pattern.includes("{YY}")) {
+    notes.push("The year follows each invoice's date.");
+  }
+  if (pattern.includes("{MM}")) notes.push("The month follows each invoice's date.");
+  if (seqText.length > 1) {
+    notes.push(`The counter keeps at least ${seqText.length} digits, so leading zeros stay.`);
+  }
+  if (/[A-Za-z]/.test(pattern.replace(/\{[^}]*\}/g, ""))) {
+    notes.push("Letters stay as typed. If they are a customer code, replace them with {CUST}.");
+  }
+  return {
+    pattern,
+    next_seq: seq + 1,
+    next_number: formatInvoiceNumber(pattern, { date, seq: seq + 1 }),
+    notes,
+  };
+}

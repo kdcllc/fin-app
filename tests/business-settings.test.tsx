@@ -118,6 +118,37 @@ describe("BusinessSettingsSection", () => {
     expect((await listBusinesses(repos))[0].name).toBe("Acme");
   });
 
+  it("builds the number pattern from an existing invoice number and carries on its counter", async () => {
+    const b = await createBusiness(repos, { name: "Acme" });
+    const user = userEvent.setup();
+    renderSection();
+    await ready();
+    await goto(user, "Invoices & estimates");
+
+    await user.click(screen.getByText("Match my existing invoice numbers"));
+    await user.type(screen.getByLabelText("Most recent invoice number"), "INV-2026-0042");
+    const date = screen.getByLabelText("Its date") as HTMLInputElement;
+    await user.clear(date);
+    await user.type(date, "2026-07-15");
+    const match = screen
+      .getByText("Match my existing invoice numbers")
+      .closest("details") as HTMLElement;
+    expect(await within(match).findByText("INV-{YYYY}-{SEQ:4}")).toBeTruthy();
+    expect(within(match).getByText("INV-2026-0043")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Use this pattern and continue from 43" }));
+    expect((screen.getByLabelText("Invoice number pattern") as HTMLInputElement).value).toBe(
+      "INV-{YYYY}-{SEQ:4}",
+    );
+    expect((screen.getByLabelText("Next invoice number") as HTMLInputElement).value).toBe("43");
+    await user.click(screen.getByRole("button", { name: "Save business" }));
+    await waitFor(async () => {
+      const saved = (await listBusinesses(repos)).find((x) => x.id === b.id);
+      expect(saved?.number_pattern).toBe("INV-{YYYY}-{SEQ:4}");
+      expect(saved?.next_seq).toBe(43);
+    });
+  });
+
   it("saves edits, converting the tax percent to basis points", async () => {
     const b = await createBusiness(repos, { name: "Acme" });
     const user = userEvent.setup();
@@ -496,11 +527,23 @@ describe("BusinessSettingsSection extras", () => {
     }
   });
 
+  const editTemplate = async (user: ReturnType<typeof userEvent.setup>, kind: string) => {
+    await openTabFor(user, `${kind} email`);
+    await user.click(screen.getByRole("button", { name: `Edit ${kind.toLowerCase()} email` }));
+    return screen.findByRole("dialog", { name: new RegExp(`${kind} email`, "i") });
+  };
+  const doneTemplate = async (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
+
   it("email template blank saves NULL, previews the core default, resets, warns on unknown", async () => {
     const user = await open1();
     await goto(user, "Email");
-    expect(screen.getByText(/Invoice \{number\} from \{business\}/)).toBeTruthy();
-    expect(screen.getByText("{days_overdue}", { selector: "code" })).toBeTruthy();
+    const list = screen.getByRole("table", { name: "Email templates" });
+    expect(within(list).getByText(/Invoice \{number\} from \{business\}/)).toBeTruthy();
+    expect(within(list).getAllByText("Default")).toHaveLength(3);
+    const invoice = await editTemplate(user, "Invoice");
+    expect(within(invoice).getByRole("button", { name: "{days_overdue}" })).toBeTruthy();
+    await doneTemplate(user);
     await save(user);
     await waitFor(async () => {
       const row = await t.db.select<{ s: string | null; b: string | null; v: string | null }>(
@@ -511,19 +554,54 @@ describe("BusinessSettingsSection extras", () => {
     });
 
     await ready();
-    await setText(user, "Reminder email subject", "Hi {{foo} re {{number}");
-    expect(screen.getByText(/Unknown placeholder: \{foo\}/)).toBeTruthy();
+    const reminder = await editTemplate(user, "Reminder");
+    const subject = within(reminder).getByLabelText("Reminder email subject");
+    await user.clear(subject);
+    await user.type(subject, "Hi {{foo} re {{number}");
+    expect(within(reminder).getByText(/Unknown placeholder: \{foo\}/)).toBeTruthy();
+    await doneTemplate(user);
+    expect(
+      within(screen.getByRole("row", { name: "Reminder email" })).getByText("Customized"),
+    ).toBeTruthy();
     await save(user);
     await waitFor(async () =>
       expect((await stored()).reminder_email_subject).toBe("Hi {foo} re {number}"),
     );
 
     await ready();
-    await goto(user, "Email");
-    await user.click(screen.getByRole("button", { name: "Reset reminder email to default" }));
-    expect((screen.getByLabelText("Reminder email subject") as HTMLInputElement).value).toBe("");
+    const again = await editTemplate(user, "Reminder");
+    await user.click(
+      within(again).getByRole("button", { name: "Reset reminder email to default" }),
+    );
+    expect((within(again).getByLabelText("Reminder email subject") as HTMLInputElement).value).toBe(
+      "",
+    );
+    await doneTemplate(user);
     await save(user);
     await waitFor(async () => expect((await stored()).reminder_email_subject).toBeNull());
+  });
+
+  it("opens a template on double-click and previews it filled with sample values", async () => {
+    const user = await open1();
+    await goto(user, "Email");
+    await user.dblClick(screen.getByRole("row", { name: "Invoice email" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invoice email" });
+    const preview = within(dialog).getByRole("region", { name: "Invoice email preview" });
+    expect(within(preview).getByText("Invoice INV-0042 from Acme")).toBeTruthy();
+    expect(preview.textContent).toContain("Hello Contoso Ltd,");
+
+    // Placeholder buttons insert into the body, and the preview follows.
+    await user.click(within(dialog).getByRole("button", { name: "{balance}" }));
+    const body = within(dialog).getByLabelText("Invoice email body") as HTMLTextAreaElement;
+    expect(body.value).toContain("{balance}");
+    expect(preview.textContent).toContain("$450.00");
+
+    await doneTemplate(user);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Enter on a focused row opens it too.
+    screen.getByRole("row", { name: "Estimate email" }).focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Estimate email" })).toBeTruthy();
   });
 
   it("late fee converts percent to bp, flat to cents, none to 0, and rejects bad input", async () => {

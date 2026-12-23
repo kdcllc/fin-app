@@ -1,7 +1,8 @@
 /**
  * Listings of household members seen on broker sites (`privacy_sightings`, migration 0041) and
  * the log of search passes (`privacy_searches`). A sighting is a URL and a label, never page
- * text. Rows are keyed by member, broker and URL.
+ * text. Rows are keyed by member, broker and URL. A listing marked "Not this person" moves to
+ * `privacy_sighting_dismissals` (migration 0043), and later passes skip its URL for that member.
  */
 import type { Database } from "../db";
 import { ValidationError } from "../errors";
@@ -22,6 +23,18 @@ export interface PrivacySighting {
   first_seen_at: string;
   last_seen_at: string;
   misses: number;
+}
+
+/** A listing marked "Not this person", kept as it was so it can be restored. */
+export interface DismissedSighting {
+  member_id: number;
+  url: string;
+  broker_id: string;
+  label: SightingLabel;
+  status: SightingStatus;
+  first_seen_at: string;
+  last_seen_at: string;
+  dismissed_at: string;
 }
 
 export interface PrivacySightingInput {
@@ -56,6 +69,17 @@ export interface PrivacySightingsRepo {
   recordSearch(memberId: number, at: string, hits: number, errorCode: string | null): Promise<void>;
   /** The newest search of each member. */
   lastSearches(): Promise<PrivacySearch[]>;
+  /**
+   * "Not this person": move the listing to the marked list (a wrong match) in one batch, so later
+   * passes skip its URL for the member. Returns the marked listing, or null when it is gone.
+   */
+  dismiss(id: number, at: string): Promise<DismissedSighting | null>;
+  /** Restore a marked listing for the member and URL, as it was; later passes find it again. */
+  restore(memberId: number, url: string): Promise<void>;
+  /** Marked listings, newest first. */
+  listDismissed(): Promise<DismissedSighting[]>;
+  /** URLs of the member's marked listings. */
+  dismissedUrls(memberId: number): Promise<Set<string>>;
 }
 
 const COLUMNS = "id, member_id, broker_id, url, label, status, first_seen_at, last_seen_at, misses";
@@ -114,6 +138,73 @@ export function createPrivacySightingsRepo(db: Database): PrivacySightingsRepo {
         "INSERT INTO privacy_searches (member_id, searched_at, hits, error_code) VALUES (?, ?, ?, ?)",
         [memberId, at, hits, errorCode],
       );
+    },
+
+    async dismiss(id, at) {
+      const rows = await db.select<PrivacySighting>(
+        `SELECT ${COLUMNS} FROM privacy_sightings WHERE id = ?`,
+        [id],
+      );
+      const row = rows[0];
+      if (row === undefined) return null;
+      await db.batch([
+        {
+          sql: `INSERT OR REPLACE INTO privacy_sighting_dismissals
+                  (member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          params: [
+            row.member_id,
+            row.url,
+            row.broker_id,
+            row.label,
+            row.status,
+            row.first_seen_at,
+            row.last_seen_at,
+            at,
+          ],
+        },
+        { sql: "DELETE FROM privacy_sightings WHERE id = ?", params: [id] },
+      ]);
+      return {
+        member_id: row.member_id,
+        url: row.url,
+        broker_id: row.broker_id,
+        label: row.label,
+        status: row.status,
+        first_seen_at: row.first_seen_at,
+        last_seen_at: row.last_seen_at,
+        dismissed_at: at,
+      };
+    },
+
+    async restore(memberId, url) {
+      await db.batch([
+        {
+          sql: `INSERT OR IGNORE INTO privacy_sightings
+                  (member_id, broker_id, url, label, status, first_seen_at, last_seen_at, misses)
+                SELECT member_id, broker_id, url, label, status, first_seen_at, last_seen_at, 0
+                  FROM privacy_sighting_dismissals WHERE member_id = ? AND url = ?`,
+          params: [memberId, url],
+        },
+        {
+          sql: "DELETE FROM privacy_sighting_dismissals WHERE member_id = ? AND url = ?",
+          params: [memberId, url],
+        },
+      ]);
+    },
+
+    listDismissed: () =>
+      db.select<DismissedSighting>(
+        `SELECT member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at
+           FROM privacy_sighting_dismissals ORDER BY dismissed_at DESC, url`,
+      ),
+
+    async dismissedUrls(memberId) {
+      const rows = await db.select<{ url: string }>(
+        "SELECT url FROM privacy_sighting_dismissals WHERE member_id = ?",
+        [memberId],
+      );
+      return new Set(rows.map((r) => r.url));
     },
 
     lastSearches: () =>

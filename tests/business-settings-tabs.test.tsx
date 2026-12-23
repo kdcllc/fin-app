@@ -722,7 +722,7 @@ describe("Categories tab inside the editor", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search categories" }), "gro{Enter}");
     expect((await getBusiness(repos, b.id))?.email).toBeNull();
     await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Business setting for Expenses:Groceries" }),
+      await screen.findByRole("combobox", { name: "Business setting for Groceries" }),
       "Always Acme",
     );
     await waitFor(async () =>

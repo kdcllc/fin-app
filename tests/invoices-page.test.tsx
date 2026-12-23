@@ -694,11 +694,30 @@ describe("InvoicesPage review fixes", () => {
     });
     renderPage(draft.id);
     const table = await screen.findByRole("table", { name: "Invoice lines" });
-    const qty = within(table)
+    const body = table.querySelector("tbody") as HTMLElement;
+    const qty = within(body)
       .getAllByRole("row")
-      .slice(1)
       .map((r) => within(r).getAllByRole("cell")[3].textContent);
     expect(qty).toEqual(["2.5", "0.125"]);
+  });
+
+  it("totals the line quantities and amounts under the lines table", async () => {
+    const draft = await createDraft(repos, {
+      business_id: biz.id,
+      customer_id: alpha.id,
+      lines: [
+        { kind: "hourly", description: "Half", quantity_milli: 2500, unit_price_cents: 1000 },
+        { kind: "item", description: "Tiny", quantity_milli: 125, unit_price_cents: 1000 },
+        { kind: "item", description: "Box", quantity_milli: 3000, unit_price_cents: 333 },
+      ],
+    });
+    renderPage(draft.id);
+    const table = await screen.findByRole("table", { name: "Invoice lines" });
+    const foot = table.querySelector("tfoot") as HTMLElement;
+    expect(within(foot).getByRole("rowheader", { name: "Total" })).toBeTruthy();
+    // 2.5 + 0.125 + 3 = 5.625; $25.00 + $1.25 + $9.99 = $36.24
+    expect(within(foot).getByTestId("lines-total-qty").textContent).toBe("5.625");
+    expect(within(foot).getByTestId("lines-total-amount").textContent).toContain("36.24");
   });
 
   async function linkedDepositInvoice() {

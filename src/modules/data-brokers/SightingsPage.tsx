@@ -1,13 +1,17 @@
 /**
  * Sightings page: where consenting adults are listed on broker sites. A pass runs only when
  * "Search now" is pressed. Listings show as text; a link opens only after a confirmation.
+ * "Not this person" marks a wrong match: it moves to the person's "Marked not this person" list
+ * (Restore puts it back) and later searches skip it.
  */
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
 import {
   BROKER_CATALOG,
+  UNLISTED_PREFIX,
   runSightings,
+  type DismissedSighting,
   type PrivacyMember,
   type PrivacySearch,
   type PrivacySighting,
@@ -31,7 +35,11 @@ function hostOf(url: string): string {
   }
 }
 
-const brokerName = (id: string) => BROKER_CATALOG.find((b) => b.id === id)?.name ?? id;
+/** A catalog broker's name; a site not in the catalog is named by its host. */
+const brokerName = (id: string) =>
+  id.startsWith(UNLISTED_PREFIX)
+    ? `Unlisted site (possible data broker): ${id.slice(UNLISTED_PREFIX.length)}`
+    : (BROKER_CATALOG.find((b) => b.id === id)?.name ?? id);
 
 const NOT_SEARCHED: Readonly<Record<string, string>> = {
   guardian: "Not searched: a child or dependent.",
@@ -47,17 +55,22 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
   const [report, setReport] = useState<SightingsReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [linkToOpen, setLinkToOpen] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<DismissedSighting[]>([]);
+  // The last listing marked "Not this person", for the Undo in the notice.
+  const [removed, setRemoved] = useState<DismissedSighting | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [m, s, l, sw] = await Promise.all([
+      const [m, s, l, sw, d] = await Promise.all([
         repos.privacyMembers.list(),
         repos.privacySightings.list(),
         repos.privacySightings.lastSearches(),
         repos.privacySettings.sightings(),
+        repos.privacySightings.listDismissed(),
       ]);
       setMembers(m);
       setSightings(s);
+      setDismissed(d);
       setSearches(l);
       let key = false;
       try {
@@ -90,6 +103,28 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
     }
   }
 
+  async function notThisPerson(s: PrivacySighting) {
+    setError(null);
+    try {
+      const row = await repos.privacySightings.dismiss(s.id, new Date().toISOString());
+      setRemoved(row);
+    } catch (e) {
+      setError(errorText(e));
+    }
+    await load();
+  }
+
+  async function restore(row: DismissedSighting) {
+    setRemoved(null);
+    setError(null);
+    try {
+      await repos.privacySightings.restore(row.member_id, row.url);
+    } catch (e) {
+      setError(errorText(e));
+    }
+    await load();
+  }
+
   async function openLink() {
     const url = linkToOpen;
     setLinkToOpen(null);
@@ -109,6 +144,7 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
     const last = searches.find((s) => s.member_id === m.id);
     const mine = sightings.filter((s) => s.member_id === m.id);
     const brokers = [...new Set(mine.map((s) => s.broker_id))];
+    const marked = dismissed.filter((d) => d.member_id === m.id);
     return (
       <Card key={m.id} title={m.full_name}>
         <p>
@@ -134,18 +170,52 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
                       </span>{" "}
                       · {SIGHTING_LABEL_TEXT[s.label]} · {hostOf(s.url)}
                     </div>
-                    <Button
-                      variant="secondary"
-                      aria-label={`Open listing on ${hostOf(s.url)}`}
-                      onClick={() => setLinkToOpen(s.url)}
-                    >
-                      Open listing
-                    </Button>
+                    <div className="data-brokers-row__actions">
+                      <Button
+                        variant="secondary"
+                        aria-label={`Open listing on ${hostOf(s.url)}`}
+                        onClick={() => setLinkToOpen(s.url)}
+                      >
+                        Open listing
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        aria-label={`Not this person: remove the listing on ${hostOf(s.url)} for ${m.full_name}`}
+                        onClick={() => void notThisPerson(s)}
+                      >
+                        Not this person
+                      </Button>
+                    </div>
                   </li>
                 ))}
             </ul>
           </div>
         ))}
+        {marked.length > 0 && (
+          <details className="data-brokers-marked">
+            <summary>{`Marked not this person (${marked.length})`}</summary>
+            <ul
+              className="data-brokers-list"
+              aria-label={`Marked not this person for ${m.full_name}`}
+            >
+              {marked.map((d) => (
+                <li key={d.url} className="data-brokers-row">
+                  <div>
+                    {brokerName(d.broker_id)} · {hostOf(d.url)} · marked{" "}
+                    {d.dismissed_at.slice(0, 10)}
+                  </div>
+                  <Button
+                    variant="ghost"
+                    aria-label={`Restore the listing on ${hostOf(d.url)} for ${m.full_name}`}
+                    onClick={() => void restore(d)}
+                  >
+                    Restore
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </Card>
     );
   };
@@ -176,11 +246,66 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
         </InlineAlert>
       )}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {removed !== null && (
+        <InlineAlert tone="info">
+          {`Marked the listing on ${hostOf(removed.url)} as not this person. Later searches skip it.`}{" "}
+          <Button size="sm" onClick={() => void restore(removed)}>
+            Undo
+          </Button>
+        </InlineAlert>
+      )}
       {report !== null && (
         <InlineAlert tone={report.errorCode === null ? "success" : "warning"}>
           {`${report.people} searched, ${report.newSeen} new, ${report.gone} gone, ${report.back} back.`}
           {report.errorCode === null ? "" : ` ${searchErrorText(report.errorCode)}`}
         </InlineAlert>
+      )}
+      {report !== null && report.sent.length > 0 && (
+        <details className="data-brokers-sent" open>
+          <summary>{`Searches sent to Tavily (${report.sent.length})`}</summary>
+          <p className="data-brokers-sent__note">
+            Returned is what Tavily sent back (up to 10 per search). Only results on a known data
+            broker&apos;s site count. Of those, a page is kept when it names the person (or shows
+            their street and city), unless the age on it is more than two years off or you marked it
+            Not this person. The same page found by several searches is listed once.
+          </p>
+          <table className="ui-table" aria-label="Searches sent">
+            <thead>
+              <tr>
+                <th scope="col">Person</th>
+                <th scope="col">Search</th>
+                <th scope="col">Where</th>
+                <th scope="col" className="data-brokers-sent__num">
+                  Returned
+                </th>
+                <th scope="col" className="data-brokers-sent__num">
+                  On broker sites
+                </th>
+                <th scope="col" className="data-brokers-sent__num">
+                  Kept
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.sent.map((q, i) => (
+                <tr key={i}>
+                  <td>{q.member_name}</td>
+                  <td>
+                    <code>{q.text}</code>
+                  </td>
+                  <td>{q.domains === 0 ? "Whole web" : `${q.domains} people-search sites`}</td>
+                  <td className="data-brokers-sent__num">
+                    {q.results === null ? "Failed" : q.results}
+                  </td>
+                  <td className="data-brokers-sent__num">
+                    {q.results === null ? "" : q.on_broker}
+                  </td>
+                  <td className="data-brokers-sent__num">{q.results === null ? "" : q.kept}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       )}
       {members.length === 0 && (
         <EmptyState title="No one added yet" description="Add a family member first." />

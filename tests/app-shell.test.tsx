@@ -717,6 +717,36 @@ describe("app shell acceptance behavior", () => {
       expect(screen.getByRole("button", { name: "Save to share" })).toBeTruthy();
     });
 
+    it("puts the shared status and Save to share in the sidebar, not above the page", async () => {
+      applySharedSettings();
+      installBackend(makeStatus());
+      render(<App />);
+
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      const nav = screen.getByRole("navigation", { name: "Main" });
+      expect(within(nav).getByRole("button", { name: "Save to share" })).toBeTruthy();
+      expect(within(nav).getByRole("status")).toBeTruthy();
+      const main = document.getElementById("main-content") as HTMLElement;
+      expect(within(main).queryByRole("button", { name: "Save to share" })).toBeNull();
+
+      // Collapsed sidebar: an icon-only Save to share button that names the status in its tooltip.
+      await userEvent.click(within(nav).getByRole("button", { name: "Collapse sidebar" }));
+      const iconSave = within(nav).getByRole("button", { name: "Save to share" });
+      expect(iconSave.getAttribute("title")).toContain("Save to share");
+    });
+
+    it("keeps shared-book warnings at the top of the main column", async () => {
+      applySharedSettings();
+      installBackend(makeStatus({ state: "share_unreachable" }));
+      render(<App />);
+
+      await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+      const main = document.getElementById("main-content") as HTMLElement;
+      expect(within(main).getByText(/shared folder can.t be reached/)).toBeTruthy();
+      const nav = screen.getByRole("navigation", { name: "Main" });
+      expect(within(nav).getByRole("button", { name: "Save to share" })).toBeTruthy();
+    });
+
     it("first-run shared choice persists bookMode shared and starts the gate", async () => {
       persistedSettings.bookPath = null;
       dialogOpenMock.mockResolvedValueOnce("/share");

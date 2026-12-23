@@ -1,9 +1,9 @@
 mod archive_files;
 mod backup;
-mod book_crypto;
 mod bill_files;
 #[cfg(test)]
 mod bill_files_tests;
+mod book_crypto;
 #[cfg(test)]
 mod business_ux_scenarios;
 mod data_brokers;
@@ -316,6 +316,7 @@ pub fn run() {
             outlook::outlook_send,
             outlook::outlook_disconnect,
             outlook::outlook_has_sign_in,
+            outlook::outlook_check_connection,
             outlook::outlook_export_sign_in,
             outlook::outlook_import_sign_in,
             outlook::outlook_list_messages,

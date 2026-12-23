@@ -82,6 +82,33 @@ describe("Family page errors", () => {
   });
 });
 
+describe("Family page addresses", () => {
+  it("saves an address typed without commas and names the line it cannot read", async () => {
+    const user = userEvent.setup();
+    const props = pageProps();
+    render(<FamilyPage {...props} />);
+    await user.click(await screen.findByRole("button", { name: "Add a person" }));
+    await user.type(screen.getByLabelText(/Full name/), "Alex Testperson");
+    const addresses = screen.getByLabelText("Addresses");
+    await user.type(addresses, "42 Birch Lane Oakmere wa 99999{Enter}Ridgeport, Narnia");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const field = addresses.closest(".ui-field") as HTMLElement;
+    const alert = await within(field).findByRole("alert");
+    expect(alert.textContent).toContain("Line 2:");
+    expect(alert.textContent).toContain("Narnia");
+
+    await user.clear(addresses);
+    await user.type(addresses, "42 Birch Lane Oakmere wa 99999");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(async () => {
+      const [m] = await props.repos.privacyMembers.list();
+      expect(m.addresses).toEqual([
+        { street: "42 Birch Lane", city: "Oakmere", state: "WA", postal_code: "99999" },
+      ]);
+    });
+  });
+});
+
 async function setUpMember() {
   await t.repos.privacyMembers.create({ full_name: "Sam Testperson", consent: "self" });
   const s = await t.repos.privacySettings.get();
