@@ -446,6 +446,16 @@ class AttemptBook {
     this.records = this.records.filter((r) => !(r.provider === provider && r.symbol === symbol));
   }
 
+  /**
+   * Drop records for a metal's own symbol at a provider that is no longer asked for it (e.g. a
+   * pre-D4 `yahoo:XAU`; Yahoo is now asked `GC=F`). Records for symbols no metal owns are kept.
+   */
+  dropStale(metalSymbols: ReadonlySet<string>, requested: ReadonlySet<string>): void {
+    this.records = this.records.filter(
+      (r) => !metalSymbols.has(r.symbol) || requested.has(`${r.provider}:${r.symbol}`),
+    );
+  }
+
   pruned(nowMs: number): QuoteAttempt[] {
     return this.records
       .map((r) => ({ r, ms: instantMs(r.at) }))
@@ -565,6 +575,9 @@ async function runRefresh(
   // 0. The attempt record, once, inside the single flight.
   const attempts = new AttemptBook(await port.loadAttempts());
   let saveAttempts = true;
+  /** F2: own symbols of tracked metals, and every provider:symbol pair a refresh now asks for. */
+  const metalSymbols = new Set<string>();
+  const requestedPairs = new Set<string>();
 
   try {
     // D1: on a writable book, track the four metal spots first so the due list sees them.
@@ -596,6 +609,16 @@ async function runRefresh(
         continue;
       }
       const metal = c.kind === "metal";
+      const ownSymbol = symbolText.toUpperCase();
+      if (metal) metalSymbols.add(ownSymbol);
+      for (const p of new Set<string>([
+        c.quote_source,
+        ...(metal ? ["goldprice", "yahoo"] : ["yahoo", "cnbc", "tiingo"]),
+      ])) {
+        const asked =
+          p === "yahoo" && metal ? (YAHOO_METAL_FUTURES[ownSymbol] ?? ownSymbol) : ownSymbol;
+        requestedPairs.add(`${p}:${asked}`);
+      }
       const rows = await repos.prices.listByCommodity(c.id);
       const fresh = rows.some((r) => {
         const at = instantMs(r.fetched_at);
@@ -814,7 +837,10 @@ async function runRefresh(
     throw e;
   } finally {
     // 3a. Prune and save once, also when the refresh failed (but not for a read-only book).
-    if (saveAttempts) await port.saveAttempts(attempts.pruned(nowMs));
+    if (saveAttempts) {
+      attempts.dropStale(metalSymbols, requestedPairs);
+      await port.saveAttempts(attempts.pruned(nowMs));
+    }
   }
 }
 

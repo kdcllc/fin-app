@@ -165,8 +165,10 @@ async function choose(user: ReturnType<typeof userEvent.setup>, path: string) {
   await user.click(first ?? screen.getByRole("button", { name: "Change file…" }));
 }
 
-async function flush() {
+/** Lets every pending promise chain and timer-0 callback finish; for "nothing else happens" checks. */
+async function settle() {
   await act(async () => {
+    await new Promise<void>((r) => setTimeout(r, 0));
     await Promise.resolve();
   });
 }
@@ -214,7 +216,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await screen.findByText(/Running OCR — page 2 of 3/);
     expect(port.ocrCalls).toEqual([0, 1]);
 
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Cancel reading statement" }));
     await act(async () => port.pending[1].resolve(OCR_PAGES[0]));
     expect(await screen.findByText("Reading was cancelled.")).toBeTruthy();
     expect(port.ocrCalls).toEqual([0, 1]);
@@ -238,7 +240,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
 
     await user.click(screen.getByRole("button", { name: "Read again" }));
     await screen.findByText(/Running OCR — page 1 of 1/);
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Cancel reading statement" }));
     await act(async () => port.pending[1].resolve(OCR_PAGES[0]));
     expect(
       await screen.findByText("Reading was cancelled. The earlier result was kept."),
@@ -255,7 +257,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     renderPage(port, null);
     await choose(user, "/fx/scan1.pdf");
     await screen.findByText(/Running OCR — page 1 of 1/);
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Cancel reading statement" }));
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
     expect(await screen.findByText("Reading was cancelled.")).toBeTruthy();
     expect(screen.queryByText("OCR", { selector: ".statements-flag" })).toBeNull();
@@ -292,7 +294,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await choose(user, "/fx/bad-total.pdf");
     const line = await screen.findByText("Reading the text layer…");
     expect(line.getAttribute("role")).toBe("status");
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel reading statement" })).toBeNull();
     await act(async () => gate.resolve(null));
     await screen.findByLabelText("Balance checks");
     expect(screen.queryByText("Reading the text layer…")).toBeNull();
@@ -318,7 +320,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     const chunkId = provider.requests[0].requestId as string;
     expect(chunkId).toMatch(/^statements-pdf-\d+-1$/);
     const base = chunkId.slice(0, -"-1".length);
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Cancel reading statement" }));
     expect([...provider.cancelled].sort()).toEqual([base, `${base}-1`, `${base}-2`].sort());
     await act(async () =>
       provider.replies[0].resolve({ message: { role: "assistant", content: "" }, cancelled: true }),
@@ -337,7 +339,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
     await screen.findByLabelText("Balance checks");
     expect(screen.getByText("bad-total.pdf")).toBeTruthy();
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
-    await flush();
+    await settle();
     expect(port.ocrCalls).toEqual([0]);
     expect(screen.queryByText(/Running OCR/)).toBeNull();
     expect(screen.queryByText("OCR", { selector: ".statements-flag" })).toBeNull();
@@ -393,13 +395,12 @@ describe("Statements PDF progress, cancel and guidance", () => {
     const listSpy = vi.spyOn(t.repos.ledger, "listAccounts");
     rerenderActive(false);
     rerenderActive(true);
-    await flush();
-    await flush();
+    await settle();
     expect(aiSettings.load.mock.calls.length).toBe(loads);
     expect(listSpy).not.toHaveBeenCalled();
     expect(screen.queryByRole("option", { name: "Deferred Sav" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Cancel reading statement" }));
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
     await screen.findByText("Reading was cancelled.");
     // no statement is open, so the picker is not shown; the reload itself is the outcome
@@ -417,17 +418,16 @@ describe("Statements PDF progress, cancel and guidance", () => {
 
     rerenderActive(false);
     await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
-    await flush();
-    expect(port.ocrCalls).toEqual([0, 1]);
+    await waitFor(() => expect(port.ocrCalls).toEqual([0, 1]));
 
     rerenderActive(true);
     expect(await screen.findByText(/Running OCR — page 2 of 3/)).toBeTruthy();
     expect(port.ocrCalls).toEqual([0, 1]);
 
     await act(async () => port.pending[1].resolve(OCR_PAGES[0]));
-    await flush();
+    await waitFor(() => expect(port.pending).toHaveLength(3));
     await act(async () => port.pending[2].resolve(OCR_PAGES[0]));
-    await flush();
+    expect(await screen.findByText("OCR", { selector: ".statements-flag" })).toBeTruthy();
     expect(port.ocrCalls).toEqual([0, 1, 2]);
     expect(screen.queryByText(/Reading was cancelled/)).toBeNull();
     expect(await screen.findByText("OCR", { selector: ".statements-flag" })).toBeTruthy();
@@ -436,8 +436,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
   it("does not load AI settings until a PDF is opened (CSV/OFX never probe)", async () => {
     const user = userEvent.setup();
     renderPage(fakePort(), undefined, { active: true });
-    await flush();
-    await flush();
+    await settle();
     expect(aiSettings.load).not.toHaveBeenCalled();
     await choose(user, "/fx/bad-total.pdf");
     await screen.findByLabelText("Balance checks");
@@ -494,7 +493,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
       await screen.findByText(/Running OCR — page 1 of 3/);
       view.unmount();
       await act(async () => port.pending[0].resolve(OCR_PAGES[0]));
-      await flush();
+      await settle();
       expect(port.ocrCalls).toEqual([0]);
       expect(errors).not.toHaveBeenCalled();
     } finally {
@@ -519,7 +518,7 @@ describe("Statements PDF progress, cancel and guidance", () => {
           cancelled: true,
         }),
       );
-      await flush();
+      await settle();
       expect(errors).not.toHaveBeenCalled();
     } finally {
       errors.mockRestore();

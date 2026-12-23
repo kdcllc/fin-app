@@ -144,6 +144,7 @@ export function AccountDetailsDialog({
   const busyRef = useRef(false);
   const editRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const openedInView = target.mode === "view";
 
   useEffect(() => {
@@ -207,7 +208,8 @@ export function AccountDetailsDialog({
   // Keep focus inside the dialog when the control that had it goes away or is disabled.
   useEffect(() => {
     if (!readOnly || confirmOpen) return;
-    const dialog = document.querySelector("dialog.account-details-dialog");
+    // This dialog, found from its own footer buttons (never the first one on the page).
+    const dialog = (closeRef.current ?? cancelRef.current)?.closest("dialog") ?? null;
     const active = document.activeElement as HTMLElement | null;
     const lost =
       active === null ||
@@ -227,9 +229,14 @@ export function AccountDetailsDialog({
   useEffect(() => {
     if (confirmOpen || !keepEditingRef.current) return;
     keepEditingRef.current = false;
+    const form = document.getElementById(formId);
+    // The book may have turned read-only while the prompt was open: show the reason again.
+    form
+      ?.querySelector<HTMLElement>("[data-read-only-note]")
+      ?.scrollIntoView?.({ block: "nearest" });
     const name = lastEditedRef.current;
     if (name === null) return;
-    document.getElementById(formId)?.querySelector<HTMLElement>(`[name="${name}"]`)?.focus();
+    form?.querySelector<HTMLElement>(`[name="${name}"]`)?.focus();
   }, [confirmOpen, formId]);
 
   // A failed save moves focus to the error so it is read out and scrolled into view.
@@ -486,7 +493,7 @@ export function AccountDetailsDialog({
     );
     footer = (
       <>
-        <Button key="cancel" onClick={requestClose}>
+        <Button key="cancel" ref={cancelRef} onClick={requestClose}>
           Cancel
         </Button>
         <Button

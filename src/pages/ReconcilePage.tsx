@@ -200,6 +200,21 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
     };
   }, [ledger, repos, accountId]);
 
+  // An account change made on another page (a rename): show the new name.
+  useEffect(() => {
+    if (refresh === 0) return;
+    let cancelled = false;
+    void ledger
+      .getAccount(accountId)
+      .then((next) => {
+        if (!cancelled && next !== null) setAccount(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [ledger, accountId, refresh]);
+
   // Candidates reload with the session, the toggle and after each tick.
   const sessionDate = session?.statement_date ?? null;
   useEffect(() => {

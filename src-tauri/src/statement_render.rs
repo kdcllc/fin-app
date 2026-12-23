@@ -4,11 +4,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use printpdf::{Mm, PdfDocument, PdfPage, PdfSaveOptions};
+use printpdf::{Mm, PdfDocument, PdfPage};
 
 use crate::invoice_render::{
-    draw_logo, format_money, non_empty, wrap_block, PdfCanvas, RenderBusiness, RenderCustomer,
-    RenderError, BILL_WRAP, BIZ_WRAP, BOTTOM, LEFT, LINE_H, PAGE_H, PAGE_W, RIGHT, TOP,
+    draw_logo, format_money, non_empty, pdf_save_options, wrap_block, PdfCanvas, RenderBusiness,
+    RenderCustomer, RenderError, BILL_WRAP, BIZ_WRAP, BOTTOM, LEFT, LINE_H, PAGE_H, PAGE_W, RIGHT,
+    TOP,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,7 +311,7 @@ pub(crate) fn render_statement_pdf(spec: &StatementRenderSpec) -> Result<Vec<u8>
     let mut warnings = Vec::new();
     let bytes = doc
         .with_pages(pages)
-        .save(&PdfSaveOptions::default(), &mut warnings);
+        .save(&pdf_save_options(), &mut warnings);
     if bytes.is_empty() {
         return Err(RenderError::Pdf("empty output".into()));
     }
@@ -485,5 +486,37 @@ mod tests {
         let first = render_statement_pdf(&spec).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1100));
         assert_eq!(first, render_statement_pdf(&spec).unwrap());
+    }
+
+    /// Characterization (printpdf bump): every page's MediaBox, as printpdf wrote it.
+    fn media_boxes(bytes: &[u8]) -> Vec<Vec<f32>> {
+        let text = String::from_utf8_lossy(bytes);
+        let mut out = Vec::new();
+        let mut rest: &str = &text;
+        while let Some(at) = rest.find("/MediaBox") {
+            rest = &rest[at + "/MediaBox".len()..];
+            let open = rest.find('[').expect("MediaBox array");
+            let close = rest.find(']').expect("MediaBox array end");
+            out.push(
+                rest[open + 1..close]
+                    .split_whitespace()
+                    .map(|n| n.parse::<f32>().expect("MediaBox number"))
+                    .collect(),
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn characterization_statement_pdf_page_boxes() {
+        let bytes = render_statement_pdf(&fixture_spec()).unwrap();
+        let boxes = media_boxes(&bytes);
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].len(), 4);
+        // US Letter in points (8.5 x 11 in).
+        let want = [0.0_f32, 0.0, 612.0, 792.0];
+        for (got, w) in boxes[0].iter().zip(want) {
+            assert!((got - w).abs() < 0.05, "box {:?}", boxes[0]);
+        }
     }
 }

@@ -281,7 +281,7 @@ export function RetirementPage({ repos, onOpenPage }: ModulePageProps) {
                   <th scope="col">Plan type</th>
                   <th scope="col">Tax treatment</th>
                   <th scope="col" className="investments-num">
-                    Value
+                    Value (incl. cash)
                   </th>
                 </tr>
               </thead>

@@ -2,7 +2,7 @@
  * Vision assembly: turns a raw vision read into a statement for a chosen kind, locally and
  * without a model call. Money is integer cents; no SQL, no I/O.
  */
-import { parseStatementMoney, runPdfGate } from "../pdf-statement";
+import { fnv1a64, parseStatementMoney, runPdfGate } from "../pdf-statement";
 import type { PdfGateResult, PdfLayout, PdfParseOutcome } from "../pdf-types";
 import { sectionDirection, writtenSign } from "../statement-direction";
 import type { AccountStatement, StatementLine, UnparsedLine } from "../statement-types";
@@ -11,16 +11,6 @@ import type { PdfPageSummaryRow, StatementKind, VisionChunkRaw, VisionRawRead } 
 /** True for a plain JSON object (not null, not an array). */
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** Same 64-bit FNV-1a as the text parser's line keys (kept private there). */
-function fnv1a64(text: string): string {
-  let h = 0xcbf29ce484222325n;
-  for (const b of new TextEncoder().encode(text)) {
-    h ^= BigInt(b);
-    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return h.toString(16).padStart(16, "0");
-}
 
 function validIsoDate(text: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
@@ -254,8 +244,9 @@ export function assembleVisionStatement(
 
     let sectionSeen = false;
     chunk.lines.forEach((item, idx) => {
-      const location = `vision page ${page} item ${idx + 1}`;
       const at = itemPage(item, chunk);
+      // F16: the item's own page (the chunk's first page only when it names none in range).
+      const location = `vision page ${at} item ${idx + 1}`;
       if (!isRecord(item)) {
         unread(
           { raw: JSON.stringify(item) ?? String(item), reason: "not an object", location },

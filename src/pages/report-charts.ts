@@ -51,7 +51,7 @@ const THEME_TOKENS: Record<ChartTheme, ChartThemeTokens> = {
     text: "#f1f3f6", // --color-text
     muted: "#a6aebb", // --color-text-muted
     axis: "#7a8696", // --color-border-strong
-    splitLine: "#2f353f", // --color-border
+    splitLine: "#4a5362", // --color-border
     // --color-accent, --color-positive, --color-warning, --color-info, --color-negative
     series: ["#7aa2f0", "#5ddf8a", "#f5c451", "#8db5f5", "#ff9a92"],
   },

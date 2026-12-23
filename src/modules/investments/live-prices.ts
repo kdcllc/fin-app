@@ -49,7 +49,7 @@ export function quoteSourceLabel(source: QuoteSource, kind: CommodityKind): stri
     case "none":
       return "Off";
     case "yahoo":
-      return kind === "metal" ? "Yahoo Finance (futures)" : "Yahoo Finance";
+      return kind === "metal" ? "Yahoo Finance, futures" : "Yahoo Finance";
     case "cnbc":
       return "CNBC";
     case "tiingo":

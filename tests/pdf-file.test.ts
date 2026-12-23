@@ -94,7 +94,9 @@ describe("downloadOcrModels", () => {
     expect(invokeMock).toHaveBeenCalledTimes(1);
     const [cmd, args] = invokeMock.mock.calls[0];
     expect(cmd).toBe("ocr_models_download");
-    expect(Object.values(args ?? {})).toContain(channels[0]);
+    // The Rust command takes the channel under the argument name `onProgress`.
+    expect(Object.keys(args ?? {})).toEqual(["onProgress"]);
+    expect((args as { onProgress: unknown }).onProgress).toBe(channels[0]);
   });
 });
 

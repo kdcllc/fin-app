@@ -67,7 +67,11 @@ export function parseChangelog(text) {
 
   const close = () => {
     if (current) {
-      sections.push({ version: current.version, date: current.date, body: trimBlankLines(current.lines) });
+      sections.push({
+        version: current.version,
+        date: current.date,
+        body: trimBlankLines(current.lines),
+      });
       current = null;
     }
   };

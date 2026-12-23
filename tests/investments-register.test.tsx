@@ -132,17 +132,21 @@ describe("an empty holding account", () => {
 });
 
 describe("a book without investments", () => {
-  it("treats a book whose only brokerage is archived as having no investments", async () => {
+  it("keeps Investments active when the only brokerage is closed (so it can still be deleted)", async () => {
     const b = await createBrokerageAccount(t.repos, {
       name: "Sample Brokerage",
       kind: "brokerage",
     });
     await t.repos.ledger.updateAccount(b.account.id, { archived: true });
-    expect(await investmentsModule.isActive(t.repos)).toBe(false);
+    expect(await investmentsModule.isActive(t.repos)).toBe(true);
     const active = new Set(
       (await investmentsModule.isActive(t.repos)) ? [investmentsModule.id] : [],
     );
-    expect(sidebarGroups(active).map((g) => g.label)).not.toContain("Investments");
+    expect(sidebarGroups(active).map((g) => g.label)).toContain("Investments");
+  });
+
+  it("is inactive for a book with no brokerage at all", async () => {
+    expect(await investmentsModule.isActive(t.repos)).toBe(false);
   });
 
   it("has no Investments nav group, an unchanged register and no dashboard card", async () => {

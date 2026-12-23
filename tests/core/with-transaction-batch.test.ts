@@ -1,6 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BatchStatement, ExecuteResult } from "../../src/core";
 import { updateTransaction } from "../../src/core";
+import { openRustSqliteDatabase } from "../../src/core/adapters/rust-sqlite";
 import { openTestDb, type TestDb } from "../support/test-db";
+
+const { invokeMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 let t: TestDb;
 let bank: number;
@@ -120,7 +127,10 @@ describe("withTransaction composes batch-based and nested-transaction repo calls
       [txn, bank],
     );
     expect(states[0].reconcile_state).toBe("n");
-    expect(bankSplit).toBeGreaterThan(0);
+    // The rolled-back bank split is still the original row, not a re-created one.
+    const rolledBack = tx.splits.find((s) => s.account_id === bank)!;
+    expect(rolledBack.id).toBe(bankSplit);
+    expect(rolledBack.amount_cents).toBe(-500);
     expect(await t.repos.payees.list()).toHaveLength(0);
     const set = (await t.repos.changeSets.get(setId))!;
     expect(set.status).toBe("staged");
@@ -128,5 +138,38 @@ describe("withTransaction composes batch-based and nested-transaction repo calls
     expect(set.items[0].decision).toBe("pending");
     expect(set.items[0].applied).toBe(false);
     expect(set.items[0].after).toEqual({ payee_id: null, payee_name: "New Payee" });
+  });
+});
+
+describe("inline batch savepoint cleanup (F5)", () => {
+  it("sends ROLLBACK TO and then RELEASE of the same savepoint when a statement fails", async () => {
+    const ok: ExecuteResult = { lastInsertId: 1, rowsAffected: 1 };
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "open_book") return "/tmp/book.db";
+      if ((args as { sql?: string } | undefined)?.sql === "BAD") throw "constraint failed";
+      return ok;
+    });
+    const db = await openRustSqliteDatabase("/tmp/book.db");
+    invokeMock.mockClear();
+    const statements: BatchStatement[] = [
+      { sql: "INSERT 1", params: [] },
+      { sql: "BAD", params: [] },
+    ];
+    // The caller catches the batch error, so the outer transaction still commits.
+    await db.transaction(async (tx) => {
+      await expect(tx.batch(statements)).rejects.toThrow(/batch statement 1 failed/);
+    });
+    const sql = invokeMock.mock.calls.map(([, args]) => (args as { sql: string }).sql);
+    const savepoint = /^SAVEPOINT (\S+)$/.exec(sql[1])![1];
+    expect(sql).toEqual([
+      "BEGIN IMMEDIATE",
+      `SAVEPOINT ${savepoint}`,
+      "INSERT 1",
+      "BAD",
+      `ROLLBACK TO ${savepoint}`,
+      `RELEASE ${savepoint}`,
+      "COMMIT",
+    ]);
   });
 });

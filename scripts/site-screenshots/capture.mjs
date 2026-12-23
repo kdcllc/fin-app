@@ -1,15 +1,19 @@
 // Drive the real fin-app window over WebDriver (tauri-driver -> WebKitWebDriver) and save the
-// ten site screenshots. Started by capture.sh, which owns the display, the isolated HOME/XDG
+// site screenshots (and, when asked, the 1024 px layout checks). Started by capture.sh, which owns the display, the isolated HOME/XDG
 // dirs, the demo book and every process; this file only talks HTTP to tauri-driver.
 //
-// Usage: node capture.mjs <tauri-driver url> <app binary> <output dir>
+// Usage: node capture.mjs <tauri-driver url> <app binary> <output dir> [evidence dir]
+// With an evidence dir it also measures the Metals page at 1024 px and writes checks.json there.
 // No npm dependencies: Node's built-in fetch speaks the W3C WebDriver protocol.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [driverUrl, appBinary, outDir] = process.argv.slice(2);
+const [driverUrl, appBinary, outDir, evidenceDir] = process.argv.slice(2);
 if (!driverUrl || !appBinary || !outDir) {
-  console.error("usage: node capture.mjs <tauri-driver url> <app binary> <output dir>");
+  console.error(
+    "usage: node capture.mjs <tauri-driver url> <app binary> <output dir> [evidence dir]",
+  );
   process.exit(2);
 }
 const WIDTH = 1600;
@@ -18,11 +22,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Page-side test: the element is rendered and not inside a hidden (mounted) page. */
 const VISIBLE = `const shown = (el) => !!el && el.offsetParent !== null;`;
 
-async function wd(method, path, body) {
+async function wd(method, path, body, timeoutMs = 90_000) {
   const response = await fetch(driverUrl + path, {
     method,
     headers: { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    // A wedged webview must fail the run, not hang it.
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const json = await response.json();
   if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(json).slice(0, 400)}`);
@@ -96,7 +102,34 @@ async function typeInto(css, text) {
   await wd("POST", s(`/element/${id}/value`), { text });
 }
 
-async function shot(name) {
+/** The window size we last asked for (the X fallback crops to it). */
+let windowSize = { width: WIDTH, height: HEIGHT };
+
+/**
+ * WebKitGTK can stop answering WebDriver screenshot requests partway through a run. After one
+ * short retry, read the pixels of the private Xvfb display instead (the window sits at 0,0).
+ */
+async function takeScreenshot() {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      return Buffer.from(await wd("GET", s("/screenshot"), undefined, 15_000), "base64");
+    } catch {
+      await sleep(500);
+    }
+  }
+  if (!process.env.DISPLAY)
+    throw new Error("WebDriver screenshot timed out and DISPLAY is not set");
+  console.log("WebDriver screenshot timed out; reading the Xvfb display instead");
+  const { width, height } = windowSize;
+  return execFileSync(
+    "import",
+    ["-window", "root", "-crop", `${width}x${height}+0+0`, "+repage", "png:-"],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
+}
+
+async function shot(name, dir = outDir) {
+  console.log(`capturing ${name}...`);
   // Settle: no spinner or loading text, fonts loaded, two animation frames, then a pause for
   // chart animations to finish.
   await waitFor(
@@ -106,11 +139,11 @@ async function shot(name) {
     15_000,
   ).catch(() => {});
   await sleep(1200);
-  const png = Buffer.from(await wd("GET", s("/screenshot")), "base64");
+  const png = await takeScreenshot();
   const width = png.readUInt32BE(16);
   const height = png.readUInt32BE(20);
-  if (width < 1200) throw new Error(`${name}.png is only ${width}px wide`);
-  writeFileSync(join(outDir, `${name}.png`), png);
+  if (dir === outDir && width < 1200) throw new Error(`${name}.png is only ${width}px wide`);
+  writeFileSync(join(dir, `${name}.png`), png);
   console.log(`captured ${name}.png ${width}x${height}`);
 }
 
@@ -286,6 +319,37 @@ async function main() {
   );
   await shot("manage-entities");
 
+  // Portfolio: the Current prices strip, holdings with prices on two dates, Closed brokerages.
+  await sidebar("Portfolio");
+  await waitFor(
+    "the portfolio with current prices",
+    `${VISIBLE}
+     const page = [...document.querySelectorAll("section.page")].find(shown);
+     return !!page && page.innerText.includes("Current prices") && page.innerText.includes("Example Corp") &&
+       page.innerText.includes("Closed brokerages");`,
+  );
+  await shot("portfolio");
+
+  // Metals: spot prices, totals by metal and place, the lots of each product.
+  await sidebar("Metals");
+  await waitFor(
+    "the metals page",
+    `${VISIBLE}
+     const page = [...document.querySelectorAll("section.page")].find(shown);
+     return !!page && page.innerText.includes("Sample Gold Coin 1 oz") && page.innerText.includes("Sample Home Safe");`,
+  );
+  await shot("metals");
+
+  // Retirement: the Roth IRA with its contribution and limit progress.
+  await sidebar("Retirement");
+  await waitFor(
+    "the retirement page",
+    `${VISIBLE}
+     const page = [...document.querySelectorAll("section.page")].find(shown);
+     return !!page && page.innerText.includes("Sample Roth IRA") && page.innerText.includes("Value (incl. cash)");`,
+  );
+  await shot("retirement");
+
   // Ask: open the saved chat (stored messages; nothing is sent to a model).
   await sidebar("Ask");
   await waitFor(
@@ -316,10 +380,94 @@ async function main() {
        !page.innerText.includes("needs a local Ollama model");`,
   );
   await js(`document.activeElement && document.activeElement.blur(); return true;`);
+  // WebKitGTK can stop answering screenshot requests on this page while it animates.
+  await js(`const st = document.createElement("style");
+    st.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }";
+    document.head.appendChild(st); return true;`);
   await shot("ask");
+
+  if (evidenceDir) await verifyLayout();
 
   await wd("DELETE", s("")).catch(() => {});
   session = null;
+}
+
+/** Page-script measurements for this goal's checks (not published): 1024 px layout, dark theme. */
+async function verifyLayout() {
+  mkdirSync(evidenceDir, { recursive: true });
+  const checks = {};
+  const measure = (css) =>
+    js(
+      `const el = [...document.querySelectorAll(arguments[0])].find((e) => e.offsetParent !== null);
+       return el ? { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth } : null;`,
+      css,
+    );
+  await wd("POST", s("/window/rect"), { x: 0, y: 0, width: 1024, height: 768 });
+  windowSize = { width: 1024, height: 768 };
+  await sleep(800);
+  checks.windowInner = await js(`return [window.innerWidth, window.innerHeight];`);
+  await sidebar("Metals");
+  await waitFor(
+    "the metals page at 1024 px",
+    `return [...document.querySelectorAll("section.page")].some((p) => p.offsetParent !== null && p.innerText.includes("Sample Gold Coin 1 oz"));`,
+  );
+  await sleep(500);
+  checks.metalsPageContent = await measure(".content.shell-panel");
+  await shot("metals-1024", evidenceDir);
+  await clickButton("Edit product Sample Gold Coin 1 oz");
+  await waitFor(
+    "the Edit product dialog",
+    `return !!document.querySelector(".metals-form") && [...document.querySelectorAll(".metals-form")].some((e) => e.offsetParent !== null);`,
+  );
+  await sleep(500);
+  checks.metalsForm = await measure(".metals-form");
+  checks.contentWithDialog = await measure(".content.shell-panel");
+  await shot("metals-edit-product-1024", evidenceDir);
+  await clickButton("Cancel").catch(() => {});
+
+  await sidebar("Portfolio");
+  await waitFor(
+    "the portfolio at 1024 px",
+    `return [...document.querySelectorAll("section.page")].some((p) => p.offsetParent !== null && p.innerText.includes("Closed brokerages"));`,
+  );
+  await js(`const d = [...document.querySelectorAll("details.investments-closed")].find((e) => e.offsetParent !== null);
+    if (d) d.open = true; return true;`);
+  checks.closedBrokerages = await js(
+    `const d = [...document.querySelectorAll("details.investments-closed")].find((e) => e.offsetParent !== null);
+     return d ? { text: d.innerText.replace(/\\s+/g, " ").trim(), reopenButtons: d.querySelectorAll("button").length } : null;`,
+  );
+  await shot("portfolio-closed-1024", evidenceDir);
+
+  await sidebar("Retirement");
+  await waitFor(
+    "the retirement page at 1024 px",
+    `return [...document.querySelectorAll("section.page")].some((p) => p.offsetParent !== null && p.innerText.includes("Value (incl. cash)"));`,
+  );
+  checks.retirementHasValueInclCash = true;
+  await shot("retirement-1024", evidenceDir);
+
+  // Dark theme: the app reads data-theme on <html>; compare a card/table border in both themes.
+  const borderOf = () =>
+    js(
+      `const el = [...document.querySelectorAll(".investments-table, .card")].find((e) => e.offsetParent !== null);
+       if (!el) return null;
+       const cs = getComputedStyle(el);
+       return { tag: el.className, border: cs.borderTopColor, borderWidth: cs.borderTopWidth, background: cs.backgroundColor };`,
+    );
+  checks.lightBorder = await borderOf();
+  await js(`document.documentElement.setAttribute("data-theme", "dark"); return true;`);
+  await sleep(500);
+  checks.darkBorder = await borderOf();
+  await shot("retirement-dark-1024", evidenceDir);
+  await js(`document.documentElement.setAttribute("data-theme", "light"); return true;`);
+
+  // Accounts: Reconcile is only disabled in a read-only book, which this unlocked demo book is not.
+  await sidebar("Accounts");
+  checks.accountsReconcileDisabled = await js(
+    `return [...document.querySelectorAll("button")].filter((b) => b.offsetParent !== null && b.textContent.trim() === "Reconcile").map((b) => b.disabled);`,
+  );
+  writeFileSync(join(evidenceDir, "checks.json"), JSON.stringify(checks, null, 2));
+  console.log(`checks: ${JSON.stringify(checks)}`);
 }
 
 main().catch(async (error) => {

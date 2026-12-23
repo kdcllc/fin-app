@@ -33,16 +33,16 @@ bring your history with you.
 
 ## What you can do
 
-| Area | Highlights |
-| --- | --- |
-| **Ledger** | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction |
-| **Import** | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates |
-| **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history |
-| **Reports** | Spending by category, payee, account and year, plus trends over time |
-| **Business** | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
-| **Ask** | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval |
-| **Help** | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module |
-| **Safety** | Automatic timestamped backups, restore, and an optional shared book on a network drive |
+| Area          | Highlights                                                                                                                                                                                                       |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ledger**    | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction                                                         |
+| **Import**    | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates              |
+| **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history                                                                                                                         |
+| **Reports**   | Spending by category, payee, account and year, plus trends over time                                                                                                                                             |
+| **Business**  | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
+| **Ask**       | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval     |
+| **Help**      | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module                                                                                                          |
+| **Safety**    | Automatic timestamped backups, restore, and an optional shared book on a network drive                                                                                                                           |
 
 ## Download and install
 
@@ -50,11 +50,11 @@ Installers for each release are on the
 [Releases page](https://github.com/kdcllc/fin-app/releases/latest). Pick the file for
 your system:
 
-| System | File to download |
-| --- | --- |
-| **Windows 10/11** | `fin-app_<version>_x64-setup.exe` (or the `.msi`) |
-| **macOS (Apple Silicon)** | `fin-app_<version>_aarch64.dmg` |
-| **Linux** | `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE) |
+| System                    | File to download                                                             |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| **Windows 10/11**         | `fin-app_<version>_x64-setup.exe` (or the `.msi`)                            |
+| **macOS (Apple Silicon)** | `fin-app_<version>_aarch64.dmg`                                              |
+| **Linux**                 | `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE) |
 
 The installers are not signed with a Windows or Apple certificate, so the first launch
 shows a warning:
@@ -458,6 +458,8 @@ The rest of this section describes every page in detail.
   can export a TXF file: choose Summary or Detail and a year, preview the records and any
   skipped lines, then write the file. The TXF codes come from a migration; the HSA lines
   have no code. A business's own Schedule C TXF file is exported from Business Reports → Tax.
+  The file follows the TXF spec, including its departures for some codes; how TurboTax imports
+  those lines has not been verified.
   The personal TXF leaves out categories of a business that files its own return. The Tax tab's
   CSV, Excel and PDF exports end with a statement of the "other deductions" line, and meals on a
   form without a meals line are named in a note.
@@ -564,6 +566,16 @@ The rest of this section describes every page in detail.
   to **Link**. **Missing Receipts** lists a business's expense transactions for a year with no
   receipt linked (the business expense rules of Business Reports), optionally only those of $75 or
   more, with **Attach Receipt…** to store a receipt already linked to one.
+- **Investments** — a sidebar section (shown once a brokerage exists, open or closed).
+  **Portfolio** lists brokerages with their holdings, lots and gains, a **Current prices**
+  strip (latest price, change since the previous stored price, source and time) and closed
+  brokerages with **Reopen**; an empty brokerage can be deleted and one with history closed.
+  **Securities and prices** keeps typed prices and, when live prices are on in
+  Settings → Investments, keyless quotes from Yahoo Finance, CNBC and goldprice.dev.
+  **Retirement** tracks contributions against editable IRS limits, withdrawals, rollovers and
+  totals by tax treatment (values include cash). **Metals** tracks bullion products, spot
+  prices, melt value, storage places and premiums. fin-app keeps records and does not give
+  tax or investment advice.
 - **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
   grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
   import. A **Help** button on every import screen (Import, Settings → GnuCash and the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate the ten site screenshots (site/screenshots/*.png) from a FICTITIOUS demo book.
+# Regenerate the thirteen site screenshots (site/screenshots/*.png) from a FICTITIOUS demo book.
 #
 #   scripts/site-screenshots/capture.sh [--book <path>] [--rebuild] [--keep]
 #
@@ -10,11 +10,12 @@
 #      a split, check numbers, a finished and an in-progress reconciliation, a CSV statement
 #      import, a business with purpose-sorted categories, customers and invoices in mixed
 #      states, and one saved Ask chat). Integer cents throughout.
-#   4. Starts ollama-stub.mjs on 127.0.0.1:11434 (metadata only, one demo model, never a chat
-#      answer) so Ask shows its ready state; it fails if that port is already taken.
+#   4. Starts ollama-stub.mjs on a free 127.0.0.1 port (metadata only, one demo model, never a chat
+#      answer) and points the isolated app settings at it, so Ask shows its ready state and a
+#      real Ollama on 11434 is never used.
 #   5. Relaunches the app under tauri-driver + WebKitWebDriver at 1600x1000, light theme,
 #      visits each page and saves the PNGs, then copies them to site/screenshots/ only when
-#      all ten were captured (a failure leaves site/screenshots/ untouched).
+#      all thirteen were captured (a failure leaves site/screenshots/ untouched).
 #
 # Options:
 #   --book <path>  Book file to create. Relative paths are taken inside the temp dir; any
@@ -33,7 +34,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$REPO/scripts/site-screenshots"
 APP_BIN="$REPO/src-tauri/target/debug/fin-app"
 OUT_DIR="$REPO/site/screenshots"
-SHOTS=(accounts register reconcile search reports import invoices business-reports manage-entities ask)
+SHOTS=(accounts register reconcile search reports import invoices business-reports manage-entities ask portfolio metals retirement)
 
 BOOK_ARG=""
 REBUILD=0
@@ -44,7 +45,7 @@ while [ $# -gt 0 ]; do
     --book=*) BOOK_ARG="${1#--book=}"; shift ;;
     --rebuild) REBUILD=1; shift ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -121,14 +122,20 @@ LATEST_VERSION=$((10#$LATEST_VERSION))
 mkdir -p "$WORK/home" "$WORK/xdg/data/com.kdcllc.finapp" "$WORK/xdg/config" \
   "$WORK/xdg/cache" "$WORK/xdg/state" "$WORK/xdg/runtime" "$WORK/shots"
 chmod 700 "$WORK/xdg/runtime"
+# The Ollama stub gets its own free loopback port (the app is pointed at it through the isolated
+# settings), so a real Ollama on 11434 is never touched or shown.
+STUB_PORT="$(node -e '
+  const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });
+')"
 node -e '
-  const [file, book] = process.argv.slice(1);
+  const [file, book, stubPort] = process.argv.slice(1);
   require("fs").writeFileSync(file, JSON.stringify({
     bookPath: book,
+    ai: { baseUrl: "http://127.0.0.1:" + stubPort, primaryModel: null, numCtx: 16384, sqlToolEnabled: false },
     ui: { theme: "light", density: "comfortable" },
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   }, null, 2));
-' "$WORK/xdg/data/com.kdcllc.finapp/settings.json" "$BOOK"
+' "$WORK/xdg/data/com.kdcllc.finapp/settings.json" "$BOOK" "$STUB_PORT"
 
 DISPLAY_NUM=""
 for n in $(seq 90 140); do
@@ -206,7 +213,7 @@ TODAY="$(date +%F)"
 log "3/4 capturing screenshots over WebDriver..."
 # Loopback-only Ollama stand-in so Ask shows its ready state; it answers metadata calls only
 # (never /api/chat or /api/generate) and is stopped with the other process groups.
-start_group "$WORK/ollama-stub.log" node "$HERE/ollama-stub.mjs" 11434
+start_group "$WORK/ollama-stub.log" node "$HERE/ollama-stub.mjs" "$STUB_PORT"
 STUB_PID=$LAST_PID
 for _ in $(seq 1 50); do
   grep -q "listening" "$WORK/ollama-stub.log" 2>/dev/null && break
@@ -214,15 +221,23 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 grep -q "listening" "$WORK/ollama-stub.log" 2>/dev/null \
-  || die "Ollama stub did not start on 127.0.0.1:11434 (port in use? log: $WORK/ollama-stub.log)"
+  || die "Ollama stub did not start on 127.0.0.1:$STUB_PORT (port in use? log: $WORK/ollama-stub.log)"
 read -r DRIVER_PORT NATIVE_PORT < <(node -e '
   const net = require("net");
   const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
   (async () => { const a = await free(); let b = await free(); while (b === a) b = await free(); console.log(a, b); })();
 ')
 start_group "$WORK/tauri-driver.log" "${APP_ENV[@]}" "$TAURI_DRIVER" --port "$DRIVER_PORT" --native-port "$NATIVE_PORT"
-node "$HERE/capture.mjs" "http://127.0.0.1:$DRIVER_PORT" "$APP_BIN" "$WORK/shots" \
+# SITE_SHOTS_EVIDENCE=<dir> also runs the 1024 px layout checks and copies their screenshots and
+# checks.json there (never into site/screenshots/).
+DISPLAY=":$DISPLAY_NUM" node "$HERE/capture.mjs" "http://127.0.0.1:$DRIVER_PORT" "$APP_BIN" "$WORK/shots" "${SITE_SHOTS_EVIDENCE:+$WORK/evidence}" \
   || die "capture failed (logs and failure.png in $WORK; rerun with --keep to inspect)"
+
+if [ -n "${SITE_SHOTS_EVIDENCE:-}" ] && [ -d "$WORK/evidence" ]; then
+  mkdir -p "$SITE_SHOTS_EVIDENCE"
+  cp "$WORK"/evidence/* "$SITE_SHOTS_EVIDENCE"/
+  log "layout checks and screenshots copied to $SITE_SHOTS_EVIDENCE"
+fi
 
 # ---------------------------------------------------------------- 4. publish
 for name in "${SHOTS[@]}"; do

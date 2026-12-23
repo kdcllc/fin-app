@@ -1,6 +1,7 @@
+use crate::invoice_render::pdf_save_options;
 use printpdf::{
-    BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt, RawImage,
-    TextItem, XObjectTransform,
+    BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, Point, Pt, RawImage, TextItem,
+    XObjectTransform,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -209,7 +210,7 @@ fn build_pdf_bytes(spec: &ReportPdfSpec) -> Result<Vec<u8>, ExportReportPdfError
     let mut warnings = Vec::new();
     Ok(doc
         .with_pages(pages)
-        .save(&PdfSaveOptions::default(), &mut warnings))
+        .save(&pdf_save_options(), &mut warnings))
 }
 
 fn push_headers(ops: &mut Vec<Op>, headers: &[String; 3], y: Mm) {
@@ -602,5 +603,44 @@ mod tests {
     /// Page content streams are uncompressed in these files, so labels appear as plain text.
     fn lopdf_free_text(bytes: &[u8]) -> String {
         String::from_utf8_lossy(bytes).into_owned()
+    }
+
+    fn text_contains(hay: &[u8], needle: &str) -> bool {
+        let hex: String = needle.bytes().map(|b| format!("{b:02X}")).collect();
+        let text = String::from_utf8_lossy(hay);
+        text.contains(needle) || text.contains(&hex)
+    }
+
+    /// Characterization (printpdf bump): every page's MediaBox, as printpdf wrote it.
+    fn media_boxes(bytes: &[u8]) -> Vec<Vec<f32>> {
+        let text = String::from_utf8_lossy(bytes);
+        let mut out = Vec::new();
+        let mut rest: &str = &text;
+        while let Some(at) = rest.find("/MediaBox") {
+            rest = &rest[at + "/MediaBox".len()..];
+            let open = rest.find('[').expect("MediaBox array");
+            let close = rest.find(']').expect("MediaBox array end");
+            out.push(
+                rest[open + 1..close]
+                    .split_whitespace()
+                    .map(|n| n.parse::<f32>().expect("MediaBox number"))
+                    .collect(),
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn characterization_report_pdf_page_boxes() {
+        let bytes = build_pdf_bytes(&fixture_spec()).expect("pdf");
+        let boxes = media_boxes(&bytes);
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].len(), 4);
+        // A4 in points (210 x 297 mm).
+        let want = [0.0_f32, 0.0, 595.28, 841.89];
+        for (got, w) in boxes[0].iter().zip(want) {
+            assert!((got - w).abs() < 0.05, "box {:?}", boxes[0]);
+        }
+        assert!(text_contains(&bytes, "Where the money goes"));
     }
 }

@@ -1,6 +1,7 @@
 /** Diff table for a change set; decision controls appear only for a staged set. */
 import { Button, Money } from "../../components";
 import type { ChangeDecision, ChangeItem } from "../../core";
+import { dependsOnRejected } from "./chained";
 import { describe, guardAmount, type ChangeNames } from "./names";
 
 interface ItemTableProps {
@@ -39,6 +40,8 @@ export function ItemTable({
             const amount = guardAmount(item);
             const decision = decisions?.get(item.id) ?? item.decision;
             const stale = staleIds?.includes(item.id) === true;
+            const chained =
+              stale && dependsOnRejected(item, items, (i) => decisions?.get(i.id) ?? i.decision);
             const name = `row ${item.seq}: ${d.label}`;
             return (
               <tr
@@ -54,7 +57,11 @@ export function ItemTable({
                     </>
                   )}
                   {stale && (
-                    <span className="proposal-stale"> (changed since it was proposed)</span>
+                    <span className="proposal-stale">
+                      {chained
+                        ? " (depends on a rejected change)"
+                        : " (changed since it was proposed)"}
+                    </span>
                   )}
                 </td>
                 <td>{d.before}</td>

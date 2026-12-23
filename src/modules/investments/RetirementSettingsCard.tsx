@@ -39,7 +39,8 @@ export function RetirementSettingsCard({ repos }: ModuleSlotProps) {
   const [reload, setReload] = useState(0);
   // Rate and birth year do not depend on the year: only the first load fills them, so a year
   // change keeps unsaved edits.
-  const personalLoaded = useRef(false);
+  // A different book (new `repos`) loads them again.
+  const personalLoaded = useRef<typeof repos>(undefined);
 
   useEffect(() => {
     if (repos === undefined) return;
@@ -58,8 +59,8 @@ export function RetirementSettingsCard({ repos }: ModuleSlotProps) {
         setRows(new Map(limits.map((l) => [l.limit_kind, l])));
         setDrafts(Object.fromEntries(limits.map((l) => [l.limit_kind, moneyText(l.amount_cents)])));
         setSettings(loaded);
-        if (!personalLoaded.current) {
-          personalLoaded.current = true;
+        if (personalLoaded.current !== repos) {
+          personalLoaded.current = repos;
           setRate(
             loaded.assumedTaxRateBp === null
               ? ""

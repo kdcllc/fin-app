@@ -12,7 +12,7 @@ import {
   type BankDetailsInput,
   type LedgerAccount,
 } from "../../core";
-import { SUBTYPES_BY_TYPE, descendantIds, isRoot } from "./account-utils";
+import { SUBTYPES_BY_TYPE, descendantIds } from "./account-utils";
 
 export const ALL_ACCOUNT_TYPES: readonly AccountType[] = [
   "ASSET",
@@ -83,7 +83,7 @@ export function formsEqual(a: DetailsFormState, b: DetailsFormState): boolean {
   );
 }
 
-/** Valid parents: non-placeholder accounts, or a root; never archived. */
+/** Valid parents: any account, placeholder folders and roots included; never archived. */
 export function parentOptionsFor(
   accounts: LedgerAccount[],
   editing: LedgerAccount | null,
@@ -95,8 +95,7 @@ export function parentOptionsFor(
       !excluded.has(account.id) &&
       (editing === null ? allowedTypes.includes(account.type) : account.type === editing.type) &&
       // The current parent always stays selectable so the picker never hides it.
-      ((!account.archived && (!account.placeholder || isRoot(account))) ||
-        account.id === editing?.parent_id),
+      (!account.archived || account.id === editing?.parent_id),
   );
 }
 

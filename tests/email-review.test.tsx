@@ -160,7 +160,9 @@ describe("review dialog, connected", () => {
     await openDetail(inv.id);
     const { user, dlg } = await review("Send");
     expect(dlg.getByText("billing@mine.example.com")).toBeTruthy();
-    expect((dlg.getByLabelText("To (one or more)") as HTMLInputElement).value).toBe("ap@alpha.example.com");
+    expect((dlg.getByLabelText("To (one or more)") as HTMLInputElement).value).toBe(
+      "ap@alpha.example.com",
+    );
     expect((dlg.getByLabelText("Subject") as HTMLInputElement).value).toContain(
       inv.number as string,
     );

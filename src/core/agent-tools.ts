@@ -1687,9 +1687,12 @@ const proposeSetPayees = defineProposeTool(
             {
               transaction_id: int("Transaction id."),
               payee_id: int("Existing payee id (from resolve_payee)."),
-              payee_name: text("Payee name; matches an existing payee exactly, else a new one.", {
-                maxLength: 200,
-              }),
+              payee_name: text(
+                "Payee name; matches an existing payee ignoring case, else a new one.",
+                {
+                  maxLength: 200,
+                },
+              ),
             },
             ["transaction_id"],
           ),
@@ -1708,7 +1711,8 @@ const proposeSetPayees = defineProposeTool(
     requireItems(items);
     const reader = proposalReader(ctx);
     const known = await ctx.repos.payees.list({ includeArchived: true });
-    // Active payees win a name collision; archived ones are reused rather than duplicated.
+    // Active payees win a name collision. An archived match is still resolved to that payee (never
+    // a duplicate new name); staging then refuses it as archived.
     const byName = new Map<string, (typeof known)[number]>();
     for (const p of known) {
       const key = p.name.trim().toLowerCase();
@@ -1716,6 +1720,7 @@ const proposeSetPayees = defineProposeTool(
       if (hit === undefined || (hit.archived && !p.archived)) byName.set(key, p);
     }
     const nameOf = new Map(known.filter((p) => !p.archived).map((p) => [p.id, p.name]));
+    const archivedIds = new Set(known.filter((p) => p.archived).map((p) => p.id));
     const out: NewChangeItem[] = [];
     const seen = new Set<string>();
     for (const [index, item] of items.entries()) {
@@ -1727,7 +1732,11 @@ const proposeSetPayees = defineProposeTool(
       let after: { payee_id: number | null; payee_name: string | null };
       if (item.payee_id !== undefined) {
         if (!nameOf.has(item.payee_id)) {
-          throw invalid(`Item ${index}: payee ${item.payee_id} does not exist.`);
+          throw invalid(
+            archivedIds.has(item.payee_id)
+              ? `Item ${index}: payee ${item.payee_id} is archived.`
+              : `Item ${index}: payee ${item.payee_id} does not exist.`,
+          );
         }
         after = { payee_id: item.payee_id, payee_name: null };
       } else {

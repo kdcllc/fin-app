@@ -489,6 +489,32 @@ describe("F10 / F11 / F12 / F13 follow-ups", () => {
     expect(birth.value).toBe("1975");
   });
 
+  it("maintenance F15: a different book (new repos) loads its own rate and birth year", async () => {
+    await saveRetirementSettings(t.repos, {
+      assumedTaxRateBp: 1950,
+      birthYear: 1975,
+      hsaCoverage: {},
+    });
+    const other = openTestDb();
+    try {
+      await saveRetirementSettings(other.repos, {
+        assumedTaxRateBp: 2200,
+        birthYear: 1988,
+        hsaCoverage: {},
+      });
+      const view = render(<RetirementSettingsCard repos={t.repos} />);
+      const rate = (await screen.findByLabelText(/^Assumed tax rate/)) as HTMLInputElement;
+      const birth = screen.getByLabelText(/^Birth year/) as HTMLInputElement;
+      await waitFor(() => expect(birth.value).toBe("1975"));
+      expect(rate.value).toBe("19.5");
+      view.rerender(<RetirementSettingsCard repos={other.repos} />);
+      await waitFor(() => expect(birth.value).toBe("1988"));
+      expect(rate.value).toBe("22");
+    } finally {
+      other.close();
+    }
+  });
+
   it("F12: a rollover save hands the core warnings to the page", async () => {
     const user = userEvent.setup();
     const a = await plan("Sample IRA", "traditional_ira");
@@ -586,5 +612,15 @@ describe("percent helpers", () => {
     expect(wholePercent(-10_049n)).toBe(-100);
     expect(barWidth(12_000n)).toBe(100);
     expect(barWidth(2_550n)).toBe(25.5);
+  });
+});
+
+describe("Retirement accounts table (maintenance F14)", () => {
+  it("maintenance F14: the value column says it includes cash", async () => {
+    await plan("Sample IRA", "traditional_ira");
+    render(<RetirementPage {...pageProps()} />);
+    const table = await screen.findByRole("table", { name: "Retirement accounts" });
+    expect(within(table).getByRole("columnheader", { name: "Value (incl. cash)" })).toBeTruthy();
+    expect(within(table).queryByRole("columnheader", { name: "Value" })).toBeNull();
   });
 });

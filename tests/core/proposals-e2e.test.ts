@@ -434,6 +434,38 @@ describe("agent proposals: stage -> commit -> undo against a real book", () => {
     expect(t3.splits[1].memo).toBe("birthday");
   });
 
+  it("an edit to a DIFFERENT field of the transaction does not make the memo undo stale, and survives it (F25)", async () => {
+    const sets = await stageViaAgent();
+    const memos = sets.get("propose_edit_memos") as ChangeSet;
+    await decideItems(
+      t.repos,
+      memos.id,
+      memos.items.map((i) => ({ item_id: i.id, decision: "accepted" as const })),
+    );
+    await commitChangeSet(t.repos, memos.id);
+    const t2 = (await t.repos.ledger.getTransaction(ids.t2)) as Transaction;
+    expect(t2.memo).toBe("Weekly shop");
+    // Change the date and the payee by hand: the memo (the item's field) is still what the set wrote.
+    await updateTransaction(t.repos.ledger, ids.t2, {
+      date: "2025-05-20",
+      payee_id: ids.cornerMarket,
+      memo: t2.memo,
+      splits: [...t2.splits]
+        .sort((a, b) => a.id - b.id)
+        .map((s) => ({
+          account_id: s.account_id,
+          amount_cents: s.amount_cents,
+          memo: s.memo,
+          reconcile_state: s.reconcile_state,
+        })),
+    });
+    expect((await undoChangeSet(t.repos, memos.id)).status).toBe("undone");
+    const after = (await t.repos.ledger.getTransaction(ids.t2)) as Transaction;
+    expect(after.memo).toBeNull(); // the set's own change is reverted
+    expect(after.date).toBe("2025-05-20"); // the hand edits are kept
+    expect(after.payee_id).toBe(ids.cornerMarket);
+  });
+
   it("a reconcile mark whose split was reconciled meanwhile is stale, and marks never touch splits before commit", async () => {
     const sets = await stageViaAgent();
     const marks = sets.get("propose_reconcile_marks") as ChangeSet;

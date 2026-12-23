@@ -227,8 +227,7 @@ export function ManualLinkDialog({
   const initial = manualWindow(bill, "bill");
   const [customFrom, setCustomFrom] = useState(initial.from);
   const [customTo, setCustomTo] = useState(initial.to);
-  const span =
-    range === "custom" ? { from: customFrom, to: customTo } : manualWindow(bill, range);
+  const span = range === "custom" ? { from: customFrom, to: customTo } : manualWindow(bill, range);
   const [allPayees, setAllPayees] = useState(false);
   const [search, setSearch] = useState("");
   const [rows, setRows] = useState<ManualCandidate[] | null>(null);

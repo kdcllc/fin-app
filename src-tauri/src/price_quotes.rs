@@ -671,14 +671,25 @@ fn valid_security(symbol: &str) -> bool {
             .all(|&c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-')
 }
 
+/// What a provider accepts, for the `InvalidInput` message: only the metals provider takes
+/// XAU, XAG, XPT and XPD as metals (Yahoo reads them as plain tickers and has its own futures;
+/// CNBC and Tiingo take securities only).
+fn invalid_symbols_message(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Goldprice => "Give 1 to 50 metals: XAU, XAG, XPT or XPD.",
+        Provider::Tiingo | Provider::Cnbc => {
+            "Give 1 to 50 symbols: tickers of up to 16 letters, digits, dots or dashes."
+        }
+        Provider::Yahoo => {
+            "Give 1 to 50 symbols: tickers of up to 16 letters, digits, dots or dashes, or the metal futures GC=F, SI=F, PL=F and PA=F."
+        }
+    }
+}
+
 /// Checks every symbol for the provider and removes duplicates (case-insensitive, first kept).
 fn validate_symbols(provider: Provider, symbols: &[String]) -> Result<Vec<String>, QuoteError> {
-    let invalid = || {
-        QuoteError::with_message(
-            ErrorCode::InvalidInput,
-            "Give 1 to 50 symbols: tickers of up to 16 letters, digits, dots or dashes, or the metals XAU, XAG, XPT and XPD (Yahoo: the futures GC=F, SI=F, PL=F and PA=F).",
-        )
-    };
+    let invalid =
+        || QuoteError::with_message(ErrorCode::InvalidInput, invalid_symbols_message(provider));
     let mut out: Vec<String> = Vec::new();
     for s in symbols {
         let ok = match provider {
@@ -2984,6 +2995,22 @@ mod tests {
     #[test]
     fn retired_key_cleanup_never_fails_without_a_password_store() {
         clear_retired_keys(&MemoryStore::unavailable());
+    }
+
+    #[test]
+    fn invalid_symbol_message_names_only_what_the_provider_accepts() {
+        for p in [Provider::Yahoo, Provider::Cnbc, Provider::Tiingo] {
+            let text = validate_symbols(p, &["bad symbol".into()])
+                .unwrap_err()
+                .message;
+            assert!(!text.contains("XAU"), "{text}");
+        }
+        let gold = validate_symbols(Provider::Goldprice, &["AAPL".into()]).unwrap_err();
+        let gold = gold.message;
+        assert!(gold.contains("XAU, XAG, XPT or XPD"), "{gold}");
+        assert!(!gold.contains("tickers"), "{gold}");
+        let yahoo = validate_symbols(Provider::Yahoo, &[]).unwrap_err();
+        assert!(yahoo.message.contains("GC=F"));
     }
 
     #[tokio::test]
