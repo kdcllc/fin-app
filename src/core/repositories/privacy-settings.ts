@@ -39,6 +39,13 @@ export interface PrivacySettingsRepo {
   /** When replies were last checked (newest mail time seen, ISO UTC); null = never. */
   repliesCheckedAt(): Promise<string | null>;
   setRepliesCheckedAt(at: string): Promise<void>;
+  /** The sightings switch and when its notice was accepted; `save` never changes them. */
+  sightings(): Promise<{ enabled: boolean; notice_at: string | null }>;
+  /**
+   * Turn sightings on or off. Turning on needs the time the notice was accepted; turning off
+   * keeps the earlier notice time unless a new one is given.
+   */
+  setSightings(enabled: boolean, noticeAt: string | null): Promise<void>;
 }
 
 interface Row {
@@ -107,6 +114,30 @@ export function createPrivacySettingsRepo(db: Database): PrivacySettingsRepo {
         `INSERT INTO privacy_settings (id, replies_checked_at) VALUES (1, ?)
          ON CONFLICT(id) DO UPDATE SET replies_checked_at = excluded.replies_checked_at`,
         [at],
+      );
+    },
+
+    async sightings() {
+      const rows = await db.select<{ enabled: number; notice_at: string | null }>(
+        "SELECT sightings_enabled AS enabled, sightings_notice_at AS notice_at FROM privacy_settings WHERE id = 1",
+      );
+      const r = rows[0];
+      return { enabled: r?.enabled === 1, notice_at: r?.notice_at ?? null };
+    },
+
+    async setSightings(enabled, noticeAt) {
+      if (noticeAt !== null && (typeof noticeAt !== "string" || noticeAt.trim() === "")) {
+        throw new ValidationError("noticeAt: must be a time or empty");
+      }
+      if (enabled && noticeAt === null) {
+        throw new ValidationError("noticeAt: sightings need the time the notice was accepted");
+      }
+      await db.execute(
+        `INSERT INTO privacy_settings (id, sightings_enabled, sightings_notice_at) VALUES (1, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           sightings_enabled = excluded.sightings_enabled,
+           sightings_notice_at = COALESCE(excluded.sightings_notice_at, privacy_settings.sightings_notice_at)`,
+        [enabled ? 1 : 0, noticeAt],
       );
     },
 

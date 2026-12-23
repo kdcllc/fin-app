@@ -245,3 +245,65 @@ describe("privacyOutlook", () => {
     expect(await o.get()).toBeNull();
   });
 });
+
+describe("privacySightings", () => {
+  const row = (memberId: number, over: Record<string, unknown> = {}) => ({
+    member_id: memberId,
+    broker_id: "spokeo",
+    url: "https://spokeo.com/p/zz-1",
+    label: "likely" as const,
+    status: "seen" as const,
+    ...over,
+  });
+  it("upserts, raises the label, marks missed, sets status and logs searches", async () => {
+    t = openTestDb();
+    const m = await t.repos.privacyMembers.create({ full_name: "Avery Example", consent: "self" });
+    const R = t.repos.privacySightings;
+    await R.upsertSeen(row(m.id), "2026-03-01T00:00:00Z");
+    await R.upsertSeen(row(m.id, { label: "possible" }), "2026-03-02T00:00:00Z");
+    let r = (await R.listFor(m.id))[0];
+    expect(r).toMatchObject({
+      label: "likely",
+      first_seen_at: "2026-03-01T00:00:00Z",
+      last_seen_at: "2026-03-02T00:00:00Z",
+    });
+    await R.upsertSeen(row(m.id, { label: "confirmed" }), "2026-03-03T00:00:00Z");
+    expect((await R.list())[0].label).toBe("confirmed");
+    expect(await R.markMissed(r.id, "2026-03-04T00:00:00Z")).toBe(1);
+    expect(await R.markMissed(r.id, "2026-03-05T00:00:00Z")).toBe(2);
+    await R.setStatus(r.id, "gone");
+    await R.upsertSeen(row(m.id, { status: "back" }), "2026-03-06T00:00:00Z");
+    r = (await R.listFor(m.id))[0];
+    expect(r).toMatchObject({ status: "back", misses: 0 });
+    expect(await R.listFor(m.id + 1)).toEqual([]);
+    await expect(R.upsertSeen(row(m.id, { label: "sure" as never }), "x")).rejects.toThrow(/label/);
+    await expect(R.upsertSeen(row(m.id, { url: "" }), "x")).rejects.toThrow(/url/);
+    await R.recordSearch(m.id, "2026-03-01T00:00:00Z", 2, null);
+    await R.recordSearch(m.id, "2026-03-07T00:00:00Z", 0, "quota");
+    expect(await R.lastSearches()).toEqual([
+      expect.objectContaining({ member_id: m.id, hits: 0, error_code: "quota" }),
+    ]);
+    await expect(R.recordSearch(m.id, "x", -1, null)).rejects.toThrow(/hits/);
+  });
+});
+
+describe("privacySettings sightings", () => {
+  it("defaults off, needs a notice to turn on, and save never touches it", async () => {
+    t = openTestDb();
+    const S = t.repos.privacySettings;
+    expect(await S.sightings()).toEqual({ enabled: false, notice_at: null });
+    await expect(S.setSightings(true, null)).rejects.toThrow(/noticeAt/);
+    await S.setSightings(true, "2026-03-01T00:00:00Z");
+    expect(await S.sightings()).toEqual({ enabled: true, notice_at: "2026-03-01T00:00:00Z" });
+    const stale = {
+      ...(await S.get()),
+      residence_state: "OR",
+      sightings_enabled: false,
+      sightings_notice_at: null,
+    };
+    await S.save(stale as never);
+    expect(await S.sightings()).toEqual({ enabled: true, notice_at: "2026-03-01T00:00:00Z" });
+    await S.setSightings(false, null);
+    expect(await S.sightings()).toEqual({ enabled: false, notice_at: "2026-03-01T00:00:00Z" });
+  });
+});
