@@ -17,6 +17,7 @@ import {
   DEFAULT_OUTLOOK,
   loadOutlookSettings,
   outlookCancelConnect,
+  connectOutlookAccount,
   outlookDisconnect,
   outlookHasSignIn,
   outlookSend,
@@ -28,7 +29,6 @@ import {
 } from "../../../outlook";
 import type { OutlookConnection as StoredConnection, OutlookSettings } from "../../../settings";
 import { loadSettings } from "../../../settings";
-import { connectOutlookAccount } from "../use-email-review";
 
 const CLIENT_ID_RE =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;

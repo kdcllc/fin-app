@@ -32,14 +32,7 @@ import {
   archiveInvoiceDocuments,
   archiveStatementPdf,
 } from "../../invoice-files";
-import {
-  loadOutlookSettings,
-  newConnectionId,
-  outlookConnect,
-  outlookDisconnect,
-  outlookKey,
-  saveOutlookConnection,
-} from "../../outlook";
+import { connectOutlookAccount, loadOutlookSettings, outlookKey } from "../../outlook";
 import { loadSettings } from "../../settings";
 
 function errorMessage(e: unknown): string {
@@ -244,39 +237,6 @@ export async function resolveOutlook(businessId: number): Promise<OutlookState> 
   } catch {
     return none;
   }
-}
-
-/**
- * Sign in and remember the account under `key`. The old sign-in is removed only after the save
- * succeeded; when the save fails or `isGone()` says the screen left, the new sign-in is removed.
- * Resolves `null` when the screen is gone. Rejects with the `OutlookError` or the save error.
- */
-export async function connectOutlookAccount(args: {
-  clientId: string;
-  key: string;
-  oldConnectionId: string | null;
-  isGone: () => boolean;
-}): Promise<EmailReviewAccount | null> {
-  const connectionId = newConnectionId();
-  const account = await outlookConnect(args.clientId, connectionId);
-  if (args.isGone()) {
-    await outlookDisconnect(connectionId).catch(() => undefined);
-    return null;
-  }
-  try {
-    await saveOutlookConnection(args.key, {
-      connectionId,
-      address: account.address,
-      name: account.name,
-    });
-  } catch (e) {
-    await outlookDisconnect(connectionId).catch(() => undefined);
-    throw e;
-  }
-  if (args.oldConnectionId !== null && args.oldConnectionId !== connectionId) {
-    await outlookDisconnect(args.oldConnectionId).catch(() => undefined);
-  }
-  return { address: account.address, connectionId };
 }
 
 // ---------------------------------------------------------------- the hook

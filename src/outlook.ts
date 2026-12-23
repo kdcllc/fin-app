@@ -127,19 +127,19 @@ export async function outlookSend(
   const send = () => call<void>("outlook_send", { clientId, connectionId, message });
   const repo = bookRepo;
   if (repo === null) return send();
-  await fillLocalSignIn(repo, connectionId);
+  await fillLocalSignIn(connectionId);
   try {
     await send();
   } catch (e) {
     const err = toOutlookError(e);
     if (err.code !== "sign_in_expired") throw err;
-    const shared = await repo.tokenFor(connectionId).catch(() => null);
+    const shared = await sharedToken(connectionId).catch(() => null);
     const local = await outlookExportSignIn(connectionId).catch(() => null);
     if (shared === null || shared === local) throw err;
     await outlookImportSignIn(connectionId, shared);
     await send();
   }
-  await publishSignIn(repo, connectionId);
+  await publishSignIn(connectionId);
 }
 
 export function outlookDisconnect(connectionId: string): Promise<void> {
@@ -150,7 +150,7 @@ export function outlookDisconnect(connectionId: string): Promise<void> {
 export async function outlookHasSignIn(connectionId: string): Promise<boolean> {
   const local = await call<boolean>("outlook_has_sign_in", { connectionId });
   if (local || bookRepo === null) return local;
-  return fillLocalSignIn(bookRepo, connectionId);
+  return fillLocalSignIn(connectionId);
 }
 
 /** This computer's refresh token for the connection, to copy into the book; `null` when none. */
@@ -166,28 +166,56 @@ export function outlookImportSignIn(connectionId: string, refreshToken: string):
 // ---------------------------------------------------------------- shared through the book
 
 type OutlookRepo = Repositories["outlook"];
+type PrivacyOutlookRepo = Repositories["privacyOutlook"];
 
 let bookRepo: OutlookRepo | null = null;
+let privacyRepo: PrivacyOutlookRepo | null = null;
 
-/** Share Outlook through the open book from now on; `null` stops (no book open). */
-export function setOutlookBook(repo: OutlookRepo | null): void {
+/**
+ * Share Outlook through the open book from now on; `null` stops (no book open). The optional
+ * second repository holds the data-brokers module's account.
+ */
+export function setOutlookBook(
+  repo: OutlookRepo | null,
+  privacy: PrivacyOutlookRepo | null = null,
+): void {
   bookRepo = repo;
+  privacyRepo = repo === null ? null : privacy;
+}
+
+/** The module id that has an account in the book (`privacy_outlook`). */
+const MODULE_ID = "data-brokers";
+
+/** In-memory `connections` key of a module's account. */
+export function outlookModuleKey(bookPath: string, moduleId: string): string {
+  return `${bookPath}::module:${moduleId}`;
+}
+
+/** The book's copy of a connection's token, from whichever repository holds the connection. */
+async function sharedToken(connectionId: string): Promise<string | null> {
+  const fromBusiness = bookRepo === null ? null : await bookRepo.tokenFor(connectionId);
+  if (fromBusiness !== null) return fromBusiness;
+  return privacyRepo === null ? null : privacyRepo.tokenFor(connectionId);
 }
 
 /** Copy the book's token into the password store when this computer has none. True when it can send. */
-async function fillLocalSignIn(repo: OutlookRepo, connectionId: string): Promise<boolean> {
+async function fillLocalSignIn(connectionId: string): Promise<boolean> {
   if (await call<boolean>("outlook_has_sign_in", { connectionId }).catch(() => false)) return true;
-  const shared = await repo.tokenFor(connectionId).catch(() => null);
+  const shared = await sharedToken(connectionId).catch(() => null);
   if (shared === null) return false;
   await outlookImportSignIn(connectionId, shared);
   return true;
 }
 
 /** Copy this computer's token into the book; a failure only means the book copy stays older. */
-async function publishSignIn(repo: OutlookRepo, connectionId: string): Promise<void> {
+async function publishSignIn(connectionId: string): Promise<void> {
   try {
     const token = await outlookExportSignIn(connectionId);
-    if (token !== null) await repo.setToken(connectionId, token);
+    if (token !== null) {
+      // Each repository ignores a connection that is not its own.
+      await bookRepo?.setToken(connectionId, token);
+      await privacyRepo?.setToken(connectionId, token);
+    }
   } catch {
     // The send already succeeded; the next send copies it again.
   }
@@ -233,7 +261,7 @@ async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<Outl
           address: conn.address,
           name: conn.name,
         });
-        await publishSignIn(repo, conn.connectionId);
+        await publishSignIn(conn.connectionId);
       } catch {
         // A business that no longer exists, or a read-only book: leave it on this computer.
       }
@@ -249,6 +277,13 @@ async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<Outl
         { connectionId: r.connection_id, address: r.address, name: r.name },
       ] as [string, OutlookConnection],
   );
+  const module = privacyRepo === null ? null : await privacyRepo.get();
+  if (module !== null) {
+    shared.push([
+      `${prefix}module:${MODULE_ID}`,
+      { connectionId: module.connection_id, address: module.address, name: module.name },
+    ]);
+  }
   return { clientId, connections: Object.fromEntries(shared) };
 }
 
@@ -342,6 +377,22 @@ export async function saveOutlookConnection(
 ): Promise<OutlookSettings> {
   const repo = bookRepo;
   const prefix = repo === null ? null : await bookPrefix();
+  if (repo !== null && prefix !== null && key === `${prefix}module:${MODULE_ID}`) {
+    // The module's account lives in `privacy_outlook`; it is never parsed as a business id.
+    if (privacyRepo === null) throw new Error("module Outlook connection is not available");
+    const clean = connection === null ? null : cleanConnection(connection);
+    if (connection !== null && clean === null) throw new Error("invalid Outlook connection");
+    if (clean === null) await privacyRepo.remove();
+    else {
+      await privacyRepo.upsert({
+        connection_id: clean.connectionId,
+        address: clean.address,
+        name: clean.name,
+      });
+      await publishSignIn(clean.connectionId);
+    }
+    return loadOutlookSettings();
+  }
   if (repo !== null && prefix !== null && key.startsWith(prefix)) {
     const businessId = Number(key.slice(prefix.length));
     if (Number.isInteger(businessId)) {
@@ -355,7 +406,7 @@ export async function saveOutlookConnection(
           address: clean.address,
           name: clean.name,
         });
-        await publishSignIn(repo, clean.connectionId);
+        await publishSignIn(clean.connectionId);
       }
     }
   }
@@ -387,4 +438,45 @@ export async function setOutlookClientId(clientId: string | null): Promise<Outlo
     await change((current) => ({ ...current, clientId: next }));
   }
   return loadOutlookSettings();
+}
+
+// ---------------------------------------------------------------- connecting
+
+/** An account that was signed in and saved. */
+export interface ConnectedAccount {
+  address: string;
+  connectionId: string;
+}
+
+/**
+ * Sign in and remember the account under `key`. The old sign-in is removed only after the save
+ * succeeded; when the save fails or `isGone()` says the screen left, the new sign-in is removed.
+ * Resolves `null` when the screen is gone. Rejects with the `OutlookError` or the save error.
+ */
+export async function connectOutlookAccount(args: {
+  clientId: string;
+  key: string;
+  oldConnectionId: string | null;
+  isGone: () => boolean;
+}): Promise<ConnectedAccount | null> {
+  const connectionId = newConnectionId();
+  const account = await outlookConnect(args.clientId, connectionId);
+  if (args.isGone()) {
+    await outlookDisconnect(connectionId).catch(() => undefined);
+    return null;
+  }
+  try {
+    await saveOutlookConnection(args.key, {
+      connectionId,
+      address: account.address,
+      name: account.name,
+    });
+  } catch (e) {
+    await outlookDisconnect(connectionId).catch(() => undefined);
+    throw e;
+  }
+  if (args.oldConnectionId !== null && args.oldConnectionId !== connectionId) {
+    await outlookDisconnect(args.oldConnectionId).catch(() => undefined);
+  }
+  return { address: account.address, connectionId };
 }

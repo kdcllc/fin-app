@@ -26,6 +26,7 @@ import {
   loadOutlookSettings,
   outlookHasSignIn,
   outlookKey,
+  outlookModuleKey,
   outlookSend,
   saveOutlookConnection,
   setOutlookBook,
@@ -263,5 +264,61 @@ describe("one copy, in the book", () => {
     expect(await t.repos.outlook.getClientId()).toBe(CLIENT);
     await setOutlookClientId(null);
     expect((await loadOutlookSettings()).clientId).toBeNull();
+  });
+});
+
+describe("the data-brokers module account", () => {
+  const MODULE_CONN = "cmodule0123456789";
+
+  beforeEach(() => setOutlookBook(t.repos.outlook, t.repos.privacyOutlook));
+
+  it("is saved to privacy_outlook, listed under its module key, and never kept in a local copy", async () => {
+    keyring.set(MODULE_CONN, "token-module");
+    await setOutlookClientId(CLIENT);
+    const key = outlookModuleKey(BOOK, "data-brokers");
+    expect(key).toBe(`${BOOK}::module:data-brokers`);
+    await saveOutlookConnection(key, {
+      connectionId: MODULE_CONN,
+      address: "pat@example.test",
+      name: "Pat",
+    });
+    expect(await t.repos.privacyOutlook.get()).toMatchObject({
+      connection_id: MODULE_CONN,
+      address: "pat@example.test",
+      refresh_token: "token-module",
+    });
+    expect(mem.data.get("outlook")).toBeUndefined();
+    expect((await t.repos.outlook.list()).length).toBe(0);
+    expect((await loadOutlookSettings()).connections[key]).toEqual({
+      connectionId: MODULE_CONN,
+      address: "pat@example.test",
+      name: "Pat",
+    });
+
+    await saveOutlookConnection(key, null);
+    expect(await t.repos.privacyOutlook.get()).toBeNull();
+    expect((await loadOutlookSettings()).connections[key]).toBeUndefined();
+    expect(mem.data.get("outlook")).toBeUndefined();
+  });
+
+  it("fills this computer's sign-in from the book's module token, and a Business connection still round-trips", async () => {
+    await t.repos.privacyOutlook.upsert({
+      connection_id: MODULE_CONN,
+      address: "pat@example.test",
+      name: null,
+    });
+    await t.repos.privacyOutlook.setToken(MODULE_CONN, "token-module");
+    expect(await outlookHasSignIn(MODULE_CONN)).toBe(true);
+    expect(keyring.get(MODULE_CONN)).toBe("token-module");
+
+    const key = outlookKey(BOOK, businessId);
+    await saveOutlookConnection(key, {
+      connectionId: CONN,
+      address: "biz@example.test",
+      name: null,
+    });
+    const settings = await loadOutlookSettings();
+    expect(settings.connections[key]).toMatchObject({ connectionId: CONN });
+    expect(Object.keys(settings.connections)).toHaveLength(2);
   });
 });

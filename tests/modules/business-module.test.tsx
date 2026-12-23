@@ -26,6 +26,7 @@ import { INSTALLED_MODULES } from "../../src/modules/installed";
 import { billsModule } from "../../src/modules/bills";
 import { receiptsModule } from "../../src/modules/receipts";
 import { investmentsModule } from "../../src/modules/investments";
+import { dataBrokersModule } from "../../src/modules/data-brokers";
 import { businessModule } from "../../src/modules/business";
 import { businessAssistant } from "../../src/modules/business/assistant";
 import { ReceivablesCard } from "../../src/modules/business/ReceivablesCard";
@@ -136,6 +137,7 @@ describe("business module definition", () => {
       billsModule,
       receiptsModule,
       investmentsModule,
+      dataBrokersModule,
     ]);
   });
 

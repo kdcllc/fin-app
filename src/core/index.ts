@@ -82,6 +82,13 @@ import {
   createBusinessOutlookRepo,
   type BusinessOutlookRepo,
 } from "./repositories/business-outlook";
+import { createPrivacyOutlookRepo, type PrivacyOutlookRepo } from "./repositories/privacy-outlook";
+import { createPrivacyMembersRepo, type PrivacyMembersRepo } from "./repositories/privacy-members";
+import {
+  createPrivacySettingsRepo,
+  type PrivacySettingsRepo,
+} from "./repositories/privacy-settings";
+import { createPrivacyLettersRepo, type PrivacyLettersRepo } from "./repositories/privacy-letters";
 import { createBookSettingsRepo, type BookSettingsRepo } from "./repositories/book-settings";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
@@ -397,6 +404,56 @@ export * from "./email";
 export * from "./collections";
 export { lateFeeNotice, type LateFeeNotice } from "./invoice-late-fee";
 export type { SharedOutlookConnection } from "./repositories/business-outlook";
+export type {
+  PrivacyMember,
+  PrivacyMemberInput,
+  PrivacyMembersRepo,
+} from "./repositories/privacy-members";
+export type { PrivacySettings, PrivacySettingsRepo } from "./repositories/privacy-settings";
+export type {
+  PrivacyLetter,
+  PrivacyLetterInput,
+  PrivacyLetterState,
+  PrivacyLettersRepo,
+} from "./repositories/privacy-letters";
+export type { PrivacyOutlookConnection, PrivacyOutlookRepo } from "./repositories/privacy-outlook";
+export {
+  DEFAULT_RESPONSE_DAYS,
+  bookHousehold,
+  dueAtFor,
+  localDay,
+  nextLetters,
+  retryableLetters,
+  SEND_UNKNOWN,
+  type NextLetters,
+  type QueuedLetter,
+  type RetryableLetter,
+  emailBrokersOn,
+  type RetryableLetters,
+} from "./data-broker-queue";
+export {
+  isSending,
+  sendErrorCode,
+  sendLetterAgain,
+  sendNextLetters,
+  type LetterMessage,
+  type SendAgainResult,
+  type SendLetter,
+  type SendReport,
+} from "./data-broker-send";
+export { BROKER_CATALOG, defaultOffIds, brokersOff } from "./data-broker-catalog";
+export { checkWording } from "./data-broker-letters";
+export { CONSENTS } from "./data-broker-types";
+export type {
+  Address as DataBrokerAddress,
+  Broker as DataBroker,
+  Consent as DataBrokerConsent,
+} from "./data-broker-types";
+export {
+  DEFAULT_PRIVACY_SETTINGS,
+  MAX_DAILY_CAP,
+  MIN_DAILY_CAP,
+} from "./repositories/privacy-settings";
 export type { BookSettingsRepo } from "./repositories/book-settings";
 export * from "./business-reports";
 export * from "./invoice-donations";
@@ -995,6 +1052,10 @@ export interface Repositories {
   payees: PayeesRepo;
   payeeAliases: PayeeAliasesRepo;
   outlook: BusinessOutlookRepo;
+  privacyMembers: PrivacyMembersRepo;
+  privacySettings: PrivacySettingsRepo;
+  privacyLetters: PrivacyLettersRepo;
+  privacyOutlook: PrivacyOutlookRepo;
   bookSettings: BookSettingsRepo;
   payments: PaymentsRepo;
   quickbooks: QuickbooksRepo;
@@ -1053,6 +1114,10 @@ export function createRepositories(db: Database): Repositories {
       payees: createPayeesRepo(database, ledger),
       payeeAliases: createPayeeAliasesRepo(database),
       outlook: createBusinessOutlookRepo(database),
+      privacyMembers: createPrivacyMembersRepo(database),
+      privacySettings: createPrivacySettingsRepo(database),
+      privacyLetters: createPrivacyLettersRepo(database),
+      privacyOutlook: createPrivacyOutlookRepo(database),
       bookSettings: createBookSettingsRepo(database),
       payments: createPaymentsRepo(database, ledger),
       quickbooks: createQuickbooksRepo(database),

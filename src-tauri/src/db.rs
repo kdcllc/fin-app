@@ -122,6 +122,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (37, include_str!("../migrations/0037_retirement.sql")),
     (38, include_str!("../migrations/0038_metal_products.sql")),
+    (39, include_str!("../migrations/0039_data_brokers.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1452,7 +1453,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0038).
+    /// Tables after all shipped migrations (0001–0039).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1515,6 +1516,10 @@ mod tests {
         "payees",
         "pdf_layouts",
         "prices",
+        "privacy_letters",
+        "privacy_members",
+        "privacy_outlook",
+        "privacy_settings",
         "quickbooks_import_accounts",
         "quickbooks_import_txns",
         "quickbooks_imports",
@@ -1628,7 +1633,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 38, "latest migration should be version 38");
+        assert_eq!(LATEST_VERSION, 39, "latest migration should be version 39");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2829,6 +2834,116 @@ mod tests {
             )
             .unwrap();
         assert_eq!(value_by, "melt");
+    }
+
+    #[test]
+    fn migration_39_adds_data_broker_tables() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 39);
+        let tables = table_names(&conn);
+        for t in [
+            "privacy_members",
+            "privacy_settings",
+            "privacy_letters",
+            "privacy_outlook",
+        ] {
+            assert!(tables.contains(&t.to_string()), "missing table {t}");
+        }
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    #[test]
+    fn migration_39_keeps_every_existing_row() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..38]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 38);
+        conn.execute_batch(
+            "INSERT INTO commodities (id, kind, symbol, name)
+                 VALUES (7, 'stock', 'ABCD', 'Abcd Corp');
+             INSERT INTO prices (id, commodity_id, date, price, source, fetched_at)
+                 VALUES (21, 7, '2026-12-01', 12500000, 'manual', NULL);",
+        )
+        .unwrap();
+        let snapshot = |c: &Connection| -> (i64, i64, i64) {
+            (
+                c.query_row("SELECT count(*) FROM commodities", [], |r| r.get(0))
+                    .unwrap(),
+                c.query_row("SELECT count(*) FROM prices", [], |r| r.get(0))
+                    .unwrap(),
+                c.query_row("SELECT price FROM prices WHERE id = 21", [], |r| r.get(0))
+                    .unwrap(),
+            )
+        };
+        let before = snapshot(&conn);
+        apply_migrations(&mut conn, &MIGRATIONS[38..39]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 39);
+        assert_eq!(snapshot(&conn), before);
+    }
+
+    #[test]
+    fn migration_39_constraints_refuse_bad_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        let member = |consent: &str| {
+            conn.execute(
+                &format!("INSERT INTO privacy_members (full_name, consent) VALUES ('Sample Person', '{consent}')"),
+                [],
+            )
+        };
+        assert!(member("maybe").is_err());
+        member("self").unwrap();
+
+        let settings = |id: i64, cap: i64| {
+            conn.execute(
+                &format!("INSERT INTO privacy_settings (id, daily_cap) VALUES ({id}, {cap})"),
+                [],
+            )
+        };
+        assert!(settings(1, 0).is_err());
+        assert!(settings(1, 51).is_err());
+        settings(1, 10).unwrap();
+        assert!(settings(1, 10).is_err());
+        assert!(settings(2, 10).is_err());
+        let (intro_cap, default_on): (i64, i64) = conn
+            .query_row(
+                "SELECT daily_cap, include_default_off FROM privacy_settings",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((intro_cap, default_on), (10, 1));
+        assert!(conn
+            .execute("UPDATE privacy_settings SET residence_state = 'ca'", [])
+            .is_err());
+
+        let outlook = |id: i64, cid: &str| {
+            conn.execute(
+                &format!("INSERT INTO privacy_outlook (id, connection_id, address) VALUES ({id}, '{cid}', 'sample@example.test')"),
+                [],
+            )
+        };
+        outlook(1, "c1").unwrap();
+        assert!(outlook(1, "c2").is_err());
+        assert!(outlook(2, "c2").is_err());
+
+        let letter = |kind: &str| {
+            conn.execute(
+                &format!("INSERT INTO privacy_letters (member_id, broker_id, kind, recipient, subject, legal_basis, state)
+                 VALUES (1, 'sample-broker', '{kind}', 'privacy@example.test', 'Subject', 'ccpa', 'queued')"),
+                [],
+            )
+        };
+        assert!(letter("reminder").is_err());
+        letter("direct").unwrap();
+        assert!(letter("direct").is_err());
+        assert!(conn
+            .execute("DELETE FROM privacy_members WHERE id = 1", [])
+            .is_err());
     }
 
     #[test]
