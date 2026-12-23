@@ -1,7 +1,8 @@
 /**
  * Controls shared by both Outlook connection panels (Business email and Data brokers): the
  * "Send as" alias, "Test connection" (signs in and reads the profile, sends nothing) and
- * "Send test email" (from the alias, when set, to the signed-in address).
+ * "Send test email" (from the alias, when set, to the address typed in "Send test email to", or
+ * to the signed-in address when that is blank; the test address is not saved).
  */
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./Button";
@@ -34,6 +35,8 @@ export function OutlookAccountTools(props: OutlookAccountToolsProps) {
   const [busy, setBusy] = useState<"save" | "check" | "send" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [testTo, setTestTo] = useState("");
+  const [testToError, setTestToError] = useState<string | null>(null);
   const goneRef = useRef(false);
 
   useEffect(() => {
@@ -88,12 +91,19 @@ export function OutlookAccountTools(props: OutlookAccountToolsProps) {
   }
 
   async function sendTest() {
-    setBusy("send");
     setError(null);
     setNotice(null);
+    const typed = testTo.trim();
+    if (typed !== "" && !validSendAs(typed)) {
+      setTestToError("Enter one email address, like someone@example.com.");
+      return;
+    }
+    setTestToError(null);
+    const recipient = typed === "" ? address : typed;
+    setBusy("send");
     try {
       await outlookSend(clientId, connectionId, {
-        to: [address],
+        to: [recipient],
         cc: [],
         subject: "fin-app test email",
         body: "This test email was sent by fin-app to check the Outlook connection. No action is needed.",
@@ -102,8 +112,8 @@ export function OutlookAccountTools(props: OutlookAccountToolsProps) {
       if (!goneRef.current) {
         setNotice(
           sendAs
-            ? `Test email sent from ${sendAs} to ${address}. Check that the message shows ${sendAs} as the sender.`
-            : `Test email sent from ${address} to ${address}. Check that inbox.`,
+            ? `Test email sent from ${sendAs} to ${recipient}. Check that the message shows ${sendAs} as the sender.`
+            : `Test email sent from ${address} to ${recipient}. Check that inbox.`,
         );
       }
     } catch (e) {
@@ -139,16 +149,35 @@ export function OutlookAccountTools(props: OutlookAccountToolsProps) {
           Save
         </Button>
         {signInMissing !== true && (
-          <>
-            <Button disabled={off} onClick={() => void checkConnection()}>
-              {busy === "check" ? "Testing connection…" : "Test connection"}
-            </Button>
+          <Button disabled={off} onClick={() => void checkConnection()}>
+            {busy === "check" ? "Testing connection…" : "Test connection"}
+          </Button>
+        )}
+      </div>
+      {signInMissing !== true && (
+        <>
+          <Field
+            label="Send test email to"
+            error={testToError ?? undefined}
+            hint={`Any address, such as another of your mailboxes. Blank sends it to ${address}. Not saved.`}
+          >
+            <TextInput
+              type="email"
+              value={testTo}
+              onChange={(e) => setTestTo(e.target.value)}
+              placeholder={address}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={off}
+            />
+          </Field>
+          <div className="outlook-connection__row">
             <Button disabled={off} onClick={() => void sendTest()}>
               {busy === "send" ? "Sending test email…" : "Send test email"}
             </Button>
-          </>
-        )}
-      </div>
+          </div>
+        </>
+      )}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
     </div>

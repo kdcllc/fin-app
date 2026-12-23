@@ -93,4 +93,26 @@ describe("DataBrokersOutlook send as and tests", () => {
       message: { to: ["pat@outlook.test"], sendAs: "letters-alias@outlook.test" },
     });
   });
+
+  it("Send test email goes to another address when one is typed, and refuses a bad one", async () => {
+    const user = userEvent.setup();
+    render(<DataBrokersOutlook onState={() => undefined} />);
+    const to = await screen.findByLabelText("Send test email to");
+    await user.type(to, "not an address");
+    await user.click(screen.getByRole("button", { name: "Send test email" }));
+    expect(
+      await screen.findByText("Enter one email address, like someone@example.com."),
+    ).toBeTruthy();
+    expect(calls("outlook_send")).toHaveLength(0);
+
+    await user.clear(to);
+    await user.type(to, "other-box@example.test");
+    await user.click(screen.getByRole("button", { name: "Send test email" }));
+    await screen.findByText(
+      "Test email sent from pat@outlook.test to other-box@example.test. Check that inbox.",
+    );
+    expect(calls("outlook_send")[0][1]).toMatchObject({
+      message: { to: ["other-box@example.test"] },
+    });
+  });
 });
