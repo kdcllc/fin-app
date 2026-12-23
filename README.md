@@ -594,6 +594,9 @@ The rest of this section describes every page in detail.
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
     --default-toolchain stable --component rustfmt --component clippy
   ```
+- **Perl** (and `make` on Linux/macOS): the encrypted-book build compiles a vendored OpenSSL for
+  SQLCipher. Linux and macOS usually have Perl already; on Windows install Strawberry Perl (GitHub's
+  Windows runners include it).
 
 ### Linux
 
