@@ -178,7 +178,7 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
           "If one page holds several receipts, click **Several receipts on this page** and drag a box around each receipt, or click **Side by side** or **Top and bottom**. When the app can tell the receipts apart from their text, the boxes are already drawn (also for a one-page PDF), and **Suggest boxes** draws them again. Each box is saved as its own receipt with only the text inside it. Click **One receipt on this page** to remove the boxes.",
           "A photo (JPG or PNG) of several receipts opens the same window when the receipts can be told apart, and each box is saved as its own picture.",
           "Already added a scan or photo that holds several receipts? Select it and click **Split into Several Receipts…**. The receipts you mark replace it in the list; the original file stays in the folder. Unlink the receipt from its transaction first.",
-          "Click a receipt to check those details against the file. Add the business purpose in **Notes**, then click **Save Receipt**. The file is renamed to match, for example **2026-04-02 Blue Heron Cafe.pdf**: the date, then the payee (or the merchant when no payee is set). A changed business or year moves it to that folder.",
+          "Click a receipt, or its **Edit** button, to open it in a window over the list and check those details against the file. Add the business purpose in **Notes**, then click **Save Receipt**. The file is renamed to match, for example **2026-04-02 Blue Heron Cafe.pdf**: the date, then the payee (or the merchant when no payee is set). A changed business or year moves it to that folder.",
         ],
       },
       {
