@@ -42,6 +42,7 @@ mod shared_book_scenarios;
 mod shared_lock;
 mod shared_sync;
 mod shared_types;
+mod snap;
 mod statement_file;
 mod statement_render;
 mod tracker_reader;
@@ -302,6 +303,7 @@ pub fn run() {
             llm_ollama::llm_chat,
             llm_ollama::llm_cancel,
             hardware::hardware_profile,
+            snap::updates_from_store,
             readonly_sql::readonly_sql_query,
             invoice_archive::archive_invoice_documents,
             invoice_archive::attach_invoice_file,

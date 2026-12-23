@@ -1,0 +1,76 @@
+# Snap Store package. It repackages the .deb that `tauri build` makes, so the store ships the
+# same program as the GitHub release. Put the .deb at snap/local/build/fin-app.deb first; see
+# docs/RELEASING.md.
+name: fin-app
+title: fin-app
+base: core24
+adopt-info: fin-app
+summary: Local-first personal and small-business bookkeeping
+description: |
+  fin-app keeps your accounts, bills, invoices and investments in a book file on your own
+  computer. It is a bookkeeping app: it holds no funds, makes no payments and is not a
+  crypto wallet.
+
+  Three permissions are off until you turn them on:
+
+  Keep sign-ins, API keys and the key of an encrypted book in your password store:
+
+      sudo snap connect fin-app:password-manager-service
+
+  Open books and statements on USB and other drives:
+
+      sudo snap connect fin-app:removable-media
+
+  Lock an encrypted book when the computer sleeps:
+
+      sudo snap connect fin-app:login-session-observe
+license: MIT
+website: https://kdcllc.github.io/fin-app/
+source-code: https://github.com/kdcllc/fin-app
+issues: https://github.com/kdcllc/fin-app/issues
+contact: https://github.com/kdcllc/fin-app/issues
+icon: src-tauri/icons/128x128@2x.png
+grade: stable
+confinement: strict
+compression: lzo
+
+platforms:
+  amd64:
+
+apps:
+  fin-app:
+    command: bin/fin-app-launch
+    desktop: usr/share/applications/fin-app.desktop
+    extensions: [gnome]
+    plugs:
+      - home
+      - network
+      - network-bind
+      - removable-media
+      - password-manager-service
+      - login-session-observe
+
+layout:
+  # The GNOME runtime's GIO proxy module needs libproxy's backend; older snapcraft
+  # releases do not add this mapping for the gnome extension.
+  /usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/libproxy:
+    bind: $SNAP/gnome-platform/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/libproxy
+
+parts:
+  fin-app:
+    plugin: dump
+    source: snap/local/build/fin-app.deb
+    source-type: deb
+    override-pull: |
+      craftctl default
+      craftctl set version="$(dpkg-deb -f "$CRAFT_PROJECT_DIR/snap/local/build/fin-app.deb" Version)"
+    override-prime: |
+      craftctl default
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/128x128/apps/fin-app.png|' \
+        "$CRAFT_PRIME/usr/share/applications/fin-app.desktop"
+
+  launcher:
+    plugin: dump
+    source: snap/local/launcher
+    organize:
+      fin-app-launch: bin/fin-app-launch
