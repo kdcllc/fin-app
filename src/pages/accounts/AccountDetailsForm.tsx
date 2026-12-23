@@ -203,7 +203,7 @@ export function AccountDetailsForm(props: AccountDetailsFormProps): JSX.Element 
         </div>
       ) : null}
       {props.readOnly ? (
-        <div ref={readOnlyRef}>
+        <div ref={readOnlyRef} data-read-only-note="">
           <InlineAlert tone="info">
             This book is read-only, so details can&apos;t be changed.
           </InlineAlert>

@@ -299,7 +299,7 @@ describe("stage validation", () => {
   it("refuses a recategorize item whose account_id differs from the split's account", async () => {
     const item = await recat(txFood, 1, food, dining);
     item.account_id = dining;
-    await refuses([item], "Item index 0: account_id does not match the split's account");
+    await refuses([item], "Item index 0: account_id does not match the split's account.");
   });
 
   it("refuses assign_tax_line on an archived account", async () => {

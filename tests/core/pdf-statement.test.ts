@@ -1803,3 +1803,39 @@ describe("statements imported before headings were recognised", () => {
     expect(result.created_count).toBe(0);
   });
 });
+
+describe("default page-footer skip patterns (F23)", () => {
+  const withFooter = (text: string) => bankDoc({ extra: [run(text, 280, 232)] });
+
+  it("detects the two footer patterns as the default skip list", () => {
+    expect(parsePdfText(bankDoc(), {}).layout?.skip_patterns).toEqual([
+      "^page \\d+ of \\d+$",
+      "^page \\d+$",
+    ]);
+  });
+
+  it.each(["Page 1 of 2", "PAGE 12 OF 30", "Page 2"])(
+    "hides the footer line %j inside the table band",
+    (text) => {
+      const out = parseOk(withFooter(text));
+      expect(out.unparsed).toEqual([]);
+      expect(out.statement.lines.map((l) => l.payee)).toEqual([
+        "COFFEE SHOP",
+        "PAYROLL",
+        "GROCERY MART",
+      ]);
+    },
+  );
+
+  it("is the skip pattern that hides it: without the patterns the same footer is surfaced", () => {
+    const d = withFooter("Page 1 of 2");
+    const layout = parsePdfText(d, {}).layout!;
+    const out = parsePdfText(d, { layout: { ...layout, skip_patterns: [] } });
+    expect(out.unparsed.map((u) => u.raw)).toEqual(["Page 1 of 2"]);
+  });
+
+  it("does not hide other text that merely mentions a page", () => {
+    const out = parseOk(withFooter("Continued on next page"));
+    expect(out.unparsed.map((u) => u.raw)).toEqual(["Continued on next page"]);
+  });
+});

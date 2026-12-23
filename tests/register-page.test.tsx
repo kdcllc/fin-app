@@ -640,7 +640,11 @@ describe("RegisterPage transaction editor", () => {
 
     await deleteRow(user, shop1);
     await user.click(screen.getByRole("button", { name: "Confirm delete" }));
-    await waitFor(() => expect(screen.queryByTestId(`balance-${shop1.id}`)).toBeNull());
+    // The row itself (not just its balance cell) has left the grid; edit mode on it would not do.
+    await waitFor(() =>
+      expect(document.querySelector(`tr[data-transaction-id="${shop1.id}"]`)).toBeNull(),
+    );
+    expect(screen.queryByTestId(`balance-${shop1.id}`)).toBeNull();
     expect(await t.repos.ledger.getTransaction(shop1.id)).toBeNull();
     await waitFor(() => expect(cell("balance", shop2)).toBe("$480.00"));
     expect(confirmSpy).not.toHaveBeenCalled();

@@ -60,7 +60,21 @@ export function ActionReason({ id, children, className }: ActionReasonProps) {
   );
 }
 
-export function Spinner({ label = "Loading…" }: { label?: string }) {
+export function Spinner({
+  label = "Loading…",
+  decorative = false,
+}: {
+  label?: string;
+  /** Hidden from assistive technology, for a spinner beside text that already says what is going on. */
+  decorative?: boolean;
+}) {
+  if (decorative) {
+    return (
+      <span className="ui-spinner" aria-hidden="true">
+        <span className="ui-spinner__dot" />
+      </span>
+    );
+  }
   return (
     <span role="status" className="ui-spinner">
       <span className="ui-spinner__dot" aria-hidden="true" />

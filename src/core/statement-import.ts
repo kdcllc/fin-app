@@ -437,11 +437,19 @@ export async function commitStatementImport(
   // Accepted risk: balances read but period dates missing gives `warnings` readiness and imports without a tick, storing a NULL opening balance.
   if (plan.format === "pdf") {
     const pdf = plan.pdf;
+    // The balance equation is worked out again from the plan's own lines and balances: a caller's
+    // "checks.ok" never outranks arithmetic that visibly fails (ledger sign on both sides).
+    const contradicted =
+      pdf !== undefined &&
+      pdf.opening_balance_cents !== null &&
+      plan.ledger_balance !== null &&
+      pdf.opening_balance_cents + plan.lines.reduce((sum, l) => sum + l.amount_cents, 0) !==
+        plan.ledger_balance.amount_cents;
     const allowed =
       pdf !== undefined &&
-      (pdf.checks.ok ||
-        pdf.checks.checks.some((c) => c.id === "balance_equation" && c.ok) ||
-        pdf.confirmed_by_user === true);
+      (pdf.confirmed_by_user === true ||
+        (!contradicted &&
+          (pdf.checks.ok || pdf.checks.checks.some((c) => c.id === "balance_equation" && c.ok))));
     if (!allowed) {
       throw new StatementImportError(
         'This PDF statement did not pass its balance checks. Tick "I checked these lines against my statement" to import it.',

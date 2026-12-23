@@ -683,7 +683,10 @@ pub async fn outlook_import_sign_in(
         return Err(OutlookError::new(ErrorCode::SignInExpired));
     }
     let store: Arc<dyn SecretStore> = Arc::new(KeyringStore);
-    blocking(&store, move |s| vault::save_token(s, &connection_id, &refresh_token)).await
+    blocking(&store, move |s| {
+        vault::save_token(s, &connection_id, &refresh_token)
+    })
+    .await
 }
 
 // ------------------------------------------------------------------ tests

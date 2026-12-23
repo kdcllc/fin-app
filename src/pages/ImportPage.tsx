@@ -357,7 +357,7 @@ export function ImportPage({
 }: ImportPageProps) {
   const isEmbedded = embedded !== undefined;
   const onBusyChange = embedded?.onBusyChange ?? onBusyChangeProp;
-  const { notify: notifyTransactionChange } = useAccountChanges();
+  const { notify: notifyTransactionChange, version: accountVersion } = useAccountChanges();
   const [step, setStep] = useState<WizardStep>("pick");
   const [filePath, setFilePath] = useState<string | null>(null);
   const [contentHash, setContentHash] = useState<string>("");
@@ -1037,6 +1037,23 @@ export function ImportPage({
     [rows],
   );
   const totalCents = useMemo(() => rows.reduce((sum, row) => sum + row.amount_cents, 0), [rows]);
+  // An account or payee changed on another page (this page stays mounted while hidden): load the
+  // lists again. The page's own commit reloads them itself.
+  const seenAccountVersion = useRef(accountVersion);
+  useEffect(() => {
+    if (seenAccountVersion.current === accountVersion) return;
+    seenAccountVersion.current = accountVersion;
+    if (committing) return;
+    void loadLists()
+      .then((lists) => {
+        if (!mounted.current) return;
+        setMatching(lists.payees, matching.current.matches);
+        setAccounts(lists.accounts);
+      })
+      .catch(() => undefined);
+    // Runs on a version change only; `committing` is read at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountVersion]);
   const busy = loading || committing;
   const busyOrWaiting = busy || commitWaiting;
   /** The commit works on the rows as shown, so they cannot change until it is done. */

@@ -809,8 +809,13 @@ fn open_book_connection_with(
     conn.busy_timeout(Duration::from_millis(5000))?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     // journal_mode is the one PRAGMA that writes to the file header, so it
-    // runs only after the legacy guard has accepted the file.
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    // runs only after the legacy guard has accepted the file and the version
+    // check has shown the book is not newer than this build: a book saved by a
+    // newer fin-app is opened without touching its bytes (it is forced
+    // read-only afterwards by `effective_read_only`).
+    if user_version(&conn)? <= latest_migration_version() {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+    }
     conn.pragma_update(None, "synchronous", "NORMAL")?;
 
     let migrated = maybe_backup_before_migration(&conn, path, kind, backups_dir)?;
@@ -3198,8 +3203,10 @@ mod tests {
             .unwrap();
         conn.execute(
             "INSERT INTO statement_imports (id, account_id, format, source_file, content_hash,
-               period_start, period_end, ledger_balance_cents, ledger_balance_date, created_count)
-             VALUES (7, ?1, 'ofx', 'a.ofx', 'abc', '2026-01-01', '2026-01-31', 12345, '2026-01-31', 2)",
+               period_start, period_end, ledger_balance_cents, ledger_balance_date, created_count,
+               linked_count, ignored_count, skipped_count, unparsed_count, imported_at, undone_at)
+             VALUES (7, ?1, 'ofx', 'a.ofx', 'abc', '2026-01-01', '2026-01-31', 12345, '2026-01-31',
+               2, 3, 4, 5, 6, '2026-02-01 09:30:00', '2026-02-02 10:45:00')",
             [account_id],
         )
         .unwrap();
@@ -3245,8 +3252,10 @@ mod tests {
             .unwrap();
         conn.execute(
             "INSERT INTO statement_imports (id, account_id, format, source_file, content_hash,
-               period_start, period_end, ledger_balance_cents, ledger_balance_date, created_count)
-             VALUES (7, ?1, 'ofx', 'a.ofx', 'abc', '2026-01-01', '2026-01-31', 12345, '2026-01-31', 2)",
+               period_start, period_end, ledger_balance_cents, ledger_balance_date, created_count,
+               linked_count, ignored_count, skipped_count, unparsed_count, imported_at, undone_at)
+             VALUES (7, ?1, 'ofx', 'a.ofx', 'abc', '2026-01-01', '2026-01-31', 12345, '2026-01-31',
+               2, 3, 4, 5, 6, '2026-02-01 09:30:00', '2026-02-02 10:45:00')",
             [account_id],
         )
         .unwrap();
@@ -3260,30 +3269,52 @@ mod tests {
         apply_migrations(&mut conn, &MIGRATIONS[15..]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
 
-        let row: (i64, String, String, i64, i64, Option<i64>, Option<String>) = conn
+        // Every column that existed at v15 survives with its value; the new ones are NULL.
+        let row: Vec<String> = conn
             .query_row(
-                "SELECT id, format, content_hash, ledger_balance_cents, created_count,
-                        opening_balance_cents, extraction_method
+                "SELECT id || '|' || account_id || '|' || format || '|' || source_file || '|' ||
+                        content_hash || '|' || period_start || '|' || period_end || '|' ||
+                        ledger_balance_cents || '|' || ledger_balance_date || '|' ||
+                        created_count || '|' || linked_count || '|' || ignored_count || '|' ||
+                        skipped_count || '|' || unparsed_count || '|' || imported_at || '|' ||
+                        undone_at
                  FROM statement_imports WHERE id = 7",
                 [],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ))
-                },
+                |r| r.get::<_, String>(0),
             )
+            .map(|joined| joined.split('|').map(str::to_string).collect())
             .unwrap();
         assert_eq!(
             row,
-            (7, "ofx".into(), "abc".into(), 12345, 2, None, None),
-            "existing statement_imports row must survive with NULL new columns"
+            vec![
+                "7".to_string(),
+                account_id.to_string(),
+                "ofx".into(),
+                "a.ofx".into(),
+                "abc".into(),
+                "2026-01-01".into(),
+                "2026-01-31".into(),
+                "12345".into(),
+                "2026-01-31".into(),
+                "2".into(),
+                "3".into(),
+                "4".into(),
+                "5".into(),
+                "6".into(),
+                "2026-02-01 09:30:00".into(),
+                "2026-02-02 10:45:00".into(),
+            ],
+            "existing statement_imports row must survive with every column intact"
         );
+        let new_cols: (Option<i64>, Option<String>, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT opening_balance_cents, opening_balance_date, extraction_method, checks_json
+                 FROM statement_imports WHERE id = 7",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(new_cols, (None, None, None, None), "new columns are NULL");
         let line_key: String = conn
             .query_row(
                 "SELECT line_key FROM statement_import_lines WHERE id = 9 AND import_id = 7",
@@ -3581,6 +3612,40 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM payees", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 1);
+    }
+
+    /// F15: a book saved by a newer fin-app (rollback-journal mode, so the
+    /// `journal_mode=WAL` PRAGMA would rewrite the header) is opened without
+    /// changing a single byte of the file or its modification time.
+    #[test]
+    fn open_book_with_newer_user_version_does_not_modify_the_file() {
+        let book = TempBook::new("newer-bytes");
+        fs::create_dir_all(book.path.parent().unwrap()).unwrap();
+        {
+            let conn = Connection::open(&book.path).unwrap();
+            conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
+            conn.execute_batch("CREATE TABLE payees (id INTEGER PRIMARY KEY, name TEXT);")
+                .unwrap();
+            conn.pragma_update(None, "user_version", LATEST_VERSION + 1)
+                .unwrap();
+        }
+        let bytes_before = fs::read(&book.path).unwrap();
+        let mtime_before = fs::metadata(&book.path).unwrap().modified().unwrap();
+
+        let state = open_session(&book.path_str());
+        let (_, reason) = book_kind(&state).unwrap().unwrap();
+        assert_eq!(reason.as_deref(), Some(NEWER_BOOK_REASON));
+        drop(state);
+
+        assert_eq!(
+            bytes_before,
+            fs::read(&book.path).unwrap(),
+            "a newer book must not be modified on open (no journal_mode=WAL)"
+        );
+        assert_eq!(
+            mtime_before,
+            fs::metadata(&book.path).unwrap().modified().unwrap()
+        );
     }
 
     #[test]

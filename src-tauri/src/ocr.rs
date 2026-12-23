@@ -169,7 +169,7 @@ async fn download_one(
     if !resp.status().is_success() {
         return Err(net_err(&format!("HTTP {}", resp.status())));
     }
-    let total = resp.content_length().unwrap_or(spec.bytes);
+    let total = progress_total(resp.content_length(), spec.bytes);
 
     // Hashing and file writes happen on a blocking thread; chunks arrive over a bounded channel.
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
@@ -220,21 +220,23 @@ async fn download_one(
         }
     }
     drop(tx);
-    let written = writer
-        .await
-        .map_err(|e| format!("Model download failed: {} ({e})", spec.name))?;
-
-    let cleanup = |part: &Path| {
-        let _ = fs::remove_file(part);
+    let written = match writer.await {
+        Ok(w) => w,
+        Err(e) => {
+            // The writer thread panicked or was cancelled: it may have left a partial file.
+            remove_part(&part).await;
+            return Err(format!("Model download failed: {} ({e})", spec.name));
+        }
     };
+
     if let Some(e) = stream_err {
-        cleanup(&part);
+        remove_part(&part).await;
         return Err(e);
     }
     let digest = match written {
         Ok(d) => d,
         Err(e) => {
-            cleanup(&part);
+            remove_part(&part).await;
             return Err(net_err(&e));
         }
     };
@@ -244,16 +246,32 @@ async fn download_one(
         total: total.max(received),
     });
     if !digest.eq_ignore_ascii_case(&spec.sha256) {
-        cleanup(&part);
+        remove_part(&part).await;
         return Err(format!(
             "Model download failed: checksum mismatch for {}",
             spec.name
         ));
     }
-    fs::rename(&part, &final_path).map_err(|e| {
-        cleanup(&part);
+    let (from, to) = (part.clone(), final_path);
+    let renamed = tauri::async_runtime::spawn_blocking(move || fs::rename(from, to))
+        .await
+        .map_err(|e| net_err(&e))?;
+    renamed.map_err(|e| {
+        let _ = fs::remove_file(&part);
         net_err(&e)
     })
+}
+
+/// The total shown in download progress: the server's Content-Length, but never more than the
+/// pinned size (a larger body is refused anyway), and the pinned size when it sends none.
+fn progress_total(content_length: Option<u64>, expected: u64) -> u64 {
+    content_length.unwrap_or(expected).min(expected)
+}
+
+/// Remove a leftover `<name>.part` on a blocking thread (best effort).
+async fn remove_part(part: &Path) {
+    let part = part.to_path_buf();
+    let _ = tauri::async_runtime::spawn_blocking(move || fs::remove_file(part)).await;
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -280,7 +298,12 @@ async fn download_models(
         })?;
     let client = download_client()?;
     for spec in specs {
-        if is_present(dir, spec) {
+        let (check_dir, check_spec) = (dir.to_path_buf(), spec.clone());
+        let present =
+            tauri::async_runtime::spawn_blocking(move || is_present(&check_dir, &check_spec))
+                .await
+                .map_err(|e| e.to_string())?;
+        if present {
             continue;
         }
         download_one(&client, dir, spec, &mut on_progress).await?;
@@ -289,8 +312,12 @@ async fn download_models(
 }
 
 #[tauri::command]
-pub fn ocr_models_status(app: tauri::AppHandle) -> Result<OcrModelStatus, String> {
-    Ok(status_in(&models_dir(&app)?, &pinned_models()))
+pub async fn ocr_models_status(app: tauri::AppHandle) -> Result<OcrModelStatus, String> {
+    let dir = models_dir(&app)?;
+    // File-size checks run on a blocking thread, off the main thread.
+    tauri::async_runtime::spawn_blocking(move || status_in(&dir, &pinned_models()))
+        .await
+        .map_err(|e| format!("Could not read the OCR model status: {e}"))
 }
 
 #[tauri::command]
@@ -474,7 +501,11 @@ fn ocr_image_file_in(dir: &Path, specs: &[ModelSpec], path: &Path) -> Result<Pdf
     }
     let decoded = image::open(path).map_err(|e| format!("Could not read the image: {e}"))?;
     let decoded = if decoded.width().max(decoded.height()) > MAX_PHOTO_SIDE {
-        decoded.resize(MAX_PHOTO_SIDE, MAX_PHOTO_SIDE, image::imageops::FilterType::Triangle)
+        decoded.resize(
+            MAX_PHOTO_SIDE,
+            MAX_PHOTO_SIDE,
+            image::imageops::FilterType::Triangle,
+        )
     } else {
         decoded
     };
@@ -632,6 +663,26 @@ mod tests {
         .unwrap();
         let len = body.len() as u64;
         assert_eq!(events, vec![(len, len)]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// T@24: progress never reports a total above the pinned size.
+    #[test]
+    fn progress_total_is_capped_at_the_pinned_size() {
+        assert_eq!(progress_total(Some(5_000), 1_000), 1_000);
+        assert_eq!(progress_total(Some(800), 1_000), 800);
+        assert_eq!(progress_total(None, 1_000), 1_000);
+    }
+
+    /// T@21: the leftover `.part` is removed (also what a failed writer thread triggers).
+    #[tokio::test]
+    async fn remove_part_deletes_a_leftover_part_file() {
+        let dir = scratch("remove-part");
+        let part = dir.join("w.onnx.part");
+        fs::write(&part, b"partial").unwrap();
+        remove_part(&part).await;
+        assert!(!part.exists());
+        remove_part(&part).await; // already gone: no panic
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -907,7 +958,8 @@ mod tests {
         let (w, h) = (bitmap.width() as u32, bitmap.height() as u32);
         let rgba = bitmap.as_rgba_bytes();
         let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-        for px in rgba.chunks_exact(4) {
+        let (pixels, _) = rgba.as_chunks::<4>();
+        for px in pixels {
             rgb.extend_from_slice(&px[..3]);
         }
         image::RgbImage::from_raw(w, h, rgb).unwrap()
@@ -919,11 +971,19 @@ mod tests {
             eprintln!("SKIP recognizes_rendered_page: OCRS_MODEL_DIR is not set (no OCR models)");
             return;
         };
-        assert!(
-            status_in(&model_dir, &pinned_models()).installed,
-            "OCRS_MODEL_DIR={} lacks the pinned models",
-            model_dir.display()
-        );
+        if !status_in(&model_dir, &pinned_models()).installed {
+            // Set but incomplete: skip with a message locally, fail under CI.
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "OCRS_MODEL_DIR={} lacks the pinned models",
+                model_dir.display()
+            );
+            eprintln!(
+                "SKIP recognizes_rendered_page: OCRS_MODEL_DIR={} lacks the pinned models",
+                model_dir.display()
+            );
+            return;
+        }
         if !pdfium_or_skip("recognizes_rendered_page") {
             return;
         }

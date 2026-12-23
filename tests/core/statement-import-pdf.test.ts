@@ -249,6 +249,11 @@ describe("PDF statements through statement-import", () => {
       lines: lines.map(([date, cents, payee], i) =>
         line(`pdf:${date}:${cents}:0000000${i}:0`, date, cents, payee),
       ),
+      // The commit re-works the balance equation, so the closing balance must follow the lines.
+      ledger_balance: {
+        amount_cents: 99500 + lines.reduce((sum, l) => sum + l[1], 0),
+        date: "2024-01-31",
+      },
     });
     const planFor = (
       lines: readonly (readonly [string, number, string])[],
@@ -354,7 +359,7 @@ describe("PDF statements through statement-import", () => {
         source_file: "jan.pdf",
         content_hash: "pdfhash",
         statement: out.statement,
-        pdf: meta(OK_GATE),
+        pdf: meta(OK_GATE, { opening_balance_cents: 100000 }),
       }),
       { lines: {} },
     );

@@ -38,6 +38,11 @@ export interface PdfAiOptions {
    * the read throws `PdfCancelledError`.
    */
   signal?: AbortSignal;
+  /**
+   * Model context size in tokens. Absent: 8192 for a layout read, 16384 for a vision read.
+   * Raise it for a long statement the default would truncate.
+   */
+  numCtx?: number;
 }
 
 export class PdfAiError extends Error {
@@ -135,9 +140,16 @@ async function askJson(
   }
 }
 
-/** Keep model-visible statement text on one line and unable to forge the data delimiters. */
+/**
+ * Keep model-visible statement text on one line and unable to forge the data delimiters.
+ * Unicode dash look-alikes count as hyphens, so a run of them cannot spell a delimiter either.
+ */
 function sanitizeCell(text: string): string {
-  return text.replace(/\s+/g, " ").replace(/-{5,}/g, "----").trim();
+  return text
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/-{5,}/g, "----")
+    .trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -319,7 +331,7 @@ export async function learnPdfLayout(
     model,
     user: text,
     schema: LAYOUT_SCHEMA,
-    numCtx: LAYOUT_NUM_CTX,
+    numCtx: options?.numCtx ?? LAYOUT_NUM_CTX,
     capabilities: options?.capabilities,
   });
   try {
@@ -475,7 +487,7 @@ export async function readPdfVisionRaw(
       user,
       images,
       schema: VISION_SCHEMA,
-      numCtx: VISION_NUM_CTX,
+      numCtx: options?.numCtx ?? VISION_NUM_CTX,
       capabilities: options?.capabilities,
       signal,
     });

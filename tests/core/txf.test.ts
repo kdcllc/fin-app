@@ -163,6 +163,15 @@ describe("TXF export", () => {
     expect(Object.keys(summary.total_cents_by_code)).not.toContain("SCH_C_ADVERTISING");
     expect(Object.keys(summary.total_cents_by_code)).not.toContain("SCH_A_MORTGAGE_INTEREST");
     expect(summary.text.split("\r\n").filter((l) => l === "TS")).toHaveLength(5);
+    // The exported TXF refs are exactly the five active, coded, busy lines (T@16): no record for
+    // the archived, uncoded or idle lines, whatever their numbers are.
+    expect(summary.text.split("\r\n").filter((l) => /^N\d+$/.test(l))).toEqual([
+      "N484",
+      "N276",
+      "N280",
+      "N460",
+      "N287",
+    ]);
     const detail = await buildTxfExport(t.repos, options("detail"));
     expect(detail.total_cents_by_code).toEqual(summary.total_cents_by_code);
     expect(detail.text).toContain("XDecpay bonus\r\n");

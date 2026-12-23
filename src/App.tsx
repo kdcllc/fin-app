@@ -833,6 +833,8 @@ interface PinnedPageProps {
   onBusyChange: (busy: boolean) => void;
   onSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>;
   onSwitchBook?: (target: { path: string; mode: BookMode }) => Promise<void>;
+  /** The book was copied to the shared folder: it is read-only until the restart. */
+  onBookMovedToShared?: () => void;
   onOpenRegister: (accountId: number) => void;
   /** Opens an account's register at one transaction (Search results). */
   onOpenRegisterAt?: (accountId: number, transactionId: number) => void;
@@ -864,6 +866,7 @@ function CorePinnedPage({
   onBusyChange,
   onSettingsUpdate,
   onSwitchBook,
+  onBookMovedToShared,
   onOpenRegister,
   onOpenRegisterAt = () => {},
   searchFocusRequest,
@@ -881,6 +884,7 @@ function CorePinnedPage({
           settings={settings}
           onUpdate={onSettingsUpdate}
           onSwitchBook={onSwitchBook}
+          onBookMovedToShared={onBookMovedToShared}
           appBusy={appBusy}
           onBusyChange={onBusyChange}
           repos={repos}
@@ -955,6 +959,19 @@ function PinnedPage(props: PinnedPageProps) {
   );
 }
 
+const bookEpochs = new WeakMap<object, number>();
+let nextBookEpoch = 1;
+/** A number that is the same for one book's repositories and differs for another's. */
+function bookEpoch(repos: object): number {
+  let epoch = bookEpochs.get(repos);
+  if (epoch === undefined) {
+    epoch = nextBookEpoch;
+    nextBookEpoch += 1;
+    bookEpochs.set(repos, epoch);
+  }
+  return epoch;
+}
+
 /** Renders the pinned page; keep-alive pages stay mounted (hidden) after first visit. Visited set resets when the book (repos) changes. */
 export function KeepAlivePinnedPages(props: PinnedPageProps) {
   const { pageId, repos } = props;
@@ -972,7 +989,7 @@ export function KeepAlivePinnedPages(props: PinnedPageProps) {
   return (
     <>
       {visited.map((id) => (
-        <div key={`keep-alive:${id}`} data-keep-alive="" hidden={id !== pageId}>
+        <div key={`keep-alive:${bookEpoch(repos)}:${id}`} data-keep-alive="" hidden={id !== pageId}>
           <PinnedPage {...props} pageId={id} active={id === pageId} />
         </div>
       ))}
@@ -1192,6 +1209,9 @@ function ReadyShell({
 
   const pinned = tabState.tabs[0];
   const activePageId = tabState.activeId === PINNED_TAB_ID ? (pinned.pageId ?? "dashboard") : null;
+  // The focus request belongs to one visit: once the pinned page is no longer Proposals it is
+  // dropped, so opening Proposals from the menu later does not highlight the old set.
+  if (focusChangeSetId !== null && pinned.pageId !== "proposals") setFocusChangeSetId(null);
   const pinnedPageId = pinned.pageId ?? "dashboard";
   useEffect(() => {
     onPageChange(pinnedPageId);
@@ -1310,6 +1330,7 @@ function ReadyShell({
                       onBusyChange={onBusyChange}
                       onSettingsUpdate={handleSettingsUpdate}
                       onSwitchBook={onSwitchBook}
+                      onBookMovedToShared={() => setLiveSharedState("read_only")}
                       onOpenRegister={handleOpenRegister}
                       onOpenRegisterAt={handleOpenRegisterAt}
                       searchFocusRequest={searchFocusRequest}

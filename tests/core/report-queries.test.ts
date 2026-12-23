@@ -800,14 +800,24 @@ describe("report query performance guard", () => {
       { dimension: "total" as const, grain: "year" as const },
     ];
 
+    // F17: one run can be stretched by a busy machine (a full parallel run), so each query is
+    // timed several times after a warm-up and the MEDIAN must stay under the budget. A real
+    // regression (a per-row query, a missing index) is slow on every run and still fails.
+    const RUNS = 7;
     for (const query of queries) {
-      const start = performance.now();
-      const rows = await runReportQuery(t.repos, { ...query, filter });
-      const durationMs = performance.now() - start;
+      const rows = await runReportQuery(t.repos, { ...query, filter }); // warm-up
       expect(rows.length).toBeGreaterThan(0);
-      expect(durationMs).toBeLessThan(100);
+      const durations: number[] = [];
+      for (let i = 0; i < RUNS; i += 1) {
+        const start = performance.now();
+        await runReportQuery(t.repos, { ...query, filter });
+        durations.push(performance.now() - start);
+      }
+      durations.sort((a, b) => a - b);
+      const median = durations[Math.floor(RUNS / 2)];
+      expect(median, `${query.dimension}/${query.grain} median of ${RUNS} runs`).toBeLessThan(100);
     }
 
     t.close();
-  });
+  }, 60_000); // seeding 3,000 payments is the slow step, not the queries
 });

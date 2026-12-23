@@ -14,22 +14,34 @@ import {
   type PdfTextDocument,
   type PdfTextRun,
 } from "../../src/core";
-import type { LlmChatRequest, LlmChatResult, LlmProvider } from "../../src/core/llm-types";
+import type {
+  LlmChatRequest,
+  LlmChatResult,
+  LlmProvider,
+  LlmStreamEvent,
+} from "../../src/core/llm-types";
 
 // ---------------------------------------------------------------------------
 // Scripted provider and fake port
 
-type Reply = string | Error | { cancelled: true };
+type Reply = string | Error | { cancelled: true } | { events: LlmStreamEvent[]; content?: string };
 
 function scripted(replies: Reply[]): LlmProvider & { requests: LlmChatRequest[] } {
   const requests: LlmChatRequest[] = [];
   return {
     requests,
-    async chat(req: LlmChatRequest): Promise<LlmChatResult> {
+    async chat(req: LlmChatRequest, onEvent): Promise<LlmChatResult> {
       requests.push(req);
       const next = replies[requests.length - 1];
       if (next === undefined) throw new Error("script exhausted");
       if (next instanceof Error) throw next;
+      if (typeof next === "object" && "events" in next) {
+        for (const e of next.events) onEvent(e);
+        return {
+          message: { role: "assistant", content: next.content ?? "" },
+          cancelled: false,
+        };
+      }
       if (typeof next === "object") {
         return { message: { role: "assistant", content: "" }, cancelled: true };
       }
@@ -163,6 +175,106 @@ describe("learnPdfLayout", () => {
     expect(
       provider.requests[0].messages.some((m) => m.role === "system" && m.content.includes("obey")),
     ).toBe(false);
+  });
+
+  it("shows the model only the first 2 pages and takes the narrowest of those for the page width (F14)", async () => {
+    const page = (index: number, width: number, text: string) => ({
+      index,
+      width,
+      height: 792,
+      runs: [run(text, 40, 40)],
+    });
+    const doc: PdfTextDocument = {
+      page_count: 3,
+      pages: [
+        page(0, 612, "page one text"),
+        page(1, 500, "page two text"),
+        page(2, 300, "page three text"),
+      ],
+      has_text_layer: true,
+      sha256: "cd".repeat(32),
+    };
+    const provider = scripted([layoutJson()]);
+    // GOOD_LAYOUT's amount band ends at 470: fine for width 500, invalid for page 3's 300.
+    await expect(learnPdfLayout(provider, "m", doc)).resolves.toEqual(GOOD_LAYOUT);
+    const user = provider.requests[0].messages[1].content;
+    expect(user).toContain("0|40|40|page one text");
+    expect(user).toContain("1|40|40|page two text");
+    expect(user).not.toContain("page three text");
+    expect(user).toContain("page width 500)");
+  });
+
+  it("rounds run coordinates to whole points in the prompt rows (F14)", async () => {
+    const provider = scripted([layoutJson()]);
+    await learnPdfLayout(
+      provider,
+      "m",
+      headerlessDoc([run("Rounded Probe", 40.6, 80.4), run("Half Probe", 10.5, 20.49)]),
+    );
+    const user = provider.requests[0].messages[1].content;
+    expect(user).toContain("0|41|80|Rounded Probe");
+    expect(user).toContain("0|11|20|Half Probe");
+    expect(user).not.toContain("40.6");
+  });
+
+  it("rejects a layout whose amount, debit and credit bands are all null, and accepts any one (F14)", async () => {
+    const cols = (l: Record<string, unknown>) => l.columns as Record<string, unknown>;
+    await expect(
+      learnPdfLayout(
+        scripted([
+          layoutJson((l) => {
+            cols(l).amount = null;
+          }),
+        ]),
+        "m",
+        headerlessDoc(),
+      ),
+    ).rejects.toThrow(
+      "The model did not return a usable layout: columns needs an amount, debit or credit band",
+    );
+    for (const only of ["amount", "debit", "credit"]) {
+      const layout = await learnPdfLayout(
+        scripted([
+          layoutJson((l) => {
+            cols(l).amount = null;
+            cols(l)[only] = [380, 470];
+          }),
+        ]),
+        "m",
+        headerlessDoc(),
+      );
+      expect(layout.columns[only as "amount" | "debit" | "credit"]).toEqual([380, 470]);
+    }
+  });
+
+  it("turns a stream error event into a PdfAiError, even when text also streamed (F14)", async () => {
+    const provider = scripted([
+      {
+        events: [
+          { kind: "token", text: "{" },
+          { kind: "error", message: "model crashed mid-answer" },
+        ],
+        content: layoutJson(),
+      },
+    ]);
+    await expect(learnPdfLayout(provider, "m", headerlessDoc())).rejects.toMatchObject({
+      name: "PdfAiError",
+      message: "model crashed mid-answer",
+    });
+  });
+
+  it("falls back to the streamed tokens when the final message is empty (F14)", async () => {
+    const json = layoutJson();
+    const provider = scripted([
+      {
+        events: [
+          { kind: "token", text: json.slice(0, 40) },
+          { kind: "token", text: json.slice(40) },
+          { kind: "done", promptTokens: 1, completionTokens: 2 },
+        ],
+      },
+    ]);
+    await expect(learnPdfLayout(provider, "m", headerlessDoc())).resolves.toEqual(GOOD_LAYOUT);
   });
 
   const invalid: [string, (l: Record<string, unknown>) => void][] = [
@@ -490,6 +602,41 @@ describe("extractPdfWithVision", () => {
     );
     expect(port.rendered).toHaveLength(0);
     expect(provider.requests).toHaveLength(0);
+  });
+
+  it("wraps a page-render failure with the 1-based page number and stops reading (F14)", async () => {
+    const port = fakePort();
+    port.renderPage = async (_p, i) => {
+      if (i === 1) throw new Error("pdfium exploded");
+      return PNG;
+    };
+    const provider = scripted([reply({})]);
+    const err = await extractPdfWithVision(provider, "m", port, scanned(3), "/x.pdf").catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(PdfAiError);
+    expect((err as Error).message).toBe("Could not render page 2: pdfium exploded");
+    expect(provider.requests).toHaveLength(0);
+  });
+
+  it("wraps a non-Error render failure as text (F14)", async () => {
+    const port = fakePort();
+    port.renderPage = async () => {
+      throw "plain string failure";
+    };
+    await expect(
+      extractPdfWithVision(scripted([]), "m", port, scanned(1), "/x.pdf"),
+    ).rejects.toMatchObject({
+      name: "PdfAiError",
+      message: "Could not render page 1: plain string failure",
+    });
+  });
+
+  it("turns a stream error event into a PdfAiError for a vision read (F14)", async () => {
+    const provider = scripted([{ events: [{ kind: "error", message: "gpu out of memory" }] }]);
+    await expect(
+      extractPdfWithVision(provider, "m", fakePort(), scanned(1), "/x.pdf"),
+    ).rejects.toMatchObject({ name: "PdfAiError", message: "gpu out of memory" });
   });
 
   it("refuses too many pages", async () => {

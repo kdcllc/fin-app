@@ -522,10 +522,25 @@ describe("Portfolio melt label", () => {
 
 describe("Metals page layout", () => {
   it("keeps every table inside a wrapper that scrolls within its card, not the page panel", async () => {
+    await stocked();
     render(<MetalsPage {...pageProps()} />);
     const spot = await screen.findByRole("table", { name: "Spot prices" });
-    const wrapper = spot.parentElement as HTMLElement;
-    expect(wrapper.classList.contains("metals-table-scroll")).toBe(true);
+    expect((spot.parentElement as HTMLElement).classList.contains("metals-table-scroll")).toBe(
+      true,
+    );
     expect(document.querySelector(".metals-page")).not.toBeNull();
+    // maintenance F4/03a: every top-level table (spot prices, by metal, holdings, products), not
+    // only the first one; a table inside another (the lots) scrolls with the wrapper around it.
+    await screen.findByRole("table", { name: "Metal products" });
+    const tables = [...document.querySelectorAll("table")].filter(
+      (table) => table.parentElement?.closest("table") === null,
+    );
+    expect(tables.length).toBeGreaterThanOrEqual(4);
+    for (const table of tables) {
+      expect(
+        (table.parentElement as HTMLElement).classList.contains("metals-table-scroll"),
+        table.getAttribute("aria-label") ?? "table",
+      ).toBe(true);
+    }
   });
 });

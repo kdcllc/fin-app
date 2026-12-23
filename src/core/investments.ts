@@ -42,6 +42,7 @@ import {
   type StaleGuardOptions,
 } from "./ledger";
 import { loadMetalContext, metalProductValue, type MetalContext } from "./metal-valuation";
+import { reopenAccount } from "./account-closing";
 import { divRoundHalfAway, valueCents } from "./money-math";
 
 // ---------------------------------------------------------------------------
@@ -2127,6 +2128,32 @@ export async function brokerageRemoval(
 }
 
 /**
+ * `brokerageRemoval` for many brokerages at once (one read of the accounts, the details and the
+ * split sums), so a list can load every action together. Unknown or non-brokerage ids are
+ * refused with `ValidationError`, as the single-id form does.
+ */
+export async function brokerageRemovals(
+  repos: Repositories,
+  investmentAccountIds: readonly number[],
+): Promise<Map<number, "delete" | "close">> {
+  const out = new Map<number, "delete" | "close">();
+  if (investmentAccountIds.length === 0) return out;
+  const details = new Set((await repos.investmentAccounts.list()).map((d) => d.account_id));
+  const all = await repos.ledger.listAccounts();
+  const used = new Set((await repos.ledger.sumSplitsByAccount()).map((row) => row.account_id));
+  for (const id of investmentAccountIds) {
+    if (!details.has(id)) throw new ValidationError("This account is not an investment account.");
+    if (!all.some((a) => a.id === id)) throw new ValidationError("This account no longer exists.");
+    const tree = [id];
+    for (let i = 0; i < tree.length; i += 1) {
+      for (const a of all) if (a.parent_id === tree[i]) tree.push(a.id);
+    }
+    out.set(id, tree.some((accountId) => used.has(accountId)) ? "close" : "delete");
+  }
+  return out;
+}
+
+/**
  * Delete a brokerage that has no transactions: its details row, every child account and the
  * parent, in one transaction. Refuses with `EntityInUseError` when any split references the tree.
  */
@@ -2185,5 +2212,38 @@ export async function closeBrokerageAccount(
     for (const account of [...tree].reverse()) {
       if (!account.archived) await tx.ledger.archiveAccount(account.id);
     }
+  });
+}
+
+/** A closed (archived) brokerage and its investment details. */
+export interface ClosedBrokerage {
+  account: LedgerAccount;
+  details: InvestmentAccount;
+}
+
+/** Closed brokerages (archived parents with an investment details row), in account order. */
+export async function listClosedBrokerages(repos: Repositories): Promise<ClosedBrokerage[]> {
+  const details = await repos.investmentAccounts.list();
+  const accounts = await repos.ledger.listAccounts();
+  const out: ClosedBrokerage[] = [];
+  for (const d of details) {
+    const account = accounts.find((a) => a.id === d.account_id);
+    if (account !== undefined && account.archived) out.push({ account, details: d });
+  }
+  return out;
+}
+
+/**
+ * Reopen a closed brokerage: unarchive the parent and every child, through the same per-account
+ * path as `reopenAccount`, in one transaction. Safe to repeat.
+ * @throws ValidationError when the id is not a brokerage (investment account)
+ */
+export async function reopenBrokerageAccount(
+  repos: Repositories,
+  investmentAccountId: number,
+): Promise<void> {
+  await repos.withTransaction(async (tx) => {
+    const tree = await brokerageTree(tx, investmentAccountId);
+    for (const account of tree) await reopenAccount(tx, account.id);
   });
 }

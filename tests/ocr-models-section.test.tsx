@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { OcrModelStatus } from "../src/core";
 import { OcrModelsSection } from "../src/pages/OcrModelsSection";
@@ -110,6 +110,32 @@ describe("OcrModelsSection", () => {
     expect(await screen.findByText("Installed")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Download models|Downloading/ })).toBeNull();
     expect(screen.queryByLabelText(/Download progress/)).toBeNull();
+  });
+
+  it("the in-flight ref alone stops a second start fired before the button re-renders disabled (F22)", async () => {
+    const port = { ocrStatus: vi.fn(async () => MISSING) };
+    const download = vi.fn(() => new Promise<OcrModelStatus>(() => {}));
+    render(<OcrModelsSection port={port} download={download} />);
+    const button = await screen.findByRole("button", { name: "Download models" });
+    // Both clicks land in one batch: React has not yet re-rendered the button as disabled.
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(download).toHaveBeenCalledTimes(1);
+  });
+
+  it("the disabled button alone stops a click once the download is running (F22)", async () => {
+    const user = userEvent.setup();
+    const port = { ocrStatus: vi.fn(async () => MISSING) };
+    const download = vi.fn(() => new Promise<OcrModelStatus>(() => {}));
+    render(<OcrModelsSection port={port} download={download} />);
+    await user.click(await screen.findByRole("button", { name: "Download models" }));
+    const busy = screen.getByRole("button", { name: "Downloading…" }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+    expect(busy.getAttribute("disabled")).not.toBeNull();
+    fireEvent.click(busy);
+    expect(download).toHaveBeenCalledTimes(1);
   });
 
   it("shows the error and allows a retry", async () => {

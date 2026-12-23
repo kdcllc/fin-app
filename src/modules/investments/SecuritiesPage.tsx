@@ -19,6 +19,7 @@ import {
   DEFAULT_PRICE_SCALE,
   DEFAULT_QUANTITY_SCALE,
   defaultQuoteSource,
+  isLivePriceSource,
   localToday,
   quoteSettingProblem,
   type Commodity,
@@ -45,7 +46,7 @@ import {
 /** Fetched time for a live price, the price date otherwise; blank without a price. */
 function asOfText(price: Price | null): string {
   if (price === null) return "";
-  if (price.fetched_at !== null) {
+  if (isLivePriceSource(price.source) && price.fetched_at !== null) {
     const at = formatLocalDateTime(price.fetched_at);
     if (at !== "") return at;
   }

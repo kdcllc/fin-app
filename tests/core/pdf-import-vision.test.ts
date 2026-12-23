@@ -155,6 +155,87 @@ describe("assembleVisionStatement", () => {
     expect(page_summary.map((r) => r.unread)).toEqual([0, 0, 0, 2]);
   });
 
+  it("keeps the FIRST chunk's period and balances when later chunks disagree (F19)", () => {
+    const raw = read(2, [
+      chunk(1, 1, "bank", {
+        period_start: "2026-11-01",
+        period_end: "2026-11-30",
+        opening_balance: "10.00",
+        closing_balance: "10.00",
+      }),
+      chunk(2, 2, "bank", {
+        period_start: "2026-11-02",
+        period_end: "2026-12-01",
+        opening_balance: "11.00",
+        closing_balance: "12.00",
+      }),
+    ]);
+    const { outcome } = assembleVisionStatement(raw, "bank");
+    const st = outcome.statement!;
+    expect(st.period_start).toBe("2026-11-01");
+    expect(st.period_end).toBe("2026-11-30");
+    expect(st.opening_balance).toEqual({ amount_cents: 1000, date: "2026-11-01" });
+    expect(st.ledger_balance).toEqual({ amount_cents: 1000, date: "2026-11-30" });
+    // Four disagreements, each reported against the later page.
+    expect(outcome.unparsed.map((u) => u.reason)).toEqual([
+      "conflicting period_start across pages",
+      "conflicting period_end across pages",
+      "conflicting opening_balance across pages",
+      "conflicting closing_balance across pages",
+    ]);
+    expect(outcome.unparsed.every((u) => u.location.startsWith("vision page 2 "))).toBe(true);
+  });
+
+  it("fills a missing value from a later chunk without reporting a conflict", () => {
+    const raw = read(2, [
+      chunk(1, 1, "bank", { opening_balance: "10.00", period_start: "2026-11-01" }),
+      chunk(2, 2, "bank", { closing_balance: "10.00", period_end: "2026-11-30" }),
+    ]);
+    const { outcome } = assembleVisionStatement(raw, "bank");
+    expect(outcome.unparsed).toEqual([]);
+    expect(outcome.statement!.opening_balance).toEqual({ amount_cents: 1000, date: "2026-11-01" });
+    expect(outcome.statement!.ledger_balance).toEqual({ amount_cents: 1000, date: "2026-11-30" });
+  });
+
+  it("reports a line whose description is not text, for every non-string kind (F14)", () => {
+    const bad: unknown[] = [42, null, ["x"], { a: 1 }];
+    const raw = read(1, [
+      chunk(1, 1, "bank", {
+        lines: bad.map((description) => ({
+          date: "2026-11-05",
+          description,
+          amount: "1.00",
+          page: 1,
+        })),
+      }),
+    ]);
+    const { outcome, page_summary } = assembleVisionStatement(raw, "bank");
+    expect(outcome.statement?.lines ?? []).toHaveLength(0);
+    expect(outcome.unparsed.map((u) => [u.location, u.reason])).toEqual(
+      bad.map((_, i) => [`vision page 1 item ${i + 1}`, "description is not text"]),
+    );
+    expect(outcome.gate?.checks.find((c) => c.id === "coverage")?.ok).toBe(false);
+    expect(page_summary[0]).toMatchObject({ lines: 0, unread: 4 });
+  });
+
+  it("reports a non-string date or amount without dropping later lines (F14)", () => {
+    const raw = read(1, [
+      chunk(1, 1, "bank", {
+        lines: [
+          { date: 20261105, description: "A", amount: "1.00" },
+          { date: "2026-11-05", description: "B", amount: 1 },
+          { date: "2026-11-05", description: "C", amount: "1.00" },
+        ],
+      }),
+    ]);
+    const { outcome } = assembleVisionStatement(raw, "bank");
+    expect(outcome.statement!.lines.map((l) => l.payee)).toEqual(["C"]);
+    expect(outcome.unparsed.map((u) => u.reason)).toEqual([
+      "unreadable date",
+      "amount is not a string as printed",
+    ]);
+  });
+
   it("is deterministic: the same input gives deep-equal results", () => {
     const a = assembleVisionStatement(syntheticMixedRead(), "bank");
     const b = assembleVisionStatement(syntheticMixedRead(), "bank");
@@ -246,11 +327,11 @@ describe("page summary", () => {
     const { outcome, page_summary } = assembleVisionStatement(raw, "card");
     expect(outcome.unparsed.map((u) => [u.location, u.reason])).toEqual([
       ["vision page 1 opening balance", "unreadable opening balance"],
-      ["vision page 1 item 1", "unreadable date"],
+      ["vision page 2 item 1", "unreadable date"],
       ["vision page 1 item 2", "unreadable amount"],
       ["vision page 1 item 3", "not an object"],
       ["vision page 4 period end", "unreadable period end"],
-      ["vision page 4 item 1", "amount is not a string as printed"],
+      ["vision page 6 item 1", "amount is not a string as printed"],
     ]);
     expect(page_summary.map((r) => [r.page, r.lines, r.unread, r.kind_mismatch])).toEqual([
       [1, 0, 3, false],

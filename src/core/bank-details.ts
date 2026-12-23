@@ -109,6 +109,9 @@ function normalizeWebsite(text: string): string | null {
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   if (!url.hostname.includes(".")) return null;
+  // Every label must be non-empty ("." and ".." are not hosts); one trailing dot is allowed.
+  const labels = url.hostname.replace(/\.$/, "").split(".");
+  if (labels.length < 2 || labels.some((label) => label === "")) return null;
   if (url.username !== "" || url.password !== "") return null;
   let href = url.href;
   if (url.pathname === "/" && url.search === "" && url.hash === "" && href.endsWith("/")) {

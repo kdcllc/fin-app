@@ -16,13 +16,18 @@
  */
 import BetterSqlite3 from "better-sqlite3";
 import {
+  addHolding,
   applyCsvMapping,
+  closeBrokerageAccount,
   commitStatementImport,
   confirmMatch,
+  createBrokerageAccount,
   createBusiness,
   createCategory,
   createCustomer,
   createDraft,
+  createMetalLocation,
+  createMetalProduct,
   finish,
   issueInvoice,
   listCandidates,
@@ -32,10 +37,14 @@ import {
   parseStatementFile,
   planStatementImport,
   postTransaction,
+  recordBuy,
+  recordContribution,
+  recordMetalBuy,
   setCategoriesPurpose,
   setCleared,
   setDepositAccounts,
   setOpeningBalance,
+  setSpotPrice,
   startOrResume,
   voidInvoice,
   createRepositories,
@@ -674,6 +683,126 @@ async function main(): Promise<void> {
   for (const c of await listCandidates(ledger, checking.id, { statementDate: secondEnd })) {
     if (!leaveOpen.has(c.date)) await setCleared(ledger, checking.id, c.transaction_id, true);
   }
+
+  // ---------------------------------------------------------------- investments (0.32-0.36)
+  // One brokerage with two securities (prices on two dates), one metal product with spot
+  // prices, and one Roth IRA with a contribution. Everything is invented; the money comes from
+  // Sample Bank Savings and dates stay after the reconciled statements above.
+  const SH = 1_000_000; // shares and prices are scaled by 10^6
+  const brokerage = await createBrokerageAccount(repos, {
+    name: "Sample Brokerage",
+    kind: "brokerage",
+    institution: "Example Securities",
+  });
+  const exa = await repos.commodities.create({
+    kind: "stock",
+    name: "Example Corp",
+    symbol: "EXA",
+  });
+  const dix = await repos.commodities.create({
+    kind: "etf",
+    name: "Demo Index Fund",
+    symbol: "DIX",
+  });
+  const exaHolding = await addHolding(repos, brokerage.account.id, exa.id);
+  const dixHolding = await addHolding(repos, brokerage.account.id, dix.id);
+  await postTransaction(ledger, {
+    date: dayOf(today, -1, 3),
+    memo: "Move cash to Sample Brokerage",
+    splits: [
+      { account_id: savings.id, amount_cents: -7_000_00 },
+      { account_id: brokerage.cash.id, amount_cents: 7_000_00 },
+    ],
+  });
+  await recordBuy(repos, {
+    holdingAccountId: exaHolding.id,
+    date: dayOf(today, -1, 5),
+    quantity: 40 * SH,
+    costCents: 2_084_00,
+  });
+  await recordBuy(repos, {
+    holdingAccountId: exaHolding.id,
+    date: dayOf(today, -1, 12),
+    quantity: 25 * SH,
+    costCents: 1_375_00,
+  });
+  await recordBuy(repos, {
+    holdingAccountId: dixHolding.id,
+    date: dayOf(today, -1, 6),
+    quantity: 30 * SH,
+    costCents: 3_012_00,
+  });
+  const quote = async (commodityId: number, date: string, price: number) =>
+    repos.prices.upsert({ commodity_id: commodityId, date, price, source: "manual" });
+  await quote(exa.id, addDays(today, -9), 54_250_000);
+  await quote(exa.id, addDays(today, -2), 56_800_000);
+  await quote(dix.id, addDays(today, -9), 101_100_000);
+  await quote(dix.id, addDays(today, -2), 102_350_000);
+
+  const safe = await createMetalLocation(repos, { name: "Sample Home Safe" });
+  const goldCoin = await createMetalProduct(repos, {
+    name: "Sample Gold Coin 1 oz",
+    metal: "gold",
+    form: "coin",
+    finenessPpm: 999_900,
+    weightUnit: "troy_oz",
+    fineWeight: 1_000_000,
+    series: "Demo Eagle",
+    mint: "Example Mint",
+    country: "Exampleland",
+    year: 2024,
+  });
+  const silverBar = await createMetalProduct(repos, {
+    name: "Sample Silver Bar 10 oz",
+    metal: "silver",
+    form: "bar",
+    finenessPpm: 999_000,
+    weightUnit: "troy_oz",
+    fineWeight: 9_990_000,
+  });
+  await recordMetalBuy(repos, {
+    date: dayOf(today, -1, 8),
+    locationId: safe.account.id,
+    commodityId: goldCoin.commodity.id,
+    quantity: 1,
+    costCents: 2_410_00,
+    paidFromAccountId: savings.id,
+    spotPrice: 2_318_400_000,
+  });
+  await recordMetalBuy(repos, {
+    date: dayOf(today, -1, 9),
+    locationId: safe.account.id,
+    commodityId: silverBar.commodity.id,
+    quantity: 2,
+    costCents: 640_00,
+    paidFromAccountId: checking.id,
+    spotPrice: 29_300_000,
+  });
+  await setSpotPrice(repos, "gold", { date: addDays(today, -1), price: 2_345_670_000 });
+  await setSpotPrice(repos, "silver", { date: addDays(today, -1), price: 30_120_000 });
+
+  const roth = await createBrokerageAccount(repos, {
+    name: "Sample Roth IRA",
+    kind: "retirement",
+    retirementType: "roth_ira",
+    institution: "Example Securities",
+  });
+  await recordContribution(repos, {
+    accountId: roth.account.id,
+    kind: "personal",
+    taxYear: Number(today.slice(0, 4)),
+    date: dayOf(today, -1, 15),
+    amountCents: 500_00,
+    fromAccountId: checking.id,
+  });
+
+  // A closed brokerage (hidden, history kept) so Portfolio shows "Closed brokerages" with Reopen.
+  const oldBrokerage = await createBrokerageAccount(repos, {
+    name: "Old Demo Brokerage",
+    kind: "brokerage",
+    institution: "Example Securities",
+  });
+  await closeBrokerageAccount(repos, oldBrokerage.account.id);
 
   // ---------------------------------------------------------------- one saved Ask chat
   // Stored messages only: the capture opens this chat and never sends a question to a model.

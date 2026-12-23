@@ -560,7 +560,7 @@ describe("read failures (R9)", () => {
     expect(screen.queryByText(/SMUDGED/)).toBeNull();
     expect(screen.queryByRole("table", { name: "Statement lines" })).toBeNull();
 
-    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel reading statement" }));
     expect(
       await screen.findByText("Reading was cancelled. The earlier result was kept."),
     ).toBeTruthy();
@@ -578,7 +578,7 @@ describe("read failures (R9)", () => {
     renderPage(fakePort(), vis(provider));
     await choose(user, "/fx/scan.pdf");
     await waitFor(() => expect(provider.requests).toHaveLength(1));
-    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel reading statement" }));
 
     expect(await screen.findByText("Reading was cancelled.")).toBeTruthy();
     expect(screen.queryByText(/earlier result was kept/)).toBeNull();

@@ -150,6 +150,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
           "The catch-up amounts apply from the **Birth year** you set in **Settings → Retirement** (age 50, or 55 for an HSA), and the HSA limit follows **HSA coverage** (**Self-only** or **Family**) for that year. There is one person per book.",
           "Known limits of the retirement figures: if a book holds a spouse's accounts too, they are summed with yours; the April 15 deadline ignores holidays; the SEP IRA annual-additions limit is an estimate; and there is no 2027 HSA catch-up row yet.",
           "A limit only warns. Going over, or past the deadline, never stops you from saving: the entry is kept, and the limit on **Retirement** shows **Over limit** as its status (next to **Under** and **At limit**).",
+          "The **Value (incl. cash)** column on **Retirement** is each account's holdings at their latest price plus its cash, which can be negative; **Market value** on **Portfolio** leaves cash out.",
           "**By tax treatment** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**. Enter an **Assumed tax rate (%)** in **Settings → Retirement** to see **Estimate: value after tax**, which takes that rate off the tax-deferred money only. It is an estimate at the rate you chose.",
         ],
       },

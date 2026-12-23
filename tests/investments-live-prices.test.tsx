@@ -346,7 +346,7 @@ describe("Securities and prices with live prices", () => {
     await waitFor(() => expect(addLive().value).toBe("yahoo"));
     await user.selectOptions(within(root).getByLabelText(/^Kind/), "metal");
     expect(addLive().value).toBe("goldprice");
-    expect(optionLabels(addLive())).toEqual(["Off", "goldprice.dev", "Yahoo Finance (futures)"]);
+    expect(optionLabels(addLive())).toEqual(["Off", "goldprice.dev", "Yahoo Finance, futures"]);
     expect(optionLabels(addQuote())).toEqual([
       "XAU gold",
       "XAG silver",

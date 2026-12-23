@@ -85,8 +85,14 @@ export async function openRustSqliteDatabase(bookPath: string): Promise<Database
       await directExecute(`RELEASE ${name}`);
       return results;
     } catch (error) {
-      await directExecute(`ROLLBACK TO ${name}`);
-      await directExecute(`RELEASE ${name}`);
+      // F6: a failing cleanup must not replace the batch's own error; the outer transaction
+      // still decides commit or rollback.
+      try {
+        await directExecute(`ROLLBACK TO ${name}`);
+        await directExecute(`RELEASE ${name}`);
+      } catch {
+        // keep the original error
+      }
       throw error;
     }
   }

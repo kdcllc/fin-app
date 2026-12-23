@@ -14,9 +14,35 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ### Upgrade note
 - This version does not change a plain book. Encrypting is your choice. Encrypt a shared book only after every computer that uses it runs 0.37.0 or newer; an older fin-app cannot open an encrypted book. The wizard keeps an unencrypted copy (**fin-app.db.plaintext-premigration**) and your older backups stay unencrypted; delete that copy once the encrypted book opens everywhere.
 
+## [0.36.1] - 2026-12-22
+
+### What's new
+
+- **Reopen a closed brokerage.** **Portfolio** lists **Closed brokerages**, each with **Reopen**, and stays available while you only have closed ones.
+- **Clearer retirement values.** The **Retirement** page column now reads **Value (incl. cash)**, and changing a transaction's date in the register moves its retirement tax year with it.
+
+### Fixes
+
+- **Statement import.** A withdrawal printed as "-45.00" or "(45.00)" in a Withdrawals column stays a withdrawal; a row-shaped or zero-amount summary line above a statement's table is shown as unread instead of becoming a transaction; an "Ending Balance Adj" line is no longer taken as the closing balance, while ordinary wording such as "Ending Balance this Statement" still is; a page subtotal under the last row no longer fails the check; and an import whose lines do not add up to the closing balance is refused unless you confirm it. Characters a PDF cannot map are shown as unreadable instead of dropped.
+- **Books from a newer version** are opened without being changed on disk.
+- **Accounts and entities.** A renamed account updates on every open page; Reconcile is disabled on a read-only book with the reason; folders that are not at the top level can be a parent; an account path typed without spaces around ":" is recognised; dialogs open without an old status message; the dark theme's borders are easier to see.
+- **Ask and proposals.** A change that depends on one you rejected says so; the card shows the saved title; a new payee name reuses an existing payee with the same name.
+- **Investments.** A metal product valued at your own price says "No price" when it has none; the Yahoo Finance futures label is consistent; Securities and prices tells live and typed prices apart correctly.
+- **Statements and OCR.** The Cancel button is labelled for screen readers with what it cancels, a reading that finishes after Cancel is ignored, and a choice of account you made is kept when you read again.
+
+### Improvements
+
+- Updated dependencies: rusqlite 0.44, printpdf 0.13 (PDF output unchanged), windows 0.62, nvml-wrapper 0.13, Tauri 2.13.1, tokio 1.55, jsdom 31, @vitejs/plugin-react 6, vite 8.4, eslint 10.17, and the GitHub Actions used to build and release (including tauri-action 1.0).
+- The app bundle now ships the PDFium licence text; the website shows the investments features with new screenshots.
+
+### Upgrade note
+
+- This version does not change your book; computers that share a book can update one at a time.
+
 ## [0.36.0] - 2026-12-22
 
 ### What's new
+
 - **Current prices you can see.** **Portfolio** now opens with a **Current prices** strip: each security you hold and gold, silver, platinum and palladium spot, with the latest price, the change since the previous stored price, where it came from and when. The **Metals** page has the same strip for the four metals with its own **Refresh prices** button, the dashboard has a **Market prices** card, and **Securities and prices** always shows each security's latest price and its date.
 - **All four metals, held or not.** When live prices refresh on a book you can edit, fin-app starts tracking any metal spot it doesn't track yet, so all four always have a price. A metal that isn't tracked yet says **Not tracked yet** and has a **Track** button. With live prices off you see your last saved prices and a **Turn on in Settings** link.
 - **Your price for a metal product.** On **Metals**, **Your price** sets a product's own price right there. A metal product can no longer be given a live price source, so a refresh never stores a spot price as a product's own price.
@@ -25,11 +51,13 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Help.** The **Investments** help topic explains current prices, **Your price**, deleting and closing a brokerage, and the limits of the retirement figures.
 
 ### Upgrade note
+
 - This version does not change your book; computers that share a book can update one at a time.
 
 ## [0.35.0] - 2026-12-22
 
 ### What's new
+
 - **Precious metals.** Track gold, silver, platinum and palladium under **Investments → Metals**. A product has its metal, form, fineness (typed as 0.9999 or 999.9) and fine weight in troy ounces or grams, plus an optional series, mint, country and year. **Start from a common product** fills the fields for a well-known coin or bar, and every field stays editable. Buy pieces, type spot prices (or let live prices fill them in), and see each holding's melt value: pieces × fine ounces × spot price.
 - **Storage places.** Add the places you keep metal, such as a home safe, a bank box or a depository. A buy can be **Paid from** another account, and you can move pieces between places; a move is not a sale, and the pieces keep their date and cost.
 - **Premium over melt.** Each lot shows what you paid above its melt value on the day you bought, when that day's spot price is known. Without a spot price for that day it shows a dash, not zero.
@@ -37,22 +65,26 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Help.** The **Investments** help topic now explains precious metals and corrects two lines about retirement contributions (the prior-year default and deadline warning are for personal contributions only, and **Over limit** is the status of a limit).
 
 ### Upgrade note
+
 - This version upgrades your book (it adds metal product details), so every computer that shares a book needs 0.35.0.
 
 ## [0.34.0] - 2026-12-22
 
 ### What's new
+
 - **Retirement accounts.** The new **Retirement** page under **Investments** lists your retirement and HSA accounts. Record a contribution with a tax year, or mark a paycheck you entered in the register as a **Paycheck deferral**. Record employer contributions, which come in as income to the account. Record withdrawals by type (**Qualified withdrawal**, **Early withdrawal** or **Required minimum distribution**), and roll money between accounts in cash or in shares; a rollover is not income and does not count toward a limit.
 - **Contribution limits.** Limits are editable in **Settings → Retirement** and are seeded from IRS figures for 2025-2027. Catch-up amounts follow the birth year you set, and the HSA limit follows its coverage for the year. Progress warns when you are over a limit or past the deadline and never blocks you from saving.
 - **Tax treatment and after-tax estimate.** **Retirement** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**, and, once you enter an assumed tax rate in **Settings → Retirement**, shows an estimate of the value after tax. It is an estimate at your rate; fin-app keeps records and does not give tax advice.
 - **Help.** The **Investments** help topic now explains retirement accounts.
 
 ### Upgrade note
+
 - This version upgrades your book (it adds contribution limits and retirement records), so every computer that shares a book needs 0.34.0.
 
 ## [0.33.0] - 2026-12-22
 
 ### What's new
+
 - **Live prices.** fin-app can now fetch prices for you instead of you typing each one. Stocks, ETFs and mutual funds get each weekday's closing price from Yahoo Finance after the market closes (after 8 PM Eastern), with CNBC as the backup and Tiingo only if you add its key; gold, silver, platinum and palladium get spot prices from goldprice.dev, at most every 15 minutes, with Yahoo Finance futures as the backup (a futures price can differ slightly from spot). No keys are needed. Live prices are off until you turn them on.
 - **Free, unofficial sources.** The default sources are free public quote services that fin-app does not control. They can change or stop working; when that happens, typing a price still works.
 - **Turn them on in Settings.** In **Settings → Investments → Live prices**, tick **Get live prices on this computer**. A Tiingo key (used after Yahoo Finance and CNBC) and a goldprice.dev key (raises the free limit) are optional: click **Save key** for each. Keys are kept in this computer's password store and are never shown again. Each computer has its own switch and keys.
@@ -65,15 +97,18 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Help.** The **Investments** help topic now explains live prices.
 
 ### Fixes
+
 - **Ask finds your accounts.** Ask now finds an account given by its name or its full path, and lists the closest accounts when it is unsure, so it can record a transaction from any of your bank accounts.
 - **Ask question box stays in view.** The Ask question box stays visible at the bottom while you scroll the conversation.
 
 ### Upgrade note
+
 - This version upgrades your book (it adds the new price sources), so every computer that shares a book needs 0.33.0.
 
 ## [0.32.0] - 2026-12-22
 
 ### What's new
+
 - **Investments.** A new **Investments** group in the sidebar tracks brokerage accounts, stocks, ETFs and funds. Start from **Settings → Investments → Add brokerage account**; the group appears once a brokerage account exists. Each brokerage account gets a **Cash** account for money moving in and out, and one account for each security you hold.
 - **Portfolio.** **Investments → Portfolio** lists each brokerage account's holdings with shares, cost basis, last price and its date, market value and unrealized gain, with totals. A holding with no price shows **No price** and is left out of the totals. Click a holding to see its open lots (date bought, shares, remaining cost) and its transactions.
 - **Record trades and income.** **Buy** and **Sell**, and under **More**: dividend, interest, reinvested dividend, capital gain distribution, return of capital, split ("2 for 1"), fee and transfer to another brokerage account. Shares and prices are typed as decimals and stored exactly, to as many places as the security allows (six by default).
@@ -84,16 +119,19 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Help.** A new **Investments** help topic explains set-up, trades, lots and cost basis. fin-app keeps records; it does not give tax advice.
 
 ### Upgrade note
+
 - **This version upgrades your book** (it adds places for securities, share quantities, prices and lots; existing transactions are unchanged). Once it has opened a shared book, the other computers need this version too before they can edit it; until then they open it read-only. Update every computer that uses the shared book.
 
 ## [0.31.0] - 2026-12-21
 
 ### What's new
+
 - **Personal and business insurance policies.** A policy now says whom it **Covers**: you personally (home, auto, life, health) or a business. The **Insurance** page shows a **Covers** column, and the **All**, **Personal** and **Business** buttons filter the list. Policies you already have count as personal; change one with **Edit**.
 - **Ask reads your policies in full.** Searching your documents used to give the assistant only a short passage, so it could not see whole coverage terms. It now reads the matching pages in full and can quote limits, deductibles, exclusions and conditions with their file and page.
 - **Help for a new account.** **New account** now explains where an account goes: checking, savings and cash under Assets (subtype Bank for checking), credit cards and loans under Liabilities, spending categories under Expenses and earnings under Income. Under **Parent**, a line says what the chosen type holds, and after saving you enter the starting balance with **Opening balance**.
 
 ### Fixes
+
 - **Separate payments to one payee in the same month.** A payment file always joined the month's existing bill, so two separate payments and their files ended up on one bill. When you upload a payment, **Bill** now offers **A new bill**. On a bill that already holds both, open it and use **Move to** next to a payment or file to give it a bill of its own or move it to another bill of the month. When a month has several bills, buttons at the top of the bill switch between them, and **Upload file** adds to the bill shown.
 - **Click one payment at a time on Bills.** When a month's cell holds several payments, each payment is now its own link. Clicking one opens the bill it belongs to; a payment that no bill holds yet opens with **Link to this bill** and **Link to a new bill**, so each payment gets its own bill and files. **All payments** under them opens the whole cell as before.
 - **Delete a bill.** A bill has a **Delete bill** button next to **Edit bill**, for a bill made by mistake. Its files are deleted from the bills folder too and its payments are unlinked; the transactions stay in your books. The confirmation says what goes.
@@ -102,16 +140,19 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **A blank Transfer no longer blocks saving.** In the register, a row with no **Transfer** is now saved to **Uncategorized**, so you can sort it out later. Hover over the **Transfer** heading to see what it means: the other side of the transaction, such as a category like Groceries or another account.
 
 ### Upgrade note
+
 - **This version upgrades your book** (it adds whom each insurance policy covers). Once it has opened a shared book, the other computers need this version too before they can edit it; until then they open it read-only. Update every computer that uses the shared book.
 
 ## [0.30.0] - 2026-12-20
 
 ### What's new
+
 - **Open a shared book from Settings.** **Settings → Shared book** now has **Open a shared book…** and **Switch to a local book…**, whether the open book is local or shared. Pick the folder, confirm, and fin-app closes the current book (saving a shared one to the share first) and opens the other one, with no restart. If **Move book to shared location…** finds a book already in that folder, it offers **Open that shared book instead**.
 - **Reopen your last shared book.** fin-app remembers the last shared book on each computer. The first screen and **Settings → Shared book** offer **Reopen shared book** with its location, so you never have to edit a settings file to get back to it.
 - **Settings travel with the book.** The default year, backup settings (on or off, how often, how many to keep, and when the last backup ran), and the theme and density are now saved in the book, so every computer that opens it uses the same ones. Outlook's application ID and connected accounts, in the book since 0.27.0, now come only from the book, never from a copy kept on one computer. The book location, the AI assistant settings and the window size stay on each computer. The first time this version opens a book, it copies that computer's current settings into it; after that the book's settings win. A book opened read-only never changes them.
 
 ### Fixes
+
 - **A shared book replaced outside fin-app no longer overwrites your work.** If the shared `fin-app.db` was replaced by another file (for example, a backup copied over it), opening the book used to replace this computer's copy without a word. fin-app now keeps this computer's last saved copy in the shared folder's `conflicts` folder first (or on this computer if the share can't be written), and the status bar says where. A normal hand-over between computers does not do this: fin-app now writes a small `fin-app.db.lastwrite.json` file next to the book after each save so it can tell the two apart. Don't delete that file.
 - **Two bills from one payee in the same month.** When a payee bills you twice in a month (two statements on different days), uploading the second statement used to replace the first one's amount due, due date and statement date. Each statement now becomes its own bill: the month's cell on **Bills** shows both, each with its own status, the panel under the grid has a **Bill** button for each, and uploading a payment for that month asks which bill it pays (it picks the one whose amount matches). A statement with the same date as an existing bill still joins that bill.
 - **Card purchases no longer make a new payee every time.** A card statement line often reads like `Shop.com*7Q2XK91 City ST`, with a new reference on each charge, and importing used the whole line as a new payee, so one shop ended up as many payees that came back after you deleted them. Import now names a new payee after the shop part before the `*` (or after it for tags such as `SQ *` and `TST*`), and a line now matches the payee you already have for that shop, such as **Shop** or **Shop.com**, whatever reference and place follow.
@@ -119,11 +160,13 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **"Choose another book" asks first.** On the screen shown while a shared book opens, **Choose another book** now asks before leaving the shared book, and the book can be reopened later from the first screen or Settings.
 
 ### Upgrade note
+
 - **This version upgrades your book** (it adds a place for the shared settings and lets a payee have several bills in one month). Once it has opened a shared book, the other computers need this version too before they can edit it; until then they open it read-only. Update every computer that uses the shared book.
 
 ## [0.29.0] - 2026-12-20
 
 ### What's new
+
 - **Split a scan that holds several receipts.** Scanned a stack of receipts into one PDF? **Add Receipts…** now opens a window for any PDF of more than one page. It shows each page with a picture and a **Starts a new receipt** tick where fin-app thinks a receipt begins (a new receipt on each page, unless the page has no date and the receipt before it has no total yet, like a long receipt over two pages), and the merchant, date and total it read for each receipt. Change the ticks and click **Save receipts**: each receipt is saved as its own PDF, filed by its own date and merchant, and can be linked to its own transaction. Your scanned file is not changed. Click **Keep as one receipt** to store the PDF whole, or **Skip this file**. Adding the same scan again does not store the receipts twice.
 - **Several receipts on one page.** If you laid several receipts on the scanner at once, click **Several receipts on this page** and drag a box around each one, or click **Side by side** or **Top and bottom**. When fin-app can tell the receipts apart from their text, the boxes are already drawn, and a one-page PDF like that opens the window too. Each box is saved as its own receipt: a PDF of just that part of the page, with the merchant, date and total read from the text inside the box.
 - **Photos of several receipts.** A JPG or PNG photo of several receipts opens the same window when fin-app can tell them apart, and each box is saved as its own picture.
@@ -133,6 +176,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Upload several bill files at once.** In **Upload bill file**, **Choose files** now picks several files, and you can drop files on the window too. Each file is listed with its own kind (a name with "payment" or "confirmation" starts as a payment confirmation), and you change the kind in its row. Click a file to check its month, year and the amount and dates read from it. **Save** stores them all; a file that cannot be saved stays in the list with the reason, and the others are saved.
 
 ### Fixes
+
 - **Deleting a bill document deletes its file.** **Remove** on a bill or insurance document is now **Delete**, and it deletes the file from the bills or insurance folder as well, instead of leaving it behind on the shared drive. The confirmation says so. A file that another document still uses is kept, and if the file cannot be deleted (for example, it is open in another program), the message says where it stays.
 - **Dropping a file on Upload bill file works.** "Or drop a file here" did nothing in the app, because the desktop window takes file drops before the page sees them. Dropped files are now added, and their text is read like chosen files.
 - **Deleted or archived payees no longer show up in open pages.** Archiving, deleting, adding or renaming a payee in **Manage Entities** now updates the payee lists on pages that are already open, such as **Receipts**, **Statements**, **Insurance** and the new-files notice on **Bills**. Before, they kept offering the old list until the page was reopened. A receipt whose own payee was archived shows it as "(archived)", and a payee deleted while a receipt was open is cleared, so **Save Receipt** never fails on it.
@@ -140,6 +184,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.28.0] - 2026-12-19
 
 ### What's new
+
 - **Receipts page.** **Business** has a new **Receipts** page. Click **Add Receipts…** to add receipt PDFs or phone photos (JPG or PNG). Each one is read (photos and scans need OCR, set up in Settings), its merchant, date and total are filled in, and the file is copied into your book folder under `receipts/<business>/<year>/` with an `index.csv` list. Filter by business (or Personal), year and whether it is linked, and search the receipt text. Open a receipt to fix its details, add the business purpose in **Notes**, open the file, or delete it (the file stays in the folder).
 - **Link each receipt to its transaction.** A receipt suggests transactions with the same total within a week, the same payee first; click **Link**. A linked receipt shows the transaction and **Open in Register**.
 - **Missing Receipts.** The **Missing Receipts** tab lists a business's expenses for a year that have no receipt, with the total. Tick **Only $75 and over** to see what the IRS generally expects a receipt for, and click **Attach Receipt…** on a row to store the receipt already linked to it.
@@ -150,11 +195,13 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Delete old proposals.** Tick proposals and click **Delete Selected**, or **Delete** on the open one. Changes already applied stay in your books; a deleted committed proposal can no longer be undone.
 
 ### Upgrade note
+
 - **This version upgrades your book** (it adds the receipts list). Once it has opened a shared book, the other computers need this version too before they can edit it.
 
 ## [0.27.0] - 2026-12-19
 
 ### What's new
+
 - **Outlook works on every computer that opens the book.** The application (client) ID, each business's connected account and its sign-in are now saved in the book, so a second computer sends without connecting again. Anyone who can open or copy the book file can send as that account until you click **Disconnect** on the **Email** tab. The first time this version opens your book, the account already connected on that computer is copied into it.
 - **Invoices show the late fee.** An open invoice with a late fee rule now says what will be added after the due date, for example "1.5% of the unpaid balance ($15.00 now) is added if unpaid on 2031-05-10 (30 days after the due date)". It is printed on the invoice PDF and shown under **Amount due** on the invoice.
 - **Bills Grid is under Bills & insurance.** The sidebar's **Bills & insurance** group now lists **Bills Grid** next to **Insurance**; it is no longer under Books.
@@ -162,16 +209,19 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Record a payment from the bill.** No transaction to link, for example a bill paid by check or not imported yet? **Record payment** in the bill window adds the payment (date, amount, the account it was paid from) to your books and links it to the bill in one step. The amount starts at what is still owed.
 
 ### Fixes
+
 - **A bill paid with a credit card is filed under the vendor.** When a statement line reads like "Payment to Riverbend Water paid with Visa card", the import now suggests the vendor as the payee instead of the card issuer, so the payment shows on Bills Grid. If the vendor is not a payee yet, the suggested new payee is named after the vendor only.
 - **A bill opens in a window.** Clicking a month's status (such as "Due $84.20 · 2 docs") or **Bill** now opens the bill in a window over the grid instead of at the bottom of the page, with **Linked payments**, **Find payment** and **Link manually** first. The status is underlined so it reads as something you can click.
 - **The Upload bill file window fits without scrolling sideways.** Long payee names, file names and text read from the file now wrap or shorten, and Month and Year sit side by side.
 
 ### Upgrade note
+
 - **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
 
 ## [0.26.0] - 2026-12-19
 
 ### What's new
+
 - **Donate an invoice to a nonprofit.** On an issued invoice, **More actions** has **Donate**, next to **Write off**. Choose how much to donate (the whole balance or part of it) and who gives it: **Me personally** or **A business**. The amount you donate comes off the balance as a "donation" credit note, and the hours and amounts stay on the invoice. A donation can be voided like any credit note. Nothing is added to your ledger, because no money moved.
 - **The nonprofit's copy says no payment is due.** The invoice PDF and Excel file show a **Donated** line, and "Donated services: no payment due" when nothing is left to pay.
 - **Out-of-pocket costs.** Each donation has **Out-of-pocket costs**, where you link the expense transactions you paid for that work, or unlink them.
@@ -179,11 +229,13 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Kept out of your tax figures.** The value of donated time is not a tax deduction (IRS Publication 526), so it never reaches a tax line or the TXF export. On accrual basis, a donation lowers gross receipts the same way a credit note does; cash-basis figures don't change.
 
 ### Upgrade note
+
 - **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
 
 ## [0.25.0] - 2026-12-18
 
 ### What's new
+
 - **Keep your bills in fin-app.** On **Bills**, click **Upload bill file**, pick the payee, the month and whether it is a statement or a payment confirmation. fin-app reads the amount due, due date and statement date (or the amount and date paid) and shows them for you to check before saving.
 - **Your files are stored next to your book under consistent names.** A statement for March 2026 becomes `bills/<payee>/2026/03-2026-statement.pdf` in the folder that holds your book, so it is on your shared drive too. Your original files are never renamed, moved or changed.
 - **Each month shows due and paid.** Bills grid cells show the amount due and whether the bill is Due, Paid, Partly paid or Overdue. Click the status in a cell, or **Bill** in the panel of a selected cell, to see its files (**Open**, **Show in folder**), its fields and the payments linked to it.
@@ -198,6 +250,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.24.0] - 2026-12-18
 
 ### What's new
+
 - **One Import page for every file.** Click **Choose file** on **Import** and pick a bank statement (PDF, OFX, QFX or CSV), an Excel bills workbook, QuickBooks exports or a GnuCash book. fin-app works out what the file is and shows it, such as "Bank statement · PDF". If it guessed wrong, click **Not right?** and choose the right kind.
 - **The right importer runs on the same page**, under one step bar: Choose file, Check, Review, Done. Nothing is saved until you confirm, as before. Your statement import history and Undo are at the bottom of the page.
 - **Statements, GnuCash and QuickBooks are no longer in the sidebar.** Everything they did is on Import, and old links to those pages open Import.
@@ -208,6 +261,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.23.0] - 2026-12-18
 
 ### What's new
+
 - **Search every transaction.** A new **Search** page in the Books group looks through all accounts and categories by payee, memo, split memo, check number, account or category name, or an amount such as 42.50. Narrow it with From and To dates, Account or category, Amount from and Amount to, and Status. The newest matches come first.
 - **Open a result where it lives.** Double-click a result, or press Enter or **Open in register**, and that account's register opens at the transaction, even when it is outside the register's dates.
 - **Find in register.** Each register has a **Find in register** box that narrows the lines of that account and says how many it shows. Running balances and totals stay the same.
@@ -216,6 +270,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.22.0] - 2026-12-17
 
 ### What's new
+
 - **Send invoices from Outlook.** Invoices, estimates, reminders and customer statements open a review window: **To** (one or more addresses, starting with the customer's billing emails), **Cc**, subject, message and the PDF. With an Outlook account connected, **Send** sends it with the PDF attached, and the invoice is marked sent only after Microsoft accepted the email. Without one, **Open in mail program** works as before.
 - **Connect Outlook in Business settings, Email tab.** Enter the application (client) ID once on each computer, click **Connect Outlook…** and sign in in your browser. **Send test email** sends a short message to your own address. The sign-in stays in the computer's password store, never in the book.
 - **Send reminder** is a button on an overdue invoice. **Receivables** and **Customers** still send reminders too, and Customers has **Email statement**.
@@ -224,6 +279,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Choose a category's parent again** in **Manage Entities**. A new subcategory starts with its parent's purpose.
 
 ### Fixes
+
 - Open pages stay in step: a change in the register, on Payments or elsewhere reloads the other open pages, and saving a transaction that changed somewhere else is refused with **Reload**, so one page can no longer undo another page's change.
 - Changing a category's purpose no longer drops its tax line. A Schedule C line moves to the same line of the business's own form, or to **Other deductions** when that form has no such line, and the form names any line that saving would remove.
 - Moving a category says first when the purpose or tax line it takes from its parent changes.
@@ -232,12 +288,14 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - An email is never marked sent when Microsoft did not accept it. If the result is unknown, fin-app says to check **Sent Items** and never sends again by itself.
 
 ### Upgrade note
+
 - This version does not upgrade your book.
 - To send with Outlook, the organization registers fin-app once with Microsoft and enters its application (client) ID on each computer. An administrator may need to approve fin-app once.
 
 ## [0.21.0] - 2026-12-17
 
 ### What's new
+
 - **Manage Entities shows details beside the list.** Select a payee, account or category and its transactions appear next to it, without scrolling to the top of the page. The list and the details scroll on their own, and the arrow keys move through the list. Double-click an entry to edit it.
 - **Categories are grouped by purpose.** Once you have a business, you see one group for each business, then **Personal**, then **Needs review** for categories you have not sorted, such as imported ones. One form sets the name, purpose and tax line.
 - **Add tax categories from a list.** **Add tax categories…** shows the expense lines of a business's tax form. Tick the ones you need, and each becomes a category on that line.
@@ -246,12 +304,14 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Edit a transaction in a dialog.** Double-click a transaction in **Manage Entities**. Split payments can be edited there too.
 
 ### Improvements
+
 - **Set purpose…** sorts several categories at once, with **Undo**.
 - **Filters** and the other buttons above the lists share one look.
 - Merging payees moved from a card to **More actions** on the payee.
 - Even rows in tables now show when you point at them.
 
 ### Upgrade note
+
 - **This version upgrades your book.** Other computers sharing the book need this version before they can edit it.
 - Your figures do not change until you sort, move or merge something. Once you do, past years can change too.
 - The category form in **Manage Entities** no longer has a parent. To put a category inside another one, add it on the **Accounts** page.
@@ -259,15 +319,18 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.20.0] - 2026-12-16
 
 ### What's new
+
 - **You choose which expense categories count as business.** This works for every expense category except **Uncategorized**. Choose **Automatic**, **Always** followed by a business name, or **Never business**. Set it in **Business settings** under **Categories** (search, change several at once, and see suggestions for names with "business"), in an account's details, in the Expenses report, and in **Manage Entities** under **Categories** (edit a category; the new **Business use** column shows the setting). Subcategories follow their parent unless they have their own setting. A split payment counts line by line. The Expenses report shows why each payment counts.
 - **A Help page in the sidebar.** It is searchable, works offline and covers every import. **Help** buttons on the import screens open the topic without losing your import. An empty book shows how to start.
 - **Ask is redesigned.** It has example questions, chats grouped by date with search and rename, one box for your question and files, and clear setup steps. Ask answers how-to questions from the same help and links to the topic. Topics open without a model.
 
 ### Improvements
+
 - Tables in answers show as tables.
 - The **Business…** dialog explains what **Automatic** does.
 
 ### Upgrade note
+
 - **This version upgrades your book.** Other computers sharing the book need this version before they can edit it.
 - Your figures do not change until you set a category. Once you do, past years change too.
 - A choice you made on a single transaction still wins.
@@ -275,6 +338,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.19.0] - 2026-12-16
 
 ### What's new
+
 - **Check numbers have their own column.** Bank and savings registers show an editable, sortable **Check #**. Statement, GnuCash and QuickBooks imports fill it when the file has check numbers, and it appears in search, exports, Ask and Reconcile.
 - **Business Reports shows Profit & loss and Expenses,** each with graphs and CSV, Excel and PDF export.
 - **You choose what counts as a business's expenses.** A business's accounts decide it, and **Business…** on a transaction adds it to or removes it from a business.
@@ -283,16 +347,19 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Settings and Business settings are tabs** that keep your unsaved edits when you move from tab to tab.
 
 ### Improvements
+
 - Accounts open at the current month onward, with **Show all dates** one click away.
 - **Go to Settings** in the update message now opens Updates every time.
 - The app asks before you lose unsaved edits by changing the register's dates or by switching to another business in Business settings.
 - CSV statements can use a **Check number column**. In any statement for a checking or savings account, a payment described as "CHECK 1042" also fills in the number.
 
 ### Fixes
+
 - PDF reports no longer stop after one page. Long reports continue on further pages.
 - An account left open overnight no longer looks as if it has unsaved changes.
 
 ### Upgrade note
+
 - **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
 - Check numbers that earlier imports put in the memo move to the new **Check #** column. The rest of the memo stays.
 - Each business starts with its deposit accounts as its business accounts, except accounts that two businesses share. Review them in **Business settings**, under **Tax & accounts**, because all spending from them counts as business expenses.
@@ -304,6 +371,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.18.0] - 2026-12-15
 
 ### What's new
+
 - **Payees are matched on import.** Statement and spreadsheet imports look for the payee you already have. A clear match is filled in and marked **Matched**, others are suggested, and the statement's own text stays visible. When you choose a payee yourself, the app remembers it for the next import.
 - **One searchable list for categories, payees and transfers.** It opens when you enter the field, finds any part of a name or path, and groups accounts by type, income included. The Register shows full account names with their parent below.
 - **Every statement line shows Money in or Money out,** and you can switch a wrong one before importing.
@@ -311,6 +379,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Ask can clarify a question.** Choose a small **Clarify model** in Settings and it tidies up unclear questions, or asks you which meaning you intended. It is off until you choose one.
 
 ### Improvements
+
 - Choosing another account for an import keeps the payees, categories, skipped lines and directions you set.
 - **Apply to similar** copies a payee or category to other lines with the same statement name.
 - Success messages now appear in a corner and go away by themselves. Most errors stay until you close them.
@@ -318,17 +387,20 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - Merging two payees also remembers the old name for later imports.
 
 ### Fixes
+
 - Cash withdrawals and other money-out lines in PDF statements that print amounts without a minus sign were imported as deposits. The app now follows the statement's section headings.
 - A checking statement that mentions a credit card is no longer read as a card statement, which reversed its amounts.
 - Reading a spreadsheet again no longer adds old rows twice without asking when you had changed their payee by hand.
 
 ### Upgrade note
+
 - **This version upgrades your book.** Once it has opened a shared book, the other computers need this version too before they can edit it.
 - If an earlier import recorded withdrawals as deposits, undo that import on the Statements page and import the file again. If you already reconciled that account, check it before you undo.
 
 ## [0.17.1] - 2026-12-15
 
 ### Improvements
+
 - The buttons on the Reconcile screen now stand out and stay in view while you scroll. **Finish** is the main button, and while you reconcile, the bar says why if you can't finish yet.
 - The toolbar buttons on the Register, Reports, Accounts and Entities pages look like every other button in the app, with a border and an icon. Each toolbar's main action is highlighted and Delete is red.
 - **Back** and **Save and close** on the Reconcile screen did the same thing. You now see only the one that applies.
@@ -336,20 +408,24 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - The app now says why **Merge payees** or **Link payment** is unavailable, as it already did for QuickBooks import.
 
 ### Fixes
+
 - **Save and close** now saves a statement date or ending balance you changed but had not applied with **Update**. Before, those changes were lost.
 - Red buttons stay red when you point at them.
 - Closing a Reconcile tab with unapplied changes now asks before discarding them.
 
 ### Upgrade note
+
 - There is no schema change in this version. Your existing data is unchanged.
 
 ## [0.17.0] - 2026-12-15
 
 ### What's new
+
 - Importing a statement is now one screen. Transactions show as soon as a file is read (for a CSV file with no saved column mapping, once you map its columns). Choose an account and you can pick categories and import right there. There is no separate Review step.
 - Page text that isn't a transaction is folded away. Only lines that might be missed transactions are flagged for you to look at.
 
 ### Improvements
+
 - Notes under the transactions table no longer make a good PDF read look failed.
 - The AI model is no longer started when the text in the PDF was read and the balances add up. When it does run, it runs with thinking off, so it answers faster.
 - The category picker now fits in narrow windows.
@@ -357,6 +433,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - A saved CSV column mapping is applied by itself only when it fits the file, and the mapping folds away once it is applied. When a PDF's balances don't match, the overview says what the transactions add up to and what to do.
 
 ### Upgrade note
+
 - There is no schema change in this version. Your existing data is unchanged.
 
 ## [0.16.0] - 2026-12-14
@@ -364,6 +441,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ### What's new
 
 #### Account details
+
 - A new **Account details** dialog keeps each account's bank details in one place. Open it from the Accounts page or from an account's register (**Account details** at the top). The Entities page opens the edit form, not the details view.
 - The fields depend on the account type:
   - Bank and savings accounts: bank name, account holder, routing number, wire routing number, SWIFT code, account number, phone, website, address and notes.
@@ -377,17 +455,20 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - Bank details are never sent to the AI assistant.
 
 ### Improvements
+
 - The Entities page now asks for a parent account and a subtype when you add or edit an account, instead of a Kind, and its accounts list shows the subtype instead of a Kind. Because of this, an existing account can no longer be switched between asset and liability on that page.
 - When you rename an account, open register tabs, the Accounts page and the Entities page show the new name right away. A transaction you are still typing keeps its account.
 - On a read-only book, adding, editing and archiving accounts and setting an opening balance are turned off, with the reason shown when you point at the button.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 23, which adds the account details table. Your existing data is unchanged.
 - A book opened by 0.16.0 opens read-only in 0.14.1, 0.14.2 and 0.15.0, which then ask you to install the update. Update every computer that shares a book.
 
 ## [0.15.0] - 2026-12-14
 
 ### What's new
+
 - PDF statement import is rebuilt. Choosing a PDF starts one automatic read: fin-app reads the text layer first, then uses your local vision model if the text doesn't add up, and uses OCR for a scanned PDF when no vision model is ready, downloading the OCR models first (about 12 MB) if they aren't installed. If that download fails, **Check again** tries again. **Read again** runs the read again. The **Try OCR**, **Learn layout with AI** and **Try vision model** buttons are gone.
 - A statement that was read now always opens in Review, even when some checks fail. If the balances don't add up or a balance is missing, tick **I checked these lines against my statement** before importing.
 - When no suitable AI model is ready, the PDF panel says what's missing (Ollama isn't running, no model is installed, no Statements model is chosen, or the model can't read images) and shows the next step, including an `ollama pull` command to copy.
@@ -395,15 +476,18 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - If the PDF reader is missing, the PDF panel now says so and what to do, instead of showing an error. **Check again** opens the PDF again.
 
 ### Improvements
+
 - For developers: `npm install` and `npm run tauri dev` now download the PDF reader (PDFium) automatically.
 
 ### Fixes
+
 - Some PDF statements could never reach Review because parts of the statement were read as a bank statement and other parts as a card statement. fin-app now goes with the label most of the statement has.
 - If the PDF reader couldn't be loaded, PDFs kept failing to open until fin-app was restarted. fin-app now tries again each time you open a PDF.
 
 ## [0.14.2] - 2026-12-14
 
 ### Fixes
+
 - The question box on the Ask page keeps its full width. At some window widths it could shrink to about one character.
 - The dashboard's Accounts receivable card now counts active businesses only, so archived businesses no longer add to its totals, and it is hidden when no business is active.
 - On a read-only book, Settings now turns off **Back up now**, **Restore** and **Move book to shared location**, which can't work there, and says why.
@@ -413,9 +497,11 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.14.1] - 2026-12-13
 
 ### What's new
+
 - If a newer version of fin-app has upgraded your book, this version now opens it read-only and tells you to install the update in Settings. Your book is not changed. Versions before 0.14.1 do not protect books kept on this computer (books in a shared folder were already protected).
 
 ### Improvements
+
 - Business is now a built-in module of fin-app. It works exactly as before.
 
 ## [0.14.0] - 2026-12-13
@@ -423,6 +509,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ### What's new
 
 #### Import from QuickBooks
+
 - A new **QuickBooks** page under Data reads exports from QuickBooks Online and QuickBooks Desktop: IIF lists and transactions, the Account List or Account Listing report, and the Journal report (`.iif`, `.csv` or `.xlsx`).
 - You choose **Full history** or **Accounts + opening balances**, then review the import:
   - account types, which you can change;
@@ -434,22 +521,26 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - New guide: [Switching from QuickBooks](https://kdcllc.github.io/fin-app/switch-from-quickbooks.html).
 
 #### Combined deposits
+
 - One deposit can now pay several invoices, even for different customers.
 - A deposit a few percent short of its invoices, such as one with a card or bank fee taken out, is still suggested. When you confirm it, the shortfall is written off as a "Processing fee" credit note.
 - You can start linking a deposit from Deposits & Matching, from the register's **Apply to invoices**, or from an invoice's **Link a deposit**. The dialog has a customer filter and a **Fill oldest first** button.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 22, which adds the QuickBooks import tables.
 
 ## [0.13.0] - 2026-12-12
 
 ### What's new
+
 - **Business settings** now has its own page in the Business group of the sidebar, with your profile, logo, numbering, templates and late fees. **Settings** shows a card that opens it, or **Set up your business** if you don't have one yet.
 - Invoice numbers can follow your customers. You can give each customer a code to use in the number, and choose one counter for the whole business or one per customer. When you issue an invoice you can type the number yourself, and the field previews the next one.
 - You can delete an unpaid invoice from the list or from the invoice itself, after typing its number. Paid invoices, credited invoices and recurring sources are protected, and numbers are never reused.
 - The **Ask** assistant can do your invoicing. Say something like "invoice Acme for Dec 1 to 15, 32 hours of API work" and it asks for anything missing, then shows a **Confirm** / **Cancel** card. Nothing is written until you click **Confirm**. The same works for issuing, marking sent, recording payments, voiding, credit notes, write-offs, estimates, time logging, recurring schedules and reminders.
 
 ### Improvements
+
 - Invoices have a new look:
   - the PDF has a classic letterhead with a DRAFT, PAID or VOID stamp;
   - the invoice view shows the **Amount due** up front with one main action;
@@ -457,11 +548,13 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - Bank statement files that fin-app archives next to your book are now named `<Account> YYYY-MM`. Older archived files are renamed in the background when you open the book.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 21, which adds per-customer invoice numbering and the assistant's invoicing actions.
 
 ## [0.12.0] - 2026-12-11
 
 ### What's new
+
 - **Estimates**: create quotes, email them, mark them accepted or declined, and turn them into invoice drafts. Estimates expire after a set number of days, and PDF and Excel copies are archived like invoices.
 - Recurring invoices on a weekly, every-two-weeks or monthly schedule. Drafts for any missed dates are created when you open **Invoices**. They are never issued automatically.
 - **Time Log**: log hours per customer, then turn unbilled time into an invoice draft, either a new one or one you already have.
@@ -470,19 +563,23 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - You can import invoices from earlier this year from their Excel files. Anything that can't be read is listed, duplicates are left out, and each file is attached to the invoice it created.
 
 ### Improvements
+
 - **Deposits & Matching** has a date filter, and deposits you link by hand are now recorded as manual links.
 
 ### Fixes
+
 - The tracker import reads dates stored as text and finds totals rows more reliably.
 - Credit notes now mirror the invoice they credit, invoice numbering never goes back to an earlier year, and negative quantities show correctly.
 - Confirmation messages appear only after the refreshed data has loaded, and a slow earlier report can no longer replace a newer one.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 20, which adds the estimates, recurring schedules, time log, reminders and 1099 tables. Your existing data is unchanged.
 
 ## [0.11.0] - 2026-12-11
 
 ### What's new
+
 - A new **Business** area for billing your customers. It appears in the sidebar once you have set up a business.
 - In **Settings**, under Business, you can set up one or more businesses, each with a logo, an invoice-number pattern that can reset every year, payment terms, payment instructions, a tax rate, deposit accounts and custom fields printed on invoices.
 - **Customers**: set each customer's rate, terms, billing emails and custom fields, and see their open and overdue balances.
@@ -493,34 +590,40 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - A tracker import wizard brings in invoices you issued earlier this year from a tracker spreadsheet. Every cell is imported or listed as unreadable, it's safe to run again, and invoice numbering carries on afterwards.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 19, which adds the Business tables.
 
 ## [0.10.0] - 2026-12-11
 
 ### What's new
+
 - You can now change the category, payee and memo of a reconciled transaction. The amount, date and reconciled lines stay locked, so your reconciled balances don't change. Changes proposed by the **Ask** assistant follow the same rule.
 - **Manage Entities** has a period control (This year, Year, Custom range, All time) and a **Show entities without activity** option.
 - **Payments** opens on the current month and has a new toolbar with a month stepper, date range, search, filters and sort.
 
 ### Improvements
+
 - Pages now use the full width of the window.
 - The account picker in **Accounts** views is now a searchable list where you can pick several accounts.
 - Your **Ask** conversation stays put when you move to another page and back.
 - In AI settings you can choose one model for **Ask** and a different one for reading statements.
 
 ### Fixes
+
 - The **Dashboard** no longer shows "Year 0" when the saved default year is invalid.
 - **Payments** no longer shows results from an older search when a newer one finishes first.
 
 ## [0.9.2] - 2026-12-10
 
 ### Improvements
+
 - fin-app has a new app icon, and the sidebar shows it beside the app name with a **Shared book** or **Local book** label.
 - Updated libraries to clear security alerts, including the ones used to read and write Excel files.
 
 ## [0.9.1] - 2026-12-10
 
 ### Improvements
+
 - In date fields, Tab now moves straight to the next field. Press Alt+Down to open the calendar.
 - **Accounts** remembers your sort for each view.
 - Account search in **Manage Entities** matches the account name and last four digits.
@@ -529,6 +632,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - Updated the app framework and its plugins.
 
 ### Fixes
+
 - On first launch the window opens centred on screen. Before, it could open off-centre and partly off-screen.
 - The default window size is now 1200 × 800, so nothing is cut off.
 - Rows in the **Register** stay on one line at any window width.
@@ -537,26 +641,31 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ## [0.9.0] - 2026-12-09
 
 ### What's new
+
 - fin-app remembers the size and position of its window, and whether it was maximised. A window saved on a monitor you've since disconnected comes back on a visible one.
 - **Manage Entities** has a search box on each tab, and shows the transactions of the payee, account or category you select, with a count and total.
 - After a successful import, fin-app keeps a copy of the statement or spreadsheet in a `statements` folder next to your book (in the shared folder for a shared book). **Statements** history has **Show archived file**.
 
 ### Improvements
+
 - Every date field works the same way: type `yyyy-mm-dd` or `m/d/yyyy`, or pick from a calendar that closes when you click or tab away.
 - In **Accounts**, click a column header to sort. Sub-accounts stay under their parents.
 - **Bills Grid** hides payees with no payments in the selected year. Tick **Show all payees** to see them again.
 - Better accessibility across the app: clearer focus, labelled controls, announced errors, stronger borders, calmer charts if you prefer reduced motion, and a confirmation before you reject a proposal set or dismiss a suggestion.
 
 ### Fixes
+
 - In the **Register**, the new-transaction row keeps every field inside its own column at any window width.
 - Backups and shared-book saves work more reliably on network shares (SMB/CIFS), and a failed copy now names the file.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 18, which records where each imported file is archived.
 
 ## [0.8.0] - 2026-12-09
 
 ### What's new
+
 - A new look modelled on GnuCash. Accounts and registers open as tabs, so you can work in several accounts side by side, and reconciliations open in their own tabs.
 - The **Register** is a GnuCash-style grid with a toolbar, a blank row for new entries (Enter saves, Esc cancels), inline editing, splits that open in place, and Present, Future, Cleared, Reconciled and Projected minimum balances at the bottom.
 - **Accounts** is a tree table with a toolbar, keyboard navigation and a column chooser.
@@ -567,15 +676,18 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - You can export tax-line totals as a TXF file for tax software, from the tax lines dialog.
 
 ### Improvements
+
 - While a PDF is being read, **Statements** shows each step and the time taken, and you can cancel OCR. **Statements** and **Import** keep their work when you switch to another page.
 - The **Register** is no longer in the sidebar. Open a register from **Accounts**, the Ctrl+K search or **Jump**.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 17, which adds PDF statements, proposals and TXF codes.
 
 ## [0.7.0] - 2026-12-08
 
 ### What's new
+
 - **Accounts** has views. Pick a built-in view (All accounts, Bank & cash, Credit cards, Loans, Income, Expenses) or save your own, with filters by type, name or hand-picked accounts, hide zero balances, show archived, sorting and subtotals. The page reopens on your last view.
 - **Reports** has an **Account view** selector, so a view can limit reports and exports to its accounts and categories.
 - A new **Ask** page: a private assistant that answers questions about your books using a model running in Ollama on your own computer. Nothing leaves your computer, and cloud models are refused.
@@ -584,11 +696,13 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - AI settings let you pick a local model, with suggestions based on your computer's hardware, and set the context size.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 15, which adds saved account views, Ask conversations and tax lines.
 
 ## [0.6.0] - 2026-12-07
 
 ### What's new
+
 - A new **Statements** page imports OFX, QFX and CSV files from your bank or card. You review every line before anything is written, and lines that can't be read are listed with the reason.
 - Lines you've already imported show as **Already imported**, so you can safely import an overlapping month again.
 - A line with the same amount within three days of a transaction you entered by hand is offered as **Link to existing**, instead of making a duplicate.
@@ -598,11 +712,13 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Reconcile** starts from the ending balance on your latest OFX statement, and has **Record empty statement** for a period with no activity.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 13, which adds the statement import tables.
 
 ## [0.5.1] - 2026-12-07
 
 ### Fixes
+
 - **Finish** on the **Reconcile** page is now all-or-nothing, and won't record a reconciliation with nothing in it.
 - Cleared balances and transaction counts are now correct when a transaction has several lines in the same account.
 - When you un-reconcile a transfer that another account still has locked, the message now says so, and no false success message appears.
@@ -611,22 +727,26 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - A missing transaction, nothing to reconcile, or trying to edit a reconciled transaction now shows a plain message instead of failing silently.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 12, which records how many transactions each reconciliation covered.
 
 ## [0.5.0] - 2026-12-06
 
 ### What's new
+
 - You can reconcile a bank, cash or credit-card account against a statement. Enter the statement date and ending balance, tick matching transactions until the difference is $0.00, then click **Finish**. Reconciled transactions are locked against edits.
 - **Save and close** lets you pause a reconciliation and pick it up later, and past reconciliations are kept in a history.
 - The **Register** has an R column. Click it to mark a transaction cleared, or to un-reconcile one after confirming. It also has a **Reconcile** button.
 - **Accounts** shows the reconciled balance and last reconciled date for asset and liability accounts, such as bank, card and loan accounts, with a **Reconcile** button.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 11, which adds reconciliations.
 
 ## [0.4.0] - 2026-12-06
 
 ### What's new
+
 - You can keep your book in a folder on a network share and use it from several computers, one at a time. Choose **Open a shared book** on first run, or **Move book to shared location** in **Settings**. Your original local book is kept.
 - A lock file stops two computers from editing at once. Another computer sees who has the book open and can open it read-only, or take over if the lock is stale.
 - You work on a local copy, which is saved back on **Save to share**, every 5 minutes when something changed, and when you close. A safety copy is taken first.
@@ -635,30 +755,36 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - Backups of a shared book are kept on the share, so any computer can restore them.
 
 ### Upgrade note
+
 - If you share a book, update every computer to the same version. An older version opens a book saved by a newer one read-only.
 
 ## [0.3.0] - 2026-12-05
 
 ### What's new
+
 - A new **Full import** tab on the **GnuCash** page brings in a whole GnuCash book, its account tree and every transaction, from the SQLite or XML format. Your GnuCash file is never changed.
 - Before anything is written, you see a preview of what will be created, matched, linked or left out, with the reason. fin-app backs up your book, then imports everything in one step.
 - Payments already in fin-app are linked rather than duplicated, and running the import again adds nothing.
 - Items fin-app doesn't support yet, such as investments and foreign currency, are listed as not imported.
 
 ### Improvements
+
 - After an import, **Account mapping** shows linked accounts as linked, and asks before you change or remove a link.
 - The preview counts match what will be written, and **Back up and import** is turned off when there is nothing new to import.
 - Closed (archived) accounts can be chosen as matches, so a closed card's history isn't imported twice. You're warned before creating an account that duplicates an existing one.
 
 ### Fixes
+
 - The GnuCash **Import** tab now reads transaction dates from books saved by GnuCash 3.0 and later.
 
 ### Upgrade note
+
 - This version upgrades a book to schema version 10, which records links between GnuCash transactions and ones already in fin-app.
 
 ## [0.2.0] - 2026-11-28
 
 ### What's new
+
 - fin-app is a personal-finance desktop app that keeps your money in a double-entry book file on your own computer, with no cloud or server.
 - **Import** reads your yearly bill-pay Excel workbook, with a review step before anything is saved.
 - **Dashboard**, **Bills Grid** and **Payments** show the month at a glance, your bills by month for the year, and every payment you record. **Manage Entities** looks after payees, accounts and categories.
@@ -669,4 +795,5 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Settings** makes timestamped backups on a schedule or on demand, restores them, and checks for app updates.
 
 ### Upgrade note
+
 - If you used an earlier build, this version upgrades your book to schema version 9, the double-entry ledger, after taking a verified backup. Every payment and category carries over. The GnuCash export and reconcile-against-GnuCash tools from earlier builds are removed.

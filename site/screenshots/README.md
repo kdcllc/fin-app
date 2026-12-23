@@ -18,3 +18,6 @@ for prerequisites and options.
 | `business-reports.png` | Business Reports (Profit & loss for Sample Studio LLC)                 |
 | `manage-entities.png`  | Manage Entities (Categories grouped by purpose, details pane)          |
 | `ask.png`              | Ask (a saved chat about the demo book; local model stub, nothing sent) |
+| `portfolio.png`        | Portfolio (Current prices strip, two holdings)                         |
+| `metals.png`           | Metals (spot prices, totals, a gold coin and a silver bar in a safe)   |
+| `retirement.png`       | Retirement (a Roth IRA with a contribution and its limit progress)     |

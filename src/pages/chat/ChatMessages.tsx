@@ -204,16 +204,46 @@ function Sources({ repos, ids }: { repos: Repositories; ids: number[] }) {
   );
 }
 
-function proposalTitle(call: ToolCallView): string {
-  return isRecord(call.args) && typeof call.args.title === "string" && call.args.title.trim() !== ""
-    ? call.args.title
-    : "Proposed changes";
+const DEFAULT_PROPOSAL_TITLE = "Proposed changes";
+
+/**
+ * The card for one staged set. Its title is the one stored with the set (already cleaned), not the
+ * text the model sent; until it is read, or when it cannot be, the card says "Proposed changes".
+ */
+function StoredProposalCard({
+  repos,
+  parsed,
+  onReview,
+}: {
+  repos: Repositories;
+  parsed: NonNullable<ReturnType<typeof parseProposalResult>>;
+  onReview?: (changeSetId: number) => void;
+}) {
+  const [stored, setStored] = useState<{ id: number; title: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    repos.changeSets.get(parsed.changeSetId).then(
+      (set) => {
+        if (!cancelled && set !== null && set.title.trim() !== "") {
+          setStored({ id: set.id, title: set.title });
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [repos, parsed.changeSetId]);
+  const title = stored?.id === parsed.changeSetId ? stored.title : DEFAULT_PROPOSAL_TITLE;
+  return <ProposalCard title={title} {...parsed} onReview={onReview} />;
 }
 
 function ProposalCards({
+  repos,
   calls,
   onOpenProposals,
 }: {
+  repos: Repositories;
   calls: ToolCallView[];
   onOpenProposals?: (changeSetId: number) => void;
 }) {
@@ -225,10 +255,10 @@ function ProposalCards({
           const parsed = call.ok ? parseProposalResult(call.resultJson) : null;
           if (parsed !== null) {
             return (
-              <ProposalCard
+              <StoredProposalCard
                 key={i}
-                title={proposalTitle(call)}
-                {...parsed}
+                repos={repos}
+                parsed={parsed}
                 onReview={onOpenProposals}
               />
             );
@@ -334,7 +364,7 @@ function AssistantMessage({
           {`Only the start of these files was used: ${notes.truncated.join(", ")}`}
         </p>
       )}
-      <ProposalCards calls={message.toolCalls} onOpenProposals={onOpenProposals} />
+      <ProposalCards repos={repos} calls={message.toolCalls} onOpenProposals={onOpenProposals} />
       <ActionCards
         repos={repos}
         modules={modules}

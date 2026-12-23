@@ -5,13 +5,7 @@
  */
 
 export type CommodityKind =
-  | "stock"
-  | "etf"
-  | "mutual_fund"
-  | "bond"
-  | "cash_equivalent"
-  | "metal"
-  | "other";
+  "stock" | "etf" | "mutual_fund" | "bond" | "cash_equivalent" | "metal" | "other";
 
 export const COMMODITY_KINDS: readonly CommodityKind[] = [
   "stock",

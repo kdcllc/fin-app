@@ -126,12 +126,14 @@ export function TxfExportDialog({
   function changeYear(next: number) {
     setPreview(null);
     setSaved(null);
+    setError(null);
     setYear(next);
   }
 
   function changeMode(next: TxfMode) {
     setPreview(null);
     setSaved(null);
+    setError(null);
     setMode(next);
   }
 
@@ -171,7 +173,7 @@ export function TxfExportDialog({
         <Field label="Tax year">
           <Select
             value={year ?? ""}
-            disabled={years === null || years.length === 0}
+            disabled={busy || years === null || years.length === 0}
             onChange={(e) => changeYear(Number(e.target.value))}
           >
             {(years ?? []).map((y) => (
@@ -188,6 +190,7 @@ export function TxfExportDialog({
               type="radio"
               name={modeName}
               checked={mode === "summary"}
+              disabled={busy}
               onChange={() => changeMode("summary")}
             />{" "}
             Summary
@@ -198,6 +201,7 @@ export function TxfExportDialog({
               type="radio"
               name={modeName}
               checked={mode === "detail"}
+              disabled={busy}
               onChange={() => changeMode("detail")}
             />{" "}
             Detail

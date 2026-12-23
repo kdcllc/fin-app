@@ -204,11 +204,19 @@ function normalize(text: string): string {
   return text.trim().toLowerCase();
 }
 
+/** Like `normalize`, and the spaces around each ":" of an account path are ignored. */
+function normalizePath(text: string): string {
+  return normalize(text).replace(/\s*:\s*/g, ":");
+}
+
 /** Resolves typed text to an account by exact path, else by a unique exact name. */
 export function resolveAccount(text: string, choices: AccountChoice[]): AccountChoice | null {
   const wanted = normalize(text);
   if (wanted === "") return null;
-  const byPath = choices.filter((c) => normalize(c.path) === wanted);
+  const wantedPath = normalizePath(text);
+  const byPath = choices.filter(
+    (c) => normalize(c.path) === wanted || normalizePath(c.path) === wantedPath,
+  );
   if (byPath.length === 1) return byPath[0];
   if (byPath.length > 1) return null;
   const byName = choices.filter((c) => normalize(c.name) === wanted);

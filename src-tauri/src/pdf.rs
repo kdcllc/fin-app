@@ -185,16 +185,37 @@ struct Glyph {
     space_before: bool,
 }
 
+/// The text a glyph without a Unicode mapping is shown as, so it reaches the caller as
+/// visible, unparseable text instead of vanishing (importers never drop cells silently).
+const UNMAPPED_GLYPH: char = '\u{FFFD}';
+
+/// The character to use for one PDFium glyph: its own Unicode char, or [`UNMAPPED_GLYPH`] when
+/// PDFium has none for a glyph the page really draws (not one PDFium generated itself).
+fn resolve_glyph_char(unicode: Option<char>, generated: bool) -> Option<char> {
+    match unicode {
+        Some(c) => Some(c),
+        None if generated => None,
+        None => Some(UNMAPPED_GLYPH),
+    }
+}
+
 fn collect_glyphs(page: &PdfPage) -> Result<Vec<Glyph>, String> {
     let text = page
         .text()
         .map_err(|e| format!("cannot read PDF text: {e}"))?;
     let mut glyphs = Vec::new();
     let mut pending_space = false;
+    let mut unmapped = 0usize;
     for ch in text.chars().iter() {
-        let Some(c) = ch.unicode_char() else { continue };
-        if c.is_control() || ch.is_generated().unwrap_or(false) {
+        let generated = ch.is_generated().unwrap_or(false);
+        let Some(c) = resolve_glyph_char(ch.unicode_char(), generated) else {
             continue;
+        };
+        if c.is_control() || generated {
+            continue;
+        }
+        if c == UNMAPPED_GLYPH {
+            unmapped += 1;
         }
         if c.is_whitespace() {
             pending_space = true;
@@ -228,6 +249,9 @@ fn collect_glyphs(page: &PdfPage) -> Result<Vec<Glyph>, String> {
             space_before: pending_space,
         });
         pending_space = false;
+    }
+    if unmapped > 0 {
+        eprintln!("pdf: {unmapped} glyph(s) without a Unicode mapping kept as U+FFFD on this page");
     }
     Ok(glyphs)
 }
@@ -578,14 +602,40 @@ mod tests {
         }
     }
 
-    fn temp_dir() -> PathBuf {
+    /// A per-test scratch directory that is removed when the test ends (also on a panic).
+    struct TempDir(PathBuf);
+
+    impl std::ops::Deref for TempDir {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir() -> TempDir {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("time")
             .as_nanos();
         let d = std::env::temp_dir().join(format!("fin-app-pdf-{nanos}-{}", std::process::id()));
         std::fs::create_dir_all(&d).expect("mkdir");
-        d
+        TempDir(d)
+    }
+
+    #[test]
+    fn temp_dir_is_removed_when_dropped() {
+        let dir = temp_dir();
+        let path = dir.to_path_buf();
+        std::fs::write(path.join("x.bin"), b"x").unwrap();
+        assert!(path.is_dir());
+        drop(dir);
+        assert!(!path.exists());
     }
 
     /// Text placements: (x, baseline y from bottom, text, font size).
@@ -682,6 +732,7 @@ mod tests {
         assert!(dirs
             .iter()
             .any(|d| d.ends_with("pdfium") && d.starts_with(env!("CARGO_MANIFEST_DIR"))));
+        let _g = lock_pdfium();
         match pdfium() {
             Ok(_) => {}
             Err(e) if ci() => panic!("pdfium should bind under CI: {e}"),
@@ -780,6 +831,15 @@ mod tests {
     }
 
     #[test]
+    fn glyphs_without_a_unicode_char_are_surfaced_not_dropped() {
+        assert_eq!(resolve_glyph_char(Some('A'), false), Some('A'));
+        assert_eq!(resolve_glyph_char(None, false), Some(UNMAPPED_GLYPH));
+        assert_eq!(resolve_glyph_char(None, true), None);
+        // The placeholder is visible text: not whitespace and not a control char.
+        assert!(!UNMAPPED_GLYPH.is_whitespace() && !UNMAPPED_GLYPH.is_control());
+    }
+
+    #[test]
     fn page_limit_message() {
         assert!(check_page_count(PDF_MAX_PAGES).is_ok());
         let e = check_page_count(PDF_MAX_PAGES + 1).unwrap_err();
@@ -806,6 +866,37 @@ mod tests {
         assert_eq!(runs[0].text, "B");
         assert_eq!(runs[1].text, "a");
         assert!(runs[0].y < runs[1].y);
+    }
+
+    #[test]
+    fn build_runs_merges_mixed_size_glyphs_into_one_run() {
+        let g = |c: char, left: f32, baseline: f32, size: f32| Glyph {
+            c,
+            left,
+            right: left + 5.0,
+            top: baseline + size * 0.8,
+            bottom: baseline,
+            baseline,
+            size,
+            space_before: false,
+        };
+        let glyphs = vec![g('B', 5.0, 100.0, 20.0), g('a', 0.0, 104.0, 10.0)];
+        let runs = build_runs(glyphs, 800.0);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0].text, "aB");
+        assert_eq!(runs[0].font_size, 20.0);
+        assert!((runs[0].y - 684.0).abs() < 0.01, "{}", runs[0].y);
+        assert!((runs[0].width - 10.0).abs() < 0.01, "{}", runs[0].width);
+    }
+
+    #[test]
+    fn password_protected_pdf_is_refused_with_the_password_message() {
+        if pdfium_or_skip("password_protected_pdf_is_refused_with_the_password_message").is_none() {
+            return;
+        }
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/statements/pdf/encrypted-rc4.pdf");
+        assert_eq!(extract_text_blocking(&path).unwrap_err(), PASSWORD_MSG);
     }
 
     #[test]
