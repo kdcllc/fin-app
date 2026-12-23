@@ -167,6 +167,16 @@ describe("Sightings page", () => {
     expect(calls).toBeGreaterThan(0);
     expect(await screen.findByText(/Last searched/)).toBeTruthy();
     expect(h.search.mock.calls.length).toBe(calls);
+    // Every search sent is listed with its exact text.
+    expect(screen.getByText(`Searches sent to Tavily (${calls})`)).toBeTruthy();
+    const sent = screen.getByRole("table", { name: "Searches sent" });
+    const texts = within(sent)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.querySelector("code")?.textContent);
+    expect(texts).toEqual(h.search.mock.calls.map((c) => c[0]));
+    expect(within(sent).getAllByText("Whole web")).toHaveLength(2);
+    expect(within(sent).getAllByText(/people-search sites/)).toHaveLength(1);
   });
 
   it("disables the button while a pass runs", async () => {

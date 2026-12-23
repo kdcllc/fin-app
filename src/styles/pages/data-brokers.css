@@ -98,3 +98,21 @@
   cursor: pointer;
   color: var(--color-text-muted);
 }
+
+.data-brokers-sent summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-medium);
+}
+
+.data-brokers-sent table {
+  margin-top: var(--space-2);
+}
+
+.data-brokers-sent code {
+  overflow-wrap: anywhere;
+}
+
+.data-brokers-sent__num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}

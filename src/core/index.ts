@@ -495,6 +495,7 @@ export {
   type SearchHit,
   type SearchPort,
   type SearchResult,
+  type SentQuery,
   type SightingsReport,
 } from "./data-broker-sightings";
 export {

@@ -48,9 +48,22 @@ export interface MatchedHit {
   reason: string;
 }
 
+/** One search a pass sent: who it was for, its text, and how many sites it was limited to. */
+export interface SentQuery {
+  member_id: number;
+  member_name: string;
+  text: string;
+  /** 0 = the whole web; otherwise the number of people-search sites it was limited to. */
+  domains: number;
+  /** How many results the search returned (before matching), or null when it failed. */
+  results: number | null;
+}
+
 export interface SightingsReport {
   people: number;
   queries: number;
+  /** Every search sent, in order. */
+  sent: SentQuery[];
   kept: number;
   newSeen: number;
   gone: number;
@@ -351,6 +364,7 @@ export async function runSightings(
     const report: SightingsReport = {
       people: 0,
       queries: 0,
+      sent: [],
       kept: 0,
       newSeen: 0,
       gone: 0,
@@ -373,6 +387,14 @@ export async function runSightings(
       let error: string | null = null;
       for (const q of queries) {
         report.queries += 1;
+        const sent: SentQuery = {
+          member_id: member.id,
+          member_name: member.full_name,
+          text: q.text,
+          domains: q.includeDomains.length,
+          results: null,
+        };
+        report.sent.push(sent);
         let result: SearchResult;
         try {
           result = await search(q.text, q.includeDomains, MAX_RESULTS);
@@ -380,6 +402,7 @@ export async function runSightings(
           error = codeOf(e);
           break;
         }
+        sent.results = result.results.length;
         for (const hit of result.results) {
           const m = matchHit(person, hit, BROKER_CATALOG, year);
           if (m === null || m.label === "not_me" || dismissed.has(m.url)) continue;

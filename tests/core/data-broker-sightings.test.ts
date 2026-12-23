@@ -298,6 +298,12 @@ describe("runSightings", () => {
       expect(all).not.toContain(n);
     }
     expect(r.calls.every((c) => c.max === 10)).toBe(true);
+    // The report lists every search sent, in order, with its person and result count.
+    expect(report.sent.map((q) => q.text)).toEqual(r.calls.map((c) => c.query));
+    expect(new Set(report.sent.map((q) => q.member_name))).toEqual(
+      new Set(["Quinn Marlowe", "Agreed Person"]),
+    );
+    expect(report.sent.every((q) => q.results === 0)).toBe(true);
   });
 
   it("uses the full catalog, not only the brokers enabled for letters", async () => {

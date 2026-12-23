@@ -255,6 +255,37 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
           {report.errorCode === null ? "" : ` ${searchErrorText(report.errorCode)}`}
         </InlineAlert>
       )}
+      {report !== null && report.sent.length > 0 && (
+        <details className="data-brokers-sent" open>
+          <summary>{`Searches sent to Tavily (${report.sent.length})`}</summary>
+          <table className="ui-table" aria-label="Searches sent">
+            <thead>
+              <tr>
+                <th scope="col">Person</th>
+                <th scope="col">Search</th>
+                <th scope="col">Where</th>
+                <th scope="col" className="data-brokers-sent__num">
+                  Results
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.sent.map((q, i) => (
+                <tr key={i}>
+                  <td>{q.member_name}</td>
+                  <td>
+                    <code>{q.text}</code>
+                  </td>
+                  <td>{q.domains === 0 ? "Whole web" : `${q.domains} people-search sites`}</td>
+                  <td className="data-brokers-sent__num">
+                    {q.results === null ? "Failed" : q.results}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      )}
       {members.length === 0 && (
         <EmptyState title="No one added yet" description="Add a family member first." />
       )}
