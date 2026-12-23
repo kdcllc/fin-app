@@ -1,8 +1,25 @@
-/** Letters page: a preview of the letters the next send would make. Sending is added later. */
-import { useEffect, useState } from "react";
-import { Button, Card, EmptyState, InlineAlert, PageHeader } from "../../components";
-import { BROKER_CATALOG, nextLetters, type NextLetters, type PrivacyMember } from "../../core";
+/** Letters page: a preview of the next letters, Send through Outlook, and what went out. */
+import { useCallback, useEffect, useState } from "react";
+import { useBookReadOnly } from "../../book-access";
+import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
+import {
+  BROKER_CATALOG,
+  isSending,
+  localDay,
+  nextLetters,
+  retryableLetters,
+  sendLetterAgain,
+  sendNextLetters,
+  type NextLetters,
+  type PrivacyLetter,
+  type PrivacyMember,
+  type RetryableLetter,
+  type RetryableLetters,
+  type SendLetter,
+} from "../../core";
+import { outlookSend } from "../../outlook";
 import type { ModulePageProps } from "../types";
+import { DataBrokersOutlook, type ModuleOutlookState } from "./DataBrokersOutlook";
 import { errorText } from "./labels";
 
 const BASIS_LABELS = {
@@ -11,42 +28,113 @@ const BASIS_LABELS = {
   voluntary: "Voluntary request",
 } as const;
 
+type Confirm = { kind: "batch" } | { kind: "again"; row: RetryableLetter };
+
 export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
+  const readOnly = useBookReadOnly();
   const [queue, setQueue] = useState<NextLetters | null>(null);
   const [members, setMembers] = useState<PrivacyMember[]>([]);
   const [remaining, setRemaining] = useState<number | null>(null);
+  const [retry, setRetry] = useState<RetryableLetters>({ failed: [], staleQueued: [] });
+  const [sentRows, setSentRows] = useState<PrivacyLetter[]>([]);
+  const [outlook, setOutlook] = useState<ModuleOutlookState>({ clientId: null, connection: null });
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const now = new Date();
-        const [q, m, s] = await Promise.all([
-          nextLetters(repos, now),
-          repos.privacyMembers.list(),
-          repos.privacySettings.get(),
-        ]);
-        const sent = await repos.privacyLetters.sentCountOn(localDayOf(now));
-        setQueue(q);
-        setMembers(m);
-        setRemaining(Math.max(0, s.daily_cap - sent));
-      } catch (e) {
-        setError(errorText(e));
-      }
-    })();
+  const reload = useCallback(async () => {
+    try {
+      const now = new Date();
+      const [q, m, s, r, all] = await Promise.all([
+        nextLetters(repos, now),
+        repos.privacyMembers.list(),
+        repos.privacySettings.get(),
+        retryableLetters(repos, isSending()),
+        repos.privacyLetters.list(),
+      ]);
+      const sent = await repos.privacyLetters.sentCountOn(localDay(now));
+      setQueue(q);
+      setMembers(m);
+      setRemaining(Math.max(0, s.daily_cap - sent));
+      setRetry(r);
+      setSentRows(all.filter((l) => l.state === "sent"));
+    } catch (e) {
+      setError(errorText(e));
+    }
   }, [repos]);
+
+  useEffect(() => {
+    void Promise.resolve().then(reload);
+  }, [reload]);
 
   const brokerName = (id: string) => BROKER_CATALOG.find((b) => b.id === id)?.name ?? id;
   const memberName = (id: number) => members.find((m) => m.id === id)?.full_name ?? "Member";
+
+  const connection = outlook.connection;
+  const canSend = connection !== null && outlook.clientId !== null && !readOnly && !sending;
+  const mailer = (): SendLetter | null => {
+    if (connection === null || outlook.clientId === null) return null;
+    const clientId = outlook.clientId;
+    return (message) => outlookSend(clientId, connection.connectionId, message);
+  };
+
+  async function doConfirmed() {
+    const what = confirm;
+    const send = mailer();
+    setConfirm(null);
+    if (what === null || send === null || sending) return;
+    setSending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (what.kind === "batch") {
+        const r = await sendNextLetters(repos, send);
+        setNotice(
+          `Sent ${r.sent} letter${r.sent === 1 ? "" : "s"}` +
+            (r.failed > 0 ? `; ${r.failed} failed (${r.codes.join(", ")})` : "") +
+            (r.stoppedAtCap ? "; stopped at today's limit." : "."),
+        );
+      } else {
+        const r = await sendLetterAgain(repos, what.row.letter, send);
+        setNotice(
+          r.outcome === "sent"
+            ? "The letter was sent."
+            : r.outcome === "failed"
+              ? `The letter failed again (${r.code}).`
+              : r.outcome === "cap"
+                ? "Today's limit is reached."
+                : "That letter can no longer be sent.",
+        );
+      }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSending(false);
+      await reload();
+    }
+  }
+
+  const recipients = [...new Set((queue?.letters ?? []).map((l) => l.recipient))];
+  const again = confirm?.kind === "again" ? confirm.row : null;
 
   return (
     <section className="page data-brokers-page">
       <PageHeader
         title="Letters"
         subtitle={remaining === null ? undefined : `${remaining} letters left to send today.`}
-        // The Send action is added here by the sending task.
+        actions={
+          <Button
+            onClick={() => setConfirm({ kind: "batch" })}
+            disabled={!canSend || (queue?.letters.length ?? 0) === 0}
+          >
+            {sending ? "Sending..." : "Send"}
+          </Button>
+        }
       />
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
+      <DataBrokersOutlook readOnly={readOnly} onState={setOutlook} />
       {queue?.needsResidenceState === true && (
         <InlineAlert tone="warning">
           Set your state of residence before letters can be written.{" "}
@@ -74,11 +162,79 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           <pre className="data-brokers-body">{l.body}</pre>
         </Card>
       ))}
+      {[...retry.failed, ...retry.staleQueued].length > 0 && (
+        <Card title="Not sent">
+          <p>
+            These letters were not sent by Send. Each one is sent again only when you choose it.
+          </p>
+          <ul>
+            {[...retry.failed, ...retry.staleQueued].map((r) => (
+              <li key={r.letter.id}>
+                {memberName(r.letter.member_id)} to {brokerName(r.letter.broker_id)}:{" "}
+                {r.letter.state === "queued"
+                  ? "interrupted"
+                  : `failed (${r.error_code ?? "unknown"})`}{" "}
+                <Button
+                  variant="secondary"
+                  onClick={() => setConfirm({ kind: "again", row: r })}
+                  disabled={!canSend}
+                >
+                  {`Send again: ${memberName(r.letter.member_id)} to ${brokerName(r.letter.broker_id)}`}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {sentRows.length > 0 && (
+        <Card title="Sent">
+          <ul>
+            {sentRows.map((l) => (
+              <li key={l.id}>
+                {memberName(l.member_id)} to {brokerName(l.broker_id)}, sent{" "}
+                {l.sent_at?.slice(0, 10)}, answer due {l.due_at?.slice(0, 10)}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      <ConfirmDialog
+        open={confirm?.kind === "batch"}
+        title="Send letters"
+        message={
+          <>
+            <p>
+              Send {queue?.letters.length ?? 0} letter{queue?.letters.length === 1 ? "" : "s"} from{" "}
+              {connection?.address ?? "your account"} to:
+            </p>
+            <ul>
+              {recipients.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          </>
+        }
+        confirmLabel="Send letters"
+        onConfirm={() => void doConfirmed()}
+        onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={again !== null}
+        title="Send this letter again"
+        message={
+          again === null ? null : (
+            <p>
+              Send the letter to {brokerName(again.letter.broker_id)} again?
+              {again.mayAlreadyBeSent || again.letter.state === "queued"
+                ? " It may already have been sent, so the broker could get it twice."
+                : ""}
+            </p>
+          )
+        }
+        confirmLabel="Send again"
+        onConfirm={() => void doConfirmed()}
+        onCancel={() => setConfirm(null)}
+      />
     </section>
   );
-}
-
-function localDayOf(at: Date): string {
-  const p = (n: number): string => String(n).padStart(2, "0");
-  return `${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}`;
 }

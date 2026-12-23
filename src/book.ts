@@ -20,6 +20,6 @@ export async function openBook(bookPath: string): Promise<{ db: Database; repos:
   const db = await openRustSqliteDatabase(bookPath);
   const repos = createRepositories(db);
   // Outlook settings and sign-ins are shared through the book from here on.
-  setOutlookBook(repos.outlook);
+  setOutlookBook(repos.outlook, repos.privacyOutlook);
   return { db, repos };
 }

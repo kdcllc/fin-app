@@ -421,14 +421,26 @@ export {
   DEFAULT_RESPONSE_DAYS,
   bookHousehold,
   dueAtFor,
+  localDay,
   nextLetters,
   retryableLetters,
+  SEND_UNKNOWN,
   type NextLetters,
   type QueuedLetter,
   type RetryableLetter,
   emailBrokersOn,
   type RetryableLetters,
 } from "./data-broker-queue";
+export {
+  isSending,
+  sendErrorCode,
+  sendLetterAgain,
+  sendNextLetters,
+  type LetterMessage,
+  type SendAgainResult,
+  type SendLetter,
+  type SendReport,
+} from "./data-broker-send";
 export { BROKER_CATALOG, defaultOffIds, brokersOff } from "./data-broker-catalog";
 export { checkWording } from "./data-broker-letters";
 export { CONSENTS } from "./data-broker-types";
