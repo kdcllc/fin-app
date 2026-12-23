@@ -11,7 +11,7 @@ description: |
   computer. It is a bookkeeping app: it holds no funds, makes no payments and is not a
   crypto wallet.
 
-  Two permissions are off until you turn them on:
+  Three permissions are off until you turn them on:
 
   Keep sign-ins, API keys and the key of an encrypted book in your password store:
 
@@ -20,6 +20,10 @@ description: |
   Open books and statements on USB and other drives:
 
       sudo snap connect fin-app:removable-media
+
+  Lock an encrypted book when the computer sleeps:
+
+      sudo snap connect fin-app:login-session-observe
 license: MIT
 website: https://kdcllc.github.io/fin-app/
 source-code: https://github.com/kdcllc/fin-app
@@ -44,6 +48,13 @@ apps:
       - network-bind
       - removable-media
       - password-manager-service
+      - login-session-observe
+
+layout:
+  # The GNOME runtime's GIO proxy module needs libproxy's backend; older snapcraft
+  # releases do not add this mapping for the gnome extension.
+  /usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/libproxy:
+    bind: $SNAP/gnome-platform/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/libproxy
 
 parts:
   fin-app:

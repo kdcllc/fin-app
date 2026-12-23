@@ -180,8 +180,9 @@ What differs in the snap:
 - App data is in `~/snap/fin-app/common/.local/share/com.kdcllc.finapp`. The launcher
   (`snap/local/launcher/fin-app-launch`) sets this, because the default folder changes with
   every update. `snap remove` deletes the folder, so keep the book somewhere else.
-- The password store and removable drives need a `snap connect`; the commands are in the
-  store description.
+- The password store, removable drives and the lock on sleep (`login-session-observe`) need
+  a `snap connect`; the commands are in the store description. The session `Lock` signal is
+  not allowed even then, so a locked screen is seen through the screen saver signal only.
 
 To build locally, put a `.deb` at `snap/local/build/fin-app.deb` and run `snapcraft pack`
 (it needs LXD).
