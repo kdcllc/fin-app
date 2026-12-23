@@ -3,6 +3,18 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.41.0] - 2026-12-23
+
+### What's new
+
+- **fin-app in the Ubuntu store.** fin-app is packaged as a snap for the Snap Store, so it can be installed from the Ubuntu App Center (first on the edge channel, then stable). The `.deb`, AppImage and `.rpm` installers stay as they are.
+- **Store copies update from the store.** In a copy installed from the store, **Settings → Updates** says the store updates it; fin-app does not download updates itself there.
+- **Permissions to turn on in the store copy.** The store copy keeps sign-ins, API keys and the key of an encrypted book in your password store only after `sudo snap connect fin-app:password-manager-service`; books on USB and other drives need `sudo snap connect fin-app:removable-media`, and locking an encrypted book when the computer sleeps needs `sudo snap connect fin-app:login-session-observe`. The message about a missing password store names the first command.
+
+### Upgrade note
+
+- Nothing changes for copies installed from GitHub. A copy installed from the store keeps its own settings in `~/snap/fin-app/common`, so on first start you choose your book again; keep the book outside that folder, because removing the snap deletes it.
+
 ## [0.40.0] - 2026-12-23
 
 ### What's new
