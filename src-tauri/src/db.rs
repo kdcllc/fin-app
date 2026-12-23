@@ -127,6 +127,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         40,
         include_str!("../migrations/0040_data_broker_replies.sql"),
     ),
+    (
+        41,
+        include_str!("../migrations/0041_data_broker_sightings.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1457,7 +1461,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0040).
+    /// Tables after all shipped migrations (0001–0041).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1520,11 +1524,14 @@ mod tests {
         "payees",
         "pdf_layouts",
         "prices",
+        "privacy_imports",
         "privacy_letters",
         "privacy_members",
         "privacy_outlook",
         "privacy_replies",
+        "privacy_searches",
         "privacy_settings",
+        "privacy_sightings",
         "quickbooks_import_accounts",
         "quickbooks_import_txns",
         "quickbooks_imports",
@@ -1638,7 +1645,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 40, "latest migration should be version 40");
+        assert_eq!(LATEST_VERSION, 41, "latest migration should be version 41");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2846,7 +2853,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 40);
+        assert_eq!(user_version(&conn).unwrap(), 41);
         let tables = table_names(&conn);
         for t in [
             "privacy_members",
@@ -3076,6 +3083,217 @@ mod tests {
             )
             .unwrap();
         assert!(letter.is_none());
+    }
+
+    fn conn_at_40() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..40]).unwrap();
+        conn
+    }
+
+    #[test]
+    fn migration_41_upgrades_a_40_book_keeping_letters_replies_and_settings() {
+        let mut conn = conn_at_40();
+        conn.execute_batch(
+            "INSERT INTO privacy_members (id, full_name, consent) VALUES (1, 'Sample Person', 'self');
+             INSERT INTO privacy_settings (id, daily_cap, replies_checked_at) VALUES (1, 7, '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+        conn.execute(&letter_sql("direct"), []).unwrap();
+        conn.execute(
+            "INSERT INTO privacy_replies (message_key, letter_id, received_at, sender, subject, category, decided_by, authenticated, excerpt)
+             VALUES ('k1', 1, '2026-01-02T00:00:00Z', 'a@example.test', 'S', 'done', 'rules', 1, 'x')",
+            [],
+        )
+        .unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[40..41]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 41);
+        let (cap, checked, enabled, notice): (i64, String, i64, Option<String>) = conn
+            .query_row(
+                "SELECT daily_cap, replies_checked_at, sightings_enabled, sightings_notice_at FROM privacy_settings",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (cap, checked.as_str(), enabled),
+            (7, "2026-01-01T00:00:00Z", 0)
+        );
+        assert!(notice.is_none());
+        let (broker, closed, imported): (String, Option<String>, i64) = conn
+            .query_row(
+                "SELECT broker_id, closed_at, imported FROM privacy_letters",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(broker, "sample-broker");
+        assert!(closed.is_none());
+        assert_eq!(imported, 0);
+        let replies: i64 = conn
+            .query_row("SELECT count(*) FROM privacy_replies", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(replies, 1);
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    fn conn_at_41() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        conn.execute_batch(
+            "INSERT INTO privacy_members (id, full_name, consent) VALUES (1, 'Sample Person', 'self');",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn sighting_sql(broker: &str, url: &str, label: &str, status: &str, misses: i64) -> String {
+        format!(
+            "INSERT INTO privacy_sightings (member_id, broker_id, url, label, status, first_seen_at, last_seen_at, misses)
+             VALUES (1, '{broker}', '{url}', '{label}', '{status}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', {misses})"
+        )
+    }
+
+    #[test]
+    fn migration_41_sighting_constraints_refuse_bad_rows() {
+        let conn = conn_at_41();
+        let url = "https://broker.test/p/1";
+        conn.execute(&sighting_sql("b1", url, "possible", "seen", 0), [])
+            .unwrap();
+        // Duplicate (member, broker, url).
+        assert!(conn
+            .execute(&sighting_sql("b1", url, "likely", "seen", 0), [])
+            .is_err());
+        // Bad label, bad status, negative misses, empty broker, empty and over-long url.
+        assert!(conn
+            .execute(
+                &sighting_sql("b1", "https://broker.test/2", "sure", "seen", 0),
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                &sighting_sql("b1", "https://broker.test/3", "likely", "lost", 0),
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                &sighting_sql("b1", "https://broker.test/4", "likely", "seen", -1),
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                &sighting_sql("", "https://broker.test/5", "likely", "seen", 0),
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(&sighting_sql("b1", "", "likely", "seen", 0), [])
+            .is_err());
+        let long = format!("https://broker.test/{}", "a".repeat(2040));
+        assert!(conn
+            .execute(&sighting_sql("b1", &long, "likely", "seen", 0), [])
+            .is_err());
+        // A member that does not exist.
+        assert!(conn
+            .execute(
+                "INSERT INTO privacy_sightings (member_id, broker_id, url, label, status, first_seen_at, last_seen_at)
+                 VALUES (99, 'b1', 'https://broker.test/9', 'possible', 'seen', 'a', 'b')",
+                [],
+            )
+            .is_err());
+        // Every label and status is accepted.
+        for (i, (label, status)) in [("confirmed", "gone"), ("likely", "back")]
+            .iter()
+            .enumerate()
+        {
+            conn.execute(
+                &sighting_sql(
+                    "b2",
+                    &format!("https://broker.test/ok{i}"),
+                    label,
+                    status,
+                    2,
+                ),
+                [],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn migration_41_search_import_and_settings_constraints() {
+        let conn = conn_at_41();
+        let search = |hits: i64| {
+            conn.execute(
+                &format!("INSERT INTO privacy_searches (member_id, searched_at, hits, error_code) VALUES (1, '2026-01-01T00:00:00Z', {hits}, NULL)"),
+                [],
+            )
+        };
+        search(0).unwrap();
+        assert!(search(-1).is_err());
+        let import = |col: &str, v: i64, report: &str| {
+            conn.execute(
+                &format!("INSERT INTO privacy_imports (imported_at, {col}, report) VALUES ('2026-01-01T00:00:00Z', {v}, '{report}')"),
+                [],
+            )
+        };
+        import("people_added", 1, "{}").unwrap();
+        for col in [
+            "people_added",
+            "people_replaced",
+            "people_kept",
+            "letters_added",
+            "letters_skipped",
+            "not_imported",
+        ] {
+            assert!(import(col, -1, "{}").is_err(), "{col} accepts negatives");
+        }
+        assert!(import("people_added", 0, "{not json").is_err());
+        conn.execute("INSERT INTO privacy_settings (id) VALUES (1)", [])
+            .unwrap();
+        assert!(conn
+            .execute("UPDATE privacy_settings SET sightings_enabled = 2", [])
+            .is_err());
+        conn.execute("UPDATE privacy_settings SET sightings_enabled = 1", [])
+            .unwrap();
+        conn.execute(&letter_sql("direct"), []).unwrap();
+        assert!(conn
+            .execute("UPDATE privacy_letters SET imported = 2", [])
+            .is_err());
+        conn.execute(
+            "UPDATE privacy_letters SET imported = 1, closed_at = '2026-02-01T00:00:00Z'",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn migration_41_deleting_a_member_cascades_sightings_and_searches() {
+        let conn = conn_at_41();
+        conn.execute(
+            &sighting_sql("b1", "https://broker.test/a", "possible", "seen", 0),
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO privacy_searches (member_id, searched_at, hits) VALUES (1, '2026-01-01T00:00:00Z', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM privacy_members WHERE id = 1", [])
+            .unwrap();
+        for table in ["privacy_sightings", "privacy_searches"] {
+            let n: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 0, "{table} kept rows of a deleted person");
+        }
     }
 
     #[test]

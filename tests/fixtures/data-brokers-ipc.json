@@ -1,0 +1,65 @@
+{
+  "commands": {
+    "data_brokers_tavily_key_status": {
+      "args": null,
+      "result": { "stored": true }
+    },
+    "data_brokers_tavily_set_key": {
+      "args": { "key": "tvly-fixture-key-0001" },
+      "result": null
+    },
+    "data_brokers_tavily_clear_key": {
+      "args": null,
+      "result": null
+    },
+    "data_brokers_tavily_search": {
+      "args": {
+        "query": "\"Sample Person\" Exampleville",
+        "includeDomains": ["people-finder.test", "records.test"],
+        "maxResults": 10
+      },
+      "result": {
+        "results": [
+          {
+            "url": "https://people-finder.test/sample-person/exampleville",
+            "title": "Sample Person, Exampleville",
+            "content": "Sample Person lives in Exampleville.",
+            "rawContent": "Sample Person, age 40, Exampleville. Relatives: Invented Relative."
+          },
+          {
+            "url": "https://records.test/p/123",
+            "title": "Records page",
+            "content": "A listing.",
+            "rawContent": null
+          }
+        ],
+        "dropped": 1,
+        "truncated": false
+      }
+    },
+    "data_brokers_read_export": {
+      "args": { "dir": "/tmp/invented-export" },
+      "result": {
+        "files": [
+          { "path": "config.yaml", "text": "people: []\n" },
+          { "path": "requests/r1.json", "text": "{}" }
+        ],
+        "skipped": [
+          { "path": "notes.txt", "reason": "other_type" },
+          { "path": "settings/deeper", "reason": "too_deep" }
+        ]
+      }
+    }
+  },
+  "errors": [
+    { "code": "no_key", "message": "No Tavily API key is stored. Add one in the settings." },
+    { "code": "invalid_key", "message": "Tavily did not accept the API key." },
+    { "code": "quota", "message": "The Tavily plan or rate limit is used up. Try again later." },
+    { "code": "busy", "message": "Tavily is busy. Try again later." },
+    { "code": "offline", "message": "Could not reach Tavily. Check the internet connection." },
+    { "code": "rejected", "message": "Tavily refused the request or answered in an unexpected way." },
+    { "code": "too_large", "message": "Tavily's answer was too large to read." },
+    { "code": "invalid_request", "message": "The search request is not valid." },
+    { "code": "store_failed", "message": "The password store could not be used." }
+  ]
+}

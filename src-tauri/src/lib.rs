@@ -6,6 +6,9 @@ mod bill_files;
 mod bill_files_tests;
 #[cfg(test)]
 mod business_ux_scenarios;
+mod data_brokers;
+#[cfg(test)]
+mod data_brokers_ipc_tests;
 mod db;
 mod gnucash_book;
 mod gnucash_reader;
@@ -212,6 +215,7 @@ pub fn run() {
         .manage(llm_ollama::LlmState::default())
         .manage(outlook::OutlookState::default())
         .manage(price_quotes::PriceQuotesState::production())
+        .manage(data_brokers::DataBrokersState::production())
         .setup(|app| {
             #[cfg(desktop)]
             if cfg!(target_os = "macos") {
@@ -317,6 +321,11 @@ pub fn run() {
             price_quotes::price_quotes_set_key,
             price_quotes::price_quotes_clear_key,
             price_quotes::price_quotes_fetch,
+            data_brokers::data_brokers_tavily_key_status,
+            data_brokers::data_brokers_tavily_set_key,
+            data_brokers::data_brokers_tavily_clear_key,
+            data_brokers::data_brokers_tavily_search,
+            data_brokers::data_brokers_read_export,
             price_quotes::price_quotes_usage
         ])
         .build(tauri::generate_context!())
