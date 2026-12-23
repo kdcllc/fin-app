@@ -38,3 +38,34 @@ package's own license file).
 - The models are trained partly on data licensed CC-BY-SA; attribution is given here and the
   training sources are documented in the ocrs-models repository. Check that repository for the
   license terms that apply to the model files.
+
+## Data-broker registry data
+
+- Used by: `src/core/data-broker-catalog.json` (the data-broker removal module).
+- Upstream: <https://github.com/gary23w/f-ck_data_brokers>, `data/brokers.json` at commit
+  `26930d3a5a6e4f106cdb40789b8dee218d26d287`, which compiles the public data-broker registries
+  of California, Oregon and Texas. Converted through <https://github.com/kdcllc/data-broker-removal>
+  (MIT, same owner): only role mailboxes and https pages on the broker's own domain are kept.
+- License: MIT. Text:
+
+  MIT License
+
+  Copyright (c) 2026 The fuck_data_brokers contributors
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
