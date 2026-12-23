@@ -543,6 +543,14 @@ fn old_last_write_records_parse_and_a_newer_minimum_is_refused_before_the_lock()
     assert!(shared_lock::read_lock(&s.shared_path).unwrap().is_none());
     assert_eq!(sha_of(&s.shared_path), before);
     assert!(!working_of(&a, &s).exists());
+    let ro = shared_book::open_impl(
+        &a.env(),
+        s.shared_path.to_str().unwrap(),
+        OpenIntent::ReadOnly,
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(ro, BackendError::AppTooOld(_)), "{ro:?}");
 }
 
 #[test]
@@ -860,6 +868,65 @@ fn a_failed_lock_time_write_back_closes_the_book_and_exit_keeps_the_lock() {
         shared_lock::read_lock(&s.shared_path).unwrap().is_some(),
         "exit keeps the lock so the unsaved copy is offered next start"
     );
+}
+
+#[test]
+fn a_failed_lock_time_write_back_reports_unsaved_and_close_keeps_the_lock() {
+    let root = temp_root("lockfailclose");
+    let a = Machine::new(&root, "a");
+    let s = make_shared(&a, &root);
+    encrypt_shared(&a, &s);
+    insert_payee(&a.book, "Mulberry Mill");
+    let working = working_of(&a, &s);
+    let obstacle = working.parent().unwrap().join(".writeback.tmp");
+    std::fs::create_dir_all(&obstacle).unwrap();
+    assert!(lock_book_impl(&a.env()).is_err());
+    assert!(db::book_kind(&a.book).unwrap().is_none());
+    let status = shared_book::status_impl(&a.env()).unwrap();
+    assert_eq!(
+        status.state,
+        Some(crate::shared_types::SharedState::Unsaved)
+    );
+    assert!(
+        shared_book::close_impl(&a.env()).is_err(),
+        "close is refused"
+    );
+    assert!(shared_lock::read_lock(&s.shared_path).unwrap().is_some());
+    shared_book::exit_impl(&a.env()).unwrap();
+    assert!(shared_lock::read_lock(&s.shared_path).unwrap().is_some());
+
+    std::fs::remove_dir_all(&obstacle).unwrap();
+    shared_book::open_book_with_session(&a.book, &a.keys, &a.session, working.to_str().unwrap())
+        .unwrap();
+    shared_book::save_impl(&a.env()).unwrap();
+    let dek = unlock_key(&working);
+    let share_copy = root.join("share-copy2.db");
+    std::fs::copy(&s.shared_path, &share_copy).unwrap();
+    let c = open_keyed_connection(&share_copy, &dek, true).unwrap();
+    assert!(payee_names(&c).contains(&"Mulberry Mill".to_string()));
+}
+
+#[test]
+fn move_to_shared_of_an_encrypted_local_book_copies_header_first_and_keeps_it_encrypted() {
+    let root = temp_root("moveenc");
+    let a = Machine::new(&root, "a");
+    let path = open_local_book(&a, &root);
+    let prepared = prepare(&a, &path).unwrap();
+    enable(&a, &prepared, &options(false, false, false)).unwrap();
+    let share = root.join("share");
+    std::fs::create_dir_all(&share).unwrap();
+    let moved =
+        PathBuf::from(shared_book::move_to_shared_impl(&a.env(), share.to_str().unwrap()).unwrap());
+    assert!(is_encrypted_file(&moved).unwrap());
+    assert_eq!(
+        sha_of(&keys::sidecar_path(&moved)),
+        sha_of(&keys::sidecar_path(&path))
+    );
+    let dek = unlock_key(&path);
+    let share_copy = root.join("share-copy3.db");
+    std::fs::copy(&moved, &share_copy).unwrap();
+    let c = open_keyed_connection(&share_copy, &dek, true).unwrap();
+    assert!(payee_names(&c).contains(&"Alder Hardware".to_string()));
 }
 
 #[test]

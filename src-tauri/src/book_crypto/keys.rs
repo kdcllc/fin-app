@@ -250,7 +250,11 @@ pub fn calibrate_with(mut measure: impl FnMut(&KdfParams) -> Duration) -> KdfPar
 /// memory (up to 256 MiB) while one derivation takes under 500 ms. Never below the start.
 pub fn calibrate() -> KdfParams {
     calibrate_with(|p| {
-        let salt = [0u8; 16];
+        let mut salt = [0u8; 16];
+        if getrandom::fill(&mut salt).is_err() {
+            // No randomness: measure with the start params, never a constant salt.
+            return Duration::from_millis(500);
+        }
         let started = Instant::now();
         let _ = derive_passphrase_kek("calibration", &salt, p);
         started.elapsed()

@@ -130,7 +130,7 @@ fn is_dirty(env: &Env) -> bool {
 }
 
 fn status_of(env: &Env, ctx: &SharedCtx) -> SharedBookStatus {
-    let state = if ctx.state == SharedState::Saved && is_dirty(env) {
+    let state = if ctx.state == SharedState::Saved && (ctx.needs_write_back || is_dirty(env)) {
         SharedState::Unsaved
     } else {
         ctx.state
@@ -253,6 +253,8 @@ pub(crate) fn open_impl_keyed(
         })?;
         return Err(BackendError::BookAlreadyOpen { open_path });
     }
+    // A book that needs a newer fin-app is refused before any lock or copy, for every intent.
+    shared_sync::check_min_app_version(&shared_path)?;
     let ctx = match intent {
         OpenIntent::Write | OpenIntent::TakeOver => {
             open_for_write(env, keys, &shared_path, intent, recovery)?
@@ -979,6 +981,13 @@ fn close_session(
         db::close_book(env.book)?;
         **guard = None;
         return Ok(SharedBookStatus::local());
+    }
+    if ctx.needs_write_back && db::book_kind(env.book)?.is_none() {
+        // The lock-time write-back failed and the book is locked: keep the lock and session.
+        return Err(BackendError::Io(
+            "the book has unsaved changes that could not be written back; unlock it and save first"
+                .to_string(),
+        ));
     }
     let mut attempts = 0;
     while is_dirty(env) {
