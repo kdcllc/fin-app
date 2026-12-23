@@ -33,7 +33,7 @@ vi.mock("../../src/settings", () => ({
   loadSettings: async () => ({ bookPath: "/books/sample/fin-app.db" }),
 }));
 
-import { BROKER_CATALOG, nextLetters } from "../../src/core";
+import { BROKER_CATALOG, nextLetters, sendFollowups, sendNextLetters } from "../../src/core";
 import { LettersPage } from "../../src/modules/data-brokers/LettersPage";
 import { openTestDb, type TestDb } from "../support/test-db";
 
@@ -118,6 +118,43 @@ describe("Letters page sending", () => {
         (await t.repos.privacyLetters.list()).find((r) => r.broker_id === broker.id)?.state,
       ).toBe("sent"),
     );
+  });
+
+  it("labels rows Letter or Follow-up and sends a failed follow-up again as a follow-up", async () => {
+    const user = userEvent.setup();
+    const past = () => new Date("2026-03-10T15:00:00Z");
+    await sendNextLetters(t.repos, async () => undefined, past);
+    const s = await t.repos.privacySettings.get();
+    await t.repos.privacySettings.save({ ...s, daily_cap: 5 });
+    let n = 0;
+    await sendFollowups(
+      t.repos,
+      async () => {
+        n += 1;
+        if (n === 1) throw new Error("rejected");
+      },
+      () => new Date(),
+    );
+    const failed = (await t.repos.privacyLetters.list()).find(
+      (r) => r.kind === "reminder" && r.state === "failed",
+    );
+    expect(failed).toBeDefined();
+    render(<LettersPage {...props()} />);
+    const again = await screen.findByRole("button", { name: /^Send again/ });
+    expect(screen.getAllByText("Follow-up").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Letter").length).toBeGreaterThan(0);
+    await waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
+    await user.click(again);
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Send again" }),
+    );
+    await waitFor(async () =>
+      expect((await t.repos.privacyLetters.list()).find((r) => r.id === failed?.id)?.state).toBe(
+        "sent",
+      ),
+    );
+    const row = (await t.repos.privacyLetters.list()).find((r) => r.id === failed?.id);
+    expect(row?.kind).toBe("reminder");
   });
 
   it("does not offer Send without a connected account", async () => {
