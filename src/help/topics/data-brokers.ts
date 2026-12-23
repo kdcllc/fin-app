@@ -42,7 +42,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "Set your state of residence first in **Settings → Data brokers**. No letters are built without it.",
-          "Open **Letters** to connect Outlook. The application (client) ID is set in **Business settings**, on the **Email** tab; enter it there first, then come back and click **Connect Outlook**.",
+          "Open **Letters** to connect Outlook. The application (client) ID is set in **Business settings**, on the **Email** tab; enter it there first, then come back and click **Connect Outlook**. To send the letters from an alias of that account (a second address of the same Microsoft account), enter it in **Send as (alias)** and click **Save**; add the alias to the Microsoft account first. **Test connection** checks the sign-in without sending, and **Send test email** sends a test from the alias to your own address.",
           "Microsoft shows what fin-app asks for: to send mail as you, to read your mail so replies can be found, and to sign you in. Read the list before you accept.",
           "Read each letter before it is sent; **Letters** shows every one.",
           "Click **Send**. It asks you to confirm the recipients first.",

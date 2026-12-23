@@ -114,6 +114,16 @@ export interface OutlookMessage {
   body: string;
   /** Archived file paths inside the open book's invoice archive. */
   attachments: string[];
+  /** Alias to send as; `outlookSend` fills it from the connection's saved alias when left out. */
+  sendAs?: string;
+}
+
+/** Same rule as the backend's address check: one plain address. */
+export function validSendAs(value: string): boolean {
+  const a = value.trim();
+  const at = a.indexOf("@");
+  if (at < 1 || at === a.length - 1 || a.indexOf("@", at + 1) !== -1) return false;
+  return ![...a].some((c) => /[\s<>,;]/.test(c) || c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
 }
 
 /** A random id for a new connection; matches the pattern the backend checks. */
@@ -150,7 +160,9 @@ export async function outlookSend(
   connectionId: string,
   message: OutlookMessage,
 ): Promise<void> {
-  const send = () => call<void>("outlook_send", { clientId, connectionId, message });
+  const sendAs = message.sendAs ?? (await sendAsFor(connectionId));
+  const full = sendAs ? { ...message, sendAs } : message;
+  const send = () => call<void>("outlook_send", { clientId, connectionId, message: full });
   const repo = bookRepo;
   if (repo === null) return send();
   await fillLocalSignIn(connectionId);
@@ -166,6 +178,33 @@ export async function outlookSend(
     await send();
   }
   await publishSignIn(connectionId);
+}
+
+/**
+ * Test the sign-in without sending anything: refreshes the token and reads the profile.
+ * Uses the same book-token sync as `outlookSend`. Resolves with the account Microsoft reports.
+ */
+export async function outlookCheckConnection(
+  clientId: string,
+  connectionId: string,
+): Promise<OutlookAccount> {
+  const check = () => call<OutlookAccount>("outlook_check_connection", { clientId, connectionId });
+  if (bookRepo === null) return check();
+  await fillLocalSignIn(connectionId);
+  let result: OutlookAccount;
+  try {
+    result = await check();
+  } catch (e) {
+    const err = toOutlookError(e);
+    if (err.code !== "sign_in_expired") throw err;
+    const shared = await sharedToken(connectionId).catch(() => null);
+    const local = await outlookExportSignIn(connectionId).catch(() => null);
+    if (shared === null || shared === local) throw err;
+    await outlookImportSignIn(connectionId, shared);
+    result = await check();
+  }
+  await publishSignIn(connectionId);
+  return result;
 }
 
 /**
@@ -331,14 +370,24 @@ async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<Outl
     (r) =>
       [
         `${prefix}${r.business_id}`,
-        { connectionId: r.connection_id, address: r.address, name: r.name },
+        {
+          connectionId: r.connection_id,
+          address: r.address,
+          name: r.name,
+          ...(r.send_as ? { sendAs: r.send_as } : {}),
+        },
       ] as [string, OutlookConnection],
   );
   const module = privacyRepo === null ? null : await privacyRepo.get();
   if (module !== null) {
     shared.push([
       `${prefix}module:${MODULE_ID}`,
-      { connectionId: module.connection_id, address: module.address, name: module.name },
+      {
+        connectionId: module.connection_id,
+        address: module.address,
+        name: module.name,
+        ...(module.send_as ? { sendAs: module.send_as } : {}),
+      },
     ]);
   }
   return { clientId, connections: Object.fromEntries(shared) };
@@ -366,6 +415,7 @@ function cleanConnection(value: unknown): OutlookConnection | null {
     connectionId: v.connectionId,
     address: v.address,
     name: typeof v.name === "string" && v.name !== "" ? v.name : null,
+    ...(typeof v.sendAs === "string" && v.sendAs.trim() !== "" ? { sendAs: v.sendAs.trim() } : {}),
   };
 }
 
@@ -481,6 +531,65 @@ export async function saveOutlookConnection(
     return {
       ...current,
       connections: Object.fromEntries(clean ? [...rest, [key, clean]] : rest),
+    };
+  });
+  return loadOutlookSettings();
+}
+
+/** The saved alias of a connection (book or this computer), or `null`. Never throws. */
+export async function sendAsFor(connectionId: string): Promise<string | null> {
+  try {
+    if (bookRepo !== null) {
+      const rows = await bookRepo.list();
+      const hit = rows.find((r) => r.connection_id === connectionId);
+      if (hit) return hit.send_as;
+      const module = privacyRepo === null ? null : await privacyRepo.get();
+      if (module?.connection_id === connectionId) return module.send_as;
+      return null;
+    }
+    const local = await loadLocalOutlookSettings();
+    const found = Object.values(local.connections).find((c) => c.connectionId === connectionId);
+    return found?.sendAs ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Save (or clear, with a blank value) the alias to send as for the account under `key`.
+ * Rejects when the value is not one plain address or no account is saved under `key`.
+ */
+export async function setOutlookSendAs(key: string, sendAs: string): Promise<OutlookSettings> {
+  const value = sendAs.trim();
+  if (value !== "" && !validSendAs(value)) throw new Error("That is not a valid email address.");
+  const repo = bookRepo;
+  const prefix = repo === null ? null : await bookPrefix();
+  if (repo !== null && prefix !== null && key === `${prefix}module:${MODULE_ID}`) {
+    if (privacyRepo === null) throw new Error("module Outlook connection is not available");
+    await privacyRepo.setSendAs(value === "" ? null : value);
+    return loadOutlookSettings();
+  }
+  if (repo !== null && prefix !== null && key.startsWith(prefix)) {
+    const businessId = Number(key.slice(prefix.length));
+    if (Number.isInteger(businessId)) {
+      await repo.setSendAs(businessId, value === "" ? null : value);
+      return loadOutlookSettings();
+    }
+  }
+  await change((current) => {
+    const conn = current.connections[key];
+    if (!conn) throw new Error("No Outlook account is connected.");
+    const rest: OutlookConnection = {
+      connectionId: conn.connectionId,
+      address: conn.address,
+      name: conn.name,
+    };
+    return {
+      ...current,
+      connections: {
+        ...current.connections,
+        [key]: value === "" ? rest : { ...rest, sendAs: value },
+      },
     };
   });
   return loadOutlookSettings();

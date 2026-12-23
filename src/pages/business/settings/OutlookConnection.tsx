@@ -10,6 +10,7 @@ import {
   Dialog,
   Field,
   InlineAlert,
+  OutlookAccountTools,
   TextInput,
   outlookErrorText,
 } from "../../../components";
@@ -20,10 +21,10 @@ import {
   connectOutlookAccount,
   outlookDisconnect,
   outlookHasSignIn,
-  outlookSend,
   outlookKey,
   saveOutlookConnection,
   setOutlookClientId,
+  setOutlookSendAs,
   toOutlookError,
   type OutlookError,
 } from "../../../outlook";
@@ -152,37 +153,9 @@ export function OutlookConnection({ businessId }: { businessId: number | null })
     void saveClientId(false);
   }
 
-  const [testing, setTesting] = useState(false);
-
-  /** A short email to the connected address, with no attachment: proves sign-in and sending. */
-  async function sendTest() {
-    if (connection === null || clientId === null || testing) return;
-    setTesting(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await outlookSend(clientId, connection.connectionId, {
-        to: [connection.address],
-        cc: [],
-        subject: "fin-app test email",
-        body: "This test email was sent by fin-app to check the Outlook connection. No action is needed.",
-        attachments: [],
-      });
-      if (!goneRef.current) {
-        setNotice(`Test email sent to ${connection.address}. Check that inbox.`);
-      }
-    } catch (e) {
-      if (!goneRef.current) {
-        const err = toOutlookError(e);
-        setError(
-          err.code === "send_unknown"
-            ? `Test email: ${outlookErrorText(err)}`
-            : `Test email not sent: ${outlookErrorText(err)}`,
-        );
-      }
-    } finally {
-      if (!goneRef.current) setTesting(false);
-    }
+  async function saveSendAs(value: string) {
+    if (key === null) return;
+    setSettings(await setOutlookSendAs(key, value));
   }
 
   async function connect() {
@@ -284,6 +257,11 @@ export function OutlookConnection({ businessId }: { businessId: number | null })
         <div className="outlook-connection__state">
           <span>
             Connected as <strong>{connection.address}</strong>
+            {connection.sendAs ? (
+              <>
+                , sending as <strong>{connection.sendAs}</strong>
+              </>
+            ) : null}
           </span>
           {connecting ? (
             <>
@@ -299,11 +277,6 @@ export function OutlookConnection({ businessId }: { businessId: number | null })
                   Connect again
                 </Button>
               )}
-              {hasSignIn !== false && (
-                <Button disabled={testing || reason !== null} onClick={() => void sendTest()}>
-                  {testing ? "Sending test email…" : "Send test email"}
-                </Button>
-              )}
               <Button onClick={() => setConfirmDisconnect(true)}>Disconnect</Button>
               <Button disabled={reason !== null} onClick={() => void connect()}>
                 Connect another account
@@ -311,6 +284,17 @@ export function OutlookConnection({ businessId }: { businessId: number | null })
             </>
           )}
         </div>
+      )}
+      {loaded && connection !== null && clientId !== null && !connecting && (
+        <OutlookAccountTools
+          clientId={clientId}
+          connectionId={connection.connectionId}
+          address={connection.address}
+          sendAs={connection.sendAs ?? null}
+          onSaveSendAs={saveSendAs}
+          disabled={reason !== null}
+          signInMissing={hasSignIn === false}
+        />
       )}
       {loaded && connection !== null && hasSignIn === false && !connecting && (
         <InlineAlert tone="warning">
