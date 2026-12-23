@@ -48,9 +48,14 @@ const hit = (over: Partial<SearchHit> = {}): SearchHit => ({
 const match = (h: Partial<SearchHit>, p = person()) => matchHit(p, hit(h), BROKER_CATALOG, 2026);
 
 describe("queriesFor", () => {
-  it("builds exactly three queries from name, city and state", () => {
+  it("builds exactly four queries from name, city and state", () => {
     const q = queriesFor(person(), BROKER_CATALOG);
-    expect(q).toHaveLength(3);
+    expect(q).toHaveLength(4);
+    // The fourth is worded like a people-search listing, on the whole web.
+    expect(q[3]).toEqual({
+      text: '"Quinn Q Marlowe" Oakmere WA phone address age relatives',
+      includeDomains: [],
+    });
     expect(q[0].text).toBe('"Quinn Q Marlowe" Oakmere WA');
     expect(q[1].text).toBe('"Quinn Q Marlowe" WA');
     expect(q[2].text).toBe(q[0].text);
@@ -75,10 +80,11 @@ describe("queriesFor", () => {
       '"Quinn Q Marlowe" Oakmere WA',
       '"Quinn Q Marlowe" WA',
       '"Quinn Q Marlowe" Oakmere WA',
+      '"Quinn Q Marlowe" Oakmere WA phone address age relatives',
       '"Quinn Avery" WA',
     ]);
-    expect(q[3].includeDomains).toEqual([]);
-    // With no full name the first other name gets the full set of three.
+    expect(q[4].includeDomains).toEqual([]);
+    // With no full name the first other name gets the full set of four.
     expect(
       queriesFor(
         person({ full_name: "", other_names: ["Quinn Avery", "Q Avery"] }),
@@ -88,6 +94,7 @@ describe("queriesFor", () => {
       '"Quinn Avery" Oakmere WA',
       '"Quinn Avery" WA',
       '"Quinn Avery" Oakmere WA',
+      '"Quinn Avery" Oakmere WA phone address age relatives',
       '"Q Avery" WA',
     ]);
   });
@@ -107,6 +114,45 @@ describe("queriesFor", () => {
     ]) {
       expect(text).not.toContain(secret);
     }
+  });
+});
+
+describe("matchHit on sites not in the catalog", () => {
+  const unlisted = (h: Partial<SearchHit>, p = person()) =>
+    matchHit(
+      p,
+      hit({ url: "https://findpeople.example.test/quinn-marlowe/77", ...h }),
+      BROKER_CATALOG,
+      2026,
+    );
+
+  it("keeps a people-search snippet that names the person and fits one more detail", () => {
+    expect(
+      unlisted({
+        title: "Quinn Marlowe, age 46 - Phone, Address, Relatives",
+        content: "Lives in Oakmere WA",
+      }),
+    ).toMatchObject({ brokerId: "unlisted:findpeople.example.test", label: "likely" });
+    expect(
+      unlisted({ title: "Quinn Marlowe - public records", content: "Oakmere, WA" }),
+    ).toMatchObject({ label: "possible" });
+  });
+
+  it("uses only the title and snippet, never the page text", () => {
+    expect(
+      unlisted({
+        title: "Quinn Marlowe",
+        content: "",
+        rawContent: "phone numbers Oakmere WA age 46",
+      }),
+    ).toBeNull();
+  });
+
+  it("drops it without people-search wording, without the name, with only the name, or with the wrong age", () => {
+    expect(unlisted({ title: "Quinn Marlowe wins award", content: "Oakmere WA" })).toBeNull();
+    expect(unlisted({ title: "Phone and address lookup", content: "Oakmere WA" })).toBeNull();
+    expect(unlisted({ title: "Quinn Marlowe - phone numbers", content: "" })).toBeNull();
+    expect(unlisted({ title: "Quinn Marlowe, age 71, phone", content: "Oakmere WA" })).toBeNull();
   });
 });
 
@@ -290,7 +336,7 @@ describe("runSightings", () => {
     const r = recorder(() => ok([]));
     const report = await runSightings(t.repos, r.port, NOW);
     expect(report.people).toBe(2);
-    expect(report.queries).toBe(6);
+    expect(report.queries).toBe(8);
     const all = r.calls.map((c) => c.query).join("\n");
     expect(all).toContain("Quinn Marlowe");
     expect(all).toContain("Agreed Person");
@@ -333,7 +379,7 @@ describe("runSightings", () => {
     const report = await runSightings(t.repos, r.port, NOW);
     expect(report).toMatchObject({
       people: 1,
-      queries: 3,
+      queries: 4,
       kept: 1,
       newSeen: 1,
       gone: 0,
@@ -525,11 +571,11 @@ describe("runSightings", () => {
       let n = 0;
       const r = recorder(() => {
         n += 1;
-        return n === 4 ? codeErr(code) : ok(n <= 3 ? [FOUND] : []);
+        return n === 5 ? codeErr(code) : ok(n <= 4 ? [FOUND] : []);
       });
       const report = await runSightings(t.repos, r.port, NOW);
       expect(report.errorCode).toBe(code);
-      expect(r.calls).toHaveLength(4); // stopped before the next query
+      expect(r.calls).toHaveLength(5); // stopped before the next query
       expect(await t.repos.privacySightings.listFor(first.id)).toHaveLength(1);
       const searches = await t.repos.privacySightings.lastSearches();
       expect(searches.find((s) => s.member_id === second.id)?.error_code).toBe(code);

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
 import {
   BROKER_CATALOG,
+  UNLISTED_PREFIX,
   runSightings,
   type DismissedSighting,
   type PrivacyMember,
@@ -34,7 +35,11 @@ function hostOf(url: string): string {
   }
 }
 
-const brokerName = (id: string) => BROKER_CATALOG.find((b) => b.id === id)?.name ?? id;
+/** A catalog broker's name; a site not in the catalog is named by its host. */
+const brokerName = (id: string) =>
+  id.startsWith(UNLISTED_PREFIX)
+    ? `Unlisted site (possible data broker): ${id.slice(UNLISTED_PREFIX.length)}`
+    : (BROKER_CATALOG.find((b) => b.id === id)?.name ?? id);
 
 const NOT_SEARCHED: Readonly<Record<string, string>> = {
   guardian: "Not searched: a child or dependent.",

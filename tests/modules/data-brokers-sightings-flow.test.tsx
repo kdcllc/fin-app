@@ -227,13 +227,16 @@ describe("path 2: a pass searches only consenting adults with name, city and sta
     await user.click(button);
     expect(await screen.findByText(/2 searched, 2 new, 0 gone, 0 back/)).toBeTruthy();
 
-    expect(searches).toHaveLength(6);
+    expect(searches).toHaveLength(8);
     for (const s of searches) {
-      expect(s.query).toMatch(/^"(Sam Testperson|Robin Testperson)"( (Springfield|Portland))? OR$/);
+      // Name, city and state only; the listing-style search adds fixed words, never more data.
+      expect(s.query).toMatch(
+        /^"(Sam Testperson|Robin Testperson)"( (Springfield|Portland))? OR( phone address age relatives)?$/,
+      );
       expect(s.query).not.toMatch(/Kit|Testchild/);
     }
-    expect(searches.filter((s) => s.query.includes("Sam Testperson"))).toHaveLength(3);
-    expect(searches.filter((s) => s.query.includes("Robin Testperson"))).toHaveLength(3);
+    expect(searches.filter((s) => s.query.includes("Sam Testperson"))).toHaveLength(4);
+    expect(searches.filter((s) => s.query.includes("Robin Testperson"))).toHaveLength(4);
 
     const samRows = await t.repos.privacySightings.listFor(sam.id);
     expect(samRows).toHaveLength(1);

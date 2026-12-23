@@ -175,7 +175,7 @@ describe("Sightings page", () => {
       .slice(1)
       .map((r) => r.querySelector("code")?.textContent);
     expect(texts).toEqual(h.search.mock.calls.map((c) => c[0]));
-    expect(within(sent).getAllByText("Whole web")).toHaveLength(2);
+    expect(within(sent).getAllByText("Whole web")).toHaveLength(3);
     expect(within(sent).getAllByText(/people-search sites/)).toHaveLength(1);
     for (const header of ["Returned", "On broker sites", "Kept"]) {
       expect(within(sent).getByRole("columnheader", { name: header })).toBeTruthy();

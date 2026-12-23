@@ -105,10 +105,13 @@ function searchName(raw: string): string {
   return raw.replace(/"/g, "").split(/\s+/).filter(Boolean).join(" ");
 }
 
+/** Words added to the listing-style query. */
+const LISTING_WORDS = "phone address age relatives";
+
 /**
- * Three queries for the full name: name + city + state, name + state, and the first limited to
- * people-search domains. Then one query per other name (maiden name, nickname…): name + state.
- * Each name is searched once whatever its case.
+ * Four queries for the full name: name + city + state, name + state, the first limited to
+ * people-search domains, and the first worded like a people-search listing. Then one query per
+ * other name (maiden name, nickname…): name + state. Each name is searched once whatever its case.
  */
 export function queriesFor(person: PersonProfile, brokers: readonly Broker[]): SightingQuery[] {
   if (person.addresses.length === 0) return [];
@@ -135,6 +138,9 @@ export function queriesFor(person: PersonProfile, brokers: readonly Broker[]): S
       { text: first, includeDomains: [] },
       byState,
       { text: first, includeDomains: domains.slice(0, MAX_DOMAINS) },
+      // Worded like a people-search listing, so result titles and snippets show broker pages,
+      // also on sites not in the catalog.
+      { text: `${first} ${LISTING_WORDS}`, includeDomains: [] },
     ];
   });
 }
@@ -280,7 +286,7 @@ export function matchHit(
   }
   if (parsed.hostname === "") return null;
   const brokerId = brokerForHost(parsed.hostname, brokers);
-  if (brokerId === null) return null;
+  if (brokerId === null) return matchUnlisted(person, hit, parsed, year);
 
   const text = [hit.title, hit.content, hit.rawContent ?? ""].join(" | ").toLowerCase();
   const tokens = parsed.pathname
@@ -328,6 +334,53 @@ function onBrokerSite(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Broker ids of sites not in the catalog that read like a people-search listing. */
+export const UNLISTED_PREFIX = "unlisted:";
+
+/** Words in a result's title or snippet that mark a people-search listing. */
+const LISTING_MARKERS =
+  /(?<![a-z])(?:people search|people finder|person search|background (?:check|report)s?|public records?|phone numbers?|current address|address history|past addresses|relatives|associates|lives in|resides in|age \d{1,3}|aged \d{1,3}|\d{1,3} years old)(?![a-z])/;
+
+/**
+ * A hit on a site not in the catalog, judged from the search engine's title and snippet only
+ * (broker sites block crawlers, so the page text is often missing): kept when the person is
+ * named, the snippet reads like a people-search listing, and at least one more detail (city,
+ * street, age or a relative) fits. One more detail is Possible, two or more Likely.
+ */
+function matchUnlisted(
+  person: PersonProfile,
+  hit: SearchHit,
+  parsed: URL,
+  year: number,
+): MatchedHit | null {
+  const text = [hit.title, hit.content].join(" | ").toLowerCase();
+  if (!LISTING_MARKERS.test(text)) return null;
+  const tokens = parsed.pathname
+    .toLowerCase()
+    .split(TOKEN_SPLIT)
+    .filter((t) => t !== "");
+  const names = [person.full_name, ...person.other_names];
+  if (!nameSignal(names, text, tokens)) return null;
+  const signals = ["name"];
+  if (streetSignal(person, text, tokens)) signals.push("street");
+  if (citySignal(person, text, tokens)) signals.push("city");
+  if (person.birth_year !== null) {
+    const expected = year - person.birth_year;
+    const ages = agesNearNames(names, text);
+    if (ages.some((a) => Math.abs(a - expected) > 2)) return null;
+    if (ages.some((a) => Math.abs(a - expected) <= 1)) signals.push("age");
+  }
+  if (relativeSignal(person, text)) signals.push("relative");
+  const others = signals.length - 1;
+  if (others === 0) return null;
+  return {
+    brokerId: `${UNLISTED_PREFIX}${cleanHost(parsed.hostname)}`,
+    url: hit.url,
+    label: others >= 2 ? "likely" : "possible",
+    reason: ["unlisted", ...signals].join(","),
+  };
 }
 
 let searching = false;

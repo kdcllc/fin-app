@@ -491,6 +491,7 @@ export {
   brokerForHost,
   matchHit,
   queriesFor,
+  UNLISTED_PREFIX,
   runSightings,
   type SearchHit,
   type SearchPort,
