@@ -144,6 +144,7 @@ describe("page registry", () => {
       "data-brokers-family",
       "data-brokers-brokers",
       "data-brokers-letters",
+      "data-brokers-replies",
       "import",
       "entities",
       "help",

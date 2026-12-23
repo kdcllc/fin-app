@@ -1,6 +1,6 @@
 /** The Outlook account the letters go from: connect, disconnect, and where to set the app ID. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Card, InlineAlert, outlookErrorText } from "../../components";
+import { Button, Card, InlineAlert } from "../../components";
 import {
   connectOutlookAccount,
   loadOutlookSettings,
@@ -10,6 +10,7 @@ import {
   toOutlookError,
 } from "../../outlook";
 import { loadSettings } from "../../settings";
+import { errorText } from "./labels";
 
 export const MODULE_ID = "data-brokers";
 
@@ -21,9 +22,12 @@ export interface ModuleOutlookState {
 export function DataBrokersOutlook({
   readOnly,
   onState,
+  needsReadSignIn,
 }: {
   readOnly?: boolean;
   onState: (state: ModuleOutlookState) => void;
+  /** The mailbox could not be read: ask for a new sign-in that includes reading mail. */
+  needsReadSignIn?: boolean;
 }) {
   const [state, setState] = useState<ModuleOutlookState | null>(null);
   const [key, setKey] = useState<string | null>(null);
@@ -77,11 +81,12 @@ export function DataBrokersOutlook({
         key,
         oldConnectionId: state.connection?.connectionId ?? null,
         isGone: () => goneRef.current,
+        readMail: true,
       });
       await reload();
     } catch (e) {
       const err = toOutlookError(e);
-      if (!goneRef.current && err.code !== "cancelled") setError(outlookErrorText(err));
+      if (!goneRef.current && err.code !== "cancelled") setError(errorText(err));
     } finally {
       if (!goneRef.current) setBusy(false);
     }
@@ -123,6 +128,14 @@ export function DataBrokersOutlook({
           <p>
             Letters are sent from <strong>{state.connection.address}</strong>.
           </p>
+          {needsReadSignIn === true && (
+            <>
+              <p>Sign in again so fin-app can read broker replies.</p>
+              <Button onClick={() => void connect()} disabled={busy || readOnly === true}>
+                {busy ? "Waiting for sign-in..." : "Sign in again"}
+              </Button>
+            </>
+          )}
           <Button
             variant="secondary"
             onClick={() => void disconnect()}

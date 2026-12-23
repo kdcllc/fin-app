@@ -1,0 +1,315 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+const h = vi.hoisted(() => ({
+  list: vi.fn(),
+  send: vi.fn(),
+  openUrl: vi.fn(),
+  connected: true,
+  model: null as string | null,
+}));
+
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: h.openUrl }));
+vi.mock("../../src/ai-settings", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/ai-settings")>();
+  return {
+    ...real,
+    loadAiSettings: async () => ({
+      ...real.DEFAULT_AI_SETTINGS,
+      primaryModel: h.model,
+    }),
+  };
+});
+vi.mock("../../src/llm-bridge", () => ({
+  createOllamaProvider: () => ({ chat: vi.fn(), cancel: vi.fn() }),
+}));
+vi.mock("../../src/outlook", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/outlook")>();
+  return {
+    ...real,
+    outlookListMessages: h.list,
+    outlookSend: h.send,
+    loadOutlookSettings: async () => ({
+      clientId: "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+      connections: h.connected
+        ? {
+            "/books/sample/fin-app.db::module:data-brokers": {
+              connectionId: "cmodule0123456789",
+              address: "pat@example.test",
+              name: null,
+            },
+          }
+        : {},
+    }),
+  };
+});
+vi.mock("../../src/settings", () => ({
+  loadSettings: async () => ({ bookPath: "/books/sample/fin-app.db" }),
+}));
+
+import { BROKER_CATALOG, sendNextLetters } from "../../src/core";
+import { LettersPage } from "../../src/modules/data-brokers/LettersPage";
+import { RepliesPage } from "../../src/modules/data-brokers/RepliesPage";
+import { OutlookError, type OutlookErrorCode } from "../../src/outlook";
+import { openTestDb, type TestDb } from "../support/test-db";
+
+// Invented people, .test addresses and https://*.test links only (CLAUDE.md rule 6).
+
+const broker = BROKER_CATALOG.find((b) => b.privacy_email && !b.default_off);
+if (broker === undefined) throw new Error("no mailbox broker in catalog");
+const SENDER = `privacy@${broker.domain}`;
+
+let t: TestDb;
+beforeEach(async () => {
+  t = openTestDb();
+  h.connected = true;
+  h.model = null;
+  h.list.mockReset();
+  h.list.mockResolvedValue({ messages: [], more: false });
+  h.send.mockReset();
+  h.send.mockResolvedValue(undefined);
+  h.openUrl.mockReset();
+  h.openUrl.mockResolvedValue(undefined);
+  await t.repos.privacyMembers.create({ full_name: "Sam Testperson", consent: "self" });
+  const s = await t.repos.privacySettings.get();
+  await t.repos.privacySettings.save({ ...s, residence_state: "OR", daily_cap: 50 });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  cleanup();
+  t.close();
+});
+
+const props = () => ({
+  repos: t.repos,
+  onOpenPage: vi.fn(),
+  params: null,
+  onModuleChanged: vi.fn(),
+});
+
+async function seed(over: Partial<Parameters<typeof t.repos.privacyReplies.insertIfNew>[0]> = {}) {
+  await t.repos.privacyReplies.insertIfNew({
+    message_key: `k${Math.random()}`,
+    letter_id: null,
+    broker_id: broker?.id ?? null,
+    received_at: "2026-12-01T10:00:00Z",
+    sender: SENDER,
+    subject: "About your request",
+    category: "acknowledged",
+    decided_by: "rules",
+    authenticated: true,
+    link_url: null,
+    excerpt: "We received it.",
+    ...over,
+  });
+}
+
+const checkButton = () => screen.findByRole("button", { name: /Check replies|Checking/ });
+
+describe("Replies page checking", () => {
+  it("checks once on open, never on a timer, and again only on the button", async () => {
+    const user = userEvent.setup();
+    render(<RepliesPage {...props()} />);
+    await waitFor(() => expect(h.list).toHaveBeenCalledTimes(1));
+    const button = (await checkButton()) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    vi.useRealTimers();
+    expect(h.list).toHaveBeenCalledTimes(1);
+    await user.click(button);
+    await waitFor(() => expect(h.list).toHaveBeenCalledTimes(2));
+  });
+
+  it("disables the button while a check runs", async () => {
+    let release: (v: { messages: never[]; more: boolean }) => void = () => undefined;
+    h.list.mockReturnValueOnce(new Promise((r) => (release = r)));
+    render(<RepliesPage {...props()} />);
+    const busy = (await screen.findByRole("button", { name: "Checking..." })) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+    release({ messages: [], more: false });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Check replies" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+  });
+
+  it("summarises a check, marks unsorted mail Needs review and notes the rules-only mode", async () => {
+    h.list.mockResolvedValue({
+      messages: [
+        {
+          id: "m1",
+          internetMessageId: "<m1@mail.test>",
+          subject: "Hello",
+          fromAddress: SENDER,
+          fromName: null,
+          receivedAt: "2026-12-02T10:00:00Z",
+          bodyType: "text",
+          body: "zzz qqq xxx",
+          headers: [],
+          truncated: true,
+        },
+      ],
+      more: false,
+    });
+    render(<RepliesPage {...props()} />);
+    expect(await screen.findByText(/1 new, 1 need review/)).toBeTruthy();
+    expect(screen.getByText(/too long to read fully/)).toBeTruthy();
+    expect(screen.getByText(/rules only/)).toBeTruthy();
+    expect(screen.getAllByText("Needs review").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Not sorted/)).toBeTruthy();
+  });
+
+  it("says so and links to settings when no account is connected, still listing stored replies", async () => {
+    h.connected = false;
+    await seed({ excerpt: "Stored one." });
+    const p = props();
+    const user = userEvent.setup();
+    render(<RepliesPage {...p} />);
+    expect(await screen.findByText(/cannot be checked/)).toBeTruthy();
+    expect(await screen.findByText("Stored one.")).toBeTruthy();
+    expect(h.list).not.toHaveBeenCalled();
+    await user.click(screen.getAllByRole("button", { name: "Open Data brokers settings" })[0]);
+    expect(p.onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "settings-data-brokers" });
+  });
+
+  it("asks to sign in again when reading mail is not permitted", async () => {
+    h.list.mockRejectedValue(new OutlookError("needs_read_permission", "no"));
+    render(<RepliesPage {...props()} />);
+    expect(
+      await screen.findByText("Sign in again so fin-app can read broker replies."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+  });
+
+  it("shows a plain sentence, never the raw code, for every mapped error code", async () => {
+    const codes: OutlookErrorCode[] = [
+      "invalid_client_id",
+      "cancelled",
+      "timeout",
+      "denied",
+      "admin_approval",
+      "sign_in_expired",
+      "no_password_store",
+      "offline",
+      "busy",
+      "too_large",
+      "bad_attachment",
+      "bad_address",
+      "send_unknown",
+      "rejected",
+    ];
+    for (const code of codes) {
+      h.list.mockReset();
+      h.list.mockRejectedValue(new OutlookError(code, code));
+      const view = render(<RepliesPage {...props()} />);
+      await waitFor(() => expect(h.list).toHaveBeenCalled());
+      await waitFor(() => expect(view.container.querySelector('[role="alert"]')).not.toBeNull());
+      const alert = view.container.querySelector('[role="alert"]')?.textContent ?? "";
+      expect(alert).not.toBe(code);
+      expect(alert).toMatch(/ .*\.$/);
+      expect(alert).not.toMatch(/[a-z]+_[a-z_]+/);
+      view.unmount();
+    }
+    for (const raw of ["already_sending", "record_failed", "not_connected", "mystery_code"]) {
+      h.list.mockReset();
+      h.list.mockRejectedValue(new Error(raw));
+      const view = render(<RepliesPage {...props()} />);
+      await waitFor(() => expect(view.container.querySelector('[role="alert"]')).not.toBeNull());
+      expect(view.container.querySelector('[role="alert"]')?.textContent ?? "").not.toContain(raw);
+      view.unmount();
+    }
+  });
+});
+
+describe("Replies list", () => {
+  it("renders reply text as plain text, with category and who decided", async () => {
+    await seed({
+      excerpt: '<img src=x onerror="alert(1)">',
+      category: "needs_info",
+      decided_by: "model",
+    });
+    const view = render(<RepliesPage {...props()} />);
+    expect(await screen.findByText('<img src=x onerror="alert(1)">')).toBeTruthy();
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(screen.getByText("Needs more information")).toBeTruthy();
+    expect(screen.getByText(/Sorted by local model/)).toBeTruthy();
+  });
+
+  it("shows the link button only with a link, confirms the host, then opens it without fetching", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const user = userEvent.setup();
+    await seed({ category: "acknowledged" });
+    await seed({
+      category: "confirm_link",
+      link_url: `https://${broker?.domain}/confirm/abc`,
+    });
+    render(<RepliesPage {...props()} />);
+    const buttons = await screen.findAllByRole("button", { name: /Open confirmation link/ });
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].textContent).toContain(broker?.domain ?? "");
+    await user.click(buttons[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(new RegExp(broker?.domain ?? "")).textContent).toContain(
+      broker?.domain ?? "",
+    );
+    expect(h.openUrl).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(h.openUrl).not.toHaveBeenCalled();
+    await user.click(buttons[0]);
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Open link" }),
+    );
+    await waitFor(() =>
+      expect(h.openUrl).toHaveBeenCalledWith(`https://${broker?.domain}/confirm/abc`),
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("marks a reply handled and moves it under Handled", async () => {
+    const user = userEvent.setup();
+    await seed({ excerpt: "Please keep this." });
+    render(<RepliesPage {...props()} />);
+    await screen.findByText("Not matched to a letter");
+    await user.click(await screen.findByRole("button", { name: "Mark handled" }));
+    await waitFor(() => expect(screen.getByText(/^Handled \(1\)/)).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Mark handled" })).toBeNull();
+    expect((await t.repos.privacyReplies.list())[0].handled_at).not.toBeNull();
+  });
+});
+
+describe("Follow-ups on the Letters page", () => {
+  it("sends due follow-ups only after confirming, and stops at the daily cap", async () => {
+    const user = userEvent.setup();
+    const past = () => new Date("2026-03-10T15:00:00Z");
+    const first = await sendNextLetters(t.repos, async () => undefined, past);
+    expect(first.sent).toBeGreaterThan(2);
+    const s = await t.repos.privacySettings.get();
+    await t.repos.privacySettings.save({ ...s, daily_cap: 2 });
+
+    render(<LettersPage {...props()} />);
+    const send = await screen.findByRole("button", { name: "Send follow-ups" });
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText(/2 can go today; \d+ waits? for tomorrow/)).toBeTruthy();
+    await user.click(send);
+    const dialog = await screen.findByRole("dialog");
+    expect(h.send).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(h.send).not.toHaveBeenCalled();
+
+    await user.click(send);
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Send follow-ups" }),
+    );
+    await waitFor(() => expect(h.send).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Sent 2 follow-ups/)).toBeTruthy();
+    const reminders = (await t.repos.privacyLetters.list()).filter((r) => r.kind === "reminder");
+    expect(reminders.filter((r) => r.state === "sent")).toHaveLength(2);
+    expect(h.send).toHaveBeenCalledTimes(2);
+  });
+});

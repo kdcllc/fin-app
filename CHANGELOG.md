@@ -3,6 +3,20 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.39.0] - 2026-12-23
+
+### What's new
+
+- **Replies page.** **Replies** reads your Outlook inbox for answers from data brokers when you open it and when you click **Check replies**. Each reply is sorted (done, needs more information, confirmation link, refused, no record, acknowledged, automatic reply or needs review) and tied to the letter it answers when that is clear. Only the Inbox is read, so check Junk for broker mail. Replies that could not be tied to one letter appear under **Not matched to a letter**.
+- **Confirmation links you open yourself.** When a broker asks you to confirm by link and the mail was proved to come from that broker, **Open confirmation link** shows the link's site and asks before opening it in your browser. fin-app never opens a link on its own.
+- **Follow-ups.** **Letters** lists letters that are past their answer date with no closing reply from the broker. **Send follow-ups** asks you to confirm, sends one follow-up per letter on the same thread, and respects the daily cap. A reply that was not proved to come from the broker never cancels a follow-up.
+- **Clearer messages.** Sign-in and sending problems now read as plain sentences, and a letter that may have been sent counts toward the daily cap.
+- **Help.** The **Data brokers** help topic explains replies, links, follow-ups and signing in again.
+
+### Upgrade note
+
+- Your book upgrades to schema 40: it adds a table for broker replies, lets the letter record hold follow-ups, and remembers when replies were last checked; existing letters are kept. The Data brokers sign-in asks once more, with **Sign in again**, so fin-app can read replies; a work or school Microsoft account may need Mail.Read added to the app registration. Business email is unchanged and does not read mail.
+
 ## [0.38.0] - 2026-12-23
 
 ### What's new

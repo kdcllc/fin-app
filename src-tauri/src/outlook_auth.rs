@@ -17,6 +17,8 @@ pub const AUTHORIZE_URL: &str = "https://login.microsoftonline.com/common/oauth2
 pub const TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 pub const SCOPES: &str =
     "https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read offline_access";
+/// The Data brokers connection also reads the inbox (`Mail.Read`); Business connections never do.
+pub const READ_SCOPES: &str = "https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Read offline_access";
 /// How long the browser sign-in may take.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -84,6 +86,7 @@ pub fn authorize_url(
     redirect_uri: &str,
     state: &str,
     challenge: &str,
+    scopes: &str,
 ) -> Result<String, String> {
     let mut url = url::Url::parse(authorize_endpoint).map_err(|_| "bad authorize endpoint")?;
     url.query_pairs_mut()
@@ -91,7 +94,7 @@ pub fn authorize_url(
         .append_pair("response_type", "code")
         .append_pair("redirect_uri", redirect_uri)
         .append_pair("response_mode", "query")
-        .append_pair("scope", SCOPES)
+        .append_pair("scope", scopes)
         .append_pair("state", state)
         .append_pair("code_challenge", challenge)
         .append_pair("code_challenge_method", "S256")
@@ -311,6 +314,15 @@ pub fn classify_oauth_error(error: &str, description: &str) -> OAuthFailure {
     }
 }
 
+/// Whether a token refresh failed because the sign-in lacks consent for the scopes asked
+/// (used on the read path only, where it means "sign in again to read mail").
+pub fn is_consent_failure(error: &str, description: &str) -> bool {
+    matches!(
+        error,
+        "consent_required" | "interaction_required" | "invalid_scope"
+    ) || description.contains("AADSTS65001")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +363,7 @@ mod tests {
             "http://localhost:5555",
             "STATE1",
             "CHAL1",
+            SCOPES,
         )
         .unwrap();
         let url = url::Url::parse(&u).unwrap();
@@ -363,6 +376,42 @@ mod tests {
         assert_eq!(q["redirect_uri"], "http://localhost:5555");
         assert_eq!(q["scope"], SCOPES);
         assert_eq!(q["response_type"], "code");
+    }
+
+    #[test]
+    fn authorize_url_asks_for_read_scopes_only_when_given() {
+        let u = authorize_url(
+            AUTHORIZE_URL,
+            "id",
+            "http://localhost:1",
+            "S",
+            "C",
+            READ_SCOPES,
+        )
+        .unwrap();
+        let url = url::Url::parse(&u).unwrap();
+        let q: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(q["scope"], READ_SCOPES);
+        assert!(q["scope"].contains("Mail.Read"));
+        assert!(!SCOPES.contains("Mail.Read"));
+        assert!(READ_SCOPES.starts_with(SCOPES.trim_end_matches(" offline_access")));
+    }
+
+    #[test]
+    fn consent_failures_on_read_are_recognised() {
+        assert!(is_consent_failure("consent_required", ""));
+        assert!(is_consent_failure("interaction_required", "x"));
+        assert!(is_consent_failure("invalid_scope", "x"));
+        assert!(is_consent_failure(
+            "invalid_grant",
+            "AADSTS65001: no consent"
+        ));
+        assert!(is_consent_failure(
+            "invalid_request",
+            "  AADSTS65001: no consent"
+        ));
+        assert!(!is_consent_failure("invalid_grant", "AADSTS70000"));
+        assert!(!is_consent_failure("server_error", ""));
     }
 
     #[test]

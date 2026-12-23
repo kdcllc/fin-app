@@ -9,13 +9,14 @@ import { BROKER_CATALOG } from "./data-broker-catalog";
 import { checkWording, composeDirect } from "./data-broker-letters";
 import {
   bookHousehold,
+  composeReminder,
   dueAtFor,
   localDay,
   nextLetters,
   type QueuedLetter,
 } from "./data-broker-queue";
 import type { Repositories } from "./index";
-import type { PrivacyLetter } from "./repositories/privacy-letters";
+import type { PrivacyLetter, PrivacyLetterInput } from "./repositories/privacy-letters";
 
 /** The message handed to the mail function: the catalog recipient only, no cc, no files. */
 export interface LetterMessage {
@@ -43,6 +44,10 @@ export type SendAgainResult =
   | { outcome: "cap" }
   | { outcome: "unavailable" };
 
+/** What happened to one claimed letter. `skipped`: another sender held the row; nothing was sent. */
+export type SendOneResult =
+  { status: "sent" } | { status: "failed"; code: string } | { status: "skipped" };
+
 const CODE_RE = /^[a-z][a-z_]{0,39}$/;
 
 /** The code of a send failure; anything unexpected becomes `rejected` (never the message text). */
@@ -61,34 +66,59 @@ export function isSending(): boolean {
   return running;
 }
 
-const stamp = (at: Date): string => at.toISOString().replace(/\.\d{3}Z$/, "Z");
+/** Run `fn` holding the one send lock of this app session; throws `already_sending` if held. */
+export async function withSendLock<T>(fn: () => Promise<T>): Promise<T> {
+  if (running) throw new Error("already_sending");
+  running = true;
+  try {
+    return await fn();
+  } finally {
+    running = false;
+  }
+}
+
+export const stamp = (at: Date): string => at.toISOString().replace(/\.\d{3}Z$/, "Z");
 
 function messageOf(l: QueuedLetter): LetterMessage {
   return { to: [l.recipient], cc: [], subject: l.subject, body: l.body, attachments: [] };
 }
 
-/** Record `queued`, send, then record the outcome. Returns the failure code, or null when sent. */
-async function sendOne(
+/**
+ * Claim the row (a compare-and-set, see `claim`), send, then record the outcome. A claim that
+ * changes no row means another sender holds the pair: nothing is sent. `send_unknown` rows count
+ * toward the cap by their `queued_at`, which comes from `now`.
+ */
+export async function sendClaimed(
   repos: Repositories,
   l: QueuedLetter,
   send: SendLetter,
   now: () => Date,
-): Promise<string | null> {
+  claim: (input: PrivacyLetterInput) => Promise<boolean>,
+): Promise<SendOneResult> {
+  const kind = l.kind ?? "direct";
   const base = {
     member_id: l.member_id,
     broker_id: l.broker_id,
+    kind,
     recipient: l.recipient,
     subject: l.subject,
     legal_basis: l.legal_basis,
     law_state: l.law_state,
   };
-  await repos.privacyLetters.record({ ...base, state: "queued" });
+  if (!(await claim({ ...base, state: "queued", queued_at: stamp(now()) }))) {
+    return { status: "skipped" };
+  }
   try {
     await send(messageOf(l));
   } catch (e) {
     const code = sendErrorCode(e);
-    await repos.privacyLetters.record({ ...base, state: "failed", error_code: code });
-    return code;
+    await repos.privacyLetters.record({
+      ...base,
+      state: "failed",
+      error_code: code,
+      queued_at: stamp(now()),
+    });
+    return { status: "failed", code };
   }
   const sentAt = stamp(now());
   try {
@@ -97,51 +127,62 @@ async function sendOne(
       state: "sent",
       sent_at: sentAt,
       due_at: dueAtFor(sentAt, l.law_state),
+      queued_at: sentAt,
     });
   } catch {
     // The row stays `queued`, so it shows up for review instead of being sent again.
     throw new Error("record_failed");
   }
-  return null;
+  return { status: "sent" };
 }
 
-async function roomLeft(repos: Repositories, now: Date): Promise<number> {
+/** What is left of today's allowance. */
+export async function roomLeft(repos: Repositories, now: Date): Promise<number> {
   const settings = await repos.privacySettings.get();
   const sentToday = await repos.privacyLetters.sentCountOn(localDay(now));
   return Math.max(0, settings.daily_cap - sentToday);
 }
 
 /**
- * Send the letters of the next preview, one at a time. Rows already recorded (sent, failed or
- * queued) are never in it. Stops at the daily cap. Throws `record_failed` when a sent letter
- * could not be recorded.
+ * Send a batch of new letters (direct or reminder), one at a time, each claimed by INSERT only
+ * when no row exists for the pair. Stops at the daily cap.
  */
-export async function sendNextLetters(
+export async function sendBatch(
+  repos: Repositories,
+  letters: QueuedLetter[],
+  send: SendLetter,
+  now: () => Date,
+): Promise<SendReport> {
+  const report: SendReport = { sent: 0, failed: 0, stoppedAtCap: false, codes: [] };
+  for (const l of letters) {
+    if ((await roomLeft(repos, now())) <= 0) {
+      report.stoppedAtCap = true;
+      break;
+    }
+    const r = await sendClaimed(repos, l, send, now, (i) => repos.privacyLetters.claim(i));
+    if (r.status === "sent") report.sent += 1;
+    else if (r.status === "failed") {
+      report.failed += 1;
+      report.codes.push(r.code);
+    }
+  }
+  return report;
+}
+
+/**
+ * Send the letters of the next preview, one at a time. Rows already recorded (sent, failed or
+ * queued) are never in it, and a row another sender queued first is never sent again. Stops at
+ * the daily cap. Throws `record_failed` when a sent letter could not be recorded.
+ */
+export function sendNextLetters(
   repos: Repositories,
   send: SendLetter,
   now: () => Date = () => new Date(),
 ): Promise<SendReport> {
-  if (running) throw new Error("already_sending");
-  running = true;
-  try {
-    const report: SendReport = { sent: 0, failed: 0, stoppedAtCap: false, codes: [] };
+  return withSendLock(async () => {
     const { letters } = await nextLetters(repos, now());
-    for (const l of letters) {
-      if ((await roomLeft(repos, now())) <= 0) {
-        report.stoppedAtCap = true;
-        break;
-      }
-      const code = await sendOne(repos, l, send, now);
-      if (code === null) report.sent += 1;
-      else {
-        report.failed += 1;
-        report.codes.push(code);
-      }
-    }
-    return report;
-  } finally {
-    running = false;
-  }
+    return sendBatch(repos, letters, send, now);
+  });
 }
 
 /** The letter for a member and broker, recomposed from the book and the catalog; null if none. */
@@ -173,28 +214,39 @@ async function composeFor(
 }
 
 /**
- * Send one failed or queued letter again, after the user confirmed. Updates the same row. A
- * `sent` row is never sent again.
+ * Send one failed or queued letter (direct or reminder) again, after the user confirmed. Updates
+ * the same row, found by its id and kind; the claim only succeeds while the row is still in the
+ * state the owner saw and is not `sent`. A `sent` row is never sent again.
  */
-export async function sendLetterAgain(
+export function sendLetterAgain(
   repos: Repositories,
-  row: Pick<PrivacyLetter, "member_id" | "broker_id">,
+  row: Pick<PrivacyLetter, "id" | "kind" | "state">,
   send: SendLetter,
   now: () => Date = () => new Date(),
 ): Promise<SendAgainResult> {
-  if (running) throw new Error("already_sending");
-  running = true;
-  try {
+  return withSendLock(async () => {
     const current = (await repos.privacyLetters.list()).find(
-      (r) => r.member_id === row.member_id && r.broker_id === row.broker_id,
+      (r) => r.id === row.id && r.kind === row.kind,
     );
     if (current === undefined || current.state === "sent") return { outcome: "unavailable" };
     if ((await roomLeft(repos, now())) <= 0) return { outcome: "cap" };
-    const letter = await composeFor(repos, row.member_id, row.broker_id);
+    let letter: QueuedLetter | null;
+    if (current.kind === "reminder") {
+      const direct = (await repos.privacyLetters.list()).find(
+        (r) =>
+          r.kind === "direct" &&
+          r.member_id === current.member_id &&
+          r.broker_id === current.broker_id,
+      );
+      letter = direct === undefined ? null : await composeReminder(repos, direct, now());
+    } else {
+      letter = await composeFor(repos, current.member_id, current.broker_id);
+    }
     if (letter === null) return { outcome: "unavailable" };
-    const code = await sendOne(repos, letter, send, now);
-    return code === null ? { outcome: "sent" } : { outcome: "failed", code };
-  } finally {
-    running = false;
-  }
+    const r = await sendClaimed(repos, letter, send, now, (i) =>
+      repos.privacyLetters.claimAgain(row.id, row.state, i),
+    );
+    if (r.status === "skipped") return { outcome: "unavailable" };
+    return r.status === "sent" ? { outcome: "sent" } : { outcome: "failed", code: r.code };
+  });
 }

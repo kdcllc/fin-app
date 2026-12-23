@@ -4,12 +4,15 @@ import { useBookReadOnly } from "../../book-access";
 import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
 import {
   BROKER_CATALOG,
+  dueFollowups,
   isSending,
   localDay,
   nextLetters,
   retryableLetters,
+  sendFollowups,
   sendLetterAgain,
   sendNextLetters,
+  type DueFollowup,
   type NextLetters,
   type PrivacyLetter,
   type PrivacyMember,
@@ -20,7 +23,7 @@ import {
 import { outlookSend } from "../../outlook";
 import type { ModulePageProps } from "../types";
 import { DataBrokersOutlook, type ModuleOutlookState } from "./DataBrokersOutlook";
-import { errorText } from "./labels";
+import { codeText, errorText } from "./labels";
 
 const BASIS_LABELS = {
   ccpa: "California law (CCPA)",
@@ -28,7 +31,7 @@ const BASIS_LABELS = {
   voluntary: "Voluntary request",
 } as const;
 
-type Confirm = { kind: "batch" } | { kind: "again"; row: RetryableLetter };
+type Confirm = { kind: "batch" } | { kind: "followups" } | { kind: "again"; row: RetryableLetter };
 
 export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
   const readOnly = useBookReadOnly();
@@ -36,6 +39,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
   const [members, setMembers] = useState<PrivacyMember[]>([]);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [retry, setRetry] = useState<RetryableLetters>({ failed: [], staleQueued: [] });
+  const [due, setDue] = useState<DueFollowup[]>([]);
   const [sentRows, setSentRows] = useState<PrivacyLetter[]>([]);
   const [outlook, setOutlook] = useState<ModuleOutlookState>({ clientId: null, connection: null });
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -46,18 +50,20 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
   const reload = useCallback(async () => {
     try {
       const now = new Date();
-      const [q, m, s, r, all] = await Promise.all([
+      const [q, m, s, r, all, d] = await Promise.all([
         nextLetters(repos, now),
         repos.privacyMembers.list(),
         repos.privacySettings.get(),
         retryableLetters(repos, isSending()),
         repos.privacyLetters.list(),
+        dueFollowups(repos, now),
       ]);
       const sent = await repos.privacyLetters.sentCountOn(localDay(now));
       setQueue(q);
       setMembers(m);
       setRemaining(Math.max(0, s.daily_cap - sent));
       setRetry(r);
+      setDue(d);
       setSentRows(all.filter((l) => l.state === "sent"));
     } catch (e) {
       setError(errorText(e));
@@ -88,11 +94,14 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
     setError(null);
     setNotice(null);
     try {
-      if (what.kind === "batch") {
-        const r = await sendNextLetters(repos, send);
+      if (what.kind === "batch" || what.kind === "followups") {
+        const follow = what.kind === "followups";
+        const r = follow ? await sendFollowups(repos, send) : await sendNextLetters(repos, send);
+        const noun = follow ? "follow-up" : "letter";
+        const reasons = [...new Set(r.codes.map((c) => codeText(c)))].join(" ");
         setNotice(
-          `Sent ${r.sent} letter${r.sent === 1 ? "" : "s"}` +
-            (r.failed > 0 ? `; ${r.failed} failed (${r.codes.join(", ")})` : "") +
+          `Sent ${r.sent} ${noun}${r.sent === 1 ? "" : "s"}` +
+            (r.failed > 0 ? `; ${r.failed} failed. ${reasons}` : "") +
             (r.stoppedAtCap ? "; stopped at today's limit." : "."),
         );
       } else {
@@ -101,7 +110,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           r.outcome === "sent"
             ? "The letter was sent."
             : r.outcome === "failed"
-              ? `The letter failed again (${r.code}).`
+              ? `The letter failed again. ${codeText(r.code)}`
               : r.outcome === "cap"
                 ? "Today's limit is reached."
                 : "That letter can no longer be sent.",
@@ -116,6 +125,10 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
   }
 
   const recipients = [...new Set((queue?.letters ?? []).map((l) => l.recipient))];
+  const room = remaining ?? 0;
+  const dueNow = due.slice(0, room);
+  const waiting = due.length - dueNow.length;
+  const followRecipients = [...new Set(dueNow.map((d) => d.reminder.recipient))];
   const again = confirm?.kind === "again" ? confirm.row : null;
 
   return (
@@ -162,6 +175,37 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           <pre className="data-brokers-body">{l.body}</pre>
         </Card>
       ))}
+      {due.length > 0 && (
+        <Card title="Follow-ups due">
+          <p>
+            These letters are past their answer date with no closing reply. A follow-up is sent only
+            after you confirm.{" "}
+            {waiting > 0
+              ? `${dueNow.length} can go today; ${waiting} wait${waiting === 1 ? "s" : ""} for tomorrow.`
+              : `${dueNow.length} can go today.`}
+          </p>
+          <Button
+            onClick={() => setConfirm({ kind: "followups" })}
+            disabled={!canSend || dueNow.length === 0}
+          >
+            Send follow-ups
+          </Button>
+          {due.map((d) => (
+            <div key={d.direct.id}>
+              <h3>
+                {memberName(d.reminder.member_id)} to {brokerName(d.reminder.broker_id)}
+              </h3>
+              <dl className="data-brokers-letter">
+                <dt>Recipient</dt>
+                <dd>{d.reminder.recipient}</dd>
+                <dt>Subject</dt>
+                <dd>{d.reminder.subject}</dd>
+              </dl>
+              <pre className="data-brokers-body">{d.reminder.body}</pre>
+            </div>
+          ))}
+        </Card>
+      )}
       {[...retry.failed, ...retry.staleQueued].length > 0 && (
         <Card title="Not sent">
           <p>
@@ -170,10 +214,9 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           <ul>
             {[...retry.failed, ...retry.staleQueued].map((r) => (
               <li key={r.letter.id}>
+                <strong>{r.kind === "reminder" ? "Follow-up" : "Letter"}</strong>:{" "}
                 {memberName(r.letter.member_id)} to {brokerName(r.letter.broker_id)}:{" "}
-                {r.letter.state === "queued"
-                  ? "interrupted"
-                  : `failed (${r.error_code ?? "unknown"})`}{" "}
+                {r.letter.state === "queued" ? "interrupted" : `failed. ${codeText(r.error_code)}`}{" "}
                 <Button
                   variant="secondary"
                   onClick={() => setConfirm({ kind: "again", row: r })}
@@ -191,6 +234,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           <ul>
             {sentRows.map((l) => (
               <li key={l.id}>
+                <strong>{l.kind === "reminder" ? "Follow-up" : "Letter"}</strong>:{" "}
                 {memberName(l.member_id)} to {brokerName(l.broker_id)}, sent{" "}
                 {l.sent_at?.slice(0, 10)}, answer due {l.due_at?.slice(0, 10)}
               </li>
@@ -215,6 +259,19 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           </>
         }
         confirmLabel="Send letters"
+        onConfirm={() => void doConfirmed()}
+        onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm?.kind === "followups"}
+        title="Send follow-ups"
+        message={
+          <>
+            Send {dueNow.length} follow-up{dueNow.length === 1 ? "" : "s"} from{" "}
+            {connection?.address ?? "your account"} to: {followRecipients.join(", ")}
+          </>
+        }
+        confirmLabel="Send follow-ups"
         onConfirm={() => void doConfirmed()}
         onCancel={() => setConfirm(null)}
       />

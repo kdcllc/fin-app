@@ -7,13 +7,14 @@ import type { Database } from "../db";
 import { ValidationError } from "../errors";
 import type { LegalBasis } from "../data-broker-types";
 
+export type PrivacyLetterKind = "direct" | "reminder";
 export type PrivacyLetterState = "queued" | "sent" | "failed";
 
 export interface PrivacyLetter {
   id: number;
   member_id: number;
   broker_id: string;
-  kind: "direct";
+  kind: PrivacyLetterKind;
   recipient: string;
   subject: string;
   legal_basis: LegalBasis;
@@ -34,7 +35,11 @@ export interface PrivacyLetterInput {
   legal_basis: LegalBasis;
   law_state: string | null;
   state: PrivacyLetterState;
+  /** Defaults to `direct`. */
+  kind?: PrivacyLetterKind;
   error_code?: string | null;
+  /** When the row was queued (ISO, UTC); SQLite's clock when absent. */
+  queued_at?: string | null;
   sent_at?: string | null;
   due_at?: string | null;
   message_id?: string | null;
@@ -44,15 +49,49 @@ export interface PrivacyLettersRepo {
   list(): Promise<PrivacyLetter[]>;
   /** Record a letter as queued, sent or failed; updates the member and broker's existing row. */
   record(input: PrivacyLetterInput): Promise<PrivacyLetter>;
-  /** Letters sent on a local day ("YYYY-MM-DD"). */
+  /**
+   * Letters that count toward a local day's cap ("YYYY-MM-DD"): those sent that day, and those
+   * that failed with `send_unknown` (they may have gone out; their day is `queued_at`).
+   */
   sentCountOn(day: string): Promise<number>;
+  /**
+   * Batch claim: insert a `queued` row only when no row exists for member, broker and kind
+   * (never an upsert). False when the pair already has a row, whoever put it there.
+   */
+  claim(input: PrivacyLetterInput): Promise<boolean>;
+  /**
+   * Send-again claim: set row `id` to `queued` only while it is still in `expectedState` and not
+   * `sent`. False when another sender changed it first.
+   */
+  claimAgain(
+    id: number,
+    expectedState: PrivacyLetterState,
+    input: PrivacyLetterInput,
+  ): Promise<boolean>;
 }
 
 const COLUMNS =
   "id, member_id, broker_id, kind, recipient, subject, legal_basis, law_state, state, error_code, queued_at, sent_at, due_at, message_id";
 
+const KINDS: readonly string[] = ["direct", "reminder"];
 const STATES: readonly string[] = ["queued", "sent", "failed"];
 const BASES: readonly string[] = ["ccpa", "state_privacy_law", "voluntary"];
+
+const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
+
+function check(i: PrivacyLetterInput): void {
+  if (!STATES.includes(i.state)) throw new ValidationError("state: not an allowed value");
+  if (i.kind !== undefined && !KINDS.includes(i.kind)) {
+    throw new ValidationError("kind: not an allowed value");
+  }
+  if (!BASES.includes(i.legal_basis)) {
+    throw new ValidationError("legal_basis: not an allowed value");
+  }
+  if (i.broker_id.length === 0) throw new ValidationError("broker_id: must not be empty");
+  if (i.state === "sent" && !i.sent_at) {
+    throw new ValidationError("sent_at: required for a sent letter");
+  }
+}
 
 export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
   return {
@@ -61,19 +100,13 @@ export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
     },
 
     async record(i) {
-      if (!STATES.includes(i.state)) throw new ValidationError("state: not an allowed value");
-      if (!BASES.includes(i.legal_basis)) {
-        throw new ValidationError("legal_basis: not an allowed value");
-      }
-      if (i.broker_id.length === 0) throw new ValidationError("broker_id: must not be empty");
-      if (i.state === "sent" && !i.sent_at) {
-        throw new ValidationError("sent_at: required for a sent letter");
-      }
+      check(i);
+      const kind = i.kind ?? "direct";
       await db.execute(
         `INSERT INTO privacy_letters
            (member_id, broker_id, kind, recipient, subject, legal_basis, law_state, state,
-            error_code, sent_at, due_at, message_id)
-         VALUES (?, ?, 'direct', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            error_code, sent_at, due_at, message_id, queued_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, ${NOW_SQL}))
          ON CONFLICT(member_id, broker_id, kind) DO UPDATE SET
            recipient = excluded.recipient,
            subject = excluded.subject,
@@ -84,10 +117,11 @@ export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
            sent_at = excluded.sent_at,
            due_at = excluded.due_at,
            message_id = excluded.message_id,
-           queued_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`,
+           queued_at = excluded.queued_at`,
         [
           i.member_id,
           i.broker_id,
+          kind,
           i.recipient,
           i.subject,
           i.legal_basis,
@@ -97,21 +131,67 @@ export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
           i.sent_at ?? null,
           i.due_at ?? null,
           i.message_id ?? null,
+          i.queued_at ?? null,
         ],
       );
       const rows = await db.select<PrivacyLetter>(
         `SELECT ${COLUMNS} FROM privacy_letters
-          WHERE member_id = ? AND broker_id = ? AND kind = 'direct'`,
-        [i.member_id, i.broker_id],
+          WHERE member_id = ? AND broker_id = ? AND kind = ?`,
+        [i.member_id, i.broker_id, kind],
       );
       return rows[0];
+    },
+
+    async claim(i) {
+      check(i);
+      const r = await db.execute(
+        `INSERT INTO privacy_letters
+           (member_id, broker_id, kind, recipient, subject, legal_basis, law_state, state,
+            error_code, queued_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', NULL, COALESCE(?, ${NOW_SQL}))
+         ON CONFLICT(member_id, broker_id, kind) DO NOTHING`,
+        [
+          i.member_id,
+          i.broker_id,
+          i.kind ?? "direct",
+          i.recipient,
+          i.subject,
+          i.legal_basis,
+          i.law_state,
+          i.queued_at ?? null,
+        ],
+      );
+      return r.rowsAffected === 1;
+    },
+
+    async claimAgain(id, expectedState, i) {
+      check(i);
+      const r = await db.execute(
+        `UPDATE privacy_letters
+            SET recipient = ?, subject = ?, legal_basis = ?, law_state = ?, state = 'queued',
+                error_code = NULL, sent_at = NULL, due_at = NULL, message_id = NULL,
+                queued_at = COALESCE(?, ${NOW_SQL})
+          WHERE id = ? AND state = ? AND state <> 'sent'`,
+        [
+          i.recipient,
+          i.subject,
+          i.legal_basis,
+          i.law_state,
+          i.queued_at ?? null,
+          id,
+          expectedState,
+        ],
+      );
+      return r.rowsAffected === 1;
     },
 
     async sentCountOn(day) {
       const rows = await db.select<{ n: number }>(
         `SELECT COUNT(*) AS n FROM privacy_letters
-          WHERE state = 'sent' AND sent_at IS NOT NULL AND date(sent_at, 'localtime') = ?`,
-        [day],
+          WHERE (state = 'sent' AND sent_at IS NOT NULL AND date(sent_at, 'localtime') = ?)
+             OR (state = 'failed' AND error_code = 'send_unknown'
+                 AND date(queued_at, 'localtime') = ?)`,
+        [day, day],
       );
       return rows[0]?.n ?? 0;
     },
