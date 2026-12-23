@@ -140,6 +140,20 @@ describe("sendNextLetters", () => {
   });
 });
 
+it("two Send presses at once send each letter once", async () => {
+  await setUp(3);
+  const slow = async (m: LetterMessage) => {
+    calls.push(m);
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  const r = await Promise.allSettled([
+    sendNextLetters(t.repos, slow, NOW),
+    sendNextLetters(t.repos, slow, NOW),
+  ]);
+  const to = calls.map((c) => c.to[0]);
+  expect(new Set(to).size).toBe(to.length);
+  expect(r.filter((x) => x.status === "rejected")).toHaveLength(1);
+});
 async function setCapAndPreview(cap: number) {
   await setCap(cap);
   return nextLetters(t.repos, NOW());
