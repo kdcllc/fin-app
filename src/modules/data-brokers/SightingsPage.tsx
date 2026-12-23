@@ -258,6 +258,12 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
       {report !== null && report.sent.length > 0 && (
         <details className="data-brokers-sent" open>
           <summary>{`Searches sent to Tavily (${report.sent.length})`}</summary>
+          <p className="data-brokers-sent__note">
+            Returned is what Tavily sent back (up to 10 per search). Only results on a known data
+            broker&apos;s site count. Of those, a page is kept when it names the person (or shows
+            their street and city), unless the age on it is more than two years off or you marked it
+            Not this person. The same page found by several searches is listed once.
+          </p>
           <table className="ui-table" aria-label="Searches sent">
             <thead>
               <tr>
@@ -265,7 +271,13 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
                 <th scope="col">Search</th>
                 <th scope="col">Where</th>
                 <th scope="col" className="data-brokers-sent__num">
-                  Results
+                  Returned
+                </th>
+                <th scope="col" className="data-brokers-sent__num">
+                  On broker sites
+                </th>
+                <th scope="col" className="data-brokers-sent__num">
+                  Kept
                 </th>
               </tr>
             </thead>
@@ -280,6 +292,10 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
                   <td className="data-brokers-sent__num">
                     {q.results === null ? "Failed" : q.results}
                   </td>
+                  <td className="data-brokers-sent__num">
+                    {q.results === null ? "" : q.on_broker}
+                  </td>
+                  <td className="data-brokers-sent__num">{q.results === null ? "" : q.kept}</td>
                 </tr>
               ))}
             </tbody>

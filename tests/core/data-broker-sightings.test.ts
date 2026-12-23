@@ -393,6 +393,24 @@ describe("runSightings", () => {
     expect(await t.repos.privacySightings.list()).toEqual([]);
   });
 
+  it("counts, per search, what was returned, what was on a broker site and what was kept", async () => {
+    await setUp();
+    const r = recorder(() =>
+      ok([
+        FOUND, // broker site, named: kept
+        { url: `https://${SPOKEO}/people/zz-9002`, title: "Someone Else", content: "" }, // broker, not named
+        { url: "https://news.example.test/a", title: "Quinn Marlowe", content: "" }, // not a broker
+      ]),
+    );
+    const report = await runSightings(t.repos, r.port, NOW);
+    expect(report.sent[0]).toMatchObject({ results: 3, on_broker: 2, kept: 1 });
+    expect(report.sent.every((q) => q.results === 3 && q.on_broker === 2 && q.kept === 1)).toBe(
+      true,
+    );
+    // The same page found by every search is one listing.
+    expect(await t.repos.privacySightings.list()).toHaveLength(1);
+  });
+
   it("Not this person marks the listing, keeps it out of later passes, and Restore brings it back", async () => {
     const m = await setUp();
     await runSightings(t.repos, recorder(() => ok([FOUND])).port, new Date("2026-06-01T00:00:00Z"));

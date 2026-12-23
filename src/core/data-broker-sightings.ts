@@ -57,6 +57,10 @@ export interface SentQuery {
   domains: number;
   /** How many results the search returned (before matching), or null when it failed. */
   results: number | null;
+  /** Of those, how many were on a known data broker's site. */
+  on_broker: number;
+  /** Of those, how many matched the person and were kept (named on the page, age not off, not marked). */
+  kept: number;
 }
 
 export interface SightingsReport {
@@ -317,6 +321,15 @@ export function matchHit(
   return { brokerId, url, label, reason: signals.join(",") };
 }
 
+/** Whether a hit's address is on a catalog broker's site (before any matching). */
+function onBrokerSite(url: string): boolean {
+  try {
+    return brokerForHost(new URL(url).hostname, BROKER_CATALOG) !== null;
+  } catch {
+    return false;
+  }
+}
+
 let searching = false;
 
 function codeOf(e: unknown): string {
@@ -393,6 +406,8 @@ export async function runSightings(
           text: q.text,
           domains: q.includeDomains.length,
           results: null,
+          on_broker: 0,
+          kept: 0,
         };
         report.sent.push(sent);
         let result: SearchResult;
@@ -405,7 +420,9 @@ export async function runSightings(
         sent.results = result.results.length;
         for (const hit of result.results) {
           const m = matchHit(person, hit, BROKER_CATALOG, year);
+          if (onBrokerSite(hit.url)) sent.on_broker += 1;
           if (m === null || m.label === "not_me" || dismissed.has(m.url)) continue;
+          sent.kept += 1;
           const cur = best.get(m.url);
           if (!cur || RANK[m.label] > RANK[cur.label]) {
             best.set(m.url, m as MatchedHit & { label: SightingLabel });

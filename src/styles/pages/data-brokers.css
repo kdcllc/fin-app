@@ -116,3 +116,9 @@
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
+
+.data-brokers-sent__note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
