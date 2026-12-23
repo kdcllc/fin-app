@@ -114,9 +114,9 @@ const BLOCKS = new Set([
   "footer",
   "pre",
 ]);
-const HIDDEN_STYLE =
-  /display:none|visibility:hidden|(?:^|;)(?:font-size|opacity|max-height|width|height):(?:0+\.?0*|\.0+)[a-z%]*(?:!important)?(?:;|$)/;
-const TAG = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
+const SIZE_STYLE = /^(?:max-height|width|height)$/;
+const TAG =
+  /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)(?:[^>"']|"[^"]*"|'[^']*')*(?:["'][\s\S]*)?(?:>|$)/g;
 const ATTR = /([a-zA-Z_:][-\w:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 
 function attributesOf(src: string): Map<string, string> {
@@ -128,12 +128,84 @@ function attributesOf(src: string): Map<string, string> {
   return out;
 }
 
+/** A CSS colour as lowercase "#rrggbb" when it is white-like or a hex/rgb colour; else as written. */
+function colourOf(value: string): string {
+  const v = value.replace(/!important$/, "");
+  if (v === "white") return "#ffffff";
+  const hex3 = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(v);
+  if (hex3) return `#${hex3[1]}${hex3[1]}${hex3[2]}${hex3[2]}${hex3[3]}${hex3[3]}`;
+  const rgb = /^rgba?\((\d{1,3}),(\d{1,3}),(\d{1,3})(?:,[\d.]+)?\)$/.exec(v);
+  if (rgb) {
+    return (
+      "#" + [rgb[1], rgb[2], rgb[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("")
+    );
+  }
+  return v;
+}
+
+/** Whether a font-size value is at most one pixel (0, 1px, 0.5pt, 0em ...). */
+function tinyFont(value: string): boolean {
+  const m = /^([0-9]*\.?[0-9]+)(px|pt|em|rem|%|ex|ch|vw|vh|pc|cm|mm|in|q)?$/.exec(
+    value.replace(/!important$/, ""),
+  );
+  if (m === null) return false;
+  const n = Number(m[1]);
+  if (n === 0) return true;
+  const perUnit: Record<string, number> = {
+    px: 1,
+    pt: 4 / 3,
+    pc: 16,
+    em: 16,
+    rem: 16,
+    ex: 8,
+    ch: 8,
+    cm: 37.8,
+    mm: 3.78,
+    in: 96,
+    q: 0.945,
+  };
+  const px = perUnit[m[2] ?? "px"];
+  return px !== undefined && n * px <= 1;
+}
+
+function hiddenStyle(raw: string): boolean {
+  // CSS comments go first, so `display:/*x*/none` is read as `display:none`.
+  const style = raw
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+  const decl = new Map<string, string>();
+  for (const part of style.split(";")) {
+    const at = part.indexOf(":");
+    if (at > 0) decl.set(part.slice(0, at), part.slice(at + 1).replace(/!important$/, ""));
+  }
+  if (decl.get("display") === "none") return true;
+  const vis = decl.get("visibility");
+  if (vis === "hidden" || vis === "collapse") return true;
+  if (/^0*\.?0+$/.test(decl.get("opacity") ?? "x")) return true;
+  const size = decl.get("font-size");
+  if (size !== undefined && tinyFont(size)) return true;
+  for (const [prop, value] of decl) {
+    if (SIZE_STYLE.test(prop) && /^(?:0+\.?0*|\.0+)[a-z%]*$/.test(value)) return true;
+  }
+  const colour = decl.get("color");
+  if (colour !== undefined) {
+    const bg = decl.get("background-color") ?? decl.get("background");
+    const c = colourOf(colour);
+    if (bg === undefined) {
+      if (c === "#ffffff") return true;
+    } else if (colourOf(bg) === c) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isHiddenElement(attrs: Map<string, string>): boolean {
-  const style = (attrs.get("style") ?? "").replace(/\s+/g, "").toLowerCase();
   return (
     attrs.has("hidden") ||
     (attrs.get("aria-hidden") ?? "").trim().toLowerCase() === "true" ||
-    HIDDEN_STYLE.test(style)
+    hiddenStyle(attrs.get("style") ?? "")
   );
 }
 
@@ -141,11 +213,27 @@ interface HtmlRead {
   text: string;
   /** Visible anchors only: hidden elements, scripts and quoted history are dropped. */
   links: string[];
+  /** A tag had an unbalanced quote: the rest of the message is not reliably read. */
+  malformed: boolean;
 }
 
-function readHtml(html: string): HtmlRead {
+/** HTML with everything from an unclosed `<!--` on removed. */
+function cutUnclosedComment(html: string): string {
+  let pos = 0;
+  for (;;) {
+    const open = html.indexOf("<!--", pos);
+    if (open < 0) return html;
+    const close = html.indexOf("-->", open + 4);
+    if (close < 0) return html.slice(0, open);
+    pos = close + 3;
+  }
+}
+
+function readHtml(source: string): HtmlRead {
+  const html = cutUnclosedComment(source);
   let text = "";
   const links: string[] = [];
+  let malformed = false;
   const stack: { name: string; off: boolean }[] = [];
   const off = (): boolean => stack.some((e) => e.off);
   let last = 0;
@@ -153,7 +241,12 @@ function readHtml(html: string): HtmlRead {
   for (let m = TAG.exec(html); m !== null; m = TAG.exec(html)) {
     if (!off()) text += decodeEntities(html.slice(last, m.index));
     last = TAG.lastIndex;
-    if (m[2] === undefined) continue; // a comment
+    if (m[2] === undefined && m[5] === undefined) continue; // a comment
+    if (m[2] === undefined) {
+      // A tag with an unbalanced quote runs to the end of the text, hidden; no text, link or element from it.
+      malformed = true;
+      continue;
+    }
     const name = m[2].toLowerCase();
     if (m[1] === "/") {
       const at = stack.map((e) => e.name).lastIndexOf(name);
@@ -172,7 +265,7 @@ function readHtml(html: string): HtmlRead {
     if (!VOID.has(name) && !/\/\s*$/.test(m[3])) stack.push({ name, off: hidden });
   }
   if (!off()) text += decodeEntities(html.slice(last));
-  return { text, links };
+  return { text, links, malformed };
 }
 
 const QUOTE_HEADER = /^\s*on\b.{0,300}\bwrote:\s*$/i;
@@ -190,7 +283,9 @@ export function stripQuoted(text: string): string {
 }
 
 function bodyRead(message: Pick<InboxMessage, "body" | "bodyType">): HtmlRead {
-  return message.bodyType === "html" ? readHtml(message.body) : { text: message.body, links: [] };
+  return message.bodyType === "html"
+    ? readHtml(message.body)
+    : { text: message.body, links: [], malformed: false };
 }
 
 /**
@@ -320,7 +415,8 @@ function parseResults(raw: string): Results | null {
  * Whether the receiving server proved the sender: only the topmost `Authentication-Results`
  * header counts (Graph lists headers top first); `dmarc=pass` with `header.from` equal to the
  * From domain (on the broker's domain), `dkim=pass` with `header.d` on the broker's domain, or
- * `spf=pass` with `smtp.mailfrom` on the broker's domain. A missing or garbled header is false.
+ * `spf=pass` with `smtp.mailfrom` on the broker's domain. A missing or garbled header is false, and
+ * so is one that carries `compauth=fail` or `compauth=softfail`, whatever else passed.
  */
 export function authenticated(
   headers: readonly { name: string; value: string }[],
@@ -334,6 +430,11 @@ export function authenticated(
   if (top === undefined) return false;
   const results = parseResults(top.value);
   if (results === null) return false;
+  // Microsoft's composite verdict: a fail or softfail vetoes whatever else passed.
+  for (const [method, result, props] of results) {
+    const comp = method === "compauth" ? result : props.get("compauth");
+    if (comp === "fail" || comp === "softfail") return false;
+  }
   for (const [method, result, props] of results) {
     if (result !== "pass") continue;
     if (method === "dmarc" && props.get("header.from") === fromDomain) return true;
@@ -862,6 +963,8 @@ let modelCalls = 0;
 export interface ModelVerdict {
   category: PrivacyReplyCategory;
   decided_by: PrivacyReplyDecidedBy;
+  /** True when no verdict came because of an error, invalid output or a timeout. */
+  failed?: boolean;
 }
 
 /**
@@ -874,6 +977,7 @@ export async function modelCategory(
   subject = "",
 ): Promise<ModelVerdict> {
   const none: ModelVerdict = { category: "needs_review", decided_by: "none" };
+  const failed: ModelVerdict = { ...none, failed: true };
   if (model === null) return none;
   modelCalls += 1;
   const requestId = `broker-reply-${modelCalls}`;
@@ -910,17 +1014,17 @@ export async function modelCategory(
     const got = await Promise.race([call, timeout]);
     if (got === "timeout") {
       await model.provider.cancel(requestId).catch(() => undefined);
-      return none;
+      return failed;
     }
     const parsed: unknown = JSON.parse(got.message.content);
     const label = (parsed as { category?: unknown } | null)?.category;
     if (typeof label !== "string" || !(MODEL_LABELS as readonly string[]).includes(label)) {
-      return none;
+      return failed;
     }
     if (label === "unknown") return none;
     return { category: label as PrivacyReplyCategory, decided_by: "model" };
   } catch {
-    return none;
+    return failed;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -1062,6 +1166,10 @@ export interface CheckReport {
   truncated: number;
   /** The list stopped at its cap; check again to read the rest. */
   more: boolean;
+  /** Model calls attempted. */
+  modelCalls: number;
+  /** Model calls that gave no verdict because of an error, invalid output or a timeout. */
+  modelFailed: number;
 }
 
 let checking = false;
@@ -1098,6 +1206,8 @@ export async function checkReplies(
       needsReview: 0,
       truncated: 0,
       more,
+      modelCalls: 0,
+      modelFailed: 0,
     };
     let newest: string | null = null;
     for (const m of messages) {
@@ -1117,12 +1227,20 @@ export async function checkReplies(
       const proved = authenticated(m.headers, m.fromAddress, broker);
       let category: PrivacyReplyCategory;
       let decidedBy: PrivacyReplyDecidedBy;
-      const byRules = ruleCategory(m.subject, text, m.headers);
-      if (byRules !== null) {
+      // An unbalanced-quote tag or no visible text: no rules verdict and no model call.
+      const unreadable = bodyRead(m).malformed || text.trim() === "";
+      const byRules = unreadable ? null : ruleCategory(m.subject, text, m.headers);
+      if (unreadable) {
+        category = "needs_review";
+        decidedBy = "none";
+      } else if (byRules !== null) {
         category = byRules;
         decidedBy = "rules";
       } else {
-        ({ category, decided_by: decidedBy } = await modelCategory(model, text, m.subject));
+        const verdict = await modelCategory(model, text, m.subject);
+        ({ category, decided_by: decidedBy } = verdict);
+        if (model !== null) report.modelCalls += 1;
+        if (verdict.failed === true) report.modelFailed += 1;
       }
       const link =
         category === "confirm_link"

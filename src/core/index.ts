@@ -88,6 +88,7 @@ import {
   createPrivacySettingsRepo,
   type PrivacySettingsRepo,
 } from "./repositories/privacy-settings";
+import { createPrivacyImportsRepo, type PrivacyImportsRepo } from "./repositories/privacy-imports";
 import { createPrivacyLettersRepo, type PrivacyLettersRepo } from "./repositories/privacy-letters";
 import { createPrivacyRepliesRepo, type PrivacyRepliesRepo } from "./repositories/privacy-replies";
 import {
@@ -416,7 +417,13 @@ export type {
 } from "./repositories/privacy-members";
 export type { PrivacySettings, PrivacySettingsRepo } from "./repositories/privacy-settings";
 export type {
+  PrivacyImport,
+  PrivacyImportInput,
+  PrivacyImportsRepo,
+} from "./repositories/privacy-imports";
+export type {
   PrivacyLetter,
+  PrivacyLetterImport,
   PrivacyLetterInput,
   PrivacyLetterKind,
   PrivacyLetterState,
@@ -496,6 +503,21 @@ export {
   type SightingLabel,
   type SightingStatus,
 } from "./repositories/privacy-sightings";
+export {
+  applyImport,
+  planImport,
+  readSourceExport,
+  type ConflictChoice,
+  type ImportChoices,
+  type ImportPlan,
+  type ImportResult,
+  type NotImportedItem,
+  type ParsedExport,
+  type PlannedLetter,
+  type PlannedPerson,
+  type PlannedSettings,
+  type SourceExport,
+} from "./data-broker-import";
 export { CONSENTS } from "./data-broker-types";
 export type {
   Address as DataBrokerAddress,
@@ -1108,6 +1130,7 @@ export interface Repositories {
   privacyMembers: PrivacyMembersRepo;
   privacySettings: PrivacySettingsRepo;
   privacyLetters: PrivacyLettersRepo;
+  privacyImports: PrivacyImportsRepo;
   privacyReplies: PrivacyRepliesRepo;
   privacyOutlook: PrivacyOutlookRepo;
   privacySightings: PrivacySightingsRepo;
@@ -1172,6 +1195,7 @@ export function createRepositories(db: Database): Repositories {
       privacyMembers: createPrivacyMembersRepo(database),
       privacySettings: createPrivacySettingsRepo(database),
       privacyLetters: createPrivacyLettersRepo(database),
+      privacyImports: createPrivacyImportsRepo(database),
       privacyReplies: createPrivacyRepliesRepo(database),
       privacyOutlook: createPrivacyOutlookRepo(database),
       privacySightings: createPrivacySightingsRepo(database),

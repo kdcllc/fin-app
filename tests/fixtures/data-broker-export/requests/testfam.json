@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "household_id": "testfam",
+  "inbox_read_at": "2026-02-01T00:00:00Z",
+  "threads": [
+    {"key": "aaaaaaaaaaaaaaaa", "person_id": "alex-t", "broker_id": "spokeo", "kind": "direct", "state": "sent",
+     "sent_at": "2026-01-10T12:00:00Z", "due_at": "2026-02-09T12:00:00Z", "legal_basis": null, "law_state": null,
+     "epoch": 1, "listing_url": "https://spokeo.example/x", "reply_keys": ["k1"],
+     "messages": [
+       {"id": "m1", "kind": "direct", "epoch": 1, "reserved_at": "2026-01-10T12:00:00Z", "status": "sent"},
+       {"id": "m2", "kind": "reminder", "epoch": 1, "reserved_at": "2026-02-12T12:00:00Z", "status": "sent", "done_at": "2026-02-12T12:05:00Z"},
+       {"id": "m3", "kind": "reminder", "epoch": 0, "reserved_at": "2026-01-01T12:00:00Z", "status": "sent"},
+       {"id": "m4", "kind": "answer_id", "epoch": 1, "reserved_at": "2026-02-13T12:00:00Z", "status": "sent"},
+       {"id": "m5", "kind": "direct", "epoch": 0, "reserved_at": "2025-12-01T12:00:00Z", "status": "sent"}
+     ]},
+    {"key": "bbbbbbbbbbbbbbbb", "person_id": "alex-t", "broker_id": "whitepages", "kind": "listing", "state": "sent",
+     "sent_at": "2026-01-20T12:00:00Z", "messages": []},
+    {"key": "cccccccccccccccc", "person_id": "alex-t", "broker_id": "whitepages", "kind": "listing", "state": "sent",
+     "sent_at": "2026-01-05T12:00:00Z", "messages": []},
+    {"key": "dddddddddddddddd", "person_id": "alex-t", "broker_id": "radaris", "kind": "direct", "state": "sent",
+     "sent_at": "2026-01-06T12:00:00Z", "messages": []},
+    {"key": "eeeeeeeeeeeeeeee", "person_id": "alex-t", "broker_id": "nobroker", "kind": "direct", "state": "sent",
+     "sent_at": "2026-01-06T12:00:00Z", "messages": []},
+    {"key": "ffffffffffffffff", "person_id": "cy-t", "broker_id": "spokeo", "kind": "direct", "state": "confirmed",
+     "sent_at": "2026-01-08T12:00:00Z", "closed_at": "2026-01-25T12:00:00Z", "messages": []},
+    {"key": "0000000000000001", "person_id": "bea-t", "broker_id": "spokeo", "kind": "direct", "state": "sent",
+     "sent_at": "2026-01-08T12:00:00Z", "messages": []},
+    {"key": "0000000000000002", "person_id": "cy-t", "broker_id": "whitepages", "kind": "direct", "state": "sent",
+     "messages": []}
+  ]
+}

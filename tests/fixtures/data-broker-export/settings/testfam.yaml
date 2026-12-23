@@ -1,0 +1,8 @@
+household_id: testfam
+schedule: weekly
+sending_requested: false
+search_requested: true
+last_cycle_exit: 0
+disabled_brokers: [whitepages, no-such-broker]
+letter_intro: Thank you for your help.
+letter_closing: See http://bad.example/x

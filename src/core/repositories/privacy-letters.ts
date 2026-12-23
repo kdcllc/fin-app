@@ -25,6 +25,10 @@ export interface PrivacyLetter {
   sent_at: string | null;
   due_at: string | null;
   message_id: string | null;
+  /** When the request was closed (set for an imported letter whose thread ended); else null. */
+  closed_at: string | null;
+  /** True for a letter that came from an import: never sent by this app. */
+  imported: boolean;
 }
 
 export interface PrivacyLetterInput {
@@ -45,6 +49,19 @@ export interface PrivacyLetterInput {
   message_id?: string | null;
 }
 
+export interface PrivacyLetterImport {
+  member_id: number;
+  broker_id: string;
+  kind: PrivacyLetterKind;
+  recipient: string;
+  subject: string;
+  legal_basis: LegalBasis;
+  law_state: string | null;
+  sent_at: string;
+  due_at: string | null;
+  closed_at: string | null;
+}
+
 export interface PrivacyLettersRepo {
   list(): Promise<PrivacyLetter[]>;
   /** Record a letter as queued, sent or failed; updates the member and broker's existing row. */
@@ -54,6 +71,11 @@ export interface PrivacyLettersRepo {
    * that failed with `send_unknown` (they may have gone out; their day is `queued_at`).
    */
   sentCountOn(day: string): Promise<number>;
+  /**
+   * Insert a letter that was sent elsewhere (an import): state `sent`, `imported` set, never an
+   * upsert. False when the member, broker and kind already have a row.
+   */
+  recordImported(input: PrivacyLetterImport): Promise<boolean>;
   /**
    * Batch claim: insert a `queued` row only when no row exists for member, broker and kind
    * (never an upsert). False when the pair already has a row, whoever put it there.
@@ -71,7 +93,7 @@ export interface PrivacyLettersRepo {
 }
 
 const COLUMNS =
-  "id, member_id, broker_id, kind, recipient, subject, legal_basis, law_state, state, error_code, queued_at, sent_at, due_at, message_id";
+  "id, member_id, broker_id, kind, recipient, subject, legal_basis, law_state, state, error_code, queued_at, sent_at, due_at, message_id, closed_at, imported";
 
 const KINDS: readonly string[] = ["direct", "reminder"];
 const STATES: readonly string[] = ["queued", "sent", "failed"];
@@ -93,10 +115,47 @@ function check(i: PrivacyLetterInput): void {
   }
 }
 
+interface LetterRow extends Omit<PrivacyLetter, "imported"> {
+  imported: number;
+}
+
+const toLetter = (r: LetterRow): PrivacyLetter => ({ ...r, imported: r.imported === 1 });
+
 export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
   return {
-    list() {
-      return db.select<PrivacyLetter>(`SELECT ${COLUMNS} FROM privacy_letters ORDER BY id`);
+    async list() {
+      const rows = await db.select<LetterRow>(`SELECT ${COLUMNS} FROM privacy_letters ORDER BY id`);
+      return rows.map(toLetter);
+    },
+
+    async recordImported(i) {
+      if (!KINDS.includes(i.kind)) throw new ValidationError("kind: not an allowed value");
+      if (!BASES.includes(i.legal_basis)) {
+        throw new ValidationError("legal_basis: not an allowed value");
+      }
+      if (i.broker_id.length === 0) throw new ValidationError("broker_id: must not be empty");
+      if (!i.sent_at) throw new ValidationError("sent_at: required for a sent letter");
+      const r = await db.execute(
+        `INSERT INTO privacy_letters
+           (member_id, broker_id, kind, recipient, subject, legal_basis, law_state, state,
+            sent_at, due_at, queued_at, closed_at, imported)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, 1)
+         ON CONFLICT(member_id, broker_id, kind) DO NOTHING`,
+        [
+          i.member_id,
+          i.broker_id,
+          i.kind,
+          i.recipient,
+          i.subject,
+          i.legal_basis,
+          i.law_state,
+          i.sent_at,
+          i.due_at,
+          i.sent_at,
+          i.closed_at,
+        ],
+      );
+      return r.rowsAffected === 1;
     },
 
     async record(i) {
@@ -134,12 +193,12 @@ export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
           i.queued_at ?? null,
         ],
       );
-      const rows = await db.select<PrivacyLetter>(
+      const rows = await db.select<LetterRow>(
         `SELECT ${COLUMNS} FROM privacy_letters
           WHERE member_id = ? AND broker_id = ? AND kind = ?`,
         [i.member_id, i.broker_id, kind],
       );
-      return rows[0];
+      return toLetter(rows[0]);
     },
 
     async claim(i) {
