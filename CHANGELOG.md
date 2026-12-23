@@ -3,6 +3,27 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.42.0] - 2026-12-23
+
+### What's new
+
+- **Save to share in the sidebar.** For a shared book, the save status and **Save to share** sit at the bottom of the sidebar instead of a strip across the top of every page. Warnings that stop saving (read-only, another computer took over, a conflict, the shared folder can't be reached) still show at the top.
+- **Invoices in their own tab.** Clicking an invoice in **All invoices** opens it in its own tab, like an account register, so the list keeps its filters. The invoice's **Lines** table now ends with the total quantity and amount.
+- **Invoice numbers that follow yours.** In **Business settings → Invoices & estimates**, **Match my existing invoice numbers** works out the number pattern from your most recent invoice number and its date, and carries on counting from it. **What the tokens mean** explains each part of a pattern.
+- **Email templates as a list.** The **Email** tab lists the invoice, reminder and estimate emails. Double-click one to edit it with a preview filled with sample values, and insert placeholders with a click.
+- **Send as an Outlook alias, and test the connection.** Both Outlook connections (Business and Data brokers) can send from an alias of the signed-in account. **Test connection** checks the sign-in without sending, and **Send test email** can go to any address you type.
+- **Receipts edit in a window.** Clicking a receipt (or **Edit**) opens it over the list, so you no longer scroll past a whole year of receipts.
+- **Clearer business categories.** Business reports name categories without the leading "Expenses:". The category form and the help explain that a category counts for a business only when its **Purpose** is that business.
+- **Settings sections down the side.** Settings lists its sections on the left, so every section stays in view, Data brokers included.
+- **Sightings search more.** Sightings also search a person's other names (one search each, by name and state) and add a search worded like a people-search listing. A page on a site that is not on fin-app's broker list is shown as **Unlisted site (possible data broker)** when the search result's title and snippet name the person and read like a people-search listing. After **Search now**, **Searches sent to Tavily** lists every search with what came back, what was on broker sites and what was kept.
+- **Not this person.** A wrong sighting can be marked **Not this person**: it moves to a list under the person, later searches skip it, and **Restore** brings it back.
+- **Turn off or delete Data brokers.** **Settings → Data brokers** can turn the module off (its pages are hidden, nothing is deleted) or delete all of its data after a backup.
+- **Family addresses typed your way.** An address can be written without commas and with the state as a code or a full name, for example 42 Birch Lane Oakmere WA 99999.
+
+### Upgrade note
+
+- Your book upgrades to schema 43: it adds an optional "send as" address to the Outlook connections and a table for sightings marked Not this person; existing data is kept. Sightings now also send each person's other names to Tavily; the notice in **Settings → Data brokers** says so.
+
 ## [0.41.0] - 2026-12-23
 
 ### What's new
