@@ -3,6 +3,13 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.42.1] - 2026-12-24
+
+### Improvements
+
+- **Help for the Ubuntu store copy.** A new help topic, **The Ubuntu store copy**, lists the three permissions the store copy keeps off (the password store, USB and other drives, and locking an encrypted book when the computer sleeps), how to turn each one on in App Center or a terminal, and how to update now. The message about a missing password store and the store note under **Check for updates** in **Settings** now point to this topic instead of showing the commands.
+- **Plainer store listing.** The Ubuntu store description now says what fin-app does, and leaves the commands to the help topic.
+
 ## [0.42.0] - 2026-12-23
 
 ### What's new

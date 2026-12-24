@@ -46,6 +46,47 @@ export const START_TOPICS: readonly HelpTopic[] = [
     page: { id: "dashboard", label: "Dashboard" },
   },
   {
+    id: "ubuntu-store",
+    title: "The Ubuntu store copy",
+    section: "Start",
+    summary: "Turn on the permissions the store copy keeps off, and update it.",
+    keywords: [
+      "ubuntu",
+      "snap",
+      "store",
+      "permission",
+      "keyring",
+      "password store",
+      "usb",
+      "update",
+    ],
+    body: [
+      {
+        kind: "text",
+        text: "The copy of fin-app from the Ubuntu store runs in a sandbox. Three permissions are off until you turn them on. Turn each one on in **App Center**: open fin-app there and go to **Permissions**. Or run the command below in a terminal.",
+      },
+      {
+        kind: "list",
+        items: [
+          "To keep sign-ins, API keys and the key of an encrypted book in the computer's password store: **sudo snap connect fin-app:password-manager-service**",
+          "To open books and statements on USB and other drives: **sudo snap connect fin-app:removable-media**",
+          "To lock an encrypted book when the computer sleeps: **sudo snap connect fin-app:login-session-observe**",
+        ],
+      },
+      {
+        kind: "text",
+        text: "Restart fin-app after you turn a permission on.",
+      },
+      { kind: "heading", text: "Updates" },
+      {
+        kind: "text",
+        text: "The store updates its copy for you, so **Check for updates** in **Settings** does not install anything. To update now, run **sudo snap refresh fin-app** in a terminal.",
+      },
+    ],
+    related: ["getting-started", "backup-shared"],
+    page: { id: "settings", label: "Settings" },
+  },
+  {
     id: "accounts-and-categories",
     title: "Accounts and categories",
     section: "Start",

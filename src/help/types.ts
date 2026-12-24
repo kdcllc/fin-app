@@ -2,6 +2,7 @@
 
 export const HELP_TOPIC_IDS = [
   "getting-started",
+  "ubuntu-store",
   "accounts-and-categories",
   "import-overview",
   "import-statement",

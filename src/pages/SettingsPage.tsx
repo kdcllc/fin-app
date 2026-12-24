@@ -33,6 +33,7 @@ import {
   type TabItem,
 } from "../components";
 import { tabId } from "../components/tab-ids";
+import { HelpLink } from "../help";
 import { AiSettingsSection } from "./AiSettingsSection";
 import type { Repositories } from "../core";
 import { ModuleSlot } from "../modules/ModuleSlot";
@@ -743,8 +744,8 @@ export function SettingsPage({
 
                   {updateCheckResult?.status === "store-managed" && (
                     <InlineAlert tone="info">
-                      This copy came from the Ubuntu store, which updates it for you. To update now,
-                      run <code>sudo snap refresh fin-app</code>.
+                      This copy came from the Ubuntu store, which updates it for you.{" "}
+                      <HelpLink topic="ubuntu-store" label="How to update now" />
                     </InlineAlert>
                   )}
 

@@ -7,23 +7,14 @@ base: core24
 adopt-info: fin-app
 summary: Local-first personal and small-business bookkeeping
 description: |
-  fin-app keeps your accounts, bills, invoices and investments in a book file on your own
-  computer. It is a bookkeeping app: it holds no funds, makes no payments and is not a
-  crypto wallet.
+  fin-app is a double-entry bookkeeping app for households and small businesses.
+  Your accounts, bills, invoices and investment records stay in a book file on your
+  own computer. It does not connect to banks or move money.
 
-  Three permissions are off until you turn them on:
-
-  Keep sign-ins, API keys and the key of an encrypted book in your password store:
-
-      sudo snap connect fin-app:password-manager-service
-
-  Open books and statements on USB and other drives:
-
-      sudo snap connect fin-app:removable-media
-
-  Lock an encrypted book when the computer sleeps:
-
-      sudo snap connect fin-app:login-session-observe
+  Some optional features need a permission that is off by default: the system
+  keyring (password-manager-service), files on USB drives (removable-media) and
+  locking the book when the computer sleeps (login-session-observe). Grant them in
+  the Ubuntu Software or App Center permissions page for fin-app.
 license: MIT
 website: https://kdcllc.github.io/fin-app/
 source-code: https://github.com/kdcllc/fin-app
