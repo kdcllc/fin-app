@@ -486,7 +486,14 @@ export {
   type SendLetter,
   type SendReport,
 } from "./data-broker-send";
-export { BROKER_CATALOG, defaultOffIds, brokersOff } from "./data-broker-catalog";
+export {
+  activeCatalog,
+  BROKER_CATALOG,
+  brokersOff,
+  defaultOffIds,
+  loadActiveCatalog,
+  unregisteredIds,
+} from "./data-broker-catalog";
 export {
   applyCatalogRefresh,
   CATALOG_SOURCE_URL,

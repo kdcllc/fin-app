@@ -3,7 +3,13 @@
  * ones can be sent again. Reads repositories only; no SQL. A letter's recipient comes only
  * from the catalog (`channelFor`), never from user input or a reply.
  */
-import { BROKER_CATALOG, brokersOff, defaultOffIds } from "./data-broker-catalog";
+import {
+  activeCatalog,
+  brokersOff,
+  defaultOffIds,
+  loadActiveCatalog,
+  unregisteredIds,
+} from "./data-broker-catalog";
 import {
   channelFor,
   checkWording,
@@ -85,13 +91,17 @@ export function bookHousehold(
   };
 }
 
-/** Brokers that are on and reachable by email. */
+/** Brokers that are on and reachable by email; brokers no longer registered get no new letter. */
 export function emailBrokersOn(settings: PrivacySettings): Broker[] {
+  const catalog = activeCatalog();
+  const gone = unregisteredIds();
   const optIns = settings.include_default_off
-    ? [...defaultOffIds(BROKER_CATALOG)]
+    ? [...defaultOffIds(catalog)]
     : settings.enabled_brokers;
-  const off = brokersOff(BROKER_CATALOG, settings.disabled_brokers, optIns);
-  return BROKER_CATALOG.filter((b) => !off.has(b.id) && channelFor(b).channel === "email");
+  const off = brokersOff(catalog, settings.disabled_brokers, optIns);
+  return catalog.filter(
+    (b) => !off.has(b.id) && !gone.has(b.id) && channelFor(b).channel === "email",
+  );
 }
 
 /** The local calendar day of an instant as "YYYY-MM-DD". */
@@ -113,6 +123,7 @@ export function dueAtFor(sentAt: string, lawState: string | null): string {
 
 /** The letters the next send would make, capped by what is left of today's allowance. */
 export async function nextLetters(repos: Repositories, now: Date): Promise<NextLetters> {
+  await loadActiveCatalog(repos);
   const settings = await repos.privacySettings.get();
   if (settings.residence_state === null) return { letters: [], needsResidenceState: true };
   const members = await repos.privacyMembers.list();
@@ -156,6 +167,7 @@ export async function retryableLetters(
   repos: Repositories,
   sendRunning = false,
 ): Promise<RetryableLetters> {
+  await loadActiveCatalog(repos);
   const rows = await repos.privacyLetters.list();
   const wrap = (letter: PrivacyLetter): RetryableLetter => ({
     letter,
@@ -199,11 +211,12 @@ export async function composeReminder(
   direct: PrivacyLetter,
   now: Date,
 ): Promise<QueuedLetter | null> {
+  await loadActiveCatalog(repos);
   const facts = threadFactsOf(direct);
   if (facts === null) return null;
   const settings = await repos.privacySettings.get();
   if (settings.residence_state === null) return null;
-  const broker = BROKER_CATALOG.find((b) => b.id === direct.broker_id);
+  const broker = activeCatalog().find((b) => b.id === direct.broker_id);
   if (broker === undefined) return null;
   const members = await repos.privacyMembers.list();
   const member = members.find((m) => m.id === direct.member_id);
