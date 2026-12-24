@@ -34,16 +34,27 @@ import {
   type Payee,
   type PaymentSort,
   type PaymentStatus,
+  type DueBill,
   type Repositories,
 } from "../core";
 import { useAccountChangeSync } from "../account-changes";
 import { useBookReadOnly } from "../book-access";
-import { EditTransactionDialog } from "./transactions/EditTransactionDialog";
+import {
+  EditTransactionDialog,
+  type NewPaymentPrefill,
+} from "./transactions/EditTransactionDialog";
 import { MoveSelectionBar } from "./categories/MoveSelectionBar";
+import { BillMonthPanel } from "./bills/BillMonthPanel";
+import { BillsToPay } from "./bills/BillsToPay";
+import { useBillsToPay } from "./bills/bills-to-pay-data";
+import { centsToInputText, todayIso } from "./bills/bill-ui-helpers";
+import type { OpenPage } from "../modules/types";
 import { useCategoryMove } from "./categories/useCategoryMove";
 
 interface PaymentsPageProps {
   repos: Repositories;
+  /** Opens another page (the Bills Grid, to upload a bill's file). */
+  onOpenPage?: OpenPage;
 }
 
 function toUiErrorMessage(error: unknown): string {
@@ -88,7 +99,14 @@ function toOptionalId(text: string): number | null {
   return Number.isInteger(id) ? id : null;
 }
 
-export function PaymentsPage({ repos }: PaymentsPageProps) {
+export function PaymentsPage({ repos, onOpenPage }: PaymentsPageProps) {
+  const hasBills = Boolean((repos as { bills?: Repositories["bills"] }).bills);
+  /** The bill opened from "Bills to pay"; its dialog offers Find payment. */
+  const [openBill, setOpenBill] = useState<{ bill: DueBill; billId: number } | null>(null);
+  const [toPayVersion, setToPayVersion] = useState(0);
+  const toPay = useBillsToPay(repos, toPayVersion);
+  /** Values for the quick-add dialog when it was opened from a recurring bill. */
+  const [prefill, setPrefill] = useState<NewPaymentPrefill | undefined>(undefined);
   const [loadState, setLoadState] = useState<"loading" | "idle">("loading");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -172,6 +190,7 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
   const handleOpenQuickAdd = useCallback(() => {
     setError(null);
     setStatus(null);
+    setPrefill(undefined);
     if (!readOnly) setDialogFor(null);
   }, [readOnly]);
 
@@ -304,6 +323,8 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
     setDialogFor(undefined);
     notifyAccountChange();
     setStatus(wasNew ? "Payment saved." : "Payment updated.");
+    setPrefill(undefined);
+    setToPayVersion((v) => v + 1);
     void reloadAll();
   }
 
@@ -439,6 +460,24 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
         }
       />
 
+      <BillsToPay
+        data={toPay}
+        billActionLabel="Find payment"
+        onOpenBill={(bill) => setOpenBill({ bill, billId: bill.bill_id })}
+        onRecordPayment={(item) => {
+          if (readOnly) return;
+          setError(null);
+          setStatus(null);
+          const today = todayIso();
+          setPrefill({
+            payeeName: item.payee_name,
+            amountText: centsToInputText(item.left_cents),
+            date: today.slice(0, 7) === item.period ? today : item.due_date,
+          });
+          setDialogFor(null);
+        }}
+      />
+
       <Toast message={status} onDismiss={() => setStatus(null)} />
       {error && (
         <InlineAlert tone="error" onDismiss={() => setError(null)}>
@@ -543,7 +582,11 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
           repos={repos}
           transactionId={dialogFor}
           requirePayee
-          onClose={() => setDialogFor(undefined)}
+          initialPayment={dialogFor === null ? prefill : undefined}
+          onClose={() => {
+            setDialogFor(undefined);
+            setPrefill(undefined);
+          }}
           onSaved={handleDialogSaved}
         />
       )}
@@ -558,6 +601,38 @@ export function PaymentsPage({ repos }: PaymentsPageProps) {
         }}
         onCancel={() => setPendingDelete(null)}
       />
+      {hasBills && openBill && (
+        <BillMonthPanel
+          key={openBill.billId}
+          repos={repos}
+          payeeId={openBill.bill.payee_id}
+          payeeName={openBill.bill.payee_name}
+          year={Number(openBill.bill.period.slice(0, 4))}
+          month={Number(openBill.bill.period.slice(5, 7))}
+          billId={openBill.billId}
+          onChanged={() => {
+            setToPayVersion((v) => v + 1);
+            void reloadAll();
+          }}
+          onNotice={(message) => setStatus(message)}
+          onUpload={(billId) => {
+            const { bill } = openBill;
+            setOpenBill(null);
+            onOpenPage?.("bills", {
+              openBill: {
+                billId: billId ?? bill.bill_id,
+                payeeId: bill.payee_id,
+                payeeName: bill.payee_name,
+                period: bill.period,
+              },
+            });
+          }}
+          onOpenBill={(billId) => setOpenBill({ ...openBill, billId })}
+          onPaymentLinked={(billId) => setOpenBill({ ...openBill, billId })}
+          onBillDeleted={() => setOpenBill(null)}
+          onClose={() => setOpenBill(null)}
+        />
+      )}
     </section>
   );
 }
