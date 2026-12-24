@@ -170,7 +170,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
           "Pick the **Metal** and **Form**, and type the **Fineness** as 0.9999 or 999.9. Give the **Fine weight** (the pure metal in one piece) in troy ounces or grams. If you only know the **Gross weight (optional)**, fin-app works the fine weight out from it and the fineness. The optional **Series**, **Mint**, **Country** and **Year** tell similar pieces apart.",
           "Click **Add location** for each place you keep metal: a home safe, a bank box or a depository. Each place has its own **Cash** account.",
           "Click **Set spot** to type a spot price per troy ounce for a date. When live prices are on, the spot prices also come from goldprice.dev; a price you type wins over a live price for the same date.",
-          "Click **Buy**. Pick the **Product**, **Kept at**, **Pieces** and **Total price**, and **Paid from** another account if the money came from one. The buy is a normal transaction.",
+          "Click **Record purchase**, at the top of **Metals** or on a product's row under **Products**. Pick the **Product**, **Kept at**, **Pieces** and **Total price** (what you paid), and **Paid from** another account if the money came from one. The buy is a normal transaction.",
           "To move pieces to another place, click **Move** on their row. A move is not a sale: the pieces keep their date and cost, and no gain or income is recorded.",
         ],
       },

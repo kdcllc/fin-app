@@ -241,7 +241,9 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
           symbol: textOrNull(symbol),
           collectible,
         });
-        onSaved(`${shownName.trim()} added.`);
+        onSaved(
+          `${shownName.trim()} added. Click Record purchase on its row to enter what you paid.`,
+        );
       }
     } catch (e) {
       setError(errorText(e));
