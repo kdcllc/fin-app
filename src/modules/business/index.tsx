@@ -70,7 +70,7 @@ export const businessModule: AppModule = {
     if (repos.businesses === undefined) return false;
     return (await countActiveBusinesses(repos)) > 0;
   },
-  dashboardCards: [{ id: "receivables", component: ReceivablesCard }],
+  dashboardCards: [{ id: "receivables", label: "Receivables", component: ReceivablesCard }],
   settingsSections: [
     { id: "settings-business", label: "Business", component: BusinessSettingsCard },
   ],

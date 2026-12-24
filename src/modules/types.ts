@@ -48,6 +48,10 @@ export interface ModuleSettingsSection {
 
 export interface ModuleCard {
   id: string;
+  /** Name shown when arranging the Dashboard; default: the id in words. */
+  label?: string;
+  /** Hidden on the Dashboard until the user adds it. */
+  defaultHidden?: boolean;
   component: ComponentType<ModuleSlotProps>;
 }
 

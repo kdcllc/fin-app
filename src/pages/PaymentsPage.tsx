@@ -55,6 +55,20 @@ interface PaymentsPageProps {
   repos: Repositories;
   /** Opens another page (the Bills Grid, to upload a bill's file). */
   onOpenPage?: OpenPage;
+  /** Page params; `recordPayment` opens quick add filled in (from the Dashboard's Bills to pay). */
+  params?: { recordPayment?: unknown } | null;
+}
+
+function prefillFromParams(params: PaymentsPageProps["params"]): NewPaymentPrefill | undefined {
+  const raw = params?.recordPayment;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.payeeName !== "string" || o.payeeName.trim() === "") return undefined;
+  return {
+    payeeName: o.payeeName,
+    amountText: typeof o.amountText === "string" ? o.amountText : undefined,
+    date: typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : undefined,
+  };
 }
 
 function toUiErrorMessage(error: unknown): string {
@@ -99,14 +113,16 @@ function toOptionalId(text: string): number | null {
   return Number.isInteger(id) ? id : null;
 }
 
-export function PaymentsPage({ repos, onOpenPage }: PaymentsPageProps) {
+export function PaymentsPage({ repos, onOpenPage, params = null }: PaymentsPageProps) {
   const hasBills = Boolean((repos as { bills?: Repositories["bills"] }).bills);
   /** The bill opened from "Bills to pay"; its dialog offers Find payment. */
   const [openBill, setOpenBill] = useState<{ bill: DueBill; billId: number } | null>(null);
   const [toPayVersion, setToPayVersion] = useState(0);
   const toPay = useBillsToPay(repos, toPayVersion);
   /** Values for the quick-add dialog when it was opened from a recurring bill. */
-  const [prefill, setPrefill] = useState<NewPaymentPrefill | undefined>(undefined);
+  const [prefill, setPrefill] = useState<NewPaymentPrefill | undefined>(() =>
+    prefillFromParams(params),
+  );
   const [loadState, setLoadState] = useState<"loading" | "idle">("loading");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -128,7 +144,18 @@ export function PaymentsPage({ repos, onOpenPage }: PaymentsPageProps) {
   const [pendingDelete, setPendingDelete] = useState<Payment | null>(null);
 
   /** The dialog: a payment id to edit, `null` for a new payment, `undefined` when closed. */
-  const [dialogFor, setDialogFor] = useState<number | null | undefined>(undefined);
+  const [dialogFor, setDialogFor] = useState<number | null | undefined>(() =>
+    prefillFromParams(params) === undefined ? undefined : null,
+  );
+  const [seenParams, setSeenParams] = useState(params);
+  if (params !== seenParams) {
+    setSeenParams(params);
+    const next = prefillFromParams(params);
+    if (next !== undefined) {
+      setPrefill(next);
+      setDialogFor(null);
+    }
+  }
 
   const payeeNameById = useMemo(() => buildEntityNameMap(payees), [payees]);
   const accountNameById = useMemo(() => buildEntityNameMap(accounts), [accounts]);

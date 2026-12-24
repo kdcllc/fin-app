@@ -913,7 +913,7 @@ function CorePinnedPage({
     case "entities":
       return <EntityManagementPage repos={repos} onOpenPage={onOpenPage} />;
     case "payments":
-      return <PaymentsPage repos={repos} onOpenPage={onOpenPage} />;
+      return <PaymentsPage repos={repos} onOpenPage={onOpenPage} params={params} />;
     case "search":
       return (
         <SearchPage

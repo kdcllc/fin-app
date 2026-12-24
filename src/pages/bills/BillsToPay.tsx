@@ -22,6 +22,8 @@ export interface BillsToPayProps {
   onRecordPayment: (item: RecurringToPay) => void;
   /** Visible label of a statement bill's action. */
   billActionLabel?: string;
+  /** Shown when there is nothing to pay; without it the panel hides itself. */
+  emptyText?: string;
 }
 
 function periodText(period: string): string {
@@ -35,11 +37,24 @@ export function BillsToPay({
   onOpenBill,
   onRecordPayment,
   billActionLabel = "Open bill",
+  emptyText,
 }: BillsToPayProps) {
   const [showAll, setShowAll] = useState(false);
   if (data === null) return null;
   const rows = [...data.overdue, ...data.soon];
-  if (rows.length === 0) return null;
+  if (rows.length === 0) {
+    if (emptyText === undefined) return null;
+    return (
+      <section className="bills-to-pay" aria-labelledby="bills-to-pay-title">
+        <header className="bills-to-pay__header">
+          <h2 id="bills-to-pay-title" className="bills-to-pay__title">
+            Bills to pay
+          </h2>
+        </header>
+        <p className="bills-to-pay__summary">{emptyText}</p>
+      </section>
+    );
+  }
 
   const shown = showAll ? rows : rows.slice(0, FIRST_ROWS);
   const summary = [

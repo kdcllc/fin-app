@@ -1258,3 +1258,11 @@ export function createRepositories(db: Database): Repositories {
 
   return wire(db);
 }
+export {
+  getDashboardOverview,
+  overviewPeriods,
+  percentChange,
+  type DashboardCategoryTotal,
+  type DashboardOverview,
+  type DashboardOverviewOptions,
+} from "./dashboard-overview";

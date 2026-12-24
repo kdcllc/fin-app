@@ -230,7 +230,7 @@ describe("archived business through the real app", () => {
     const summarySpy = vi.mocked(receivablesSummary);
     summarySpy.mockClear();
     await goTo(user, "Dashboard");
-    await screen.findByText("Due this month");
+    await screen.findByRole("heading", { name: /^Recurring bills in / });
     await waitFor(() => expect(summarySpy).toHaveBeenCalled());
     await act(async () => {
       await Promise.all(summarySpy.mock.results.map((r) => r.value));
@@ -251,7 +251,7 @@ describe("archived business through the real app", () => {
     // --- unarchive in Business settings (reachable again through the app)
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    await screen.findByText("Due this month");
+    await screen.findByRole("heading", { name: /^Recurring bills in / });
     await goTo(user, "Settings");
     await user.click(await screen.findByRole("tab", { name: "Business" }));
     expect(
