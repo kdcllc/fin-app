@@ -1,7 +1,14 @@
 /** Plain labels and helpers for the data-brokers pages. */
+import { useEffect, useSyncExternalStore } from "react";
 import { outlookErrorText } from "../../components";
-import type {
-  DataBrokerConsent,
+import {
+  activeCatalog,
+  CatalogRefreshError,
+  loadActiveCatalog,
+  unregisteredIds,
+  type DataBroker,
+  type DataBrokerConsent,
+  type Repositories,
   PrivacyReplyCategory,
   PrivacyReplyDecidedBy,
   SightingLabel,
@@ -201,4 +208,103 @@ const IMPORT_CODE_TEXT: Readonly<Record<string, string>> = {
 export function importErrorText(e: unknown): string {
   const m = e instanceof Error ? e.message.trim() : "";
   return IMPORT_CODE_TEXT[m] ?? (LOOKS_LIKE_CODE.test(m) || m === "" ? GENERIC_ERROR : m);
+}
+
+// The active broker catalog is shared by every page of the module: loaded once per open book, and
+// re-announced after a refresh is applied so every mounted page re-renders with the new list.
+let catalogVersion = 0;
+let catalogLoadError: string | null = null;
+let catalogLoadedFor: Repositories | null = null;
+const catalogListeners = new Set<() => void>();
+
+export const CATALOG_LOAD_ERROR_TEXT =
+  "The saved broker list could not be read; the app's built-in list is in use.";
+
+function announceCatalog(error: string | null): void {
+  catalogLoadError = error;
+  catalogVersion += 1;
+  for (const l of catalogListeners) l();
+}
+
+/** Re-read the book's catalog and tell every mounted page (after Apply, or a failed refresh). */
+export async function reloadCatalog(repos: Repositories): Promise<void> {
+  catalogLoadedFor = repos;
+  try {
+    await loadActiveCatalog(repos);
+    announceCatalog(null);
+  } catch {
+    announceCatalog(CATALOG_LOAD_ERROR_TEXT);
+  }
+}
+
+/** The active catalog for the open book; loads it once and re-renders when it changes. */
+export function useActiveCatalog(repos: Repositories): {
+  catalog: readonly DataBroker[];
+  unregistered: ReadonlySet<string>;
+  loadError: string | null;
+} {
+  useSyncExternalStore(
+    (l) => {
+      catalogListeners.add(l);
+      return () => catalogListeners.delete(l);
+    },
+    () => catalogVersion,
+  );
+  useEffect(() => {
+    if (catalogLoadedFor !== repos) void reloadCatalog(repos);
+  }, [repos]);
+  return { catalog: activeCatalog(), unregistered: unregisteredIds(), loadError: catalogLoadError };
+}
+
+const REFRESH_FETCH_TEXT: Readonly<Record<string, string>> = {
+  offline: "Could not reach the broker list. Check the internet connection and try again.",
+  too_large: "The broker list is larger than fin-app can read.",
+  busy: "A catalog check is already running. Try again in a moment.",
+  rejected: "The broker list server did not send the list. Try again later.",
+};
+
+const REFRESH_PLAN_TEXT: Readonly<Record<string, string>> = {
+  shape: "The broker list is not in the format fin-app expects, so nothing was changed.",
+  missing_registry:
+    "The broker list is missing one of the three state registries, so nothing was changed.",
+  too_small:
+    "The broker list has far fewer registered brokers than the catalog, so nothing was changed.",
+};
+
+/** Plain text for a failed catalog check (never the underlying error's own message). */
+export function refreshErrorText(e: unknown, fetched: boolean): string {
+  if (e instanceof CatalogRefreshError) {
+    return (
+      REFRESH_PLAN_TEXT[e.code] ?? "The broker list could not be used, so nothing was changed."
+    );
+  }
+  if (!fetched) return CATALOG_LOAD_ERROR_TEXT;
+  const code = typeof e === "object" && e !== null ? (e as { code?: unknown }).code : undefined;
+  return (
+    (typeof code === "string" ? REFRESH_FETCH_TEXT[code] : undefined) ??
+    "The broker list could not be fetched. Nothing was changed."
+  );
+}
+
+const OUTCOME_REASON_TEXT: Readonly<Record<string, string>> = {
+  bad_domain: "no usable website",
+  no_channel: "no usable mailbox or opt-out page",
+  email_invalid: "mailbox not usable",
+  rights_url_ignored: "opt-out page not on the broker's own site",
+  duplicate_domain: "same site as another row",
+  duplicate_mailbox: "same mailbox as another broker",
+  id_collision: "name clashes with another broker",
+  id_too_long: "site name too long",
+  invalid_broker: "not a valid broker row",
+};
+
+/** Plain text for an upstream outcome reason (codes from the planner; `same_as` rows say so). */
+export function outcomeReasonText(reason: string | null): string {
+  if (reason === null || reason === "") return "";
+  return reason
+    .split(",")
+    .map((r) =>
+      r.startsWith("same_as ") ? `merged into ${r.slice(8)}` : (OUTCOME_REASON_TEXT[r] ?? r),
+    )
+    .join("; ");
 }

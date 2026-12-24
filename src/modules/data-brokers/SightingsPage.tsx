@@ -8,7 +8,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
 import {
-  BROKER_CATALOG,
+  activeCatalog,
   UNLISTED_PREFIX,
   runSightings,
   type DismissedSighting,
@@ -25,6 +25,7 @@ import {
   SIGHTING_STATUS_TEXT,
   errorText,
   searchErrorText,
+  useActiveCatalog,
 } from "./labels";
 
 function hostOf(url: string): string {
@@ -39,13 +40,14 @@ function hostOf(url: string): string {
 const brokerName = (id: string) =>
   id.startsWith(UNLISTED_PREFIX)
     ? `Unlisted site (possible data broker): ${id.slice(UNLISTED_PREFIX.length)}`
-    : (BROKER_CATALOG.find((b) => b.id === id)?.name ?? id);
+    : (activeCatalog().find((b) => b.id === id)?.name ?? id);
 
 const NOT_SEARCHED: Readonly<Record<string, string>> = {
   none: "Not searched: skipped, no consent.",
 };
 
 export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
+  useActiveCatalog(repos);
   const [members, setMembers] = useState<PrivacyMember[]>([]);
   const [sightings, setSightings] = useState<PrivacySighting[]>([]);
   const [searches, setSearches] = useState<PrivacySearch[]>([]);

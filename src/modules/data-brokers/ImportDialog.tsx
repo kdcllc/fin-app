@@ -7,7 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
 import { Button, Dialog, InlineAlert } from "../../components";
 import {
-  BROKER_CATALOG,
+  activeCatalog,
   applyImport,
   planImport,
   readSourceExport,
@@ -19,9 +19,9 @@ import {
   type Repositories,
 } from "../../core";
 import { readExport } from "../../data-brokers-ipc";
-import { folderErrorText, importErrorText } from "./labels";
+import { folderErrorText, importErrorText, useActiveCatalog } from "./labels";
 
-const brokerName = (id: string) => BROKER_CATALOG.find((b) => b.id === id)?.name ?? id;
+const brokerName = (id: string) => activeCatalog().find((b) => b.id === id)?.name ?? id;
 
 const FIELD_LABELS: readonly [keyof NonNullable<PlannedPerson["fields"]>, string][] = [
   ["full_name", "Full name"],
@@ -75,6 +75,7 @@ export interface ImportDialogProps {
 type Step = "pick" | "report" | "confirm" | "done";
 
 export function ImportDialog({ repos, open: isOpen, onClose, onImported }: ImportDialogProps) {
+  useActiveCatalog(repos);
   const [step, setStep] = useState<Step>("pick");
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<ImportPlan | null>(null);
