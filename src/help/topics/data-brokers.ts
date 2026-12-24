@@ -30,7 +30,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Family and consent" },
       {
         kind: "text",
-        text: "Add each person on **Family** (the module appears once you add the first one, from **Settings → Data brokers**). Each person has a consent choice: **Myself** for you, **Agreed — adult family member** for an adult who said yes, **Guardian — minor or dependent** for a child or dependent you act for, and **Skipped — no consent**. A person marked **Skipped — no consent** gets no letters.",
+        text: "Add each person on **Family** (the module appears once you add the first one, from **Settings → Data brokers**). Each person has a consent choice: **Myself** for you, **Agreed — adult family member** for an adult who said yes, and **Skipped — no consent**. Letters are only for adults acting for themselves, so children get no letters, and a person marked **Skipped — no consent** gets none either. A letter gives the person's name, places (city and state) and email addresses, never a birthday, phone number, street or ID.",
       },
       { kind: "heading", text: "Brokers" },
       {
@@ -104,7 +104,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Sightings (optional)" },
       {
         kind: "text",
-        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name and each of their other names (such as a maiden name), with their city and state, and nothing else. The full name gets four searches (one of them worded like a people-search listing: name, city and state followed by “phone address age relatives”) and each other name one, by name and state. Children and dependents (Guardian) and people marked Skipped are never searched.",
+        text: "**Sightings** shows where family members are listed on broker sites. It is off until you turn it on, and it needs your own Tavily API key. Tavily is an outside search service: when you search, fin-app sends it a person's name and each of their other names (such as a maiden name), with their city and state, and nothing else. The full name gets four searches (one of them worded like a people-search listing: name, city and state followed by “phone address age relatives”) and each other name one, by name and state. People marked Skipped are never searched.",
       },
       {
         kind: "steps",

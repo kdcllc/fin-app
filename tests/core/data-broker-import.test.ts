@@ -98,6 +98,21 @@ describe("planImport", () => {
     expect(plan.notImported.map((n) => n.item)).toContain("broken.yaml");
   });
 
+  it("maps a guardian person to consent none with a reason, never dropping it", async () => {
+    const src = fixture();
+    const file = src.files.find((f) => f.path === "testfam.yaml")!;
+    file.text = file.text.replace(
+      "birth_year: 1990\n    consent: agreed",
+      "birth_year: 1990\n    consent: guardian",
+    );
+    expect(file.text).toContain("consent: guardian");
+    const plan = await planImport(t.repos, readSourceExport(src));
+    const cy = find(plan, "cy-t");
+    expect(cy.action).not.toBe("not_imported");
+    expect(cy.fields?.consent).toBe("none");
+    expect(cy.reasons.join()).toContain("minors get no letters");
+  });
+
   it("finds a conflict by name and birth year, or by name alone", async () => {
     await t.repos.privacyMembers.create({
       full_name: "  alex   TESTPERSON ",

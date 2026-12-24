@@ -84,9 +84,6 @@ const withMember = (h: Household, id: string, patch: object): Household => ({
 const letter = (h: Household, id: string, wording?: LetterWording): RemovalAction =>
   composeDirect(h, SPOKEO, id, wording);
 
-const minorHousehold = (h: Household = HOUSEHOLD): Household =>
-  withMember(h, "child-1", { consent: "guardian" });
-
 describe("letter wording", () => {
   it("gives the default letter with no wording", () => {
     const plain = letter(HOUSEHOLD, "parent-1").body;
@@ -126,15 +123,6 @@ describe("letter wording", () => {
     expect(lines.some((x) => x.startsWith("- Page"))).toBe(false);
     expect(lines).toContain("- Name: Avery Example");
     expect(lines).toContain("- Places: Fresno, CA");
-  });
-
-  it("keeps the guardian opener and signer for a minor", () => {
-    const a = letter(minorHousehold(), "child-1", W(INTRO, CLOSING));
-    expect(a.legal_basis).toBe("voluntary");
-    expect(a.body).toContain("I am the parent or guardian of Riley Example, a minor");
-    expect(a.body.endsWith(`${CONFIRM}\n\n${CLOSING}\n\nAvery Example`)).toBe(true);
-    expect(a.body).toContain("- Name: Riley Example");
-    expect(a.law_state).toBeNull();
   });
 });
 
@@ -193,6 +181,8 @@ const REFUSED: [string, string][] = [
   ["- Page - x", LISTING],
   ["-Name", LISTING],
   ["- places", LISTING],
+  ["- Email: x", LISTING],
+  ["-email", LISTING],
   ["We live in NC.", LEGAL],
   ["Sent from VA", LEGAL],
   ["I know my rights", LEGAL],
@@ -300,18 +290,10 @@ describe("the owner's words only in the letters the owner signs", () => {
     }
   });
 
-  it("takes the first self member as the owner, who also signs for a minor", () => {
+  it("takes the first self member as the owner", () => {
     expect(ownerOf(HOUSEHOLD)?.id).toBe("parent-1");
     expect(signedByOwner(HOUSEHOLD, householdMember(HOUSEHOLD, "parent-1"))).toBe(true);
     expect(signedByOwner(HOUSEHOLD, householdMember(HOUSEHOLD, "parent-2"))).toBe(false);
-    const h = minorHousehold();
-    expect(signedByOwner(h, householdMember(h, "child-1"))).toBe(true);
-  });
-
-  it("puts the owner's words in a minor's letter", () => {
-    const minor = letter(minorHousehold(), "child-1", W(INTRO, CLOSING));
-    expect(minor.body).toContain(INTRO);
-    expect(minor.body).toContain(CLOSING);
   });
 });
 
@@ -364,9 +346,9 @@ function allLetters(
 const BANNED = /\b(law|laws|act|right|rights|attorney|agency|regulator)\b/i;
 
 describe("letters without a law", () => {
-  it.each(["parent-1", "child-1"])("carry no law wording for an NC adult or minor: %s", (who) => {
+  it.each(["parent-1", "parent-2"])("carry no law wording for an NC adult: %s", (who) => {
     const names = [...STATE_LAWS.values()].flatMap((l) => [l.name, l.regulator]);
-    for (const [kind, a] of allLetters(minorHousehold(), who, null, "https://example.test/x/1")) {
+    for (const [kind, a] of allLetters(HOUSEHOLD, who, null, "https://example.test/x/1")) {
       expect(BANNED.test(a.body), kind).toBe(false);
       expect(
         names.some((n) => a.body.toLowerCase().includes(n.toLowerCase())),
@@ -421,37 +403,54 @@ describe("direct letters", () => {
     expect(a.body).toContain("same name");
     expect(a.body).toContain("nothing you hold matches");
     expect(a.body).toContain("- Places: Riverton, VA, Springfield, NC");
-    for (const secret of [
-      ...p.phones,
-      ...p.emails,
-      ...p.relatives,
-      String(p.birth_year),
-      "Avery Q",
-    ]) {
+    for (const secret of [...p.phones, ...p.relatives, String(p.birth_year), "Avery Q"]) {
       expect(a.body).not.toContain(secret);
     }
     expect(/\d{5}|\bstreet\b|\bst\./i.test(a.body)).toBe(false);
   });
 
-  it("is signed by the owner for a guardian and cites no law", () => {
-    const h = minorHousehold();
-    const a = composeDirect(h, SPOKEO, "child-1");
-    expect(a.listing_key).toBe(directKey(h.id, "child-1", "spokeo"));
-    expect(a.legal_basis).toBe("voluntary");
-    expect(a.law_state).toBeNull();
-    expect(a.body).toContain("I am the parent or guardian of Riley Example, a minor");
-    expect(a.body).toContain("delete any personal information you hold about them");
-    expect(a.body.toLowerCase()).not.toContain("listing");
-    expect(a.body.endsWith(`${CONFIRM}\n\nAvery Example`)).toBe(true);
-    // in a state with a privacy law no law is cited for the minor either
-    const child = {
-      ...householdMember(h, "child-1"),
-      addresses: [{ city: "Springfield", state: "VA", street: null, postal_code: null }],
-    };
-    const va = { ...h, residence_state: "VA", members: [householdMember(h, "parent-1"), child] };
-    const aVa = composeDirect(va, SPOKEO, "child-1");
-    expect(aVa.legal_basis).toBe("voluntary");
-    expect(aVa.law_state).toBeNull();
+  it("lists the person's email once in the first letter", () => {
+    const a = letter(HOUSEHOLD, "parent-1");
+    expect(a.body).toContain(
+      "matches this name, these places and these email addresses:\n- Name: Avery Example\n" +
+        "- Places: Riverton, VA, Springfield, NC\n- Email: avery@example.test\n",
+    );
+  });
+
+  it("lists several emails in stored order and collapses case duplicates", () => {
+    const h = withMember(HOUSEHOLD, "parent-1", {
+      emails: ["avery@example.test", "avery.q@example.test", "Avery@Example.test"],
+    });
+    const lines = letter(h, "parent-1").body.split("\n");
+    expect(lines.filter((l) => l.startsWith("- Email: "))).toEqual([
+      "- Email: avery@example.test",
+      "- Email: avery.q@example.test",
+    ]);
+  });
+
+  it("has no email line and keeps the old sentence when there are no emails", () => {
+    const h = withMember(HOUSEHOLD, "parent-1", { emails: [] });
+    const body = letter(h, "parent-1").body;
+    expect(body).not.toContain("- Email");
+    expect(body).toContain("matches this name and these places:");
+    expect(body).not.toContain("email addresses");
+  });
+
+  it("carries no birth year, phone, street, postal code, other names or relatives", () => {
+    const h = withMember(HOUSEHOLD, "parent-1", {
+      birth_year: 1979,
+      phones: ["555-0142"],
+      other_names: ["Avery Quill Example"],
+      relatives: ["Morgan Example"],
+      addresses: [
+        { city: "Springfield", state: "NC", street: "12 Invented Lane", postal_code: "27999" },
+      ],
+    });
+    const body = letter(h, "parent-1").body;
+    for (const v of ["1979", "555-0142", "Quill", "Morgan", "Invented Lane", "27999"]) {
+      expect(body).not.toContain(v);
+    }
+    expect(body).toContain("- Email: avery@example.test");
   });
 
   it("refuses a person with no consent", () => {
@@ -522,7 +521,10 @@ describe("follow-up letters", () => {
       composeFollowup(k, HOUSEHOLD, SPOKEO, facts(), NOW).body;
     expect(body("answer_id")).toContain("decline to send identity documents");
     expect(body("answer_form")).toContain("by email");
-    expect(body("answer_details")).toContain("nothing further to add");
+    const details = body("answer_details");
+    expect(details).toContain("I decline to provide additional personal information");
+    expect(details).toContain("offer another way to do so by email");
+    expect(details).not.toContain("nothing further to add");
     const refused = body("answer_refused");
     expect(refused).toContain("stop publishing and selling");
     expect(refused).toContain("state the reason");
@@ -540,23 +542,12 @@ describe("follow-up letters", () => {
 
   it("needs a law for a final notice", () => {
     expect(() => composeFollowup("final_notice", HOUSEHOLD, SPOKEO, facts(), NOW)).toThrow();
-    expect(() =>
-      composeFollowup("final_notice", minorHousehold(), SPOKEO, facts("child-1"), NOW),
-    ).toThrow();
   });
 
   it("refuses first-letter kinds and a person with no consent", () => {
     expect(() => composeFollowup("listing", HOUSEHOLD, SPOKEO, facts(), NOW)).toThrow();
     expect(() => composeFollowup("relisted", HOUSEHOLD, SPOKEO, facts(), NOW)).toThrow();
     expect(() => composeFollowup("reminder", HOUSEHOLD, SPOKEO, facts("child-1"), NOW)).toThrow();
-  });
-
-  it("is written by the guardian for a minor and cites no law", () => {
-    const a = composeFollowup("reminder", minorHousehold(), SPOKEO, facts("child-1", "NC"), NOW);
-    expect(a.body).toContain("parent or guardian of Riley Example");
-    expect(a.body.endsWith("Avery Example")).toBe(true);
-    expect(a.law_state).toBeNull();
-    expect(a.subject).not.toContain("Riley");
   });
 
   it("adds no detail and takes no owner words", () => {

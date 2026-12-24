@@ -184,7 +184,7 @@ describe("path 2: a pass searches only consenting adults with name, city and sta
     const { sam, robin } = await adults();
     const kit = await t.repos.privacyMembers.create({
       full_name: "Kit Testchild",
-      consent: "guardian",
+      consent: "none",
       addresses: [{ street: null, city: "Springfield", state: "OR", postal_code: null }],
     });
     await turnOn();
@@ -220,7 +220,7 @@ describe("path 2: a pass searches only consenting adults with name, city and sta
 
     const user = userEvent.setup();
     render(<SightingsPage {...props()} />);
-    expect(await screen.findByText(/Not searched: a child or dependent/)).toBeTruthy();
+    expect(await screen.findByText(/Not searched: skipped, no consent/)).toBeTruthy();
     const button = await searchButton();
     await waitFor(() => expect(button.disabled).toBe(false));
     expect(searchCalls()).toBe(0);

@@ -9,7 +9,7 @@ computer instead of in a hosted service.
 Status: phases 1, 2 and 3 shipped (0.38.0, 0.39.0 and 0.40.0); the migration is
 feature-complete. The book holds the household's members, its broker choices, the module's
 Outlook sign-in, a record of every letter, every broker reply, every sighting and every
-import (migrations 0039, 0040 and 0041). The **Data brokers** module
+import (migrations 0039, 0040 and 0041; 0044 removes the `guardian` consent). The **Data brokers** module
 (`src/modules/data-brokers/`) has Family, Brokers, Letters, Replies and Sightings pages and
 a **Settings → Data brokers** section: letters are previewed and sent through Outlook,
 replies are read from the module's mailbox (read-only), sorted and matched to their letter,
@@ -23,8 +23,10 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
 ## What the module does
 
 1. **Family members and consent.** Each person is a separate profile with a consent
-   value: `self` (the owner), `agreed` (an adult who agreed), `guardian` (a minor the
-   owner acts for) or `none` (skipped by everything).
+   value: `self` (the owner), `agreed` (an adult who agreed) or `none` (skipped by
+   everything). There are no letters for minors: migration 0044 turned every former
+   `guardian` member into `none` and marked their queued letters failed (`no_consent`),
+   so they are never sent; an import maps `guardian` to `none` with a reason.
 2. **Broker catalog.** 694 brokers from the California, Oregon and Texas data broker
    registries (via gary23w/f-ck_data_brokers, MIT) plus a hand-checked seed of the
    people-search sites. Each entry has a role mailbox and/or an https opt-out page on the
@@ -36,8 +38,12 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
    with a mailbox. The legal core (opener, the person's details, the confirm line, the
    signer) is fixed; the owner may add an intro and a closing around it, checked by an
    allowlist. The letter cites a state privacy law only when the person lives in a state
-   that has one; otherwise it is a voluntary request. Letters for a minor are signed by
-   the parent or guardian and are always voluntary.
+   that has one; otherwise it is a voluntary request. Each letter lists the
+   person's name, places (city and state) and email addresses, never a birthday, phone
+   number, street or ID. The letters follow
+   [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers), which
+   writes only for adults acting for themselves. When a broker asks for more details,
+   the reply declines and asks for another way to verify by email.
 4. **Sending.** Letters go out through the user's own mailbox (fin-app's Outlook
    connection), at most the daily cap (a setting, 1 to 50, default 10) a day, only after
    the owner has read the previews and pressed Send.
@@ -51,7 +57,7 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
    brokers list a consenting adult, so the owner can see a listing disappear after the
    letter. It sends the name, city and state of people with consent `self` or `agreed` to
    an outside service, so it is off until the owner stores a Tavily key and accepts a
-   notice, it runs only on **Search now**, and it is never used for minors or skipped
+   notice, it runs only on **Search now**, and it is never used for skipped
    people. Only the address and a match label (possible, likely, confirmed) are kept; the
    pages' text is read to judge the match and never stored. A listing that two searches in
    a row miss after its letter is **Gone** (never a Possible one), and **Back** if it reappears.

@@ -25,7 +25,7 @@ async function setup(
   await t.repos.privacySettings.save({ ...d, residence_state: "NC", ...settings });
 }
 
-const addMember = (consent: "self" | "agreed" | "guardian" | "none", name = "Avery Example") =>
+const addMember = (consent: "self" | "agreed" | "none", name = "Avery Example") =>
   t.repos.privacyMembers.create({
     full_name: name,
     addresses: [{ city: "Springfield", state: "NC", street: null, postal_code: null }],
@@ -33,9 +33,9 @@ const addMember = (consent: "self" | "agreed" | "guardian" | "none", name = "Ave
   });
 
 describe("nextLetters", () => {
-  it("skips consent none; guardian letter is voluntary and signed by the owner", async () => {
+  it("skips consent none and writes an agreed adult's letter in that adult's name", async () => {
     await setup({ daily_cap: 50 });
-    const kid = await addMember("guardian", "Casey Example");
+    const kid = await addMember("agreed", "Casey Example");
     await addMember("self", "Avery Example");
     const none = await addMember("none", "Blake Example");
     const { letters } = await nextLetters(t.repos, NOW);
@@ -43,8 +43,8 @@ describe("nextLetters", () => {
     const g = letters.find((l) => l.member_id === kid.id)!;
     expect(g.legal_basis).toBe("voluntary");
     expect(g.law_state).toBeNull();
-    expect(g.body).toContain("parent or guardian");
-    expect(g.body.trimEnd().endsWith("Avery Example")).toBe(true);
+    expect(g.body).not.toContain("parent or guardian");
+    expect(g.body.trimEnd().endsWith("Casey Example")).toBe(true);
   });
 
   it("holds the daily cap across two calls the same day, and refuses a bad cap", async () => {

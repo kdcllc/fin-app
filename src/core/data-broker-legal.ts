@@ -83,11 +83,9 @@ export const STATES_WITH_DELETION_RIGHT: ReadonlySet<string> = new Set(
 );
 
 /**
- * The law a letter may cite: only when legalBasis would cite one, never for a guardian's
- * (minor's) request.
+ * The law a letter may cite: only when legalBasis would cite one.
  */
 export function stateLaw(residenceState: string, person: PersonProfile): StateLaw | null {
-  if (person.consent === "guardian") return null;
   if (legalBasis(residenceState, person) === "voluntary") return null;
   return STATE_LAWS.get(residenceState) ?? null;
 }

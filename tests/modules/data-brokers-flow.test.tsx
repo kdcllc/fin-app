@@ -27,14 +27,9 @@ async function household(cap: number) {
     phones: ["555-0102"],
     addresses: [{ city: "Reno", state: "NV", street: null, postal_code: null }],
   });
-  const minor = await t.repos.privacyMembers.create({
-    full_name: "Kit Testperson",
-    consent: "guardian",
-    birth_year: 2015,
-  });
   const s = await t.repos.privacySettings.get();
   await t.repos.privacySettings.save({ ...s, residence_state: "OR", daily_cap: cap });
-  return { owner, adult, minor };
+  return { owner, adult };
 }
 
 beforeEach(() => {
@@ -45,11 +40,10 @@ afterEach(() => t.close());
 
 describe("data brokers household flow", () => {
   it("previews each letter with the right legal basis and a catalog recipient", async () => {
-    const { owner, adult, minor } = await household(50);
-    const people = [owner, adult, minor];
+    const { owner, adult } = await household(50);
+    const people = [owner, adult];
     const expected = [
       ["state_privacy_law", "OR"],
-      ["voluntary", null],
       ["voluntary", null],
     ] as const;
     for (const [i, who] of people.entries()) {

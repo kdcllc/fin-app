@@ -16,6 +16,14 @@ function person(...states: string[]): PersonProfile {
   });
 }
 
+describe("parsePersonProfile", () => {
+  it("rejects the consent guardian", () => {
+    expect(() =>
+      parsePersonProfile({ id: "p", full_name: "A B", consent: "guardian", addresses: [] }),
+    ).toThrow();
+  });
+});
+
 describe("legalBasis", () => {
   it("makes North Carolina voluntary", () => {
     expect(legalBasis("NC", person("NC"))).toBe("voluntary");
@@ -41,11 +49,9 @@ describe("state law table", () => {
     );
   });
 
-  it("cites no law for a no-law state, a minor or a non-resident", () => {
+  it("cites no law for a no-law state or a non-resident", () => {
     expect(stateLaw("NC", person("NC"))).toBeNull();
     expect(stateLaw("CA", person("NC"))).toBeNull();
-    const minor = { ...person("TX"), consent: "guardian" as const };
-    expect(stateLaw("TX", minor)).toBeNull();
   });
 
   it("finds a law for every listed state", () => {

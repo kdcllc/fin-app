@@ -315,14 +315,13 @@ describe("Sightings page", () => {
     expect(h.openUrl).not.toHaveBeenCalled();
   });
 
-  it("lists children and skipped people with the reason and never searches them", async () => {
-    await t.repos.privacyMembers.create({ full_name: "Kit Testchild", consent: "guardian" });
+  it("lists skipped people with the reason and never searches them", async () => {
+    await t.repos.privacyMembers.create({ full_name: "Kit Testchild", consent: "none" });
     await t.repos.privacyMembers.create({ full_name: "Lou Testskip", consent: "none" });
     await turnOn();
     const user = userEvent.setup();
     render(<SightingsPage {...props()} />);
-    expect(await screen.findByText(/a child or dependent/)).toBeTruthy();
-    expect(screen.getByText(/skipped, no consent/)).toBeTruthy();
+    expect((await screen.findAllByText(/skipped, no consent/)).length).toBe(2);
     const button = screen.getByRole("button", { name: "Search now" }) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
     await user.click(button);

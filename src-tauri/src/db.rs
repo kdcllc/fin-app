@@ -136,6 +136,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         43,
         include_str!("../migrations/0043_privacy_sighting_dismissals.sql"),
     ),
+    (
+        44,
+        include_str!("../migrations/0044_privacy_members_no_guardian.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1466,7 +1470,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0043).
+    /// Tables after all shipped migrations (0001–0044).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1651,7 +1655,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 43, "latest migration should be version 43");
+        assert_eq!(LATEST_VERSION, 44, "latest migration should be version 44");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2859,7 +2863,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 43);
+        assert_eq!(user_version(&conn).unwrap(), 44);
         let tables = table_names(&conn);
         for t in [
             "privacy_members",
@@ -3182,11 +3186,99 @@ mod tests {
             [],
         );
         assert!(dup.is_err(), "one dismissal per member and URL");
-        conn.execute("DELETE FROM privacy_members WHERE id = 1", []).unwrap();
+        conn.execute("DELETE FROM privacy_members WHERE id = 1", [])
+            .unwrap();
         let left: i64 = conn
-            .query_row("SELECT COUNT(*) FROM privacy_sighting_dismissals", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM privacy_sighting_dismissals",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(left, 0, "removed with the member");
+    }
+
+    #[test]
+    fn migration_44_drops_guardian_consent_and_keeps_referencing_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..43]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO privacy_members (id, full_name, consent) VALUES
+               (1, 'Avery Example', 'self'), (2, 'Casey Example', 'agreed'),
+               (3, 'Robin Example', 'guardian'), (4, 'Drew Example', 'none');
+             INSERT INTO privacy_letters (id, member_id, broker_id, kind, recipient, subject, legal_basis, state)
+               VALUES (1, 3, 'b1', 'direct', 'a@example.test', 's', 'voluntary', 'queued'),
+                      (2, 3, 'b2', 'direct', 'a@example.test', 's', 'voluntary', 'sent'),
+                      (3, 1, 'b1', 'direct', 'a@example.test', 's', 'voluntary', 'queued');
+             INSERT INTO privacy_replies (message_key, letter_id, received_at, sender, subject, category, decided_by, authenticated, excerpt)
+               VALUES ('k1', 1, '2026-01-01T00:00:00Z', 'x@example.test', 's', 'done', 'rules', 0, 'ok');
+             INSERT INTO privacy_sightings (member_id, broker_id, url, label, status, first_seen_at, last_seen_at)
+               VALUES (3, 'b1', 'https://example.test/p/1', 'possible', 'seen', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+             INSERT INTO privacy_searches (member_id, searched_at, hits) VALUES (3, '2026-01-01T00:00:00Z', 1);
+             INSERT INTO privacy_sighting_dismissals
+               (member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at)
+               VALUES (3, 'https://example.test/p/1', 'b1', 'possible', 'seen',
+                       '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');",
+        )
+        .unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 44);
+
+        let rows: Vec<(i64, String)> = conn
+            .prepare("SELECT id, consent FROM privacy_members ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (1, "self".to_string()),
+                (2, "agreed".to_string()),
+                (3, "none".to_string()),
+                (4, "none".to_string())
+            ]
+        );
+        let letter = |id: i64| -> (String, Option<String>) {
+            conn.query_row(
+                "SELECT state, error_code FROM privacy_letters WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            letter(1),
+            ("failed".to_string(), Some("no_consent".to_string()))
+        );
+        assert_eq!(letter(2), ("sent".to_string(), None));
+        assert_eq!(letter(3), ("queued".to_string(), None));
+        for t in [
+            "privacy_replies",
+            "privacy_sightings",
+            "privacy_searches",
+            "privacy_sighting_dismissals",
+        ] {
+            let n: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "{t} row survives");
+        }
+        assert!(conn
+            .execute(
+                "INSERT INTO privacy_members (full_name, consent) VALUES ('Sam Example', 'guardian')",
+                []
+            )
+            .is_err());
+        conn.execute(
+            "INSERT INTO privacy_members (full_name, consent) VALUES ('Sam Example', 'agreed')",
+            [],
+        )
+        .unwrap();
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
     }
 
     fn conn_at_41() -> Connection {

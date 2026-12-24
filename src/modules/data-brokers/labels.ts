@@ -12,7 +12,6 @@ import { OutlookError } from "../../outlook";
 export const CONSENT_LABELS: Readonly<Record<DataBrokerConsent, string>> = {
   self: "Myself",
   agreed: "Agreed — adult family member",
-  guardian: "Guardian — minor or dependent",
   none: "Skipped — no consent",
 };
 
@@ -73,6 +72,7 @@ export const US_STATES: readonly string[] = [
 const GENERIC_ERROR = "Something went wrong. Try again.";
 
 const CODE_TEXT: Readonly<Record<string, string>> = {
+  no_consent: "Not sent: this person is skipped, so no letter goes out.",
   already_sending: "A send is already running. Wait for it to finish.",
   already_checking: "A check for replies is already running. Wait for it to finish.",
   record_failed:
