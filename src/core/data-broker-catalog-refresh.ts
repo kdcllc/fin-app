@@ -132,11 +132,13 @@ const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !
 /** Display text from upstream: control characters removed, trimmed, capped. */
 function clean(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
-  // eslint-disable-next-line no-control-regex
-  return v
-    .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
-    .trim()
-    .slice(0, max);
+  return (
+    v
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+      .trim()
+      .slice(0, max)
+  );
 }
 
 const dateOf = (v: unknown): string => (typeof v === "string" && v.length <= 64 ? v : "");
@@ -192,6 +194,7 @@ export function planCatalogRefresh(
   body: string,
   current: readonly Broker[],
   unregistered: ReadonlySet<string>,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- part of the frozen contract
   _now: Date,
 ): CatalogRefreshPlan {
   let doc: unknown;
@@ -510,6 +513,7 @@ export async function applyCatalogRefresh(
   }
   // Defence in depth: the merged result must be a valid catalog before anything is written.
   const merged = new Map<string, Broker>(current.map((b) => [b.id, b]));
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- drop the overlay-only fields
   for (const { status: _s, updated_at: _u, ...b } of rows) merged.set(b.id, b);
   validateCatalog({ brokers: [...merged.values()] });
 

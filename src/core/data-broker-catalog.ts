@@ -185,6 +185,7 @@ export async function loadActiveCatalog(repos: Repositories): Promise<readonly B
     );
     const byId = new Map<string, Broker>(BROKER_CATALOG.map((b) => [b.id, b]));
     const off = new Set<string>();
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- drop the overlay-only field
     for (const { status, updated_at: _at, ...broker } of rows) {
       if (broker.kind === "people_search" || protectedIds.has(broker.id)) continue;
       checkRefreshedBroker(broker);

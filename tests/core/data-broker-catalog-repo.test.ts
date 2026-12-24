@@ -142,7 +142,9 @@ describe("privacy catalog repo", () => {
                'not json', '[]', 'active', '2026-12-24T10:00:00.000Z')`,
     );
     await expect(t.repos.privacyCatalog.list()).rejects.toThrow(/hurdles/);
-    await t.db.execute("UPDATE privacy_catalog_brokers SET hurdles = '[]', mail_domain = 'Not A Host'");
+    await t.db.execute(
+      "UPDATE privacy_catalog_brokers SET hurdles = '[]', mail_domain = 'Not A Host'",
+    );
     await expect(t.repos.privacyCatalog.list()).rejects.toThrow();
   });
 
