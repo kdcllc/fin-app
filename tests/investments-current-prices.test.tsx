@@ -343,7 +343,7 @@ describe("Securities and prices", () => {
   });
 });
 
-describe("Your price dialog (metals F11)", () => {
+describe("Check price dialog (metals F11)", () => {
   async function productCommodity(): Promise<Commodity> {
     return (
       await createMetalProduct(t.repos, {
@@ -369,7 +369,7 @@ describe("Your price dialog (metals F11)", () => {
         onSaved={onSaved}
       />,
     );
-    const dialog = await screen.findByRole("dialog", { name: "Your price" });
+    const dialog = await screen.findByRole("dialog", { name: "Check price" });
     await user.type(within(dialog).getByLabelText(/^Price per piece/), "2,345.67");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -391,7 +391,7 @@ describe("Your price dialog (metals F11)", () => {
         onSaved={onSaved}
       />,
     );
-    const dialog = await screen.findByRole("dialog", { name: "Your price" });
+    const dialog = await screen.findByRole("dialog", { name: "Check price" });
     if (text !== "") await user.type(within(dialog).getByLabelText(/^Price per piece/), text);
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByRole("alert")).toBeTruthy();
@@ -415,8 +415,10 @@ describe("Your price dialog (metals F11)", () => {
     });
     const user = userEvent.setup();
     renderRo(<MetalsPage {...pageProps()} />);
-    await user.click(await screen.findByRole("button", { name: "Your price for Sample gold bar" }));
-    expect(await screen.findByRole("dialog", { name: "Your price" })).toBeTruthy();
+    await user.click(
+      await screen.findByRole("button", { name: "Check price for Sample gold bar" }),
+    );
+    expect(await screen.findByRole("dialog", { name: "Check price" })).toBeTruthy();
   });
 });
 

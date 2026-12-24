@@ -1984,7 +1984,7 @@ export interface HoldingPosition {
   /** Market value minus cost basis; null when there is no price. */
   unrealizedGainCents: number | null;
   /** Metal products only: how the value was found (absent when no spot price gives one). */
-  valuation?: "melt" | "price";
+  valuation?: "melt" | "price" | "premium";
   /** Metal products only: the spot price used (null when there is none). */
   spotPrice?: Price | null;
 }

@@ -22,13 +22,14 @@ import {
   type Metal,
   type MetalDetailsInput,
   type MetalForm,
+  type MetalPremiumKind,
   type MetalProduct,
   type MetalValueBy,
   type Repositories,
   type WeightUnit,
 } from "../../core";
 import { errorText } from "./data";
-import { formatScaled } from "./decimal";
+import { formatScaled, parseScaled } from "./decimal";
 import {
   FORM_LABELS,
   METAL_LABELS,
@@ -52,6 +53,21 @@ export interface MetalProductDialogProps {
 
 function plain(value: number): string {
   return formatScaled(value, WEIGHT_SCALE).replace(/,/g, "");
+}
+
+/** Cents or basis points as plain decimal text with two places ("85.00", "-4.50"). */
+function hundredths(value: number): string {
+  return formatScaled(value, 100, 2).replace(/,/g, "");
+}
+
+/** Premium text to hundredths (cents per piece, or basis points); blank is no premium. */
+function parsePremium(text: string): { amount: number | null; error: string | null } {
+  if (text.trim() === "") return { amount: null, error: null };
+  try {
+    return { amount: parseScaled(text.replace(/[$%\s]/g, ""), 100), error: null };
+  } catch (e) {
+    return { amount: null, error: errorText(e) };
+  }
 }
 
 interface WeightResult {
@@ -98,6 +114,13 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
   const [country, setCountry] = useState(product?.country ?? "");
   const [yearText, setYearText] = useState(product?.year == null ? "" : String(product.year));
   const [valueBy, setValueBy] = useState<MetalValueBy>(product?.value_by ?? "melt");
+  const [premiumKind, setPremiumKind] = useState<MetalPremiumKind>(
+    product?.premium_kind ?? "per_piece",
+  );
+  const [premiumText, setPremiumText] = useState(
+    product?.premium_amount == null ? "" : hundredths(product.premium_amount),
+  );
+  const [priceUrl, setPriceUrl] = useState(product?.price_url ?? "");
   const [collectible, setCollectible] = useState(
     commodity === null ? true : commodity.collectible !== 0,
   );
@@ -139,6 +162,7 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
   }, [byGross, grossText, fineText, parsedFineness.ppm]);
 
   const parsedYear = parseYear(yearText);
+  const parsedPremium = parsePremium(premiumText);
   const defaultName =
     weight.fine === null
       ? ""
@@ -177,6 +201,12 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
       if (weight.error !== null) throw new Error(weight.error);
       if (weight.fine === null) throw new Error("Enter the fine weight.");
       if (parsedYear.error !== null) throw new Error(parsedYear.error);
+      if (valueBy === "premium") {
+        if (parsedPremium.error !== null) throw new Error(parsedPremium.error);
+        if (parsedPremium.amount === null) throw new Error("Enter the premium.");
+      }
+      // A premium stays saved when another valuation is chosen, so switching back keeps it.
+      const keepPremium = parsedPremium.error === null && parsedPremium.amount !== null;
       const details: MetalDetailsInput = {
         metal,
         form,
@@ -189,6 +219,9 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
         mint: textOrNull(mint),
         country: textOrNull(country),
         year: parsedYear.year,
+        premiumKind: keepPremium ? premiumKind : null,
+        premiumAmount: keepPremium ? parsedPremium.amount : null,
+        priceUrl: textOrNull(priceUrl),
       };
       if (mode.kind === "details") {
         await addMetalDetails(repos, mode.commodity.id, details);
@@ -381,6 +414,52 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
             ))}
           </Select>
         </Field>
+        {valueBy === "premium" && (
+          <fieldset className="investments-lots">
+            <legend>Premium over melt</legend>
+            <Field label="Premium as">
+              <Select
+                value={premiumKind}
+                onChange={(e) => setPremiumKind(e.target.value as MetalPremiumKind)}
+              >
+                <option value="per_piece">Dollars per piece</option>
+                <option value="percent">Percent of melt</option>
+              </Select>
+            </Field>
+            <Field
+              label={premiumKind === "per_piece" ? "Premium per piece (dollars)" : "Premium (%)"}
+              hint="What a dealer charges over spot, for example from APMEX. Use a negative number for what a dealer would pay you."
+              error={parsedPremium.error ?? undefined}
+            >
+              <TextInput
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder={premiumKind === "per_piece" ? "85.00…" : "4.5…"}
+                value={premiumText}
+                onChange={(e) => setPremiumText(e.target.value)}
+              />
+            </Field>
+            <p className="investments-note">
+              The value follows the live spot price: melt value plus this premium.
+            </p>
+          </fieldset>
+        )}
+        {mode.kind !== "details" && (
+          <Field
+            label="Dealer link (optional)"
+            hint="An https:// page for this product at your dealer; Check price opens it."
+          >
+            <TextInput
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="https://…"
+              value={priceUrl}
+              onChange={(e) => setPriceUrl(e.target.value)}
+            />
+          </Field>
+        )}
         {mode.kind !== "details" && (
           <>
             <Checkbox

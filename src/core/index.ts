@@ -1060,7 +1060,11 @@ export {
   FINENESS_SCALE,
   METALS,
   METAL_FORMS,
+  METAL_PREMIUM_KINDS,
   METAL_VALUE_BY,
+  PREMIUM_PERCENT_MAX_BP,
+  PREMIUM_PERCENT_MIN_BP,
+  PREMIUM_PER_PIECE_LIMIT_CENTS,
   SPOT_SYMBOLS,
   WEIGHT_SCALE,
   WEIGHT_UNITS,
@@ -1070,6 +1074,7 @@ export type {
   Fraction,
   Metal,
   MetalForm,
+  MetalPremiumKind,
   MetalProduct,
   MetalProductInput,
   MetalValueBy,
@@ -1091,7 +1096,16 @@ export { METAL_CATALOG, defaultProductName, formatMetalWeight } from "./metal-ca
 export type { MetalCatalogEntry } from "./metal-catalog";
 export { currentPrices } from "./current-prices";
 export type { CurrentPriceRow, CurrentPrices } from "./current-prices";
-export { metalProductValue, spotCommodity } from "./metal-valuation";
+export { metalProductValue, premiumValueCents, spotCommodity } from "./metal-valuation";
+export {
+  DEALER_PRICE_STALE_DAYS,
+  METAL_DEALERS,
+  dealerSearchQuery,
+  isPriceOutOfDate,
+  priceAgeDays,
+  priceAgeText,
+} from "./metal-dealers";
+export type { MetalDealer } from "./metal-dealers";
 export type { MetalProductValue } from "./metal-valuation";
 export {
   addMetalDetails,
