@@ -593,7 +593,7 @@ The rest of this section describes every page in detail.
   children get no letters and a book's former guardian members become none). A letter gives
   the person's name, places (city and state) and email addresses, never a birthday, phone
   number, street or ID; the letters follow [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers). **Brokers** has **Include every
-  registered broker** (on by default) and turns single brokers off. **Settings → Data brokers**
+  registered broker** (on by default) and turns single brokers off; **Refresh catalog** (from 0.44.0) fetches the California, Oregon and Texas registry list only when you click it and opens a review of added, registered-again, no-longer-registered and changed brokers (a changed mailbox or opt-out page is never pre-ticked); only ticked items are saved, in the book, and a broker no longer registered stays, tagged **No longer registered**, with no new letters. **Settings → Data brokers**
   sets the state of residence, an optional letter intro and closing, and letters per day (1 to
   50, default 10). **Letters** previews each letter with the law it cites and connects Outlook
   (the application (client) ID is set in Business settings → Email); **Send** asks you to
