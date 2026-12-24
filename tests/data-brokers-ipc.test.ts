@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import {
   DataBrokersIpcError,
+  fetchCatalog,
   readExport,
   tavilyClearKey,
   tavilyKeyStatus,
@@ -53,6 +54,12 @@ describe("data brokers commands against the shared fixture", () => {
     const out = await tavilySearch(a.query, a.includeDomains, a.maxResults);
     expect(out).toEqual(C.data_brokers_tavily_search.result);
     expect(lastCall()).toEqual(["data_brokers_tavily_search", a]);
+  });
+
+  it("fetch catalog sends no arguments and returns the body text", async () => {
+    invokeMock.mockResolvedValue(C.data_brokers_fetch_catalog.result);
+    expect(await fetchCatalog()).toBe(C.data_brokers_fetch_catalog.result);
+    expect(lastCall()).toEqual(["data_brokers_fetch_catalog", undefined]);
   });
 
   it("read export sends the fixture arguments and returns the fixture result", async () => {

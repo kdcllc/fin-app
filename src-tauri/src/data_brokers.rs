@@ -31,6 +31,11 @@ pub const TAVILY_URL: &str = "https://api.tavily.com/search";
 pub const TAVILY_KEY_ENTRY: &str = "data-brokers.tavily";
 /// Largest response body read, in bytes.
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// The one catalog source ever fetched (the same text as `CATALOG_SOURCE_URL` in
+/// `src/core/data-broker-catalog-refresh.ts`); never a parameter.
+pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/gary23w/f-ck_data_brokers/main/src/fuck_data_brokers/data/brokers.json";
+/// Largest catalog body read, in bytes.
+pub const MAX_CATALOG_BYTES: usize = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 const MAX_KEY_CHARS: usize = 200;
@@ -125,9 +130,11 @@ pub enum NetError {
     Failed,
 }
 
-/// Sends the POST; tests inject a fake.
+/// Sends the POST (and the one catalog GET); tests inject a fake.
 pub trait TavilyTransport: Send + Sync {
     fn post(&self, req: TavilyPost) -> BoxFuture<'_, Result<TavilyReply, NetError>>;
+    /// One GET of `url`; the body is capped at `max_bytes` (`NetError::TooLarge` over it).
+    fn get(&self, url: String, max_bytes: usize) -> BoxFuture<'_, Result<TavilyReply, NetError>>;
 }
 
 /// Production transport: HTTPS only, no redirect, 30 s, body capped.
@@ -178,25 +185,38 @@ impl TavilyTransport for ReqwestTransport {
                 .send()
                 .await
                 .map_err(|e| net_error(&e))?;
-            let status = resp.status().as_u16();
-            if resp
-                .content_length()
-                .is_some_and(|n| n > MAX_BODY_BYTES as u64)
-            {
-                return Err(NetError::TooLarge);
-            }
-            let mut buf: Vec<u8> = Vec::new();
-            while let Some(chunk) = resp.chunk().await.map_err(|e| net_error(&e))? {
-                if buf.len() + chunk.len() > MAX_BODY_BYTES {
-                    return Err(NetError::TooLarge);
-                }
-                buf.extend_from_slice(&chunk);
-            }
-            // A body that is not text is treated as an unreadable answer.
-            let body = String::from_utf8(buf).map_err(|_| NetError::Failed)?;
-            Ok(TavilyReply { status, body })
+            read_reply(&mut resp, MAX_BODY_BYTES).await
         })
     }
+
+    fn get(&self, url: String, max_bytes: usize) -> BoxFuture<'_, Result<TavilyReply, NetError>> {
+        Box::pin(async move {
+            let client = self.client.as_ref().ok_or(NetError::Failed)?;
+            let mut resp = client.get(url).send().await.map_err(|e| net_error(&e))?;
+            read_reply(&mut resp, max_bytes).await
+        })
+    }
+}
+
+/// Status and body text of a response, the body capped at `max_bytes`.
+async fn read_reply(
+    resp: &mut reqwest::Response,
+    max_bytes: usize,
+) -> Result<TavilyReply, NetError> {
+    let status = resp.status().as_u16();
+    if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
+        return Err(NetError::TooLarge);
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| net_error(&e))? {
+        if buf.len() + chunk.len() > max_bytes {
+            return Err(NetError::TooLarge);
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    // A body that is not text is treated as an unreadable answer.
+    let body = String::from_utf8(buf).map_err(|_| NetError::Failed)?;
+    Ok(TavilyReply { status, body })
 }
 
 // ------------------------------------------------------------------ state
@@ -430,6 +450,29 @@ pub(crate) async fn search_with(
     }
 }
 
+/// One GET of the fixed catalog URL; returns the body text only. Errors are codes, never the
+/// transport's text or the body.
+pub(crate) async fn fetch_catalog_with(
+    state: &DataBrokersState,
+) -> Result<String, DataBrokersError> {
+    let reply = state
+        .transport
+        .get(CATALOG_URL.to_string(), MAX_CATALOG_BYTES)
+        .await
+        .map_err(|e| {
+            DataBrokersError::new(match e {
+                NetError::Offline => ErrorCode::Offline,
+                NetError::TooLarge => ErrorCode::TooLarge,
+                NetError::Failed => ErrorCode::Rejected,
+            })
+        })?;
+    match reply.status {
+        200..=299 => Ok(reply.body),
+        500..=599 => Err(DataBrokersError::new(ErrorCode::Busy)),
+        _ => Err(DataBrokersError::new(ErrorCode::Rejected)),
+    }
+}
+
 // ------------------------------------------------------------------ export reader
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -582,6 +625,13 @@ pub async fn data_brokers_tavily_search(
 }
 
 #[tauri::command]
+pub async fn data_brokers_fetch_catalog(
+    state: State<'_, DataBrokersState>,
+) -> Result<String, DataBrokersError> {
+    fetch_catalog_with(&state).await
+}
+
+#[tauri::command]
 pub async fn data_brokers_read_export(dir: String) -> Result<ExportRead, DataBrokersError> {
     tokio::task::spawn_blocking(move || read_export_dir(&dir))
         .await
@@ -605,6 +655,7 @@ mod tests {
     }
 
     struct FakeTransport {
+        gets: Mutex<Vec<(String, usize)>>,
         sent: Mutex<Vec<Sent>>,
         answer: Mutex<Result<TavilyReply, NetError>>,
     }
@@ -612,6 +663,7 @@ mod tests {
     impl FakeTransport {
         fn new(answer: Result<TavilyReply, NetError>) -> Arc<Self> {
             Arc::new(Self {
+                gets: Mutex::new(Vec::new()),
                 sent: Mutex::new(Vec::new()),
                 answer: Mutex::new(answer),
             })
@@ -628,6 +680,15 @@ mod tests {
                 bearer: req.bearer,
                 body: serde_json::from_str(&req.body).unwrap(),
             });
+            let answer = self.answer.lock().unwrap().clone();
+            Box::pin(async move { answer })
+        }
+        fn get(
+            &self,
+            url: String,
+            max_bytes: usize,
+        ) -> BoxFuture<'_, Result<TavilyReply, NetError>> {
+            self.gets.lock().unwrap().push((url, max_bytes));
             let answer = self.answer.lock().unwrap().clone();
             Box::pin(async move { answer })
         }
@@ -747,6 +808,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(transport.count(), 1);
+    }
+
+    #[tokio::test]
+    async fn fetch_catalog_makes_one_get_to_the_fixed_url_with_the_cap() {
+        let (state, transport, _) = state_with(reply(200, "{\"brokers\":{}}"), None);
+        let body = fetch_catalog_with(&state).await.unwrap();
+        assert_eq!(body, "{\"brokers\":{}}");
+        let gets = transport.gets.lock().unwrap();
+        assert_eq!(gets.len(), 1);
+        assert_eq!(gets[0].0, CATALOG_URL);
+        assert!(CATALOG_URL.starts_with("https://"));
+        assert_eq!(gets[0].1, 4 * 1024 * 1024);
+        // GET only: no POST was made.
+        assert_eq!(transport.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn fetch_catalog_maps_failures_to_codes_without_text() {
+        let secret = "SECRET-BODY-TEXT";
+        let cases: Vec<(Result<TavilyReply, NetError>, ErrorCode)> = vec![
+            (reply(404, secret), ErrorCode::Rejected),
+            (reply(302, secret), ErrorCode::Rejected),
+            (reply(403, secret), ErrorCode::Rejected),
+            (reply(429, secret), ErrorCode::Rejected),
+            (reply(503, secret), ErrorCode::Busy),
+            (Err(NetError::Offline), ErrorCode::Offline),
+            (Err(NetError::TooLarge), ErrorCode::TooLarge),
+            (Err(NetError::Failed), ErrorCode::Rejected),
+        ];
+        for (answer, code) in cases {
+            let (state, transport, _) = state_with(answer.clone(), None);
+            let err = fetch_catalog_with(&state).await.unwrap_err();
+            assert_eq!(err.code, code, "answer {answer:?}");
+            assert!(!err.message.contains(secret));
+            assert_eq!(transport.gets.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn the_catalog_url_matches_the_core_constant() {
+        let core = include_str!("../../src/core/data-broker-catalog-refresh.ts");
+        assert!(core.contains("export const CATALOG_SOURCE_URL"));
+        assert!(core.contains(&format!("\"{CATALOG_URL}\"")));
     }
 
     #[tokio::test]

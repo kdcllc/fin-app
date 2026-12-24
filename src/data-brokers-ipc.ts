@@ -117,3 +117,11 @@ export async function tavilySearch(
 export async function readExport(dir: string): Promise<ExportRead> {
   return call<ExportRead>("data_brokers_read_export", { dir });
 }
+
+/**
+ * The upstream broker list as text (one GET of a fixed address chosen by the app, never by the
+ * caller). Parsing and checking it is the core's job.
+ */
+export async function fetchCatalog(): Promise<string> {
+  return call<string>("data_brokers_fetch_catalog");
+}
