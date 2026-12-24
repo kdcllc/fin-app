@@ -171,6 +171,7 @@ describe("Business sidebar group (component level)", () => {
     expect(
       within(group)
         .getAllByRole("button")
+        .filter((b) => !b.classList.contains("nav-group__toggle"))
         .map((b) => b.textContent),
     ).toEqual(BUSINESS_LABELS);
   });

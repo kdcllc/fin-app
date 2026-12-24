@@ -110,6 +110,7 @@ describe("QuickBooksPage", () => {
     const data = screen.getByRole("group", { name: "Data" });
     const labels = within(data)
       .getAllByRole("button")
+      .filter((b) => !b.classList.contains("nav-group__toggle"))
       .map((b) => b.textContent);
     expect(labels).toEqual(["Import", "Manage Entities"]);
   });

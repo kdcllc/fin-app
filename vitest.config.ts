@@ -8,5 +8,6 @@ export default defineConfig({
       ? configDefaults.exclude
       : [...configDefaults.exclude, "tests/live/**"],
     environment: "node",
+    setupFiles: ["tests/setup/sidebar-open.ts"],
   },
 });

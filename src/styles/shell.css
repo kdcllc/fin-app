@@ -71,9 +71,11 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  min-height: 0;
   padding: 0 var(--space-2) var(--space-3);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .nav-group {
@@ -82,18 +84,92 @@
   gap: 2px;
 }
 
-.nav-group--bottom {
-  margin-top: auto;
+.nav-group__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-group__items[hidden] {
+  display: none;
+}
+
+/* Icon-only mode: a thin rule separates the groups instead of their titles. */
+.sidebar[data-collapsed] .nav-group + .nav-group {
   padding-top: var(--space-2);
   border-top: 1px solid var(--color-border);
 }
 
-.nav-group__title {
+/* Group title is a disclosure button: full-width hit area, chevron turns when open. */
+.nav-group__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 28px;
   padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
   color: var(--color-text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-group__toggle:hover {
+  background-color: var(--color-hover);
+  color: var(--color-text);
+}
+
+.nav-group__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--text-xs);
   font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-overflow: ellipsis;
   text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.nav-group__chevron {
+  flex-shrink: 0;
+  transition: transform 150ms ease-out;
+}
+
+.nav-group__toggle[aria-expanded="true"] .nav-group__chevron {
+  transform: rotate(90deg);
+}
+
+/* A closed group that holds the current page shows a small accent dot. */
+.nav-group__active-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--color-accent);
+}
+
+.nav-group__toggle[data-holds-active] {
+  color: var(--color-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-group__chevron {
+    transition: none;
+  }
+}
+
+/* Help, Settings and the shared-book status stay in view below the scrolling list. */
+.sidebar__footer {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: var(--space-2);
+  border-top: 1px solid var(--color-border);
 }
 
 .nav-item {
@@ -343,6 +419,7 @@
    Palette options never take focus (aria-activedescendant); they use [data-active]. */
 
 .nav-item:focus-visible,
+.nav-group__toggle:focus-visible,
 .palette__input:focus-visible {
   outline-offset: -2px;
 }
