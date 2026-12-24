@@ -6,14 +6,15 @@
  *
  * The letter's legal core is not editable and is never built from the owner's words: the
  * opener that says what the request rests on (from data-broker-legal), the listing block
- * (name, places), the fixed "Please confirm by reply once it is done." and the signer all
+ * (name, places, emails), the fixed "Please confirm by reply once it is done." and the signer all
  * come from code. The owner's intro goes after "Hello," and before the opener; the
  * closing after the fixed sentence and before the signer.
  *
- * The owner's words go only in letters the owner signs: their own (the household's owner
- * is its first member with consent "self", who also signs for a minor) and those for a
- * minor in their care. Another adult's letter is signed with that adult's name, so it
- * keeps the default wording.
+ * The owner's words go only in the owner's own letters (the household's owner is its first
+ * member with consent "self"). Another adult's letter is signed with that adult's name, so
+ * it keeps the default wording.
+ *
+ * The letters follow gary23w/f-ck_data_brokers (https://github.com/gary23w/f-ck_data_brokers).
  *
  * The rules keep the words to a short, plain note that cannot pass for part of the
  * letter's core or reach anyone. The text is NFKC-normalised first, curly quotes become
@@ -57,7 +58,7 @@ const SCHEME = /:\/\/|\b(?:https?|ftp|file|mailto|data|javascript|tel|sms)\s*:/i
 // A line that starts with a label and a colon ("Bcc: x", "Bcc:x", "Reply-To:").
 const HEADER = new RegExp(`^\\s*-?\\s*[${LETTER}][${LETTER}-]*\\s*:`, "m");
 // A line that imitates a line of the listing block ("- Page", "- Page - x", "-Name").
-const LISTING = /^\s*-+\s*(?:pages?|names?|places?)\b/im;
+const LISTING = /^\s*-+\s*(?:pages?|names?|places?|emails?)\b/im;
 const STATES =
   "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|" +
   "georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|" +
@@ -137,7 +138,9 @@ export function checkText(
     errors.push(`${field}: no lines that start with a label and a colon (like a mail header)`);
   }
   if (LISTING.test(clean)) {
-    errors.push(`${field}: no lines that look like the listing (- Page, - Name, - Places)`);
+    errors.push(
+      `${field}: no lines that look like the listing (- Page, - Name, - Places, - Email)`,
+    );
   }
   if (LEGAL.test(clean) || POSTAL_CODE.test(clean)) {
     errors.push(
@@ -181,11 +184,6 @@ export function channelFor(broker: Broker): { channel: Channel; to: string | nul
   if (broker.opt_out_url) return { channel: "web_form", to: broker.opt_out_url };
   return { channel: "none", to: null };
 }
-
-const DIRECT_GUARDIAN_OPENER = (name: string): string =>
-  `I am the parent or guardian of ${name}, a minor, and I am writing on their behalf. ` +
-  "I am asking you to delete any personal information you hold about them, and not to " +
-  "sell or share it. Thank you for honoring this request.";
 
 const DIRECT_VOLUNTARY_OPENER =
   "I am asking you to delete any personal information you hold about me, and not to " +
@@ -257,8 +255,6 @@ export const subjectFor = (broker: Broker, listingKey: string): string =>
   `Personal information deletion request (${broker.name}) [ref ${listingKey.slice(0, 10)}]`;
 
 export function basisFor(household: Household, person: PersonProfile): LegalBasis {
-  // A minor's request goes from the guardian; no law is cited on their behalf.
-  if (person.consent === "guardian") return "voluntary";
   return legalBasis(household.residence_state, person);
 }
 
@@ -267,18 +263,14 @@ export const ownerOf = (household: Household): PersonProfile | null =>
   household.members.find((m) => m.consent === "self") ?? null;
 
 /**
- * Whether the owner signs person's letter (theirs, or a minor's), so the owner's own
- * words go in it. Another adult's letter keeps the default wording.
+ * Whether the owner signs person's letter (their own), so the owner's own words go in it.
+ * Another adult's letter keeps the default wording.
  */
 export function signedByOwner(household: Household, person: PersonProfile): boolean {
   const owner = ownerOf(household);
   if (owner === null) return false;
-  return person.id === owner.id || person.consent === "guardian";
+  return person.id === owner.id;
 }
-
-/** The household member acting as owner signs for a minor. */
-const guardianSigner = (household: Household): string =>
-  ownerOf(household)?.full_name ?? "Parent or guardian";
 
 function baseAction(
   household: Household,
@@ -315,9 +307,8 @@ function baseAction(
 
 /**
  * A first letter that names no listing: it covers any record matching the person's name
- * and places (city and state only). A minor's (consent "guardian") is signed by the
- * household owner as parent or guardian, with no law cited. Throws for a person with no
- * consent.
+ * and places (city and state only) and any of their email addresses. Throws for a person
+ * with no consent.
  */
 export function composeDirect(
   household: Household,
@@ -349,15 +340,16 @@ export function composeDirect(
   const wording = signedByOwner(household, person) ? wordingIn : NO_WORDING;
   const places =
     [...new Set(person.addresses.map((a) => `${a.city}, ${a.state}`))].sort().join(", ") || "n/a";
-  let open: string;
-  let signer: string;
-  if (person.consent === "guardian") {
-    open = DIRECT_GUARDIAN_OPENER(person.full_name);
-    signer = guardianSigner(household);
-  } else {
-    open = basis === "voluntary" ? DIRECT_VOLUNTARY_OPENER : opener(basis, household, person);
-    signer = person.full_name;
+  const emails: string[] = [];
+  const seenEmails = new Set<string>();
+  for (const e of person.emails) {
+    const k = e.trim().toLowerCase();
+    if (k === "" || seenEmails.has(k)) continue;
+    seenEmails.add(k);
+    emails.push(e.trim());
   }
+  const open = basis === "voluntary" ? DIRECT_VOLUNTARY_OPENER : opener(basis, household, person);
+  const signer = person.full_name;
   const intro = wording.intro ? [wording.intro, ""] : [];
   const closing = wording.closing ? [wording.closing, ""] : [];
   const body = [
@@ -366,9 +358,13 @@ export function composeDirect(
     ...intro,
     open,
     "",
-    "This request covers any record you hold that matches this name and these places:",
+    emails.length > 0
+      ? "This request covers any record you hold that matches this name, these places and " +
+        "these email addresses:"
+      : "This request covers any record you hold that matches this name and these places:",
     `- Name: ${person.full_name}`,
     `- Places: ${places}`,
+    ...emails.map((e) => `- Email: ${e}`),
     "",
     "Please delete any such record and do not sell or share it. Please do not let " +
       "this affect anyone else who has the same name. If nothing you hold matches, " +
@@ -444,7 +440,6 @@ export function composeFollowup(
   const l = followupLaw(household, person, facts);
   if (kind === "final_notice" && l === null)
     throw new Error("a final notice needs a law that applies");
-  const guardian = person.consent === "guardian";
   const { channel, to } = channelFor(broker);
   const subject = "Re: " + subjectFor(broker, facts.key);
   if (channel === "none") {
@@ -466,7 +461,6 @@ export function composeFollowup(
       status_reason: "no channel in catalog yet",
     };
   }
-  const their = guardian ? "their" : "my";
   const ref = facts.key.slice(0, 10);
   const first = dateText(facts.first_sent_at);
   const page = facts.listing_url ? ["", "The page is:", `- Page: ${facts.listing_url}`] : [];
@@ -503,8 +497,10 @@ export function composeFollowup(
     lines = [
       "Thank you for your reply.",
       "",
-      `I have nothing further to add to the request of ${first} (ref ${ref}). ` +
-        "Please proceed with it as written.",
+      "I decline to provide additional personal information. Please handle the request " +
+        `of ${first} (ref ${ref}) using the details already given and the information ` +
+        "you already hold. If you need something more to verify it, please offer another " +
+        "way to do so by email and tell me what is necessary.",
       ...basis,
       CONFIRM,
     ];
@@ -513,7 +509,7 @@ export function composeFollowup(
       "Thank you for your reply.",
       "",
       `Regarding the request of ${first} (ref ${ref}): I ask that you at least stop ` +
-        `publishing and selling ${their} information, or state the reason you cannot.`,
+        `publishing and selling my information, or state the reason you cannot.`,
       ...basis,
     ];
   } else {
@@ -529,17 +525,7 @@ export function composeFollowup(
         `(by ${deadline}), I may file a complaint with ${finalLaw.regulator}.`,
     ];
   }
-  let head: string[] = [];
-  let signer = person.full_name;
-  if (guardian) {
-    head = [
-      `I am the parent or guardian of ${person.full_name}, a minor, and I am ` +
-        "writing on their behalf.",
-      "",
-    ];
-    signer = guardianSigner(household);
-  }
-  const body = ["Hello,", "", ...head, ...lines, "", signer].join("\n");
+  const body = ["Hello,", "", ...lines, "", person.full_name].join("\n");
   return {
     ...baseAction(
       household,

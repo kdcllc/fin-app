@@ -589,7 +589,10 @@ The rest of this section describes every page in detail.
 - **Data brokers** — an optional module (from 0.38.0): a **Privacy** sidebar group (Family,
   Brokers, Letters, Replies, Sightings) shown once the book has a member; add the first one from **Settings → Data
   brokers** → **Open Family**. **Family** adds, edits and archives each person with a consent
-  value (self, agreed, guardian or none; none is skipped). **Brokers** has **Include every
+  value (self, agreed or none; none is skipped; there is no guardian value, so
+  children get no letters and a book's former guardian members become none). A letter gives
+  the person's name, places (city and state) and email addresses, never a birthday, phone
+  number, street or ID; the letters follow [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers). **Brokers** has **Include every
   registered broker** (on by default) and turns single brokers off. **Settings → Data brokers**
   sets the state of residence, an optional letter intro and closing, and letters per day (1 to
   50, default 10). **Letters** previews each letter with the law it cites and connects Outlook
@@ -604,7 +607,7 @@ The rest of this section describes every page in detail.
   letter past its deadline with no closing reply) and sends them after you confirm, within the
   daily limit. **Sightings** (from 0.40.0, optional) searches Tavily for which brokers list a
   consenting adult (only name, city and state are sent, only when you press **Search now**,
-  never for children or skipped people); it stays off until you store a Tavily key and accept
+  never for skipped people); it stays off until you store a Tavily key and accept
   the notice in **Settings → Data brokers**, keeps only each listing's address and match label,
   and marks a Likely or Confirmed listing **Gone** after two searches miss it following its letter (**Back** if it
   returns). **Family → Import from data-broker-removal…** reads that project's data folder,

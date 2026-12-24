@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BROKER_CATALOG } from "../../src/core";
+import { codeText } from "../../src/modules/data-brokers/labels";
 import { dataBrokersModule } from "../../src/modules/data-brokers";
 import { BrokersPage } from "../../src/modules/data-brokers/BrokersPage";
 import { FamilyPage } from "../../src/modules/data-brokers/FamilyPage";
@@ -63,6 +64,27 @@ describe("Family page", () => {
     await waitFor(() => expect(screen.queryByText("Alex Renamed")).toBeNull());
     expect(onModuleChanged).toHaveBeenCalledTimes(2);
     expect(await dataBrokersModule.isActive(t.repos)).toBe(false);
+  });
+});
+
+describe("Family consent choices", () => {
+  it("offers only Myself, Agreed and Skipped, and no guardian option", async () => {
+    const user = userEvent.setup();
+    render(<FamilyPage {...pageProps()} />);
+    await user.click(await screen.findByRole("button", { name: "Add a person" }));
+    const select = screen.getByLabelText(/Consent/) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(["self", "agreed", "none"]);
+    expect([...select.options].map((o) => o.text)).toEqual([
+      "Myself",
+      "Agreed — adult family member",
+      "Skipped — no consent",
+    ]);
+  });
+});
+
+describe("no_consent error text", () => {
+  it("says a skipped person's letter is not sent", () => {
+    expect(codeText("no_consent")).toBe("Not sent: this person is skipped, so no letter goes out.");
   });
 });
 

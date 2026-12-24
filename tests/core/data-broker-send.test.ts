@@ -109,6 +109,35 @@ describe("sendNextLetters", () => {
     expect(row).toMatchObject({ state: "failed", error_code: "rejected" });
   });
 
+  it("never sends a queued letter whose member now has consent none", async () => {
+    await setUp(3);
+    const kid = await t.repos.privacyMembers.create({
+      full_name: "Casey Example",
+      consent: "none",
+    });
+    await t.repos.privacyLetters.record({
+      member_id: kid.id,
+      broker_id: "spokeo",
+      recipient: emailOf("spokeo") ?? "privacy@spokeo.example.test",
+      subject: "s",
+      legal_basis: "voluntary",
+      law_state: null,
+      state: "queued",
+    });
+    await setCap(50);
+    const q = (await t.repos.privacyLetters.list()).find((r) => r.member_id === kid.id)!;
+    expect((await sendLetterAgain(t.repos, q, fakeSend, NOW)).outcome).toBe("unavailable");
+    expect(calls).toHaveLength(0);
+    await sendNextLetters(t.repos, fakeSend, NOW);
+    const rows = (await t.repos.privacyLetters.list()).filter((r) => r.member_id === kid.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].state).not.toBe("sent");
+    // the port was called only for letters that ended up sent, none of them the none member's
+    const sent = (await t.repos.privacyLetters.list()).filter((r) => r.state === "sent");
+    expect(calls).toHaveLength(sent.length);
+    expect(sent.some((r) => r.member_id === kid.id)).toBe(false);
+  });
+
   it("never sends a send_unknown or a stale queued letter in a normal send", async () => {
     await setUp(1);
     const [a, b] = (await setCapAndPreview(3)).letters;

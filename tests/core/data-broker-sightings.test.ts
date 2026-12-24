@@ -271,7 +271,7 @@ function recorder(fn: (query: string, domains: readonly string[]) => SearchResul
   return { port, calls };
 }
 
-async function setUp(consent: "self" | "agreed" | "guardian" | "none" = "self", on = true) {
+async function setUp(consent: "self" | "agreed" | "none" = "self", on = true) {
   t = openTestDb();
   const m = await t.repos.privacyMembers.create({
     full_name: "Quinn Marlowe",
@@ -310,16 +310,11 @@ describe("runSightings", () => {
     expect(r.calls).toHaveLength(0);
   });
 
-  it("searches self and agreed, never guardian, none or archived; sends only name, city, state", async () => {
+  it("searches self and agreed, never none or archived; sends only name, city, state", async () => {
     await setUp("self");
     await t.repos.privacyMembers.create({
       full_name: "Agreed Person",
       consent: "agreed",
-      addresses: [{ city: "Oakmere", state: "WA", street: null, postal_code: null }],
-    });
-    await t.repos.privacyMembers.create({
-      full_name: "Guarded Child",
-      consent: "guardian",
       addresses: [{ city: "Oakmere", state: "WA", street: null, postal_code: null }],
     });
     await t.repos.privacyMembers.create({
@@ -340,7 +335,7 @@ describe("runSightings", () => {
     const all = r.calls.map((c) => c.query).join("\n");
     expect(all).toContain("Quinn Marlowe");
     expect(all).toContain("Agreed Person");
-    for (const n of ["Guarded Child", "Declined Person", "Archived Person", "1980", "Birch"]) {
+    for (const n of ["Declined Person", "Archived Person", "1980", "Birch"]) {
       expect(all).not.toContain(n);
     }
     expect(r.calls.every((c) => c.max === 10)).toBe(true);

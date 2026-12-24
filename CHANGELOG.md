@@ -3,6 +3,18 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.43.0] - 2026-12-24
+
+### Improvements
+
+- **Removal letters list your email addresses.** A first removal letter now gives the person's email addresses after their name and places, so a broker can find records kept by email. A letter still never includes a birthday, phone number, street address or ID. These letters follow the open-source project [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers).
+- **A firmer answer when a broker asks for more details.** The follow-up now declines to give more personal information, asks the broker to use the details already sent and what it already holds, and asks it to offer another way to verify by email if it truly needs one.
+- **Letters only for adults acting for themselves.** The Guardian consent choice is gone, so the app no longer writes letters for children. The Family page offers Myself, Agreed and Skipped.
+
+### Upgrade note
+
+- Opening a book in 0.43.0 updates it: anyone marked **Guardian** becomes **Skipped**, and their letters that were waiting to be sent are marked not sent ("this person is skipped"), so they never go out. Letters already sent stay as they were. Importing from data-broker-removal brings a guardian person in as Skipped, with the reason shown. An older version of fin-app opens a book updated by 0.43.0 read-only.
+
 ## [0.42.1] - 2026-12-24
 
 ### Improvements

@@ -6,8 +6,8 @@
  * where it belongs to one (the tenant key).
  */
 
-export type Consent = "self" | "agreed" | "guardian" | "none";
-export const CONSENTS: readonly Consent[] = ["self", "agreed", "guardian", "none"];
+export type Consent = "self" | "agreed" | "none";
+export const CONSENTS: readonly Consent[] = ["self", "agreed", "none"];
 
 export type BrokerKind = "people_search" | "registered_broker";
 export const BROKER_KINDS: readonly BrokerKind[] = ["people_search", "registered_broker"];

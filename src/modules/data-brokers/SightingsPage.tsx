@@ -42,7 +42,6 @@ const brokerName = (id: string) =>
     : (BROKER_CATALOG.find((b) => b.id === id)?.name ?? id);
 
 const NOT_SEARCHED: Readonly<Record<string, string>> = {
-  guardian: "Not searched: a child or dependent.",
   none: "Not searched: skipped, no consent.",
 };
 
@@ -138,7 +137,7 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
 
   const canSearch = ready !== null && ready.on && ready.key;
   const searched = members.filter((m) => m.consent === "self" || m.consent === "agreed");
-  const notSearched = members.filter((m) => m.consent === "guardian" || m.consent === "none");
+  const notSearched = members.filter((m) => m.consent === "none");
 
   const person = (m: PrivacyMember) => {
     const last = searches.find((s) => s.member_id === m.id);

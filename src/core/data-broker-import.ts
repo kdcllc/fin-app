@@ -302,6 +302,11 @@ function planPeople(
     const name = typeof raw.full_name === "string" ? raw.full_name : "";
     const source = { id: safeName(id), full_name: name };
     let person: PersonProfile;
+    if (clean.consent === "guardian") {
+      // minors get no letters: the consent is imported as none, and the reason is shown
+      clean.consent = "none";
+      reasons.push("minors get no letters, so the consent was imported as none");
+    }
     try {
       person = parsePersonProfile(clean, "person");
     } catch (e) {
