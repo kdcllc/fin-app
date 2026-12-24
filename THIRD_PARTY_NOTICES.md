@@ -46,6 +46,9 @@ package's own license file).
   `26930d3a5a6e4f106cdb40789b8dee218d26d287`, which compiles the public data-broker registries
   of California, Oregon and Texas. Converted through <https://github.com/kdcllc/data-broker-removal>
   (MIT, same owner): only role mailboxes and https pages on the broker's own domain are kept.
+- **Refresh catalog** (0.44.0) downloads the same upstream list at run time
+  (`src/fuck_data_brokers/data/brokers.json` on the `main` branch) when the user asks; the reviewed
+  result is stored in the user's book, not in the app.
 - License: MIT. Text:
 
   MIT License

@@ -6,10 +6,11 @@ personal information and keeps track of the replies. It moves the
 Azure Container Apps) into fin-app, so each household keeps its own data on its own
 computer instead of in a hosted service.
 
-Status: phases 1, 2 and 3 shipped (0.38.0, 0.39.0 and 0.40.0); the migration is
+Status: phases 1, 2 and 3 shipped (0.38.0, 0.39.0 and 0.40.0), and the broker catalog can be
+refreshed from the registries in the app (0.44.0); the migration is
 feature-complete. The book holds the household's members, its broker choices, the module's
 Outlook sign-in, a record of every letter, every broker reply, every sighting and every
-import (migrations 0039, 0040 and 0041; 0044 removes the `guardian` consent). The **Data brokers** module
+import, and the reviewed broker catalog (migrations 0039, 0040, 0041 and 0045; 0044 removes the `guardian` consent). The **Data brokers** module
 (`src/modules/data-brokers/`) has Family, Brokers, Letters, Replies and Sightings pages and
 a **Settings → Data brokers** section: letters are previewed and sent through Outlook,
 replies are read from the module's mailbox (read-only), sorted and matched to their letter,
@@ -34,6 +35,14 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
    the largest brokers as on by default and the rest as opt-in; fin-app includes every
    registered broker by default (**Include every registered broker** on Brokers), and any
    broker can be turned off.
+   **Refresh catalog** on Brokers (0.44.0) fetches the current upstream list (one GET to the
+   fixed `brokers.json` address on GitHub, https only, no redirect, 4 MiB cap) and opens a review
+   of the brokers that are added, registered again, no longer registered, or whose mailbox or
+   opt-out page changed; only ticked items are applied, in one transaction, into the book
+   (`privacy_catalog_brokers`, `privacy_catalog_refreshes`, migration 0045), layered over the
+   shipped list. Only the three state registries are read; people-search sites are never changed;
+   a changed contact is never pre-ticked; a broker that left the registries stays, tagged
+   **No longer registered**, and gets no new letters. Nothing refreshes by itself.
 3. **Letters.** One direct deletion request per consenting person and enabled broker
    with a mailbox. The legal core (opener, the person's details, the confirm line, the
    signer) is fixed; the owner may add an intro and a closing around it, checked by an
@@ -95,6 +104,7 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
 | 15-minute Azure job | a check when the Replies page opens and on **Check replies**; nothing runs in the background (deadlines are days, not minutes) (done) |
 | Tavily sightings (`search/`, `sightings.py`) | `data_brokers_tavily_search` (Rust, POST to Tavily only, key in the OS password store) and `src/core/data-broker-sightings.ts` (the source's three queries, match labels, seen / gone / back) behind `repos.privacySightings` (done) |
 | household YAML, settings YAML and ledger JSON from a running source install | `data_brokers_read_export` (Rust, read-only, bounded) and `src/core/data-broker-import.ts` (plan, per-person choices, one transaction, `repos.privacyImports`) (done) |
+| one-time catalog copy | **Refresh catalog**: `data_brokers_fetch_catalog` (Rust, GET only, fixed URL) and `src/core/data-broker-catalog-refresh.ts` (plan, review, apply) over `repos.privacyCatalog`; `loadActiveCatalog` serves shipped + reviewed overlay per book (done, 0.44.0) |
 | Azure Key Vault secrets | the OS password store (`keyring`), as fin-app already does |
 
 ## Phases

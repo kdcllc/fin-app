@@ -9,7 +9,7 @@
  * when found again). No SQL (repositories only), no network, no Tauri. Everything in a hit is
  * untrusted text: it is compared as a string and never followed, and page text is never stored.
  */
-import { BROKER_CATALOG } from "./data-broker-catalog";
+import { activeCatalog, loadActiveCatalog } from "./data-broker-catalog";
 import { isModuleOff } from "./module-switch";
 import { bookHousehold } from "./data-broker-queue";
 import type { Broker, PersonProfile } from "./data-broker-types";
@@ -330,7 +330,7 @@ export function matchHit(
 /** Whether a hit's address is on a catalog broker's site (before any matching). */
 function onBrokerSite(url: string): boolean {
   try {
-    return brokerForHost(new URL(url).hostname, BROKER_CATALOG) !== null;
+    return brokerForHost(new URL(url).hostname, activeCatalog()) !== null;
   } catch {
     return false;
   }
@@ -411,6 +411,7 @@ export async function runSightings(
     if (await isModuleOff(repos.bookSettings, "data-brokers")) throw new Error("sightings_off");
     const sw = await repos.privacySettings.sightings();
     if (!sw.enabled || sw.notice_at === null) throw new Error("sightings_off");
+    await loadActiveCatalog(repos);
 
     const settings = await repos.privacySettings.get();
     const members = (await repos.privacyMembers.list()).filter(
@@ -441,7 +442,7 @@ export async function runSightings(
     for (let i = 0; i < members.length; i++) {
       const member = members[i];
       const person = household.members[i];
-      const queries = queriesFor(person, BROKER_CATALOG);
+      const queries = queriesFor(person, activeCatalog());
       if (queries.length === 0) {
         await repos.privacySightings.recordSearch(member.id, at, 0, "no_address");
         continue;
@@ -472,7 +473,7 @@ export async function runSightings(
         }
         sent.results = result.results.length;
         for (const hit of result.results) {
-          const m = matchHit(person, hit, BROKER_CATALOG, year);
+          const m = matchHit(person, hit, activeCatalog(), year);
           if (onBrokerSite(hit.url)) sent.on_broker += 1;
           if (m === null || m.label === "not_me" || dismissed.has(m.url)) continue;
           sent.kept += 1;

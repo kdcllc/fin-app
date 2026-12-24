@@ -6,7 +6,7 @@
  * one label from a fixed set. All mail text is untrusted data: nothing here fetches a link,
  * takes an address from a mail or follows an instruction in it. Errors carry codes only.
  */
-import { BROKER_CATALOG, hostAllowed } from "./data-broker-catalog";
+import { activeCatalog, hostAllowed, loadActiveCatalog } from "./data-broker-catalog";
 import { refOf } from "./data-broker-queue";
 import type { Broker } from "./data-broker-types";
 import type { Repositories } from "./index";
@@ -1194,6 +1194,7 @@ export async function checkReplies(
   if (checking) throw new Error("already_checking");
   checking = true;
   try {
+    await loadActiveCatalog(repos);
     const last = await repos.privacySettings.repliesCheckedAt();
     const since = last ?? new Date(now.getTime() - FIRST_CHECK_DAYS * DAY_MS).toISOString();
     const { messages, more } = await list({ since, max: MAX_PER_CHECK });
@@ -1213,7 +1214,7 @@ export async function checkReplies(
     for (const m of messages) {
       if (newest === null || m.receivedAt > newest) newest = m.receivedAt;
       if (m.truncated) report.truncated += 1;
-      const broker = identifyBroker(m.fromAddress, BROKER_CATALOG);
+      const broker = identifyBroker(m.fromAddress, activeCatalog());
       if (broker === null) {
         report.skippedUnknown += 1;
         continue;

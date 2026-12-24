@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useBookReadOnly } from "../../book-access";
 import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
 import {
-  BROKER_CATALOG,
+  activeCatalog,
   dueFollowups,
   isSending,
   localDay,
@@ -23,7 +23,7 @@ import {
 import { outlookSend } from "../../outlook";
 import type { ModulePageProps } from "../types";
 import { DataBrokersOutlook, type ModuleOutlookState } from "./DataBrokersOutlook";
-import { codeText, errorText } from "./labels";
+import { codeText, errorText, useActiveCatalog } from "./labels";
 
 const BASIS_LABELS = {
   ccpa: "California law (CCPA)",
@@ -34,6 +34,7 @@ const BASIS_LABELS = {
 type Confirm = { kind: "batch" } | { kind: "followups" } | { kind: "again"; row: RetryableLetter };
 
 export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
+  useActiveCatalog(repos);
   const readOnly = useBookReadOnly();
   const [queue, setQueue] = useState<NextLetters | null>(null);
   const [members, setMembers] = useState<PrivacyMember[]>([]);
@@ -74,7 +75,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
     void Promise.resolve().then(reload);
   }, [reload]);
 
-  const brokerName = (id: string) => BROKER_CATALOG.find((b) => b.id === id)?.name ?? id;
+  const brokerName = (id: string) => activeCatalog().find((b) => b.id === id)?.name ?? id;
   const memberName = (id: number) => members.find((m) => m.id === id)?.full_name ?? "Member";
 
   const connection = outlook.connection;

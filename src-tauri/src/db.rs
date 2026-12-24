@@ -140,6 +140,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         44,
         include_str!("../migrations/0044_privacy_members_no_guardian.sql"),
     ),
+    (45, include_str!("../migrations/0045_privacy_catalog.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1470,7 +1471,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0044).
+    /// Tables after all shipped migrations (0001–0045).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1533,6 +1534,8 @@ mod tests {
         "payees",
         "pdf_layouts",
         "prices",
+        "privacy_catalog_brokers",
+        "privacy_catalog_refreshes",
         "privacy_imports",
         "privacy_letters",
         "privacy_members",
@@ -1655,7 +1658,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 44, "latest migration should be version 44");
+        assert_eq!(LATEST_VERSION, 45, "latest migration should be version 45");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2863,7 +2866,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 44);
+        assert_eq!(user_version(&conn).unwrap(), 45);
         let tables = table_names(&conn);
         for t in [
             "privacy_members",
@@ -3223,7 +3226,7 @@ mod tests {
         )
         .unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 44);
+        assert_eq!(user_version(&conn).unwrap(), 45);
 
         let rows: Vec<(i64, String)> = conn
             .prepare("SELECT id, consent FROM privacy_members ORDER BY id")

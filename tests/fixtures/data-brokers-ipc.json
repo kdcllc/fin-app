@@ -37,6 +37,10 @@
         "truncated": false
       }
     },
+    "data_brokers_fetch_catalog": {
+      "args": null,
+      "result": "{\"brokers\":{},\"sources\":{}}"
+    },
     "data_brokers_read_export": {
       "args": { "dir": "/tmp/invented-export" },
       "result": {

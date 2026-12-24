@@ -3,6 +3,15 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.44.0] - 2026-12-24
+
+### What's new
+
+- **Refresh the broker catalog.** **Brokers** has a **Refresh catalog** button and shows when the catalog was last updated. The button fetches the current list of registered data brokers from the California, Oregon and Texas state registries (gary23w/f-ck_data_brokers) and opens a review window: brokers that are **Added**, **Registered again**, **No longer registered**, and brokers whose mailbox or opt-out page **Changed**, each with a checkbox. Nothing is written until you click **Apply**; **Cancel** changes nothing. A changed mailbox or opt-out page of a broker you already have is never ticked for you (a broker that is registered again is ticked, with its new contacts shown), and a mailbox on another domain than the broker's site is flagged.
+- **No longer registered.** A broker that left the registries stays in the list, tagged **No longer registered**, so old letters and replies keep its name, but it gets no new letters.
+- **Nothing is dropped silently.** **Not imported** in the review window lists every registry row that was merged into another or skipped, with the reason. The hand-checked people-search sites are never changed.
+- **The refreshed catalog is saved in your book**, so a shared book shows the same list on every computer. fin-app never refreshes by itself.
+
 ## [0.43.0] - 2026-12-24
 
 ### Improvements

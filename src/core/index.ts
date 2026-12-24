@@ -96,6 +96,7 @@ import {
   createPrivacySightingsRepo,
   type PrivacySightingsRepo,
 } from "./repositories/privacy-sightings";
+import { createPrivacyCatalogRepo, type PrivacyCatalogRepo } from "./repositories/privacy-catalog";
 import { createBookSettingsRepo, type BookSettingsRepo } from "./repositories/book-settings";
 import { createRecurringBillsRepo, type RecurringBillsRepo } from "./repositories/recurring-bills";
 import { createBusinessesRepo } from "./repositories/businesses";
@@ -485,7 +486,34 @@ export {
   type SendLetter,
   type SendReport,
 } from "./data-broker-send";
-export { BROKER_CATALOG, defaultOffIds, brokersOff } from "./data-broker-catalog";
+export {
+  activeCatalog,
+  BROKER_CATALOG,
+  brokersOff,
+  defaultOffIds,
+  loadActiveCatalog,
+  unregisteredIds,
+} from "./data-broker-catalog";
+export {
+  applyCatalogRefresh,
+  CATALOG_SOURCE_URL,
+  CatalogRefreshError,
+  planCatalogRefresh,
+  refreshCatalog,
+  type CatalogChange,
+  type CatalogContact,
+  type CatalogOverlayRow,
+  type CatalogRefreshCounts,
+  type CatalogRefreshErrorCode,
+  type CatalogRefreshPlan,
+  type CatalogRefreshRecord,
+  type CatalogRegistryDates,
+  type CatalogStatus,
+  type NotRegistryCount,
+  type UpstreamOutcome,
+  type UpstreamOutcomeKind,
+} from "./data-broker-catalog-refresh";
+export type { PrivacyCatalogRepo } from "./repositories/privacy-catalog";
 export { checkWording } from "./data-broker-letters";
 export {
   brokerForHost,
@@ -1141,6 +1169,7 @@ export interface Repositories {
   privacyReplies: PrivacyRepliesRepo;
   privacyOutlook: PrivacyOutlookRepo;
   privacySightings: PrivacySightingsRepo;
+  privacyCatalog: PrivacyCatalogRepo;
   privacyData: PrivacyDataRepo;
   bookSettings: BookSettingsRepo;
   payments: PaymentsRepo;
@@ -1207,6 +1236,7 @@ export function createRepositories(db: Database): Repositories {
       privacyReplies: createPrivacyRepliesRepo(database),
       privacyOutlook: createPrivacyOutlookRepo(database),
       privacySightings: createPrivacySightingsRepo(database),
+      privacyCatalog: createPrivacyCatalogRepo(database),
       privacyData: createPrivacyDataRepo(database),
       bookSettings: createBookSettingsRepo(database),
       payments: createPaymentsRepo(database, ledger),

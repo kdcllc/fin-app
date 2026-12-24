@@ -328,6 +328,7 @@ pub fn run() {
             data_brokers::data_brokers_tavily_set_key,
             data_brokers::data_brokers_tavily_clear_key,
             data_brokers::data_brokers_tavily_search,
+            data_brokers::data_brokers_fetch_catalog,
             data_brokers::data_brokers_read_export,
             price_quotes::price_quotes_usage
         ])

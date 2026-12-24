@@ -37,6 +37,11 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
         kind: "text",
         text: "Every registered broker with a privacy mailbox is on by default. Turn any of them off on **Brokers**.",
       },
+      { kind: "heading", text: "Refreshing the broker catalog" },
+      {
+        kind: "text",
+        text: "**Brokers** shows when the catalog was last updated. Click **Refresh catalog** to fetch the current list of registered data brokers from the California, Oregon and Texas state registries (collected in the public gary23w/f-ck_data_brokers list). Nothing changes yet: a review window lists the brokers that were **Added**, are **Registered again**, are **No longer registered**, or whose mailbox or opt-out page **Changed**, each with a checkbox. Untick what you don't want and click **Apply**; **Cancel** writes nothing. A changed mailbox or opt-out page of a broker you already have is never ticked for you, so check each one (a broker that is registered again is ticked, with its new contacts shown), and a mailbox on another domain than the broker's site is flagged. **Not imported** lists every row that was merged into another or skipped, with the reason. The hand-checked people-search sites are never changed. A broker that is no longer registered stays in the list so old letters and replies keep its name, but gets no new letters. fin-app never refreshes by itself: the catalog changes only when you click the button and apply.",
+      },
       { kind: "heading", text: "Letters and sending" },
       {
         kind: "steps",

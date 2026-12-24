@@ -1,9 +1,28 @@
 /** Brokers page: the catalog, each broker on or off, and the include-all switch. */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Card, Checkbox, Field, InlineAlert, PageHeader, TextInput } from "../../components";
-import { BROKER_CATALOG, brokersOff, defaultOffIds, type PrivacySettings } from "../../core";
+import {
+  Button,
+  Card,
+  Checkbox,
+  Field,
+  InlineAlert,
+  PageHeader,
+  TextInput,
+} from "../../components";
+import {
+  applyCatalogRefresh,
+  brokersOff,
+  defaultOffIds,
+  refreshCatalog,
+  type CatalogRefreshPlan,
+  type CatalogRefreshRecord,
+  type DataBroker,
+  type PrivacySettings,
+} from "../../core";
+import { fetchCatalog } from "../../data-brokers-ipc";
 import type { ModulePageProps } from "../types";
-import { errorText } from "./labels";
+import { CatalogRefreshDialog } from "./CatalogRefreshDialog";
+import { errorText, refreshErrorText, reloadCatalog, useActiveCatalog } from "./labels";
 
 const TIER_LABELS = {
   people_search: "People search",
@@ -12,12 +31,24 @@ const TIER_LABELS = {
 } as const;
 
 /** The ids that are off for these settings. */
-function offIds(s: PrivacySettings): Set<string> {
-  const optIns = s.include_default_off ? [...defaultOffIds(BROKER_CATALOG)] : s.enabled_brokers;
-  return brokersOff(BROKER_CATALOG, s.disabled_brokers, optIns);
+function offIds(
+  catalog: readonly DataBroker[],
+  gone: ReadonlySet<string>,
+  s: PrivacySettings,
+): Set<string> {
+  const optIns = s.include_default_off ? [...defaultOffIds(catalog)] : s.enabled_brokers;
+  const off = brokersOff(catalog, s.disabled_brokers, optIns);
+  for (const id of gone) off.add(id);
+  return off;
 }
 
 export function BrokersPage({ repos }: ModulePageProps) {
+  const { catalog, unregistered, loadError } = useActiveCatalog(repos);
+  const [last, setLast] = useState<CatalogRefreshRecord | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [plan, setPlan] = useState<CatalogRefreshPlan | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [settings, setSettings] = useState<PrivacySettings | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +58,13 @@ export function BrokersPage({ repos }: ModulePageProps) {
       .get()
       .then(setSettings)
       .catch((e: unknown) => setError(errorText(e)));
+  }, [repos]);
+
+  useEffect(() => {
+    void repos.privacyCatalog
+      .lastRefresh()
+      .then(setLast)
+      .catch(() => setLast(null));
   }, [repos]);
 
   const save = useCallback(
@@ -41,16 +79,65 @@ export function BrokersPage({ repos }: ModulePageProps) {
     [repos],
   );
 
-  const off = useMemo(() => (settings === null ? new Set<string>() : offIds(settings)), [settings]);
-  const shown = BROKER_CATALOG.filter((b) =>
+  const off = useMemo(
+    () => (settings === null ? new Set<string>() : offIds(catalog, unregistered, settings)),
+    [settings, catalog, unregistered],
+  );
+
+  async function check() {
+    setError(null);
+    setNotice(null);
+    setChecking(true);
+    let fetchFailed = false;
+    try {
+      const next = await refreshCatalog(
+        repos,
+        async () => {
+          try {
+            return await fetchCatalog();
+          } catch (e) {
+            fetchFailed = true;
+            throw e;
+          }
+        },
+        new Date(),
+      );
+      setPlan(next);
+    } catch (e) {
+      setError(refreshErrorText(e, fetchFailed));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function apply(ids: ReadonlySet<string>) {
+    if (plan === null) return;
+    setApplying(true);
+    setError(null);
+    try {
+      const record = await applyCatalogRefresh(repos, plan, ids, new Date());
+      await reloadCatalog(repos);
+      setLast(record);
+      setPlan(null);
+      setNotice(
+        `Catalog updated: ${record.added} added, ${record.reactivated} registered again, ${record.removed} no longer registered, ${record.changed} changed.`,
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setApplying(false);
+    }
+  }
+
+  const shown = catalog.filter((b) =>
     `${b.name} ${b.domain}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
 
   const toggle = (id: string, on: boolean) => {
-    if (settings === null) return;
+    if (settings === null || unregistered.has(id)) return;
     const disabled = settings.disabled_brokers.filter((x) => x !== id);
     const enabled = settings.enabled_brokers.filter((x) => x !== id);
-    const isDefaultOff = defaultOffIds(BROKER_CATALOG).has(id);
+    const isDefaultOff = defaultOffIds(catalog).has(id);
     if (on) {
       if (isDefaultOff) enabled.push(id);
     } else {
@@ -66,10 +153,31 @@ export function BrokersPage({ repos }: ModulePageProps) {
         subtitle={
           settings === null
             ? undefined
-            : `${BROKER_CATALOG.length - off.size} of ${BROKER_CATALOG.length} brokers are on.`
+            : `${catalog.length - off.size} of ${catalog.length} brokers are on.`
         }
       />
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+      {loadError !== null && <InlineAlert tone="error">{loadError}</InlineAlert>}
+      {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
+      <div className="data-brokers-catalog">
+        <p className="data-brokers-catalog-line">
+          {last === null
+            ? "Catalog from the app (never refreshed)"
+            : `Catalog updated ${new Date(last.applied_at).toLocaleDateString()}`}
+        </p>
+        <Button variant="secondary" disabled={checking || applying} onClick={() => void check()}>
+          Refresh catalog
+        </Button>
+        {checking && <span role="status"> Checking the registries…</span>}
+      </div>
+      {plan !== null && (
+        <CatalogRefreshDialog
+          plan={plan}
+          busy={applying}
+          onApply={(ids) => void apply(ids)}
+          onClose={() => setPlan(null)}
+        />
+      )}
       {settings !== null && (
         <Card title="Which brokers">
           <Checkbox
@@ -85,6 +193,9 @@ export function BrokersPage({ repos }: ModulePageProps) {
               <li key={b.id} className="data-brokers-row">
                 <div>
                   <strong>{b.name}</strong>
+                  {unregistered.has(b.id) && (
+                    <span className="data-brokers-tag">No longer registered</span>
+                  )}
                   <div>
                     {TIER_LABELS[b.tier]} · {b.privacy_email ?? "no mailbox"}
                   </div>
@@ -92,6 +203,7 @@ export function BrokersPage({ repos }: ModulePageProps) {
                 <Checkbox
                   label={`${b.name} on`}
                   checked={!off.has(b.id)}
+                  disabled={unregistered.has(b.id)}
                   onChange={(e) => toggle(b.id, e.target.checked)}
                 />
               </li>

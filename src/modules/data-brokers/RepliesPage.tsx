@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { loadAiSettings, resolveAskModel } from "../../ai-settings";
 import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
 import {
-  BROKER_CATALOG,
+  activeCatalog,
   checkReplies,
   type CheckReport,
   type PrivacyMember,
@@ -15,7 +15,7 @@ import { createOllamaProvider } from "../../llm-bridge";
 import { outlookListMessages, toOutlookError } from "../../outlook";
 import type { ModulePageProps } from "../types";
 import { DataBrokersOutlook, type ModuleOutlookState } from "./DataBrokersOutlook";
-import { CATEGORY_LABELS, DECIDED_BY_LABELS, errorText } from "./labels";
+import { CATEGORY_LABELS, DECIDED_BY_LABELS, errorText, useActiveCatalog } from "./labels";
 
 /** The sorting model from AI settings; null (rules only) when none is set. */
 async function replyModel(): Promise<ReplyModel> {
@@ -37,6 +37,7 @@ function hostOf(url: string): string {
 }
 
 export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
+  useActiveCatalog(repos);
   const [replies, setReplies] = useState<PrivacyReply[]>([]);
   const [members, setMembers] = useState<PrivacyMember[]>([]);
   const [letterOwner, setLetterOwner] = useState<Map<number, { member: number; broker: string }>>(
@@ -144,7 +145,7 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
   }
 
   const brokerName = (id: string | null) =>
-    id === null ? "Unknown broker" : (BROKER_CATALOG.find((b) => b.id === id)?.name ?? id);
+    id === null ? "Unknown broker" : (activeCatalog().find((b) => b.id === id)?.name ?? id);
   const memberName = (id: number) => members.find((m) => m.id === id)?.full_name ?? "Member";
   const labelFor = (r: PrivacyReply) => {
     const owner = r.letter_id === null ? undefined : letterOwner.get(r.letter_id);

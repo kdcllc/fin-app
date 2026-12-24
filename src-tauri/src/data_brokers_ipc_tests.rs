@@ -117,7 +117,7 @@ fn camel(snake: &str) -> String {
 fn each_command_exists_is_registered_and_takes_the_fixture_arguments() {
     let fx = fixture();
     let commands = fx["commands"].as_object().unwrap();
-    assert_eq!(commands.len(), 5);
+    assert_eq!(commands.len(), 6);
     for (name, spec) in commands {
         assert!(name.starts_with("data_brokers_"), "{name}");
         assert!(
@@ -185,6 +185,9 @@ fn the_results_serialize_to_the_fixture_results() {
         truncated: r["truncated"].as_bool().unwrap(),
     };
     assert_eq!(serde_json::to_value(search).unwrap(), *r);
+    // The catalog command returns the body text only.
+    assert!(c["data_brokers_fetch_catalog"]["result"].is_string());
+    assert!(c["data_brokers_fetch_catalog"]["args"].is_null());
     let e = &c["data_brokers_read_export"]["result"];
     let export = ExportRead {
         files: e["files"]

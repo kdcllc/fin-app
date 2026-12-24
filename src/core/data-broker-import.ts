@@ -10,7 +10,7 @@
  * report holds paths, counts and reasons only: no file text, no names.
  */
 import { parse as parseYaml } from "yaml";
-import { BROKER_CATALOG } from "./data-broker-catalog";
+import { activeCatalog, loadActiveCatalog } from "./data-broker-catalog";
 import { basisFor, checkText, lawStateFor, subjectFor } from "./data-broker-letters";
 import { dueAtFor } from "./data-broker-queue";
 import {
@@ -385,7 +385,7 @@ function planSettings(parsed: ParsedExport, items: NotImportedItem[]): PlannedSe
     });
     return out;
   }
-  const catalog = new Set(BROKER_CATALOG.map((b) => b.id));
+  const catalog = new Set(activeCatalog().map((b) => b.id));
   for (const k of Object.keys(doc)) {
     if (k === "letter_intro" || k === "letter_closing") {
       const v = doc[k];
@@ -489,7 +489,7 @@ function planLetters(
   const bySlug = new Map(people.filter((p) => p.fields !== null).map((p) => [p.source.id, p]));
   const out: PlannedLetter[] = [];
   const direct: { letter: PlannedLetter; reminders: PlannedLetter[]; at: number }[] = [];
-  const catalog = new Map(BROKER_CATALOG.map((b) => [b.id, b]));
+  const catalog = new Map(activeCatalog().map((b) => [b.id, b]));
 
   for (const raw of doc.threads as unknown[]) {
     if (!isRecord(raw)) {
@@ -686,6 +686,7 @@ function planLetters(
 
 /** Plan an import. Reads the book, writes nothing. */
 export async function planImport(repos: Repositories, parsed: ParsedExport): Promise<ImportPlan> {
+  await loadActiveCatalog(repos);
   const notImported: NotImportedItem[] = [...parsed.notImported];
   if (parsed.household === null) {
     return {
@@ -767,6 +768,7 @@ export async function applyImport(
   choices: ImportChoices,
   now: Date,
 ): Promise<ImportResult> {
+  await loadActiveCatalog(repos);
   const replaced = new Set<number>();
   for (const p of plan.people) {
     if (p.action !== "conflict") continue;
@@ -825,7 +827,7 @@ export async function applyImport(
       }
       if (l.status !== "import") continue;
       const who = memberOf.get(l.personIndex);
-      const broker = BROKER_CATALOG.find((b) => b.id === l.broker_id);
+      const broker = activeCatalog().find((b) => b.id === l.broker_id);
       if (who === undefined || broker === undefined || l.sent_at === null) {
         lettersSkipped += 1;
         skippedNow.add(l);

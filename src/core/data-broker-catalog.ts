@@ -6,6 +6,7 @@
  */
 import raw from "./data-broker-catalog.json";
 import { parseBroker, type Broker } from "./data-broker-types";
+import type { Repositories } from "./index";
 
 function unique(label: string, values: readonly string[]): void {
   const seen = new Set<string>();
@@ -105,4 +106,100 @@ export function hostAllowed(url: string, domain: string): boolean {
   const d = domain.toLowerCase().trim().replace(/\.+$/, "");
   if (parts.protocol !== "https:" || !host || !d || parts.username || parts.password) return false;
   return host === d || host.endsWith("." + d);
+}
+
+/** The host of a plain address (one "@", host matching HOST_RE, at most 320 characters). */
+export function plainEmailHost(email: string): string | null {
+  if (email.length > 320) return null;
+  const parts = email.split("@");
+  if (parts.length !== 2) return null;
+  const [local, host] = parts;
+  if (!/^[a-z0-9._+%'-]+$/i.test(local) || !HOST_RE.test(host.toLowerCase())) return null;
+  return host.toLowerCase();
+}
+
+/** The `mail_domain` a mailbox needs: its host when not the domain or a subdomain, else null. */
+export function mailDomainFor(email: string | null, domain: string): string | null {
+  if (email === null) return null;
+  const host = plainEmailHost(email);
+  if (host === null) return null;
+  return host === domain || host.endsWith("." + domain) ? null : host;
+}
+
+/**
+ * The field rules a refreshed (overlay) broker must meet, beyond `parseBroker`. Throws an Error
+ * that names the rule, never the value.
+ */
+export function checkRefreshedBroker(b: Broker): void {
+  if (!HOST_RE.test(b.domain)) throw new Error("catalog overlay: domain must be a plain host");
+  if (b.privacy_email !== null) {
+    if (
+      b.privacy_email !== b.privacy_email.toLowerCase() ||
+      plainEmailHost(b.privacy_email) === null
+    ) {
+      throw new Error("catalog overlay: privacy_email must be a plain lowercase address");
+    }
+  }
+  if (b.mail_domain !== mailDomainFor(b.privacy_email, b.domain)) {
+    throw new Error("catalog overlay: mail_domain does not match the mailbox");
+  }
+  if (b.opt_out_url !== null && !hostAllowed(b.opt_out_url, b.domain)) {
+    throw new Error("catalog overlay: opt_out_url must be https on the broker's domain");
+  }
+}
+
+// The active catalog: the shipped list with the open book's reviewed overlay on top. Tied to the
+// book (keyed by its repositories object); a failed or late load never leaves another book's rows.
+let active: readonly Broker[] = BROKER_CATALOG;
+let unregistered: ReadonlySet<string> = new Set();
+let latestRequested: Repositories | null = null;
+
+/** The catalog every core flow reads: the shipped list until a book's overlay is loaded. */
+export function activeCatalog(): readonly Broker[] {
+  return active;
+}
+
+/** Ids of brokers that are no longer registered (kept for names and replies, off new letters). */
+export function unregisteredIds(): ReadonlySet<string> {
+  return unregistered;
+}
+
+function resetActive(): void {
+  active = BROKER_CATALOG;
+  unregistered = new Set();
+}
+
+/**
+ * Read the book's overlay, merge it over the shipped list, validate, and make it the active
+ * catalog. Overlay rows aimed at a shipped people-search broker (or of that kind) are ignored; any
+ * other row that fails the field rules, or a merged list that fails `validateCatalog`, resets the
+ * active catalog to the shipped list and rethrows. A load that is no longer the latest requested
+ * is discarded (its result is returned but not stored).
+ */
+export async function loadActiveCatalog(repos: Repositories): Promise<readonly Broker[]> {
+  latestRequested = repos;
+  try {
+    const rows = await repos.privacyCatalog.list();
+    const protectedIds = new Set(
+      BROKER_CATALOG.filter((b) => b.kind === "people_search").map((b) => b.id),
+    );
+    const byId = new Map<string, Broker>(BROKER_CATALOG.map((b) => [b.id, b]));
+    const off = new Set<string>();
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- drop the overlay-only field
+    for (const { status, updated_at: _at, ...broker } of rows) {
+      if (broker.kind === "people_search" || protectedIds.has(broker.id)) continue;
+      checkRefreshedBroker(broker);
+      byId.set(broker.id, broker);
+      if (status === "unregistered") off.add(broker.id);
+    }
+    const merged = validateCatalog({ brokers: [...byId.values()] });
+    if (latestRequested === repos) {
+      active = merged;
+      unregistered = off;
+    }
+    return merged;
+  } catch (e) {
+    if (latestRequested === repos) resetActive();
+    throw e;
+  }
 }

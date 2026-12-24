@@ -5,7 +5,7 @@
  * retried by itself; `failed` and `queued` rows are never part of a normal send. Errors and logs
  * carry codes, never names, addresses or letter text.
  */
-import { BROKER_CATALOG } from "./data-broker-catalog";
+import { activeCatalog, loadActiveCatalog } from "./data-broker-catalog";
 import { checkWording, composeDirect } from "./data-broker-letters";
 import {
   bookHousehold,
@@ -191,9 +191,10 @@ async function composeFor(
   memberId: number,
   brokerId: string,
 ): Promise<QueuedLetter | null> {
+  await loadActiveCatalog(repos);
   const settings = await repos.privacySettings.get();
   if (settings.residence_state === null) return null;
-  const broker = BROKER_CATALOG.find((b) => b.id === brokerId);
+  const broker = activeCatalog().find((b) => b.id === brokerId);
   if (broker === undefined) return null;
   const members = await repos.privacyMembers.list();
   const member = members.find((m) => m.id === memberId);
