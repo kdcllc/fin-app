@@ -666,10 +666,71 @@ describe("RegisterPage transaction editor", () => {
     renderPage(checking.id);
     await waitForRow(locked);
     await deleteRow(user, locked);
-    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/reconciled/i);
+    // No confirm for a delete that would be refused: the reason shows at once.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      'Transaction on 2020-04-01 "Locked" is reconciled in Checking R and cannot be deleted.',
+    );
     expect(await t.repos.ledger.getTransaction(locked.id)).not.toBeNull();
     expect(screen.getByTestId(`balance-${locked.id}`)).toBeTruthy();
+  });
+
+  it("names the other account when the row is n here but reconciled there", async () => {
+    const user = userEvent.setup();
+    const locked = await postTransaction(t.repos.ledger, {
+      date: "2020-04-02",
+      memo: "Other side",
+      splits: [
+        { account_id: groceries.id, amount_cents: 800, reconcile_state: "y" },
+        { account_id: checking.id, amount_cents: -800 },
+      ],
+    });
+    renderPage(checking.id);
+    await waitForRow(locked);
+    await deleteRow(user, locked);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "is reconciled in Groceries R and cannot be deleted. Un-reconcile it in the Groceries R register first.",
+    );
+    expect(await t.repos.ledger.getTransaction(locked.id)).not.toBeNull();
+  });
+
+  it("marks the locked copy with a lock and lets the other n copy be deleted", async () => {
+    const user = userEvent.setup();
+    // Invented duplicate: one copy is the transfer reconciled on the Groceries side, the
+    // other touches only this account and is free to delete.
+    const tied = await postTransaction(t.repos.ledger, {
+      date: "2020-04-03",
+      memo: "Copy tied",
+      splits: [
+        { account_id: groceries.id, amount_cents: 900, reconcile_state: "y" },
+        { account_id: checking.id, amount_cents: -900 },
+      ],
+    });
+    const extra = await postTransaction(t.repos.ledger, {
+      date: "2020-04-03",
+      memo: "Copy extra",
+      splits: [
+        { account_id: groceries.id, amount_cents: 900 },
+        { account_id: checking.id, amount_cents: -900 },
+      ],
+    });
+    renderPage(checking.id);
+    await waitForRow(tied);
+    await waitForRow(extra);
+    const rowOf = (tx: Transaction) =>
+      document.querySelector(`tr[data-transaction-id="${tx.id}"]`) as HTMLElement;
+    expect(
+      within(rowOf(tied)).getByRole("img", {
+        name: "Reconciled in Groceries R: this transaction cannot be deleted here",
+      }),
+    ).toBeTruthy();
+    expect(within(rowOf(extra)).queryByRole("img")).toBeNull();
+
+    await deleteRow(user, extra);
+    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+    await waitFor(async () => expect(await t.repos.ledger.getTransaction(extra.id)).toBeNull());
+    expect(await t.repos.ledger.getTransaction(tied.id)).not.toBeNull();
   });
 });
 
@@ -1772,7 +1833,6 @@ describe("RegisterPage transfer picker", () => {
     renderPage(checking.id);
     await waitForRow(locked);
     await deleteRow(user, locked);
-    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
     const alert = await screen.findByRole("alert");
     await user.click(within(alert).getByRole("button"));
     expect(screen.queryByRole("alert")).toBeNull();

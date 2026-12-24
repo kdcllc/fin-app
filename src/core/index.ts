@@ -161,6 +161,8 @@ export {
   createIncome,
   createTransfer,
   deleteTransaction,
+  reconciledAccountIds,
+  reconciledLockMessage,
   getAccountTree,
   getRegister,
   getTransaction,

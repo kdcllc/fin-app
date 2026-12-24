@@ -23,6 +23,8 @@ import {
   assertTransactionUnchanged,
   deleteInvestmentTransaction,
   deleteTransaction,
+  reconciledAccountIds,
+  reconciledLockMessage,
   formatLocalIsoDate,
   getRegister,
   getRegisterSummary,
@@ -1554,6 +1556,19 @@ export function RegisterPage({
                   onClick={() => {
                     if (selectedRow === null) return;
                     clearMessages();
+                    // A split reconciled here or in another account locks the transaction: say
+                    // where, instead of asking to confirm a delete that would be refused.
+                    const lockedIn = reconciledAccountIds(selectedRow.transaction);
+                    if (lockedIn.length > 0) {
+                      setError(
+                        reconciledLockMessage(
+                          selectedRow.transaction,
+                          lockedIn.map((id) => accountsById.get(id)?.name ?? "another account"),
+                          "deleted",
+                        ),
+                      );
+                      return;
+                    }
                     setDeleteConfirmId(selectedRow.transaction_id);
                   }}
                 />
