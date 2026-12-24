@@ -22,7 +22,7 @@ fn map_err(e: StoreError) -> BookCryptoError {
         StoreError::NoStore => BookCryptoError::new(
             CryptoErrorKind::Keychain,
             if crate::snap::is_snap() {
-                "the operating system password store is not available; to allow it, run: sudo snap connect fin-app:password-manager-service"
+                "the operating system password store is not available; to allow it, see Help, The Ubuntu store copy"
             } else {
                 "the operating system password store is not available"
             },
