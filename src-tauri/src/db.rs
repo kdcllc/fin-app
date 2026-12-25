@@ -28,8 +28,10 @@ use crate::book_crypto::{BookCryptoError, BookKeyState, CryptoErrorKind, Dek};
 use crate::shared_types::{BookKind, BookOptions};
 
 /// All schema migrations in order: (`user_version` after applying, SQL).
-/// Every future schema change is appended here as a new version — never edit
-/// an already-shipped migration file.
+/// Every future core schema change is appended here as a new version, and
+/// `migrations/baseline/core.sql` is updated to match (the baseline-equivalence
+/// tests check this); never edit an already-shipped migration file. A module's
+/// tables change only through its own folder (see `module_schema.rs`).
 /// App-owned tables used for fresh-book detection (see pre-migration backup hook).
 pub(crate) const APP_TABLES: &[&str] = &[
     "accounts",

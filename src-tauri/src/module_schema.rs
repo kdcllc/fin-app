@@ -3,7 +3,7 @@
 //!
 //! A new book starts from `migrations/baseline/core.sql` (core tables only);
 //! each module's schema is applied on request ([`apply_module`]) and kept up to
-//! date on every open ([`open_module_migrations`]). Books upgraded through the
+//! date on every open ([`modules_to_apply_on_open`]). Books upgraded through the
 //! legacy migrations 0001-0047 already hold every module's tables, so migration
 //! 0047 records every module as applied.
 
