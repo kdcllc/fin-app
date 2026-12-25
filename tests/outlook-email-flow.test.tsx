@@ -285,7 +285,7 @@ describe("from settings to sent", () => {
     h.invoke.mockRejectedValueOnce({ code: "rejected", message: `Refused ${SECRET}` });
     await user.click(dlg.getByRole("button", { name: "Send" }));
     // The raw provider text is never shown, so the secret in it cannot reach the screen.
-    await dlg.findByText("Something went wrong. Try again.");
+    await dlg.findByText("Outlook couldn't complete this. Try again.");
     await user.click(dlg.getByRole("button", { name: "Send" }));
     await screen.findByText(/sent with Outlook/);
     const stored = JSON.stringify([...h.store.entries()]);

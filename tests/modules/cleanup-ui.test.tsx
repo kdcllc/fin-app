@@ -90,6 +90,7 @@ import {
 } from "../../src/core";
 import { KeepAlivePinnedPages } from "../../src/App";
 import { EmailReviewDialog } from "../../src/components/EmailReviewDialog";
+import { MAIL_PROGRAM_ERROR_TEXT } from "../../src/components/error-text";
 import { DataBrokersSettingsPage } from "../../src/modules/data-brokers/DataBrokersSettingsPage";
 import { FamilyPage } from "../../src/modules/data-brokers/FamilyPage";
 import { errorText, importErrorText } from "../../src/modules/data-brokers/labels";
@@ -287,7 +288,7 @@ describe("C15 error text never shows raw messages", () => {
     expect(importErrorText(new Error("missing_choice"))).toMatch(/Choose keep, replace or add/);
   });
 
-  it("the email dialog shows a generic sentence when the mail program cannot open", async () => {
+  it("the email dialog explains the failure when the mail program cannot open", async () => {
     h.openUrl.mockRejectedValue(new Error(raw));
     const user = userEvent.setup();
     render(
@@ -308,7 +309,7 @@ describe("C15 error text never shows raw messages", () => {
     );
     await user.click(screen.getByRole("button", { name: "Open in mail program" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Something went wrong. Try again.");
+    expect(alert.textContent).toBe(MAIL_PROGRAM_ERROR_TEXT);
     expect(screen.queryByText(/SQLITE/)).toBeNull();
   });
 });
