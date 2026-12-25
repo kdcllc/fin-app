@@ -5,7 +5,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { archiveEstimateDocuments, archiveStatementPdf } from "../src/invoice-files";
+import {
+  archiveEstimateDocuments,
+  archiveStatementPdf,
+} from "../src/modules/business/invoice-files";
 import {
   SAMPLE_ESTIMATE_RENDER_SPEC,
   SAMPLE_STATEMENT_SPEC,

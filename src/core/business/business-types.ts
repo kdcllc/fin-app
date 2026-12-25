@@ -1,6 +1,6 @@
 /**
  * Business-invoicing types — mirrors of migration `0019_business_invoicing.sql`, domain
- * types, and the IPC types that cross `invoke` (see `src/invoice-files.ts`).
+ * types, and the IPC types that cross `invoke` (see `invoice-files.ts` in the Business module folder).
  *
  * Conventions:
  * - Money is integer cents (`*_cents`), rates are integer basis points (`*_bp`, 1% = 100),

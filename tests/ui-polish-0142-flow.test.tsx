@@ -35,7 +35,7 @@ vi.mock("../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
   openBook: () => openBookMock(),
 }));
-vi.mock("../src/invoice-files", () => ({
+vi.mock("../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   archiveStatementPdf: vi.fn(),
   attachInvoiceFile: vi.fn(),
@@ -142,7 +142,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 }));
 
 import App from "../src/App";
-import { ReceivablesPage } from "../src/pages/business/ReceivablesPage";
+import { ReceivablesPage } from "../src/modules/business/pages/ReceivablesPage";
 import { ChatPage } from "../src/pages/ChatPage";
 
 const READ_ONLY_REASON =

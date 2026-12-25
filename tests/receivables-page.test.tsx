@@ -16,7 +16,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { ReceivablesPage } from "../src/pages/business/ReceivablesPage";
+import { ReceivablesPage } from "../src/modules/business/pages/ReceivablesPage";
 import { DashboardPage } from "../src/pages/DashboardPage";
 
 let t: TestDb;

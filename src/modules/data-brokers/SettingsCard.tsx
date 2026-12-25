@@ -16,7 +16,7 @@ import {
   type PrivacySettings,
   type Repositories,
 } from "../../core";
-import { tavilyClearKey, tavilyKeyStatus, tavilySetKey } from "../../data-brokers-ipc";
+import { tavilyClearKey, tavilyKeyStatus, tavilySetKey } from "./ipc";
 import type { ModuleSlotProps } from "../types";
 import { ModuleControls } from "./ModuleControls";
 import { US_STATES, errorText, searchErrorText } from "./labels";

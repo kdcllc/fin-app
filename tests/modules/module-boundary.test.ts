@@ -10,17 +10,40 @@ vi.setConfig({ testTimeout: TEST_TIMEOUT });
 
 const ROOT = path.resolve(__dirname, "../..");
 
-/** True when the extension-less, repo-relative path is a Business-owned file or directory. */
-export function isBusinessOwned(rel: string): boolean {
-  const p = rel.replace(/\\/g, "/").replace(/\.(tsx?|css)$/, "");
-  if (p === "src/modules/business" || p.startsWith("src/modules/business/")) return true;
-  if (p.startsWith("src/pages/business/")) return true;
-  if (p === "src/pages/settings/BusinessSettingsSection") return true;
-  if (p === "src/pages/chat/BusinessActionCard") return true;
-  if (p === "src/invoice-files") return true;
-  // Business core lives in its own folder (barrel included): src/core/business/**.
-  if (p === "src/core/business" || p.startsWith("src/core/business/")) return true;
-  return false;
+/** An installable module: a core folder and a UI folder, both private to it. */
+interface ModuleDef {
+  id: string;
+  label: string;
+  core: string;
+  ui: string;
+}
+
+export const MODULES: readonly ModuleDef[] = [
+  { id: "business", label: "Business", core: "src/core/business", ui: "src/modules/business" },
+  {
+    id: "data-brokers",
+    label: "Privacy",
+    core: "src/core/privacy",
+    ui: "src/modules/data-brokers",
+  },
+  {
+    id: "investments",
+    label: "Investments",
+    core: "src/core/investments",
+    ui: "src/modules/investments",
+  },
+];
+
+function inFolder(p: string, folder: string): boolean {
+  return p === folder || p.startsWith(`${folder}/`);
+}
+
+const strip = (rel: string) => rel.replace(/\\/g, "/").replace(/\.(tsx?|css)$/, "");
+
+/** True when the repo-relative path is inside the module's core or UI folder. */
+export function isOwnedBy(m: ModuleDef, rel: string): boolean {
+  const p = strip(rel);
+  return inFolder(p, m.core) || inFolder(p, m.ui);
 }
 
 interface Imp {
@@ -171,14 +194,15 @@ function exportedNames(rel: string, seen = new Set<string>()): string[] {
   return names;
 }
 
-/** Names the src/core barrel re-exports from Business-owned files; pass barrel text to test samples. */
-export function businessBarrelNames(
+/** Names the src/core barrel re-exports from a module's core folder; pass barrel text to test samples. */
+export function moduleBarrelNames(
+  m: ModuleDef,
   text = readFileSync(path.join(ROOT, "src/core/index.ts"), "utf8"),
 ): Set<string> {
   const names = new Set<string>();
   for (const imp of collectImports(text)) {
     const target = resolveSpecifier("src/core/index.ts", imp.specifier);
-    if (!target || !isBusinessOwned(target)) continue;
+    if (!target || !inFolder(target, m.core)) continue;
     // Plain imports stay internal to the barrel; only export-from statements are public.
     for (const n of imp.exports) names.add(n);
     if (imp.star) for (const n of exportedNames(target)) names.add(n);
@@ -186,39 +210,56 @@ export function businessBarrelNames(
   return names;
 }
 
+export function allBarrels(text?: string): Record<string, Set<string>> {
+  return Object.fromEntries(MODULES.map((m) => [m.id, moduleBarrelNames(m, text)]));
+}
+
+/**
+ * Names a module's core folder exports that another module may still import, because both
+ * use them today. Keep this list short; each entry says why.
+ */
+export const SHARED_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
+
 export interface Violation {
   file: string;
   name: string;
   reason: string;
 }
 
-const EXEMPT = new Set(["src/modules/built-in.ts", "src/core/index.ts"]);
+const isExempt = (rel: string) => rel === "src/core/index.ts" || rel === "src/modules/built-in.ts";
 
 /** Scan one file's text; `rel` is its repo-relative path. */
-export function scanSource(rel: string, text: string, barrelNames: Set<string>): Violation[] {
+export function scanSource(
+  rel: string,
+  text: string,
+  barrels: Record<string, Set<string>>,
+  shared: Readonly<Record<string, Readonly<Record<string, string>>>> = SHARED_NAMES,
+): Violation[] {
   const out: Violation[] = [];
-  const fromBusiness = isBusinessOwned(rel) || EXEMPT.has(rel);
   const inModules = rel.startsWith("src/modules/");
   const inCore = rel.startsWith("src/core/");
   for (const imp of collectImports(text)) {
     const target = resolveSpecifier(rel, imp.specifier);
     if (!target) continue;
-    if (!fromBusiness) {
-      if (isBusinessOwned(target)) {
-        out.push({ file: rel, name: imp.specifier, reason: "imports a Business-owned file" });
-      } else if (target === "src/core" || target === "src/core/index") {
-        if (imp.whole) {
-          out.push({
-            file: rel,
-            name: "*",
-            reason: "imports the whole src/core barrel, so Business names cannot be checked",
-          });
-        }
+    for (const m of MODULES) {
+      if (isOwnedBy(m, rel)) continue;
+      if (inFolder(target, m.core) && rel !== "src/core/index.ts") {
+        out.push({ file: rel, name: imp.specifier, reason: `imports a ${m.label} core file` });
+      } else if (inFolder(target, m.ui) && rel !== "src/modules/built-in.ts") {
+        out.push({ file: rel, name: imp.specifier, reason: `imports a ${m.label} module file` });
+      } else if ((target === "src/core" || target === "src/core/index") && !isExempt(rel)) {
         for (const n of imp.names) {
-          if (barrelNames.has(n))
-            out.push({ file: rel, name: n, reason: "imports a Business name through src/core" });
+          if (barrels[m.id]?.has(n) && shared[m.id]?.[n] === undefined)
+            out.push({ file: rel, name: n, reason: `imports a ${m.label} name through src/core` });
         }
       }
+    }
+    if ((target === "src/core" || target === "src/core/index") && imp.whole && !isExempt(rel)) {
+      out.push({
+        file: rel,
+        name: "*",
+        reason: "imports the whole src/core barrel, so module names cannot be checked",
+      });
     }
     if (inModules && !imp.typeOnly && (target === "src/shell" || target.startsWith("src/shell/"))) {
       out.push({ file: rel, name: imp.specifier, reason: "module imports src/shell at runtime" });
@@ -241,60 +282,139 @@ function walk(dir: string, acc: string[] = []): string[] {
 
 describe("module boundary: repository scan", () => {
   it(
-    "no non-Business file imports Business code",
+    "no file imports another module's code, files or core names",
     () => {
-      const barrel = businessBarrelNames();
-      expect(barrel.size).toBeGreaterThan(20);
-      expect(barrel.has("computeTotals")).toBe(true);
+      const barrels = allBarrels();
+      expect(barrels.business.size).toBeGreaterThan(20);
+      expect(barrels.business.has("computeTotals")).toBe(true);
+      expect(barrels["data-brokers"].size).toBeGreaterThan(5);
+      expect(barrels.investments.size).toBeGreaterThan(10);
+      expect(barrels.investments.has("deleteInvestmentTransaction")).toBe(true);
       const violations = walk("src").flatMap((rel) =>
-        scanSource(rel, readFileSync(path.join(ROOT, rel), "utf8"), barrel),
+        scanSource(rel, readFileSync(path.join(ROOT, rel), "utf8"), barrels),
       );
       expect(violations.map((v) => `${v.file}: ${v.name} (${v.reason})`)).toEqual([]);
     },
     TEST_TIMEOUT,
   );
+
+  it("lists only shared names that a module really exports and another file really uses", () => {
+    const barrels = allBarrels();
+    for (const [id, names] of Object.entries(SHARED_NAMES)) {
+      for (const name of Object.keys(names))
+        expect(barrels[id].has(name), `${id}.${name}`).toBe(true);
+    }
+  });
 });
 
 describe("module boundary: scanner proves it can fail", () => {
-  const barrel = new Set(["computeTotals", "InvoiceRow"]);
+  const barrels = {
+    business: new Set(["computeTotals", "InvoiceRow"]),
+    "data-brokers": new Set(["listBrokerSightings"]),
+    investments: new Set(["recordBuy", "Holding"]),
+  };
 
-  it("flags a direct import of a Business file", () => {
-    const v = scanSource(
+  it("flags a direct import of a module file, for each module", () => {
+    const biz = scanSource(
       "src/pages/RegisterPage.tsx",
-      `import { InvoicesPage } from "./business/InvoicesPage";`,
-      barrel,
+      `import { InvoicesPage } from "../modules/business/pages/InvoicesPage";`,
+      barrels,
     );
-    expect(v).toHaveLength(1);
-    expect(v[0].name).toBe("./business/InvoicesPage");
+    expect(biz.map((v) => v.name)).toEqual(["../modules/business/pages/InvoicesPage"]);
+    expect(
+      scanSource(
+        "src/pages/RegisterPage.tsx",
+        `import { x } from "../modules/investments/data";`,
+        barrels,
+      ),
+    ).toHaveLength(1);
+    expect(
+      scanSource(
+        "src/pages/DashboardPage.tsx",
+        `import { x } from "../modules/data-brokers/ipc";`,
+        barrels,
+      ),
+    ).toHaveLength(1);
   });
 
-  it("flags a Business core file imported directly", () => {
-    const v = scanSource(
-      "src/core/agent-loop.ts",
-      `import { x } from "./business/agent-business-tools";`,
-      barrel,
-    );
-    expect(v).toHaveLength(1);
+  it("flags a core module folder imported directly, for each module", () => {
+    for (const spec of ["./business/agent-business-tools", "./privacy/x", "./investments/y"]) {
+      expect(
+        scanSource("src/core/agent-loop.ts", `import { x } from "${spec}";`, barrels),
+      ).toHaveLength(1);
+    }
   });
 
-  it("does not flag core files that only look like Business files", () => {
+  it("does not flag core files that only look like module files", () => {
     expect(
       scanSource(
         "src/core/statement-import.ts",
         `import { createStatementsRepo } from "./repositories/statements";\nimport { r } from "./repositories/recurring-bills";`,
-        barrel,
+        barrels,
       ),
     ).toEqual([]);
   });
 
-  it("flags Business names imported through the barrel, and lists each name", () => {
+  it("flags module names imported through the barrel, and lists each name", () => {
     const v = scanSource(
       "src/pages/DashboardPage.tsx",
-      `import { computeTotals, type InvoiceRow, getLedger as g } from "../core";`,
-      barrel,
+      `import { computeTotals, type InvoiceRow, getLedger as g, listBrokerSightings, recordBuy } from "../core";`,
+      barrels,
     );
-    expect(v.map((x) => x.name)).toEqual(["computeTotals", "InvoiceRow"]);
+    expect(v.map((x) => x.name)).toEqual([
+      "computeTotals",
+      "InvoiceRow",
+      "listBrokerSightings",
+      "recordBuy",
+    ]);
     expect(v[0].file).toBe("src/pages/DashboardPage.tsx");
+  });
+
+  it("flags an Investments name imported by RegisterPage and by the Business module", () => {
+    const files: Record<string, string> = {
+      "src/pages/RegisterPage.tsx": "../core",
+      "src/modules/business/pages/X.tsx": "../../../core",
+    };
+    for (const [rel, core] of Object.entries(files)) {
+      expect(
+        scanSource(rel, `import { recordBuy } from "${core}";`, barrels).map((x) => x.name),
+      ).toEqual(["recordBuy"]);
+    }
+  });
+
+  it("flags one module importing another module's files", () => {
+    expect(
+      scanSource(
+        "src/modules/business/pages/X.tsx",
+        `import { y } from "../../investments/data";`,
+        barrels,
+      ),
+    ).toHaveLength(1);
+    expect(
+      scanSource(
+        "src/modules/investments/data.ts",
+        `import { x } from "../business/pages";`,
+        barrels,
+      ),
+    ).toHaveLength(1);
+    expect(
+      scanSource(
+        "src/modules/data-brokers/X.tsx",
+        `import { x } from "../../core/business/receivables";`,
+        barrels,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("lets a module name listed as shared through, and only that name", () => {
+    const shared = { investments: { Holding: "used by the sample" } };
+    const v = scanSource(
+      "src/modules/business/pages/X.tsx",
+      `import { Holding, recordBuy } from "../../../core";`,
+      barrels,
+      shared,
+    );
+    expect(v.map((x) => x.name)).toEqual(["recordBuy"]);
   });
 
   it("passes a clean file", () => {
@@ -302,7 +422,7 @@ describe("module boundary: scanner proves it can fail", () => {
       scanSource(
         "src/pages/DashboardPage.tsx",
         `import { createRepositories } from "../core";\nimport React from "react";`,
-        barrel,
+        barrels,
       ),
     ).toEqual([]);
   });
@@ -316,7 +436,7 @@ describe("module boundary: scanner proves it can fail", () => {
       "import type": `type T = import("../core");`,
     };
     for (const [form, code] of Object.entries(forms)) {
-      const v = scanSource("src/pages/DashboardPage.tsx", code, barrel);
+      const v = scanSource("src/pages/DashboardPage.tsx", code, barrels);
       expect(
         v.map((x) => x.name),
         form,
@@ -324,34 +444,35 @@ describe("module boundary: scanner proves it can fail", () => {
     }
   });
 
-  it("flags a Business name reached through an import type with a qualifier", () => {
+  it("flags a module name reached through an import type with a qualifier", () => {
     const v = scanSource(
       "src/pages/DashboardPage.tsx",
       `type T = import("../core").computeTotals; type U = import("../core").getLedger;`,
-      barrel,
+      barrels,
     );
     expect(v.map((x) => x.name)).toEqual(["computeTotals"]);
   });
 
-  it("flags a direct Business import type and an extension-bearing specifier", () => {
+  it("flags a direct module import type and an extension-bearing specifier", () => {
     expect(
       scanSource(
         "src/shell/Sidebar.tsx",
-        `type T = import("../pages/business/InvoicesPage").InvoicesPage;`,
-        barrel,
+        `type T = import("../modules/business/pages/InvoicesPage").InvoicesPage;`,
+        barrels,
       ),
     ).toHaveLength(1);
     expect(
       scanSource(
         "src/core/ledger.ts",
         `import { x } from "./business/agent-business-tools.ts";`,
-        barrel,
+        barrels,
       ),
     ).toHaveLength(1);
   });
 
   it("collects barrel names from named re-exports, aliases and export star", () => {
-    const names = businessBarrelNames(
+    const names = moduleBarrelNames(
+      MODULES[0],
       [
         `export { isOpenInvoice, type InvoiceRow as Row } from "./business/receivables";`,
         `export * as invoiceMath from "./business/invoice-math";`,
@@ -368,15 +489,25 @@ describe("module boundary: scanner proves it can fail", () => {
     expect(names.has("createInvoicesRepo")).toBe(false);
   });
 
-  it("lets installed.ts and Business files import Business code", () => {
+  it("collects Privacy and Investments barrel names from their own folders only", () => {
+    const text = [
+      `export { listSightings } from "./privacy/data-broker-sightings";`,
+      `export { recordBuy } from "./investments/investments";`,
+    ].join("\n");
+    expect([...moduleBarrelNames(MODULES[1], text)]).toEqual(["listSightings"]);
+    expect([...moduleBarrelNames(MODULES[2], text)]).toEqual(["recordBuy"]);
+  });
+
+  it("lets built-in.ts, core/index.ts and a module's own files import the module's code", () => {
     expect(
-      scanSource("src/modules/built-in.ts", `import { m } from "./business";`, barrel),
+      scanSource("src/modules/built-in.ts", `import { m } from "./business";`, barrels),
     ).toEqual([]);
+    expect(scanSource("src/core/index.ts", `export * from "./privacy";`, barrels)).toEqual([]);
     expect(
       scanSource(
-        "src/pages/business/InvoicesPage.tsx",
-        `import { computeTotals } from "../../core";`,
-        barrel,
+        "src/modules/business/pages/InvoicesPage.tsx",
+        `import { computeTotals } from "../../../core";`,
+        barrels,
       ),
     ).toEqual([]);
   });
@@ -385,21 +516,21 @@ describe("module boundary: scanner proves it can fail", () => {
     const rt = scanSource(
       "src/modules/registry.ts",
       `import { PAGES } from "../shell/pages";`,
-      barrel,
+      barrels,
     );
     expect(rt).toHaveLength(1);
     expect(
       scanSource(
         "src/modules/registry.ts",
         `import type { PageDef } from "../shell/pages";`,
-        barrel,
+        barrels,
       ),
     ).toEqual([]);
     expect(
       scanSource(
         "src/modules/registry.ts",
         `import { type PageDef } from "../shell/pages";`,
-        barrel,
+        barrels,
       ),
     ).toEqual([]);
   });
@@ -408,7 +539,7 @@ describe("module boundary: scanner proves it can fail", () => {
     const v = scanSource(
       "src/core/ledger.ts",
       `import type { AppModule } from "../modules/types";`,
-      barrel,
+      barrels,
     );
     expect(v).toHaveLength(1);
   });
@@ -425,49 +556,79 @@ describe("module boundary: ESLint no-restricted-imports", () => {
 
   it.each([
     ["src/pages/RegisterPage.tsx", "../core/ledger"],
-    ["src/pages/business/InvoicesPage.tsx", "../../core/ledger"],
+    ["src/modules/business/pages/InvoicesPage.tsx", "../../../core/ledger"],
     ["src/modules/built-in.ts", "../core/ledger"],
-    ["src/pages/RegisterPage.tsx", "./business/InvoicesPage"],
-    ["src/shell/Sidebar.tsx", "../pages/business/InvoicesPage"],
+    ["src/pages/RegisterPage.tsx", "../modules/business/pages/InvoicesPage"],
+    ["src/shell/Sidebar.tsx", "../modules/business/pages/InvoicesPage"],
     ["src/core/agent-loop.ts", "./business/agent-business-tools"],
     ["src/core/repositories/ledger.ts", "../business/invoices"],
     ["src/core/repositories/ledger.ts", "../business"],
     ["src/core/adapters/rust-sqlite.ts", "../business/repositories/invoices"],
-    ["src/core/ledger.ts", "../invoice-files"],
+    ["src/core/ledger.ts", "../modules/business/invoice-files"],
     ["src/core/agent-loop.ts", "./business/agent-business-tools.ts"],
+    // Privacy
+    ["src/pages/DashboardPage.tsx", "../modules/data-brokers/ipc"],
+    ["src/pages/DashboardPage.tsx", "../core/privacy/data-broker-send"],
+    ["src/core/ledger.ts", "./privacy/data-broker-send"],
+    ["src/modules/registry.ts", "./data-brokers"],
+    ["src/modules/investments/data.ts", "../data-brokers/ipc"],
+    ["src/core/investments/investments.ts", "../privacy/data-broker-send"],
+    // Investments
+    ["src/pages/DashboardPage.tsx", "../modules/investments/data"],
+    ["src/shell/Sidebar.tsx", "../modules/investments"],
+    ["src/modules/registry.ts", "./investments"],
+    ["src/modules/investments/data.ts", "../../core/ledger"],
+    ["src/modules/investments/data.ts", "../business/pages"],
+    ["src/modules/business/pages/X.tsx", "../../investments/data"],
+    ["src/core/business/invoices.ts", "../investments/investments"],
+    ["src/core/ledger.ts", "./investments/investments"],
+    ["src/pages/RegisterPage.tsx", "../modules/investments/InvestmentEditDialog"],
   ])("reports %s importing %s", async (file, spec) => {
     expect((await reports(file, spec)).length).toBeGreaterThan(0);
   });
 
   it.each([
     ["src/pages/DashboardPage.tsx", "../core"],
+    ["src/pages/RegisterPage.tsx", "../modules/registry"],
     ["src/modules/built-in.ts", "./business"],
+    ["src/modules/built-in.ts", "./data-brokers"],
+    ["src/modules/built-in.ts", "./investments"],
     ["src/core/statement-import.ts", "./repositories/statements"],
     ["src/core/statement-import.ts", "./repositories/recurring-bills"],
     ["src/core/index.ts", "./business"],
+    ["src/core/index.ts", "./privacy"],
+    ["src/core/index.ts", "./investments"],
     ["src/core/repositories/ledger.ts", "./statements"],
     ["src/core/privacy/data-broker-send.ts", "../db"],
     ["src/core/business/invoices.ts", "../db"],
     ["src/core/business/invoices.ts", "./repositories/invoices"],
+    ["src/core/investments/investments.ts", "./repositories/lots"],
+    ["src/modules/investments/index.tsx", "./data"],
+    ["src/modules/investments/data.ts", "../../core"],
+    ["src/modules/data-brokers/ipc.ts", "../../core"],
+    ["src/modules/business/pages/X.tsx", "../../invoice-files"],
+    ["src/help/topics/index.ts", "./data-brokers"],
   ])("reports nothing for %s importing %s", async (file, spec) => {
     expect(await reports(file, spec)).toEqual([]);
   });
 
-  it("points Business-import reports at src/modules/", async () => {
-    const msgs = await reports("src/pages/RegisterPage.tsx", "./business/InvoicesPage");
+  it("points module-import reports at src/modules/", async () => {
+    const msgs = await reports(
+      "src/pages/RegisterPage.tsx",
+      "../modules/business/pages/InvoicesPage",
+    );
     expect(msgs.join(" ")).toContain("src/modules/");
   });
 
-  it(
-    "covers every Business-owned file on disk from a page, a top-level core file and a nested core file",
-    async () => {
-      const files = walk("src").filter((f) => isBusinessOwned(f));
-      expect(files.length).toBeGreaterThan(50);
-      const importers = [
-        "src/pages/RegisterPage.tsx",
-        "src/core/ledger.ts",
-        "src/core/repositories/ledger.ts",
-      ];
+  it("covers every module-owned file on disk from a page, a top-level core file and a nested core file", async () => {
+    const importers = [
+      "src/pages/RegisterPage.tsx",
+      "src/core/ledger.ts",
+      "src/core/repositories/ledger.ts",
+    ];
+    for (const m of MODULES) {
+      const files = walk("src").filter((f) => isOwnedBy(m, f));
+      expect(files.length, m.id).toBeGreaterThan(10);
       const missed: string[] = [];
       for (const target of files) {
         for (const importer of importers) {
@@ -478,109 +639,11 @@ describe("module boundary: ESLint no-restricted-imports", () => {
           const msgs = await reports(importer, spec);
           // A page importing a core file deeply is reported by the core-deep rule instead.
           const deepCore = importer.startsWith("src/pages/") && target.startsWith("src/core/");
-          if (!(deepCore ? msgs.length > 0 : msgs.some((m) => m.includes("src/modules/"))))
+          if (!(deepCore ? msgs.length > 0 : msgs.some((x) => x.includes("src/modules/"))))
             missed.push(`${importer} -> ${spec}`);
         }
       }
-      expect(missed).toEqual([]);
-    },
-    TEST_TIMEOUT,
-  );
-});
-
-// ---- Investments module: a separate isolation check (src/modules/README.md) -------------
-
-/** Files allowed to import Investments module code from outside it. */
-const INVESTMENTS_IMPORTERS = new Set(["src/modules/built-in.ts", "src/pages/RegisterPage.tsx"]);
-
-function isInvestmentsFile(rel: string): boolean {
-  const p = rel.replace(/\\/g, "/").replace(/\.(tsx?|css)$/, "");
-  return p === "src/modules/investments" || p.startsWith("src/modules/investments/");
-}
-
-/** Imports of Investments module code from a file outside it and not a named importer. */
-export function scanInvestments(rel: string, text: string): Violation[] {
-  if (isInvestmentsFile(rel) || INVESTMENTS_IMPORTERS.has(rel)) return [];
-  const out: Violation[] = [];
-  for (const imp of collectImports(text)) {
-    const target = resolveSpecifier(rel, imp.specifier);
-    if (target !== null && isInvestmentsFile(target)) {
-      out.push({ file: rel, name: imp.specifier, reason: "imports Investments module code" });
+      expect(missed, m.id).toEqual([]);
     }
-  }
-  return out;
-}
-
-describe("module boundary: Investments module", () => {
-  it("is imported only by installed.ts and RegisterPage.tsx", () => {
-    const violations = walk("src").flatMap((rel) =>
-      scanInvestments(rel, readFileSync(path.join(ROOT, rel), "utf8")),
-    );
-    expect(violations.map((v) => `${v.file}: ${v.name}`)).toEqual([]);
-  });
-
-  it("flags another page importing the module, and lets the named importers through", () => {
-    expect(
-      scanInvestments(
-        "src/pages/DashboardPage.tsx",
-        `import { x } from "../modules/investments/data";`,
-      ),
-    ).toHaveLength(1);
-    expect(
-      scanInvestments(
-        "src/modules/registry.ts",
-        `import { investmentsModule } from "./investments";`,
-      ),
-    ).toHaveLength(1);
-    expect(
-      scanInvestments(
-        "src/pages/RegisterPage.tsx",
-        `import { x } from "../modules/investments/data";`,
-      ),
-    ).toEqual([]);
-    expect(
-      scanInvestments("src/modules/built-in.ts", `import { m } from "./investments";`),
-    ).toEqual([]);
-  });
-
-  it("does not let the module import Business code", () => {
-    const v = scanSource(
-      "src/modules/investments/data.ts",
-      `import { x } from "../business/pages";`,
-      new Set(),
-    );
-    expect(v).toHaveLength(1);
-  });
-
-  describe("ESLint", () => {
-    const eslint = new ESLint({
-      cwd: ROOT,
-      overrideConfigFile: path.join(ROOT, "eslint.config.js"),
-    });
-
-    async function reports(filePath: string, specifier: string): Promise<string[]> {
-      const code = `import * as x from "${specifier}";\nexport { x };\n`;
-      const [res] = await eslint.lintText(code, { filePath: path.join(ROOT, filePath) });
-      return res.messages.filter((m) => m.ruleId === "no-restricted-imports").map((m) => m.message);
-    }
-
-    it.each([
-      ["src/pages/DashboardPage.tsx", "../modules/investments/data"],
-      ["src/shell/Sidebar.tsx", "../modules/investments"],
-      ["src/modules/registry.ts", "./investments"],
-      ["src/modules/investments/data.ts", "../../core/ledger"],
-      ["src/modules/investments/data.ts", "../business/pages"],
-    ])("reports %s importing %s", async (file, spec) => {
-      expect((await reports(file, spec)).length).toBeGreaterThan(0);
-    });
-
-    it.each([
-      ["src/pages/RegisterPage.tsx", "../modules/investments/data"],
-      ["src/modules/built-in.ts", "./investments"],
-      ["src/modules/investments/index.tsx", "./data"],
-      ["src/modules/investments/data.ts", "../../core"],
-    ])("reports nothing for %s importing %s", async (file, spec) => {
-      expect(await reports(file, spec)).toEqual([]);
-    });
-  });
+  }, 120_000);
 });

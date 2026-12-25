@@ -1,6 +1,6 @@
 /**
  * Live price refresh (phase 2 of the investment module). Pure logic over the repositories and
- * a `PriceQuotePort`; the Tauri side (`src/price-quotes.ts`) implements the port with the
+ * a `PriceQuotePort`; the Tauri side (`price-quotes.ts` in the Investments module folder) implements the port with the
  * `price_quotes_*` commands of `src-tauri/src/price_quotes.rs`. Nothing here imports Tauri.
  *
  * - Decides which commodities are due (securities once per trading day after 20:00 ET,

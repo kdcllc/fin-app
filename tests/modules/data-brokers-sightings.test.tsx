@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: h.openUrl }));
-vi.mock("../../src/data-brokers-ipc", () => ({
+vi.mock("../../src/modules/data-brokers/ipc", () => ({
   tavilyKeyStatus: h.keyStatus,
   tavilySetKey: h.setKey,
   tavilyClearKey: h.clearKey,

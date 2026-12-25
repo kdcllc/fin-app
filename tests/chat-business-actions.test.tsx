@@ -72,7 +72,7 @@ vi.mock("../src/ai-settings", async () => {
 });
 
 const filesMock = vi.hoisted(() => ({ deleteInvoiceFiles: vi.fn() }));
-vi.mock("../src/invoice-files", () => filesMock);
+vi.mock("../src/modules/business/invoice-files", () => filesMock);
 
 import { ChatPage } from "../src/pages/ChatPage";
 import { forgetChat } from "../src/pages/chat-session";

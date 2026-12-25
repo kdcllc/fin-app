@@ -17,7 +17,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InvoicesPage } from "../src/pages/business/InvoicesPage";
+import { InvoicesPage } from "../src/modules/business/pages/InvoicesPage";
 import { InvoicesWithTabs } from "./support/invoice-tabs";
 
 const bridge = vi.hoisted(() => ({
@@ -25,7 +25,7 @@ const bridge = vi.hoisted(() => ({
   attachInvoiceFile: vi.fn(),
   deleteInvoiceFiles: vi.fn(),
 }));
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: vi.fn(async () => {}),

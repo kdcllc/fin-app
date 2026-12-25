@@ -75,7 +75,7 @@ vi.mock("../../src/ai-settings", () => ({
   saveAiSettings: async () => {},
   validateAiSettings: () => ({ ok: true }),
 }));
-vi.mock("../../src/invoice-files", () => ({
+vi.mock("../../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),
   deleteInvoiceFiles: vi.fn(),

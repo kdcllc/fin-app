@@ -1,6 +1,6 @@
 /** Frozen module contract. Types only: no runtime imports, and nothing Business-specific. */
 import type { ComponentType } from "react";
-import type { AgentTool, Repositories } from "../core";
+import type { AgentTool, Repositories, Transaction } from "../core";
 import type { PageDef } from "../shell/pages";
 
 /** Free-form params handed to a page when it is opened. */
@@ -232,6 +232,34 @@ export interface ModuleAssistant {
   ActionCard: ComponentType<ModuleActionCardProps>;
 }
 
+export interface TransactionEditorProps {
+  repos: Repositories;
+  transactionId: number;
+  onClose: () => void;
+  /** Called after saving; a message, when given, is shown as the page status. */
+  onSaved: (message?: string) => void;
+}
+
+/**
+ * Edits and deletes the transactions a module owns, in place of the generic dialog and delete
+ * (which core refuses for those transactions). The register asks the installed modules' editors.
+ */
+export interface ModuleTransactionEditor {
+  id: string;
+  /** True when the module owns this transaction. Synchronous. */
+  handles(tx: Pick<Transaction, "splits">): boolean;
+  Editor: ComponentType<TransactionEditorProps>;
+  remove(
+    repos: Repositories,
+    transactionId: number,
+    opts: { expected?: Transaction },
+  ): Promise<void>;
+  /** Hint on the disabled Add transaction button of a holding account. */
+  holdingNotice?: string;
+  /** True when `remove` also deletes a transaction of a holding account the page has not loaded. */
+  handlesHolding?: boolean;
+}
+
 /** What the Modules screen shows for an installable module, and how an unset choice is derived. */
 export interface ModuleInstall {
   /** Name shown on the Modules screen and in "<name> is not installed." notes. */
@@ -264,4 +292,6 @@ export interface AppModule {
   categorySettings?: readonly ModuleCategorySetting[];
   /** Chat assistant; none when absent. */
   assistant?: ModuleAssistant;
+  /** Transaction editors for the register; none when absent. */
+  transactionEditors?: readonly ModuleTransactionEditor[];
 }

@@ -11,7 +11,7 @@ import {
   type PriceSource,
 } from "../src/core";
 import { BookReadOnlyContext } from "../src/book-access";
-import { resetKeyChangesForTests } from "../src/price-quotes";
+import { resetKeyChangesForTests } from "../src/modules/investments/price-quotes";
 import { InvestmentsSettingsCard } from "../src/modules/investments/InvestmentsSettingsCard";
 import { PortfolioCard } from "../src/modules/investments/PortfolioCard";
 import { PortfolioPage } from "../src/modules/investments/PortfolioPage";

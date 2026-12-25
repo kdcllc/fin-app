@@ -12,7 +12,7 @@ import {
 import { ModuleSlot } from "../src/modules/ModuleSlot";
 import { businessModule } from "../src/modules/business";
 import { categorySettings } from "../src/modules/registry";
-import { CategoryBusinessSetting } from "../src/pages/business/CategoryBusinessSetting";
+import { CategoryBusinessSetting } from "../src/modules/business/pages/CategoryBusinessSetting";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 let t: TestDb;

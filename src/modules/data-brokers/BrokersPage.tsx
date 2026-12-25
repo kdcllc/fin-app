@@ -19,7 +19,7 @@ import {
   type DataBroker,
   type PrivacySettings,
 } from "../../core";
-import { fetchCatalog } from "../../data-brokers-ipc";
+import { fetchCatalog } from "./ipc";
 import type { ModulePageProps } from "../types";
 import { CatalogRefreshDialog } from "./CatalogRefreshDialog";
 import { errorText, refreshErrorText, reloadCatalog, useActiveCatalog } from "./labels";

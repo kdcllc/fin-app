@@ -1,7 +1,9 @@
 /** Investments module: Portfolio, Securities and prices, the Portfolio card and its setup. */
 import { Coins, Gem, PiggyBank, TrendingUp } from "lucide-react";
 import type { AppModule } from "../types";
-import { hasInvestmentsData } from "./data";
+import { deleteInvestmentTransaction } from "../../core";
+import { hasInvestmentsData, isInvestmentTransaction } from "./data";
+import { InvestmentEditDialog } from "./InvestmentEditDialog";
 import { InvestmentsSettingsCard } from "./InvestmentsSettingsCard";
 import { MarketPricesCard } from "./MarketPricesCard";
 import { MetalsPage } from "./MetalsPage";
@@ -43,5 +45,17 @@ export const investmentsModule: AppModule = {
   settingsSections: [
     { id: "settings-investments", label: "Investments", component: InvestmentsSettingsCard },
     { id: "settings-retirement", label: "Retirement", component: RetirementSettingsCard },
+  ],
+  transactionEditors: [
+    {
+      id: "investments",
+      handles: isInvestmentTransaction,
+      Editor: InvestmentEditDialog,
+      remove: async (repos, transactionId, { expected }) => {
+        await deleteInvestmentTransaction(repos, transactionId, { expected });
+      },
+      holdingNotice: "Record holding transactions on the Portfolio page",
+      handlesHolding: true,
+    },
   ],
 };

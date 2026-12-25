@@ -16,7 +16,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { BusinessReportsPage } from "../src/pages/business/BusinessReportsPage";
+import { BusinessReportsPage } from "../src/modules/business/pages/BusinessReportsPage";
 
 // The page opens on Profit & loss, which draws a chart; jsdom has no canvas.
 vi.mock("echarts", () => ({

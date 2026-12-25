@@ -68,7 +68,7 @@ vi.mock("../../src/updater", () => ({
   relaunch: vi.fn(),
 }));
 vi.mock("../../src/statement-archive-renames", () => ({ startStatementArchiveRenames: vi.fn() }));
-vi.mock("../../src/invoice-files", () => ({
+vi.mock("../../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),
   deleteInvoiceFiles: vi.fn(),

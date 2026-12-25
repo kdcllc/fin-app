@@ -17,7 +17,7 @@ import {
   type PrivacySighting,
   type SightingsReport,
 } from "../../core";
-import { tavilyKeyStatus, tavilySearch } from "../../data-brokers-ipc";
+import { tavilyKeyStatus, tavilySearch } from "./ipc";
 import type { ModulePageProps } from "../types";
 import {
   CONSENT_LABELS,

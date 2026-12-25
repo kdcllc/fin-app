@@ -2,7 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { addHolding, createBrokerageAccount, recordBuy, recordSell } from "../src/core";
+import {
+  addHolding,
+  createBrokerageAccount,
+  recordBuy,
+  recordSell,
+  setModuleInstalled,
+} from "../src/core";
 import { investmentsModule } from "../src/modules/investments";
 import { PortfolioCard } from "../src/modules/investments/PortfolioCard";
 import { RegisterPage } from "../src/pages/RegisterPage";
@@ -107,6 +113,31 @@ describe("register on a holding account", () => {
     const open = await t.repos.lots.listOpenByAccount(holding.id);
     expect(open.map((l) => l.quantity)).toEqual([10.5 * SH]);
     expect(await t.repos.lots.listAssignmentsByLot(open[0].id)).toEqual([]);
+  });
+});
+
+describe("the Investments module removed from the book", () => {
+  const REFUSAL = /This is an investment transaction/;
+
+  it("uses the generic path, shows the core refusal on delete, and keeps Duplicate disabled", async () => {
+    const user = userEvent.setup();
+    const { holding, sell } = await bookWithHolding();
+    await setModuleInstalled(t.repos.bookSettings, "investments", false);
+    render(<RegisterPage repos={t.repos} initialAccountId={holding.id} />);
+    await user.click(await screen.findByRole("button", { name: "Show all dates" }));
+    await screen.findByTestId(`shares-${sell.id}`);
+    await user.click(screen.getByTestId(`shares-${sell.id}`));
+    expect((screen.getByRole("button", { name: /^Duplicate/ }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    await user.click(screen.getByRole("button", { name: /^Delete/ }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete transaction" });
+    await user.click(within(confirm).getByRole("button", { name: "Confirm delete" }));
+    expect(await screen.findByText(REFUSAL)).toBeTruthy();
+    expect(await t.repos.ledger.getTransaction(sell.id)).not.toBeNull();
+    // No module dialog opened for an edit either.
+    await user.click(screen.getByRole("button", { name: /^Edit in dialog$/ }));
+    expect(screen.queryByRole("dialog", { name: "Edit Sell" })).toBeNull();
   });
 });
 

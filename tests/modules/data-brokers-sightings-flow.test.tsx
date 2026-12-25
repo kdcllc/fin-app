@@ -33,7 +33,7 @@ import {
   type PrivacyLetter,
   type SearchPort,
 } from "../../src/core";
-import { tavilySearch } from "../../src/data-brokers-ipc";
+import { tavilySearch } from "../../src/modules/data-brokers/ipc";
 import { FamilyPage } from "../../src/modules/data-brokers/FamilyPage";
 import { SightingsPage } from "../../src/modules/data-brokers/SightingsPage";
 import { DataBrokersSettingsCard } from "../../src/modules/data-brokers/SettingsCard";

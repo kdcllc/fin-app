@@ -33,7 +33,7 @@ vi.mock("../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
   openBook: (path: string) => openBookMock(path),
 }));
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("../src/backup", () => ({
   backupNow: vi.fn(),
   listBackups: vi.fn(async () => []),

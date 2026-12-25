@@ -15,10 +15,13 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { BusinessReportsPage } from "../src/pages/business/BusinessReportsPage";
+import { BusinessReportsPage } from "../src/modules/business/pages/BusinessReportsPage";
 import * as echarts from "echarts";
-import { BusinessChart } from "../src/pages/business/reports/BusinessChart";
-import { buildReportPdfSpec, useGuardedLoad } from "../src/pages/business/reports/report-export";
+import { BusinessChart } from "../src/modules/business/pages/reports/BusinessChart";
+import {
+  buildReportPdfSpec,
+  useGuardedLoad,
+} from "../src/modules/business/pages/reports/report-export";
 
 const chart = vi.hoisted(() => ({
   setOption: vi.fn(),
@@ -792,7 +795,9 @@ describe("stale responses and the chart wrapper", () => {
     }) as never);
     document.documentElement.setAttribute("data-theme", "dark");
     const ref =
-      React.createRef<import("../src/pages/business/reports/BusinessChart").BusinessChartHandle>();
+      React.createRef<
+        import("../src/modules/business/pages/reports/BusinessChart").BusinessChartHandle
+      >();
     const make = (theme: "light" | "dark") => ({ title: { text: `t-${theme}` } });
     render(<BusinessChart ref={ref} buildOption={make} label="L." tableName="T" />);
     await waitFor(() => expect(made[0].setOption).toHaveBeenCalled());

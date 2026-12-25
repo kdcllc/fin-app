@@ -20,8 +20,8 @@ import { ImportHubPage } from "../../src/pages/import-hub/ImportHubPage";
 import { ImportPage } from "../../src/pages/ImportPage";
 import { QuickBooksPage } from "../../src/pages/QuickBooksPage";
 import { StatementsPage } from "../../src/pages/StatementsPage";
-import { InvoiceXlsxImportWizard } from "../../src/pages/business/InvoiceXlsxImportWizard";
-import { TrackerImportWizard } from "../../src/pages/business/TrackerImportWizard";
+import { InvoiceXlsxImportWizard } from "../../src/modules/business/pages/InvoiceXlsxImportWizard";
+import { TrackerImportWizard } from "../../src/modules/business/pages/TrackerImportWizard";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 const bridge = vi.hoisted(() => ({
@@ -38,7 +38,7 @@ const gnucash = vi.hoisted(() => ({
   gnucashListTransactions: vi.fn(),
 }));
 
-vi.mock("../../src/invoice-files", () => bridge);
+vi.mock("../../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("../../src/gnucash-book", () => gnucash);
 vi.mock("../../src/backup", () => ({ backupNow: vi.fn() }));

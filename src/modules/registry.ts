@@ -8,6 +8,7 @@ import type {
   ModulePage,
   ModuleRegisterAction,
   ModuleSettingsSection,
+  ModuleTransactionEditor,
 } from "./types";
 
 export function modulePages(modules: readonly AppModule[]): ModulePage[] {
@@ -37,6 +38,10 @@ export function categorySettings(modules: readonly AppModule[]): ModuleCategoryS
 /** The first module's tab support for the Categories tab of Manage Entities, or null. */
 export function categoryTab(modules: readonly AppModule[]): ModuleCategoryTab | null {
   return categorySettings(modules).find((c) => c.tab !== undefined)?.tab ?? null;
+}
+
+export function transactionEditors(modules: readonly AppModule[]): ModuleTransactionEditor[] {
+  return modules.flatMap((m) => m.transactionEditors ?? []);
 }
 
 export function assistants(modules: readonly AppModule[]): ModuleAssistant[] {

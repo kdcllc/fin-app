@@ -20,7 +20,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { EstimatesPage } from "../src/pages/business/EstimatesPage";
+import { EstimatesPage } from "../src/modules/business/pages/EstimatesPage";
 
 const bridge = vi.hoisted(() => ({
   archiveEstimateDocuments: vi.fn(),
@@ -30,7 +30,7 @@ const opener = vi.hoisted(() => ({
   revealItemInDir: vi.fn<(path: string) => Promise<void>>(async () => {}),
 }));
 
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-opener", () => opener);
 
 const TODAY = "2026-12-11";

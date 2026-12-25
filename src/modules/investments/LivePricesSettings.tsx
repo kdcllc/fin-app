@@ -11,7 +11,7 @@ import {
   priceQuotesSetKey,
   priceQuotesUsage,
   toPriceQuotesError,
-} from "../../price-quotes";
+} from "./price-quotes";
 import {
   PROVIDER_HINTS,
   PROVIDER_LABELS,

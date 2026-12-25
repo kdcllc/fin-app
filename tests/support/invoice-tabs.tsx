@@ -6,7 +6,7 @@
 import React from "react";
 import type { Repositories } from "../../src/core";
 import type { BusinessPageProps } from "../../src/modules/business/page-props";
-import { InvoicesPage } from "../../src/pages/business/InvoicesPage";
+import { InvoicesPage } from "../../src/modules/business/pages/InvoicesPage";
 
 type OpenPage = BusinessPageProps["onOpenPage"];
 

@@ -108,7 +108,7 @@ an error there can take down the whole window.
 - `ActionCard`: claim the call with `repos.chat.setToolCallAction` before doing
   the work, then store the outcome with `finalizeToolCallAction`. If the claim
   returns false, call `onReload` and do nothing else. See
-  `src/pages/chat/BusinessActionCard.tsx`.
+  `src/modules/business/BusinessActionCard.tsx`.
 - Register action `onDone(message)` shows the message and reloads the register, which
   changes `refreshKey`.
 - Register actions that open a dialog call `onDialogOpenChange(true)` when it
@@ -146,12 +146,12 @@ through the whole app.
 ## Worked example: Business
 
 `business/` holds only the wiring: `index.tsx`, cards, the register actions and the
-assistant. The pages stay in `src/pages/business/`, the chat card in
-`src/pages/chat/BusinessActionCard.tsx`, the body of the Business settings page in
-`src/pages/settings/BusinessSettingsSection.tsx` and its form in
-`src/pages/business/settings/BusinessEditor.tsx` (the Settings tab is only a card that
+assistant. The pages stay in `src/modules/business/pages/`, the chat card in
+`src/modules/business/BusinessActionCard.tsx`, the body of the Business settings page in
+`src/modules/business/BusinessSettingsSection.tsx` and its form in
+`src/modules/business/pages/settings/BusinessEditor.tsx` (the Settings tab is only a card that
 links there, `business/BusinessSettingsCard.tsx`), the file bridge in
-`src/invoice-files.ts`, and the logic and SQL in `src/core`.
+`src/modules/business/invoice-files.ts`, and the logic and SQL in `src/core`.
 
 ## Contributing
 

@@ -18,7 +18,7 @@ import {
   type PrivacyMember,
   type Repositories,
 } from "../../core";
-import { readExport } from "../../data-brokers-ipc";
+import { readExport } from "./ipc";
 import { folderErrorText, importErrorText, useActiveCatalog } from "./labels";
 
 const brokerName = (id: string) => activeCatalog().find((b) => b.id === id)?.name ?? id;

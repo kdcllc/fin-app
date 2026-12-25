@@ -5,51 +5,46 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 import prettier from "eslint-config-prettier";
 
-const BUSINESS_MESSAGE =
-  "Business code is imported only by src/modules/built-in.ts and src/core/index.ts. Go through a module in src/modules/ instead.";
-
-/** Business-owned files outside src/core. */
-const BUSINESS_UI_FILES = [
-  "src/modules/business/**",
-  "src/pages/business/**",
-  "src/pages/settings/BusinessSettingsSection.tsx",
-  "src/pages/chat/BusinessActionCard.tsx",
-  "src/invoice-files.ts",
-];
-
-/** Business-owned files inside src/core: the whole src/core/business/ folder. */
-const BUSINESS_CORE_FILES = ["src/core/business/**"];
-
 const CORE_DEEP = {
   group: ["**/core/*", "**/core/*/**"],
   message:
     "Import from the core public entry (src/core) only — deep imports into core are forbidden.",
 };
 
-const BUSINESS_FROM_OUTSIDE_CORE = {
-  regex:
-    "(?:(?:^|/)business(?:/|$)|(?:^|/)(?:BusinessSettingsSection|BusinessActionCard|invoice-files)(?:\\.tsx?)?$)",
-  message: BUSINESS_MESSAGE,
-};
+/**
+ * Installable modules, each owning a core folder and a UI folder. A file outside both may not
+ * import either: only src/core/index.ts reaches a core folder and only src/modules/built-in.ts a
+ * module folder. `segment` matches the module's folder names in an import specifier.
+ */
+const MODULES = [
+  {
+    name: "Business",
+    core: "src/core/business/**",
+    ui: "src/modules/business/**",
+    segment: "business",
+  },
+  {
+    name: "Privacy",
+    core: "src/core/privacy/**",
+    ui: "src/modules/data-brokers/**",
+    segment: "(?:privacy|data-brokers)",
+  },
+  {
+    name: "Investments",
+    core: "src/core/investments/**",
+    ui: "src/modules/investments/**",
+    segment: "investments",
+  },
+];
 
-const INVESTMENTS_MESSAGE =
-  "Investments module code is imported only by src/modules/built-in.ts and src/pages/RegisterPage.tsx.";
+function importOf(m) {
+  return {
+    regex: `(?:^|/)${m.segment}(?:/|$)`,
+    message: `${m.name} code is imported only by src/modules/built-in.ts and src/core/index.ts. Go through a module in src/modules/ instead.`,
+  };
+}
 
-/** Investments module files, and the one page outside the module that may import them. */
-const INVESTMENTS_FILES = ["src/modules/investments/**"];
-const INVESTMENTS_IMPORTERS = ["src/pages/RegisterPage.tsx"];
-
-const INVESTMENTS_FROM_OUTSIDE = {
-  regex: "(?:^|/)modules/investments(?:/|$)|^\\./investments(?:/|$)",
-  message: INVESTMENTS_MESSAGE,
-};
-
-// Shared core (everything in src/core outside src/core/business/) may not import the Business
-// folder: ./business or ../business (and anything below it).
-const BUSINESS_FROM_CORE = {
-  regex: "^(?:\\.\\.?/)+business(?:/|$)",
-  message: BUSINESS_MESSAGE,
-};
+const EXEMPT_IMPORTERS = ["src/modules/built-in.ts", "src/core/index.ts"];
 
 /** The UTC day of "now" is tomorrow on a US evening; today must be the local date. */
 const NO_UTC_TODAY = {
@@ -93,35 +88,46 @@ export default tseslint.config(
   // Core boundary (src/core/README.md): everything outside src/core imports
   // core ONLY via its public entry (src/core/index.ts) — deep imports into
   // adapters/repositories/SQL modules are forbidden.
-  // Module boundary: Business-owned files are imported only by
-  // src/modules/built-in.ts and src/core/index.ts. Flat config replaces
-  // rule options per file, so every block below carries ALL patterns that
-  // apply to its files.
+  // Module boundary: a module's core and UI folders are imported only from inside those
+  // folders, except by src/modules/built-in.ts and src/core/index.ts. Flat config replaces
+  // rule options per file, so every block carries ALL patterns that apply to its files.
   {
+    // Everything outside src/core that no module owns: no deep core, no module code.
     files: ["src/**/*.{ts,tsx}"],
-    ignores: [
-      ...BUSINESS_UI_FILES,
-      ...INVESTMENTS_FILES,
-      ...INVESTMENTS_IMPORTERS,
-      "src/modules/built-in.ts",
-      "src/core/**",
-    ],
-    rules: restrict([CORE_DEEP, BUSINESS_FROM_OUTSIDE_CORE, INVESTMENTS_FROM_OUTSIDE]),
+    ignores: [...MODULES.flatMap((m) => [m.core, m.ui]), ...EXEMPT_IMPORTERS, "src/core/**"],
+    rules: restrict([CORE_DEEP, ...MODULES.map(importOf)]),
   },
   {
-    // The Investments module and its one named importer: no deep core, no Business code.
-    files: [...INVESTMENTS_FILES, ...INVESTMENTS_IMPORTERS],
-    rules: restrict([CORE_DEEP, BUSINESS_FROM_OUTSIDE_CORE]),
+    // src/help/topics/data-brokers.ts is a help topic, not the module: match its folder only.
+    files: ["src/help/**/*.{ts,tsx}"],
+    rules: restrict([
+      CORE_DEEP,
+      ...MODULES.map((m) =>
+        m.name === "Privacy"
+          ? { ...importOf(m), regex: "(?:^|/)(?:privacy|modules/data-brokers)(?:/|$)" }
+          : importOf(m),
+      ),
+    ]),
   },
+  ...MODULES.map((own) => ({
+    // A module's UI folder: no deep core, no code of another module.
+    files: [own.ui],
+    rules: restrict([CORE_DEEP, ...MODULES.filter((m) => m !== own).map(importOf)]),
+  })),
+  ...MODULES.map((own) => ({
+    // A module's core folder: no code of another module.
+    files: [own.core],
+    rules: restrict(MODULES.filter((m) => m !== own).map(importOf)),
+  })),
   {
-    files: [...BUSINESS_UI_FILES, "src/modules/built-in.ts"],
-    rules: restrict([CORE_DEEP]),
-  },
-  {
-    // Non-Business files in src/core: may not import the src/core/business folder.
+    // Shared core (src/core outside every module's core folder): no module code.
     files: ["src/core/**/*.{ts,tsx}"],
-    ignores: [...BUSINESS_CORE_FILES, "src/core/index.ts"],
-    rules: restrict([BUSINESS_FROM_CORE, BUSINESS_FROM_OUTSIDE_CORE]),
+    ignores: [...MODULES.map((m) => m.core), "src/core/index.ts"],
+    rules: restrict(MODULES.map(importOf)),
+  },
+  {
+    files: ["src/modules/built-in.ts"],
+    rules: restrict([CORE_DEEP]),
   },
   prettier,
 );

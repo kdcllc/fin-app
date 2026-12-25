@@ -69,7 +69,7 @@ vi.mock("../../src/core", async (importOriginal) => {
   };
 });
 
-vi.mock("../../src/pages/business/LinkDepositDialog", () => ({
+vi.mock("../../src/modules/business/pages/LinkDepositDialog", () => ({
   LinkDepositDialog: (p: {
     businessId: number;
     deposit: { remaining_cents: number };
@@ -87,7 +87,7 @@ vi.mock("../../src/pages/business/LinkDepositDialog", () => ({
   ),
 }));
 
-vi.mock("../../src/pages/chat/BusinessActionCard", () => ({
+vi.mock("../../src/modules/business/BusinessActionCard", () => ({
   BusinessActionCard: (p: {
     prepared: { action: { kind: string } };
     streaming: boolean;
@@ -105,14 +105,20 @@ vi.mock("../../src/pages/chat/BusinessActionCard", () => ({
   ),
 }));
 
-vi.mock("../../src/pages/business/InvoicesPage", () => h.pageStub("InvoicesPage"));
-vi.mock("../../src/pages/business/EstimatesPage", () => h.pageStub("EstimatesPage"));
-vi.mock("../../src/pages/business/CustomersPage", () => h.pageStub("CustomersPage"));
-vi.mock("../../src/pages/business/TimeLogPage", () => h.pageStub("TimeLogPage"));
-vi.mock("../../src/pages/business/DepositMatchingPage", () => h.pageStub("DepositMatchingPage"));
-vi.mock("../../src/pages/business/ReceivablesPage", () => h.pageStub("ReceivablesPage"));
-vi.mock("../../src/pages/business/BusinessReportsPage", () => h.pageStub("BusinessReportsPage"));
-vi.mock("../../src/pages/business/BusinessSettingsPage", () => h.pageStub("BusinessSettingsPage"));
+vi.mock("../../src/modules/business/pages/InvoicesPage", () => h.pageStub("InvoicesPage"));
+vi.mock("../../src/modules/business/pages/EstimatesPage", () => h.pageStub("EstimatesPage"));
+vi.mock("../../src/modules/business/pages/CustomersPage", () => h.pageStub("CustomersPage"));
+vi.mock("../../src/modules/business/pages/TimeLogPage", () => h.pageStub("TimeLogPage"));
+vi.mock("../../src/modules/business/pages/DepositMatchingPage", () =>
+  h.pageStub("DepositMatchingPage"),
+);
+vi.mock("../../src/modules/business/pages/ReceivablesPage", () => h.pageStub("ReceivablesPage"));
+vi.mock("../../src/modules/business/pages/BusinessReportsPage", () =>
+  h.pageStub("BusinessReportsPage"),
+);
+vi.mock("../../src/modules/business/pages/BusinessSettingsPage", () =>
+  h.pageStub("BusinessSettingsPage"),
+);
 
 const fakeRepos = { businesses: {}, invoicePayments: {}, invoices: {} } as unknown as Repositories;
 

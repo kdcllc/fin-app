@@ -25,9 +25,9 @@ import {
   ReceivablesModulePage,
   TimeLogModulePage,
 } from "./pages";
-import { CategoryBusinessSetting } from "../../pages/business/CategoryBusinessSetting";
-import { businessCategoryTab } from "../../pages/business/categories";
-import { loadCategoryBusinessLabels } from "../../pages/business/category-business-label";
+import { CategoryBusinessSetting } from "./pages/CategoryBusinessSetting";
+import { businessCategoryTab } from "./pages/categories";
+import { loadCategoryBusinessLabels } from "./pages/category-business-label";
 import { ReceivablesCard } from "./ReceivablesCard";
 import { ReceiptsPage } from "./receipts/ReceiptsPage";
 

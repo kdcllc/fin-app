@@ -54,7 +54,7 @@ vi.mock("../src/shared-book-status", () => ({
   useSharedBookStatus: () => null,
   hasSharedAlerts: () => false,
 }));
-vi.mock("../src/invoice-files", () => ({
+vi.mock("../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),
   readLogoPng: vi.fn(),
@@ -135,8 +135,8 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 
 import App from "../src/App";
 import { AccountChangesContext } from "../src/account-changes";
-import { BusinessSettingsSection } from "../src/pages/settings/BusinessSettingsSection";
-import { CustomersPage } from "../src/pages/business/CustomersPage";
+import { BusinessSettingsSection } from "../src/modules/business/BusinessSettingsSection";
+import { CustomersPage } from "../src/modules/business/pages/CustomersPage";
 
 function nav() {
   return screen.getByRole("navigation", { name: "Main" });

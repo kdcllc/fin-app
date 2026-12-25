@@ -21,7 +21,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InvoicesPage } from "../src/pages/business/InvoicesPage";
+import { InvoicesPage } from "../src/modules/business/pages/InvoicesPage";
 
 const bridge = vi.hoisted(() => ({
   archiveInvoiceDocuments: vi.fn(),
@@ -33,10 +33,10 @@ const opener = vi.hoisted(() => ({
   openUrl: vi.fn(async () => {}),
 }));
 
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("@tauri-apps/plugin-opener", () => opener);
-vi.mock("../src/pages/business/TrackerImportWizard", () => ({
+vi.mock("../src/modules/business/pages/TrackerImportWizard", () => ({
   TrackerImportWizard: (props: { open: boolean; businessId: number; onClose: () => void }) =>
     props.open ? (
       <div role="dialog" aria-label="Tracker wizard">

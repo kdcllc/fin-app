@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button, Card, Dialog, Field, InlineAlert, TextInput } from "../../components";
 import type { Repositories } from "../../core";
 import { backupNow } from "../../backup";
-import { tavilyClearKey } from "../../data-brokers-ipc";
+import { tavilyClearKey } from "./ipc";
 import { outlookDisconnect, outlookModuleKey, saveOutlookConnection } from "../../outlook";
 import { loadSettings } from "../../settings";
 import { errorText } from "./labels";

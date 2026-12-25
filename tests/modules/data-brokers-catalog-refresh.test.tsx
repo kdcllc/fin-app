@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BROKER_CATALOG, activeCatalog, unregisteredIds } from "../../src/core";
-import { fetchCatalog } from "../../src/data-brokers-ipc";
+import { fetchCatalog } from "../../src/modules/data-brokers/ipc";
 import { BrokersPage } from "../../src/modules/data-brokers/BrokersPage";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 // Invented values only: .test domains (CLAUDE.md rule 6). The upstream body is built from the
 // shipped catalog's own rows so the plan sees the real list as "unchanged" except three edits.
 
-vi.mock("../../src/data-brokers-ipc", () => ({
+vi.mock("../../src/modules/data-brokers/ipc", () => ({
   tavilyKeyStatus: async () => ({ stored: false }),
   tavilySetKey: vi.fn(),
   tavilyClearKey: vi.fn(),

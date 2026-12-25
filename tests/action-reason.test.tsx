@@ -13,7 +13,7 @@ import {
   setDepositAccounts,
 } from "../src/core";
 import { EntityManagementPage } from "../src/pages/EntityManagementPage";
-import { DepositMatchingPage } from "../src/pages/business/DepositMatchingPage";
+import { DepositMatchingPage } from "../src/modules/business/pages/DepositMatchingPage";
 import { QuickBooksPage } from "../src/pages/QuickBooksPage";
 import { EntryRow } from "../src/pages/register/EntryRow";
 import { makeBlankDraft } from "../src/pages/register/draft";

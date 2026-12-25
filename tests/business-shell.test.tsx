@@ -97,7 +97,7 @@ vi.mock("../src/pages/DashboardPage", () => ({
     </section>
   ),
 }));
-vi.mock("../src/pages/business/InvoicesPage", () => ({
+vi.mock("../src/modules/business/pages/InvoicesPage", () => ({
   InvoicesPage: (props: {
     focusInvoiceId?: number | null;
     onCloseTab?: () => void;
@@ -141,7 +141,7 @@ vi.mock("../src/pages/SettingsPage", () => ({
     </section>
   ),
 }));
-vi.mock("../src/pages/business/BusinessSettingsPage", () => ({
+vi.mock("../src/modules/business/pages/BusinessSettingsPage", () => ({
   BusinessSettingsPage: (props: { onBusinessesChanged?: () => void }) => (
     <section className="page">
       <h1>Business settings</h1>

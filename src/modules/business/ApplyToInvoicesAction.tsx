@@ -8,7 +8,7 @@ import {
   type DepositCandidate,
   type DepositContext,
 } from "../../core";
-import { LinkDepositDialog } from "../../pages/business/LinkDepositDialog";
+import { LinkDepositDialog } from "./pages/LinkDepositDialog";
 import type { RegisterActionProps } from "../types";
 
 /** The business deposit rows of one selected transaction, as found by `findDepositContexts`. */
