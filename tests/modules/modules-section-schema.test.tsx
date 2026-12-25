@@ -59,7 +59,7 @@ import { createRepositories, installModule, moduleInstalledKey } from "../../src
 import { ModulesSection } from "../../src/pages/settings/ModulesSection";
 import { BUILT_IN_MODULES } from "../../src/modules/built-in";
 import { useInstalledModules } from "../../src/modules/use-installed-modules";
-import { openTestDb, type TestDb } from "../support/test-db";
+import { MODULE_BOOK_READ_ONLY_MESSAGE, openTestDb, type TestDb } from "../support/test-db";
 
 // Invented data only; the book is a temporary in-memory database. Task 02's component tests cover
 // the legacy-book install and Remove confirm; these cover new-style books.
@@ -107,13 +107,12 @@ describe("Modules screen on a new book", () => {
   });
 
   it("shows the read-only message and keeps the row not installed when the schema step rejects", async () => {
-    const message = "This book is read-only, so the module can't be installed.";
-    const repos = createRepositories({
-      ...t.db,
-      applyModuleSchema: async () => {
-        throw new Error(message);
-      },
-    });
+    // A real read-only handle; the screen's own read-only flag stays off, so Install is enabled
+    // and the attempt reaches applyModuleSchema, which rejects.
+    t.close();
+    t = openTestDb({ newBook: true, readOnly: true });
+    const message = MODULE_BOOK_READ_ONLY_MESSAGE;
+    const repos = t.repos;
     const onModuleChanged = vi.fn();
     const user = userEvent.setup();
     render(<ModulesSection repos={repos} onModuleChanged={onModuleChanged} />);

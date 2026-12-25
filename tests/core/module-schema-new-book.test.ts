@@ -23,7 +23,7 @@ import { dataBrokersModule } from "../../src/modules/data-brokers";
 import { investmentsModule } from "../../src/modules/investments";
 import { businessModule } from "../../src/modules/business";
 import type { AppModule } from "../../src/modules/types";
-import { openTestDb, type TestDb } from "../support/test-db";
+import { MODULE_BOOK_READ_ONLY_MESSAGE, openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
 afterEach(() => t?.close());
@@ -296,6 +296,39 @@ INSERT INTO child (id, parent_id) VALUES (1, 99);`;
   it("still opens with the committed core baseline", async () => {
     t = openTestDb({ newBook: true });
     expect(await t.db.select("PRAGMA foreign_key_check")).toEqual([]);
+  });
+});
+
+describe("the read-only test helper", () => {
+  it("rejects the module install with the Rust text and changes nothing", async () => {
+    t = openTestDb({ newBook: true, readOnly: true });
+    await expect(t.db.applyModuleSchema!("business")).rejects.toThrow(
+      MODULE_BOOK_READ_ONLY_MESSAGE,
+    );
+    expect(await count("module_schema")).toBe(0);
+    expect(await tableExists("customers")).toBe(false);
+  });
+
+  it("rejects before the already-recorded early return", async () => {
+    t = openTestDb({ newBook: true, modules: ["business"], readOnly: true });
+    await expect(t.db.applyModuleSchema!("business")).rejects.toThrow(
+      MODULE_BOOK_READ_ONLY_MESSAGE,
+    );
+    expect(await count("module_schema")).toBe(1);
+  });
+
+  it("rejects plain writes but still reads", async () => {
+    t = openTestDb({ newBook: true, readOnly: true });
+    await expect(
+      t.db.execute("INSERT INTO module_schema (module_id, version) VALUES ('x', 1)"),
+    ).rejects.toThrow();
+    expect(await count("module_schema")).toBe(0);
+  });
+
+  it("leaves the default handle writable", async () => {
+    t = openTestDb({ newBook: true });
+    await t.db.applyModuleSchema!("business");
+    expect(await tableExists("customers")).toBe(true);
   });
 });
 
