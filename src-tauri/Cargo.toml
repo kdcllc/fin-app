@@ -58,8 +58,11 @@ uuid = { version = "1.29.3", features = ["v4"] }
 zxcvbn = "3.1.2"
 zeroize = { version = "1.9.2", features = ["derive"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Graphics_Dxgi", "Win32_Foundation", "Win32_System_RemoteDesktop", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.101", features = ["Win32_Graphics_Dxgi", "Win32_Foundation", "Win32_System_RemoteDesktop", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # OS lock and sleep events for the book auto-lock (src/book_crypto/os_events.rs).
 [target.'cfg(target_os = "linux")'.dependencies]

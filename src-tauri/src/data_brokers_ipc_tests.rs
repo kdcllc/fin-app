@@ -57,11 +57,11 @@ fn every_error_code_matches_its_fixture_entry_exactly() {
     }
 }
 
-/// The parameter names of `pub [async] fn name(...)`, as written in outlook.rs.
+/// The parameter names of `pub [async] fn name(...)`, as written in data_brokers.rs.
 fn params_of(name: &str) -> Vec<String> {
     let start = SOURCE
         .find(&format!("fn {name}("))
-        .unwrap_or_else(|| panic!("command {name} is not defined in outlook.rs"))
+        .unwrap_or_else(|| panic!("command {name} is not defined in data_brokers.rs"))
         + format!("fn {name}(").len();
     let (mut depth, mut end) = (0i32, start);
     for (i, c) in SOURCE[start..].char_indices() {

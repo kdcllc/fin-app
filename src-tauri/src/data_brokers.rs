@@ -29,8 +29,12 @@ use crate::outlook_store::{KeyringStore, SecretStore, StoreError};
 pub const TAVILY_URL: &str = "https://api.tavily.com/search";
 /// Password-store entry of the Tavily key (distinct from every other entry).
 pub const TAVILY_KEY_ENTRY: &str = "data-brokers.tavily";
-/// Largest response body read, in bytes.
+/// Largest total of page text kept from one search (bytes), counted after each field is cut to
+/// its limit.
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// Hard ceiling on the raw Tavily response body read (bytes); bounds memory. 20 results with
+/// full page text fit well under it.
+pub const MAX_RAW_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// The one catalog source ever fetched (the same text as `CATALOG_SOURCE_URL` in
 /// `src/core/privacy/data-broker-catalog-refresh.ts`); never a parameter.
 pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/gary23w/f-ck_data_brokers/main/src/fuck_data_brokers/data/brokers.json";
@@ -115,7 +119,7 @@ pub struct TavilyPost {
     pub body: String,
 }
 
-/// A response: status and body text (at most [`MAX_BODY_BYTES`]).
+/// A response: status and body text (at most [`MAX_RAW_BODY_BYTES`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TavilyReply {
     pub status: u16,
@@ -144,15 +148,24 @@ pub struct ReqwestTransport {
 
 impl ReqwestTransport {
     pub fn new() -> Self {
-        let client = reqwest::Client::builder()
-            .https_only(true)
+        Self::build(true, TIMEOUT)
+    }
+
+    /// Same limits with an injectable timeout; `https_only = false` (tests, local stub) also
+    /// ignores any system proxy.
+    fn build(https_only: bool, timeout: Duration) -> Self {
+        let mut builder = reqwest::Client::builder()
+            .https_only(https_only)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(TIMEOUT)
-            .user_agent(concat!("fin-app/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .ok();
-        Self { client }
+            .timeout(timeout)
+            .user_agent(concat!("fin-app/", env!("CARGO_PKG_VERSION")));
+        if !https_only {
+            builder = builder.no_proxy();
+        }
+        Self {
+            client: builder.build().ok(),
+        }
     }
 }
 
@@ -166,8 +179,6 @@ impl Default for ReqwestTransport {
 fn net_error(e: &reqwest::Error) -> NetError {
     if e.is_connect() || e.is_timeout() || e.is_request() {
         NetError::Offline
-    } else if e.is_body() || e.is_decode() {
-        NetError::TooLarge
     } else {
         NetError::Failed
     }
@@ -185,7 +196,7 @@ impl TavilyTransport for ReqwestTransport {
                 .send()
                 .await
                 .map_err(|e| net_error(&e))?;
-            read_reply(&mut resp, MAX_BODY_BYTES).await
+            read_reply(&mut resp, MAX_RAW_BODY_BYTES).await
         })
     }
 
@@ -208,7 +219,8 @@ async fn read_reply(
         return Err(NetError::TooLarge);
     }
     let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| net_error(&e))? {
+    // A failure while the body streams in (dropped connection, timeout) is a network error.
+    while let Some(chunk) = resp.chunk().await.map_err(|_| NetError::Offline)? {
         if buf.len() + chunk.len() > max_bytes {
             return Err(NetError::TooLarge);
         }
@@ -368,6 +380,7 @@ fn parse_results(body: &str) -> Result<TavilySearchResult, DataBrokersError> {
         dropped: 0,
         truncated: false,
     };
+    let mut kept_bytes = 0usize;
     for item in items {
         let url = item
             .get("url")
@@ -392,6 +405,13 @@ fn parse_results(body: &str) -> Result<TavilySearchResult, DataBrokersError> {
             raw_content: raw.map(|r| cut(r, MAX_RAW_CHARS, &mut cut_any)),
         };
         out.truncated |= cut_any;
+        kept_bytes += hit.url.len()
+            + hit.title.len()
+            + hit.content.len()
+            + hit.raw_content.as_ref().map_or(0, String::len);
+        if kept_bytes > MAX_BODY_BYTES {
+            return Err(DataBrokersError::new(ErrorCode::TooLarge));
+        }
         out.results.push(hit);
     }
     Ok(out)
@@ -445,7 +465,8 @@ pub(crate) async fn search_with(
         200..=299 => parse_results(&reply.body),
         401 | 403 => Err(invalid_key()),
         429 | 432 | 433 => Err(DataBrokersError::new(ErrorCode::Quota)),
-        500..=599 => Err(DataBrokersError::new(ErrorCode::Busy)),
+        // 434: Tavily's flex-tier capacity is out; retry later.
+        434 | 500..=599 => Err(DataBrokersError::new(ErrorCode::Busy)),
         _ => Err(DataBrokersError::new(ErrorCode::Rejected)),
     }
 }
@@ -507,22 +528,77 @@ fn skip(out: &mut ExportRead, rel: String, reason: &str) {
     });
 }
 
+/// Opens a file for reading without following a final symlink (Unix: `O_NOFOLLOW`, so a
+/// link swapped in after the metadata check fails to open). Elsewhere a plain open; the
+/// caller's `symlink_metadata` check applies.
+fn open_no_follow(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    opts.open(path)
+}
+
+/// Reads one file through an `O_NOFOLLOW` handle and re-checks the opened handle's metadata.
+fn read_file_checked(path: &Path, out: &mut ExportRead, rel: String) {
+    let file = match open_no_follow(path) {
+        Ok(f) => f,
+        Err(e) => {
+            // ELOOP: the name is a symlink (or became one since the check).
+            #[cfg(unix)]
+            let link = e.raw_os_error() == Some(libc::ELOOP);
+            #[cfg(not(unix))]
+            let link = false;
+            skip(out, rel, if link { "symlink" } else { "unreadable" });
+            return;
+        }
+    };
+    match file.metadata() {
+        Ok(m) if m.is_file() && m.len() <= MAX_EXPORT_FILE_BYTES => {}
+        Ok(m) if m.is_file() => return skip(out, rel, "too_large"),
+        Ok(_) => return skip(out, rel, "not_a_file"),
+        Err(_) => return skip(out, rel, "unreadable"),
+    }
+    let mut buf = Vec::new();
+    if file
+        .take(MAX_EXPORT_FILE_BYTES + 1)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        skip(out, rel, "unreadable");
+    } else if buf.len() as u64 > MAX_EXPORT_FILE_BYTES {
+        skip(out, rel, "too_large");
+    } else {
+        match String::from_utf8(buf) {
+            Ok(text) => out.files.push(ExportFile { path: rel, text }),
+            Err(_) => skip(out, rel, "not_text"),
+        }
+    }
+}
+
 /// Reads the files of one folder level; `prefix` is "" or "settings/". Directories found
 /// here are skipped (`too_deep`); at the top level the three known subfolders are returned
-/// for the caller to read.
-fn read_level(dir: &Path, prefix: &str, out: &mut ExportRead, limit_hit: &mut bool) {
+/// for the caller to read. Every file past the file limit is listed as `file_limit`; a name
+/// that is not UTF-8 is listed (lossy) as `non_utf8_name` and not read.
+fn read_level(dir: &Path, prefix: &str, out: &mut ExportRead) {
     let Ok(rd) = fs::read_dir(dir) else {
         skip(out, prefix.trim_end_matches('/').to_string(), "unreadable");
         return;
     };
-    let mut names: Vec<String> = rd
-        .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
+    let mut names: Vec<std::ffi::OsString> =
+        rd.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
     names.sort();
-    for name in names {
+    for os_name in names {
+        let Some(name) = os_name.to_str().map(str::to_string) else {
+            let lossy = os_name.to_string_lossy();
+            skip(out, format!("{prefix}{lossy}"), "non_utf8_name");
+            continue;
+        };
         let rel = format!("{prefix}{name}");
-        let path = dir.join(&name);
+        let path = dir.join(&os_name);
         let Ok(meta) = fs::symlink_metadata(&path) else {
             skip(out, rel, "unreadable");
             continue;
@@ -543,24 +619,9 @@ fn read_level(dir: &Path, prefix: &str, out: &mut ExportRead, limit_hit: &mut bo
         } else if meta.len() > MAX_EXPORT_FILE_BYTES {
             skip(out, rel, "too_large");
         } else if out.files.len() >= MAX_EXPORT_FILES {
-            if !*limit_hit {
-                *limit_hit = true;
-                skip(out, rel, "file_limit");
-            }
+            skip(out, rel, "file_limit");
         } else {
-            let mut buf = Vec::new();
-            let read = fs::File::open(&path)
-                .and_then(|f| f.take(MAX_EXPORT_FILE_BYTES + 1).read_to_end(&mut buf));
-            if read.is_err() {
-                skip(out, rel, "unreadable");
-            } else if buf.len() as u64 > MAX_EXPORT_FILE_BYTES {
-                skip(out, rel, "too_large");
-            } else {
-                match String::from_utf8(buf) {
-                    Ok(text) => out.files.push(ExportFile { path: rel, text }),
-                    Err(_) => skip(out, rel, "not_text"),
-                }
-            }
+            read_file_checked(&path, out, rel);
         }
     }
 }
@@ -575,15 +636,12 @@ pub(crate) fn read_export_dir(dir: &str) -> Result<ExportRead, DataBrokersError>
         files: Vec::new(),
         skipped: Vec::new(),
     };
-    let mut limit_hit = false;
-    read_level(&root, "", &mut out, &mut limit_hit);
+    read_level(&root, "", &mut out);
     for sub in EXPORT_SUBFOLDERS {
         let path = root.join(sub);
         match fs::symlink_metadata(&path) {
             // A symlinked subfolder was already reported (and not entered) by the top level.
-            Ok(m) if m.file_type().is_dir() => {
-                read_level(&path, &format!("{sub}/"), &mut out, &mut limit_hit)
-            }
+            Ok(m) if m.file_type().is_dir() => read_level(&path, &format!("{sub}/"), &mut out),
             _ => {}
         }
     }
@@ -1066,12 +1124,188 @@ mod tests {
             .skipped
             .iter()
             .any(|s| s.path == "big.yaml" && s.reason == "too_large"));
+        // 61 readable-sized candidates (edge + 60), 50 kept: every one past the cap is listed.
         let limit: Vec<_> = out
             .skipped
             .iter()
             .filter(|s| s.reason == "file_limit")
             .collect();
-        assert_eq!(limit.len(), 1);
+        assert_eq!(limit.len(), 11);
+        assert_eq!(out.files.len() + limit.len(), 61);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_reader_reports_non_utf8_names_instead_of_dropping_them() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = TempDir::new("nonutf8");
+        d.write("ok.yaml", b"a: 1");
+        let bad = std::ffi::OsStr::from_bytes(b"bad-\xff\xfe.yaml");
+        fs::write(d.0.join(bad), b"b: 2").unwrap();
+        let out = read_export_dir(d.path()).unwrap();
+        assert_eq!(out.files.len(), 1);
+        assert_eq!(out.files[0].path, "ok.yaml");
+        assert_eq!(out.skipped.len(), 1);
+        assert_eq!(out.skipped[0].reason, "non_utf8_name");
+        assert!(out.skipped[0].path.starts_with("bad-"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_reader_opens_with_no_follow_so_a_swapped_in_link_is_not_read() {
+        let d = TempDir::new("nofollow");
+        let outside = TempDir::new("nofollow-out");
+        outside.write("secret.yaml", b"secret: 1");
+        d.write("real.yaml", b"r: 1");
+        std::os::unix::fs::symlink(outside.0.join("secret.yaml"), d.0.join("swap.yaml")).unwrap();
+        // The open itself refuses the link (the check/open race window is closed).
+        let err = open_no_follow(&d.0.join("swap.yaml")).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+        assert!(open_no_follow(&d.0.join("real.yaml")).is_ok());
+        // Direct read of a path that is a link after the metadata check: skipped, never read.
+        let mut out = ExportRead {
+            files: Vec::new(),
+            skipped: Vec::new(),
+        };
+        read_file_checked(&d.0.join("swap.yaml"), &mut out, "swap.yaml".to_string());
+        assert!(out.files.is_empty());
+        assert_eq!(
+            reasons(&out),
+            vec![("swap.yaml".to_string(), "symlink".to_string())]
+        );
+        // A non-regular file behind the handle is refused by the handle's metadata.
+        let mut out = ExportRead {
+            files: Vec::new(),
+            skipped: Vec::new(),
+        };
+        read_file_checked(&d.0, &mut out, "dir".to_string());
+        assert_eq!(
+            reasons(&out),
+            vec![("dir".to_string(), "not_a_file".to_string())]
+        );
+    }
+
+    // ---- production transport limits, against a local stub (no network)
+
+    use std::io::Write as _;
+    use std::net::TcpListener;
+
+    /// One-connection local server: reads the request head, then runs `respond` on the socket.
+    fn stub(
+        respond: impl FnOnce(&mut std::net::TcpStream) + Send + 'static,
+    ) -> (String, TcpListener) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let l2 = listener.try_clone().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = l2.accept() {
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && sock.read(&mut b).unwrap_or(0) == 1 {
+                    head.push(b[0]);
+                }
+                respond(&mut sock);
+            }
+        });
+        (url, listener)
+    }
+
+    #[tokio::test]
+    async fn transport_does_not_follow_redirects() {
+        let (target, target_listener) = stub(|_| {});
+        target_listener.set_nonblocking(true).unwrap();
+        let location = target.clone();
+        let (url, _l) = stub(move |s| {
+            let _ = write!(
+                s,
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        });
+        let t = ReqwestTransport::build(false, Duration::from_secs(5));
+        let reply = t.get(url, 1024).await.unwrap();
+        assert_eq!(reply.status, 302);
+        std::thread::sleep(Duration::from_millis(100));
+        // Nobody connected to the redirect target.
+        assert!(target_listener.accept().is_err());
+    }
+
+    #[tokio::test]
+    async fn transport_enforces_the_body_cap_with_and_without_a_length() {
+        let t = ReqwestTransport::build(false, Duration::from_secs(5));
+        let (url, _l) = stub(|s| {
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{}",
+                "a".repeat(100)
+            );
+        });
+        assert_eq!(t.get(url, 50).await.unwrap_err(), NetError::TooLarge);
+        // No Content-Length: the streamed total is counted.
+        let (url, _l) = stub(|s| {
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{}",
+                "a".repeat(100)
+            );
+        });
+        assert_eq!(t.get(url, 50).await.unwrap_err(), NetError::TooLarge);
+        // Within the cap it is returned whole.
+        let (url, _l) = stub(|s| {
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+            );
+        });
+        let ok = t.get(url, 50).await.unwrap();
+        assert_eq!((ok.status, ok.body.as_str()), (200, "hello"));
+    }
+
+    #[tokio::test]
+    async fn transport_times_out_and_maps_a_mid_body_drop_to_a_network_error() {
+        let t = ReqwestTransport::build(false, Duration::from_millis(300));
+        let (url, _l) = stub(|_s| std::thread::sleep(Duration::from_millis(1500)));
+        let started = std::time::Instant::now();
+        assert_eq!(t.get(url, 1024).await.unwrap_err(), NetError::Offline);
+        assert!(started.elapsed() < Duration::from_millis(1200));
+        // Declared 1000 bytes, only 10 sent, then the connection closes.
+        let t = ReqwestTransport::build(false, Duration::from_secs(5));
+        let (url, _l) = stub(|s| {
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n0123456789"
+            );
+        });
+        assert_eq!(t.get(url, 4096).await.unwrap_err(), NetError::Offline);
+    }
+
+    #[tokio::test]
+    async fn production_transport_refuses_plain_http() {
+        let (url, _l) = stub(|_| {});
+        let t = ReqwestTransport::new();
+        assert!(t.get(url, 1024).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_size_cap_counts_the_kept_text_not_the_raw_body() {
+        // 20 pages of 120k chars: raw body ~2.4 MB (over the old 2 MB cap), kept text ~400 KB.
+        let page = "p".repeat(120_000);
+        let items: Vec<Value> = (0..20)
+            .map(|i| json!({"url": format!("https://people.test/{i}"), "title": "t", "content": "c", "raw_content": page}))
+            .collect();
+        let body = json!({ "results": items }).to_string();
+        assert!(body.len() > 2 * 1024 * 1024);
+        let (state, _, _) = state_with(reply(200, &body), Some(KEY));
+        let out = search_with(&state, "q", &[], 20).await.unwrap();
+        assert_eq!(out.results.len(), 20);
+        assert!(out.truncated);
+        assert_eq!(out.results[0].raw_content.as_ref().unwrap().len(), 20_000);
+    }
+
+    #[tokio::test]
+    async fn status_434_is_busy() {
+        let (state, _, _) = state_with(reply(434, ""), Some(KEY));
+        let err = search_with(&state, "q", &[], 3).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Busy);
     }
 
     #[cfg(unix)]
