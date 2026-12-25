@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { isIsoTimestamp } from "../../src/core/privacy/iso-time";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 // All values are invented: .test domains, 555-01xx phones.
@@ -272,6 +273,7 @@ describe("privacySightings", () => {
     expect(await R.markMissed(r.id, "2026-03-04T00:00:00Z")).toBe(1);
     expect(await R.markMissed(r.id, "2026-03-05T00:00:00Z")).toBe(2);
     await expect(R.markMissed(r.id, "not a time")).rejects.toThrow(/at:/);
+    await expect(R.markMissed(r.id, "2026-02-30T00:00:00Z")).rejects.toThrow(/at:/);
     expect((await R.listFor(m.id))[0].misses).toBe(2); // the rejected call counted nothing
     await R.setStatus(r.id, "gone");
     await R.upsertSeen(row(m.id, { status: "back" }), "2026-03-06T00:00:00Z");
@@ -297,6 +299,7 @@ describe("privacySettings sightings", () => {
     await expect(S.setSightings(true, null)).rejects.toThrow(/noticeAt/);
     await expect(S.setSightings(true, "yesterday")).rejects.toThrow(/ISO timestamp/);
     await expect(S.setSightings(true, "2026-13-45T00:00:00Z")).rejects.toThrow(/ISO timestamp/);
+    await expect(S.setSightings(true, "2026-02-30T00:00:00Z")).rejects.toThrow(/ISO timestamp/);
     expect(await S.sightings()).toEqual({ enabled: false, notice_at: null });
     await S.setSightings(true, "2026-03-01T00:00:00Z");
     expect(await S.sightings()).toEqual({ enabled: true, notice_at: "2026-03-01T00:00:00Z" });
@@ -310,5 +313,47 @@ describe("privacySettings sightings", () => {
     expect(await S.sightings()).toEqual({ enabled: true, notice_at: "2026-03-01T00:00:00Z" });
     await S.setSightings(false, null);
     expect(await S.sightings()).toEqual({ enabled: false, notice_at: "2026-03-01T00:00:00Z" });
+  });
+});
+
+describe("isIsoTimestamp", () => {
+  it("rejects dates that do not exist on the calendar", () => {
+    for (const s of [
+      "2026-02-30T00:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2027-02-29T00:00:00Z",
+      "2026-04-31T10:00:00Z",
+      "2026-00-10T10:00:00Z",
+      "2026-01-00T10:00:00Z",
+      "2026-01-10T24:00:00Z",
+      "2026-01-10T10:60:00Z",
+      "2026-01-10T10:00:00+25:00",
+    ]) {
+      expect(isIsoTimestamp(s), s).toBe(false);
+    }
+  });
+  it("rejects text that is not a full timestamp with a zone", () => {
+    for (const s of [
+      "",
+      "yesterday",
+      "2026-03-01",
+      "2026-03-01T00:00:00",
+      "2026-03-01 00:00:00Z",
+    ]) {
+      expect(isIsoTimestamp(s), s).toBe(false);
+    }
+  });
+  it("accepts valid timestamps, leap days, offsets and fractional seconds", () => {
+    for (const s of [
+      "2026-03-01T00:00:00Z",
+      "2028-02-29T12:30:45Z",
+      "2026-12-31T23:59:59Z",
+      "2026-06-15T08:00:00+05:30",
+      "2026-06-15T08:00:00-08:00",
+      "2026-06-15T08:00:00.123Z",
+      "2026-06-15T08:00:00.123456-07:00",
+    ]) {
+      expect(isIsoTimestamp(s), s).toBe(true);
+    }
   });
 });

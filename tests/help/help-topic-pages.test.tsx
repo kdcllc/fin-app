@@ -41,4 +41,19 @@ describe("a help topic that links several pages", () => {
       "Open Sightings",
     ]);
   });
+
+  it("shows a page once when it is both `page` and in `pages`, with no duplicate key warning", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const dup = { ...topic, page: { id: "data-brokers-replies", label: "Replies" } };
+      render(<HelpTopicView topic={dup} onOpenPage={vi.fn()} isPageAvailable={() => true} />);
+      expect(screen.getAllByRole("button", { name: /^Open/ }).map((b) => b.textContent)).toEqual([
+        "Open Replies",
+        "Open Sightings",
+      ]);
+      expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    } finally {
+      error.mockRestore();
+    }
+  });
 });

@@ -6,6 +6,7 @@
  */
 import type { Database } from "../../db";
 import { ValidationError } from "../../errors";
+import { isIsoTimestamp } from "../iso-time";
 
 export type SightingLabel = "possible" | "likely" | "confirmed";
 export type SightingStatus = "seen" | "gone" | "back";
@@ -85,8 +86,6 @@ export interface PrivacySightingsRepo {
   dismissedUrls(memberId: number): Promise<Set<string>>;
 }
 
-const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-
 const COLUMNS = "id, member_id, broker_id, url, label, status, first_seen_at, last_seen_at, misses";
 
 export function createPrivacySightingsRepo(db: Database): PrivacySightingsRepo {
@@ -122,7 +121,7 @@ export function createPrivacySightingsRepo(db: Database): PrivacySightingsRepo {
     },
 
     async markMissed(id, at) {
-      if (!ISO_TIME.test(at) || Number.isNaN(Date.parse(at))) {
+      if (!isIsoTimestamp(at)) {
         throw new ValidationError("at: must be an ISO timestamp");
       }
       await db.execute("UPDATE privacy_sightings SET misses = misses + 1 WHERE id = ?", [id]);
