@@ -1460,7 +1460,7 @@ name = "fin-app"
 version = "0.47.0"
 dependencies = [
  "argon2",
- "base64 0.22.1",
+ "base64 0.23.1",
  "block2",
  "calamine",
  "chacha20poly1305",
