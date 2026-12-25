@@ -64,7 +64,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "Open **Replies**. fin-app checks your Outlook inbox when the page opens and each time you click **Check replies**; it never checks by itself in between.",
-          "Only the Inbox is read. If a broker's answer went to Junk, look there yourself.",
+          "The Inbox and the Junk Email folder are both read, so a broker's answer that landed in Junk is found too. Other folders are not read.",
           "If **Replies** asks you to **Sign in again**, do so once: this sign-in also lets fin-app read mail. A work or school Microsoft account may need Mail.Read added to the app registration first.",
           "Replies from brokers appear under **Replies**, with the person and broker they belong to. A reply that could not be tied to one letter appears under **Not matched to a letter**; click **Mark handled** when you have dealt with a reply.",
         ],
@@ -131,12 +131,15 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
         items: [
           "On **Family** click **Import from data-broker-removal** and choose the export folder of that project. fin-app only reads the folder.",
           "Read the report. It lists the people to add, the settings, the letters to add, and everything that is not imported, each with the reason.",
-          "For a person already in the book, choose **Keep**, **Replace** or **Add as another person**. **Import** stays off until every such person has a choice; a replace shows the fields it would change.",
+          "For a person already in the book, choose **Keep the one in the book**, **Replace it with the imported one** or **Add the imported one as another person**. **Import** stays off until every such person has a choice; a replace shows the fields it would change.",
           "Confirm. The people, settings and the ledger's sent letters are added in one step; if anything fails, nothing is changed. Letters come in as sent letters, a closed one gets no follow-up, and importing the same folder again adds no letters twice.",
         ],
       },
     ],
     related: ["getting-started", "backup-shared"],
-    page: { id: "data-brokers-sightings", label: "Sightings" },
+    pages: [
+      { id: "data-brokers-replies", label: "Replies" },
+      { id: "data-brokers-sightings", label: "Sightings" },
+    ],
   },
 ];

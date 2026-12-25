@@ -4,6 +4,7 @@
  * Data access goes through the core public entry only (via `openBook`).
  */
 import {
+  Component,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,8 +12,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type ErrorInfo,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type Database, type LedgerAccount, type Repositories } from "./core";
@@ -952,6 +955,36 @@ function CorePinnedPage({
   }
 }
 
+/** Keeps a module page that throws from taking down the app shell; "Try again" re-renders it. */
+class ModulePageBoundary extends Component<
+  { pageId: string; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error(
+      `Module page "${this.props.pageId}" failed to render`,
+      error,
+      info.componentStack,
+    );
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <InlineAlert tone="error">
+        <p>This page failed to display. The rest of the app still works.</p>
+        <Button onClick={() => this.setState({ failed: false })}>Try again</Button>
+      </InlineAlert>
+    );
+  }
+}
+
 function PinnedPage(props: PinnedPageProps) {
   const { pageId, repos, onOpenPage = () => {}, params = null, onModuleChanged = () => {} } = props;
   if (isCorePageId(pageId)) return <CorePinnedPage {...props} pageId={pageId} />;
@@ -959,7 +992,14 @@ function PinnedPage(props: PinnedPageProps) {
   if (modulePage === null) return <CorePinnedPage {...props} pageId="dashboard" />;
   const Page = modulePage.component;
   return (
-    <Page repos={repos} onOpenPage={onOpenPage} params={params} onModuleChanged={onModuleChanged} />
+    <ModulePageBoundary key={pageId} pageId={pageId}>
+      <Page
+        repos={repos}
+        onOpenPage={onOpenPage}
+        params={params}
+        onModuleChanged={onModuleChanged}
+      />
+    </ModulePageBoundary>
   );
 }
 
@@ -991,13 +1031,15 @@ function ModuleTabPage({
   if (modulePage === null) return null;
   const Page = modulePage.component;
   return (
-    <Page
-      repos={repos}
-      onOpenPage={onOpenPage}
-      params={params}
-      onModuleChanged={onModuleChanged}
-      onCloseTab={onCloseTab}
-    />
+    <ModulePageBoundary pageId={pageId}>
+      <Page
+        repos={repos}
+        onOpenPage={onOpenPage}
+        params={params}
+        onModuleChanged={onModuleChanged}
+        onCloseTab={onCloseTab}
+      />
+    </ModulePageBoundary>
   );
 }
 
@@ -1198,7 +1240,7 @@ function ReadyShell({
         : onSettingsUpdate(patch),
     [bookReadOnly, onSettingsUpdate],
   );
-  const { installedIds: installedModuleIds } = useInstalledModules(repos);
+  const { installedIds: installedModuleIds } = useInstalledModules(repos, undefined, bookReadOnly);
   // Every page that shows module contributions re-checks, not only the shell.
   const refreshModules = notifyModulesChanged;
   const installedRef = useRef(installedModuleIds);

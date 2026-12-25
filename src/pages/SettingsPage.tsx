@@ -102,7 +102,7 @@ interface SettingsPageProps {
   bookOpenPath?: string | null;
   /** Opens another page (module sections link to their pages). */
   onOpenPage?: OpenPage;
-  /** Re-checks which modules are installed, after a settings section changed one. */
+  /** Kept for callers; Install and Remove notify every installed-modules check themselves. */
   onModuleChanged?: () => void;
   /**
    * Params the page was opened with. A new object with `settingsTab` selects that tab and moves
@@ -172,10 +172,9 @@ export function SettingsPage({
   repos,
   bookOpenPath = null,
   onOpenPage,
-  onModuleChanged,
   params = null,
 }: SettingsPageProps) {
-  const { refresh: refreshInstalled } = useInstalledModules(repos);
+  useInstalledModules(repos);
   const [requestedTabId, setTab] = useState<string>(() => requestedTab(params) ?? "appearance");
   const [error, setError] = useState<string | null>(null);
   const [bookError, setBookError] = useState<string | null>(null);
@@ -1058,15 +1057,7 @@ export function SettingsPage({
               tabIndex={-1}
               aria-label="Modules"
             >
-              <ModulesSection
-                repos={repos}
-                readOnly={readOnly}
-                onOpenPage={onOpenPage}
-                onModuleChanged={() => {
-                  refreshInstalled();
-                  onModuleChanged?.();
-                }}
-              />
+              <ModulesSection repos={repos} readOnly={readOnly} onOpenPage={onOpenPage} />
             </section>
           </TabPanel>
 

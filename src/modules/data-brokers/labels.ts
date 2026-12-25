@@ -1,6 +1,7 @@
 /** Plain labels and helpers for the data-brokers pages. */
 import { useEffect, useSyncExternalStore } from "react";
 import { outlookErrorText } from "../../components";
+import { validationMessage } from "../../components/error-text";
 import {
   activeCatalog,
   CatalogRefreshError,
@@ -119,9 +120,9 @@ export function errorText(e: unknown): string {
     return LOOKS_LIKE_CODE.test(text) ? codeText(e.code) : text;
   }
   if (e instanceof Error) {
-    const m = e.message.trim();
-    if (m === "") return GENERIC_ERROR;
-    return LOOKS_LIKE_CODE.test(m) ? codeText(m) : m;
+    const own = validationMessage(e);
+    if (own !== null) return own;
+    return codeText(e.message.trim());
   }
   return GENERIC_ERROR;
 }
@@ -206,8 +207,10 @@ const IMPORT_CODE_TEXT: Readonly<Record<string, string>> = {
 };
 
 export function importErrorText(e: unknown): string {
+  const own = validationMessage(e);
+  if (own !== null) return own;
   const m = e instanceof Error ? e.message.trim() : "";
-  return IMPORT_CODE_TEXT[m] ?? (LOOKS_LIKE_CODE.test(m) || m === "" ? GENERIC_ERROR : m);
+  return IMPORT_CODE_TEXT[m] ?? GENERIC_ERROR;
 }
 
 // The active broker catalog is shared by every page of the module: loaded once per open book, and

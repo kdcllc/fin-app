@@ -172,3 +172,64 @@ describe("useInstalledModules schema gate", () => {
     await waitFor(() => expect(result.current.installedIds.has("business")).toBe(true));
   });
 });
+
+describe("B4 read-only book with a module behind its latest schema", () => {
+  const status = (investmentsApplied: number | null) => async () => [
+    { moduleId: "business", applied: null, latest: 1 },
+    { moduleId: "investments", applied: investmentsApplied, latest: 2 },
+    { moduleId: "data-brokers", applied: null, latest: 1 },
+  ];
+
+  it("hides the module and shows the update note on a read-only book", async () => {
+    await installModule(t.repos, "investments");
+    const repos = createRepositories({ ...t.db, moduleSchemaStatus: status(1) });
+    const { result } = renderHook(() => useInstalledModules(repos, BUILT_IN_MODULES, true));
+    await waitFor(() => expect(result.current.needsUpdateIds.has("investments")).toBe(true));
+    expect(result.current.installedIds.has("investments")).toBe(false);
+
+    render(<ModulesSection repos={repos} readOnly />);
+    await waitFor(() =>
+      expect(within(row("investments")).getByRole("status").textContent).toBe("Needs an update"),
+    );
+    expect(
+      within(row("investments")).getByText(
+        "Needs an update — open this book with write access to update Investments.",
+      ),
+    ).toBeTruthy();
+    expect(
+      (within(row("investments")).getByRole("button", { name: "Install" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("leaves a writable book unaffected (Rust migrates it on open)", async () => {
+    await installModule(t.repos, "investments");
+    const repos = createRepositories({ ...t.db, moduleSchemaStatus: status(1) });
+    render(<ModulesSection repos={repos} />);
+    await waitFor(() =>
+      expect(within(row("investments")).getByRole("status").textContent).toBe("Installed"),
+    );
+    expect(screen.queryByText(/Needs an update/)).toBeNull();
+  });
+
+  it("does not read a missing module_schema (applied null everywhere) as behind", async () => {
+    await installModule(t.repos, "investments");
+    const repos = createRepositories({ ...t.db, moduleSchemaStatus: status(null) });
+    const { result } = renderHook(() => useInstalledModules(repos, BUILT_IN_MODULES, true));
+    await waitFor(() => expect(result.current.installedIds.has("investments")).toBe(true));
+    expect(result.current.needsUpdateIds.size).toBe(0);
+  });
+
+  it("repos.moduleSchema.status reports the adapter's status, or null without one", async () => {
+    const repos = createRepositories({ ...t.db, moduleSchemaStatus: status(1) });
+    expect(await repos.moduleSchema.status("investments")).toEqual({
+      moduleId: "investments",
+      applied: 1,
+      latest: 2,
+    });
+    expect(await repos.moduleSchema.status("no-such-module")).toBeNull();
+    const bare = { ...t.db };
+    delete bare.moduleSchemaStatus;
+    expect(await createRepositories(bare).moduleSchema.status("investments")).toBeNull();
+  });
+});

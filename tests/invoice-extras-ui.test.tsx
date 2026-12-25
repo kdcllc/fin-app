@@ -394,7 +394,7 @@ describe("send", () => {
     await openDetail(inv.id);
     await user.click(screen.getByRole("button", { name: "Send" }));
     await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
-    expect(await screen.findByText(/no mail handler/)).toBeTruthy();
+    expect(await screen.findByText("Something went wrong. Try again.")).toBeTruthy();
     expect(screen.queryByText(/Email opened/)).toBeNull();
     expect((await getInvoiceDetail(repos, inv.id))!.sent_at).toBeNull();
   });
@@ -463,7 +463,7 @@ describe("remind", () => {
     await openDetail(inv.id);
     await user.click(screen.getByRole("button", { name: "Send reminder" }));
     await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
-    expect(await screen.findByText(/blocked/)).toBeTruthy();
+    expect(await screen.findByText("Something went wrong. Try again.")).toBeTruthy();
     expect(await listReminders(repos, inv.id)).toHaveLength(0);
     expect(screen.queryByText(/Last reminded/)).toBeNull();
   });

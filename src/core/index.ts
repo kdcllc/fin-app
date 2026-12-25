@@ -164,7 +164,7 @@ import {
 } from "./report-queries";
 
 import { createModuleSchemaRepo, type ModuleSchemaRepo } from "./module-schema";
-export type { BatchStatement, Database, ExecuteResult, SqlValue } from "./db";
+export type { BatchStatement, Database, ExecuteResult, ModuleSchemaStatus, SqlValue } from "./db";
 export {
   DatabaseLockedError,
   EntityInUseError,

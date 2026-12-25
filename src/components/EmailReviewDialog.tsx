@@ -6,6 +6,7 @@
  */
 import { useId, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { GENERIC_ERROR_TEXT, validationMessage } from "./error-text";
 import { OutlookError, outlookSend, toOutlookError } from "../outlook";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -72,8 +73,9 @@ function wrongAddresses(list: string[]): string | null {
     : `${bad.map((a) => `"${a}"`).join(", ")} are not valid email addresses.`;
 }
 
+/** A `ValidationError`'s own sentence; any other error becomes a generic sentence. */
 function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  return validationMessage(e) ?? GENERIC_ERROR_TEXT;
 }
 
 /** What to tell the user for a failed Outlook command. */
@@ -111,7 +113,7 @@ export function outlookErrorText(error: OutlookError): string {
     case "needs_read_permission":
       return "Sign in again so fin-app can read broker replies.";
     default:
-      return error.message || "Outlook could not send the email.";
+      return error.message.trim() === "" ? "Outlook could not send the email." : errorText(error);
   }
 }
 

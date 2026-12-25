@@ -284,7 +284,8 @@ describe("from settings to sent", () => {
     // The backend's own answer carries secret text; it is shown at most, never stored.
     h.invoke.mockRejectedValueOnce({ code: "rejected", message: `Refused ${SECRET}` });
     await user.click(dlg.getByRole("button", { name: "Send" }));
-    await dlg.findByText(new RegExp(SECRET));
+    // The raw provider text is never shown, so the secret in it cannot reach the screen.
+    await dlg.findByText("Something went wrong. Try again.");
     await user.click(dlg.getByRole("button", { name: "Send" }));
     await screen.findByText(/sent with Outlook/);
     const stored = JSON.stringify([...h.store.entries()]);

@@ -124,7 +124,7 @@ describe("remind (Receivables)", () => {
     const row = await overdueRow(inv.number as string);
     await user.click(within(row).getByRole("button", { name: `Remind ${inv.number}` }));
     await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
-    await screen.findByText("no mail client");
+    await screen.findByText("Something went wrong. Try again.");
     expect(within(await overdueRow(inv.number as string)).getByText("Never")).toBeTruthy();
     expect((await lastReminderByInvoice(repos, [inv.id])).size).toBe(0);
     expect(screen.queryByText(/Reminder email opened/)).toBeNull();
@@ -228,7 +228,7 @@ describe("remind all (Customers)", () => {
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
     await user.click(btn);
     await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
-    await screen.findByText("no mail client");
+    await screen.findByText("Something went wrong. Try again.");
     expect((await lastReminderByInvoice(repos, [a1.id])).size).toBe(0);
   });
 });

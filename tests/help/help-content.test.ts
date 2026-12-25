@@ -30,6 +30,7 @@ describe("help content", () => {
     expect(t.related).not.toContain(t.id);
     for (const r of t.related) expect(HELP_TOPIC_IDS).toContain(r);
     if (t.page !== undefined) expect(pageIds.has(t.page.id)).toBe(true);
+    for (const p of t.pages ?? []) expect(pageIds.has(p.id)).toBe(true);
   });
 
   it("is still being written nowhere", () => {
