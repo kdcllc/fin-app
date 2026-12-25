@@ -128,7 +128,7 @@ describe("R2 labelled multi-selects", () => {
     expect(html()).not.toContain("<label");
   });
   it("the business editor asks for the labels", () => {
-    const editor = src("src/pages/business/settings/BusinessEditor.tsx");
+    const editor = src("src/modules/business/pages/settings/BusinessEditor.tsx");
     expect(editor.match(/showLabel/g)?.length).toBe(2);
   });
 });
@@ -139,13 +139,13 @@ describe("R3 tab labels never wrap", () => {
       "reports",
       reportsCss,
       ".business-reports .ui-tab",
-      "src/pages/business/BusinessReportsPage.tsx",
+      "src/modules/business/pages/BusinessReportsPage.tsx",
     ],
     [
       "business editor",
       businessSettingsCss,
       ".business-editor__tabs .ui-tab",
-      "src/pages/business/settings/BusinessEditor.tsx",
+      "src/modules/business/pages/settings/BusinessEditor.tsx",
     ],
   ];
   it.each(cases)("%s tabs stay on one line and do not shrink", (_n, css, sel, file) => {
@@ -217,7 +217,7 @@ describe("R5 evenly spaced axis labels", () => {
 
 describe("R6 business settings page", () => {
   it("the subtitle names what is there", () => {
-    expect(src("src/pages/business/BusinessSettingsPage.tsx")).toContain(
+    expect(src("src/modules/business/pages/BusinessSettingsPage.tsx")).toContain(
       "Profile, taxes, accounts, invoices, email and late fees",
     );
   });

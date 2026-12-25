@@ -535,6 +535,7 @@ describe("Receipts tab: photos and Split into Several Receipts", () => {
     customPage = sideBySidePage();
     const user = userEvent.setup();
     render(<ReceiptsTab repos={t.repos} businesses={[]} version={0} onOpenPage={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: /^Edit receipt/ }));
     await user.click(await screen.findByRole("button", { name: /Split into Several Receipts/ }));
     const dialog = await screen.findByRole("dialog", { name: "Split flatbed.pdf into receipts" });
     expect(within(dialog).queryByRole("button", { name: "Keep as one receipt" })).toBeNull();
@@ -607,6 +608,7 @@ describe("receipt file names follow the receipt", () => {
     });
     const user = userEvent.setup();
     render(<ReceiptsTab repos={t.repos} businesses={[]} version={0} onOpenPage={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: /^Edit receipt/ }));
     const merchant = await screen.findByRole("textbox", { name: "Merchant" });
     await user.clear(merchant);
     await user.type(merchant, "Litware Garage");
@@ -624,6 +626,35 @@ describe("receipt file names follow the receipt", () => {
           String((c[1] as { csvText?: string }).csvText).includes("2026-04-02 Litware Garage.pdf"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("Receipts tab: detail dialog", () => {
+  it("opens the receipt detail in a dialog from the grid, not below it", async () => {
+    await t.repos.receipts.insert({
+      business_id: null,
+      merchant: "Blue Heron Cafe",
+      receipt_date: "2026-05-09",
+      archived_path: "receipts/Personal/2026/2026-05-09 Blue Heron Cafe.pdf",
+      sha256: "d".repeat(64),
+      original_name: "scan.pdf",
+    });
+    const user = userEvent.setup();
+    render(<ReceiptsTab repos={t.repos} businesses={[]} version={0} onOpenPage={vi.fn()} />);
+    await screen.findByRole("table", { name: "Receipts" });
+    expect(screen.queryByRole("textbox", { name: "Merchant" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Edit receipt Blue Heron Cafe" }));
+    const dialog = await screen.findByRole("dialog", { name: "Blue Heron Cafe" });
+    expect(within(dialog).getByRole("textbox", { name: "Merchant" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Save Receipt" })).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Clicking the row itself opens it too.
+    await user.click(screen.getByText("2026-05-09"));
+    expect(await screen.findByRole("dialog", { name: "Blue Heron Cafe" })).toBeTruthy();
   });
 });
 
@@ -659,6 +690,7 @@ describe("payee picker on an open Receipts page", () => {
     });
     const user = userEvent.setup();
     render(<Host />);
+    await user.click(await screen.findByRole("button", { name: /^Edit receipt/ }));
     await waitFor(() =>
       expect(options()).toEqual(["None", "Blue Heron Cafe", "Litware Garage", "Northwind Supply"]),
     );
@@ -681,6 +713,7 @@ describe("payee picker on an open Receipts page", () => {
     });
     const user = userEvent.setup();
     render(<Host />);
+    await user.click(await screen.findByRole("button", { name: /^Edit receipt/ }));
     await waitFor(() => expect(options()).toContain("Litware Garage"));
     await user.selectOptions(screen.getByRole("combobox", { name: "Payee" }), "Litware Garage");
     await t.repos.payees.delete(gone.id);

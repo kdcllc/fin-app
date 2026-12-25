@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Repositories } from "../src/core";
 
@@ -51,6 +51,21 @@ async function seedMonthlyPayments(
   }
 }
 
+/** Open "Recurring bills setup" (it starts closed once a recurring bill exists). */
+async function openSetup(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const toggle = await screen.findByRole("button", { name: /^(Show|Hide) setup$/ });
+  await waitFor(() => expect(toggle.textContent).toMatch(/setup$/));
+  if (toggle.getAttribute("aria-expanded") !== "true") await user.click(toggle);
+  await screen.findByRole("button", { name: "Hide setup" });
+}
+
+/** The rows of the "Recurring bills this month" list. */
+function recurringRows(): HTMLElement[] {
+  return within(screen.getByRole("list", { name: "Recurring bills this month" })).getAllByRole(
+    "listitem",
+  );
+}
+
 describe("DashboardPage", () => {
   let fixtureDb: TestDb | null = null;
 
@@ -78,10 +93,12 @@ describe("DashboardPage", () => {
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await screen.findByText(NO_DEFINITIONS);
     expect(screen.queryByText("Loading dashboard…")).toBeNull();
-    expect(screen.getByText("No unpaid bills are currently due this month.")).toBeTruthy();
-    expect(screen.getByText("No recurring bills have been matched yet this month.")).toBeTruthy();
-    expect(screen.getByText("No overdue recurring bills for this month.")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Key figures" })).toBeTruthy();
+    expect(screen.getByText("No recurring bills fall in this month.")).toBeTruthy();
+    expect(screen.getByText("Nothing is overdue or due in the next 14 days.")).toBeTruthy();
     expect(screen.getByText(NO_SUGGESTIONS)).toBeTruthy();
+    // With nothing set up yet, the setup section starts open.
+    expect(screen.getByRole("button", { name: "Hide setup" })).toBeTruthy();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
@@ -216,25 +233,24 @@ describe("DashboardPage", () => {
 
     render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
 
-    const summary = await screen.findByRole("region", { name: "Dashboard summary" });
-    expect(within(summary).getByText("Month to date spent")).toBeTruthy();
-    expect(within(summary).getByText("$1,234.56")).toBeTruthy();
-    expect(within(summary).getByText("Needs attention")).toBeTruthy();
+    const figures = await screen.findByRole("region", { name: "Key figures" });
+    await waitFor(() => expect(within(figures).getByText("Spent in April")).toBeTruthy());
+    await waitFor(() => expect(figures.textContent).toContain("$1,234.56"));
 
-    const paidList = screen.getByRole("heading", { name: "Paid this month" }).closest("section");
-    expect(paidList).not.toBeNull();
-    expect(within(paidList as HTMLElement).getByText("Paid")).toBeTruthy();
-    expect(within(paidList as HTMLElement).getByText(/Power Co matched/)).toBeTruthy();
-
-    const overdueList = screen.getByRole("heading", { name: "Overdue" }).closest("section");
-    expect(overdueList).not.toBeNull();
-    // Card title plus the status badge.
-    expect(within(overdueList as HTMLElement).getAllByText("Overdue")).toHaveLength(2);
-    expect(
-      within(overdueList as HTMLElement).getByText(
-        /Water Co overdue since 2026-04-05 \(monthly, expected Variable\)/,
-      ),
-    ).toBeTruthy();
+    await screen.findByRole("heading", { name: "Recurring bills in April" });
+    expect(screen.getByText("1 of 2 paid")).toBeTruthy();
+    const paidBar = screen.getByRole("progressbar", { name: "Recurring bills paid" });
+    expect((paidBar as HTMLProgressElement).value).toBe(1);
+    expect((paidBar as HTMLProgressElement).max).toBe(2);
+    const [first, second] = recurringRows();
+    // Overdue first, paid last.
+    expect(first.textContent).toContain("Overdue");
+    expect(first.textContent).toContain("Water Co");
+    expect(first.textContent).toContain("2026-04-05");
+    expect(first.textContent).toContain("Variable");
+    expect(second.textContent).toContain("Paid");
+    expect(second.textContent).toContain("Power Co");
+    expect(second.textContent).toContain("$1,234.56");
   });
 
   it("lists upcoming bills as due when the month has not ended", async () => {
@@ -254,13 +270,13 @@ describe("DashboardPage", () => {
     // Year far in the future with a month whose last day is the due day: not yet overdue.
     render(<DashboardPage repos={t.repos} initialYear={2027} initialMonth={2} />);
 
-    const dueList = (await screen.findByRole("heading", { name: "Due this month" })).closest(
-      "section",
-    );
-    await waitFor(() => {
-      expect(within(dueList as HTMLElement).getByText(/Power Co due 2027-02-28/)).toBeTruthy();
-    });
-    expect(within(dueList as HTMLElement).getByText("Due")).toBeTruthy();
+    await screen.findByRole("heading", { name: "Recurring bills in February" });
+    await waitFor(() => expect(recurringRows()).toHaveLength(1));
+    const [row] = recurringRows();
+    expect(row.textContent).toContain("Due");
+    expect(row.textContent).toContain("Power Co");
+    expect(row.textContent).toContain("2027-02-28");
+    expect(row.textContent).toContain("$50.00");
   });
 
   it("shows a warning when a recurring bill references a missing payee", async () => {
@@ -300,15 +316,28 @@ describe("DashboardPage", () => {
     const user = userEvent.setup();
     render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
 
-    await screen.findByText(/Power Co overdue since 2026-04-03/);
-    await user.selectOptions(screen.getByLabelText("Dashboard month"), "5");
-    await screen.findByText(/Power Co overdue since 2026-05-03/);
+    const rowText = () => recurringRows()[0]?.textContent ?? "";
+    await waitFor(() => expect(rowText()).toContain("2026-04-03"));
+    expect(screen.getByText("April 2026")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Dashboard year"), { target: { value: "2025" } });
-    await screen.findByText(/Power Co overdue since 2025-05-03/);
+    await user.click(screen.getByRole("button", { name: "Next month" }));
+    await waitFor(() => expect(rowText()).toContain("2026-05-03"));
+
+    // Back across the year boundary: January 2026, then December 2025.
+    for (let i = 0; i < 5; i++) {
+      await user.click(screen.getByRole("button", { name: "Previous month" }));
+    }
+    expect(screen.getByText("December 2025")).toBeTruthy();
+    await waitFor(() => expect(rowText()).toContain("2025-12-03"));
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
-    await screen.findByText(/Power Co overdue since 2025-05-03/);
+    await waitFor(() => expect(rowText()).toContain("2025-12-03"));
+
+    await user.click(screen.getByRole("button", { name: "This month" }));
+    const now = new Date();
+    expect(
+      screen.getByText(`${now.toLocaleString("en-US", { month: "long" })} ${now.getFullYear()}`),
+    ).toBeTruthy();
   });
 
   it("marks Refresh aria-disabled while loading and ignores clicks until it settles", async () => {
@@ -323,8 +352,12 @@ describe("DashboardPage", () => {
       recurringBills: {
         ...t.repos.recurringBills,
         list: async (...args: Parameters<typeof realList>) => {
-          listCalls += 1;
-          if (hold) {
+          // Only the page's own refresh reads (no filter) count and can be held. Bills to pay
+          // and the dashboard month read active bills on their own schedule; holding one of
+          // those would not keep Refresh loading, so the hold could be spent on the wrong read.
+          const ownRead = args[0] === undefined;
+          if (ownRead) listCalls += 1;
+          if (ownRead && hold) {
             hold = false;
             await new Promise<void>((resolve) => (release = resolve));
           }
@@ -354,13 +387,13 @@ describe("DashboardPage", () => {
     const user = userEvent.setup();
     render(<DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />);
     await screen.findByText(NO_DEFINITIONS);
+    await openSetup(user);
 
     await user.clear(screen.getByLabelText("Amount tolerance"));
     await user.type(screen.getByLabelText("Amount tolerance"), "abc");
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/Tolerance must be a whole number of cents/);
-    expect(screen.queryByRole("region", { name: "Dashboard summary" })).toBeNull();
 
     // Retry with the same invalid input keeps the alert.
     await user.click(await screen.findByRole("button", { name: "Retry" }));
@@ -369,8 +402,8 @@ describe("DashboardPage", () => {
     // Fixing the input reloads the dashboard and clears the alert.
     await user.clear(screen.getByLabelText("Amount tolerance"));
     await user.type(screen.getByLabelText("Amount tolerance"), "500");
-    await screen.findByRole("region", { name: "Dashboard summary" });
-    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("heading", { name: "Recurring bills in January" })).toBeTruthy();
   });
 
   it("validates the recurring bill form before saving", async () => {
@@ -539,6 +572,8 @@ describe("DashboardPage", () => {
     view.unmount();
     view = render(<DashboardPage repos={t.repos} initialYear={2026} initialMonth={4} />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    // A recurring bill exists now, so the setup starts closed: open it.
+    await openSetup(user);
     const waterSuggestion = await screen.findByText("Water Co", { selector: "strong" });
     expect(screen.queryByText("Power Co", { selector: "strong" })).toBeNull();
     const waterRow = waterSuggestion.closest("li");
@@ -607,21 +642,13 @@ describe("DashboardPage", () => {
     expect(await t.repos.recurringBills.list()).toHaveLength(0);
   });
 
-  it("falls back to the current year for an invalid initialYear and rejects an invalid typed year", async () => {
+  it("falls back to the current year for an invalid initialYear", async () => {
     dashboardSpy.calls.length = 0;
     render(<DashboardPage repos={db().repos} initialYear={0} initialMonth={1} />);
     await screen.findByText(NO_DEFINITIONS);
     const currentYear = new Date().getFullYear();
-    const yearInput = screen.getByLabelText("Dashboard year") as HTMLInputElement;
-    expect(yearInput.value).toBe(String(currentYear));
+    expect(screen.getByText(`January ${currentYear}`)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/\b0-\d\d/);
     expect(dashboardSpy.calls.every((c) => c.year === currentYear)).toBe(true);
-
-    dashboardSpy.calls.length = 0;
-    fireEvent.change(yearInput, { target: { value: "0" } });
-    expect(await screen.findByText("Enter a year between 1900 and 2200")).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(dashboardSpy.calls.some((c) => c.year === 0)).toBe(false);
-    expect(document.body.textContent).not.toMatch(/\b0-\d\d/);
   });
 });

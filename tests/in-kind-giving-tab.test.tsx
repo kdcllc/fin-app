@@ -19,8 +19,8 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InKindGivingTab } from "../src/pages/business/reports/InKindGivingTab";
-import { BusinessReportsPage } from "../src/pages/business/BusinessReportsPage";
+import { InKindGivingTab } from "../src/modules/business/pages/reports/InKindGivingTab";
+import { BusinessReportsPage } from "../src/modules/business/pages/BusinessReportsPage";
 
 vi.mock("echarts", () => ({
   init: () => ({ setOption: () => {}, dispose: () => {}, resize: () => {}, getDataURL: () => "" }),

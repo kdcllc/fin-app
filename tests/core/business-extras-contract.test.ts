@@ -3,14 +3,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as core from "../../src/core";
-import * as businessReports from "../../src/core/business-reports";
-import * as collections from "../../src/core/collections";
-import * as email from "../../src/core/email";
-import * as estimates from "../../src/core/estimates";
-import * as invoiceXlsx from "../../src/core/invoice-xlsx-import";
-import * as recurring from "../../src/core/recurring";
-import * as statements from "../../src/core/statements";
-import * as timeLog from "../../src/core/time-log";
+import * as businessReports from "../../src/core/business/business-reports";
+import * as collections from "../../src/core/business/collections";
+import * as email from "../../src/core/business/email";
+import * as estimates from "../../src/core/business/estimates";
+import * as invoiceXlsx from "../../src/core/business/invoice-xlsx-import";
+import * as recurring from "../../src/core/business/recurring";
+import * as statements from "../../src/core/business/statements";
+import * as timeLog from "../../src/core/business/time-log";
 import {
   ValidationError,
   confirmMatch,
@@ -134,9 +134,15 @@ interface ScanFile {
 }
 
 function coreFiles(): ScanFile[] {
-  return readdirSync(CORE_DIR)
-    .filter((f) => f.endsWith(".ts"))
-    .map((file) => ({ file, source: readFileSync(join(CORE_DIR, file), "utf8") }));
+  // Top-level src/core plus the three module folders; `file` stays the basename (owner labels).
+  return [
+    CORE_DIR,
+    ...["business", "privacy", "investments"].map((d) => join(CORE_DIR, d)),
+  ].flatMap((dir) =>
+    readdirSync(dir)
+      .filter((f) => f.endsWith(".ts"))
+      .map((file) => ({ file, source: readFileSync(join(dir, file), "utf8") })),
+  );
 }
 
 /** Symbols declared by a file other than their owner, as `symbol@file`. */
@@ -159,7 +165,7 @@ function symbolOwners(): Map<string, string> {
   for (const [mod, names] of Object.entries(CONSTANTS)) {
     for (const n of names) owners.set(n, `${mod}.ts`);
   }
-  const types = readFileSync(join(CORE_DIR, "business-types.ts"), "utf8");
+  const types = readFileSync(join(CORE_DIR, "business/business-types.ts"), "utf8");
   for (const n of declaredExports(types)) owners.set(n, "business-types.ts");
   return owners;
 }

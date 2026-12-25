@@ -40,16 +40,62 @@
   font-size: var(--text-sm);
 }
 
-.shared-status-row {
+/* Sidebar foot: status line over a full-width Save to share button. */
+.shared-status-panel {
   display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.shared-status-panel > .ui-button {
+  width: 100%;
+}
+
+.shared-status-panel[data-collapsed] {
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+.shared-status-panel__icon-button {
+  justify-content: center;
+  padding: 0;
+}
+
+.shared-status-panel__icon-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.shared-status-panel__icon-button:disabled:hover {
+  background: none;
+}
+
+.shared-status-bar .shared-status-panel {
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+.shared-status-bar .shared-status-panel > .ui-button {
+  width: auto;
 }
 
 .shared-status-state {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: var(--space-2);
   font-weight: var(--font-weight-medium);
 }

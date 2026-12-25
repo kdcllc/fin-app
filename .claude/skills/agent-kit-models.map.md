@@ -3,7 +3,7 @@
 Model IDs are **configuration, not constants**. This file is the single place they are
 defined; re-run `/agent-kit` (or edit here and re-emit) when providers rotate model names.
 
-Resolved 2026-11-27 for Claude Code (the only targeted harness): aliases `fable`, `opus`, `sonnet`, `haiku` from the Claude Code model-configuration alias table, checked against the installed CLI (`claude --version` → 2.1.325).
+Resolved 2026-12-23 for Claude Code (the only targeted harness): full model IDs `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` pinned on purpose instead of the `opus`/`sonnet` aliases, which now resolve to the 5.6 models (https://code.claude.com/docs/en/model-config); checked against the installed CLI (`claude --version` → 2.1.357). `fable` is never used (project rule).
 
 ## Tier assignments
 
@@ -17,9 +17,9 @@ Resolved 2026-11-27 for Claude Code (the only targeted harness): aliases `fable`
 
 | Tier | Claude Code |
 |------|-------------|
-| `frontier` | opus |
-| `light` | sonnet |
-| `fast` | haiku |
+| `frontier` | claude-opus-5-5 |
+| `light` | claude-sonnet-5-5 |
+| `fast` | claude-haiku-5-5 |
 
 An install that omits `fast` runs `terminal` on the light model (the `fast` row then
 repeats the light ID).
@@ -40,9 +40,9 @@ The numbers are provisional defaults derived from logged spawns (method in the a
 
 | Tier | Chain (first available wins) |
 |------|------------------------------|
-| `frontier` | opus → sonnet → (omit pin — harness default) |
-| `light` | sonnet → haiku → (omit pin — harness default) |
-| `fast` | haiku → sonnet → (omit pin — harness default) |
+| `frontier` | claude-opus-5-5 → claude-sonnet-5-5 → (omit pin — harness default) |
+| `light` | claude-sonnet-5-5 → claude-haiku-5-5 → (omit pin — harness default) |
+| `fast` | claude-haiku-5-5 → claude-sonnet-5-5 → (omit pin — harness default) |
 
 Rules (adapted from bradygaster/squad's model selector):
 
@@ -69,7 +69,7 @@ Rules (adapted from bradygaster/squad's model selector):
 
 | Chain (first available wins) | Resolves |
 |-------------------------------|----------|
-| sonnet → haiku → (omit pin — harness default) | `sonnet,haiku` |
+| claude-sonnet-5-5 → claude-haiku-5-5 → (omit pin — harness default) | `claude-sonnet-5-5,claude-haiku-5-5` |
 
 Light-tier by default — the loop's iterations are implementer/test-writer-shaped work,
 same as the `light` row above. The loop driver dispatches the Claude Code CLI (`claude`,
@@ -84,9 +84,9 @@ A model blind to its own class of mistake rarely fixes it on retry. Rotate:
 
 | Fix cycle | Implementer model |
 |-----------|-------------------|
-| 1 | `sonnet` (normal) |
-| 2 | `opus` — same-family rotation (reduced diversity); Claude Code runs Anthropic models only |
-| 3 | `opus` — same as cycle 2 (project rule: no `fable` for subagents) |
+| 1 | `claude-sonnet-5-5` (normal) |
+| 2 | `claude-opus-5-5` — same-family rotation (reduced diversity); Claude Code runs Anthropic models only |
+| 3 | `claude-opus-5-5` — same as cycle 2 (project rule: no `fable` for subagents) |
 
 **Same-family rotation.** When no different-family model at comparable tier is reachable
 on a harness, fix cycle 2 may pin a different same-family model (see the table above) and
@@ -100,8 +100,8 @@ When fix cycles are exhausted (cycle 3, or earlier on early ladder entry), the c
 
 | Ladder step | Model pin |
 |-------------|-----------|
-| Diagnosis-driven implementation attempt (rung 4) | `opus` |
-| Evaluator arbitration mode (rung 5) | `opus` — same-family arbiter (reduced independence) |
+| Diagnosis-driven implementation attempt (rung 4) | `claude-opus-5-5` |
+| Evaluator arbitration mode (rung 5) | `claude-opus-5-5` — same-family arbiter (reduced independence) |
 
 **Same-family arbiter.** When no different-family frontier model is reachable on a
 harness, `frontier_alt_family` may equal `frontier` with `arbiter_same_family: true`
@@ -118,9 +118,9 @@ differs from `frontier`), emit warns even with the flag.
   cause pins to be ignored.
 - **Claude Code is single-provider**: it runs Anthropic models only, so fix-cycle 2
   rotation and the rung-5 arbiter are same-family (reduced diversity / independence).
-- **Claude Code aliases resolve per provider**: an alias such as `opus` maps to a
+- **Claude Code aliases resolve per provider**: an alias such as `claude-opus-5-5` maps to a
   different model on Bedrock, Google Cloud, or Foundry than on the Anthropic API.
-  Pins verified on Claude Code 2.1.325.
+  Pins verified on Claude Code 2.1.357.
 - **Claude Code usage-credit aliases**: headless loop runs must never resolve to
   `best`/`fable` (they bill usage credits without asking); the loop chain is
-  `sonnet,haiku` only.
+  `claude-sonnet-5-5,claude-haiku-5-5` only.

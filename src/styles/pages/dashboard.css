@@ -11,8 +11,8 @@
 .dashboard-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: flex-end;
+  gap: var(--space-2);
+  align-items: center;
 }
 
 .dashboard-filters [aria-disabled="true"] {
@@ -27,6 +27,7 @@
   color: var(--color-text-muted);
 }
 
+/* Also used by Receivables and module cards. */
 .dashboard-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
@@ -36,12 +37,6 @@
 .dashboard-warnings {
   margin: 0;
   padding-left: var(--space-5);
-}
-
-.dashboard-lists {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: var(--space-4);
 }
 
 .dashboard-status-list,
@@ -153,4 +148,319 @@
 
 .getting-started-card__guide {
   margin-top: var(--space-3);
+}
+
+/* Month stepper: ‹ December 2026 › */
+.dash-month {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.dash-month__label {
+  min-inline-size: 9.5rem;
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* Widget grid: two columns on wide windows, one on narrow ones. */
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.dash-widget {
+  min-width: 0;
+}
+
+.dash-widget[data-size="full"] {
+  grid-column: 1 / -1;
+}
+
+/* A module card with nothing to show leaves no empty slot (outside Customize). */
+.dash-widget:not(.dash-widget--editing):has(> .dash-widget__body:empty) {
+  display: none;
+}
+
+.dash-widget__body > .ui-card,
+.dash-widget__body > .bills-to-pay {
+  margin: 0;
+  block-size: 100%;
+}
+
+@media (max-width: 960px) {
+  .dash-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Key figures */
+.dash-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  gap: var(--space-3);
+}
+
+.dash-figures .ui-stat-card__value {
+  white-space: nowrap;
+}
+
+/* Where the money went: labelled bars */
+.dash-bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-bars__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+}
+
+.dash-bars__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-bars__amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dash-bars__share {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Native <meter> and <progress> bars, styled the same in WebKit and Gecko. */
+.dash-bars__meter,
+.dash-progress__bar {
+  grid-column: 1 / -1;
+  display: block;
+  inline-size: 100%;
+  block-size: 8px;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-surface-sunken);
+  overflow: hidden;
+  appearance: none;
+}
+
+.dash-bars__meter::-webkit-meter-bar {
+  border: none;
+  border-radius: 999px;
+  background: var(--color-surface-sunken);
+}
+
+.dash-bars__meter::-webkit-meter-optimum-value,
+.dash-bars__meter::-webkit-meter-suboptimum-value,
+.dash-bars__meter::-webkit-meter-even-less-good-value {
+  border-radius: 999px;
+  background: var(--color-accent);
+}
+
+.dash-bars__meter::-moz-meter-bar {
+  border-radius: 999px;
+  background: var(--color-accent);
+}
+
+.dash-progress__bar::-webkit-progress-bar {
+  border-radius: 999px;
+  background: var(--color-surface-sunken);
+}
+
+.dash-progress__bar::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--color-positive);
+}
+
+.dash-progress__bar::-moz-progress-bar {
+  border-radius: 999px;
+  background: var(--color-positive);
+}
+
+/* Recurring bills this month */
+.dash-progress {
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+}
+
+.dash-progress__text {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.dash-recurring {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-recurring__row {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) auto auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.dash-recurring__row:first-child {
+  border-top: none;
+}
+
+.dash-recurring__payee {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-recurring__date {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-recurring__amount {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dash-recurring__row .dashboard-badge {
+  justify-self: start;
+}
+
+/* Recurring bills setup (collapsed once bills exist) */
+.dash-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+}
+
+.dash-setup__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.dash-setup__title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.dash-setup__summary {
+  flex: 1;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.dash-setup__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.dash-setup__body[hidden] {
+  display: none;
+}
+
+.dash-setup__body > .ui-field {
+  max-inline-size: 22rem;
+}
+
+/* Customize mode */
+.dash-customize {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--color-accent);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-info-bg);
+}
+
+.dash-customize__help {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+
+.dash-customize__hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dash-customize__actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.dash-widget--editing {
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.dash-widget--editing[data-drop-target] {
+  outline-color: var(--color-accent);
+}
+
+.dash-widget__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px dashed var(--color-border);
+  cursor: grab;
+}
+
+.dash-widget__bar:active {
+  cursor: grabbing;
+}
+
+.dash-widget__grip {
+  color: var(--color-text-muted);
+}
+
+.dash-widget__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-widget--editing .dash-widget__body {
+  padding: var(--space-2);
+  opacity: 0.85;
+}
+
+.dash-widget--editing .dash-widget__body:empty::after {
+  content: "Nothing to show right now.";
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }

@@ -19,6 +19,8 @@ import {
   type AccountType,
   type LedgerAccount,
   type LedgerRepo,
+  reconciledAccountIds,
+  reconciledLockMessage,
 } from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 
@@ -249,8 +251,41 @@ describe("updateTransaction / deleteTransaction", () => {
     const error = await deleteTransaction(ledger, original.id).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ReconciledTransactionError);
     expect((error as Error).message).toBe(
-      'Transaction on 2025-03-01 "Rent" is reconciled and cannot be deleted. Un-reconcile it in the Register first.',
+      'Transaction on 2025-03-01 "Rent" is reconciled in Groceries and cannot be deleted. Un-reconcile it in the Groceries register first.',
     );
+  });
+
+  it("names the other account when the split there is the reconciled one", async () => {
+    // Shown as "n" in the Groceries register, but reconciled on the Checking A side.
+    const original = await postTransaction(ledger, pay("2025-03-01", 1000));
+    await t.db.execute("UPDATE splits SET reconcile_state = 'y' WHERE id = ?", [
+      original.splits[1].id,
+    ]);
+    await expect(deleteTransaction(ledger, original.id)).rejects.toThrow(
+      "Transaction on 2025-03-01 is reconciled in Checking A and cannot be deleted. Un-reconcile it in the Checking A register first.",
+    );
+    expect(await getTransaction(ledger, original.id)).not.toBeNull();
+  });
+
+  it("lists every account a transaction is reconciled in", () => {
+    expect(
+      reconciledLockMessage(
+        { date: "2025-03-01", memo: null },
+        ["Checking A", "Card A"],
+        "deleted",
+      ),
+    ).toBe(
+      "Transaction on 2025-03-01 is reconciled in Checking A and Card A and cannot be deleted. Un-reconcile it in each of those registers first.",
+    );
+    expect(
+      reconciledAccountIds({
+        splits: [
+          { account_id: 3, reconcile_state: "y" },
+          { account_id: 4, reconcile_state: "n" },
+          { account_id: 3, reconcile_state: "y" },
+        ],
+      } as never),
+    ).toEqual([3]);
   });
 
   it("refuses to update or delete a transaction with a reconciled split", async () => {
@@ -267,7 +302,7 @@ describe("updateTransaction / deleteTransaction", () => {
     expect((await getTransaction(ledger, original.id))?.date).toBe("2025-03-01");
     // R12: readable message naming the date, no internal id, pointing to un-reconcile.
     await expect(deleteTransaction(ledger, original.id)).rejects.toThrow(
-      "Transaction on 2025-03-01 is reconciled and cannot be deleted. Un-reconcile it in the Register first.",
+      "Transaction on 2025-03-01 is reconciled in Groceries and cannot be deleted. Un-reconcile it in the Groceries register first.",
     );
     await expect(updateTransaction(ledger, original.id, pay("2025-03-02", 5))).rejects.toThrow(
       "Transaction on 2025-03-01 is reconciled: only the category, payee, memo and check number can change. Un-reconcile it in the Register to change the amount, date or reconciled account.",

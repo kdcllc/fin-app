@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   PINNED_TAB_ID,
   initialTabState,
+  pageTabId,
   reconcileTabId,
   registerTabId,
   tabReducer,
@@ -30,6 +31,32 @@ describe("tab model", () => {
     expect(s.activeId).toBe(PINNED_TAB_ID);
     expect(s.tabs[0].pageId).toBe("reports");
     expect(ids(s)).toEqual([PINNED_TAB_ID, registerTabId(5)]);
+  });
+
+  it("openPageTab adds a labelled page tab once per key and updates it when reopened", () => {
+    const open = (label: string): TabAction => ({
+      type: "openPageTab",
+      pageId: "invoices",
+      key: "7",
+      label,
+      params: { invoiceId: 7 },
+    });
+    const s = run([
+      open("Draft invoice"),
+      { type: "select", id: PINNED_TAB_ID },
+      open("Invoice 12"),
+    ]);
+    expect(ids(s)).toEqual([PINNED_TAB_ID, pageTabId("invoices", "7")]);
+    expect(s.activeId).toBe(pageTabId("invoices", "7"));
+    expect(s.tabs[1]).toEqual({
+      id: "pageTab:invoices:7",
+      kind: "pageTab",
+      pageId: "invoices",
+      label: "Invoice 12",
+      params: { invoiceId: 7 },
+    });
+    const closed = run([{ type: "close", id: pageTabId("invoices", "7") }], s);
+    expect(ids(closed)).toEqual([PINNED_TAB_ID]);
   });
 
   it("openRegister appends a register tab and activates it", () => {

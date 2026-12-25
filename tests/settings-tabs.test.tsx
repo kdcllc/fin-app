@@ -87,7 +87,16 @@ function makeSettings(): AppSettings {
   };
 }
 
-const NAMES = ["Appearance", "Backups", "Updates", "Shared book", "AI assistant"];
+const NAMES = [
+  "Appearance",
+  "Backups",
+  "Updates",
+  "Shared book",
+  "AI assistant",
+  "GnuCash",
+  "Security",
+  "Modules",
+];
 
 function selectedTabs(): string[] {
   return screen
@@ -108,11 +117,13 @@ describe("Settings tabs", () => {
     const user = userEvent.setup();
     render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} />);
     const list = screen.getByRole("tablist", { name: "Settings sections" });
+    // A vertical list beside the panel, so every section (module ones too) stays in view.
+    expect(list.getAttribute("aria-orientation")).toBe("vertical");
     expect(
       within(list)
         .getAllByRole("tab")
         .map((t) => t.textContent)
-        // Installed modules add their own tabs after these five.
+        // Installed modules add their own tabs after these eight.
         .slice(0, NAMES.length),
     ).toEqual(NAMES);
     expect(selectedTabs()).toEqual(["Appearance"]);
@@ -122,13 +133,13 @@ describe("Settings tabs", () => {
     );
 
     screen.getByRole("tab", { name: "Appearance" }).focus();
-    await user.keyboard("{ArrowRight}");
+    await user.keyboard("{ArrowDown}");
     expect(selectedTabs()).toEqual(["Backups"]);
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Backups" }));
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
     await user.keyboard("{Home}");
     expect(selectedTabs()).toEqual(["Appearance"]);
-    await user.keyboard("{ArrowLeft}");
+    await user.keyboard("{ArrowUp}");
     expect(selectedTabs()).toEqual([screen.getAllByRole("tab").at(-1)?.textContent]);
   });
 

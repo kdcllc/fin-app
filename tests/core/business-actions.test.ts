@@ -14,14 +14,14 @@ import {
   type Repositories,
 } from "../../src/core";
 import { createAgentToolCatalog } from "../../src/core/agent-tools";
-import { createBusinessToolCatalog } from "../../src/core/agent-business-tools";
-import { executeBusinessAction } from "../../src/core/business-actions";
+import { createBusinessToolCatalog } from "../../src/core/business/agent-business-tools";
+import { executeBusinessAction } from "../../src/core/business/business-actions";
 import type {
   BusinessAction,
   BusinessActionKind,
   BusinessActionLine,
   BusinessActionOutcome,
-} from "../../src/core/business-action-types";
+} from "../../src/core/business/business-action-types";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 const TODAY = "2026-03-15";

@@ -205,7 +205,8 @@ describe("SharedStatusBar onStatusChange", () => {
 
   it("reports each polled and each saved status, and works without the prop", async () => {
     vi.useFakeTimers();
-    const { SharedStatusBar, STATUS_POLL_MS } = await import("../src/SharedStatusBar");
+    const { SharedStatusBar } = await import("../src/SharedStatusBar");
+    const { STATUS_POLL_MS } = await import("../src/shared-book-status");
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(shared({ state: "lock_lost" }));
     const seen: SharedBookStatus[] = [];

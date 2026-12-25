@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { TrackerWorkbook } from "../../src/core/business-types";
+import type { TrackerWorkbook } from "../../src/core/business/business-types";
 import { ValidationError } from "../../src/core/errors";
 import {
   parseQuickbooksDate,

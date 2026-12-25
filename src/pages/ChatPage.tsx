@@ -4,10 +4,11 @@
  * `./chat/`. Model-authored text is untrusted and rendered through `renderChatText` (React
  * elements only). All data access goes through the core repositories.
  */
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { RotateCcw } from "lucide-react";
-import { INSTALLED_MODULES } from "../modules/installed";
-import { assistantForTool, assistants } from "../modules/registry";
+import { BUILT_IN_MODULES } from "../modules/built-in";
+import { assistantForTool, assistants, installedOnly } from "../modules/registry";
+import { useInstalledModules } from "../modules/use-installed-modules";
 import { usePageAvailable } from "../modules/use-page-available";
 import { isCorePageId } from "../shell/pages";
 import type { AppModule, ModuleAssistant, OpenPage } from "../modules/types";
@@ -117,12 +118,29 @@ async function resolveReadiness(settings: AiSettings): Promise<Readiness> {
   }
 }
 
+/** Replaces the card of a module that is not installed by a short note; tools stay for history. */
+function withRemovedNotes(
+  modules: readonly AppModule[],
+  installedIds: ReadonlySet<string>,
+): AppModule[] {
+  return modules.map((m) => {
+    if (m.assistant === undefined || m.install === undefined || installedIds.has(m.id)) return m;
+    const name = m.install.name;
+    const NotInstalledCard = () => (
+      <p className="chat-muted" role="status">
+        {name} is not installed.
+      </p>
+    );
+    return { ...m, assistant: { ...m.assistant, ActionCard: NotInstalledCard } };
+  });
+}
+
 export function ChatPage({
   repos,
   onOpenProposals,
   active = true,
   onOpenPage,
-  modules = INSTALLED_MODULES,
+  modules = BUILT_IN_MODULES,
 }: {
   repos: Repositories;
   onOpenProposals?: (changeSetId: number) => void;
@@ -170,6 +188,17 @@ export function ChatPage({
   const [helpTopicId, setHelpTopicId] = useState<HelpTopicId | null>(null);
   const listId = useId();
   const isPageAvailable = usePageAvailable(repos, isCorePageId, modules);
+  // Tools, prompts and live cards come from installed modules only. Saved history of a module
+  // that is not installed still renders: its text stays and its action card becomes a note.
+  const { installedIds } = useInstalledModules(repos, modules);
+  const installedModules = useMemo(
+    () => installedOnly(modules, installedIds),
+    [modules, installedIds],
+  );
+  const displayModules = useMemo(
+    () => withRemovedNotes(modules, installedIds),
+    [modules, installedIds],
+  );
 
   const messagesRef = useRef<MessageView[]>([]);
   useEffect(() => {
@@ -245,7 +274,7 @@ export function ChatPage({
   // An assistant contributes tools, prompt and hint only while its availability check passes.
   useEffect(() => {
     let cancelled = false;
-    const all = assistants(modules);
+    const all = assistants(installedModules);
     Promise.all(
       all.map((a) =>
         Promise.resolve()
@@ -258,7 +287,7 @@ export function ChatPage({
     return () => {
       cancelled = true;
     };
-  }, [repos, modules]);
+  }, [repos, installedModules]);
 
   const refreshConversations = useCallback(async (): Promise<void> => {
     try {
@@ -658,7 +687,7 @@ export function ChatPage({
         case "toolResult": {
           const view = toolCallFromResult(ev.name, startArgs.get(ev.callId) ?? {}, ev.result);
           liveCalls.push(view);
-          if (view.ok && assistantForTool(modules, view.name) !== null) {
+          if (view.ok && assistantForTool(installedModules, view.name) !== null) {
             setPending((p) => (p ? { ...p, actions: [...p.actions, view] } : p));
           }
           break;
@@ -690,7 +719,7 @@ export function ChatPage({
         },
         deps,
         onEvent,
-        buildHistory(before, modules),
+        buildHistory(before, displayModules),
       );
     } catch (err) {
       errorSeen = true;
@@ -961,7 +990,7 @@ export function ChatPage({
           </div>
           <ChatMessages
             repos={repos}
-            modules={modules}
+            modules={displayModules}
             messages={messages}
             pending={pending}
             welcome={showWelcome ? welcome : null}

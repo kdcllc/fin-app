@@ -1,7 +1,7 @@
 //! Outlook (Microsoft Graph) sign-in and sending.
 //!
 //! Commands: `outlook_connect`, `outlook_cancel_connect`, `outlook_send`,
-//! `outlook_disconnect`, `outlook_has_sign_in`. Only the refresh token is stored (in the
+//! `outlook_disconnect`, `outlook_has_sign_in`, and the read-only `outlook_list_messages`. Only the refresh token is stored (in the
 //! operating system's password store, see `outlook_store`); access tokens live in memory
 //! for one call. Endpoints are fixed; only tests can point at others.
 
@@ -47,6 +47,7 @@ pub enum ErrorCode {
     BadAddress,
     SendUnknown,
     Rejected,
+    NeedsReadPermission,
 }
 
 /// The one error the commands return. The message is short, plain and never holds a token,
@@ -78,6 +79,7 @@ impl OutlookError {
             BadAddress => "An email address is not valid.",
             SendUnknown => "The message may have been sent. Check Sent Items before trying again.",
             Rejected => "Microsoft refused the request.",
+            NeedsReadPermission => "This sign-in cannot read mail yet. Sign in again to allow reading broker replies.",
         };
         Self {
             code,
@@ -229,7 +231,13 @@ fn busy_error(resp: &reqwest::Response) -> OutlookError {
 
 /// POST a form to the token endpoint. Any transport failure is `offline` here: nothing
 /// sent to this endpoint has an effect that could be repeated by mistake.
-async fn token_request(env: &Env, form: &[(&str, &str)]) -> Result<TokenSet, OutlookError> {
+///
+/// With `read` set (the read path only) a consent failure becomes `needs_read_permission`.
+async fn token_request(
+    env: &Env,
+    form: &[(&str, &str)],
+    read: bool,
+) -> Result<TokenSet, OutlookError> {
     let resp = env
         .client
         .post(&env.endpoints.token)
@@ -250,6 +258,9 @@ async fn token_request(env: &Env, form: &[(&str, &str)]) -> Result<TokenSet, Out
     }
     let code = status.as_u16();
     let body: OAuthErrorBody = resp.json().await.unwrap_or_default();
+    if read && auth::is_consent_failure(&body.error, &body.error_description) {
+        return Err(OutlookError::new(ErrorCode::NeedsReadPermission));
+    }
     Err(failure_error(
         auth::classify_oauth_error(&body.error, &body.error_description),
         code,
@@ -359,6 +370,7 @@ fn check_connection_id(id: &str) -> Result<(), OutlookError> {
     }
 }
 
+#[cfg(test)]
 pub async fn connect(
     env: &Env,
     gate: &OutlookState,
@@ -366,6 +378,23 @@ pub async fn connect(
     client_id: &str,
     connection_id: &str,
 ) -> Result<ConnectResult, OutlookError> {
+    connect_with(env, gate, open, client_id, connection_id, false).await
+}
+
+/// Like `connect`; `read_mail` also asks for `Mail.Read` (the Data brokers connection only).
+pub async fn connect_with(
+    env: &Env,
+    gate: &OutlookState,
+    open: &Browser,
+    client_id: &str,
+    connection_id: &str,
+    read_mail: bool,
+) -> Result<ConnectResult, OutlookError> {
+    let scopes = if read_mail {
+        auth::READ_SCOPES
+    } else {
+        auth::SCOPES
+    };
     if !auth::is_guid(client_id) {
         return Err(OutlookError::new(ErrorCode::InvalidClientId));
     }
@@ -390,6 +419,7 @@ pub async fn connect(
         &redirect,
         &state,
         &pkce.challenge,
+        scopes,
     )
     .map_err(|_| OutlookError::rejected_with("Could not build the sign-in address."))?;
     open(&url).map_err(|_| OutlookError::rejected_with("Could not open the browser."))?;
@@ -418,8 +448,9 @@ pub async fn connect(
             ("code", code.expose()),
             ("redirect_uri", &redirect),
             ("code_verifier", pkce.verifier.expose()),
-            ("scope", auth::SCOPES),
+            ("scope", scopes),
         ],
+        false,
     )
     .await?;
     let who = read_me(env, &tokens.access).await?;
@@ -444,6 +475,9 @@ pub struct OutlookMessage {
     /// Archived file paths, inside the open book's invoice archive.
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// An alias of the signed-in account to send as; `None` or blank sends as the account.
+    #[serde(default)]
+    pub send_as: Option<String>,
 }
 
 fn valid_address(a: &str) -> bool {
@@ -520,12 +554,25 @@ pub fn build_body(
             }));
         }
     }
+    let send_as = msg
+        .send_as
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty());
+    if let Some(a) = send_as {
+        if !valid_address(a) {
+            return Err(OutlookError::new(ErrorCode::BadAddress));
+        }
+    }
     let mut message = serde_json::json!({
         "subject": msg.subject,
         "body": { "contentType": "Text", "content": msg.body },
         "toRecipients": recipients(&msg.to),
         "ccRecipients": recipients(&msg.cc),
     });
+    if let Some(a) = send_as {
+        message["from"] = serde_json::json!({ "emailAddress": { "address": a } });
+    }
     if !attachments.is_empty() {
         message["attachments"] = attachments.into();
     }
@@ -545,6 +592,19 @@ async fn access_token(
     client_id: &str,
     connection_id: &str,
 ) -> Result<Secret, OutlookError> {
+    access_token_for(env, client_id, connection_id, auth::SCOPES, false).await
+}
+
+/// Same, for the scope set a call needs; a token for one scope set is never reused for
+/// another (nothing is cached). `read` is the read path: consent failures map to
+/// `needs_read_permission`.
+async fn access_token_for(
+    env: &Env,
+    client_id: &str,
+    connection_id: &str,
+    scopes: &str,
+    read: bool,
+) -> Result<Secret, OutlookError> {
     let id = connection_id.to_string();
     let stored = blocking(&env.store, move |s| vault::load_token(s, &id))
         .await?
@@ -555,8 +615,9 @@ async fn access_token(
             ("client_id", client_id),
             ("grant_type", "refresh_token"),
             ("refresh_token", &stored),
-            ("scope", auth::SCOPES),
+            ("scope", scopes),
         ],
+        read,
     )
     .await?;
     if let Some(new) = tokens.refresh.as_ref().filter(|n| n.expose() != stored) {
@@ -564,6 +625,29 @@ async fn access_token(
         blocking(&env.store, move |s| vault::save_token(s, &id, &token)).await?;
     }
     Ok(tokens.access)
+}
+
+/// Whether a 403 answer names `ErrorSendAsDenied` (the alias is not the account's own).
+async fn send_as_denied(resp: reqwest::Response) -> bool {
+    resp.text()
+        .await
+        .map(|t| t.contains("ErrorSendAsDenied"))
+        .unwrap_or(false)
+}
+
+/// Check the sign-in without sending: a fresh access token and the profile, the account's
+/// address as Microsoft reports it.
+pub async fn check_connection(
+    env: &Env,
+    client_id: &str,
+    connection_id: &str,
+) -> Result<ConnectResult, OutlookError> {
+    if !auth::is_guid(client_id) {
+        return Err(OutlookError::new(ErrorCode::InvalidClientId));
+    }
+    check_connection_id(connection_id)?;
+    let access = access_token(env, client_id, connection_id).await?;
+    read_me(env, &access).await
 }
 
 pub async fn send(
@@ -604,12 +688,309 @@ pub async fn send(
             401 => return Err(OutlookError::new(ErrorCode::SignInExpired)),
             413 => return Err(OutlookError::new(ErrorCode::TooLarge)),
             429 | 503 => return Err(busy_error(&resp)),
+            403 => {
+                let alias = msg.send_as.as_deref().map(str::trim).unwrap_or_default();
+                if !alias.is_empty() && send_as_denied(resp).await {
+                    return Err(OutlookError::rejected_with(&format!(
+                        "Outlook would not send as {alias}. Add it as an alias of the signed-in account at account.microsoft.com, or clear Send as."
+                    )));
+                }
+                return Err(OutlookError::rejected_status(403));
+            }
             // An answer after the request arrived: the message may have gone out.
             200..=299 | 500 | 502 | 504 => return Err(OutlookError::new(ErrorCode::SendUnknown)),
             other => return Err(OutlookError::rejected_status(other)),
         }
     }
     Err(OutlookError::new(ErrorCode::SignInExpired))
+}
+
+// ------------------------------------------------------------------ reading
+
+/// Longest body kept per message, in characters.
+pub const MAX_BODY_CHARS: usize = 100_000;
+/// Longest header value kept, in characters.
+pub const MAX_HEADER_CHARS: usize = 4_000;
+const MAX_PAGE: u32 = 50;
+const MAX_MESSAGES: u32 = 200;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InboxHeader {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxMessage {
+    pub id: String,
+    pub internet_message_id: Option<String>,
+    pub subject: String,
+    pub from_address: String,
+    pub from_name: Option<String>,
+    pub received_at: String,
+    pub body_type: String,
+    pub body: String,
+    pub headers: Vec<InboxHeader>,
+    /// True when the body or a header value was cut to its limit.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ListResult {
+    pub messages: Vec<InboxMessage>,
+    /// True when the list stopped at `max` with mail left.
+    pub more: bool,
+}
+
+#[derive(Deserialize)]
+struct GraphPage {
+    #[serde(default)]
+    value: Vec<GraphMessage>,
+    #[serde(default, rename = "@odata.nextLink")]
+    next_link: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphMessage {
+    id: String,
+    #[serde(default)]
+    internet_message_id: Option<String>,
+    #[serde(default)]
+    subject: Option<String>,
+    #[serde(default)]
+    from: Option<GraphFrom>,
+    #[serde(default)]
+    received_date_time: Option<String>,
+    #[serde(default)]
+    body: Option<GraphBody>,
+    #[serde(default)]
+    internet_message_headers: Option<Vec<GraphHeader>>,
+}
+
+#[derive(Deserialize)]
+struct GraphFrom {
+    #[serde(rename = "emailAddress")]
+    email_address: Option<GraphAddress>,
+}
+
+#[derive(Deserialize)]
+struct GraphAddress {
+    address: Option<String>,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphBody {
+    #[serde(default)]
+    content_type: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GraphHeader {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    value: String,
+}
+
+fn cut(s: String, limit: usize, truncated: &mut bool) -> String {
+    match s.char_indices().nth(limit) {
+        Some((i, _)) => {
+            *truncated = true;
+            s[..i].to_string()
+        }
+        None => s,
+    }
+}
+
+fn to_inbox(m: GraphMessage) -> InboxMessage {
+    let mut truncated = false;
+    let (address, name) = m
+        .from
+        .and_then(|f| f.email_address)
+        .map(|a| {
+            (
+                a.address.unwrap_or_default(),
+                a.name.filter(|n| !n.is_empty()),
+            )
+        })
+        .unwrap_or_default();
+    let body = m.body.unwrap_or(GraphBody {
+        content_type: None,
+        content: None,
+    });
+    let body_type = if body
+        .content_type
+        .as_deref()
+        .is_some_and(|t| t.eq_ignore_ascii_case("html"))
+    {
+        "html"
+    } else {
+        "text"
+    };
+    let body = cut(
+        body.content.unwrap_or_default(),
+        MAX_BODY_CHARS,
+        &mut truncated,
+    );
+    let headers = m
+        .internet_message_headers
+        .unwrap_or_default()
+        .into_iter()
+        .map(|h| InboxHeader {
+            name: h.name,
+            value: cut(h.value, MAX_HEADER_CHARS, &mut truncated),
+        })
+        .collect();
+    InboxMessage {
+        id: m.id,
+        internet_message_id: m.internet_message_id.filter(|i| !i.is_empty()),
+        subject: m.subject.unwrap_or_default(),
+        from_address: address,
+        from_name: name,
+        received_at: m.received_date_time.unwrap_or_default(),
+        body_type: body_type.to_string(),
+        body,
+        headers,
+        truncated,
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` with optional fraction, then `Z`.
+fn valid_since(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[b.len() - 1] != b'Z' {
+        return false;
+    }
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    let shape = digits(0..4)
+        && b[4] == b'-'
+        && digits(5..7)
+        && b[7] == b'-'
+        && digits(8..10)
+        && b[10] == b'T'
+        && digits(11..13)
+        && b[13] == b':'
+        && digits(14..16)
+        && b[16] == b':'
+        && digits(17..19);
+    if !shape {
+        return false;
+    }
+    let rest = &b[19..b.len() - 1];
+    let fraction = rest.is_empty()
+        || (rest[0] == b'.' && rest.len() > 1 && rest[1..].iter().all(u8::is_ascii_digit));
+    let n = |r: std::ops::Range<usize>| s[r].parse::<u32>().unwrap_or(99);
+    fraction
+        && (1..=12).contains(&n(5..7))
+        && (1..=31).contains(&n(8..10))
+        && n(11..13) < 24
+        && n(14..16) < 60
+        && n(17..19) < 61
+}
+
+fn same_origin(a: &url::Url, b: &url::Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// List inbox messages, oldest first, read-only (GET requests only). Nothing is marked read,
+/// moved or deleted.
+pub async fn list_messages(
+    env: &Env,
+    client_id: &str,
+    connection_id: &str,
+    since: Option<&str>,
+    max: u32,
+) -> Result<ListResult, OutlookError> {
+    if !auth::is_guid(client_id) {
+        return Err(OutlookError::new(ErrorCode::InvalidClientId));
+    }
+    check_connection_id(connection_id)?;
+    if since.is_some_and(|s| !valid_since(s)) {
+        return Err(OutlookError::rejected_with("The start time is not valid."));
+    }
+    let max = max.clamp(1, MAX_MESSAGES) as usize;
+    let graph = url::Url::parse(&env.endpoints.graph)
+        .map_err(|_| OutlookError::rejected_with("Bad Microsoft address."))?;
+    let mut access =
+        access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true).await?;
+    let mut retried = false;
+
+    let mut first = url::Url::parse(&format!(
+        "{}/me/mailFolders/inbox/messages",
+        env.endpoints.graph
+    ))
+    .map_err(|_| OutlookError::rejected_with("Bad Microsoft address."))?;
+    {
+        let mut q = first.query_pairs_mut();
+        q.append_pair(
+            "$select",
+            "id,internetMessageId,subject,from,receivedDateTime,body,internetMessageHeaders",
+        )
+        .append_pair("$orderby", "receivedDateTime asc")
+        .append_pair("$top", &MAX_PAGE.min(max as u32).to_string());
+        if let Some(since) = since {
+            q.append_pair("$filter", &format!("receivedDateTime ge {since}"));
+        }
+    }
+
+    let mut next = Some(first);
+    let mut messages: Vec<InboxMessage> = Vec::new();
+    let mut more = false;
+    while let Some(url) = next.take() {
+        let resp = env
+            .client
+            .get(url.clone())
+            .bearer_auth(access.expose())
+            .send()
+            .await
+            .map_err(|_| OutlookError::new(ErrorCode::Offline))?;
+        let status = resp.status().as_u16();
+        match status {
+            200 => {}
+            401 if !retried => {
+                retried = true;
+                access = access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true)
+                    .await?;
+                next = Some(url);
+                continue;
+            }
+            401 => return Err(OutlookError::new(ErrorCode::SignInExpired)),
+            403 => return Err(OutlookError::new(ErrorCode::NeedsReadPermission)),
+            429 | 503 => return Err(busy_error(&resp)),
+            other => return Err(OutlookError::rejected_status(other)),
+        }
+        let page: GraphPage = resp
+            .json()
+            .await
+            .map_err(|_| OutlookError::rejected_status(status))?;
+        let room = max - messages.len();
+        if page.value.len() > room {
+            more = true;
+        }
+        messages.extend(page.value.into_iter().take(room).map(to_inbox));
+        if let Some(link) = page.next_link.filter(|l| !l.is_empty()) {
+            if messages.len() >= max {
+                more = true;
+                break;
+            }
+            let parsed = url::Url::parse(&link)
+                .ok()
+                .filter(|u| same_origin(u, &graph))
+                .ok_or_else(|| {
+                    OutlookError::rejected_with("Microsoft gave an unexpected address.")
+                })?;
+            next = Some(parsed);
+        }
+    }
+    Ok(ListResult { messages, more })
 }
 
 // ------------------------------------------------------------------ commands
@@ -620,6 +1001,7 @@ pub async fn outlook_connect(
     state: State<'_, OutlookState>,
     client_id: String,
     connection_id: String,
+    read_mail: Option<bool>,
 ) -> Result<ConnectResult, OutlookError> {
     use tauri_plugin_opener::OpenerExt;
     let env = Env::production()?;
@@ -628,7 +1010,15 @@ pub async fn outlook_connect(
             .open_url(url, None::<&str>)
             .map_err(|e| e.to_string())
     };
-    connect(&env, &state, &open, &client_id, &connection_id).await
+    connect_with(
+        &env,
+        &state,
+        &open,
+        &client_id,
+        &connection_id,
+        read_mail.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -646,6 +1036,28 @@ pub async fn outlook_send(
     let env = Env::production()?;
     let root = crate::invoice_archive::invoice_archive_root(&book);
     send(&env, &client_id, &connection_id, &message, root).await
+}
+
+/// Inbox messages, oldest first, read-only. Needs a sign-in made with `readMail`.
+#[tauri::command]
+pub async fn outlook_list_messages(
+    client_id: String,
+    connection_id: String,
+    since: Option<String>,
+    max: u32,
+) -> Result<ListResult, OutlookError> {
+    let env = Env::production()?;
+    list_messages(&env, &client_id, &connection_id, since.as_deref(), max).await
+}
+
+/// Test the sign-in without sending anything; returns the account Microsoft reports.
+#[tauri::command]
+pub async fn outlook_check_connection(
+    client_id: String,
+    connection_id: String,
+) -> Result<ConnectResult, OutlookError> {
+    let env = Env::production()?;
+    check_connection(&env, &client_id, &connection_id).await
 }
 
 #[tauri::command]
@@ -708,6 +1120,7 @@ mod tests {
     struct Req {
         method: String,
         path: String,
+        query: String,
         body: Vec<u8>,
     }
 
@@ -800,6 +1213,15 @@ mod tests {
                             .next()
                             .unwrap_or("")
                             .to_string(),
+                        query: head
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|t| t.split_once('?'))
+                            .map(|(_, q)| q.to_string())
+                            .unwrap_or_default(),
                         body: buf[head_end..].to_vec(),
                     };
                     let nth = {
@@ -899,6 +1321,7 @@ mod tests {
             subject: "Invoice 7".into(),
             body: "Hello,\nplease find it attached.".into(),
             attachments: vec![],
+            send_as: None,
         }
     }
 
@@ -1142,6 +1565,93 @@ mod tests {
         });
         assert_eq!(got, want);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn from_is_sent_only_when_send_as_is_set_and_blank_means_none() {
+        let f = ms(|_, _| json(202, "")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let e = env(&f, &store);
+        send(&e, CLIENT, CONN, &msg(), None).await.unwrap();
+        let mut blank = msg();
+        blank.send_as = Some("  ".into());
+        send(&e, CLIENT, CONN, &blank, None).await.unwrap();
+        let mut aliased = msg();
+        aliased.send_as = Some(" alias@outlook.test ".into());
+        send(&e, CLIENT, CONN, &aliased, None).await.unwrap();
+        let reqs = f.all("/v1.0/me/sendMail");
+        let body =
+            |i: usize| -> serde_json::Value { serde_json::from_slice(&reqs[i].body).unwrap() };
+        assert!(body(0)["message"].get("from").is_none());
+        assert!(body(1)["message"].get("from").is_none());
+        assert_eq!(
+            body(2)["message"]["from"],
+            serde_json::json!({"emailAddress": {"address": "alias@outlook.test"}})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_send_as_address_fails_before_any_network_call() {
+        let f = ms(|_, _| json(202, "")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let mut m = msg();
+        m.send_as = Some("not an address".into());
+        let err = send(&env(&f, &store), CLIENT, CONN, &m, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadAddress);
+        assert_eq!(f.count("/v1.0/me/sendMail"), 0);
+    }
+
+    #[tokio::test]
+    async fn send_as_denied_names_the_alias_and_the_fix() {
+        let f = ms(|_, _| {
+            json(
+                403,
+                r#"{"error":{"code":"ErrorSendAsDenied","message":"secret detail"}}"#,
+            )
+        })
+        .await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let mut m = msg();
+        m.send_as = Some("alias@outlook.test".into());
+        let err = send(&env(&f, &store), CLIENT, CONN, &m, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Rejected);
+        assert!(err.message.contains("would not send as alias@outlook.test"));
+        assert!(err.message.contains("account.microsoft.com"));
+        assert!(!err.message.contains("secret detail"));
+        // A 403 with no alias set stays the plain refusal.
+        let err = send(&env(&f, &store), CLIENT, CONN, &msg(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.message, "Microsoft refused the request (HTTP 403).");
+    }
+
+    #[tokio::test]
+    async fn check_connection_reads_the_profile_and_never_sends() {
+        let f = ms(|_, _| json(202, "")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let who = check_connection(&env(&f, &store), CLIENT, CONN)
+            .await
+            .unwrap();
+        assert_eq!(who.address, "pat@example.com");
+        assert_eq!(f.count("/v1.0/me"), 1);
+        assert_eq!(f.count("/v1.0/me/sendMail"), 0);
+        let gone = Arc::new(MemoryStore::default());
+        let err = check_connection(&env(&f, &gone), CLIENT, CONN)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::SignInExpired);
+        let err = check_connection(&env(&f, &store), "nope", CONN)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidClientId);
     }
 
     #[tokio::test]
@@ -1539,5 +2049,329 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    // ----- connect with Mail.Read and the read path
+
+    fn form_of(req: &Req) -> std::collections::HashMap<String, String> {
+        url::form_urlencoded::parse(req.text().as_bytes())
+            .into_owned()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn default_connect_exchanges_with_scopes_and_read_mail_with_read_scopes() {
+        let f = ms(|_, _| json(202, "")).await;
+        let store = Arc::new(MemoryStore::default());
+        let seen = Arc::new(Mutex::new(None));
+        let b = browser(vec!["/?code=C&state={state}"], seen.clone());
+        connect(&env(&f, &store), &OutlookState::default(), &b, CLIENT, CONN)
+            .await
+            .unwrap();
+        assert_eq!(form_of(&f.all("/token")[0])["scope"], auth::SCOPES);
+        let url = url::Url::parse(seen.lock().unwrap().as_ref().unwrap()).unwrap();
+        let q: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(q["scope"], auth::SCOPES);
+
+        let f = ms(|_, _| json(202, "")).await;
+        let seen = Arc::new(Mutex::new(None));
+        let b = browser(vec!["/?code=C&state={state}"], seen.clone());
+        connect_with(
+            &env(&f, &store),
+            &OutlookState::default(),
+            &b,
+            CLIENT,
+            CONN,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(form_of(&f.all("/token")[0])["scope"], auth::READ_SCOPES);
+        let url = url::Url::parse(seen.lock().unwrap().as_ref().unwrap()).unwrap();
+        let q: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(q["scope"], auth::READ_SCOPES);
+    }
+
+    #[tokio::test]
+    async fn send_refresh_still_requests_scopes_not_read_scopes() {
+        let f = ms(|_, _| json(202, "")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        send(&env(&f, &store), CLIENT, CONN, &msg(), None)
+            .await
+            .unwrap();
+        for r in f.all("/token") {
+            assert_eq!(form_of(&r)["scope"], auth::SCOPES);
+        }
+    }
+
+    fn one_message(id: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","internetMessageId":"<{id}@broker.test>","subject":"Re: Request","from":{{"emailAddress":{{"address":"privacy@broker.test","name":"Sample Broker"}}}},"receivedDateTime":"2026-01-02T03:04:05Z","body":{{"contentType":"text","content":"Done."}},"internetMessageHeaders":[{{"name":"X-Test","value":"1"}}]}}"#
+        )
+    }
+
+    async fn inbox(pages: impl Fn(&Req, usize, &str) -> Resp + Send + Sync + 'static) -> Fake {
+        let base: Arc<Mutex<String>> = Arc::default();
+        let b2 = Arc::clone(&base);
+        let n = Arc::new(AtomicU64::new(0));
+        let f = fake(move |req, nth| match req.path.as_str() {
+            "/token" => json(200, &token_json(&format!("ACC-R{nth}"), "REF-0")),
+            "/v1.0/me/mailFolders/inbox/messages" => {
+                let k = n.fetch_add(1, Ordering::SeqCst) as usize;
+                let base = b2.lock().unwrap().clone();
+                pages(req, k, &base)
+            }
+            _ => json(404, "{}"),
+        })
+        .await;
+        *base.lock().unwrap() = f.base.clone();
+        f
+    }
+
+    #[tokio::test]
+    async fn list_requests_read_scopes_and_only_uses_get() {
+        let f =
+            inbox(|_, _, _| json(200, &format!(r#"{{"value":[{}]}}"#, one_message("m1")))).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = list_messages(
+            &env(&f, &store),
+            CLIENT,
+            CONN,
+            Some("2026-01-01T00:00:00Z"),
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.messages.len(), 1);
+        assert!(!out.more);
+        let m = &out.messages[0];
+        assert_eq!(m.from_address, "privacy@broker.test");
+        assert_eq!(m.from_name.as_deref(), Some("Sample Broker"));
+        assert_eq!(m.body_type, "text");
+        assert_eq!(m.headers.len(), 1);
+        assert!(!m.truncated);
+        for r in f.all("/token") {
+            assert_eq!(form_of(&r)["scope"], auth::READ_SCOPES);
+        }
+        assert!(!f.reqs.lock().unwrap().is_empty());
+        for r in f.reqs.lock().unwrap().iter() {
+            if r.path != "/token" {
+                assert_eq!(r.method, "GET", "{}", r.path);
+            }
+        }
+        let q = f.all("/v1.0/me/mailFolders/inbox/messages")[0]
+            .query
+            .clone();
+        let q: std::collections::HashMap<_, _> = url::form_urlencoded::parse(q.as_bytes())
+            .into_owned()
+            .collect();
+        assert_eq!(q["$orderby"], "receivedDateTime asc");
+        assert_eq!(q["$filter"], "receivedDateTime ge 2026-01-01T00:00:00Z");
+        assert_eq!(q["$top"], "10");
+        assert!(q["$select"].contains("internetMessageHeaders"));
+    }
+
+    #[tokio::test]
+    async fn list_clamps_max_follows_next_link_and_reports_more() {
+        let f = inbox(|req, _, base| {
+            if !req.query.contains("page=2") {
+                json(
+                    200,
+                    &format!(
+                        r#"{{"value":[{},{}],"@odata.nextLink":"{base}/v1.0/me/mailFolders/inbox/messages?page=2"}}"#,
+                        one_message("m1"),
+                        one_message("m2")
+                    ),
+                )
+            } else {
+                json(
+                    200,
+                    &format!(r#"{{"value":[{},{}]}}"#, one_message("m3"), one_message("m4")),
+                )
+            }
+        })
+        .await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        // All four fit under a large max (clamped to 200 at most): no more.
+        let out = list_messages(&env(&f, &store), CLIENT, CONN, None, 1000)
+            .await
+            .unwrap();
+        assert_eq!(out.messages.len(), 4);
+        assert!(!out.more);
+        assert_eq!(f.count("/v1.0/me/mailFolders/inbox/messages"), 2);
+
+        // Stopping at max with mail left.
+        let out = list_messages(&env(&f, &store), CLIENT, CONN, None, 3)
+            .await
+            .unwrap();
+        assert_eq!(out.messages.len(), 3);
+        assert!(out.more);
+        assert_eq!(out.messages[0].id, "m1");
+
+        // max 0 is clamped to 1.
+        let out = list_messages(&env(&f, &store), CLIENT, CONN, None, 0)
+            .await
+            .unwrap();
+        assert_eq!(out.messages.len(), 1);
+        assert!(out.more);
+        let top = |r: &Req| {
+            url::form_urlencoded::parse(r.query.as_bytes())
+                .into_owned()
+                .find(|(k, _)| k == "$top")
+                .map(|(_, v)| v)
+        };
+        let reqs = f.all("/v1.0/me/mailFolders/inbox/messages");
+        assert_eq!(top(&reqs[0]).as_deref(), Some("50"));
+        assert_eq!(top(reqs.last().unwrap()).as_deref(), Some("1"));
+    }
+
+    #[tokio::test]
+    async fn list_refuses_a_next_link_on_another_host_and_a_bad_since() {
+        let f = inbox(|_, _, _| {
+            json(
+                200,
+                &format!(
+                    r#"{{"value":[{}],"@odata.nextLink":"http://other.test/v1.0/x"}}"#,
+                    one_message("m1")
+                ),
+            )
+        })
+        .await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let e = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Rejected);
+        assert_eq!(f.count("/v1.0/me/mailFolders/inbox/messages"), 1);
+
+        let before = f.reqs.lock().unwrap().len();
+        for bad in [
+            "yesterday",
+            "2026-01-01",
+            "2026-01-01T00:00:00+02:00",
+            "2026-13-01T00:00:00Z",
+            "2026-01-01T00:00:00Z' or 1 eq 1",
+        ] {
+            let e = list_messages(&env(&f, &store), CLIENT, CONN, Some(bad), 10)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, ErrorCode::Rejected, "{bad}");
+        }
+        assert_eq!(
+            f.reqs.lock().unwrap().len(),
+            before,
+            "no request for a bad since"
+        );
+        assert!(valid_since("2026-01-01T00:00:00.123Z"));
+    }
+
+    #[tokio::test]
+    async fn list_flags_cut_bodies_and_headers() {
+        let long = "a".repeat(MAX_BODY_CHARS + 5);
+        let long_h = "h".repeat(MAX_HEADER_CHARS + 1);
+        let body = format!(
+            r#"{{"value":[{{"id":"m1","subject":"s","body":{{"contentType":"html","content":"{long}"}},"internetMessageHeaders":[{{"name":"X","value":"{long_h}"}}]}},{{"id":"m2","subject":"s","body":{{"contentType":"text","content":"short"}}}}]}}"#
+        );
+        let f = inbox(move |_, _, _| json(200, &body)).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap();
+        assert!(out.messages[0].truncated);
+        assert_eq!(out.messages[0].body.chars().count(), MAX_BODY_CHARS);
+        assert_eq!(out.messages[0].body_type, "html");
+        assert_eq!(
+            out.messages[0].headers[0].value.chars().count(),
+            MAX_HEADER_CHARS
+        );
+        assert!(!out.messages[1].truncated);
+    }
+
+    #[tokio::test]
+    async fn list_maps_403_and_other_statuses_and_retries_a_401_once() {
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let f = inbox(|_, _, _| json(403, "{}")).await;
+        let e = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::NeedsReadPermission);
+        let f = inbox(|_, _, _| json(429, "{}")).await;
+        let e = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Busy);
+        let f = inbox(|_, _, _| json(500, "{}")).await;
+        let e = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Rejected);
+
+        let f = inbox(|_, k, _| {
+            if k == 0 {
+                json(401, "{}")
+            } else {
+                json(200, r#"{"value":[]}"#)
+            }
+        })
+        .await;
+        let out = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap();
+        assert!(out.messages.is_empty());
+        assert_eq!(f.count("/token"), 2);
+        let f = inbox(|_, _, _| json(401, "{}")).await;
+        let e = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::SignInExpired);
+        assert_eq!(f.count("/v1.0/me/mailFolders/inbox/messages"), 2);
+    }
+
+    #[tokio::test]
+    async fn read_refresh_consent_failures_map_to_needs_read_permission_only_on_read() {
+        let cases = [
+            (
+                r#"{"error":"consent_required","error_description":"x"}"#,
+                400,
+            ),
+            (
+                r#"{"error":"interaction_required","error_description":"x"}"#,
+                400,
+            ),
+            (r#"{"error":"invalid_scope","error_description":"x"}"#, 400),
+            (
+                r#"{"error":"invalid_grant","error_description":"AADSTS65001: no consent"}"#,
+                400,
+            ),
+            (
+                r#"{"error":"invalid_request","error_description":"AADSTS65001: no consent"}"#,
+                400,
+            ),
+        ];
+        for (body, status) in cases {
+            let f = fake(move |req, _| match req.path.as_str() {
+                "/token" => json(status, body),
+                _ => json(404, "{}"),
+            })
+            .await;
+            let store = Arc::new(MemoryStore::default());
+            signed_in(&store);
+            let e = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, ErrorCode::NeedsReadPermission, "{body}");
+            assert_eq!(f.count("/v1.0/me/mailFolders/inbox/messages"), 0);
+            // The send path keeps its own mapping.
+            let e = send(&env(&f, &store), CLIENT, CONN, &msg(), None)
+                .await
+                .unwrap_err();
+            assert_ne!(e.code, ErrorCode::NeedsReadPermission, "{body}");
+        }
     }
 }

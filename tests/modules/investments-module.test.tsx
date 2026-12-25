@@ -64,7 +64,7 @@ async function setUpBook(user: User) {
   await fill(user, add, /^Account name/, "Sample Brokerage");
   await user.click(within(add).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(onModuleChanged).toHaveBeenCalledTimes(1));
-  expect(await investmentsModule.isActive(t.repos)).toBe(true);
+  expect(await investmentsModule.install?.hasData(t.repos)).toBe(true);
   cleanup();
 
   // A security with a manual price.

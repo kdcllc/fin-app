@@ -1,10 +1,13 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { relaunch as processRelaunch } from "@tauri-apps/plugin-process";
 import { check as updaterCheck, type DownloadEvent } from "@tauri-apps/plugin-updater";
 
 export type CheckForUpdateResult =
   | { status: "available"; version: string; notes: string; date: string }
   | { status: "up-to-date" }
+  /** The Snap Store updates this copy; the in-app updater stays off. */
+  | { status: "store-managed" }
   | { status: "error"; kind: UpdateErrorKind; message: string };
 
 export type UpdateErrorKind = "offline" | "unknown";
@@ -23,12 +26,14 @@ export interface UpdaterDeps {
   check: typeof updaterCheck;
   relaunch: typeof processRelaunch;
   getVersion: typeof getVersion;
+  updatesFromStore: () => Promise<boolean>;
 }
 
 const defaultDeps: UpdaterDeps = {
   check: updaterCheck,
   relaunch: processRelaunch,
   getVersion,
+  updatesFromStore: () => invoke<boolean>("updates_from_store"),
 };
 
 function classifyError(error: unknown): UpdateErrorKind {
@@ -98,6 +103,9 @@ export async function checkForUpdate(
   deps: UpdaterDeps = defaultDeps,
 ): Promise<CheckForUpdateResult> {
   try {
+    if (await deps.updatesFromStore()) {
+      return { status: "store-managed" };
+    }
     const update = await deps.check();
     if (update === null) {
       return { status: "up-to-date" };
@@ -123,6 +131,13 @@ export async function downloadAndInstall(
   deps: UpdaterDeps = defaultDeps,
 ): Promise<DownloadAndInstallResult> {
   try {
+    if (await deps.updatesFromStore()) {
+      return {
+        status: "error",
+        kind: "unknown",
+        message: "The Ubuntu store updates this copy of fin-app.",
+      };
+    }
     const update = await deps.check();
     if (update === null) {
       return {

@@ -59,6 +59,16 @@ export interface EditTransactionDialogProps {
   /** Called after the transaction was stored. */
   onSaved: (transactionId: number) => void;
   onClose: () => void;
+  /** A new payment only: values filled in when the dialog opens (a bill to pay, for example). */
+  initialPayment?: NewPaymentPrefill;
+}
+
+export interface NewPaymentPrefill {
+  payeeName: string;
+  /** Dollars text, as typed in the amount box. */
+  amountText?: string;
+  /** ISO date; default today. */
+  date?: string;
 }
 
 const STALE_MESSAGE = "This transaction was changed somewhere else.";
@@ -105,7 +115,12 @@ function currentAccountOf(tx: Transaction, accounts: LedgerAccount[]): number {
 
 export function EditTransactionDialog(props: EditTransactionDialogProps) {
   return props.transactionId === null ? (
-    <NewPaymentDialog repos={props.repos} onSaved={props.onSaved} onClose={props.onClose} />
+    <NewPaymentDialog
+      repos={props.repos}
+      onSaved={props.onSaved}
+      onClose={props.onClose}
+      initialPayment={props.initialPayment}
+    />
   ) : (
     <ExistingTransactionDialog {...props} transactionId={props.transactionId} />
   );
@@ -502,7 +517,8 @@ function NewPaymentDialog({
   repos,
   onSaved,
   onClose,
-}: Pick<EditTransactionDialogProps, "repos" | "onSaved" | "onClose">) {
+  initialPayment,
+}: Pick<EditTransactionDialogProps, "repos" | "onSaved" | "onClose" | "initialPayment">) {
   const uid = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const [data, setData] = useState<{
@@ -512,15 +528,18 @@ function NewPaymentDialog({
     checkIds: Set<number>;
   } | null>(null);
   const [form, setForm] = useState<PaymentForm>(() => ({
-    payee: "",
+    payee: initialPayment?.payeeName ?? "",
     accountId: "",
     categoryId: "",
-    date: formatLocalIsoDate(new Date()),
-    amount: "",
+    date: initialPayment?.date ?? formatLocalIsoDate(new Date()),
+    amount: initialPayment?.amountText ?? "",
     memo: "",
     check: "",
   }));
-  const [baseline] = useState(() => JSON.stringify(form));
+  /** Read once when the data loads; later prop changes do not refill the form. */
+  const prefill = useRef(initialPayment);
+  // A prefilled form is not a change: closing it untouched needs no confirm.
+  const [baseline, setBaseline] = useState(() => JSON.stringify(form));
   const picked = useRef({ account: false, category: false });
   const busyRef = useRef(false);
   /** What an earlier failed save already stored, so saving again never repeats it. */
@@ -544,12 +563,25 @@ function NewPaymentDialog({
         ]);
         if (cancelled) return;
         const checkIds = new Set(ledgerAccounts.filter((a) => hasCheckColumn(a)).map((a) => a.id));
-        setData({
-          accounts: accounts.filter((a) => !a.archived),
-          categories: categories.filter((c) => !c.archived),
-          payees,
-          checkIds,
-        });
+        const openAccounts = accounts.filter((a) => !a.archived);
+        const openCategories = categories.filter((c) => !c.archived);
+        setData({ accounts: openAccounts, categories: openCategories, payees, checkIds });
+        const prefillName = prefill.current?.payeeName;
+        if (prefillName !== undefined && prefillName !== "") {
+          // The prefilled payee brings its usual account and category, as if typed.
+          const match = payees.find((p) => !p.archived && norm(p.name) === norm(prefillName));
+          const account = openAccounts.find((a) => a.id === match?.default_account_id);
+          const category = openCategories.find((c) => c.id === match?.default_category_id);
+          setForm((f) => {
+            const next = {
+              ...f,
+              accountId: f.accountId || String(account?.id ?? ""),
+              categoryId: f.categoryId || String(category?.id ?? ""),
+            };
+            setBaseline(JSON.stringify(next));
+            return next;
+          });
+        }
       } catch (e) {
         if (!cancelled) setFormError(toUiErrorMessage(e));
       }

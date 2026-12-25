@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Focused, checklist-driven implementer for fin-app tasks. Launch with a complete context package (task definition, requirements, files to read, constraints). Executes exactly one task or one fix cycle per invocation.
-model: sonnet
+model: claude-sonnet-5-5
 effort: medium
 ---
 

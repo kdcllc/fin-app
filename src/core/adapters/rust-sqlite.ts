@@ -148,6 +148,11 @@ export async function openRustSqliteDatabase(bookPath: string): Promise<Database
     transaction<T>(work: (tx: Database) => Promise<T>): Promise<T> {
       return runSerialized(() => runTransaction(work));
     },
+    applyModuleSchema(moduleId: string): Promise<void> {
+      return runSerialized(() =>
+        runDirect(() => invoke<void>("apply_module_schema", { moduleId })),
+      );
+    },
   };
 
   return adapter;

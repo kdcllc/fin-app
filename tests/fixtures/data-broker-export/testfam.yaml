@@ -1,0 +1,24 @@
+id: testfam
+residence_state: OR
+contact_email: alias@example.test
+members:
+  - id: alex-t
+    full_name: Alex Testperson
+    birth_year: 1980
+    nickname: Lex
+    consent: self
+    emails: [alex@example.test]
+    addresses:
+      - city: Springfield
+        state: OR
+        street: 1 Invented Way
+        postal_code: "97000"
+        county: Nowhere
+  - id: bea-t
+    full_name: Bea Testperson
+    birth_year: 1850
+    consent: agreed
+  - id: cy-t
+    full_name: Cy Testperson
+    birth_year: 1990
+    consent: agreed

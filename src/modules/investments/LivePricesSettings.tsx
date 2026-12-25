@@ -1,5 +1,5 @@
 /**
- * Settings → Investments → Live prices: this computer's on/off switch, each provider's key
+ * Investments settings → Live prices: this computer's on/off switch, each provider's key
  * (saved in the password store, never read back) and the free-tier usage.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import {
   priceQuotesSetKey,
   priceQuotesUsage,
   toPriceQuotesError,
-} from "../../price-quotes";
+} from "./price-quotes";
 import {
   PROVIDER_HINTS,
   PROVIDER_LABELS,

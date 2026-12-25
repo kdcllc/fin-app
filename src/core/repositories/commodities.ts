@@ -1,6 +1,7 @@
 /** Commodities repository: securities and metal products a book can hold (migration 0034). */
 import type { Database, SqlValue } from "../db";
 import { ValidationError } from "../errors";
+import { moduleTablesPresent } from "../module-schema";
 import {
   COMMODITY_KINDS,
   QUANTITY_SCALES,
@@ -9,7 +10,7 @@ import {
   type QuoteSource,
   type CommodityPatch,
   type NewCommodity,
-} from "../investment-types";
+} from "../commodity-types";
 
 export interface CommoditiesRepo {
   /** Commodities ordered by name, then id; archived ones only when asked. */
@@ -116,7 +117,12 @@ export function createCommoditiesRepo(db: Database): CommoditiesRepo {
     async update(id, patch) {
       validate(patch);
       const current = await mustGet(id);
-      if (patch.quote_source !== undefined && LIVE_QUOTE_SOURCES.includes(patch.quote_source)) {
+      const hasInvestments = await moduleTablesPresent(db, "investments");
+      if (
+        hasInvestments &&
+        patch.quote_source !== undefined &&
+        LIVE_QUOTE_SOURCES.includes(patch.quote_source)
+      ) {
         const product = await db.select<{ one: number }>(
           "SELECT 1 AS one FROM metal_products WHERE commodity_id = ?",
           [id],
@@ -134,9 +140,9 @@ export function createCommoditiesRepo(db: Database): CommoditiesRepo {
       if (changesScaleOrKind) {
         const used = await db.select<{ used: number }>(
           `SELECT (EXISTS (SELECT 1 FROM prices WHERE commodity_id = ?)
-                OR EXISTS (SELECT 1 FROM lots WHERE commodity_id = ?)
+                ${hasInvestments ? "OR EXISTS (SELECT 1 FROM lots WHERE commodity_id = ?)" : ""}
                 OR EXISTS (SELECT 1 FROM accounts WHERE commodity_id = ?)) AS used`,
-          [id, id, id],
+          hasInvestments ? [id, id, id] : [id, id],
         );
         if ((used[0]?.used ?? 0) !== 0) {
           throw new ValidationError(

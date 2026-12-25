@@ -20,6 +20,7 @@ function makeDeps(overrides: Partial<UpdaterDeps> = {}): UpdaterDeps {
     check: vi.fn(async () => null),
     relaunch: vi.fn(async () => {}),
     getVersion: vi.fn(async () => "0.1.1"),
+    updatesFromStore: vi.fn(async () => false),
     ...overrides,
   };
 }
@@ -49,6 +50,19 @@ function simulateLaunchCheckConsumer(
     // App.tsx only console.warns — no error UI flag on silent launch check.
   }
 }
+
+describe("a copy the store updates", () => {
+  it("never contacts the update server or installs", async () => {
+    const deps = makeDeps({
+      check: vi.fn(async () => makeUpdate() as never),
+      updatesFromStore: vi.fn(async () => true),
+    });
+
+    await expect(checkForUpdate(deps)).resolves.toEqual({ status: "store-managed" });
+    await expect(downloadAndInstall(() => {}, deps)).resolves.toMatchObject({ status: "error" });
+    expect(deps.check).not.toHaveBeenCalled();
+  });
+});
 
 describe("checkForUpdate", () => {
   it("returns up-to-date when check resolves to null", async () => {

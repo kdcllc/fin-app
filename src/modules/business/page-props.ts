@@ -18,7 +18,14 @@ export interface BusinessPageProps {
   repos: Repositories;
   onOpenPage: (
     id: BusinessPageId,
-    opts?: { invoiceId?: number; settingsTab?: string; businessId?: number; businessTab?: string },
+    opts?: {
+      invoiceId?: number;
+      settingsTab?: string;
+      businessId?: number;
+      businessTab?: string;
+      /** Open the page in its own tab, one per key (see `ModulePageProps.onCloseTab`). */
+      openInTab?: { key: string; label: string };
+    },
   ) => void;
   focusInvoiceId?: number | null;
 }

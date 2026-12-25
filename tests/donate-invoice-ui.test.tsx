@@ -20,9 +20,9 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InvoiceDetail } from "../src/pages/business/InvoiceDetail";
+import { InvoiceDetail } from "../src/modules/business/pages/InvoiceDetail";
 
-vi.mock("../src/invoice-files", () => ({
+vi.mock("../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),
   deleteInvoiceFiles: vi.fn(),

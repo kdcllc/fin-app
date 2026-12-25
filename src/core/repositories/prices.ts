@@ -1,7 +1,7 @@
 /** Prices repository: one integer price per commodity, day and source (migration 0034). */
 import type { Database } from "../db";
 import { ValidationError } from "../errors";
-import { PRICE_SOURCES, type NewPrice, type Price } from "../investment-types";
+import { PRICE_SOURCES, type NewPrice, type Price } from "../commodity-types";
 
 export interface PricesRepo {
   /**
@@ -20,7 +20,7 @@ export interface PricesRepo {
   listByCommodity(commodityId: number): Promise<Price[]>;
 }
 
-const COLUMNS = "id, commodity_id, date, price, source, fetched_at";
+const COLUMNS = "id, commodity_id, date, price, source, fetched_at, dealer";
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function createPricesRepo(db: Database): PricesRepo {
@@ -35,13 +35,29 @@ export function createPricesRepo(db: Database): PricesRepo {
       if (!PRICE_SOURCES.includes(input.source)) {
         throw new ValidationError(`Unknown price source: ${String(input.source)}`);
       }
+      const dealerText = input.dealer?.trim() ?? "";
+      const dealer = dealerText === "" ? null : dealerText;
+      if (dealer !== null && input.source !== "manual") {
+        throw new ValidationError("Only a price you type can name a dealer.");
+      }
+      if (dealer !== null && [...dealer].length > 60) {
+        throw new ValidationError("A dealer name can be at most 60 characters.");
+      }
       await db.execute(
-        `INSERT INTO prices (commodity_id, date, price, source, fetched_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO prices (commodity_id, date, price, source, fetched_at, dealer)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(commodity_id, date, source) DO UPDATE SET
            price = excluded.price,
-           fetched_at = excluded.fetched_at`,
-        [input.commodity_id, input.date, input.price, input.source, input.fetched_at ?? null],
+           fetched_at = excluded.fetched_at,
+           dealer = excluded.dealer`,
+        [
+          input.commodity_id,
+          input.date,
+          input.price,
+          input.source,
+          input.fetched_at ?? null,
+          dealer,
+        ],
       );
       const rows = await db.select<Price>(
         `SELECT ${COLUMNS} FROM prices WHERE commodity_id = ? AND date = ? AND source = ?`,

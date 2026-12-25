@@ -49,7 +49,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 const SH = 1_000_000;
 const OZ = 1_000_000;
-const SETTINGS = ["settings", { settingsTab: "settings-investments" }] as const;
+const SETTINGS = ["investments-settings"] as const;
 
 let t: TestDb;
 beforeEach(() => {
@@ -155,7 +155,7 @@ describe("Current prices strip", () => {
     expect(within(priceRow("metal:gold")).getAllByRole("cell")[2].textContent).toBe("—");
   });
 
-  it("with live prices off shows the note and its link opens Settings → Investments", async () => {
+  it("with live prices off shows the note and its link opens Investments settings", async () => {
     await heldStock();
     const onOpenPage = vi.fn();
     const user = userEvent.setup();
@@ -167,8 +167,8 @@ describe("Current prices strip", () => {
       />,
     );
     await screen.findByText(/Live prices are off on this computer\./);
-    await user.click(screen.getByRole("button", { name: "Turn on in Settings" }));
-    expect(onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "settings-investments" });
+    await user.click(screen.getByRole("button", { name: "Turn on in Investments settings" }));
+    expect(onOpenPage).toHaveBeenCalledWith("investments-settings");
   });
 
   it("with live prices on shows no live-off note", async () => {
@@ -226,8 +226,8 @@ describe("Portfolio, Dashboard card and Metals", () => {
     expect(screen.queryByRole("columnheader", { name: "Source" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open Portfolio" }));
     expect(onOpenPage).toHaveBeenCalledWith("investments-portfolio");
-    await user.click(screen.getByRole("button", { name: "Turn on in Settings" }));
-    expect(onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "settings-investments" });
+    await user.click(screen.getByRole("button", { name: "Turn on in Investments settings" }));
+    expect(onOpenPage).toHaveBeenCalledWith("investments-settings");
   });
 
   it("the Dashboard card is hidden without a brokerage", async () => {
@@ -343,7 +343,7 @@ describe("Securities and prices", () => {
   });
 });
 
-describe("Your price dialog (metals F11)", () => {
+describe("Check price dialog (metals F11)", () => {
   async function productCommodity(): Promise<Commodity> {
     return (
       await createMetalProduct(t.repos, {
@@ -369,7 +369,7 @@ describe("Your price dialog (metals F11)", () => {
         onSaved={onSaved}
       />,
     );
-    const dialog = await screen.findByRole("dialog", { name: "Your price" });
+    const dialog = await screen.findByRole("dialog", { name: "Check price" });
     await user.type(within(dialog).getByLabelText(/^Price per piece/), "2,345.67");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -391,7 +391,7 @@ describe("Your price dialog (metals F11)", () => {
         onSaved={onSaved}
       />,
     );
-    const dialog = await screen.findByRole("dialog", { name: "Your price" });
+    const dialog = await screen.findByRole("dialog", { name: "Check price" });
     if (text !== "") await user.type(within(dialog).getByLabelText(/^Price per piece/), text);
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByRole("alert")).toBeTruthy();
@@ -415,8 +415,10 @@ describe("Your price dialog (metals F11)", () => {
     });
     const user = userEvent.setup();
     renderRo(<MetalsPage {...pageProps()} />);
-    await user.click(await screen.findByRole("button", { name: "Your price for Sample gold bar" }));
-    expect(await screen.findByRole("dialog", { name: "Your price" })).toBeTruthy();
+    await user.click(
+      await screen.findByRole("button", { name: "Check price for Sample gold bar" }),
+    );
+    expect(await screen.findByRole("dialog", { name: "Check price" })).toBeTruthy();
   });
 });
 
@@ -749,7 +751,7 @@ describe("Portfolio: delete or close a brokerage", () => {
       kind: "brokerage",
     });
     await t.repos.ledger.archiveAccount(b.account.id);
-    expect(await investmentsModule.isActive(t.repos)).toBe(true);
+    expect(await investmentsModule.install?.hasData(t.repos)).toBe(true);
     const user = userEvent.setup();
     renderRo(<PortfolioPage {...pageProps()} />);
     await screen.findByText("No brokerage accounts yet");

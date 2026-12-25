@@ -21,8 +21,8 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { ReceivablesPage } from "../src/pages/business/ReceivablesPage";
-import { CustomersPage } from "../src/pages/business/CustomersPage";
+import { ReceivablesPage } from "../src/modules/business/pages/ReceivablesPage";
+import { CustomersPage } from "../src/modules/business/pages/CustomersPage";
 
 const bridge = vi.hoisted(() => ({
   archiveStatementPdf: vi.fn(),
@@ -32,7 +32,7 @@ const opener = vi.hoisted(() => ({
   revealItemInDir: vi.fn<(path: string) => Promise<void>>(async () => {}),
 }));
 
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-opener", () => opener);
 
 const TODAY = "2026-12-11";

@@ -35,7 +35,7 @@ vi.mock("../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
   openBook: () => openBookMock(),
 }));
-vi.mock("../src/invoice-files", () => ({
+vi.mock("../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   archiveStatementPdf: vi.fn(),
   attachInvoiceFile: vi.fn(),
@@ -142,7 +142,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 }));
 
 import App from "../src/App";
-import { ReceivablesPage } from "../src/pages/business/ReceivablesPage";
+import { ReceivablesPage } from "../src/modules/business/pages/ReceivablesPage";
 import { ChatPage } from "../src/pages/ChatPage";
 
 const READ_ONLY_REASON =
@@ -230,7 +230,7 @@ describe("archived business through the real app", () => {
     const summarySpy = vi.mocked(receivablesSummary);
     summarySpy.mockClear();
     await goTo(user, "Dashboard");
-    await screen.findByText("Due this month");
+    await screen.findByRole("heading", { name: /^Recurring bills in / });
     await waitFor(() => expect(summarySpy).toHaveBeenCalled());
     await act(async () => {
       await Promise.all(summarySpy.mock.results.map((r) => r.value));
@@ -251,15 +251,15 @@ describe("archived business through the real app", () => {
     // --- unarchive in Business settings (reachable again through the app)
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    await screen.findByText("Due this month");
+    await screen.findByRole("heading", { name: /^Recurring bills in / });
     await goTo(user, "Settings");
-    await user.click(await screen.findByRole("tab", { name: "Business" }));
-    expect(
-      await screen.findByText(
-        "Invoicing is off because your business is archived. Unarchive it in Business settings, or add a new one.",
-      ),
-    ).toBeTruthy();
-    await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Modules" }));
+    const row = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-module="business"]');
+      if (el === null) throw new Error("Business card not shown yet");
+      return el;
+    });
+    await user.click(within(row).getByRole("button", { name: "Business settings" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
     await user.click(await screen.findByRole("button", { name: /^Acme Studio/ }));
     await user.click(await screen.findByRole("button", { name: "Unarchive" }));

@@ -1,7 +1,7 @@
 /**
  * Live prices for the Investments screens: the per-computer on/off switch as a hook, labels,
  * the refresh summary text and staleness reads. All data access goes through `src/core` and
- * the `src/price-quotes.ts` bridge; nothing here invokes Tauri directly.
+ * the `src/modules/investments/price-quotes.ts` bridge; nothing here invokes Tauri directly.
  */
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -19,12 +19,7 @@ import {
   type Repositories,
   type UsageWindow,
 } from "../../core";
-import {
-  loadLivePrices,
-  priceQuotesUsage,
-  saveLivePrices,
-  tauriPriceQuotes,
-} from "../../price-quotes";
+import { loadLivePrices, priceQuotesUsage, saveLivePrices, tauriPriceQuotes } from "./price-quotes";
 
 /** Automatic refresh while the Portfolio page stays open. */
 export const AUTO_REFRESH_MS = 15 * 60_000;

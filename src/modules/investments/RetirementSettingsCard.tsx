@@ -1,5 +1,5 @@
 /**
- * Settings section: the yearly contribution limits (editable), the assumed tax rate, the birth year
+ * Settings card: the yearly contribution limits (editable), the assumed tax rate, the birth year
  * used for catch-up and the HSA coverage per year. fin-app keeps records; it gives no tax advice.
  */
 import { useCallback, useEffect, useRef, useState } from "react";

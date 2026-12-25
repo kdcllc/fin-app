@@ -19,7 +19,7 @@ Feature work runs through the orchestrator/worker/evaluator system — see
 research-first topics with `/research`; distill session transcripts with `/memory-capture`.
 <!-- orchestration-kit:pointer -->
 
-The orchestration kit (`agent-kit` v2.7.0, compiler at `.claude/skills/agent-kit/`, manifest:
+The orchestration kit (`agent-kit` v2.8.0, compiler at `.claude/skills/agent-kit/`, manifest:
 `orchestration-kit.manifest.json`) is installed for **Claude Code only**:
 
 - `.claude/agents/` (`evaluator`, `qa-evaluator`, `diagnostician`,
@@ -60,13 +60,13 @@ Still required: acceptance criteria, regression proofs for blocking fixes, one i
 | Tier | Roles | Model |
 |------|-------|-------|
 | frontier | orchestrator (main session) | session model |
-| frontier (subagents) | `evaluator`, `qa-evaluator`, `diagnostician` | `opus` |
-| light | `implementer`, `test-writer`, `evidence-collector` | `sonnet` |
-| fast | `terminal` | `haiku` |
+| frontier (subagents) | `evaluator`, `qa-evaluator`, `diagnostician` | `claude-opus-5-5` |
+| light | `implementer`, `test-writer`, `evidence-collector` | `claude-sonnet-5-5` |
+| fast | `terminal` | `claude-haiku-5-5` |
 
 Re-run `/agent-kit` to upgrade the kit or re-pin models when providers rotate names.
 
-**No `fable` for subagents (permanent user rule, 2026-12-08)**: never spawn a subagent on `fable` — pass `model: opus` for frontier-tier subagents and log `opus` as the requested model. The kit map and agents pin frontier (and fix-cycle 3) to `opus`; keep it that way on every `/agent-kit` re-run. Resuming an agent that was started on `fable` counts as using `fable` — spawn a fresh `opus` agent instead.
+**No `fable` and no 5.6 models for subagents (permanent user rule, 2026-12-08; 5.6 added 2026-12-23)**: never spawn a subagent on `fable` or on a 5.6 model. The kit map and agents pin full IDs (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) because the `opus`/`sonnet` aliases now resolve to 5.6. When spawning a kit agent, **omit the Agent tool's `model` parameter** so the agent file's pin applies (that parameter only takes aliases and overrides the pin); log the pinned ID as the requested model. Fix cycles 2–3 call for the implementer on `claude-opus-5-5`, which the `model` parameter cannot select: spawn a `general-purpose` agent with no `model` parameter (it inherits the session model, Opus 5.5) and point it at `.claude/agents/implementer.md`; never pass `model: opus`. Keep these pins on every `/agent-kit` re-run. Resuming an agent that was started on `fable` or a 5.6 model counts as using it — spawn a fresh agent instead.
 
 **Kit guard**: kit-owned files are read-only for agents (`_kit/kit-guard.sh` hook);
 `bash .claude/skills/agent-kit/bin/emit.sh --check` reports edited kit files.

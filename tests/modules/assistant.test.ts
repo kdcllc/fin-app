@@ -119,7 +119,6 @@ function moduleOf(id: string, a: ModuleAssistant): AppModule {
     id,
     navGroup: { label: id, after: "Data" },
     pages: [],
-    isActive: async () => true,
     assistant: a,
   };
 }

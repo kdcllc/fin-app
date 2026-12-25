@@ -1,7 +1,10 @@
-/** Receipts tab: filters, Add Receipts, the receipt grid and the selected receipt's detail. */
+/**
+ * Receipts tab: filters, Add Receipts and the receipt grid. Clicking a receipt (or its Edit
+ * button) opens its detail in a dialog over the grid, so a long year list needs no scrolling.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Plus } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import {
   suggestPageRegions,
   type Business,
@@ -12,6 +15,7 @@ import {
 import {
   Button,
   DataTable,
+  Dialog,
   EmptyState,
   InlineAlert,
   Money,
@@ -62,6 +66,8 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
   const [linkFilter, setLinkFilter] = useState<LinkFilter>("all");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  // The receipt open in the detail dialog (null: closed). Selecting a row opens it.
+  const [editingId, setEditingId] = useState<number | null>(null);
   /** A multi-page PDF waiting for the person to say where each receipt starts. */
   const [splitting, setSplitting] = useState<{
     scan: ReceiptScan;
@@ -263,9 +269,29 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
         </span>
       ),
     },
+    {
+      id: "edit",
+      header: <span className="ui-visually-hidden">Actions</span>,
+      width: "sm",
+      align: "end",
+      cell: (r) => (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Edit receipt ${receiptLabel(r)}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedId(r.id);
+            setEditingId(r.id);
+          }}
+        >
+          <Pencil size={14} aria-hidden="true" /> Edit
+        </Button>
+      ),
+    },
   ];
 
-  const selected = rows?.find((r) => r.id === selectedId) ?? null;
+  const editing = rows?.find((r) => r.id === editingId) ?? null;
 
   return (
     <div className="receipts-tab">
@@ -361,23 +387,45 @@ export function ReceiptsTab({ repos, businesses, version, onOpenPage }: Props) {
             getRowId={(r) => String(r.id)}
             zebra
             selectedId={selectedId === null ? null : String(selectedId)}
-            onSelect={(id) => setSelectedId(Number(id))}
+            onSelect={(id) => {
+              setSelectedId(Number(id));
+              setEditingId(Number(id));
+            }}
             emptyState={<p className="receipts-muted">No receipts match these filters.</p>}
           />
-          {selected !== null && (
-            <ReceiptDetail
-              key={selected.id}
-              repos={repos}
-              receipt={selected}
-              businesses={businesses}
-              onChanged={async (message) => {
-                if (message) setStatus(message);
-                reload();
-              }}
-              onOpenPage={onOpenPage}
-              onSplit={(r) => void splitReceipt(r)}
-            />
-          )}
+          <Dialog
+            open={editing !== null}
+            title={editing === null ? "Receipt" : receiptLabel(editing)}
+            className="receipts-dialog"
+            onClose={() => setEditingId(null)}
+            footer={
+              <Button variant="ghost" onClick={() => setEditingId(null)}>
+                Close
+              </Button>
+            }
+          >
+            {editing !== null && (
+              <ReceiptDetail
+                key={editing.id}
+                repos={repos}
+                receipt={editing}
+                businesses={businesses}
+                inDialog
+                onChanged={async (message) => {
+                  if (message) setStatus(message);
+                  reload();
+                }}
+                onOpenPage={(...args: Parameters<OpenPage>) => {
+                  setEditingId(null);
+                  onOpenPage(...args);
+                }}
+                onSplit={(r) => {
+                  setEditingId(null);
+                  void splitReceipt(r);
+                }}
+              />
+            )}
+          </Dialog>
         </>
       )}
     </div>

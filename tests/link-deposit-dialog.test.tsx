@@ -19,7 +19,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { LinkDepositDialog } from "../src/pages/business/LinkDepositDialog";
+import { LinkDepositDialog } from "../src/modules/business/pages/LinkDepositDialog";
 
 let t: TestDb;
 let repos: Repositories;

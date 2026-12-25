@@ -55,7 +55,7 @@ describe("metal products schema (migration 0038)", () => {
     );
   }
 
-  it("creates the table and index with the twelve columns in order", async () => {
+  it("creates the table and index with the fifteen columns in order (0038 + 0046)", async () => {
     const names = (
       await t.db.select<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
     ).map((r) => r.name);
@@ -80,6 +80,9 @@ describe("metal products schema (migration 0038)", () => {
       "mint",
       "country",
       "year",
+      "premium_kind",
+      "premium_amount",
+      "price_url",
     ]);
   });
 
