@@ -325,32 +325,22 @@ const MODULE_TABLES = [
   "privacy_sightings",
 ];
 
-/** Repository keys of the module repositories (those excluded read core tables). */
-const MODULE_REPO_KEYS = [
-  "businessFinance",
-  "invoices",
-  "invoicePayments",
-  "estimates",
-  "recurringSchedules",
-  "timeLog",
-  "collections",
-  "businessReports",
-  "donations",
-  "investmentAccounts",
-  "lots",
-  "contributionLimits",
-  "retirementTags",
-  "metalProducts",
-  "privacyMembers",
-  "privacySettings",
-  "privacyLetters",
-  "privacyImports",
-  "privacyReplies",
-  "privacyOutlook",
-  "privacySightings",
-  "privacyCatalog",
-  "privacyData",
-];
+/**
+ * Repository keys of the module repositories, derived from `src/core/index.ts`: the factories
+ * imported from the module folders, then the `createRepositories` keys that call one of them
+ * (`businesses` and `outlook` read core tables).
+ */
+const INDEX_SRC = readFileSync(join(SRC, "core/index.ts"), "utf8");
+const MODULE_FACTORIES = new Set(
+  [...INDEX_SRC.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/(?:business|investments|privacy)\//g)]
+    .flatMap((m) => m[1].split(","))
+    .map((name) => name.trim().replace(/^type\s+/, ""))
+    .filter((name) => /^create\w+$/.test(name)),
+);
+const MODULE_REPO_KEYS = [...INDEX_SRC.matchAll(/^\s+(\w+): (create\w+)\(/gm)]
+  .filter((m) => MODULE_FACTORIES.has(m[2]))
+  .map((m) => m[1])
+  .filter((key) => key !== "businesses" && key !== "outlook");
 
 const ALLOW_LIST = [
   "core/repositories/ledger.ts",
@@ -392,6 +382,12 @@ const IMPORTER_RE =
   /^core\/(gnucash-full-import|gnucash-import|quickbooks-import|statement-import|import-review|import-archive)\.ts$|^core\/repositories\/quickbooks\.ts$|^core\/pdf-import\//;
 
 describe("guard scan", () => {
+  it("derives the module repository keys from core/index.ts", () => {
+    expect(MODULE_REPO_KEYS).toHaveLength(23);
+    expect(MODULE_REPO_KEYS).toEqual(expect.arrayContaining(["invoices", "lots", "privacyData"]));
+    expect(MODULE_REPO_KEYS).not.toContain("businesses");
+  });
+
   it("detects each kind of coupling", () => {
     expect(couplings("db.execute('UPDATE lots SET x = 1')")).toEqual(["a"]);
     expect(couplings("const t = 'privacy_outlook';")).toEqual(["b"]);
