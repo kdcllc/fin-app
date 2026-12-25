@@ -5,16 +5,20 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, EmptyState, InlineAlert, Money, PageHeader } from "../../components";
 import {
+  DEALER_PRICE_STALE_DAYS,
   formatFineness,
   formatOunces,
+  isPriceOutOfDate,
   localToday,
   metalsOverview,
+  priceAgeText,
   type Commodity,
   type Metal,
   type MetalLocation,
   type MetalProduct,
   type MetalsOverview,
   type MetalTotals,
+  type Price,
   type PriceFreshness,
 } from "../../core";
 import { useBookReadOnly } from "../../book-access";
@@ -43,23 +47,31 @@ import { MetalPriceDialog } from "./MetalPriceDialog";
 import { MetalLocationDialog, type MetalLocationMode } from "./MetalLocationDialog";
 import { MetalLotsTable } from "./MetalLotsTable";
 import { MetalProductDialog, type MetalProductMode } from "./MetalProductDialog";
+
+/** "APMEX, 3 days ago" or "today": where a typed price came from and how old it is. */
+function ownPriceNote(price: Price, today: string): string {
+  const age = priceAgeText(price, today);
+  return price.dealer ? `${price.dealer}, ${age}` : age;
+}
 import { MoveMetalDialog } from "./MoveMetalDialog";
 import { SellDialog } from "./SellDialog";
 import { SpotPriceDialog } from "./SpotPriceDialog";
 
 type DialogState =
   | { kind: "product"; mode: MetalProductMode }
-  | { kind: "buy"; holdingId: number | null }
+  | { kind: "buy"; holdingId: number | null; commodityId?: number }
   | { kind: "move"; holdingId: number }
   | { kind: "sell"; holdingId: number }
   | { kind: "spot"; metal: Metal }
-  | { kind: "price"; commodity: Commodity }
+  | { kind: "price"; commodity: Commodity; product: MetalProduct | null }
   | { kind: "location"; mode: MetalLocationMode }
   | null;
 
 interface ProductRow {
   commodity: Commodity;
   product: MetalProduct;
+  /** The product's latest own price on or before today, or null. */
+  price: Price | null;
 }
 
 const QUICK_LOCATIONS = ["Home safe", "Bank box", "Depository"] as const;
@@ -108,10 +120,19 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
       try {
         const data = await metalsOverview(repos, { today: localToday() });
         const commodities = await repos.commodities.list({ includeArchived: true });
-        const rows = (await repos.metalProducts.list()).flatMap((product) => {
-          const commodity = commodities.find((c) => c.id === product.commodity_id);
-          return commodity === undefined ? [] : [{ commodity, product }];
-        });
+        const today = localToday();
+        const rows = await Promise.all(
+          (await repos.metalProducts.list()).flatMap((product) => {
+            const commodity = commodities.find((c) => c.id === product.commodity_id);
+            return commodity === undefined
+              ? []
+              : [
+                  repos.prices
+                    .latest(commodity.id, today)
+                    .then((price) => ({ commodity, product, price })),
+                ];
+          }),
+        );
         if (cancelled) return;
         setOverview(data);
         setProducts(rows);
@@ -167,6 +188,7 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
     (overview?.byMetal ?? []).reduce((n, m) => n + pick(m), 0);
   const noLocations = overview !== null && overview.locations.length === 0;
   const productOf = (commodityId: number) => products.find((p) => p.commodity.id === commodityId);
+  const today = localToday();
 
   return (
     <section className="page investments-page metals-page">
@@ -187,7 +209,7 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
               Add product
             </Button>
             <Button variant="secondary" onClick={() => setDialog({ kind: "buy", holdingId: null })}>
-              Buy
+              Record purchase
             </Button>
             <Button
               variant="secondary"
@@ -428,9 +450,24 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                             )}
                           </td>
                           <td className="investments-num">
-                            {p.ownPrice === null
-                              ? "—"
-                              : `$${formatScaled(p.ownPrice.price, p.commodity.price_scale, 2)}`}
+                            {p.ownPrice === null ? (
+                              "—"
+                            ) : (
+                              <>
+                                {`$${formatScaled(p.ownPrice.price, p.commodity.price_scale, 2)}`}
+                                <span className="investments-note metals-price-age">
+                                  {ownPriceNote(p.ownPrice, today)}
+                                </span>
+                                {isPriceOutOfDate(p.ownPrice, today) && (
+                                  <span
+                                    className="investments-badge"
+                                    title={`Older than ${DEALER_PRICE_STALE_DAYS} days: use Check price to update it.`}
+                                  >
+                                    Old
+                                  </span>
+                                )}
+                              </>
+                            )}
                           </td>
                           <td className="investments-num">
                             {p.valueCents === null ? (
@@ -439,7 +476,11 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                               <>
                                 <Money cents={p.valueCents} tone="none" />{" "}
                                 <span className="investments-note">
-                                  {p.valuation === "price" ? "at your price" : "at melt"}
+                                  {p.valuation === "price"
+                                    ? "at your price"
+                                    : p.valuation === "premium"
+                                      ? "at spot + premium"
+                                      : "at melt"}
                                 </span>
                               </>
                             )}
@@ -480,10 +521,16 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                aria-label={`Your price for ${name}`}
-                                onClick={() => setDialog({ kind: "price", commodity: p.commodity })}
+                                aria-label={`Check price for ${name}`}
+                                onClick={() =>
+                                  setDialog({
+                                    kind: "price",
+                                    commodity: p.commodity,
+                                    product: p.product,
+                                  })
+                                }
                               >
-                                Your price
+                                Check price
                               </Button>
                             )}
                             {p.product !== null && (
@@ -552,13 +599,18 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
               <thead>
                 <tr>
                   <th scope="col">Name</th>
-                  <th scope="col">Metal</th>
-                  <th scope="col">Form</th>
+                  <th scope="col">Type</th>
                   <th scope="col" className="investments-num">
                     Fineness
                   </th>
                   <th scope="col" className="investments-num">
                     Fine weight
+                  </th>
+                  <th scope="col" className="investments-num">
+                    Held
+                  </th>
+                  <th scope="col" className="investments-num">
+                    Your price
                   </th>
                   <th scope="col">Value by</th>
                   <th scope="col">
@@ -567,7 +619,10 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                 </tr>
               </thead>
               <tbody>
-                {products.map(({ commodity, product }) => {
+                {products.map(({ commodity, product, price }) => {
+                  const held = (overview?.positions ?? [])
+                    .filter((p) => p.commodity.id === commodity.id)
+                    .reduce((sum, p) => sum + p.quantity, 0);
                   const origin = [
                     product.series,
                     product.mint,
@@ -585,14 +640,50 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                           <span className="metals-origin">{origin.join(" · ")}</span>
                         )}
                       </td>
-                      <td>{METAL_LABELS[product.metal]}</td>
-                      <td>{FORM_LABELS[product.form]}</td>
+                      <td>{`${METAL_LABELS[product.metal]} ${FORM_LABELS[product.form].toLowerCase()}`}</td>
                       <td className="investments-num">{formatFineness(product.fineness_ppm)}</td>
                       <td className="investments-num">
                         {formatWeight(product.fine_weight, product.weight_unit)}
                       </td>
+                      <td className="investments-num">
+                        {held === 0 ? (
+                          <span className="investments-note">None recorded</span>
+                        ) : (
+                          formatScaled(held, commodity.quantity_scale)
+                        )}
+                      </td>
+                      <td className="investments-num">
+                        {price === null ? (
+                          "—"
+                        ) : (
+                          <>
+                            {`$${formatScaled(price.price, commodity.price_scale, 2)}`}
+                            <span className="investments-note metals-price-age">
+                              {ownPriceNote(price, today)}
+                            </span>
+                          </>
+                        )}
+                      </td>
                       <td>{VALUE_BY_LABELS[product.value_by]}</td>
-                      <td>
+                      <td className="metals-actions">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Record purchase of ${commodity.name}`}
+                          onClick={() =>
+                            setDialog({ kind: "buy", holdingId: null, commodityId: commodity.id })
+                          }
+                        >
+                          Record purchase
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Check price for ${commodity.name} (product)`}
+                          onClick={() => setDialog({ kind: "price", commodity, product })}
+                        >
+                          Check price
+                        </Button>
                         <Button
                           size="sm"
                           variant="ghost"
@@ -705,6 +796,7 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
         <MetalBuyDialog
           repos={repos}
           holdingAccountId={dialog.holdingId}
+          commodityId={dialog.commodityId ?? null}
           onClose={() => setDialog(null)}
           onSaved={done}
         />
@@ -738,6 +830,7 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
         <MetalPriceDialog
           repos={repos}
           commodity={dialog.commodity}
+          product={dialog.product}
           onClose={() => setDialog(null)}
           onSaved={done}
         />

@@ -262,7 +262,7 @@ describe("app shell acceptance behavior", () => {
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     const labels = screen
       .getByRole("navigation", { name: "Main" })
-      .querySelectorAll(".sidebar__nav button");
+      .querySelectorAll(".sidebar__nav .nav-item, .sidebar__footer .nav-item");
     expect(
       Array.from(labels)
         .map((b) => b.textContent)

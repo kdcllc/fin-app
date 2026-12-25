@@ -28,6 +28,7 @@ import {
   type Metal,
   type MetalForm,
   type MetalProduct,
+  type MetalPremiumKind,
   type MetalProductInput,
   type MetalValueBy,
   type WeightUnit,
@@ -101,6 +102,11 @@ export interface MetalDetailsInput {
   country?: string | null;
   /** A blank year is saved as null. */
   year?: number | null;
+  /** Spot + premium: kind and amount together (cents per piece, or basis points of melt). */
+  premiumKind?: MetalPremiumKind | null;
+  premiumAmount?: number | null;
+  /** An https link to the product at a dealer ("Check price"). */
+  priceUrl?: string | null;
 }
 
 export interface MetalProductCreateInput extends MetalDetailsInput {
@@ -128,6 +134,9 @@ function productInput(d: MetalDetailsInput): MetalProductInput {
     mint: d.mint,
     country: d.country,
     year: d.year ?? null,
+    premium_kind: d.premiumKind ?? null,
+    premium_amount: d.premiumAmount ?? null,
+    price_url: d.priceUrl ?? null,
   };
 }
 
@@ -220,6 +229,10 @@ export async function updateMetalProduct(
       mint: patch.mint !== undefined ? patch.mint : current.mint,
       country: patch.country !== undefined ? patch.country : current.country,
       year: patch.year !== undefined ? patch.year : current.year,
+      premiumKind: patch.premiumKind !== undefined ? patch.premiumKind : current.premium_kind,
+      premiumAmount:
+        patch.premiumAmount !== undefined ? patch.premiumAmount : current.premium_amount,
+      priceUrl: patch.priceUrl !== undefined ? patch.priceUrl : current.price_url,
     };
     const product = await tx.metalProducts.set(commodityId, productInput(merged));
     await ensureMetalSpot(tx, merged.metal);
@@ -597,7 +610,7 @@ export interface MetalPosition {
   fineOunces: Fraction;
   meltCents: number | null;
   valueCents: number | null;
-  valuation: "melt" | "price" | null;
+  valuation: "melt" | "price" | "premium" | null;
   /** The product's own latest price, shown even when valued by melt. */
   ownPrice: Price | null;
   costBasisCents: number;

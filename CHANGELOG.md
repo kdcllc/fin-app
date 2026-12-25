@@ -3,6 +3,27 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.45.0] - 2026-12-24
+
+### What's new
+
+- **A Dashboard you can arrange.** The Dashboard opens with the figures that matter at a glance: **Cash available**, **Credit cards owed**, **Spent so far** and **Income so far** compared with the same days last month, and **Overdue bills**. Below them are **Bills to pay**, **Where the money went** (your top spending categories), **Recurring bills** for the month with how many are paid, and the cards of your modules. Click **Customize** to drag widgets by their bar or use their arrows, make them wider or narrower, hide them, or **Reset to default**. Your layout is saved on this computer. A month stepper replaces the year, month and tolerance boxes; the recurring bills setup sits in a section at the bottom.
+- **Bills to pay.** The Bills Grid, Payments and the Dashboard list overdue bills of any year and bills due in the next 14 days, including recurring bills with no matching payment yet, with what is left to pay. **Open bill** or **Find payment** opens the bill (switching the grid to its year), and **Record payment** opens the payment form with the payee and amount filled in. Grid cells with an overdue bill are tinted red.
+- **Metals valued by spot + premium.** In **Edit product**, **Value by** has a third choice, **Spot + premium**: melt value plus a premium you set, in dollars per piece or a percent of melt, so the value follows the live spot price. A negative premium gives what a dealer would pay you.
+- **Check price at a dealer.** **Check price** on a metal product opens APMEX or JM Bullion's search, or the dealer link you saved for the product, in your browser. The price you type is saved with the dealer's name and date, and **Your price** shows where it came from and how old it is, marked **Old** after 7 days. fin-app never reads a dealer's site itself.
+- **Record a metal purchase from its product.** Each row under **Products** on Metals shows the pieces you hold and your latest price, with **Record purchase** (enter what you paid) and **Check price**. The header button is now **Record purchase**, and it tells you when a location or product has to be added first.
+
+### Improvements
+
+- **A shorter sidebar.** Sidebar groups open and close; Overview and Books start open, the group of the page you are on always opens, and your choice is remembered. **Help** and **Settings** stay at the bottom without scrolling.
+- **Clearer reconciled transactions.** A transaction that is reconciled in another account now shows a lock in the register, and **Delete** says right away which account it is reconciled in instead of failing after you confirm.
+- **Overdue means overdue.** On the Dashboard, a recurring bill due later this month counts as due, not overdue.
+- **The metal product dialog scrolls in one place,** with its scrollbar beside the fields instead of over them.
+
+### Upgrade note
+
+- Opening a book in 0.45.0 updates it so metal products can be valued by spot + premium and keep a dealer link, and typed prices can keep the dealer's name. Your products and prices stay as they were. An older version of fin-app opens a book updated by 0.45.0 read-only.
+
 ## [0.44.0] - 2026-12-24
 
 ### What's new

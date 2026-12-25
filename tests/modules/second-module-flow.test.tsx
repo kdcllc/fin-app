@@ -179,6 +179,7 @@ const groupLabels = () =>
 const navButtons = (group: string) =>
   within(within(nav()).getByRole("group", { name: group }))
     .getAllByRole("button")
+    .filter((b) => !b.classList.contains("nav-group__toggle"))
     .map((b) => b.textContent);
 const navButton = (name: string) => within(nav()).getByRole("button", { name });
 

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   METALS,
   METAL_FORMS,
+  METAL_PREMIUM_KINDS,
   METAL_VALUE_BY,
   SPOT_SYMBOLS,
   ValidationError,
@@ -24,8 +25,9 @@ const gram = (w: number) => ({ weight_unit: "gram" as const, fine_weight: w });
 
 describe("metal lists", () => {
   it("equal the migration CHECK lists, in order", () => {
+    // metal_products is defined last by migration 0046 (value_by gained 'premium').
     const sql = readFileSync(
-      resolve(__dirname, "../../src-tauri/migrations/0038_metal_products.sql"),
+      resolve(__dirname, "../../src-tauri/migrations/0046_metal_premium_and_dealer.sql"),
       "utf8",
     );
     const list = (col: string) => {
@@ -36,6 +38,10 @@ describe("metal lists", () => {
     expect([...METAL_FORMS]).toEqual(list("form"));
     expect([...WEIGHT_UNITS]).toEqual(list("weight_unit"));
     expect([...METAL_VALUE_BY]).toEqual(list("value_by"));
+    const kinds = /premium_kind IN \(([^)]*)\)/.exec(sql)![1];
+    expect([...METAL_PREMIUM_KINDS]).toEqual(
+      kinds.split(",").map((s) => s.trim().replace(/'/g, "")),
+    );
   });
 
   it("maps spot symbols both ways", () => {

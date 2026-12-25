@@ -1,10 +1,15 @@
-/** Grouped, collapsible main navigation. */
-import type { ReactNode } from "react";
-import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
+/**
+ * Grouped, collapsible main navigation. Each group is a disclosure: Overview and Books start
+ * open, the rest stay closed until clicked; the group of the current page always opens. Help,
+ * Settings and the shared-book footer sit outside the scrolling list so they never scroll away.
+ */
+import { useState, type ReactNode } from "react";
+import { ChevronRight, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { IconButton } from "../components";
 import type { BookMode } from "../settings";
 import type { PageDef, PageId } from "./pages";
 import { pageDef, sidebarGroups } from "./page-registry";
+import { readOpenGroups, writeOpenGroups } from "./sidebar-state";
 
 export interface SidebarProps {
   activePageId: PageId | null;
@@ -20,6 +25,10 @@ export interface SidebarProps {
 }
 
 const NO_MODULES: ReadonlySet<string> = new Set();
+
+function groupId(label: string): string {
+  return `nav-group-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+}
 
 interface NavItemProps {
   page: PageDef;
@@ -57,6 +66,32 @@ export function Sidebar({
   footer = null,
 }: SidebarProps) {
   const bottomPages = [pageDef("help"), pageDef("settings")];
+  const groups = sidebarGroups(activeModuleIds);
+  const groupOf = (id: PageId | null) =>
+    id === null ? null : (groups.find((g) => g.pages.some((p) => p.id === id))?.label ?? null);
+
+  const [open, setOpen] = useState<Set<string>>(() => {
+    const initial = readOpenGroups();
+    const g = groupOf(activePageId);
+    if (g !== null) initial.add(g);
+    return initial;
+  });
+  // Opening a page (palette, tab, link) reveals its group; this is not saved as a choice.
+  const [seenActive, setSeenActive] = useState(activePageId);
+  if (activePageId !== seenActive) {
+    setSeenActive(activePageId);
+    const g = groupOf(activePageId);
+    if (g !== null && !open.has(g)) setOpen(new Set(open).add(g));
+  }
+
+  function toggleGroup(label: string) {
+    const next = new Set(open);
+    if (next.has(label)) next.delete(label);
+    else next.add(label);
+    setOpen(next);
+    writeOpenGroups(next);
+  }
+
   return (
     // The whole sidebar is the primary navigation landmark (not a complementary <aside>), so
     // the Search entry point sits inside it alongside the page links.
@@ -98,32 +133,56 @@ export function Sidebar({
         )}
       </button>
       <div className="sidebar__nav">
-        {sidebarGroups(activeModuleIds).map(({ label: group, pages }) => (
-          <div key={group} className="nav-group" role="group" aria-label={group}>
-            {collapsed ? null : <div className="nav-group__title">{group}</div>}
-            {pages.map((p) => (
-              <NavItem
-                key={p.id}
-                page={p}
-                active={p.id === activePageId}
-                collapsed={collapsed}
-                onSelect={onSelectPage}
-              />
-            ))}
-          </div>
+        {groups.map(({ label: group, pages }) => {
+          // Icon-only mode has no group titles to click, so every icon stays visible there.
+          const isOpen = collapsed || open.has(group);
+          const id = groupId(group);
+          const holdsActive = pages.some((p) => p.id === activePageId);
+          return (
+            <div key={group} className="nav-group" role="group" aria-label={group}>
+              {collapsed ? null : (
+                <button
+                  type="button"
+                  className="nav-group__toggle"
+                  aria-expanded={isOpen}
+                  aria-controls={id}
+                  aria-label={`${group} section`}
+                  data-holds-active={(holdsActive && !isOpen) || undefined}
+                  onClick={() => toggleGroup(group)}
+                >
+                  <span className="nav-group__title">{group}</span>
+                  {holdsActive && !isOpen ? (
+                    <span className="nav-group__active-dot" aria-hidden={true} />
+                  ) : null}
+                  <ChevronRight className="nav-group__chevron" size={14} aria-hidden={true} />
+                </button>
+              )}
+              <div id={id} className="nav-group__items" hidden={!isOpen}>
+                {pages.map((p) => (
+                  <NavItem
+                    key={p.id}
+                    page={p}
+                    active={p.id === activePageId}
+                    collapsed={collapsed}
+                    onSelect={onSelectPage}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="sidebar__footer">
+        {footer}
+        {bottomPages.map((p) => (
+          <NavItem
+            key={p.id}
+            page={p}
+            active={p.id === activePageId}
+            collapsed={collapsed}
+            onSelect={onSelectPage}
+          />
         ))}
-        <div className="nav-group nav-group--bottom">
-          {footer}
-          {bottomPages.map((p) => (
-            <NavItem
-              key={p.id}
-              page={p}
-              active={p.id === activePageId}
-              collapsed={collapsed}
-              onSelect={onSelectPage}
-            />
-          ))}
-        </div>
       </div>
     </nav>
   );

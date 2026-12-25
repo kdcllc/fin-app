@@ -25,6 +25,8 @@ export interface MetalBuyDialogProps {
   holdingAccountId?: number | null;
   /** Preselects a location. */
   locationId?: number | null;
+  /** Preselects a product (from its row in Products). */
+  commodityId?: number | null;
   onClose: () => void;
   onSaved: (message: string) => void;
 }
@@ -52,6 +54,7 @@ export function MetalBuyDialog({
   repos,
   holdingAccountId,
   locationId,
+  commodityId = null,
   onClose,
   onSaved,
 }: MetalBuyDialogProps) {
@@ -106,9 +109,11 @@ export function MetalBuyDialog({
             ? cur
             : holding?.commodity_id != null
               ? String(holding.commodity_id)
-              : products.length > 0
-                ? String(products[0].commodity.id)
-                : "",
+              : commodityId !== null && products.some((p) => p.commodity.id === commodityId)
+                ? String(commodityId)
+                : products.length > 0
+                  ? String(products[0].commodity.id)
+                  : "",
         );
         setPlaceId((cur) =>
           cur !== ""
@@ -126,7 +131,7 @@ export function MetalBuyDialog({
     return () => {
       cancelled = true;
     };
-  }, [repos, holdingAccountId]);
+  }, [repos, holdingAccountId, commodityId]);
 
   const choice = loaded?.products.find((p) => String(p.commodity.id) === productId);
   const metal = choice?.product.metal;
@@ -247,6 +252,17 @@ export function MetalBuyDialog({
       }
     >
       <div className="investments-form">
+        {loaded !== null && loaded.places.length === 0 && (
+          <p className="investments-error" role="alert">
+            Add a location first: close this, click Add location on Metals (a home safe, a bank box
+            or a depository), then record the purchase.
+          </p>
+        )}
+        {loaded !== null && loaded.products.length === 0 && (
+          <p className="investments-error" role="alert">
+            Add a product first: close this and click Add product on Metals.
+          </p>
+        )}
         <Field label="Date" required>
           <DateInput value={date} onChange={setDate} />
         </Field>

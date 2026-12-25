@@ -4,9 +4,14 @@ import { ForeignKeyViolationError, ValidationError } from "../errors";
 import {
   METALS,
   METAL_FORMS,
+  METAL_PREMIUM_KINDS,
   METAL_VALUE_BY,
+  PREMIUM_PERCENT_MAX_BP,
+  PREMIUM_PERCENT_MIN_BP,
+  PREMIUM_PER_PIECE_LIMIT_CENTS,
   WEIGHT_UNITS,
   metalOfSpotSymbol,
+  type MetalPremiumKind,
   type MetalProduct,
   type MetalProductInput,
 } from "../metal-types";
@@ -20,7 +25,58 @@ export interface MetalProductsRepo {
 }
 
 const COLUMNS =
-  "commodity_id, metal, form, fineness_ppm, weight_unit, fine_weight, gross_weight, value_by, series, mint, country, year";
+  "commodity_id, metal, form, fineness_ppm, weight_unit, fine_weight, gross_weight, value_by, series, mint, country, year, premium_kind, premium_amount, price_url";
+
+/** Validate the premium pair; both null, or a known kind with an amount in its range. */
+function premium(
+  input: MetalProductInput,
+  valueBy: string,
+): { kind: MetalPremiumKind | null; amount: number | null } {
+  const kind = input.premium_kind ?? null;
+  const amount = input.premium_amount ?? null;
+  if (kind === null && amount === null) {
+    if (valueBy === "premium") {
+      throw new ValidationError("Valuing by spot plus premium needs a premium.");
+    }
+    return { kind: null, amount: null };
+  }
+  if (kind === null || amount === null) {
+    throw new ValidationError("A premium needs both its kind and its amount.");
+  }
+  if (!METAL_PREMIUM_KINDS.includes(kind)) {
+    throw new ValidationError(`Unknown premium kind: ${String(kind)}`);
+  }
+  if (!Number.isSafeInteger(amount)) {
+    throw new ValidationError("A premium must be a whole number.");
+  }
+  if (
+    kind === "per_piece" &&
+    (amount < -PREMIUM_PER_PIECE_LIMIT_CENTS || amount > PREMIUM_PER_PIECE_LIMIT_CENTS)
+  ) {
+    throw new ValidationError("A premium per piece can be at most $1,000,000 either way.");
+  }
+  if (kind === "percent" && (amount < PREMIUM_PERCENT_MIN_BP || amount > PREMIUM_PERCENT_MAX_BP)) {
+    throw new ValidationError("A premium percent must be from -100% to 1000%.");
+  }
+  return { kind, amount };
+}
+
+/** An https link of at most 500 characters, or null for a blank one. */
+function priceUrl(value: string | null | undefined): string | null {
+  const t = value?.trim() ?? "";
+  if (t === "") return null;
+  let url: URL;
+  try {
+    url = new URL(t);
+  } catch {
+    throw new ValidationError("A dealer link must be a full https:// address.");
+  }
+  if (url.protocol !== "https:" || !t.toLowerCase().startsWith("https://")) {
+    throw new ValidationError("A dealer link must start with https://.");
+  }
+  if (t.length > 500) throw new ValidationError("A dealer link can be at most 500 characters.");
+  return t;
+}
 
 function text(value: string | null | undefined, label: string): string | null {
   if (value === undefined || value === null) return null;
@@ -86,6 +142,8 @@ export function createMetalProductsRepo(db: Database): MetalProductsRepo {
       if (year !== null && (!Number.isInteger(year) || year < 1000 || year > 9999)) {
         throw new ValidationError("Year must be a whole number from 1000 to 9999.");
       }
+      const prem = premium(input, valueBy);
+      const url = priceUrl(input.price_url);
 
       return db.transaction(async (tx) => {
         const commodities = await tx.select<{
@@ -123,10 +181,13 @@ export function createMetalProductsRepo(db: Database): MetalProductsRepo {
           mint,
           country,
           year,
+          prem.kind,
+          prem.amount,
+          url,
         ];
         await tx.execute(
           `INSERT INTO metal_products (${COLUMNS})
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(commodity_id) DO UPDATE SET
              metal = excluded.metal,
              form = excluded.form,
@@ -138,7 +199,10 @@ export function createMetalProductsRepo(db: Database): MetalProductsRepo {
              series = excluded.series,
              mint = excluded.mint,
              country = excluded.country,
-             year = excluded.year`,
+             year = excluded.year,
+             premium_kind = excluded.premium_kind,
+             premium_amount = excluded.premium_amount,
+             price_url = excluded.price_url`,
           params,
         );
         const row = await getWith(tx, commodityId);

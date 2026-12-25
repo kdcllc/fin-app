@@ -141,6 +141,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0044_privacy_members_no_guardian.sql"),
     ),
     (45, include_str!("../migrations/0045_privacy_catalog.sql")),
+    (
+        46,
+        include_str!("../migrations/0046_metal_premium_and_dealer.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1471,7 +1475,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0045).
+    /// Tables after all shipped migrations (0001–0046).
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1658,7 +1662,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 45, "latest migration should be version 45");
+        assert_eq!(LATEST_VERSION, 46, "latest migration should be version 46");
         assert_eq!(table_names(&conn), EXPECTED_TABLES);
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
@@ -2862,11 +2866,86 @@ mod tests {
     }
 
     #[test]
+    fn migration_46_adds_metal_premium_and_dealer_and_keeps_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..45]).unwrap();
+        // Invented sample rows written before the migration.
+        conn.execute_batch(
+            "INSERT INTO commodities (id, kind, symbol, name) VALUES
+               (700, 'metal', 'SGC1', 'Sample Gold Coin 1 oz'),
+               (701, 'metal', 'SSB10', 'Sample Silver Bar 10 oz');
+             INSERT INTO metal_products
+               (commodity_id, metal, form, fineness_ppm, weight_unit, fine_weight, value_by, year)
+               VALUES (700, 'gold', 'coin', 916700, 'troy_oz', 1000000, 'price', 2021),
+                      (701, 'silver', 'bar', 999000, 'troy_oz', 10000000, 'melt', NULL);
+             INSERT INTO prices (commodity_id, date, price, source)
+               VALUES (700, '2026-03-01', 123456, 'manual');",
+        )
+        .unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
+        assert!(index_names(&conn).contains(&"idx_metal_products_metal".to_string()));
+
+        let kept: Vec<(i64, String, Option<i64>)> = conn
+            .prepare(
+                "SELECT commodity_id, value_by, year FROM metal_products ORDER BY commodity_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            kept,
+            vec![
+                (700, "price".to_string(), Some(2021)),
+                (701, "melt".to_string(), None)
+            ]
+        );
+        let dealer: Option<String> = conn
+            .query_row(
+                "SELECT dealer FROM prices WHERE commodity_id = 700",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dealer, None);
+
+        let set = |sql: &str| conn.execute(sql, []);
+        // Premium needs a kind and an amount, in range for its kind.
+        assert!(
+            set("UPDATE metal_products SET value_by = 'premium' WHERE commodity_id = 701").is_err()
+        );
+        assert!(
+            set("UPDATE metal_products SET premium_kind = 'percent' WHERE commodity_id = 701")
+                .is_err()
+        );
+        assert!(set("UPDATE metal_products SET premium_kind = 'percent', premium_amount = 100001 WHERE commodity_id = 701").is_err());
+        assert!(set("UPDATE metal_products SET premium_kind = 'bogus', premium_amount = 5 WHERE commodity_id = 701").is_err());
+        set("UPDATE metal_products SET value_by = 'premium', premium_kind = 'percent', premium_amount = 450 WHERE commodity_id = 701").unwrap();
+        set("UPDATE metal_products SET value_by = 'premium', premium_kind = 'per_piece', premium_amount = -2500 WHERE commodity_id = 700").unwrap();
+        // Dealer links are https only.
+        assert!(set("UPDATE metal_products SET price_url = 'http://dealer.example/p' WHERE commodity_id = 700").is_err());
+        set("UPDATE metal_products SET price_url = 'https://dealer.example/p/1' WHERE commodity_id = 700").unwrap();
+        // A price may name its dealer, at most 60 characters.
+        set("UPDATE prices SET dealer = 'Sample Dealer' WHERE commodity_id = 700").unwrap();
+        assert!(set(&format!(
+            "UPDATE prices SET dealer = '{}' WHERE commodity_id = 700",
+            "x".repeat(61)
+        ))
+        .is_err());
+
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    #[test]
     fn migration_39_adds_data_broker_tables() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 45);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
         let tables = table_names(&conn);
         for t in [
             "privacy_members",
@@ -3226,7 +3305,7 @@ mod tests {
         )
         .unwrap();
         apply_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 45);
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
 
         let rows: Vec<(i64, String)> = conn
             .prepare("SELECT id, consent FROM privacy_members ORDER BY id")

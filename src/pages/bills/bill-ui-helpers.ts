@@ -1,5 +1,5 @@
 /** Small shared helpers for the Bills UI (labels, dates, error text). No data access here. */
-import type { BillDocument, BillDocumentKind, BillStatus } from "../../core";
+import type { BillDocument, BillDocumentKind, BillStatus, DueBill } from "../../core";
 
 export const MONTH_NAMES_LONG = [
   "January",
@@ -91,4 +91,22 @@ export function guessBillKind(
   if (/pa(id|yment)|confirmation|receipt|autopay/i.test(name)) return "payment";
   if (/statement|bill|invoice/i.test(name)) return "statement";
   return fallback;
+}
+
+/** Whole days from `from` to `to` (ISO dates), without float money or time-zone drift. */
+export function daysBetween(from: string, to: string): number {
+  const day = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return Date.UTC(y, m - 1, d) / 86_400_000;
+  };
+  return Math.round(day(to) - day(from));
+}
+
+/** "3 days late", "Due today", "Due in 5 days". */
+export function dueText(bill: Pick<DueBill, "due_date">, today: string): string {
+  const days = daysBetween(today, bill.due_date);
+  if (days < 0) return `${-days} ${days === -1 ? "day" : "days"} late`;
+  if (days === 0) return "Due today";
+  if (days === 1) return "Due tomorrow";
+  return `Due in ${days} days`;
 }

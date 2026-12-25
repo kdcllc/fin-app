@@ -29,6 +29,7 @@ import {
   type BillStatus,
   type BillPayGrid,
   type BillPayGridCellPayment,
+  type DueBill,
   type Repositories,
 } from "../core";
 import { rewriteIndexes } from "../bill-library";
@@ -36,13 +37,40 @@ import { BackfillWizard } from "./bills/BackfillWizard";
 import { BillMonthPanel } from "./bills/BillMonthPanel";
 import { BillStatusMarker } from "./bills/BillStatusMarker";
 import { BillUploadDialog } from "./bills/BillUploadDialog";
+import { BillsToPay } from "./bills/BillsToPay";
 import { MatchAllView } from "./bills/BillMatching";
 import { NewFilesNotice } from "./bills/NewFilesNotice";
-import { STATUS_LABEL, periodOf, todayIso } from "./bills/bill-ui-helpers";
+import { STATUS_LABEL, centsToInputText, periodOf, todayIso } from "./bills/bill-ui-helpers";
+import { loadBillsToPay, useBillsToPay, type RecurringToPay } from "./bills/bills-to-pay-data";
+
+/** A bill to open when the page is opened from elsewhere (Payments "Bills to pay"). */
+export interface OpenBillParams {
+  billId: number;
+  payeeId: number;
+  payeeName?: string;
+  /** "YYYY-MM": the grid switches to its year. */
+  period: string;
+}
 
 interface BillsGridPageProps {
   repos: Repositories;
   initialYear?: number;
+  /** Page params; `openBill` opens that bill's dialog. */
+  params?: { openBill?: unknown } | null;
+}
+
+function openBillFromParams(params: BillsGridPageProps["params"]): OpenBillParams | null {
+  const raw = params?.openBill;
+  if (typeof raw !== "object" || raw === null) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.billId !== "number" || typeof o.payeeId !== "number") return null;
+  if (typeof o.period !== "string" || !/^\d{4}-\d{2}$/.test(o.period)) return null;
+  return {
+    billId: o.billId,
+    payeeId: o.payeeId,
+    period: o.period,
+    payeeName: typeof o.payeeName === "string" ? o.payeeName : undefined,
+  };
 }
 
 interface CellEditorState {
@@ -175,8 +203,13 @@ function billsOfMonth(
     );
 }
 
-export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
-  const [year, setYear] = useState<number>(initialYear ?? new Date().getFullYear());
+export function BillsGridPage({ repos, initialYear, params = null }: BillsGridPageProps) {
+  const initialOpen = openBillFromParams(params);
+  const [year, setYear] = useState<number>(
+    initialOpen
+      ? Number(initialOpen.period.slice(0, 4))
+      : (initialYear ?? new Date().getFullYear()),
+  );
   const [showAll, setShowAll] = useState<boolean>(readShowAll);
   const [statusFilter, setStatusFilter] = useState<Set<BillStatus>>(readStatusFilter);
   const [loadState, setLoadState] = useState<"loading" | "idle">("loading");
@@ -192,8 +225,26 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   /** Bill status per payee and month; stays empty when the repos have no bills repository. */
   const [statuses, setStatuses] = useState<Map<number, BillMonthStatus>>(new Map());
   const [billPanel, setBillPanel] = useState<
-    (SelectedCell & { billId?: number | null; payment?: BillPayGridCellPayment | null }) | null
-  >(null);
+    | (SelectedCell & {
+        billId?: number | null;
+        payment?: BillPayGridCellPayment | null;
+        payeeName?: string;
+      })
+    | null
+  >(() =>
+    initialOpen
+      ? {
+          payeeId: initialOpen.payeeId,
+          month: Number(initialOpen.period.slice(5, 7)),
+          billId: initialOpen.billId,
+          payeeName: initialOpen.payeeName,
+        }
+      : null,
+  );
+  /** Bumped after a bill change so "Bills to pay" loads again. */
+  const [toPayVersion, setToPayVersion] = useState(0);
+  const toPay = useBillsToPay(repos, toPayVersion);
+  const [seenParams, setSeenParams] = useState(params);
   /** The bill each linked payment (transaction id) belongs to. */
   const [billOfPayment, setBillOfPayment] = useState<Map<number, number>>(new Map());
   const [panelVersion, setPanelVersion] = useState(0);
@@ -202,6 +253,11 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   const [matchAllOpen, setMatchAllOpen] = useState(false);
   const [checkSignal, setCheckSignal] = useState(0);
   const billsRepo = (repos as { bills?: Repositories["bills"] }).bills;
+  if (params !== seenParams) {
+    setSeenParams(params);
+    const next = openBillFromParams(params);
+    if (next) openDueBill({ ...next, payee_name: next.payeeName });
+  }
 
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
@@ -246,10 +302,24 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
       const billStatuses = await refreshStatuses();
       let shown = nextGrid;
       if (!showAll) {
-        // A payee with a bill this year but no payments still gets a row (zero totals).
+        // A payee with a bill this year, or a recurring bill still to pay, but no payments
+        // still gets a row (zero totals).
         const have = new Set(nextGrid.rows.map((r) => r.payee_id));
+        const today = todayIso();
+        const recurringPayees =
+          Number(today.slice(0, 4)) === year
+            ? await loadBillsToPay(repos, today).then(
+                (d) =>
+                  [...d.overdue, ...d.soon]
+                    .filter((i) => i.kind === "recurring")
+                    .map((i) => i.payee_id),
+                () => [],
+              )
+            : [];
         const missing = new Set(
-          billStatuses.map((st) => st.payee_id).filter((id) => !have.has(id)),
+          [...billStatuses.map((st) => st.payee_id), ...recurringPayees].filter(
+            (id) => !have.has(id),
+          ),
         );
         if (missing.size > 0) {
           const extra = (await repos.payees.list())
@@ -483,7 +553,52 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
     setMatchAllOpen(false);
   }
 
+  /** Open a bill's dialog, switching the grid to the bill's year first. */
+  function openDueBill(bill: {
+    billId: number;
+    payeeId: number;
+    period: string;
+    payee_name?: string;
+  }) {
+    const billYear = Number(bill.period.slice(0, 4));
+    if (billYear !== year) {
+      setYear(billYear);
+      setSelectedCell(null);
+    }
+    setMatchAllOpen(false);
+    setBillPanel({
+      payeeId: bill.payeeId,
+      month: Number(bill.period.slice(5, 7)),
+      billId: bill.billId,
+      payeeName: bill.payee_name,
+    });
+  }
+
+  /** A recurring bill still to pay: open its cell with a payment ready to add. */
+  function recordRecurring(item: RecurringToPay) {
+    const itemYear = Number(item.period.slice(0, 4));
+    const month = Number(item.period.slice(5, 7));
+    if (itemYear !== year) changeYear(itemYear);
+    selectCell(item.payee_id, month);
+    const today = todayIso();
+    setNewPaymentState({
+      date: today.slice(0, 7) === item.period ? today : item.due_date,
+      amountText: centsToInputText(item.left_cents),
+      memo: "",
+    });
+  }
+
+  function openToPay(bill: DueBill) {
+    openDueBill({
+      billId: bill.bill_id,
+      payeeId: bill.payee_id,
+      period: bill.period,
+      payee_name: bill.payee_name,
+    });
+  }
+
   function billChanged() {
+    setToPayVersion((v) => v + 1);
     void refreshStatuses();
     // A payment recorded from the bill dialog also changes the grid's amounts.
     void refreshGrid();
@@ -494,9 +609,19 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
   }
 
   // Status chips: payees with a bill this year in a selected status; none selected shows all.
-  const matching = new Set(
-    [...statuses.values()].filter((st) => statusFilter.has(st.status)).map((st) => st.payee_id),
-  );
+  // Recurring bills still to pay in the grid's year, by payee and month.
+  const recurringByCell = new Map<string, RecurringToPay>();
+  for (const item of toPay === null ? [] : [...toPay.overdue, ...toPay.soon]) {
+    if (item.kind === "recurring" && item.period.startsWith(`${year}-`)) {
+      recurringByCell.set(`${item.payee_id}|${item.period}`, item);
+    }
+  }
+  const matching = new Set([
+    ...[...statuses.values()].filter((st) => statusFilter.has(st.status)).map((st) => st.payee_id),
+    ...[...recurringByCell.values()]
+      .filter((i) => statusFilter.has(i.overdue ? "overdue" : "due"))
+      .map((i) => i.payee_id),
+  ]);
   const filtering = Boolean(billsRepo) && statusFilter.size > 0;
   const rows =
     grid === null ? [] : filtering ? grid.rows.filter((r) => matching.has(r.payee_id)) : grid.rows;
@@ -534,6 +659,8 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
           </div>
         }
       />
+
+      <BillsToPay data={toPay} onOpenBill={openToPay} onRecordPayment={recordRecurring} />
 
       {billsRepo && (
         <div className="bills-toolbar" role="group" aria-label="Bill files">
@@ -645,11 +772,28 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                   {row.cells.map((cell) => {
                     const isSelected =
                       selectedCell?.payeeId === row.payee_id && selectedCell.month === cell.month;
+                    const monthBills = billsOfMonth(
+                      statuses,
+                      row.payee_id,
+                      periodOf(grid.year, cell.month),
+                    );
+                    // A recurring bill with no statement bill this month shows its own marker.
+                    const recurring =
+                      monthBills.length === 0
+                        ? recurringByCell.get(`${row.payee_id}|${periodOf(grid.year, cell.month)}`)
+                        : undefined;
+                    const hasOverdue =
+                      monthBills.some((st) => st.status === "overdue") ||
+                      recurring?.overdue === true;
+                    const cellClass =
+                      [
+                        isSelected ? "bills-grid-cell--selected" : "",
+                        hasOverdue ? "bills-grid-cell--overdue" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined;
                     return (
-                      <td
-                        key={cell.month}
-                        className={isSelected ? "bills-grid-cell--selected" : undefined}
-                      >
+                      <td key={cell.month} className={cellClass}>
                         {cell.payments.length > 1 ? (
                           <div
                             className="grid-cell-trigger grid-cell-trigger--split"
@@ -696,35 +840,53 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
                             )}
                           </button>
                         )}
-                        {(() => {
-                          const monthBills = billsOfMonth(
-                            statuses,
-                            row.payee_id,
-                            periodOf(grid.year, cell.month),
-                          );
-                          return monthBills.map((st) => (
-                            <button
-                              key={st.bill_id}
-                              type="button"
-                              className="bills-status-trigger"
-                              aria-label={`Bill ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}${
-                                monthBills.length > 1
-                                  ? ` ${st.statementDate ?? `#${st.bill_id}`}`
-                                  : ""
-                              }`}
-                              onClick={() => {
-                                setBillPanel({
-                                  payeeId: row.payee_id,
-                                  month: cell.month,
-                                  billId: st.bill_id,
-                                });
-                                setMatchAllOpen(false);
-                              }}
+                        {monthBills.map((st) => (
+                          <button
+                            key={st.bill_id}
+                            type="button"
+                            className="bills-status-trigger"
+                            aria-label={`Bill ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}${
+                              monthBills.length > 1
+                                ? ` ${st.statementDate ?? `#${st.bill_id}`}`
+                                : ""
+                            }`}
+                            onClick={() => {
+                              setBillPanel({
+                                payeeId: row.payee_id,
+                                month: cell.month,
+                                billId: st.bill_id,
+                              });
+                              setMatchAllOpen(false);
+                            }}
+                          >
+                            <BillStatusMarker status={st} />
+                          </button>
+                        ))}
+                        {recurring ? (
+                          <button
+                            type="button"
+                            className="bills-status-trigger"
+                            aria-label={`Record payment ${row.payee_name} ${MONTH_NAMES_LONG[cell.month - 1]} ${grid.year}`}
+                            title="Recurring bill with no matching payment: record one"
+                            onClick={() => recordRecurring(recurring)}
+                          >
+                            <span
+                              className={`bills-status bills-status--${recurring.overdue ? "overdue" : "due"}`}
                             >
-                              <BillStatusMarker status={st} />
-                            </button>
-                          ));
-                        })()}
+                              <span aria-hidden="true">{recurring.overdue ? "!" : "\u25CB"}</span>
+                              <span className="bills-status__label">
+                                {recurring.overdue ? "Overdue" : "Due"}
+                              </span>
+                              {recurring.left_cents !== null ? (
+                                <>
+                                  {" "}
+                                  <Money cents={recurring.left_cents} />
+                                </>
+                              ) : null}
+                              <span className="bills-status__docs">{` ${recurring.due_date}`}</span>
+                            </span>
+                          </button>
+                        ) : null}
                       </td>
                     );
                   })}
@@ -927,7 +1089,11 @@ export function BillsGridPage({ repos, initialYear }: BillsGridPageProps) {
           key={`${billPanel.payeeId}-${billPanel.month}-${billPanel.billId ?? "first"}-${billPanel.payment?.id ?? ""}-${year}-${panelVersion}`}
           repos={repos}
           payeeId={billPanel.payeeId}
-          payeeName={grid.rows.find((r) => r.payee_id === billPanel.payeeId)?.payee_name ?? "Payee"}
+          payeeName={
+            grid.rows.find((r) => r.payee_id === billPanel.payeeId)?.payee_name ??
+            billPanel.payeeName ??
+            "Payee"
+          }
           year={year}
           month={billPanel.month}
           billId={billPanel.billId ?? null}

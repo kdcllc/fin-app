@@ -203,16 +203,38 @@
 .ui-dialog.metals-product-dialog {
   width: min(36rem, calc(100vw - var(--space-6)));
   max-width: calc(100vw - var(--space-6));
+  overflow: hidden;
 }
 
-.metals-product-dialog .ui-dialog__surface,
-.metals-product-dialog .ui-dialog__body {
+/*
+ * One scroll area: the body scrolls between the fixed title and the Save/Cancel footer, with room
+ * kept for the scrollbar so WebKitGTK's overlay scrollbar never covers the right edge of a field.
+ * The dialog and the form themselves never scroll (no nested or sideways scrolling).
+ */
+.metals-product-dialog .ui-dialog__surface {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  max-height: calc(100vh - 2em - 8px);
+  box-sizing: border-box;
+}
+
+.metals-product-dialog .ui-dialog__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  /* A little room on every side so focus rings are not clipped by the scroll edge. */
+  padding: 4px var(--space-3) 4px 4px;
+  margin: -4px calc(-1 * var(--space-3)) -4px -4px;
 }
 
 .metals-product-dialog .metals-form {
   min-width: 0;
-  overflow-x: hidden;
+  max-height: none;
+  overflow: visible;
   overflow-wrap: anywhere;
 }
 

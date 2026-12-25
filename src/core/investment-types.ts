@@ -167,6 +167,8 @@ export interface Price {
   price: number;
   source: PriceSource;
   fetched_at: string | null;
+  /** Where a typed price was read (e.g. a dealer's site); null for other prices. */
+  dealer: string | null;
 }
 
 export interface NewPrice {
@@ -175,6 +177,8 @@ export interface NewPrice {
   price: number;
   source: PriceSource;
   fetched_at?: string | null;
+  /** Only for a `manual` price: the dealer it was read from, at most 60 characters. */
+  dealer?: string | null;
 }
 
 /** One tax lot: a purchase of `quantity` units for `cost_cents`. */

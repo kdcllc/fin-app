@@ -34,6 +34,9 @@ describe("metalProducts repository", () => {
       mint: null,
       country: null,
       year: null,
+      premium_kind: null,
+      premium_amount: null,
+      price_url: null,
     });
     await t.repos.metalProducts.set(b.id, {
       metal: "silver",

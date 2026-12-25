@@ -6,8 +6,29 @@
 import type { Repositories } from "./index";
 import type { Commodity, Price } from "./investment-types";
 import { meltValueCents } from "./metal-math";
-import { SPOT_SYMBOLS, type Metal, type MetalProduct } from "./metal-types";
-import { valueCents } from "./money-math";
+import { SPOT_SYMBOLS, type Metal, type MetalPremiumKind, type MetalProduct } from "./metal-types";
+import { divRoundHalfAway, valueCents } from "./money-math";
+
+/**
+ * Melt value plus a premium, in integer cents: `per_piece` adds `amount` cents for each whole
+ * piece (`quantity` is scaled by `quantityScale`), `percent` adds `amount` basis points of melt.
+ * Rounded half away from zero; a negative premium (buy-back) can lower the value, never below 0.
+ */
+export function premiumValueCents(
+  meltCents: number,
+  quantity: number,
+  quantityScale: number,
+  kind: MetalPremiumKind,
+  amount: number,
+): number {
+  const total =
+    kind === "per_piece"
+      ? BigInt(meltCents) +
+        divRoundHalfAway(BigInt(amount) * BigInt(quantity), BigInt(quantityScale))
+      : divRoundHalfAway(BigInt(meltCents) * BigInt(10_000 + amount), 10_000n);
+  const cents = Number(total);
+  return cents < 0 ? 0 : cents;
+}
 
 /** Product ids and every commodity, loaded once per call and passed down (follow-up F6). */
 export interface MetalContext {
@@ -49,7 +70,7 @@ export async function spotCommodity(
 }
 
 export interface MetalProductValue {
-  valuation: "melt" | "price" | null;
+  valuation: "melt" | "price" | "premium" | null;
   /** The product's own price used for the value; null when valued by melt. */
   price: Price | null;
   spotPrice: Price | null;
@@ -82,6 +103,26 @@ export async function metalProductValue(
           spotPrice.price,
           spot.price_scale,
         );
+  if (
+    product.value_by === "premium" &&
+    melt !== null &&
+    product.premium_kind !== null &&
+    product.premium_amount !== null
+  ) {
+    return {
+      valuation: "premium",
+      price: null,
+      spotPrice,
+      meltCents: melt,
+      valueCents: premiumValueCents(
+        melt,
+        quantity,
+        commodity.quantity_scale,
+        product.premium_kind,
+        product.premium_amount,
+      ),
+    };
+  }
   if (product.value_by === "price") {
     const own = await repos.prices.latest(commodity.id, asOf);
     if (own !== null) {

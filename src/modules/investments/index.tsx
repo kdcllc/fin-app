@@ -32,8 +32,8 @@ export const investmentsModule: AppModule = {
   ],
   isActive: hasAnyBrokerage,
   dashboardCards: [
-    { id: "portfolio", component: PortfolioCard },
-    { id: "market-prices", component: MarketPricesCard },
+    { id: "portfolio", label: "Portfolio", component: PortfolioCard },
+    { id: "market-prices", label: "Market prices", component: MarketPricesCard },
   ],
   settingsSections: [
     { id: "settings-investments", label: "Investments", component: InvestmentsSettingsCard },
