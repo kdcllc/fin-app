@@ -199,8 +199,8 @@ describe("Replies page checking", () => {
     expect(await screen.findByText(/cannot be checked/)).toBeTruthy();
     expect(await screen.findByText("Stored one.")).toBeTruthy();
     expect(h.list).not.toHaveBeenCalled();
-    await user.click(screen.getAllByRole("button", { name: "Open Data brokers settings" })[0]);
-    expect(p.onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "settings-data-brokers" });
+    await user.click(screen.getAllByRole("button", { name: "Open Privacy settings" })[0]);
+    expect(p.onOpenPage).toHaveBeenCalledWith("data-brokers-settings");
   });
 
   it("asks to sign in again when reading mail is not permitted", async () => {

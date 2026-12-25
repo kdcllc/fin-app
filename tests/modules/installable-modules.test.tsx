@@ -12,8 +12,8 @@ import {
   categorySettings,
   dashboardCards,
   installedOnly,
+  modulePages,
   registerActions,
-  settingsSections,
   transactionEditors,
 } from "../../src/modules/registry";
 import { useInstalledModules } from "../../src/modules/use-installed-modules";
@@ -145,7 +145,14 @@ const MODULES: ModuleFacts[] = [
   {
     id: "business",
     group: "Business",
-    pages: ["Invoices", "Estimates", "Customers", "Time Log", "Business Reports"],
+    pages: [
+      "Invoices",
+      "Estimates",
+      "Customers",
+      "Time Log",
+      "Business Reports",
+      "Business settings",
+    ],
     pageId: "invoices",
     cards: ["Receivables"],
     tabs: ["Business"],
@@ -156,7 +163,7 @@ const MODULES: ModuleFacts[] = [
   {
     id: "investments",
     group: "Investments",
-    pages: ["Portfolio", "Securities and prices", "Retirement", "Metals"],
+    pages: ["Portfolio", "Securities and prices", "Retirement", "Metals", "Investments settings"],
     pageId: "investments-portfolio",
     cards: ["Portfolio", "Market prices"],
     tabs: ["Investments", "Retirement"],
@@ -167,7 +174,7 @@ const MODULES: ModuleFacts[] = [
   {
     id: "data-brokers",
     group: "Privacy",
-    pages: ["Family", "Brokers", "Letters", "Replies", "Sightings"],
+    pages: ["Family", "Brokers", "Letters", "Replies", "Sightings", "Privacy settings"],
     pageId: "data-brokers-family",
     cards: [],
     tabs: ["Data brokers"],
@@ -239,7 +246,7 @@ describe.each(MODULES)("gating of $id in the app shell", (m) => {
     for (const tab of m.tabs) expect(tabs).not.toContain(tab);
   });
 
-  it("installed: sidebar group, palette entries, dashboard cards and settings tab are present", async () => {
+  it("installed: sidebar group, palette entries and dashboard cards are present; no module tab in Settings", async () => {
     await choose({ ...ALL_OFF, [m.id]: true });
     const user = await renderApp();
     await settled([m.group]);
@@ -258,8 +265,9 @@ describe.each(MODULES)("gating of $id in the app shell", (m) => {
     const options = await paletteOptions(user);
     for (const label of m.pages) expect(options.some((o) => o.includes(label))).toBe(true);
 
+    // Module settings are module pages (checked above); the main Settings page has no module tab.
     const tabs = await settingsTabs(user);
-    for (const tab of m.tabs) expect(tabs).toContain(tab);
+    for (const tab of m.tabs) expect(tabs).not.toContain(tab);
   });
 
   it("not installed: its page id opens the Dashboard; installed: the page opens", async () => {
@@ -297,7 +305,7 @@ describe("registry contributions follow the installed state of the real book", (
     return {
       actions: (mod.registerActions ?? []).map((a) => a.id),
       categories: (mod.categorySettings ?? []).map((c) => c.id),
-      sections: (mod.settingsSections ?? []).map((x) => x.id),
+      pages: mod.pages.map((p) => p.id),
       cards: (mod.dashboardCards ?? []).map((c) => c.id),
       editors: (mod.transactionEditors ?? []).map((e) => e.id),
       prefix: mod.assistant?.toolPrefix,
@@ -309,7 +317,7 @@ describe("registry contributions follow the installed state of the real book", (
     return {
       actions: registerActions(mods).map((a) => a.id),
       categories: categorySettings(mods).map((c) => c.id),
-      sections: settingsSections(mods).map((x) => x.id),
+      pages: modulePages(mods).map((p) => p.id),
       cards: dashboardCards(mods).map((c) => c.id),
       editors: transactionEditors(mods).map((e) => e.id),
       prefixes: assistants(mods).map((a) => a.toolPrefix),
@@ -321,10 +329,9 @@ describe("registry contributions follow the installed state of the real book", (
     async (m) => {
       const c = contributions(m.id);
       // Guard the premise: the module really contributes something to these slots.
-      expect(c.sections.length).toBeGreaterThan(0);
+      expect(c.pages.length).toBeGreaterThan(0);
       const off = visible(await installedIds({ ...ALL_ON, [m.id]: false }));
-      expect(off.sections).not.toEqual(expect.arrayContaining(c.sections));
-      for (const id of c.sections) expect(off.sections).not.toContain(id);
+      for (const id of c.pages) expect(off.pages).not.toContain(id);
       for (const id of c.actions) expect(off.actions).not.toContain(id);
       for (const id of c.categories) expect(off.categories).not.toContain(id);
       for (const id of c.cards) expect(off.cards).not.toContain(id);
@@ -335,7 +342,7 @@ describe("registry contributions follow the installed state of the real book", (
       t = openTestDb();
 
       const on = visible(await installedIds({ ...ALL_OFF, [m.id]: true }));
-      expect(on.sections).toEqual(expect.arrayContaining(c.sections));
+      expect(on.pages).toEqual(expect.arrayContaining(c.pages));
       expect(on.actions).toEqual(expect.arrayContaining(c.actions));
       expect(on.categories).toEqual(expect.arrayContaining(c.categories));
       expect(on.cards).toEqual(expect.arrayContaining(c.cards));

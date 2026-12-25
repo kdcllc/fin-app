@@ -31,19 +31,12 @@ export interface ModulePage {
   component: ComponentType<ModulePageProps>;
 }
 
-/** Props for dashboard cards and settings sections. */
+/** Props for dashboard cards and settings cards (the sections of a module settings page). */
 export interface ModuleSlotProps {
   repos: Repositories | undefined;
   onOpenPage?: OpenPage;
-  /** Asks the shell to re-check which modules are installed (settings sections that switch a module). */
+  /** Asks the shell to re-check which modules are installed (settings cards that switch a module). */
   onModuleChanged?: () => void;
-}
-
-export interface ModuleSettingsSection {
-  /** DOM id of the section and id of its Settings tab; unique across modules. */
-  id: string;
-  label: string;
-  component: ComponentType<ModuleSlotProps>;
 }
 
 export interface ModuleCard {
@@ -268,6 +261,11 @@ export interface ModuleInstall {
   description: string;
   /** True when the book already holds this module's data; used while no choice is stored. */
   hasData(repos: Repositories): Promise<boolean>;
+  /**
+   * Id of one of this module's own pages that holds its settings; Settings -> Modules shows a
+   * Settings button for it while the module is installed. Absent: no button.
+   */
+  settingsPageId?: string;
 }
 
 export interface AppModule {
@@ -284,8 +282,6 @@ export interface AppModule {
   install?: ModuleInstall;
   /** Dashboard cards; none when absent. */
   dashboardCards?: readonly ModuleCard[];
-  /** Settings sections; none when absent. */
-  settingsSections?: readonly ModuleSettingsSection[];
   /** Register toolbar actions; none when absent. */
   registerActions?: readonly ModuleRegisterAction[];
   /** Per-category settings; none when absent. */

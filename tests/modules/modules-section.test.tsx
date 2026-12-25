@@ -245,7 +245,14 @@ describe("Settings page, Modules tab", () => {
       birth_year: null,
     });
     const user = userEvent.setup();
-    render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={t.repos} />);
+    render(
+      <SettingsPage
+        settings={makeSettings()}
+        onUpdate={async () => {}}
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+      />,
+    );
     const tabs = await screen.findByRole("tablist", { name: "Settings sections" });
     await user.click(within(tabs).getByRole("tab", { name: "Modules" }));
 
@@ -267,10 +274,13 @@ describe("Settings page, Modules tab", () => {
     // Privacy: has a member, but the legacy off switch says removed.
     expect(within(card(PRIVACY)).getByRole("status").textContent).toBe("Not installed");
 
-    // Installing Business adds its settings tab at once.
-    expect(within(tabs).queryByRole("tab", { name: "Business" })).toBeNull();
+    // Settings buttons show only for installed modules; no module adds a tab to Settings.
+    expect(within(card(INVESTMENTS)).getByRole("button", { name: /settings/i })).toBeTruthy();
+    expect(within(card(BUSINESS)).queryByRole("button", { name: /settings/i })).toBeNull();
+    expect(within(card(PRIVACY)).queryByRole("button", { name: /settings/i })).toBeNull();
     await user.click(within(card(BUSINESS)).getByRole("button", { name: "Install" }));
     await screen.findByText("Business installed.");
-    await within(tabs).findByRole("tab", { name: "Business" });
+    expect(within(card(BUSINESS)).getByRole("button", { name: /settings/i })).toBeTruthy();
+    expect(within(tabs).queryByRole("tab", { name: "Business" })).toBeNull();
   });
 });

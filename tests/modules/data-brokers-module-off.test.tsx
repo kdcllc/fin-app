@@ -15,7 +15,7 @@ vi.mock("../../src/settings", () => ({
 import { setModuleInstalled } from "../../src/core";
 import { useInstalledModules } from "../../src/modules/use-installed-modules";
 import { dataBrokersModule } from "../../src/modules/data-brokers";
-import { DataBrokersSettingsCard } from "../../src/modules/data-brokers/SettingsCard";
+import { DataBrokersSettingsPage } from "../../src/modules/data-brokers/DataBrokersSettingsPage";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
@@ -55,7 +55,14 @@ async function addMember() {
 describe("Data brokers install state", () => {
   it("has no on/off toggle on its settings card; Remove (stored false) hides the module and keeps its data", async () => {
     await addMember();
-    render(<DataBrokersSettingsCard repos={t.repos} />);
+    render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={vi.fn()}
+      />,
+    );
     await screen.findByRole("button", { name: /Delete all Data brokers data/ });
     expect(screen.queryByRole("button", { name: /Turn (on|off) Data brokers/ })).toBeNull();
 
@@ -79,7 +86,14 @@ describe("Delete all Data brokers data", () => {
     await setModuleInstalled(t.repos.bookSettings, "data-brokers", true);
     const onModuleChanged = vi.fn();
     const user = userEvent.setup();
-    render(<DataBrokersSettingsCard repos={t.repos} onModuleChanged={onModuleChanged} />);
+    render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={onModuleChanged}
+      />,
+    );
     await user.click(await screen.findByRole("button", { name: /Delete all Data brokers data/ }));
 
     const confirm = screen.getByRole("button", { name: "Delete everything" });
@@ -110,7 +124,14 @@ describe("Delete all Data brokers data", () => {
         : Promise.resolve({ stored: false }),
     );
     const user = userEvent.setup();
-    render(<DataBrokersSettingsCard repos={t.repos} />);
+    render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={vi.fn()}
+      />,
+    );
     await user.click(await screen.findByRole("button", { name: /Delete all Data brokers data/ }));
     await user.type(screen.getByLabelText("Type DELETE to confirm"), "DELETE");
     await user.click(screen.getByRole("button", { name: "Delete everything" }));

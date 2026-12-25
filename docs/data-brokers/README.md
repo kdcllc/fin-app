@@ -12,7 +12,7 @@ feature-complete. The book holds the household's members, its broker choices, th
 Outlook sign-in, a record of every letter, every broker reply, every sighting and every
 import, and the reviewed broker catalog (migrations 0039, 0040, 0041 and 0045; 0044 removes the `guardian` consent). The **Data brokers** module
 (`src/modules/data-brokers/`) has Family, Brokers, Letters, Replies and Sightings pages and
-a **Settings → Data brokers** section: letters are previewed and sent through Outlook,
+a **Privacy settings** page: letters are previewed and sent through Outlook,
 replies are read from the module's mailbox (read-only), sorted and matched to their letter,
 one follow-up per overdue letter waits for approval, optional Tavily sightings show which
 brokers list a consenting adult, and **Family → Import from data-broker-removal…** brings in

@@ -9,12 +9,14 @@ import { setModuleInstalled, type Repositories } from "../../core";
 import { useBookReadOnly } from "../../book-access";
 import { BUILT_IN_MODULES } from "../../modules/built-in";
 import { notifyModulesChanged, useInstalledModules } from "../../modules/use-installed-modules";
-import type { AppModule } from "../../modules/types";
+import type { AppModule, OpenPage } from "../../modules/types";
 
 interface ModulesSectionProps {
   repos: Repositories | undefined;
   /** True when the book cannot be changed (shared book read-only or lock lost). */
   readOnly?: boolean;
+  /** Opens a page of the app; the Settings button of an installed module uses it. */
+  onOpenPage?: OpenPage;
   /** Re-checks which modules are installed in the rest of the app. */
   onModuleChanged?: () => void;
   /** Defaults to the built-in modules. */
@@ -30,6 +32,7 @@ function errorText(e: unknown): string {
 function ModulesList({
   repos,
   readOnly,
+  onOpenPage,
   onModuleChanged,
   modules,
 }: Omit<ModulesSectionProps, "repos" | "modules"> & {
@@ -100,6 +103,17 @@ function ModulesList({
                 </div>
               ) : (
                 <div className="settings-actions">
+                  {installed &&
+                    install.settingsPageId !== undefined &&
+                    onOpenPage !== undefined && (
+                      <Button
+                        variant="secondary"
+                        aria-label={`${install.name} settings`}
+                        onClick={() => onOpenPage(install.settingsPageId as string)}
+                      >
+                        Settings
+                      </Button>
+                    )}
                   <Button
                     disabled={busy || locked}
                     onClick={() => {
@@ -124,6 +138,7 @@ function ModulesList({
 export function ModulesSection({
   repos,
   readOnly,
+  onOpenPage,
   onModuleChanged,
   modules = BUILT_IN_MODULES,
 }: ModulesSectionProps) {
@@ -134,6 +149,7 @@ export function ModulesSection({
     <ModulesList
       repos={repos}
       readOnly={readOnly}
+      onOpenPage={onOpenPage}
       onModuleChanged={onModuleChanged}
       modules={modules}
     />

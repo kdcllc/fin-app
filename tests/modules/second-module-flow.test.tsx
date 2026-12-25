@@ -281,7 +281,7 @@ describe("two modules installed", () => {
     ).toBeTruthy();
   });
 
-  it("shows both settings sections, in module order after the core ones", async () => {
+  it("keeps module settings out of the main Settings page", async () => {
     await seedBusiness();
     const user = await openApp([businessModule, clubs().module]);
     await user.click(navButton("Settings"));
@@ -289,11 +289,8 @@ describe("two modules installed", () => {
     const links = within(sections)
       .getAllByRole("tab")
       .map((a) => a.textContent);
-    expect(links.slice(-2)).toEqual(["Business", "Clubs"]);
-    expect(await screen.findByText("Clubs settings body")).toBeTruthy();
-    expect(
-      await screen.findByText(/Business profile, invoice numbering and templates moved/),
-    ).toBeTruthy();
+    expect(links.slice(-2)).toEqual(["Security", "Modules"]);
+    expect(navButtons("Business")).toContain("Business settings");
   });
 
   it("shows both register actions in the register toolbar", async () => {
@@ -432,8 +429,8 @@ describe("Business lifecycle on a real in-memory book", () => {
     await user.click(await screen.findByRole("button", { name: "Install" }));
     await screen.findByText("Business installed.");
     await expectGroups(["Overview", "Books", "Business", "Insights", "Clubs", "Data"]);
-    await user.click(await screen.findByRole("tab", { name: "Business" }));
-    await user.click(await screen.findByRole("button", { name: "Set up your business" }));
+    const row = document.querySelector<HTMLElement>('[data-module="business"]')!;
+    await user.click(within(row).getByRole("button", { name: "Business settings" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
     await screen.findByText("No business yet");
     await user.click(screen.getByRole("button", { name: "Create business" }));

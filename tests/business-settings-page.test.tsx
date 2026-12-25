@@ -3,7 +3,13 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createBusiness, createCustomer, listBusinesses, type Repositories } from "../src/core";
+import {
+  archiveBusiness,
+  createBusiness,
+  createCustomer,
+  listBusinesses,
+  type Repositories,
+} from "../src/core";
 import type { AppSettings } from "../src/settings";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -185,7 +191,7 @@ describe("Business settings page entry points", () => {
     expect(await screen.findByRole("form", { name: "Business profile" })).toBeTruthy();
   });
 
-  it("with no business: Settings card -> page -> create business reveals the Business group", async () => {
+  it("with no business: Modules Settings button -> page -> create business reveals the Business group", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
@@ -197,8 +203,9 @@ describe("Business settings page entry points", () => {
       await within(await businessModuleCard()).findByRole("button", { name: "Install" }),
     );
     await screen.findByText("Business installed.");
-    await user.click(await screen.findByRole("tab", { name: "Business" }));
-    await user.click(await screen.findByRole("button", { name: "Set up your business" }));
+    await user.click(
+      within(await businessModuleCard()).getByRole("button", { name: "Business settings" }),
+    );
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
     await user.click(await screen.findByRole("button", { name: "Create business" }));
     await user.type(await screen.findByLabelText(/Business name/), "Acme Studio");
@@ -210,14 +217,16 @@ describe("Business settings page entry points", () => {
     expect(await listBusinesses(repos)).toHaveLength(1);
   });
 
-  it("the Settings card with an existing business offers Open Business settings", async () => {
+  it("the Modules tab Settings button opens Business settings for an installed Business", async () => {
     await createBusiness(repos, { name: "Acme Studio" });
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await user.click(within(nav()).getByRole("button", { name: "Settings" }));
-    await user.click(await screen.findByRole("tab", { name: "Business" }));
-    await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Modules" }));
+    await user.click(
+      within(await businessModuleCard()).getByRole("button", { name: "Business settings" }),
+    );
     expect(
       await screen.findByRole("heading", { level: 1, name: "Business settings" }),
     ).toBeTruthy();
@@ -274,8 +283,9 @@ describe("register that stays open while a business is added or archived", () =>
       await within(await businessModuleCard()).findByRole("button", { name: "Install" }),
     );
     await screen.findByText("Business installed.");
-    await user.click(await screen.findByRole("tab", { name: "Business" }));
-    await user.click(await screen.findByRole("button", { name: "Set up your business" }));
+    await user.click(
+      within(await businessModuleCard()).getByRole("button", { name: "Business settings" }),
+    );
     await user.click(await screen.findByRole("button", { name: "Create business" }));
     await user.type(await screen.findByLabelText(/Business name/), "Acme Studio");
     await user.click(screen.getByRole("button", { name: "Create business" }));
@@ -307,6 +317,54 @@ describe("register that stays open while a business is added or archived", () =>
     );
     await userEvent.click(await screen.findByRole("button", { name: "Archive" }));
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("archived-only note", () => {
+  const ONE =
+    "Invoicing is off because your business is archived. Unarchive it below, or add a new one.";
+  const MANY =
+    "Invoicing is off because your businesses are archived. Unarchive one below, or add a new one.";
+
+  it("shows the singular note when the only business is archived", async () => {
+    const b = await createBusiness(repos, { name: "Acme Studio" });
+    await archiveBusiness(repos, b.id, true);
+    render(<BusinessSettingsSection repos={repos} />);
+    expect(await screen.findByText(ONE)).toBeTruthy();
+  });
+
+  it("shows the plural note when two businesses are archived", async () => {
+    for (const name of ["First Shop", "Second Shop"]) {
+      const b = await createBusiness(repos, { name });
+      await archiveBusiness(repos, b.id, true);
+    }
+    render(<BusinessSettingsSection repos={repos} />);
+    expect(await screen.findByText(MANY)).toBeTruthy();
+    expect(screen.queryByText(ONE)).toBeNull();
+  });
+
+  it("is absent while any business is active, and with no business", async () => {
+    await createBusiness(repos, { name: "First Shop" });
+    const second = await createBusiness(repos, { name: "Second Shop" });
+    await archiveBusiness(repos, second.id, true);
+    render(<BusinessSettingsSection repos={repos} />);
+    await screen.findByRole("list", { name: "Businesses" });
+    expect(screen.queryByText(/Invoicing is off because/)).toBeNull();
+  });
+
+  it("is absent with no business", async () => {
+    render(<BusinessSettingsSection repos={repos} />);
+    await screen.findByText("No business yet");
+    expect(screen.queryByText(/Invoicing is off because/)).toBeNull();
+  });
+
+  it("disappears after Unarchive", async () => {
+    const b = await createBusiness(repos, { name: "Acme Studio" });
+    await archiveBusiness(repos, b.id, true);
+    render(<BusinessSettingsSection repos={repos} />);
+    await screen.findByText(ONE);
+    await userEvent.click(await screen.findByRole("button", { name: "Unarchive" }));
+    await waitFor(() => expect(screen.queryByText(ONE)).toBeNull());
   });
 });
 

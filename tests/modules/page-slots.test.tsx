@@ -270,20 +270,10 @@ function makeSettings(): AppSettings {
 describe("settings slots", () => {
   const tabs = () => screen.getByRole("tablist", { name: "Settings sections" });
 
-  it("lists module sections after the core ones with their ids and landmarks", async () => {
-    slots.modules = [
-      fakeModule("alpha", {
-        settingsSections: [
-          { id: "settings-alpha", label: "Alpha", component: fakeCard("Alpha body") },
-        ],
-      }),
-      fakeModule("beta", {
-        settingsSections: [
-          { id: "settings-beta", label: "Beta", component: fakeCard("Beta body") },
-        ],
-      }),
-    ];
-    const user = userEvent.setup();
+  it("shows only the core tabs and Modules, with every module installed", async () => {
+    for (const id of ["business", "investments", "data-brokers"]) {
+      await setModuleInstalled(repos.bookSettings, id, true);
+    }
     render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
     await screen.findByRole("heading", { name: "Appearance", level: 2 });
     expect(
@@ -299,71 +289,7 @@ describe("settings slots", () => {
       "GnuCash",
       "Security",
       "Modules",
-      "Alpha",
-      "Beta",
     ]);
-    await user.click(within(tabs()).getByRole("tab", { name: "Beta" }));
-    const section = screen.getByRole("region", { name: "Beta" });
-    expect(section.id).toBe("settings-beta");
-    expect(section.getAttribute("tabindex")).toBe("-1");
-    expect(within(section).getByRole("region", { name: "Beta body" })).toBeTruthy();
-  });
-
-  it("opens a module section from its tab", async () => {
-    const user = userEvent.setup();
-    slots.modules = [
-      fakeModule("alpha", {
-        settingsSections: [
-          { id: "settings-alpha", label: "Alpha", component: fakeCard("Alpha body") },
-        ],
-      }),
-    ];
-    render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
-    await user.click(await within(tabs()).findByRole("tab", { name: "Alpha" }));
-    expect(screen.getByRole("tab", { name: "Alpha" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("region", { name: "Alpha body" })).toBeTruthy();
-  });
-
-  it("shows the Business section with no business, and keeps the core sections on a slot error", async () => {
-    const user = userEvent.setup();
-    const onOpenPage = vi.fn();
-    for (const id of ["business", "investments", "data-brokers"]) {
-      await setModuleInstalled(repos.bookSettings, id, true);
-    }
-    render(
-      <SettingsPage
-        settings={makeSettings()}
-        onUpdate={async () => {}}
-        repos={repos}
-        onOpenPage={onOpenPage}
-      />,
-    );
-    await waitFor(() =>
-      expect(
-        within(screen.getByRole("tablist"))
-          .getAllByRole("tab")
-          .slice(-4)
-          .map((tab) => tab.textContent),
-      ).toEqual(["Business", "Investments", "Retirement", "Data brokers"]),
-    );
-    await user.click(screen.getByRole("tab", { name: "Business" }));
-    expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Set up your business" }));
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
-  });
-
-  it("names the module in an alert when a section throws, and keeps the core sections", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    slots.modules = [
-      fakeModule("brokenmod", {
-        settingsSections: [{ id: "settings-x", label: "Broken", component: BrokenSlot }],
-      }),
-    ];
-    render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "Broken" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("brokenmod");
-    await userEvent.setup().click(screen.getByRole("tab", { name: "Appearance" }));
-    expect(screen.getByRole("heading", { name: "Appearance", level: 2 })).toBeTruthy();
   });
 });
 

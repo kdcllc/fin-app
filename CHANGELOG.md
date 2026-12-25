@@ -7,12 +7,13 @@ Each version's section becomes its GitHub release notes and the in-app update no
 
 ### What's new
 
-- **Install or remove modules per book.** **Settings** has a new **Modules** tab listing **Business**, **Privacy (data brokers)** and **Investments**, each with **Install** or **Remove**. A module that is not installed shows nothing in the app: no sidebar group, pages, Dashboard cards, settings tab, register actions, category settings or Ask tools. **Remove** asks first and deletes nothing; install the module again and its data is back. Bills and Receipts are always present.
+- **Install or remove modules per book.** **Settings** has a new **Modules** tab listing **Business**, **Privacy (data brokers)** and **Investments**, each with **Install** or **Remove**. A module that is not installed shows nothing in the app: no sidebar group, pages, Dashboard cards, settings page, register actions, category settings or Ask tools. **Remove** asks first and deletes nothing; install the module again and its data is back. Bills and Receipts are always present.
 - **Modules follow your book until you choose.** Until you press **Install** or **Remove**, a module counts as installed when the book already uses it (a business, a brokerage or retirement account or metal product, or a household member), so existing books look the same after the update. Your choice is saved in the book.
+- **Each module has its own settings page.** Module settings moved out of the main **Settings** page into the module's sidebar group: **Business settings**, **Investments settings** (accounts, live prices and Retirement) and **Privacy settings** (data brokers, Sightings and **Delete all Data brokers data**). On **Settings → Modules**, **Settings** next to an installed module opens its page, and links such as **Turn on in Investments settings** and **Retirement settings** go straight there.
 
 ### Improvements
 
-- **Data brokers settings.** The **Turn off Data brokers** button is replaced by **Remove** on the Modules tab; **Delete all Data brokers data** stays where it was.
+- **Data brokers settings.** The **Turn off Data brokers** button is replaced by **Remove** on the Modules tab; **Delete all Data brokers data** is now on **Privacy settings**.
 - **Investment transactions in the register.** Duplicate stays off for buys, sells and other transactions with share or metal quantities, also when Investments is not installed; editing or deleting one without the module installed shows why it is refused.
 - **Under the hood.** The code of Business, Privacy and Investments now lives in separate modules, so each can be added or removed without touching the rest of the app.
 

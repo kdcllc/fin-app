@@ -14,7 +14,6 @@ import type { AppModule } from "../types";
 import { businessAssistant } from "./assistant";
 import { AssignBusinessAction } from "./AssignBusinessAction";
 import { ApplyToInvoicesAction } from "./ApplyToInvoicesAction";
-import { BusinessSettingsCard } from "./BusinessSettingsCard";
 import {
   BusinessReportsModulePage,
   BusinessSettingsModulePage,
@@ -67,6 +66,7 @@ export const businessModule: AppModule = {
   ],
   install: {
     name: "Business",
+    settingsPageId: "business-settings",
     description:
       "Invoicing, estimates, customers, time log, deposits, receivables and reports for your businesses.",
     hasData: async (repos) => {
@@ -75,9 +75,6 @@ export const businessModule: AppModule = {
     },
   },
   dashboardCards: [{ id: "receivables", label: "Receivables", component: ReceivablesCard }],
-  settingsSections: [
-    { id: "settings-business", label: "Business", component: BusinessSettingsCard },
-  ],
   registerActions: [
     { id: "apply-to-invoices", component: ApplyToInvoicesAction },
     { id: "assign-business", component: AssignBusinessAction },

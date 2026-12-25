@@ -209,9 +209,7 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
       {outlook !== null && (clientId === null || connection === null) && (
         <InlineAlert tone="warning">
           No Outlook account is connected, so replies cannot be checked.{" "}
-          <Button onClick={() => onOpenPage("settings", { settingsTab: "settings-data-brokers" })}>
-            Open Data brokers settings
-          </Button>
+          <Button onClick={() => onOpenPage("data-brokers-settings")}>Open Privacy settings</Button>
         </InlineAlert>
       )}
       {(noModel || modelFailed) && (

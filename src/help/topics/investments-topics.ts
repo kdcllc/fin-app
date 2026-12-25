@@ -52,7 +52,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "If Investments is not installed yet, open **Settings → Modules** and click **Install** next to **Investments**. A book that already has an investment account or a metal holding has it installed.",
-          "Open **Settings** and find the **Investments** card.",
+          "Open **Investments settings** in the Investments group (or **Settings → Modules → Settings** next to **Investments**).",
           "Click **Add brokerage account**. Give it a name, pick its kind and, if you like, the institution.",
           "Click **Save**. The **Portfolio** and **Securities and prices** pages now show under **Investments** in the menu.",
         ],
@@ -97,7 +97,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Settings**, find the **Investments** card and, under **Live prices**, tick **Get live prices on this computer**. The card shows this while Investments is installed.",
+          "Open **Investments settings** and, under **Live prices**, tick **Get live prices on this computer**. The page is in the Investments group while Investments is installed.",
           "Nothing to sign up for: the default sources need no key. If you like, type a Tiingo key (used after Yahoo Finance and CNBC) or a goldprice.dev key (raises the free limit) in its box and click **Save key**.",
           "Open **Securities and prices** and click a security. Set **Live price** to the service and check the **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal), then click **Save changes**. New securities start with the usual service for their kind while live prices are on for this computer, and Off otherwise.",
           "Open **Portfolio**. Prices refresh when the page opens and every 15 minutes while it stays open. Click **Refresh prices** to ask now; a line on the page says what was updated.",
@@ -108,11 +108,11 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         items: [
           "Only the ticker or metal symbol leaves your computer. Keys stay in this computer's password store and are never shown again.",
           "Each computer has its own switch and its own keys. A book opened read-only never fetches prices; only the computer editing a shared book does.",
-          "fin-app stays inside each service's free limits and pauses that service when a limit is reached. **Settings** shows how much of each limit is used.",
+          "fin-app stays inside each service's free limits and pauses that service when a limit is reached. **Investments settings** shows how much of each limit is used.",
           "A symbol a service doesn't know is tried again after the next close, or the next day for a metal.",
           "A price you enter yourself always wins over a live price for the same date.",
           "**Where current prices show**: a **Current prices** strip on **Portfolio** (your held securities and the four metals) and a **Current spot prices** strip on **Metals** (with **Refresh prices**), a **Market prices** card on the Dashboard, and the price columns on **Securities and prices**. The **Change** is the difference from the previous stored price on an earlier date, so a second price on the same day does not count.",
-          "When live prices are off, the strip still shows the last saved prices and says **Live prices are off on this computer.** with a **Turn on in Settings** button.",
+          "When live prices are off, the strip still shows the last saved prices and says **Live prices are off on this computer.** with a **Turn on in Investments settings** button.",
           "A metal fin-app doesn't follow yet shows **Not tracked yet**; click **Track** to start following it. A metal product (a coin or bar) cannot use a live source; click **Check price** on its row on **Metals** to enter a price per piece for a date.",
           "An earlier update (0.33.0) upgraded the book once to hold live prices; no action is needed.",
           "**Stale** next to a price means it is out of date: a stock or fund price is older than the close before the latest one, or a metal price was last fetched more than an hour ago. The last known price is still used.",
@@ -134,7 +134,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "On **Retirement**, click **Add retirement account** (or add one under **Settings**, once Investments is installed), then pick its **Retirement type**.",
+          "On **Retirement**, click **Add retirement account** (or add one in **Investments settings**, once Investments is installed), then pick its **Retirement type**.",
           "To record a contribution, click **Record contribution**. Pick the **Account** and the **Kind**: **Paycheck deferral**, **Personal contribution** or **Employer contribution**. Enter the date, the amount and **From account**, and check the **Tax year**.",
           "An employer contribution is income to the account. Leave **From account** blank and it comes from the **Employer Contributions** income account.",
           "A paycheck is usually a split transaction in the register: income in, your bank account and the retirement account's Cash out. Enter it there, then find it under **Not marked yet** on **Retirement** and click **Mark as contribution**.",
@@ -147,12 +147,12 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         items: [
           "The **Tax year** of a paycheck deferral is the year of its date. A personal or employer contribution can count for its own year or the year before. For personal contributions only, the year before is the default and the deadline warning applies: for a personal contribution made by the April deadline (April 15, or the next Monday), the year before is offered first, and after the deadline fin-app shows a warning but keeps what you entered. An employer contribution may also choose the year before, but it gets no default and no deadline warning.",
           "A rollover is not income and is not a contribution or a withdrawal for limits. It shows as **Rollover in** and **Rollover out** and is never counted.",
-          "**Contributions for** the year lists each limit with what you put in, what is left and a bar. Limits come from **Settings → Retirement**, which is filled with IRS figures for 2025-2027. For a later year, check irs.gov and add or edit the values there.",
-          "The catch-up amounts apply from the **Birth year** you set in **Settings → Retirement** (age 50, or 55 for an HSA), and the HSA limit follows **HSA coverage** (**Self-only** or **Family**) for that year. There is one person per book.",
+          "**Contributions for** the year lists each limit with what you put in, what is left and a bar. Limits come from **Investments settings** (Retirement section), which is filled with IRS figures for 2025-2027. For a later year, check irs.gov and add or edit the values there.",
+          "The catch-up amounts apply from the **Birth year** you set in **Investments settings** (Retirement section) (age 50, or 55 for an HSA), and the HSA limit follows **HSA coverage** (**Self-only** or **Family**) for that year. There is one person per book.",
           "Known limits of the retirement figures: if a book holds a spouse's accounts too, they are summed with yours; the April 15 deadline ignores holidays; the SEP IRA annual-additions limit is an estimate; and there is no 2027 HSA catch-up row yet.",
           "A limit only warns. Going over, or past the deadline, never stops you from saving: the entry is kept, and the limit on **Retirement** shows **Over limit** as its status (next to **Under** and **At limit**).",
           "The **Value (incl. cash)** column on **Retirement** is each account's holdings at their latest price plus its cash, which can be negative; **Market value** on **Portfolio** leaves cash out.",
-          "**By tax treatment** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**. Enter an **Assumed tax rate (%)** in **Settings → Retirement** to see **Estimate: value after tax**, which takes that rate off the tax-deferred money only. It is an estimate at the rate you chose.",
+          "**By tax treatment** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**. Enter an **Assumed tax rate (%)** in **Investments settings** (Retirement section) to see **Estimate: value after tax**, which takes that rate off the tax-deferred money only. It is an estimate at the rate you chose.",
         ],
       },
       {

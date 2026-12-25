@@ -1,6 +1,6 @@
 # `src/modules` — adding a module
 
-A **module** is a feature group: pages, dashboard cards, settings sections, register
+A **module** is a feature group: pages, dashboard cards, register
 actions and chat tools. A module with an `install` block is installed or removed per
 book on Settings → Modules, and only an installed module contributes anything to the
 shell. Business (invoices, estimates, customers), Investments and Data brokers (letters
@@ -35,7 +35,7 @@ no `install` block: they are always installed and not listed on the Modules scre
    otherwise `hasData` decides, derived on every check and never persisted. Removing
    deletes nothing. The shell re-checks when a page or section calls `onModuleChanged()`
    (`notifyModulesChanged`, `useInstalledModules` in `use-installed-modules.ts`).
-4. Add any dashboard cards, settings sections, register actions or assistant. Put CSS in
+4. Add any dashboard cards, register actions or assistant. Put CSS in
    `src/styles/pages/` and add an `@import` for it in `src/App.css`.
 5. Add one line to `BUILT_IN_MODULES` in `built-in.ts`.
 6. Update the tests that pin the module list (see Tests), then run
@@ -86,14 +86,13 @@ In `built-in.ts`, import `helloModule` and add it to `BUILT_IN_MODULES`.
 | --------------------- | ------------------------------------------------------------- | ------------------------------- |
 | `pages`               | Sidebar group and command palette                             | Yes                             |
 | `dashboardCards`      | Dashboard                                                     | Yes                             |
-| `settingsSections`    | Settings page, one tab each                                   | Yes                             |
 | `registerActions`     | Register toolbar                                              | Yes                             |
 | `categorySettings`    | Pages that show expense categories                            | Yes                             |
 | `assistant` tools     | Ask (chat): tools, prompt, example hint                       | Yes, and its `isAvailable` true |
 | `assistant` card/line | Ask (chat): action cards and history lines                    | No (card becomes a note)        |
 | `transactionEditors`  | Register: edit and delete of the transactions the module owns | Yes                             |
 
-A settings section is a tab of Settings, named by its `id`. A page opens Settings at that tab by passing `{ settingsTab: <section id> }` with `onOpenPage("settings", ...)`; an unknown tab is ignored.
+A module has no slot on the main Settings page (the old `settingsSections` slot is removed). Its settings are a module page in its own sidebar group, like Business settings, Investments settings and Privacy settings. Set `install.settingsPageId` to that page id and Settings → Modules shows a **Settings** button for it while the module is installed; `validateModules` rejects an id that is not one of the module's own pages. A settings page may take `{ section }` in its params and scroll that section (a DOM id) into view; `useSectionScroll` does it. A legacy `settingsTab` that is not a core tab opens the default tab.
 
 A category setting adds one per-category control. `component` gets `{ repos, accountId, onChanged? }` and
 saves at once; it renders nothing for accounts it does not cover. `loadLabels(repos)` returns a short
@@ -112,15 +111,15 @@ register asks the installed modules' editors (`transactionEditors(modules)` in `
 
 The shell filters modules with `installedOnly(modules, installedIds)` in `registry.ts`: a
 module without an `install` block is always kept, and one with it is kept only when its id
-is installed. A removed module's pages, cards, settings sections, register actions, category
+is installed. A removed module's pages, cards, register actions, category
 settings and assistant tools are not offered. A rejected install check hides only that module.
-A dashboard card, settings section or register action that throws while rendering
+A dashboard card or register action that throws while rendering
 is caught by `ModuleSlot` and shows an error alert. Pages and chat action cards have no such guard:
 an error there can take down the whole window.
 
 ## Rules
 
-- Ids: module ids, page ids (also against core pages), nav group labels, settings section ids and category setting ids must be unique.
+- Ids: module ids, page ids (also against core pages), nav group labels and category setting ids must be unique.
 - `assistant.toolPrefix` must be non-empty, and no prefix may start another or a
   core tool name. Every successful call to a prefixed tool is stored as pending, but a card
   shows only when `isAction` returns true, so give read-only tools another name.
@@ -140,9 +139,8 @@ an error there can take down the whole window.
 - Startup runs `validateModules` (from `src/shell/page-registry.ts`). It does not
   get the core tool names, so a tool prefix that collides with a core tool is
   caught only by `tests/modules/business-module.test.tsx`. Duplicate card ids,
-  register-action ids and tool names are not checked at all. Nav group labels and
-  settings section ids are compared only between modules, not with core ones such as
-  `Books` or `settings-ai`.
+  register-action ids and tool names are not checked at all. Nav group labels are
+  compared only between modules, not with core ones such as `Books`.
 - The boundary is by folder. An installable module owns a core folder and a UI folder:
   Business is `src/core/business/` and `src/modules/business/`, Investments is
   `src/core/investments/` and `src/modules/investments/`, and Data brokers is
@@ -173,8 +171,7 @@ through the whole app.
 assistant) and its pages in `src/modules/business/pages/`. The chat card is in
 `src/modules/business/BusinessActionCard.tsx`, the body of the Business settings page in
 `src/modules/business/BusinessSettingsSection.tsx` and its form in
-`src/modules/business/pages/settings/BusinessEditor.tsx` (the Settings tab is only a card that
-links there, `business/BusinessSettingsCard.tsx`), the file bridge in
+`src/modules/business/pages/settings/BusinessEditor.tsx` (the main Settings page has no Business tab), the file bridge in
 `src/modules/business/invoice-files.ts`, and the logic and SQL in `src/core/business/`.
 
 ## Contributing

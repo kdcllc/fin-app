@@ -7,7 +7,6 @@ import type {
   ModuleCategoryTab,
   ModulePage,
   ModuleRegisterAction,
-  ModuleSettingsSection,
   ModuleTransactionEditor,
 } from "./types";
 
@@ -21,10 +20,6 @@ export function findModulePage(modules: readonly AppModule[], id: string): Modul
 
 export function dashboardCards(modules: readonly AppModule[]): ModuleCard[] {
   return modules.flatMap((m) => m.dashboardCards ?? []);
-}
-
-export function settingsSections(modules: readonly AppModule[]): ModuleSettingsSection[] {
-  return modules.flatMap((m) => m.settingsSections ?? []);
 }
 
 export function registerActions(modules: readonly AppModule[]): ModuleRegisterAction[] {
@@ -84,13 +79,14 @@ export function validateModules(
   const dupGroup = firstDuplicate(modules.map((m) => m.navGroup.label));
   if (dupGroup !== null) throw new Error(`Duplicate nav group label: ${dupGroup}`);
 
-  const dupSection = firstDuplicate(settingsSections(modules).map((s) => s.id));
-  if (dupSection !== null) throw new Error(`Duplicate settings section id: ${dupSection}`);
-
   const dupCategory = firstDuplicate(categorySettings(modules).map((c) => c.id));
   if (dupCategory !== null) throw new Error(`Duplicate category setting id: ${dupCategory}`);
 
   for (const m of modules) {
+    const settingsPageId = m.install?.settingsPageId;
+    if (settingsPageId !== undefined && !m.pages.some((p) => p.id === settingsPageId)) {
+      throw new Error(`Module ${m.id} settingsPageId is not one of its pages: ${settingsPageId}`);
+    }
     if (m.assistant && m.assistant.toolPrefix === "") {
       throw new Error(`Assistant tool prefix must not be empty (module ${m.id})`);
     }

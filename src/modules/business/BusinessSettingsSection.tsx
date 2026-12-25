@@ -185,6 +185,8 @@ export function BusinessSettingsSection({
   }
 
   const empty = businesses.length === 0 && selection !== "new";
+  const allArchived = businesses.length > 0 && businesses.every((b) => b.archived === true);
+  const manyArchived = businesses.length > 1;
 
   return (
     <Card
@@ -230,6 +232,13 @@ export function BusinessSettingsSection({
           />
         ) : (
           <>
+            {allArchived && (
+              <InlineAlert tone="info">
+                {manyArchived
+                  ? "Invoicing is off because your businesses are archived. Unarchive one below, or add a new one."
+                  : "Invoicing is off because your business is archived. Unarchive it below, or add a new one."}
+              </InlineAlert>
+            )}
             {businesses.length > 0 && (
               <ul aria-label="Businesses" className="settings-radio-options">
                 {businesses.map((b) => (

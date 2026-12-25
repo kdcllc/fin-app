@@ -163,15 +163,16 @@ describe("business invoicing through the real app shell", () => {
     expect(businessButtons()).toEqual([]);
     expect(screen.queryByText("Accounts receivable")).toBeNull();
 
-    // --- the REAL SettingsPage card opens the Business settings page, which creates the business
+    // --- the Modules tab Settings button opens the Business settings page, which creates the business
     await goTo(user, "Settings");
     await user.click(await screen.findByRole("tab", { name: "Modules" }));
     await user.click(
       await within(await businessModuleCard()).findByRole("button", { name: "Install" }),
     );
     await screen.findByText("Business installed.");
-    await user.click(await screen.findByRole("tab", { name: "Business" }));
-    await user.click(await screen.findByRole("button", { name: "Set up your business" }));
+    await user.click(
+      within(await businessModuleCard()).getByRole("button", { name: "Business settings" }),
+    );
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
     expect(await screen.findByText("No business yet")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Create business" }));

@@ -241,8 +241,12 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
           {ready.on
             ? "No Tavily key is stored, so nothing can be searched."
             : "Sightings are off, so nothing is searched."}{" "}
-          <Button onClick={() => onOpenPage("settings", { settingsTab: "settings-data-brokers" })}>
-            Open Data brokers settings
+          <Button
+            onClick={() =>
+              onOpenPage("data-brokers-settings", { section: "data-brokers-settings-sightings" })
+            }
+          >
+            Open Privacy settings
           </Button>
         </InlineAlert>
       )}

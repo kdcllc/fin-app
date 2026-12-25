@@ -105,6 +105,7 @@ describe("page registry", () => {
       "investments-securities",
       "investments-retirement",
       "investments-metals",
+      "investments-settings",
     ]);
   });
 
@@ -138,6 +139,7 @@ describe("page registry", () => {
       "investments-securities",
       "investments-retirement",
       "investments-metals",
+      "investments-settings",
       "reports",
       "ask",
       "proposals",
@@ -146,6 +148,7 @@ describe("page registry", () => {
       "data-brokers-letters",
       "data-brokers-replies",
       "data-brokers-sightings",
+      "data-brokers-settings",
       "import",
       "entities",
       "help",

@@ -30,7 +30,6 @@ import { dataBrokersModule } from "../../src/modules/data-brokers";
 import { businessModule } from "../../src/modules/business";
 import { businessAssistant } from "../../src/modules/business/assistant";
 import { ReceivablesCard } from "../../src/modules/business/ReceivablesCard";
-import { BusinessSettingsCard } from "../../src/modules/business/BusinessSettingsCard";
 import { ApplyToInvoicesAction } from "../../src/modules/business/ApplyToInvoicesAction";
 import {
   BusinessReportsModulePage,
@@ -161,10 +160,7 @@ describe("business module definition", () => {
       ["business-reports", "Business Reports", PieChart],
       ["business-settings", "Business settings", Settings],
     ]);
-    expect(businessModule.settingsSections?.[0]).toMatchObject({
-      id: "settings-business",
-      label: "Business",
-    });
+    expect(businessModule.install?.settingsPageId).toBe("business-settings");
   });
 
   it("install probe: true with any business (archived included), false without a repository, rejection propagates", async () => {
@@ -336,90 +332,6 @@ describe("ReceivablesCard", () => {
     await act(async () => resolveFirst(summary({ open_count: 1 })));
     expect(screen.queryByText("1 open invoice")).toBeNull();
     expect(screen.getByText("9 open invoices")).toBeTruthy();
-  });
-});
-
-describe("BusinessSettingsCard", () => {
-  it("shows the set-up copy and primary button with no business", async () => {
-    h.listBusinesses.mockResolvedValue([]);
-    const onOpenPage = vi.fn();
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={onOpenPage} />);
-    expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
-    const setUp = screen.getByRole("button", { name: "Set up your business" });
-    expect(setUp.className).toContain("ui-button--primary");
-    await userEvent.setup().click(setUp);
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
-  });
-
-  it("shows the moved copy and secondary button with a business", async () => {
-    h.listBusinesses.mockResolvedValue([{ id: 1 }]);
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={vi.fn()} />);
-    await waitFor(() => expect(h.listBusinesses).toHaveBeenCalled());
-    expect(screen.getByRole("button", { name: "Open Business settings" }).className).toContain(
-      "ui-button--secondary",
-    );
-    expect(
-      screen.getByText(
-        "Business profile, invoice numbering and templates moved to Business settings.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it("points to unarchiving with a primary button when only archived businesses exist", async () => {
-    h.listBusinesses.mockResolvedValue([{ id: 1, archived: true }]);
-    const onOpenPage = vi.fn();
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={onOpenPage} />);
-    expect(
-      await screen.findByText(
-        "Invoicing is off because your business is archived. Unarchive it in Business settings, or add a new one.",
-      ),
-    ).toBeTruthy();
-    expect(h.listBusinesses).toHaveBeenCalledWith(fakeRepos, { includeArchived: true });
-    const open = screen.getByRole("button", { name: "Open Business settings" });
-    expect(open.className).toContain("ui-button--primary");
-    await userEvent.setup().click(open);
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
-  });
-
-  it("uses the plural copy with several archived businesses", async () => {
-    h.listBusinesses.mockResolvedValue([
-      { id: 1, archived: true },
-      { id: 2, archived: true },
-    ]);
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={vi.fn()} />);
-    expect(
-      await screen.findByText(
-        "Invoicing is off because your businesses are archived. Unarchive one in Business settings, or add a new one.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it("keeps the moved copy when an active business sits beside an archived one", async () => {
-    h.listBusinesses.mockResolvedValue([
-      { id: 1, archived: false },
-      { id: 2, archived: true },
-    ]);
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={vi.fn()} />);
-    expect(
-      await screen.findByText(
-        "Business profile, invoice numbering and templates moved to Business settings.",
-      ),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open Business settings" }).className).toContain(
-      "ui-button--secondary",
-    );
-  });
-
-  it("has no button without onOpenPage and keeps the neutral text when the count fails", async () => {
-    h.listBusinesses.mockRejectedValue(new Error("x"));
-    render(<BusinessSettingsCard repos={fakeRepos} />);
-    await waitFor(() => expect(h.listBusinesses).toHaveBeenCalled());
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(
-      screen.getByText(
-        "Business profile, invoice numbering and templates moved to Business settings.",
-      ),
-    ).toBeTruthy();
   });
 });
 

@@ -384,10 +384,12 @@ export function RetirementPage({ repos, onOpenPage }: ModulePageProps) {
                                 size="sm"
                                 variant="ghost"
                                 onClick={() =>
-                                  onOpenPage("settings", { settingsTab: "settings-retirement" })
+                                  onOpenPage("investments-settings", {
+                                    section: "investments-settings-retirement",
+                                  })
                                 }
                               >
-                                Settings → Retirement
+                                Retirement settings
                               </Button>
                             </>
                           ) : (
@@ -664,7 +666,8 @@ export function RetirementPage({ repos, onOpenPage }: ModulePageProps) {
           <Card title="Estimate: value after tax">
             {data.estimate === null ? (
               <p className="investments-note">
-                Enter an assumed tax rate in Settings → Retirement to see an estimate.
+                Enter an assumed tax rate in Investments settings (Retirement section) to see an
+                estimate.
               </p>
             ) : (
               <div className="retirement-estimate">

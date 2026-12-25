@@ -66,10 +66,6 @@ function makeClubsCard(options: ClubsOptions) {
   };
 }
 
-function ClubsSettings() {
-  return <p>Clubs settings body</p>;
-}
-
 function TagClubAction({ transactionId }: RegisterActionProps) {
   return <ToolbarButton label="Tag club" disabled={transactionId === null} onClick={() => {}} />;
 }
@@ -117,7 +113,6 @@ export function createClubsModule(options: ClubsOptions = {}): {
       },
     },
     dashboardCards: [{ id: "clubs-overview", component: makeClubsCard(options) }],
-    settingsSections: [{ id: "settings-clubs", label: "Clubs", component: ClubsSettings }],
     registerActions: [{ id: "tag-club", component: TagClubAction }],
     assistant: {
       toolPrefix: CLUBS_TOOL_PREFIX,
