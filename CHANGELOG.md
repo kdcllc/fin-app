@@ -8,6 +8,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ### Improvements
 
 - **Clearer messages.** When your email program can't be opened from an invoice, estimate or reminder, the email window now says so and suggests checking your default email app or copying the email; nothing is marked as sent. Letters that can't go out for lack of consent or an applicable privacy law say why. Unknown Outlook problems show one plain sentence.
+- **Delete an undone statement import.** On **Statements**, an import you undid now has **Delete**: it removes the import from the history and deletes its archived file from the book's statements folder, unless another import uses the same file.
 - **Under the hood.** Sightings and Privacy settings reject impossible dates such as February 30; one Install or Remove re-checks the module list one time fewer; help pages no longer list the same page twice.
 
 ## [0.47.1] - 2026-12-25
