@@ -19,17 +19,18 @@ import {
 } from "../../src/core";
 import { ToolbarButton } from "../../src/components";
 import type { AppModule, ModuleSlotProps, RegisterActionProps } from "../../src/modules/types";
+import { setModuleInstalled } from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 const slots = vi.hoisted(() => ({ modules: null as readonly AppModule[] | null }));
 
-vi.mock("../../src/modules/installed", async () => {
-  const actual = await vi.importActual<typeof import("../../src/modules/installed")>(
-    "../../src/modules/installed",
+vi.mock("../../src/modules/built-in", async () => {
+  const actual = await vi.importActual<typeof import("../../src/modules/built-in")>(
+    "../../src/modules/built-in",
   );
   return {
-    get INSTALLED_MODULES() {
-      return slots.modules ?? actual.INSTALLED_MODULES;
+    get BUILT_IN_MODULES() {
+      return slots.modules ?? actual.BUILT_IN_MODULES;
     },
   };
 });
@@ -74,7 +75,7 @@ vi.mock("../../src/ai-settings", () => ({
   saveAiSettings: async () => {},
   validateAiSettings: () => ({ ok: true }),
 }));
-vi.mock("../../src/invoice-files", () => ({
+vi.mock("../../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),
   deleteInvoiceFiles: vi.fn(),
@@ -202,7 +203,6 @@ function fakeModule(id: string, parts: Partial<AppModule> = {}): AppModule {
     id,
     navGroup: { label: id, after: "Books" },
     pages: [],
-    isActive: async () => false,
     ...parts,
   };
 }
@@ -212,7 +212,7 @@ const COLUMNS_NEEDLE = { name: "Dashboard", level: 1 } as const;
 // ---- dashboard --------------------------------------------------------------------------
 
 describe("dashboard slots", () => {
-  it("renders module cards in module order, even when the module is inactive", async () => {
+  it("renders module cards in module order", async () => {
     slots.modules = [
       fakeModule("alpha", { dashboardCards: [{ id: "a1", component: fakeCard("Card A1") }] }),
       fakeModule("beta", {
@@ -270,20 +270,10 @@ function makeSettings(): AppSettings {
 describe("settings slots", () => {
   const tabs = () => screen.getByRole("tablist", { name: "Settings sections" });
 
-  it("lists module sections after the core ones with their ids and landmarks", async () => {
-    slots.modules = [
-      fakeModule("alpha", {
-        settingsSections: [
-          { id: "settings-alpha", label: "Alpha", component: fakeCard("Alpha body") },
-        ],
-      }),
-      fakeModule("beta", {
-        settingsSections: [
-          { id: "settings-beta", label: "Beta", component: fakeCard("Beta body") },
-        ],
-      }),
-    ];
-    const user = userEvent.setup();
+  it("shows only the core tabs and Modules, with every module installed", async () => {
+    for (const id of ["business", "investments", "data-brokers"]) {
+      await setModuleInstalled(repos.bookSettings, id, true);
+    }
     render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
     await screen.findByRole("heading", { name: "Appearance", level: 2 });
     expect(
@@ -298,66 +288,8 @@ describe("settings slots", () => {
       "AI assistant",
       "GnuCash",
       "Security",
-      "Alpha",
-      "Beta",
+      "Modules",
     ]);
-    await user.click(within(tabs()).getByRole("tab", { name: "Beta" }));
-    const section = screen.getByRole("region", { name: "Beta" });
-    expect(section.id).toBe("settings-beta");
-    expect(section.getAttribute("tabindex")).toBe("-1");
-    expect(within(section).getByRole("region", { name: "Beta body" })).toBeTruthy();
-  });
-
-  it("opens a module section from its tab", async () => {
-    const user = userEvent.setup();
-    slots.modules = [
-      fakeModule("alpha", {
-        settingsSections: [
-          { id: "settings-alpha", label: "Alpha", component: fakeCard("Alpha body") },
-        ],
-      }),
-    ];
-    render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
-    await user.click(await within(tabs()).findByRole("tab", { name: "Alpha" }));
-    expect(screen.getByRole("tab", { name: "Alpha" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("region", { name: "Alpha body" })).toBeTruthy();
-  });
-
-  it("shows the Business section with no business, and keeps the core sections on a slot error", async () => {
-    const user = userEvent.setup();
-    const onOpenPage = vi.fn();
-    render(
-      <SettingsPage
-        settings={makeSettings()}
-        onUpdate={async () => {}}
-        repos={repos}
-        onOpenPage={onOpenPage}
-      />,
-    );
-    expect(
-      within(await screen.findByRole("tablist"))
-        .getAllByRole("tab")
-        .slice(-3)
-        .map((tab) => tab.textContent),
-    ).toEqual(["Business", "Investments", "Retirement"]);
-    await user.click(screen.getByRole("tab", { name: "Business" }));
-    expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Set up your business" }));
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
-  });
-
-  it("names the module in an alert when a section throws, and keeps the core sections", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    slots.modules = [
-      fakeModule("brokenmod", {
-        settingsSections: [{ id: "settings-x", label: "Broken", component: BrokenSlot }],
-      }),
-    ];
-    render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={repos} />);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "Broken" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("brokenmod");
-    await userEvent.setup().click(screen.getByRole("tab", { name: "Appearance" }));
-    expect(screen.getByRole("heading", { name: "Appearance", level: 2 })).toBeTruthy();
   });
 });
 

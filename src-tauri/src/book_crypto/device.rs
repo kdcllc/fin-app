@@ -21,7 +21,11 @@ fn map_err(e: StoreError) -> BookCryptoError {
     match e {
         StoreError::NoStore => BookCryptoError::new(
             CryptoErrorKind::Keychain,
-            "the operating system password store is not available",
+            if crate::snap::is_snap() {
+                "the operating system password store is not available; to allow it, see Help, The Ubuntu store copy"
+            } else {
+                "the operating system password store is not available"
+            },
         ),
         StoreError::Failed(m) => BookCryptoError::new(CryptoErrorKind::Keychain, m),
     }

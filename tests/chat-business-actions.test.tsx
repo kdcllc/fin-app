@@ -9,8 +9,9 @@ import type {
   LlmStreamEvent,
   LlmToolCall,
 } from "../src/core";
-import { createBusiness, createCustomer } from "../src/core/businesses";
-import { createDraft } from "../src/core/invoices";
+import { setModuleInstalled } from "../src/core";
+import { createBusiness, createCustomer } from "../src/core/business/businesses";
+import { createDraft } from "../src/core/business/invoices";
 import type { AiSettings } from "../src/ai-settings";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -71,7 +72,7 @@ vi.mock("../src/ai-settings", async () => {
 });
 
 const filesMock = vi.hoisted(() => ({ deleteInvoiceFiles: vi.fn() }));
-vi.mock("../src/invoice-files", () => filesMock);
+vi.mock("../src/modules/business/invoice-files", () => filesMock);
 
 import { ChatPage } from "../src/pages/ChatPage";
 import { forgetChat } from "../src/pages/chat-session";
@@ -358,5 +359,20 @@ describe("chat business action cards", () => {
     expect((provider.requests[0].tools ?? []).map((x) => x.name)).not.toContain(
       "prepare_create_invoice",
     );
+  });
+  it("keeps a removed module's saved action as text with a note instead of the card", async () => {
+    provider = prepareThenAnswer();
+    const first = await ask();
+    await first.root.findByRole("button", { name: /^Confirm/ });
+    first.view.unmount();
+
+    // The user removes Business: the saved conversation stays, its card does not.
+    await setModuleInstalled(t.repos.bookSettings, "business", false);
+    const { root } = await openChat();
+    expect(await root.findByText("Business is not installed.")).toBeTruthy();
+    expect(root.queryByRole("button", { name: /^Confirm/ })).toBeNull();
+    expect(root.getByText("Prepared.")).toBeTruthy();
+    expect((await storedAction()).action_status).toBe("pending");
+    expect(await invoiceCount()).toBe(0);
   });
 });

@@ -43,3 +43,9 @@
   max-height: 70vh;
   overflow-y: auto;
 }
+
+/* Under "Your price": the dealer and how old the price is. */
+.metals-price-age {
+  display: block;
+  white-space: nowrap;
+}

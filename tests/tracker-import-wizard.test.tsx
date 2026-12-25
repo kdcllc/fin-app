@@ -17,12 +17,12 @@ import {
   type TrackerWorkbook,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { TrackerImportWizard } from "../src/pages/business/TrackerImportWizard";
+import { TrackerImportWizard } from "../src/modules/business/pages/TrackerImportWizard";
 
 const bridge = vi.hoisted(() => ({ readTrackerWorkbook: vi.fn() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 // ---------------------------------------------------------------- synthetic workbook

@@ -307,7 +307,7 @@ describe("Metals page: buy and lots", () => {
     await createMetalProduct(t.repos, silver());
     const bank = await checking();
     render(<MetalsPage {...pageProps()} />);
-    await user.click(await screen.findByRole("button", { name: "Buy" }));
+    await user.click(await screen.findByRole("button", { name: "Record purchase" }));
     const dialog = await screen.findByRole("dialog", { name: "Buy metal" });
     await waitFor(() =>
       expect((within(dialog).getByLabelText("Product") as HTMLSelectElement).value).not.toBe(""),
@@ -542,5 +542,73 @@ describe("Metals page layout", () => {
         table.getAttribute("aria-label") ?? "table",
       ).toBe(true);
     }
+  });
+});
+
+describe("Metals page: Products card actions (record purchase, check price)", () => {
+  it("shows held pieces and your price with its dealer, and records a purchase from the row", async () => {
+    const user = userEvent.setup();
+    await createMetalLocation(t.repos, { name: "Sample Safe" });
+    await createMetalProduct(t.repos, silver());
+    const second = await createMetalProduct(
+      t.repos,
+      silver({ name: "Sample silver bar 10 oz", form: "bar", fineWeight: 10 * OZ }),
+    );
+    await t.repos.prices.upsert({
+      commodity_id: second.commodity.id,
+      date: "2025-01-10",
+      price: 300 * SPOT,
+      source: "manual",
+      dealer: "Sample Dealer",
+    });
+    render(<MetalsPage {...pageProps()} />);
+    const products = await screen.findByRole("table", { name: "Metal products" });
+    const row = within(products).getByText("Sample silver bar 10 oz").closest("tr") as HTMLElement;
+    expect(row.textContent).toContain("None recorded");
+    expect(row.textContent).toContain("$300.00");
+    expect(row.textContent).toContain("Sample Dealer,");
+
+    await user.click(
+      within(row).getByRole("button", { name: "Record purchase of Sample silver bar 10 oz" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Buy metal" });
+    await waitFor(() =>
+      expect((within(dialog).getByLabelText("Product") as HTMLSelectElement).value).toBe(
+        String(second.commodity.id),
+      ),
+    );
+    await fill(user, dialog, /^Date/, "2025-01-10");
+    await fill(user, dialog, /^Pieces/, "3");
+    await fill(user, dialog, /^Total price/, "900");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(
+        (
+          within(screen.getByRole("table", { name: "Metal products" }))
+            .getByText("Sample silver bar 10 oz")
+            .closest("tr") as HTMLElement
+        ).textContent,
+      ).not.toContain("None recorded"),
+    );
+
+    await user.click(
+      within(
+        within(screen.getByRole("table", { name: "Metal products" }))
+          .getByText("Sample silver bar 10 oz")
+          .closest("tr") as HTMLElement,
+      ).getByRole("button", { name: "Check price for Sample silver bar 10 oz (product)" }),
+    );
+    expect(await screen.findByRole("dialog", { name: "Check price" })).toBeTruthy();
+  });
+
+  it("tells you to add a location before recording a purchase", async () => {
+    const user = userEvent.setup();
+    await createMetalProduct(t.repos, silver());
+    render(<MetalsPage {...pageProps()} />);
+    await user.click(await screen.findByRole("button", { name: "Record purchase" }));
+    const dialog = await screen.findByRole("dialog", { name: "Buy metal" });
+    expect((await within(dialog).findByRole("alert")).textContent).toContain(
+      "Add a location first",
+    );
   });
 });

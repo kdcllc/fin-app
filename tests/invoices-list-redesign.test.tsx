@@ -17,14 +17,15 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InvoicesPage } from "../src/pages/business/InvoicesPage";
+import { InvoicesPage } from "../src/modules/business/pages/InvoicesPage";
+import { InvoicesWithTabs } from "./support/invoice-tabs";
 
 const bridge = vi.hoisted(() => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),
   deleteInvoiceFiles: vi.fn(),
 }));
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: vi.fn(async () => {}),
@@ -101,6 +102,12 @@ async function seed(): Promise<Fixture> {
 
 function renderPage(onOpenPage = vi.fn()) {
   render(<InvoicesPage repos={repos} onOpenPage={onOpenPage} />);
+  return { onOpenPage };
+}
+
+/** The list plus the invoice tabs it opens (see `InvoicesWithTabs`). */
+function renderWithTabs(onOpenPage = vi.fn()) {
+  render(<InvoicesWithTabs repos={repos} onOpenPage={onOpenPage} />);
   return { onOpenPage };
 }
 
@@ -258,19 +265,42 @@ describe("year filter and first run", () => {
 });
 
 describe("row actions", () => {
-  it("opens the detail from the row click and from the Open menu item", async () => {
+  it("opens the invoice in its own tab from the row click and from the Open menu item", async () => {
     const user = userEvent.setup();
     const f = await seed();
-    renderPage();
+    const { onOpenPage } = renderPage();
+    const table = await loadedTable();
+    await user.click(within(rowOf(table, f.sent.number)).getByText("Alpha Co"));
+    expect(onOpenPage).toHaveBeenCalledWith("invoices", {
+      invoiceId: f.sent.id,
+      businessId: expect.any(Number),
+      openInTab: { key: String(f.sent.id), label: `Invoice ${f.sent.number}` },
+    });
+    // The list stays as it was; the invoice opens elsewhere.
+    expect(screen.queryByRole("region", { name: "Invoice detail" })).toBeNull();
+    expect(screen.getByRole("table", { name: "Invoices" })).toBeTruthy();
+    await openRowMenu(user, f.paid.number);
+    await user.click(screen.getByRole("menuitem", { name: "Open" }));
+    expect(onOpenPage).toHaveBeenLastCalledWith(
+      "invoices",
+      expect.objectContaining({
+        invoiceId: f.paid.id,
+        openInTab: { key: String(f.paid.id), label: `Invoice ${f.paid.number}` },
+      }),
+    );
+  });
+
+  it("shows the invoice tab and returns to the kept list on Back", async () => {
+    const user = userEvent.setup();
+    const f = await seed();
+    renderWithTabs();
     const table = await loadedTable();
     await user.click(within(rowOf(table, f.sent.number)).getByText("Alpha Co"));
     expect(await screen.findByRole("region", { name: "Invoice detail" })).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Invoices" })).toBeNull();
     await user.click(screen.getByRole("button", { name: /Back/ }));
-    const table2 = await loadedTable();
-    await openRowMenu(user, f.paid.number);
-    await user.click(screen.getByRole("menuitem", { name: "Open" }));
-    expect(await screen.findByRole("region", { name: "Invoice detail" })).toBeTruthy();
-    expect(table2).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Invoices" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Invoice detail" })).toBeNull();
   });
 
   it("fetches delete eligibility only on menu open and shows Delete only for eligible rows", async () => {
@@ -410,7 +440,7 @@ describe("detail wiring", () => {
   it("opens the Customers page from the detail header link", async () => {
     const user = userEvent.setup();
     const f = await seed();
-    const { onOpenPage } = renderPage();
+    const { onOpenPage } = renderWithTabs();
     const table = await loadedTable();
     await user.click(within(rowOf(table, f.sent.number)).getByText("Alpha Co"));
     await screen.findByRole("region", { name: "Invoice detail" });
@@ -421,7 +451,7 @@ describe("detail wiring", () => {
   it("shows the success notice in the list after a delete from the detail", async () => {
     const user = userEvent.setup();
     const f = await seed();
-    renderPage();
+    renderWithTabs();
     const table = await loadedTable();
     await user.click(within(rowOf(table, f.sent.number)).getByText("Alpha Co"));
     await screen.findByText("Activity");

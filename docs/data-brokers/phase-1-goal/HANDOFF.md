@@ -1,5 +1,8 @@
 # Handoff — data-brokers-foundation (phase 1)
 
+Shipped in 0.38.0. This file is the original handoff; the shipped behavior is described in
+[../README.md](../README.md) and the Data brokers help topic.
+
 ## Done (handoff PR)
 
 - `docs/data-brokers/README.md`: what the module does, rules to keep, mapping and phases.

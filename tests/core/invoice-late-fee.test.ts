@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { lateFeeNotice } from "../../src/core/invoice-late-fee";
-import type { LateFeeRule } from "../../src/core/business-types";
+import { lateFeeNotice } from "../../src/core/business/invoice-late-fee";
+import type { LateFeeRule } from "../../src/core/business/business-types";
 
 const percent: LateFeeRule = { kind: "percent", value: 150, after_days: 30, source: "business" };
 const flat: LateFeeRule = { kind: "flat", value: 2500, after_days: 1, source: "customer" };

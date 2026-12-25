@@ -19,6 +19,8 @@ export type {
   EmailReviewDraft,
   EmailReviewOutcome,
 } from "./EmailReviewDialog";
+export { OutlookAccountTools } from "./OutlookAccountTools";
+export type { OutlookAccountToolsProps } from "./OutlookAccountTools";
 export { DataTable } from "./DataTable";
 export type { ColumnWidth, DataTableColumn, DataTableProps, DataTableSort } from "./DataTable";
 export type { SortDirection } from "./sort-rows";

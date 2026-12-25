@@ -4,7 +4,7 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
 import { archiveImportFile, renameArchivedStatements } from "../src/import-archive";
-import { deleteInvoiceFiles } from "../src/invoice-files";
+import { deleteInvoiceFiles } from "../src/modules/business/invoice-files";
 import { archiveSource } from "../src/pages/import/archive-source";
 
 beforeEach(() => {

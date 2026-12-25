@@ -23,7 +23,7 @@ const ACCOUNT_TYPE_ICONS = {
 } as const;
 
 function tabIcon(tab: Tab, accounts: Map<number, LedgerAccount>): ReactNode {
-  if (tab.kind === "page") {
+  if (tab.kind === "page" || tab.kind === "pageTab") {
     const PageIcon = pageDef(tab.pageId ?? "dashboard").icon;
     return <PageIcon size={14} />;
   }

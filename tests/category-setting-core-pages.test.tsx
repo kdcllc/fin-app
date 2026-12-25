@@ -36,12 +36,12 @@ function FakeSetting({ repos, accountId, onChanged }: CategorySettingProps) {
   );
 }
 
-vi.mock("../src/modules/installed", () => {
+vi.mock("../src/modules/built-in", () => {
   const fake: AppModule = {
     id: "fake",
     navGroup: { label: "Fake", after: "Data" },
     pages: [],
-    isActive: async () => active,
+    install: { name: "Fake", description: "Test module.", hasData: async () => active },
     categorySettings: [
       {
         id: "shop",
@@ -54,7 +54,7 @@ vi.mock("../src/modules/installed", () => {
       },
     ],
   };
-  return { INSTALLED_MODULES: [fake] };
+  return { BUILT_IN_MODULES: [fake] };
 });
 
 const { AccountDetailsDialog } = await import("../src/pages/accounts/AccountDetailsDialog");

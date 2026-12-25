@@ -675,7 +675,7 @@ describe("receivables reports", () => {
 
 describe("repository SQL hygiene", () => {
   it("contains no RETURNING clause", () => {
-    const source = readFileSync("src/core/repositories/invoice-payments.ts", "utf8");
+    const source = readFileSync("src/core/business/repositories/invoice-payments.ts", "utf8");
     expect(source).not.toMatch(/RETURNING/i);
   });
 });

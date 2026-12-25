@@ -6,7 +6,7 @@
  * FKs, defaults, indexes) without the Tauri runtime.
  */
 import BetterSqlite3 from "better-sqlite3";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRepositories, mapSqliteError } from "../../src/core";
@@ -22,6 +22,14 @@ const MIGRATIONS_DIR = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../src-tauri/migrations",
 );
+const CORE_BASELINE_FILE = join(MIGRATIONS_DIR, "baseline", "core.sql");
+/** `user_version` of a new-style book (the latest legacy migration). */
+const NEW_BOOK_VERSION = 47;
+
+/** Module baselines (version 1), in `src-tauri/migrations/modules/<id>/`. */
+function moduleBaselineFile(moduleId: string): string {
+  return join(MIGRATIONS_DIR, "modules", moduleId, "0001_baseline.sql");
+}
 
 /** One recorded call against the adapter, for call-count assertions. */
 export interface RecordedDbCall {
@@ -49,6 +57,13 @@ export interface OpenTestDbOptions {
    * Default: apply all migrations.
    */
   upToVersion?: number;
+  /**
+   * Start a new-style book: `baseline/core.sql` at `user_version` 47 and no
+   * module tables, plus the listed modules' baselines (recorded in
+   * `module_schema`). Mutually exclusive with `upToVersion`.
+   */
+  newBook?: boolean;
+  modules?: string[];
 }
 
 interface MigrationFile {
@@ -102,7 +117,54 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
     }
   }
 
-  applyMigrations(upTo);
+  /**
+   * Mirrors Rust `apply_module_schema`: FKs off, one transaction, `foreign_key_check`
+   * gate, then the `module_schema` row is upserted. No-op when already recorded.
+   */
+  function applyModule(moduleId: string): void {
+    const file = moduleBaselineFile(moduleId);
+    if (!existsSync(file)) throw new Error(`unknown module: ${moduleId}`);
+    const done = raw.prepare("SELECT 1 FROM module_schema WHERE module_id = ?").get(moduleId);
+    if (done) return;
+    raw.pragma("foreign_keys = OFF");
+    try {
+      raw.exec("BEGIN");
+      try {
+        raw.exec(readFileSync(file, "utf8"));
+        const violations = raw.pragma("foreign_key_check") as unknown[];
+        if (violations.length > 0) {
+          throw new Error(
+            `module ${moduleId} left foreign key violations: ${JSON.stringify(violations)}`,
+          );
+        }
+        raw.prepare("INSERT INTO module_schema (module_id, version) VALUES (?, 1)").run(moduleId);
+        raw.exec("COMMIT");
+      } catch (error) {
+        raw.exec("ROLLBACK");
+        throw error;
+      }
+    } finally {
+      raw.pragma("foreign_keys = ON");
+    }
+  }
+
+  if (options.newBook) {
+    if (options.upToVersion !== undefined) {
+      throw new Error("openTestDb: newBook and upToVersion are mutually exclusive");
+    }
+    raw.pragma("foreign_keys = OFF");
+    try {
+      raw.exec("BEGIN");
+      raw.exec(readFileSync(CORE_BASELINE_FILE, "utf8"));
+      raw.exec("COMMIT");
+    } finally {
+      raw.pragma("foreign_keys = ON");
+    }
+    raw.pragma(`user_version = ${NEW_BOOK_VERSION}`);
+    for (const moduleId of options.modules ?? []) applyModule(moduleId);
+  } else {
+    applyMigrations(upTo);
+  }
 
   const calls: RecordedDbCall[] = [];
 
@@ -195,6 +257,9 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
         raw.exec("ROLLBACK");
         throw error;
       }
+    },
+    async applyModuleSchema(moduleId: string): Promise<void> {
+      applyModule(moduleId);
     },
   };
 

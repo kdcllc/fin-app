@@ -5,7 +5,7 @@ import { InlineAlert } from "../components";
 export interface ModuleSlotBoundaryProps {
   /** Installed modules; the one owning `slot` is named in the alert. */
   modules: readonly SlotOwner[];
-  /** The slot object (card, section or action) being rendered. */
+  /** The slot object (card or action) being rendered. */
   slot: object;
   /** Called once when the slot throws while rendering. */
   onError?: () => void;
@@ -47,7 +47,6 @@ export class ModuleSlot extends Component<ModuleSlotBoundaryProps, BoundaryState
 export interface SlotOwner {
   id: string;
   dashboardCards?: readonly object[];
-  settingsSections?: readonly object[];
   registerActions?: readonly object[];
   categorySettings?: readonly object[];
 }
@@ -57,7 +56,6 @@ function slotModuleId(modules: readonly SlotOwner[], slot: object): string {
   const owner = modules.find(
     (m) =>
       m.dashboardCards?.includes(slot) ||
-      m.settingsSections?.includes(slot) ||
       m.registerActions?.includes(slot) ||
       m.categorySettings?.includes(slot),
   );

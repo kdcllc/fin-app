@@ -108,6 +108,8 @@ export function outlookErrorText(error: OutlookError): string {
       return "Outlook did not accept one of the addresses.";
     case "send_unknown":
       return "It is not known whether the email was sent.";
+    case "needs_read_permission":
+      return "Sign in again so fin-app can read broker replies.";
     default:
       return error.message || "Outlook could not send the email.";
   }

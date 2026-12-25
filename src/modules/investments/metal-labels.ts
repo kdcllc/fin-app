@@ -33,6 +33,7 @@ export const UNIT_LABELS: Readonly<Record<WeightUnit, string>> = {
 export const VALUE_BY_LABELS: Readonly<Record<MetalValueBy, string>> = {
   melt: "Melt value",
   price: "My prices",
+  premium: "Spot + premium",
 };
 
 /** Price scale of a spot commodity created by the core (the table default). */

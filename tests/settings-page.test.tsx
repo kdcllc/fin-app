@@ -6,7 +6,6 @@ import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
 import type { BackupInfo } from "../src/backup";
 import type { RelaunchResult } from "../src/updater";
-import type { Repositories } from "../src/core";
 
 const backupNowMock = vi.fn<(retention: number) => Promise<BackupInfo>>();
 const listBackupsMock = vi.fn<() => Promise<BackupInfo[]>>();
@@ -392,6 +391,17 @@ describe("SettingsPage updates section", () => {
     expect(screen.getAllByRole("status").some((el) => el.textContent === "Backing up…")).toBe(true);
     resolveBackup(SAMPLE_BACKUP);
     await screen.findByText(`Backed up ${SAMPLE_BACKUP.fileName}`);
+  });
+
+  it("says the store updates the app when it came from the store", async () => {
+    checkForUpdateMock.mockResolvedValueOnce({ status: "store-managed" });
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: "Check for updates" }));
+
+    expect(await screen.findByText(/came from the Ubuntu store/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download and install" })).toBeNull();
   });
 
   it("shows up-to-date message after check", async () => {
@@ -1487,18 +1497,8 @@ describe("SettingsPage general controls", () => {
   });
 });
 
-describe("SettingsPage Business card", () => {
+describe("SettingsPage Business", () => {
   afterEach(cleanup);
-
-  function reposWith(count: number): Repositories {
-    return {
-      businesses: {
-        listBusinesses: vi.fn(async () =>
-          Array.from({ length: count }, (_, i) => ({ id: i + 1, name: `B${i + 1}` })),
-        ),
-      },
-    } as unknown as Repositories;
-  }
 
   beforeEach(() => {
     listBackupsMock.mockReset();
@@ -1506,59 +1506,12 @@ describe("SettingsPage Business card", () => {
     getAppVersionMock.mockResolvedValue("0.1.1");
   });
 
-  it("never renders the business profile form and lists Business as a tab", async () => {
-    render(
-      <SettingsPage settings={makeSettings()} onUpdate={async () => {}} repos={reposWith(1)} />,
-    );
-    expect(await screen.findByRole("heading", { name: "Business", level: 2 })).toBeTruthy();
+  it("has no Business tab and never renders the business profile form", async () => {
+    render(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} />);
+    await screen.findByRole("heading", { name: "Appearance", level: 2 });
     expect(screen.queryByRole("form", { name: "Business profile" })).toBeNull();
     const tabs = screen.getByRole("tablist", { name: "Settings sections" });
-    expect(within(tabs).getByRole("tab", { name: "Business" })).toBeTruthy();
-  });
-
-  it("with a business: the moved copy and Open Business settings call onOpenPage", async () => {
-    const onOpenPage = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <SettingsPage
-        settings={makeSettings()}
-        onUpdate={async () => {}}
-        repos={reposWith(2)}
-        onOpenPage={onOpenPage}
-      />,
-    );
-    expect(
-      await screen.findByText(
-        "Business profile, invoice numbering and templates moved to Business settings.",
-      ),
-    ).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Open Business settings" }));
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
-  });
-
-  it("with zero businesses: invoicing-off copy and Set up your business", async () => {
-    const onOpenPage = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <SettingsPage
-        settings={makeSettings()}
-        onUpdate={async () => {}}
-        repos={reposWith(0)}
-        onOpenPage={onOpenPage}
-      />,
-    );
-    expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Set up your business" }));
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
-  });
-
-  it("without repos shows the Open Business settings copy; without onOpenPage no button", async () => {
-    const { rerender } = render(
-      <SettingsPage settings={makeSettings()} onUpdate={async () => {}} onOpenPage={() => {}} />,
-    );
-    expect(screen.getByRole("button", { name: "Open Business settings" })).toBeTruthy();
-    rerender(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} />);
-    expect(screen.queryByRole("button", { name: "Open Business settings" })).toBeNull();
+    expect(within(tabs).queryByRole("tab", { name: "Business" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Set up your business" })).toBeNull();
   });
 });

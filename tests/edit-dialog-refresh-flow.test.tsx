@@ -36,6 +36,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 
 import App from "../src/App";
+import { openAllSidebarGroups } from "./setup/sidebar-open";
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -47,6 +48,7 @@ let seeded: Transaction;
 
 beforeEach(async () => {
   window.localStorage.clear();
+  openAllSidebarGroups();
   t = openTestDb();
   const bank = await t.repos.accounts.insert({ name: "Flow Checking", kind: "checking" });
   const cat = await t.repos.categories.insert({ name: "Flow Utilities" });

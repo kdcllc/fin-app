@@ -41,6 +41,7 @@ vi.mock("../src/pages/DashboardPage", () => ({
 import App from "../src/App";
 import { AccountChangesContext, useAccountChangeSync } from "../src/account-changes";
 import { AccountsPage } from "../src/pages/AccountsPage";
+import { openAllSidebarGroups } from "./setup/sidebar-open";
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -49,6 +50,7 @@ let rootAsset: LedgerAccount;
 
 beforeEach(async () => {
   window.localStorage.clear();
+  openAllSidebarGroups();
   persistedSettings = {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",

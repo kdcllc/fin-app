@@ -10,7 +10,7 @@ import {
   BUSINESS_PROMPT,
   BUSINESS_TOOL_PREFIX,
   createBusinessToolCatalog,
-} from "../../src/core/agent-business-tools";
+} from "../../src/core/business/agent-business-tools";
 import type { AgentTool } from "../../src/core/agent-tool-types";
 import type {
   LlmChatRequest,
@@ -19,7 +19,7 @@ import type {
   LlmProvider,
   LlmToolCall,
 } from "../../src/core/llm-types";
-import { createBusiness, createCustomer } from "../../src/core/businesses";
+import { createBusiness, createCustomer } from "../../src/core/business/businesses";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 const TODAY = "2026-03-15";

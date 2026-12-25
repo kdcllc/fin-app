@@ -1,11 +1,14 @@
 mod archive_files;
 mod backup;
-mod book_crypto;
 mod bill_files;
 #[cfg(test)]
 mod bill_files_tests;
+mod book_crypto;
 #[cfg(test)]
 mod business_ux_scenarios;
+mod data_brokers;
+#[cfg(test)]
+mod data_brokers_ipc_tests;
 mod db;
 mod gnucash_book;
 mod gnucash_reader;
@@ -16,6 +19,7 @@ mod invoice_archive;
 mod invoice_render;
 mod llm_ollama;
 mod llm_types;
+mod module_schema;
 mod ocr;
 mod outlook;
 mod outlook_auth;
@@ -39,6 +43,7 @@ mod shared_book_scenarios;
 mod shared_lock;
 mod shared_sync;
 mod shared_types;
+mod snap;
 mod statement_file;
 mod statement_render;
 mod tracker_reader;
@@ -212,6 +217,7 @@ pub fn run() {
         .manage(llm_ollama::LlmState::default())
         .manage(outlook::OutlookState::default())
         .manage(price_quotes::PriceQuotesState::production())
+        .manage(data_brokers::DataBrokersState::production())
         .setup(|app| {
             #[cfg(desktop)]
             if cfg!(target_os = "macos") {
@@ -251,6 +257,7 @@ pub fn run() {
             db::db_select,
             db::db_execute,
             db::db_batch,
+            db::apply_module_schema,
             db::backup_now,
             db::list_backups,
             db::restore_backup,
@@ -298,6 +305,7 @@ pub fn run() {
             llm_ollama::llm_chat,
             llm_ollama::llm_cancel,
             hardware::hardware_profile,
+            snap::updates_from_store,
             readonly_sql::readonly_sql_query,
             invoice_archive::archive_invoice_documents,
             invoice_archive::attach_invoice_file,
@@ -310,12 +318,20 @@ pub fn run() {
             outlook::outlook_send,
             outlook::outlook_disconnect,
             outlook::outlook_has_sign_in,
+            outlook::outlook_check_connection,
             outlook::outlook_export_sign_in,
             outlook::outlook_import_sign_in,
+            outlook::outlook_list_messages,
             price_quotes::price_quotes_key_status,
             price_quotes::price_quotes_set_key,
             price_quotes::price_quotes_clear_key,
             price_quotes::price_quotes_fetch,
+            data_brokers::data_brokers_tavily_key_status,
+            data_brokers::data_brokers_tavily_set_key,
+            data_brokers::data_brokers_tavily_clear_key,
+            data_brokers::data_brokers_tavily_search,
+            data_brokers::data_brokers_fetch_catalog,
+            data_brokers::data_brokers_read_export,
             price_quotes::price_quotes_usage
         ])
         .build(tauri::generate_context!())

@@ -1,11 +1,11 @@
 /** Core plus installed-module pages and sidebar groups. Validates the installed modules once on load. */
-import { INSTALLED_MODULES } from "../modules/installed";
+import { BUILT_IN_MODULES } from "../modules/built-in";
 import { validateModules } from "../modules/registry";
 import type { AppModule } from "../modules/types";
 import { CORE_GROUPS, PAGES, type PageDef } from "./pages";
 
 validateModules(
-  INSTALLED_MODULES,
+  BUILT_IN_MODULES,
   PAGES.map((p) => p.id),
 );
 
@@ -40,7 +40,7 @@ function groups(isShown: (module: AppModule) => boolean): SidebarGroup[] {
   const out: SidebarGroup[] = [];
   for (const label of CORE_GROUPS) {
     out.push({ label, pages: PAGES.filter((p) => p.group === label).map(corePage) });
-    for (const m of INSTALLED_MODULES) {
+    for (const m of BUILT_IN_MODULES) {
       if (m.navGroup.after !== label) continue;
       // Core pages may live in a module's group (Bills Grid sits under "Bills & insurance");
       // they stay listed even while the module itself is not shown.
@@ -64,9 +64,9 @@ export function allPages(): RegisteredPage[] {
   return ALL_PAGES;
 }
 
-/** Sidebar groups in display order; module groups appear only for active modules. */
-export function sidebarGroups(activeModuleIds: ReadonlySet<string> = new Set()): SidebarGroup[] {
-  return groups((m) => activeModuleIds.has(m.id));
+/** Sidebar groups in display order; module groups appear only for installed modules. */
+export function sidebarGroups(installedModuleIds: ReadonlySet<string> = new Set()): SidebarGroup[] {
+  return groups((m) => installedModuleIds.has(m.id));
 }
 
 /** The page definition for an id; an unknown id falls back to the Dashboard. */

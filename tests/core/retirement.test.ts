@@ -429,7 +429,7 @@ describe("retirement operations", () => {
       expect(simpleGroup.limitCents).toBeNull();
       expect(simpleGroup.percentBp).toBeNull();
       expect(simpleGroup.message).toBe(
-        "No SIMPLE IRA deferrals limit entered for 2031. Add it in Settings → Retirement.",
+        "No SIMPLE IRA deferrals limit entered for 2031. Add it in Investments settings (Retirement section).",
       );
     });
 

@@ -24,7 +24,7 @@ describe("HelpPage", () => {
     render(<HelpPage repos={repos} params={null} onOpenPage={() => {}} />);
     expect(screen.getByRole("heading", { level: 1, name: "Help" })).toBeTruthy();
     expect(screen.getByRole("searchbox", { name: "Search help" })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("29 topics");
+    expect(screen.getByRole("status").textContent).toBe("31 topics");
     const sections = within(list())
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.textContent);
@@ -49,7 +49,7 @@ describe("HelpPage", () => {
     expect(screen.getByText("No topic matches")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("0 topics");
     await user.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByRole("status").textContent).toBe("29 topics");
+    expect(screen.getByRole("status").textContent).toBe("31 topics");
   });
 
   it("shows the chosen topic and moves focus to it", async () => {
@@ -79,7 +79,7 @@ describe("HelpPage", () => {
   it("shows the list for an unknown topic", () => {
     render(<HelpPage repos={repos} params={{ topic: "nope" }} onOpenPage={() => {}} />);
     expect(screen.getByText("Choose a topic from the list.")).toBeTruthy();
-    expect(within(list()).getAllByRole("button").length).toBe(29);
+    expect(within(list()).getAllByRole("button").length).toBe(31);
   });
 
   it("opens core pages but offers Business pages only while the module is active", async () => {
@@ -101,7 +101,9 @@ describe("HelpPage", () => {
   it("offers Open for a Business page while the module is active", async () => {
     const user = userEvent.setup();
     const onOpenPage = vi.fn();
-    const spy = vi.spyOn(repos.businesses!, "countActive").mockResolvedValue(1);
+    const spy = vi
+      .spyOn(repos.businesses!, "listBusinesses")
+      .mockResolvedValue([{ id: 1 } as never]);
     try {
       render(
         <HelpPage repos={repos} params={{ topic: "business-invoices" }} onOpenPage={onOpenPage} />,

@@ -16,10 +16,10 @@ import { GnuCashSetupSection } from "../src/pages/gnucash/GnuCashSetupSection";
 import { FullImportTab } from "../src/pages/gnucash/FullImportTab";
 import { ImportTab } from "../src/pages/gnucash/ImportTab";
 import { LinkTab } from "../src/pages/gnucash/LinkTab";
-import { InvoicesPage } from "../src/pages/business/InvoicesPage";
+import { InvoicesPage } from "../src/modules/business/pages/InvoicesPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
-vi.mock("../src/invoice-files", () => ({
+vi.mock("../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),
 }));

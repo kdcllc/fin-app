@@ -1,0 +1,193 @@
+/* Data brokers module: Family, Brokers and Letters pages. */
+
+.data-brokers-form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 36rem;
+}
+
+.data-brokers-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.data-brokers-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.data-brokers-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.data-brokers-skipped {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+
+.data-brokers-letter {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+
+.data-brokers-letter dd {
+  margin: 0;
+}
+
+.data-brokers-body {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+}
+
+.data-brokers-reply {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.data-brokers-status {
+  font-weight: 600;
+}
+
+.data-brokers-status--gone {
+  color: var(--color-positive);
+}
+
+.data-brokers-status--back {
+  color: var(--color-warning);
+}
+
+.data-brokers-import h3 {
+  margin: var(--space-3) 0 var(--space-1);
+}
+
+.data-brokers-conflict {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+}
+
+.data-brokers-choice {
+  display: block;
+}
+
+.data-brokers-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.data-brokers-marked {
+  margin-top: var(--space-3);
+}
+
+.data-brokers-marked summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+}
+
+.data-brokers-sent summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-medium);
+}
+
+.data-brokers-sent table {
+  margin-top: var(--space-2);
+}
+
+.data-brokers-sent code {
+  overflow-wrap: anywhere;
+}
+
+.data-brokers-sent__num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-brokers-sent__note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.catalog-refresh-dialog {
+  max-width: 44rem;
+}
+
+.catalog-refresh__section h3 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-base);
+}
+
+.catalog-refresh__bulk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.catalog-refresh__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.catalog-refresh__row {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.catalog-refresh__detail {
+  margin-inline-start: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.catalog-refresh__warn {
+  color: var(--color-warning-text, var(--color-text));
+  font-weight: var(--font-weight-medium);
+}
+
+.catalog-refresh__note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.catalog-refresh__not-imported {
+  margin-top: var(--space-3);
+}
+
+.catalog-refresh__not-imported summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-medium);
+}
+
+.catalog-refresh__not-imported li {
+  overflow-wrap: anywhere;
+}
+
+.data-brokers-catalog-line {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.data-brokers-tag {
+  margin-inline-start: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

@@ -119,9 +119,9 @@ describe("Retirement page", () => {
     expect((bar as HTMLProgressElement).value).toBe(100);
     const noLimit = progress.querySelector('[data-group="deferrals_401k"]') as HTMLElement;
     expect(within(noLimit).getByText(/No limit entered/)).toBeTruthy();
-    await user.click(within(noLimit).getByRole("button", { name: /Settings/ }));
-    expect(props.onOpenPage).toHaveBeenCalledWith("settings", {
-      settingsTab: "settings-retirement",
+    await user.click(within(noLimit).getByRole("button", { name: "Retirement settings" }));
+    expect(props.onOpenPage).toHaveBeenCalledWith("investments-settings", {
+      section: "investments-settings-retirement",
     });
     expect(screen.getByText(/does not give tax advice/)).toBeTruthy();
     expect(screen.getByText("Not marked yet")).toBeTruthy();
@@ -132,7 +132,9 @@ describe("Retirement page", () => {
     }
     expect(screen.getByRole("heading", { name: /Estimate/ })).toBeTruthy();
     expect(
-      screen.getByText("Enter an assumed tax rate in Settings → Retirement to see an estimate."),
+      screen.getByText(
+        "Enter an assumed tax rate in Investments settings (Retirement section) to see an estimate.",
+      ),
     ).toBeTruthy();
   });
 

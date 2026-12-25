@@ -7,7 +7,7 @@ import type {
   ModuleCategoryTab,
   ModulePage,
   ModuleRegisterAction,
-  ModuleSettingsSection,
+  ModuleTransactionEditor,
 } from "./types";
 
 export function modulePages(modules: readonly AppModule[]): ModulePage[] {
@@ -22,10 +22,6 @@ export function dashboardCards(modules: readonly AppModule[]): ModuleCard[] {
   return modules.flatMap((m) => m.dashboardCards ?? []);
 }
 
-export function settingsSections(modules: readonly AppModule[]): ModuleSettingsSection[] {
-  return modules.flatMap((m) => m.settingsSections ?? []);
-}
-
 export function registerActions(modules: readonly AppModule[]): ModuleRegisterAction[] {
   return modules.flatMap((m) => m.registerActions ?? []);
 }
@@ -37,6 +33,10 @@ export function categorySettings(modules: readonly AppModule[]): ModuleCategoryS
 /** The first module's tab support for the Categories tab of Manage Entities, or null. */
 export function categoryTab(modules: readonly AppModule[]): ModuleCategoryTab | null {
   return categorySettings(modules).find((c) => c.tab !== undefined)?.tab ?? null;
+}
+
+export function transactionEditors(modules: readonly AppModule[]): ModuleTransactionEditor[] {
+  return modules.flatMap((m) => m.transactionEditors ?? []);
 }
 
 export function assistants(modules: readonly AppModule[]): ModuleAssistant[] {
@@ -79,13 +79,14 @@ export function validateModules(
   const dupGroup = firstDuplicate(modules.map((m) => m.navGroup.label));
   if (dupGroup !== null) throw new Error(`Duplicate nav group label: ${dupGroup}`);
 
-  const dupSection = firstDuplicate(settingsSections(modules).map((s) => s.id));
-  if (dupSection !== null) throw new Error(`Duplicate settings section id: ${dupSection}`);
-
   const dupCategory = firstDuplicate(categorySettings(modules).map((c) => c.id));
   if (dupCategory !== null) throw new Error(`Duplicate category setting id: ${dupCategory}`);
 
   for (const m of modules) {
+    const settingsPageId = m.install?.settingsPageId;
+    if (settingsPageId !== undefined && !m.pages.some((p) => p.id === settingsPageId)) {
+      throw new Error(`Module ${m.id} settingsPageId is not one of its pages: ${settingsPageId}`);
+    }
     if (m.assistant && m.assistant.toolPrefix === "") {
       throw new Error(`Assistant tool prefix must not be empty (module ${m.id})`);
     }
@@ -105,4 +106,15 @@ export function validateModules(
       }
     }
   }
+}
+
+/**
+ * The modules that contribute to the shell: those without an `install` block (always present)
+ * and those whose id is in `installedIds`.
+ */
+export function installedOnly(
+  modules: readonly AppModule[],
+  installedIds: ReadonlySet<string>,
+): AppModule[] {
+  return modules.filter((m) => m.install === undefined || installedIds.has(m.id));
 }

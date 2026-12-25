@@ -30,12 +30,13 @@ import {
   type TrackerWorkbook,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { BusinessReportsPage } from "../src/pages/business/BusinessReportsPage";
-import { EstimatesPage } from "../src/pages/business/EstimatesPage";
-import { InvoiceXlsxImportWizard } from "../src/pages/business/InvoiceXlsxImportWizard";
-import { InvoicesPage } from "../src/pages/business/InvoicesPage";
-import { ReceivablesPage } from "../src/pages/business/ReceivablesPage";
-import { TimeLogPage } from "../src/pages/business/TimeLogPage";
+import { BusinessReportsPage } from "../src/modules/business/pages/BusinessReportsPage";
+import { EstimatesPage } from "../src/modules/business/pages/EstimatesPage";
+import { InvoiceXlsxImportWizard } from "../src/modules/business/pages/InvoiceXlsxImportWizard";
+import { InvoicesPage } from "../src/modules/business/pages/InvoicesPage";
+import { InvoicesWithTabs } from "./support/invoice-tabs";
+import { ReceivablesPage } from "../src/modules/business/pages/ReceivablesPage";
+import { TimeLogPage } from "../src/modules/business/pages/TimeLogPage";
 
 // The page opens on Profit & loss, which draws a chart; jsdom has no canvas.
 vi.mock("echarts", () => ({
@@ -62,10 +63,10 @@ const opener = vi.hoisted(() => ({
   revealItemInDir: vi.fn<(path: string) => Promise<void>>(async () => {}),
 }));
 
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("@tauri-apps/plugin-opener", () => opener);
-vi.mock("../src/pages/business/TrackerImportWizard", () => ({
+vi.mock("../src/modules/business/pages/TrackerImportWizard", () => ({
   TrackerImportWizard: () => null,
 }));
 
@@ -188,7 +189,7 @@ describe("invoices page walk: recurring drafts, drafts first, remind", () => {
     const overdue = await issued(25000, "2026-11-14"); // due 2026-12-14: one day overdue
     await issued(5000, "2026-12-10"); // sorts between drafts unless drafts-first is applied
 
-    render(<InvoicesPage repos={repos} onOpenPage={vi.fn()} />);
+    render(<InvoicesWithTabs repos={repos} />);
     expect(await screen.findByText("Generated 3 recurring drafts")).toBeTruthy();
 
     // db: three unnumbered drafts, one per elapsed week (12-01, 12-08, 12-15)

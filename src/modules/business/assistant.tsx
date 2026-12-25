@@ -6,7 +6,7 @@ import {
   listBusinesses,
   type PreparedBusinessAction,
 } from "../../core";
-import { BusinessActionCard } from "../../pages/chat/BusinessActionCard";
+import { BusinessActionCard } from "./BusinessActionCard";
 import type { ModuleActionCall, ModuleAssistant } from "../types";
 
 function isRecord(v: unknown): v is Record<string, unknown> {

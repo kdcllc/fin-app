@@ -831,6 +831,143 @@ async function main(): Promise<void> {
       `\n\nThey all came from the card statement you imported.`,
   });
 
+  // ---------------------------------------------------------------- data brokers (0.38-0.39)
+  // Invented household, sent letters to catalog brokers and stored replies, so the Replies page
+  // has something to show without any mailbox. Domains are catalog brokers' or `.test`.
+  const privacy = await repos.privacySettings.get();
+  await repos.privacySettings.save({ ...privacy, residence_state: "CA" });
+  const owner = await repos.privacyMembers.create({
+    full_name: "Alex Sample",
+    addresses: [{ city: "Springfield", state: "CA", street: null, postal_code: null }],
+    emails: ["alex@example.test"],
+    consent: "self",
+  });
+  const relative = await repos.privacyMembers.create({
+    full_name: "Jamie Sample",
+    addresses: [{ city: "Springfield", state: "CA", street: null, postal_code: null }],
+    emails: ["jamie@example.test"],
+    consent: "agreed",
+  });
+  const sentLetter = (memberId: number, brokerId: string, domain: string, daysAgo: number) =>
+    repos.privacyLetters.record({
+      member_id: memberId,
+      broker_id: brokerId,
+      recipient: `privacy@${domain}`,
+      subject: "Request to delete personal information",
+      legal_basis: "ccpa",
+      law_state: "CA",
+      state: "sent",
+      sent_at: `${addDays(today, -daysAgo)}T15:00:00.000Z`,
+      queued_at: `${addDays(today, -daysAgo)}T15:00:00.000Z`,
+      due_at: `${addDays(today, 45 - daysAgo)}T15:00:00.000Z`,
+    });
+  const lSpokeo = await sentLetter(owner.id, "spokeo", "spokeo.com", 9);
+  const lWhitepages = await sentLetter(owner.id, "whitepages", "whitepages.com", 9);
+  const lRadaris = await sentLetter(relative.id, "radaris", "radaris.com", 8);
+  const lIntelius = await sentLetter(relative.id, "intelius", "intelius.com", 8);
+  const reply = (
+    key: string,
+    letter: { id: number; broker_id: string },
+    domain: string,
+    daysAgo: number,
+    subject: string,
+    category: "done" | "confirm_link" | "needs_info" | "needs_review",
+    decidedBy: "rules" | "model" | "none",
+    excerpt: string,
+    linkUrl: string | null = null,
+  ) =>
+    repos.privacyReplies.insertIfNew({
+      message_key: key,
+      letter_id: letter.id,
+      broker_id: letter.broker_id,
+      received_at: `${addDays(today, -daysAgo)}T10:30:00.000Z`,
+      sender: `privacy@${domain}`,
+      subject,
+      category,
+      decided_by: decidedBy,
+      authenticated: true,
+      link_url: linkUrl,
+      excerpt,
+    });
+  await reply(
+    "demo-reply-1",
+    lSpokeo,
+    "spokeo.com",
+    5,
+    "Your request has been completed",
+    "done",
+    "rules",
+    "We have removed the listing you asked about.",
+  );
+  await reply(
+    "demo-reply-2",
+    lWhitepages,
+    "whitepages.com",
+    4,
+    "Please confirm your request",
+    "confirm_link",
+    "rules",
+    "Select the link below to confirm that you sent this request.",
+    "https://www.whitepages.com/confirm/demo-token",
+  );
+  await reply(
+    "demo-reply-3",
+    lRadaris,
+    "radaris.com",
+    3,
+    "We need more information",
+    "needs_info",
+    "model",
+    "Please tell us which listing you mean so that we can find it.",
+  );
+  await reply(
+    "demo-reply-4",
+    lIntelius,
+    "intelius.com",
+    2,
+    "Re: your message",
+    "needs_review",
+    "none",
+    "Thanks for getting in touch. Someone will look at this.",
+  );
+
+  // Sightings (0.40): on, with a notice time, and invented listings in each status. No key is
+  // stored in the isolated app, so the page lists these under its no-key notice.
+  await repos.privacySettings.setSightings(true, `${addDays(today, -10)}T09:00:00Z`);
+  const listing = async (
+    memberId: number,
+    brokerId: string,
+    path: string,
+    label: "possible" | "likely" | "confirmed",
+    status: "seen" | "gone" | "back",
+    daysAgo: number,
+  ) => {
+    const rows = await repos.privacySightings.listFor(memberId);
+    const url = `https://www.${brokerId}.com/${path}`;
+    await repos.privacySightings.upsertSeen(
+      { member_id: memberId, broker_id: brokerId, url, label, status: "seen" },
+      `${addDays(today, -daysAgo)}T11:00:00Z`,
+    );
+    if (status !== "seen") {
+      const row = (await repos.privacySightings.listFor(memberId)).find(
+        (r) => r.url === url && !rows.some((p) => p.id === r.id),
+      );
+      if (row === undefined) throw new Error("seeded sighting not found");
+      await repos.privacySightings.setStatus(row.id, status);
+    }
+  };
+  await listing(owner.id, "spokeo", "Alex-Sample/CA/Springfield/p100", "confirmed", "gone", 3);
+  await listing(owner.id, "whitepages", "name/Alex-Sample/CA/Springfield", "likely", "seen", 1);
+  await listing(relative.id, "radaris", "p/Jamie/Sample/", "confirmed", "back", 1);
+  await listing(relative.id, "intelius", "people/Jamie-Sample/", "possible", "seen", 1);
+  await repos.privacySightings.recordSearch(owner.id, `${addDays(today, -1)}T11:00:00Z`, 2, null);
+  await repos.privacySightings.recordSearch(
+    relative.id,
+    `${addDays(today, -1)}T11:00:00Z`,
+    2,
+    null,
+  );
+
   const counts = await file.db.select<{ t: number; s: number; i: number }>(
     `SELECT (SELECT COUNT(*) FROM transactions) AS t, (SELECT COUNT(*) FROM splits) AS s,
             (SELECT COUNT(*) FROM invoices) AS i`,

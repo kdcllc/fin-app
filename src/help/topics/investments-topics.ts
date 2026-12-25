@@ -51,7 +51,8 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Settings** and find the **Investments** card.",
+          "If Investments is not installed yet, open **Settings → Modules** and click **Install** next to **Investments**. A book that already has an investment account or a metal holding has it installed.",
+          "Open **Investments settings** in the Investments group (or **Settings → Modules → Settings** next to **Investments**).",
           "Click **Add brokerage account**. Give it a name, pick its kind and, if you like, the institution.",
           "Click **Save**. The **Portfolio** and **Securities and prices** pages now show under **Investments** in the menu.",
         ],
@@ -96,7 +97,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Settings**, find the **Investments** card and, under **Live prices**, tick **Get live prices on this computer**. The card shows this once you have a brokerage account.",
+          "Open **Investments settings** and, under **Live prices**, tick **Get live prices on this computer**. The page is in the Investments group while Investments is installed.",
           "Nothing to sign up for: the default sources need no key. If you like, type a Tiingo key (used after Yahoo Finance and CNBC) or a goldprice.dev key (raises the free limit) in its box and click **Save key**.",
           "Open **Securities and prices** and click a security. Set **Live price** to the service and check the **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal), then click **Save changes**. New securities start with the usual service for their kind while live prices are on for this computer, and Off otherwise.",
           "Open **Portfolio**. Prices refresh when the page opens and every 15 minutes while it stays open. Click **Refresh prices** to ask now; a line on the page says what was updated.",
@@ -107,12 +108,12 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         items: [
           "Only the ticker or metal symbol leaves your computer. Keys stay in this computer's password store and are never shown again.",
           "Each computer has its own switch and its own keys. A book opened read-only never fetches prices; only the computer editing a shared book does.",
-          "fin-app stays inside each service's free limits and pauses that service when a limit is reached. **Settings** shows how much of each limit is used.",
+          "fin-app stays inside each service's free limits and pauses that service when a limit is reached. **Investments settings** shows how much of each limit is used.",
           "A symbol a service doesn't know is tried again after the next close, or the next day for a metal.",
           "A price you enter yourself always wins over a live price for the same date.",
           "**Where current prices show**: a **Current prices** strip on **Portfolio** (your held securities and the four metals) and a **Current spot prices** strip on **Metals** (with **Refresh prices**), a **Market prices** card on the Dashboard, and the price columns on **Securities and prices**. The **Change** is the difference from the previous stored price on an earlier date, so a second price on the same day does not count.",
-          "When live prices are off, the strip still shows the last saved prices and says **Live prices are off on this computer.** with a **Turn on in Settings** button.",
-          "A metal fin-app doesn't follow yet shows **Not tracked yet**; click **Track** to start following it. A metal product (a coin or bar) cannot use a live source; click **Your price** on its row on **Metals** to enter a price per piece for a date.",
+          "When live prices are off, the strip still shows the last saved prices and says **Live prices are off on this computer.** with a **Turn on in Investments settings** button.",
+          "A metal fin-app doesn't follow yet shows **Not tracked yet**; click **Track** to start following it. A metal product (a coin or bar) cannot use a live source; click **Check price** on its row on **Metals** to enter a price per piece for a date.",
           "An earlier update (0.33.0) upgraded the book once to hold live prices; no action is needed.",
           "**Stale** next to a price means it is out of date: a stock or fund price is older than the close before the latest one, or a metal price was last fetched more than an hour ago. The last known price is still used.",
         ],
@@ -133,7 +134,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "On **Retirement**, click **Add retirement account** (or add one under **Settings**), then pick its **Retirement type**.",
+          "On **Retirement**, click **Add retirement account** (or add one in **Investments settings**, once Investments is installed), then pick its **Retirement type**.",
           "To record a contribution, click **Record contribution**. Pick the **Account** and the **Kind**: **Paycheck deferral**, **Personal contribution** or **Employer contribution**. Enter the date, the amount and **From account**, and check the **Tax year**.",
           "An employer contribution is income to the account. Leave **From account** blank and it comes from the **Employer Contributions** income account.",
           "A paycheck is usually a split transaction in the register: income in, your bank account and the retirement account's Cash out. Enter it there, then find it under **Not marked yet** on **Retirement** and click **Mark as contribution**.",
@@ -146,12 +147,12 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         items: [
           "The **Tax year** of a paycheck deferral is the year of its date. A personal or employer contribution can count for its own year or the year before. For personal contributions only, the year before is the default and the deadline warning applies: for a personal contribution made by the April deadline (April 15, or the next Monday), the year before is offered first, and after the deadline fin-app shows a warning but keeps what you entered. An employer contribution may also choose the year before, but it gets no default and no deadline warning.",
           "A rollover is not income and is not a contribution or a withdrawal for limits. It shows as **Rollover in** and **Rollover out** and is never counted.",
-          "**Contributions for** the year lists each limit with what you put in, what is left and a bar. Limits come from **Settings → Retirement**, which is filled with IRS figures for 2025-2027. For a later year, check irs.gov and add or edit the values there.",
-          "The catch-up amounts apply from the **Birth year** you set in **Settings → Retirement** (age 50, or 55 for an HSA), and the HSA limit follows **HSA coverage** (**Self-only** or **Family**) for that year. There is one person per book.",
+          "**Contributions for** the year lists each limit with what you put in, what is left and a bar. Limits come from **Investments settings** (Retirement section), which is filled with IRS figures for 2025-2027. For a later year, check irs.gov and add or edit the values there.",
+          "The catch-up amounts apply from the **Birth year** you set in **Investments settings** (Retirement section) (age 50, or 55 for an HSA), and the HSA limit follows **HSA coverage** (**Self-only** or **Family**) for that year. There is one person per book.",
           "Known limits of the retirement figures: if a book holds a spouse's accounts too, they are summed with yours; the April 15 deadline ignores holidays; the SEP IRA annual-additions limit is an estimate; and there is no 2027 HSA catch-up row yet.",
           "A limit only warns. Going over, or past the deadline, never stops you from saving: the entry is kept, and the limit on **Retirement** shows **Over limit** as its status (next to **Under** and **At limit**).",
           "The **Value (incl. cash)** column on **Retirement** is each account's holdings at their latest price plus its cash, which can be negative; **Market value** on **Portfolio** leaves cash out.",
-          "**By tax treatment** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**. Enter an **Assumed tax rate (%)** in **Settings → Retirement** to see **Estimate: value after tax**, which takes that rate off the tax-deferred money only. It is an estimate at the rate you chose.",
+          "**By tax treatment** adds up your accounts as **Taxable**, **Tax-deferred** and **Tax-free**. Enter an **Assumed tax rate (%)** in **Investments settings** (Retirement section) to see **Estimate: value after tax**, which takes that rate off the tax-deferred money only. It is an estimate at the rate you chose.",
         ],
       },
       {
@@ -170,7 +171,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
           "Pick the **Metal** and **Form**, and type the **Fineness** as 0.9999 or 999.9. Give the **Fine weight** (the pure metal in one piece) in troy ounces or grams. If you only know the **Gross weight (optional)**, fin-app works the fine weight out from it and the fineness. The optional **Series**, **Mint**, **Country** and **Year** tell similar pieces apart.",
           "Click **Add location** for each place you keep metal: a home safe, a bank box or a depository. Each place has its own **Cash** account.",
           "Click **Set spot** to type a spot price per troy ounce for a date. When live prices are on, the spot prices also come from goldprice.dev; a price you type wins over a live price for the same date.",
-          "Click **Buy**. Pick the **Product**, **Kept at**, **Pieces** and **Total price**, and **Paid from** another account if the money came from one. The buy is a normal transaction.",
+          "Click **Record purchase**, at the top of **Metals** or on a product's row under **Products**. Pick the **Product**, **Kept at**, **Pieces** and **Total price** (what you paid), and **Paid from** another account if the money came from one. The buy is a normal transaction.",
           "To move pieces to another place, click **Move** on their row. A move is not a sale: the pieces keep their date and cost, and no gain or income is recorded.",
         ],
       },
@@ -179,7 +180,8 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         items: [
           "Melt value is pieces × fine ounces × the spot price on or before the date. A grams product is converted at exactly 31.1034768 grams per troy ounce. The page shows fine ounces to 4 decimals.",
           "Premium over melt is what you paid minus the melt value on the day you bought, for each lot. It needs a spot price dated that day; without one it shows a dash, not zero. A move does not change it.",
-          "**Value by** says how a product is valued: **Melt value** (the default), or **My prices** for a numismatic piece, which uses the latest price you entered for that product. To enter one, open **Securities and prices**, click the product under **Securities** and add it under **Enter a price**. Without such a price it falls back to melt value.",
+          "**Value by** says how a product is valued: **Melt value** (the default); **My prices** for a numismatic piece, which uses the latest price you entered for that product; or **Spot + premium**, melt value plus a premium you set in **Edit product**, as dollars per piece or a percent of melt. Spot + premium follows the live spot price, so it stays current without typing a price. Use a negative premium for what a dealer would pay you. Without a spot price a product has no value yet; a My prices product without a price falls back to melt value.",
+          "To enter a price you see at a dealer, click **Check price** on the product's row. **APMEX** and **JM Bullion** open the dealer's search for the product in your browser, and **Your dealer link** opens the page you saved in **Edit product** under **Dealer link (optional)**. Type the **Price per piece** and click **Save**: the price is kept with the **Dealer** and the date, and **Your price** shows where it came from and how old it is. After 7 days it is marked **Old**. fin-app never reads a dealer's site itself; it only opens it for you.",
           "**Collectible** marks a piece you count as a collectible. fin-app only keeps the flag as data for a later capital gains report.",
           "To sell, click **Sell** on a row. In the **Sell** dialog **Shares** is the number of pieces, and the money lands in that place's **Cash**. The gain is short or long term like any other sale.",
           "A metal commodity added before this release shows under **Needs details** until you click **Add details** on its row.",

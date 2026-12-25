@@ -48,3 +48,7 @@ src-tauri/pdfium/
 
 # Python bytecode cache
 __pycache__/
+
+# Snap build input and output
+snap/local/build/
+*.snap

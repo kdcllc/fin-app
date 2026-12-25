@@ -147,6 +147,58 @@ CI on a release run:
   the GitHub Release for the tag on `kdcllc/fin-app`.
 - Runs `verify-release` to ensure `latest.json` includes Linux, Windows, and macOS.
 
+## Snap Store
+
+`snap/snapcraft.yaml` repackages the `.deb` as a strictly confined snap. The CI job
+"Snap package" builds it on every run. On a release run it also uploads the snap to the
+`edge` channel, if the `SNAPCRAFT_STORE_CREDENTIALS` secret exists; without the secret the
+job only builds. A snap problem never blocks the GitHub release.
+
+One-time setup:
+
+1. Register the name `fin-app` at <https://snapcraft.io/register-snap>.
+2. Make a token that can only upload this snap to `edge`, and save the content of the file as
+   the repo secret `SNAPCRAFT_STORE_CREDENTIALS`. Then delete the file.
+
+   ```sh
+   snapcraft export-login --snaps=fin-app --channels=edge \
+     --acls=package_access,package_push,package_update,package_release snap-token.txt
+   ```
+
+   The token expires after a year by default; make a new one then.
+
+To release to everyone, install the `edge` build and try it, then run the **Snap release**
+workflow (`.github/workflows/snap-release.yml`) from the Actions tab: pick the target channel
+(`stable` by default) and either promote what is in a channel (`edge` by default) or give a
+revision number. It needs its own secret, `SNAPCRAFT_RELEASE_CREDENTIALS`, a token that can
+only move revisions between channels:
+
+```sh
+snapcraft export-login --snaps=fin-app --channels=beta,candidate,stable \
+  --acls=package_access,package_release release-token.txt
+```
+
+The job runs in the `snap-store` environment; add required reviewers there (Settings →
+Environments) to make every release wait for an approval. From a terminal the same step is:
+
+```sh
+snapcraft status fin-app
+snapcraft release fin-app <revision> stable
+```
+
+What differs in the snap:
+
+- The store updates the app, so the in-app updater is off (`src-tauri/src/snap.rs`).
+- App data is in `~/snap/fin-app/common/.local/share/com.kdcllc.finapp`. The launcher
+  (`snap/local/launcher/fin-app-launch`) sets this, because the default folder changes with
+  every update. `snap remove` deletes the folder, so keep the book somewhere else.
+- The password store, removable drives and the lock on sleep (`login-session-observe`) need
+  a `snap connect`; the commands are in the store description. The session `Lock` signal is
+  not allowed even then, so a locked screen is seen through the screen saver signal only.
+
+To build locally, put a `.deb` at `snap/local/build/fin-app.deb` and run `snapcraft pack`
+(it needs LXD).
+
 ## Release notes
 
 `CHANGELOG.md` holds one `## [X.Y.Z] - YYYY-MM-DD` section per version, newest first.

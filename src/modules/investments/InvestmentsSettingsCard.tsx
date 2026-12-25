@@ -1,5 +1,5 @@
 /**
- * Settings section body: turns the Investments module on by adding a brokerage account; with a
+ * Settings card: turns the Investments module on by adding a brokerage account; with a
  * brokerage, also this computer's Live prices settings.
  */
 import { useEffect, useState } from "react";

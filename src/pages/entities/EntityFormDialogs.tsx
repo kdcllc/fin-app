@@ -10,7 +10,7 @@ import {
 } from "../../components";
 import type { Account, Category, Payee, Repositories } from "../../core";
 import { ModuleSlot } from "../../modules/ModuleSlot";
-import { INSTALLED_MODULES } from "../../modules/installed";
+import { BUILT_IN_MODULES } from "../../modules/built-in";
 import type { ModuleCategorySetting, ModuleCategoryTab, OpenPage } from "../../modules/types";
 
 import type { CategoryFormState, PayeeFormState } from "./entity-forms";
@@ -254,7 +254,7 @@ export function CategoryFormDialog({
         </Field>
         {open && moduleTab !== null ? (
           <ModuleSlot
-            modules={INSTALLED_MODULES}
+            modules={BUILT_IN_MODULES}
             slot={activeSettings.find((setting) => setting.tab === moduleTab) ?? moduleTab}
           >
             <moduleTab.FormFields
@@ -277,7 +277,7 @@ export function CategoryFormDialog({
             </p>
           ) : (
             activeSettings.map((setting) => (
-              <ModuleSlot key={setting.id} modules={INSTALLED_MODULES} slot={setting}>
+              <ModuleSlot key={setting.id} modules={BUILT_IN_MODULES} slot={setting}>
                 <setting.component
                   repos={repos}
                   accountId={form.editingId as number}
