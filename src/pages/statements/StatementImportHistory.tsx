@@ -7,7 +7,9 @@
 import { useEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
+  deleteUndoneStatementImport,
   listStatementImports,
+  prepareUndoneImportDelete,
   undoStatementImport,
   type Repositories,
   type StatementImportSummary,
@@ -25,6 +27,8 @@ import {
   type DataTableColumn,
 } from "../../components";
 import { useAccountChanges } from "../../account-changes";
+import { useBookReadOnly } from "../../book-access";
+import { deleteStatementFiles } from "../../import-archive";
 import { PDF_METHOD_LABELS } from "./pdf-import/usePdfImport";
 
 export interface StatementImportHistoryProps {
@@ -69,10 +73,12 @@ export function StatementImportHistory({
   const [history, setHistory] = useState<StatementImportSummary[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [ownError, setOwnError] = useState<string | null>(null);
   const [ownStatus, setOwnStatus] = useState<string | null>(null);
   const [ownRevealError, setOwnRevealError] = useState<string | null>(null);
   const { notify: notifyTransactionChange } = useAccountChanges();
+  const readOnly = useBookReadOnly();
 
   function reportError(message: string) {
     if (onError !== undefined) onError(message);
@@ -121,6 +127,45 @@ export function StatementImportHistory({
       if (onStatus !== undefined) onStatus("Import undone.");
       else setOwnStatus("Import undone.");
       onUndone?.();
+      await reloadHistory();
+    } catch (e) {
+      reportError(errorMessage(e));
+    }
+  }
+
+  function reportStatus(message: string) {
+    if (onStatus !== undefined) onStatus(message);
+    else setOwnStatus(message);
+  }
+
+  /**
+   * Delete an undone import: its archived file first (unless another import uses the same
+   * file), then its row. When the file cannot be deleted the row stays, so a retry is possible;
+   * a file that is already gone counts as deleted.
+   */
+  async function handleDelete(id: number) {
+    setConfirmDelete(null);
+    setOwnError(null);
+    setOwnStatus(null);
+    onUndoStart?.();
+    try {
+      const prep = await prepareUndoneImportDelete(repos, id);
+      const keepFile = prep.archivedPath === null || prep.sharedWithOthers;
+      if (!keepFile) {
+        const [result] = await deleteStatementFiles([prep.archivedPath as string]);
+        if (result === undefined || result.status === "error") {
+          reportError(
+            `Could not delete the archived file: ${result?.message ?? "no answer from the file command"}`,
+          );
+          return;
+        }
+      }
+      await deleteUndoneStatementImport(repos, id);
+      reportStatus(
+        prep.archivedPath !== null && prep.sharedWithOthers
+          ? "Import deleted. The archived file is kept because another import uses it."
+          : "Import deleted.",
+      );
       await reloadHistory();
     } catch (e) {
       reportError(errorMessage(e));
@@ -211,11 +256,21 @@ export function StatementImportHistory({
           <Button size="sm" onClick={() => setConfirmUndo(h.id)}>
             Undo
           </Button>
+        ) : h.undone_at !== null ? (
+          <Button
+            size="sm"
+            disabled={readOnly}
+            aria-label={`Delete undone import ${h.source_file}`}
+            onClick={() => setConfirmDelete(h.id)}
+          >
+            Delete
+          </Button>
         ) : null,
     },
   ];
 
   const undoTarget = history.find((h) => h.id === confirmUndo) ?? null;
+  const deleteTarget = history.find((h) => h.id === confirmDelete) ?? null;
   const error = hostError || ownError !== null;
 
   return (
@@ -272,6 +327,22 @@ export function StatementImportHistory({
         confirmLabel="Undo import"
         onConfirm={() => void handleUndo(undoTarget?.id ?? 0)}
         onCancel={() => setConfirmUndo(null)}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete undone import?"
+        tone="danger"
+        message={
+          deleteTarget === null
+            ? ""
+            : deleteTarget.archived_path !== null
+              ? `This removes the import from the history and deletes its archived file ${basename(deleteTarget.archived_path)} from the book's statements folder.`
+              : "This removes the import from the history. This import has no archived file."
+        }
+        confirmLabel="Delete import"
+        onConfirm={() => void handleDelete(deleteTarget?.id ?? 0)}
+        onCancel={() => setConfirmDelete(null)}
       />
     </>
   );

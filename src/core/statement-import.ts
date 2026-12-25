@@ -647,6 +647,37 @@ export async function undoStatementImport(
   return repos.statements.undoImport(importId);
 }
 
+const DELETE_UNDONE_ONLY_MESSAGE = "Only an undone import can be deleted.";
+
+/**
+ * What deleting an undone import needs, read fresh from the database: its archived file and
+ * whether any other import uses the same file (same path, or same content hash: one file can be
+ * stored under two path strings on a shared book used from two machines).
+ */
+export async function prepareUndoneImportDelete(
+  repos: Repositories,
+  importId: number,
+): Promise<{ archivedPath: string | null; sharedWithOthers: boolean }> {
+  const archive = await repos.statements.getUndoneImportArchive(importId);
+  if (archive === null) throw new StatementImportError(DELETE_UNDONE_ONLY_MESSAGE);
+  const sharedWithOthers = await repos.statements.archiveSharedWithOthers(
+    importId,
+    archive.archivedPath,
+    archive.archivedSha256,
+  );
+  return { archivedPath: archive.archivedPath, sharedWithOthers };
+}
+
+/** Delete the history row of an undone import; refuses an import that is not undone. */
+export async function deleteUndoneStatementImport(
+  repos: Repositories,
+  importId: number,
+): Promise<void> {
+  if (!(await repos.statements.deleteUndoneImport(importId))) {
+    throw new StatementImportError(DELETE_UNDONE_ONLY_MESSAGE);
+  }
+}
+
 async function eligibleAccountId(repos: Repositories, id: number): Promise<number | null> {
   return isEligibleTarget(await repos.ledger.getAccount(id)) ? id : null;
 }

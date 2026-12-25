@@ -563,9 +563,11 @@ export { isOfx, parseOfx } from "./statement-ofx";
 export { decodeStatementBytes, sha256Hex } from "./statement-text";
 export {
   commitStatementImport,
+  deleteUndoneStatementImport,
   listStatementImports,
   parseStatementFile,
   planStatementImport,
+  prepareUndoneImportDelete,
   suggestAccountForStatement,
   suggestCounterpart,
   suggestCsvProfile,
