@@ -15,9 +15,9 @@ import {
 import { openTestDb, type TestDb } from "./support/test-db";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("../src/invoice-files", () => ({ readLogoPng: vi.fn() }));
+vi.mock("../src/modules/business/invoice-files", () => ({ readLogoPng: vi.fn() }));
 
-import { BusinessSettingsSection } from "../src/pages/settings/BusinessSettingsSection";
+import { BusinessSettingsSection } from "../src/modules/business/BusinessSettingsSection";
 import {
   DepositMatchingModulePage,
   BusinessSettingsModulePage,

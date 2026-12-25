@@ -42,11 +42,7 @@ export function MarketPricesCard({ repos, onOpenPage }: ModuleSlotProps) {
         repos={repos}
         section="all"
         compact
-        onOpenSettings={
-          onOpenPage
-            ? () => onOpenPage("settings", { settingsTab: "settings-investments" })
-            : undefined
-        }
+        onOpenSettings={onOpenPage ? () => onOpenPage("investments-settings") : undefined}
       />
     </Card>
   );

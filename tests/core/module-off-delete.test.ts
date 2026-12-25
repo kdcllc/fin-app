@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isModuleOff, setModuleOff } from "../../src/core";
+import { isModuleRemoved, moduleInstalledKey, setModuleInstalled } from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 // All values are invented.
@@ -23,14 +23,14 @@ async function count(table: string): Promise<number> {
   return rows[0].n;
 }
 
-describe("module off switch", () => {
-  it("defaults to on, and set/unset round-trips", async () => {
+describe("module install choice", () => {
+  it("is not removed by default, and set/unset round-trips", async () => {
     t = openTestDb();
-    expect(await isModuleOff(t.repos.bookSettings, "data-brokers")).toBe(false);
-    await setModuleOff(t.repos.bookSettings, "data-brokers", true);
-    expect(await isModuleOff(t.repos.bookSettings, "data-brokers")).toBe(true);
-    await setModuleOff(t.repos.bookSettings, "data-brokers", false);
-    expect(await isModuleOff(t.repos.bookSettings, "data-brokers")).toBe(false);
+    expect(await isModuleRemoved(t.repos.bookSettings, "data-brokers")).toBe(false);
+    await setModuleInstalled(t.repos.bookSettings, "data-brokers", false);
+    expect(await isModuleRemoved(t.repos.bookSettings, "data-brokers")).toBe(true);
+    await setModuleInstalled(t.repos.bookSettings, "data-brokers", true);
+    expect(await isModuleRemoved(t.repos.bookSettings, "data-brokers")).toBe(false);
   });
 });
 
@@ -89,7 +89,8 @@ describe("privacyData.deleteAll", () => {
     await t.db.execute(
       `INSERT INTO privacy_imports (imported_at, report) VALUES ('2026-01-01', '{}')`,
     );
-    await setModuleOff(t.repos.bookSettings, "data-brokers", true);
+    await t.repos.bookSettings.set("modules.data-brokers.off", true);
+    await setModuleInstalled(t.repos.bookSettings, "data-brokers", true);
     await t.repos.bookSettings.set("unrelated.key", 7);
     const acct = await count("accounts");
     expect(await count("privacy_members")).toBe(1);
@@ -108,6 +109,8 @@ describe("privacyData.deleteAll", () => {
     for (const table of TABLES) expect(await count(table), table).toBe(0);
     expect(await count("accounts")).toBe(acct);
     expect(await t.repos.bookSettings.get("unrelated.key")).toBe(7);
-    expect(await isModuleOff(t.repos.bookSettings, "data-brokers")).toBe(false);
+    // The legacy off key goes; the choice the user made (installed) stays.
+    expect(await t.repos.bookSettings.get("modules.data-brokers.off")).toBeUndefined();
+    expect(await t.repos.bookSettings.get(moduleInstalledKey("data-brokers"))).toBe(true);
   });
 });

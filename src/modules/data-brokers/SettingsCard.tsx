@@ -1,4 +1,4 @@
-/** Settings section: residence state, letter wording and daily cap; links to Family. */
+/** Settings cards of the Privacy settings page: residence state, letter wording, daily cap and Sightings. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
@@ -16,12 +16,11 @@ import {
   type PrivacySettings,
   type Repositories,
 } from "../../core";
-import { tavilyClearKey, tavilyKeyStatus, tavilySetKey } from "../../data-brokers-ipc";
+import { tavilyClearKey, tavilyKeyStatus, tavilySetKey } from "./ipc";
 import type { ModuleSlotProps } from "../types";
-import { ModuleControls } from "./ModuleControls";
 import { US_STATES, errorText, searchErrorText } from "./labels";
 
-export function DataBrokersSettingsCard({ repos, onOpenPage, onModuleChanged }: ModuleSlotProps) {
+export function DataBrokersSettingsCard({ repos, onOpenPage }: ModuleSlotProps) {
   const [settings, setSettings] = useState<PrivacySettings | null>(null);
   const [cap, setCap] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -66,72 +65,68 @@ export function DataBrokersSettingsCard({ repos, onOpenPage, onModuleChanged }: 
   };
 
   return (
-    <>
-      <Card title="Data brokers">
-        <div className="settings-stack">
-          <Field label="State of residence">
-            <Select
-              value={settings.residence_state ?? ""}
-              onChange={(e) =>
-                patch({ residence_state: e.target.value === "" ? null : e.target.value })
-              }
-            >
-              <option value="">Not set</option>
-              {US_STATES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Letter intro" hint="Optional sentence added after the fixed opener.">
-            <textarea
-              className="ui-input"
-              rows={3}
-              value={settings.letter_intro ?? ""}
-              onChange={(e) => patch({ letter_intro: e.target.value })}
-            />
-          </Field>
-          <Field label="Letter closing" hint="Optional sentence added before the signature.">
-            <textarea
-              className="ui-input"
-              rows={3}
-              value={settings.letter_closing ?? ""}
-              onChange={(e) => patch({ letter_closing: e.target.value })}
-            />
-          </Field>
-          {wording.errors.map((m) => (
-            <InlineAlert key={m} tone="warning">
-              {m}
-            </InlineAlert>
-          ))}
-          <Field label="Letters per day">
-            <TextInput
-              type="number"
-              min={MIN_DAILY_CAP}
-              max={MAX_DAILY_CAP}
-              value={cap}
-              onChange={(e) => {
-                setSaved(false);
-                setCap(e.target.value);
-              }}
-            />
-          </Field>
-          {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-          {saved && <InlineAlert tone="success">Saved.</InlineAlert>}
-          <div className="settings-actions">
-            <Button variant="primary" onClick={() => void save()}>
-              Save
-            </Button>
-            {onOpenPage !== undefined && (
-              <Button onClick={() => onOpenPage("data-brokers-family")}>Open Family</Button>
-            )}
-          </div>
+    <Card title="Data brokers">
+      <div className="settings-stack">
+        <Field label="State of residence">
+          <Select
+            value={settings.residence_state ?? ""}
+            onChange={(e) =>
+              patch({ residence_state: e.target.value === "" ? null : e.target.value })
+            }
+          >
+            <option value="">Not set</option>
+            {US_STATES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Letter intro" hint="Optional sentence added after the fixed opener.">
+          <textarea
+            className="ui-input"
+            rows={3}
+            value={settings.letter_intro ?? ""}
+            onChange={(e) => patch({ letter_intro: e.target.value })}
+          />
+        </Field>
+        <Field label="Letter closing" hint="Optional sentence added before the signature.">
+          <textarea
+            className="ui-input"
+            rows={3}
+            value={settings.letter_closing ?? ""}
+            onChange={(e) => patch({ letter_closing: e.target.value })}
+          />
+        </Field>
+        {wording.errors.map((m) => (
+          <InlineAlert key={m} tone="warning">
+            {m}
+          </InlineAlert>
+        ))}
+        <Field label="Letters per day">
+          <TextInput
+            type="number"
+            min={MIN_DAILY_CAP}
+            max={MAX_DAILY_CAP}
+            value={cap}
+            onChange={(e) => {
+              setSaved(false);
+              setCap(e.target.value);
+            }}
+          />
+        </Field>
+        {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
+        {saved && <InlineAlert tone="success">Saved.</InlineAlert>}
+        <div className="settings-actions">
+          <Button variant="primary" onClick={() => void save()}>
+            Save
+          </Button>
+          {onOpenPage !== undefined && (
+            <Button onClick={() => onOpenPage("data-brokers-family")}>Open Family</Button>
+          )}
         </div>
-      </Card>
-      <SightingsSettings repos={repos} />
-      <ModuleControls repos={repos} onModuleChanged={onModuleChanged} />
-    </>
+      </div>
+    </Card>
   );
 }
 
@@ -139,7 +134,7 @@ const NOTICE =
   "Turning this on sends the names (the full name and any other names), city and state of consenting adults in your family to Tavily, an outside search service, to find which data brokers list them. Nothing is sent for children or for people marked Skipped. Searches run only when you press Search now.";
 
 /** The optional Tavily key and the sightings switch. The key is never read back or shown. */
-function SightingsSettings({ repos }: { repos: Repositories }) {
+export function SightingsSettings({ repos }: { repos: Repositories }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [hasText, setHasText] = useState(false);
   const [stored, setStored] = useState<boolean | null>(null);

@@ -1,7 +1,7 @@
 /**
  * "Current prices": the latest saved price, change since the previous price, source and "as of"
  * for held securities and the four metal spots. Shared by Portfolio, Metals and the Dashboard
- * card. With live prices off it shows the saved prices and a link to turn them on in Settings.
+ * card. With live prices off it shows the saved prices and a link to turn them on in Investments settings.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "../../components";
@@ -25,7 +25,7 @@ export interface CurrentPricesStripProps {
   compact?: boolean;
   /** Reload when this changes (after a refresh). */
   refreshKey?: number;
-  /** Opens Settings → Investments; the live-off note links there when given. */
+  /** Opens Investments settings; the live-off note links there when given. */
   onOpenSettings?: () => void;
 }
 
@@ -123,7 +123,7 @@ export function CurrentPricesStrip({
           {LIVE_OFF_NOTE}{" "}
           {onOpenSettings !== undefined && (
             <Button size="sm" variant="ghost" onClick={onOpenSettings}>
-              Turn on in Settings
+              Turn on in Investments settings
             </Button>
           )}
         </p>

@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) => invokeMock(cmd, args),
 }));
 
-import { readTrackerWorkbook } from "../src/invoice-files";
+import { readTrackerWorkbook } from "../src/modules/business/invoice-files";
 import { readWorkbook } from "../src/workbook-reader";
 
 const WORKBOOK = { fileSha256: "abc", sheets: [{ name: "S", cells: [] }] };

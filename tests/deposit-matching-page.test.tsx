@@ -20,7 +20,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { DepositMatchingPage } from "../src/pages/business/DepositMatchingPage";
+import { DepositMatchingPage } from "../src/modules/business/pages/DepositMatchingPage";
 
 let t: TestDb;
 let repos: Repositories;

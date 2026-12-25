@@ -398,7 +398,7 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
             repos={repos}
             section="all"
             refreshKey={refresh}
-            onOpenSettings={() => onOpenPage("settings", { settingsTab: "settings-investments" })}
+            onOpenSettings={() => onOpenPage("investments-settings")}
           />
         </Card>
       )}

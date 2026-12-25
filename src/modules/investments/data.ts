@@ -26,7 +26,7 @@ export async function listBrokerages(repos: Repositories): Promise<Brokerage[]> 
   return out;
 }
 
-/** True when any open (not archived) brokerage exists (the module's `isActive`). */
+/** True when any open (not archived) brokerage exists. */
 export async function hasBrokerage(repos: Repositories): Promise<boolean> {
   if (repos.investmentAccounts === undefined) return false;
   for (const account of await repos.ledger.listAccounts()) {
@@ -37,8 +37,8 @@ export async function hasBrokerage(repos: Repositories): Promise<boolean> {
 }
 
 /**
- * True when any brokerage exists, open or closed (the module's `isActive`): the Portfolio page
- * stays reachable while only closed brokerages remain, so Reopen is always available.
+ * True when any brokerage exists, open or closed: the Portfolio page stays reachable while only
+ * closed brokerages remain, so Reopen is always available.
  */
 export async function hasAnyBrokerage(repos: Repositories): Promise<boolean> {
   if (repos.investmentAccounts === undefined) return false;
@@ -47,6 +47,16 @@ export async function hasAnyBrokerage(repos: Repositories): Promise<boolean> {
     if ((await repos.investmentAccounts.get(account.id)) !== null) return true;
   }
   return false;
+}
+
+/**
+ * The install probe: any brokerage or retirement investment account (archived included) or any
+ * metal product means the book already uses the module.
+ */
+export async function hasInvestmentsData(repos: Repositories): Promise<boolean> {
+  if (repos.investmentAccounts !== undefined && (await repos.investmentAccounts.list()).length > 0)
+    return true;
+  return (await repos.metalProducts.list()).length > 0;
 }
 
 /** An investment transaction is one with any split carrying a quantity. */

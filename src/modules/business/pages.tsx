@@ -1,14 +1,14 @@
 /** Stable module-level wrappers that adapt the Business pages to the module page props. */
 import { useMemo } from "react";
 import type { ModulePageProps } from "../types";
-import { BusinessReportsPage } from "../../pages/business/BusinessReportsPage";
-import { BusinessSettingsPage } from "../../pages/business/BusinessSettingsPage";
-import { CustomersPage } from "../../pages/business/CustomersPage";
-import { DepositMatchingPage } from "../../pages/business/DepositMatchingPage";
-import { EstimatesPage } from "../../pages/business/EstimatesPage";
-import { InvoicesPage } from "../../pages/business/InvoicesPage";
-import { ReceivablesPage } from "../../pages/business/ReceivablesPage";
-import { TimeLogPage } from "../../pages/business/TimeLogPage";
+import { BusinessReportsPage } from "./pages/BusinessReportsPage";
+import { BusinessSettingsPage } from "./pages/BusinessSettingsPage";
+import { CustomersPage } from "./pages/CustomersPage";
+import { DepositMatchingPage } from "./pages/DepositMatchingPage";
+import { EstimatesPage } from "./pages/EstimatesPage";
+import { InvoicesPage } from "./pages/InvoicesPage";
+import { ReceivablesPage } from "./pages/ReceivablesPage";
+import { TimeLogPage } from "./pages/TimeLogPage";
 
 export function InvoicesModulePage({ repos, onOpenPage, params, onCloseTab }: ModulePageProps) {
   const invoiceId = params?.invoiceId;

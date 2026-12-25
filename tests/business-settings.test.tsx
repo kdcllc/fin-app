@@ -20,12 +20,12 @@ const readLogoPngMock = vi.fn<(path: string) => Promise<string>>();
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (opts: unknown) => openDialogMock(opts),
 }));
-vi.mock("../src/invoice-files", () => ({
+vi.mock("../src/modules/business/invoice-files", () => ({
   readLogoPng: (path: string) => readLogoPngMock(path),
 }));
 
-import { BusinessSettingsSection } from "../src/pages/settings/BusinessSettingsSection";
-import { CustomFieldsEditor } from "../src/pages/business/CustomFieldsEditor";
+import { BusinessSettingsSection } from "../src/modules/business/BusinessSettingsSection";
+import { CustomFieldsEditor } from "../src/modules/business/pages/CustomFieldsEditor";
 
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const PNG_B64 = Buffer.from([...PNG_HEAD, 1, 2, 3, 4]).toString("base64");

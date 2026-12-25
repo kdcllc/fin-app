@@ -232,7 +232,7 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
           repos={repos}
           section="metals"
           refreshKey={refresh}
-          onOpenSettings={() => onOpenPage("settings", { settingsTab: "settings-investments" })}
+          onOpenSettings={() => onOpenPage("investments-settings")}
         />
         {live && readOnly && <p className="investments-note">{READ_ONLY_NOTE}</p>}
         {view !== null && !view.readOnly && (

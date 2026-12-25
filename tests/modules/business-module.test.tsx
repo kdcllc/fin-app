@@ -22,7 +22,7 @@ import {
   type Repositories,
 } from "../../src/core";
 import * as core from "../../src/core";
-import { INSTALLED_MODULES } from "../../src/modules/installed";
+import { BUILT_IN_MODULES } from "../../src/modules/built-in";
 import { billsModule } from "../../src/modules/bills";
 import { receiptsModule } from "../../src/modules/receipts";
 import { investmentsModule } from "../../src/modules/investments";
@@ -30,7 +30,6 @@ import { dataBrokersModule } from "../../src/modules/data-brokers";
 import { businessModule } from "../../src/modules/business";
 import { businessAssistant } from "../../src/modules/business/assistant";
 import { ReceivablesCard } from "../../src/modules/business/ReceivablesCard";
-import { BusinessSettingsCard } from "../../src/modules/business/BusinessSettingsCard";
 import { ApplyToInvoicesAction } from "../../src/modules/business/ApplyToInvoicesAction";
 import {
   BusinessReportsModulePage,
@@ -69,7 +68,7 @@ vi.mock("../../src/core", async (importOriginal) => {
   };
 });
 
-vi.mock("../../src/pages/business/LinkDepositDialog", () => ({
+vi.mock("../../src/modules/business/pages/LinkDepositDialog", () => ({
   LinkDepositDialog: (p: {
     businessId: number;
     deposit: { remaining_cents: number };
@@ -87,7 +86,7 @@ vi.mock("../../src/pages/business/LinkDepositDialog", () => ({
   ),
 }));
 
-vi.mock("../../src/pages/chat/BusinessActionCard", () => ({
+vi.mock("../../src/modules/business/BusinessActionCard", () => ({
   BusinessActionCard: (p: {
     prepared: { action: { kind: string } };
     streaming: boolean;
@@ -105,14 +104,20 @@ vi.mock("../../src/pages/chat/BusinessActionCard", () => ({
   ),
 }));
 
-vi.mock("../../src/pages/business/InvoicesPage", () => h.pageStub("InvoicesPage"));
-vi.mock("../../src/pages/business/EstimatesPage", () => h.pageStub("EstimatesPage"));
-vi.mock("../../src/pages/business/CustomersPage", () => h.pageStub("CustomersPage"));
-vi.mock("../../src/pages/business/TimeLogPage", () => h.pageStub("TimeLogPage"));
-vi.mock("../../src/pages/business/DepositMatchingPage", () => h.pageStub("DepositMatchingPage"));
-vi.mock("../../src/pages/business/ReceivablesPage", () => h.pageStub("ReceivablesPage"));
-vi.mock("../../src/pages/business/BusinessReportsPage", () => h.pageStub("BusinessReportsPage"));
-vi.mock("../../src/pages/business/BusinessSettingsPage", () => h.pageStub("BusinessSettingsPage"));
+vi.mock("../../src/modules/business/pages/InvoicesPage", () => h.pageStub("InvoicesPage"));
+vi.mock("../../src/modules/business/pages/EstimatesPage", () => h.pageStub("EstimatesPage"));
+vi.mock("../../src/modules/business/pages/CustomersPage", () => h.pageStub("CustomersPage"));
+vi.mock("../../src/modules/business/pages/TimeLogPage", () => h.pageStub("TimeLogPage"));
+vi.mock("../../src/modules/business/pages/DepositMatchingPage", () =>
+  h.pageStub("DepositMatchingPage"),
+);
+vi.mock("../../src/modules/business/pages/ReceivablesPage", () => h.pageStub("ReceivablesPage"));
+vi.mock("../../src/modules/business/pages/BusinessReportsPage", () =>
+  h.pageStub("BusinessReportsPage"),
+);
+vi.mock("../../src/modules/business/pages/BusinessSettingsPage", () =>
+  h.pageStub("BusinessSettingsPage"),
+);
 
 const fakeRepos = { businesses: {}, invoicePayments: {}, invoices: {} } as unknown as Repositories;
 
@@ -131,8 +136,8 @@ describe("business module definition", () => {
       (t) => t.spec.name,
     );
     expect(toolNames.length).toBeGreaterThan(0);
-    expect(() => validateModules(INSTALLED_MODULES, corePageIds, toolNames)).not.toThrow();
-    expect(INSTALLED_MODULES).toEqual([
+    expect(() => validateModules(BUILT_IN_MODULES, corePageIds, toolNames)).not.toThrow();
+    expect(BUILT_IN_MODULES).toEqual([
       businessModule,
       billsModule,
       receiptsModule,
@@ -155,23 +160,28 @@ describe("business module definition", () => {
       ["business-reports", "Business Reports", PieChart],
       ["business-settings", "Business settings", Settings],
     ]);
-    expect(businessModule.settingsSections?.[0]).toMatchObject({
-      id: "settings-business",
-      label: "Business",
-    });
+    expect(businessModule.install?.settingsPageId).toBe("business-settings");
   });
 
-  it("isActive follows the active business count, false without a repository, rejection propagates", async () => {
-    const withCount = (n: number | Error) =>
+  it("install probe: true with any business (archived included), false without a repository, rejection propagates", async () => {
+    expect(businessModule.install?.name).toBe("Business");
+    const withBusinesses = (n: number | Error) =>
       ({
         businesses: {
-          countActive: vi.fn(() => (n instanceof Error ? Promise.reject(n) : Promise.resolve(n))),
+          listBusinesses: vi.fn((includeArchived: boolean) => {
+            expect(includeArchived).toBe(true);
+            return n instanceof Error
+              ? Promise.reject(n)
+              : Promise.resolve(Array.from({ length: n }));
+          }),
         },
       }) as unknown as Repositories;
-    expect(await businessModule.isActive(withCount(1))).toBe(true);
-    expect(await businessModule.isActive(withCount(0))).toBe(false);
-    expect(await businessModule.isActive({} as Repositories)).toBe(false);
-    await expect(businessModule.isActive(withCount(new Error("boom")))).rejects.toThrow("boom");
+    expect(await businessModule.install?.hasData(withBusinesses(1))).toBe(true);
+    expect(await businessModule.install?.hasData(withBusinesses(0))).toBe(false);
+    expect(await businessModule.install?.hasData({} as Repositories)).toBe(false);
+    await expect(
+      businessModule.install?.hasData(withBusinesses(new Error("boom"))),
+    ).rejects.toThrow("boom");
   });
 
   it("page wrappers are stable and pass focusInvoiceId and onBusinessesChanged", () => {
@@ -322,90 +332,6 @@ describe("ReceivablesCard", () => {
     await act(async () => resolveFirst(summary({ open_count: 1 })));
     expect(screen.queryByText("1 open invoice")).toBeNull();
     expect(screen.getByText("9 open invoices")).toBeTruthy();
-  });
-});
-
-describe("BusinessSettingsCard", () => {
-  it("shows the set-up copy and primary button with no business", async () => {
-    h.listBusinesses.mockResolvedValue([]);
-    const onOpenPage = vi.fn();
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={onOpenPage} />);
-    expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
-    const setUp = screen.getByRole("button", { name: "Set up your business" });
-    expect(setUp.className).toContain("ui-button--primary");
-    await userEvent.setup().click(setUp);
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
-  });
-
-  it("shows the moved copy and secondary button with a business", async () => {
-    h.listBusinesses.mockResolvedValue([{ id: 1 }]);
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={vi.fn()} />);
-    await waitFor(() => expect(h.listBusinesses).toHaveBeenCalled());
-    expect(screen.getByRole("button", { name: "Open Business settings" }).className).toContain(
-      "ui-button--secondary",
-    );
-    expect(
-      screen.getByText(
-        "Business profile, invoice numbering and templates moved to Business settings.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it("points to unarchiving with a primary button when only archived businesses exist", async () => {
-    h.listBusinesses.mockResolvedValue([{ id: 1, archived: true }]);
-    const onOpenPage = vi.fn();
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={onOpenPage} />);
-    expect(
-      await screen.findByText(
-        "Invoicing is off because your business is archived. Unarchive it in Business settings, or add a new one.",
-      ),
-    ).toBeTruthy();
-    expect(h.listBusinesses).toHaveBeenCalledWith(fakeRepos, { includeArchived: true });
-    const open = screen.getByRole("button", { name: "Open Business settings" });
-    expect(open.className).toContain("ui-button--primary");
-    await userEvent.setup().click(open);
-    expect(onOpenPage).toHaveBeenCalledWith("business-settings");
-  });
-
-  it("uses the plural copy with several archived businesses", async () => {
-    h.listBusinesses.mockResolvedValue([
-      { id: 1, archived: true },
-      { id: 2, archived: true },
-    ]);
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={vi.fn()} />);
-    expect(
-      await screen.findByText(
-        "Invoicing is off because your businesses are archived. Unarchive one in Business settings, or add a new one.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it("keeps the moved copy when an active business sits beside an archived one", async () => {
-    h.listBusinesses.mockResolvedValue([
-      { id: 1, archived: false },
-      { id: 2, archived: true },
-    ]);
-    render(<BusinessSettingsCard repos={fakeRepos} onOpenPage={vi.fn()} />);
-    expect(
-      await screen.findByText(
-        "Business profile, invoice numbering and templates moved to Business settings.",
-      ),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open Business settings" }).className).toContain(
-      "ui-button--secondary",
-    );
-  });
-
-  it("has no button without onOpenPage and keeps the neutral text when the count fails", async () => {
-    h.listBusinesses.mockRejectedValue(new Error("x"));
-    render(<BusinessSettingsCard repos={fakeRepos} />);
-    await waitFor(() => expect(h.listBusinesses).toHaveBeenCalled());
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(
-      screen.getByText(
-        "Business profile, invoice numbering and templates moved to Business settings.",
-      ),
-    ).toBeTruthy();
   });
 });
 

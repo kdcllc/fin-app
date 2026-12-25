@@ -18,8 +18,8 @@ import {
   type TaxTreatment,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { BusinessReportsPage } from "../src/pages/business/BusinessReportsPage";
-import { TaxTab } from "../src/pages/business/reports/TaxTab";
+import { BusinessReportsPage } from "../src/modules/business/pages/BusinessReportsPage";
+import { TaxTab } from "../src/modules/business/pages/reports/TaxTab";
 
 const TAX_DISCLAIMER =
   "This report helps you prepare a return. It is not a tax return or tax advice. It does not cover K-1s, depreciation schedules or balance sheets.";

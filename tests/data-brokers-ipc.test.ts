@@ -18,7 +18,7 @@ import {
   tavilySearch,
   tavilySetKey,
   toDataBrokersIpcError,
-} from "../src/data-brokers-ipc";
+} from "../src/modules/data-brokers/ipc";
 
 const C = fixture.commands;
 

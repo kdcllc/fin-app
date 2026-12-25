@@ -15,7 +15,7 @@ import {
   type TrackerWorkbook,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InvoiceXlsxImportWizard } from "../src/pages/business/InvoiceXlsxImportWizard";
+import { InvoiceXlsxImportWizard } from "../src/modules/business/pages/InvoiceXlsxImportWizard";
 
 const bridge = vi.hoisted(() => ({
   readTrackerWorkbook: vi.fn(),
@@ -23,7 +23,7 @@ const bridge = vi.hoisted(() => ({
 }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 // ---------------------------------------------------------------- synthetic workbooks

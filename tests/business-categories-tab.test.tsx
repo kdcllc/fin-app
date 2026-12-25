@@ -10,11 +10,11 @@ import {
   type Repositories,
 } from "../src/core";
 import { BookReadOnlyContext } from "../src/book-access";
-import { CategoriesTab } from "../src/pages/business/settings/CategoriesTab";
+import { CategoriesTab } from "../src/modules/business/pages/settings/CategoriesTab";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("../src/invoice-files", () => ({ readLogoPng: vi.fn() }));
+vi.mock("../src/modules/business/invoice-files", () => ({ readLogoPng: vi.fn() }));
 
 let t: TestDb;
 let repos: Repositories;

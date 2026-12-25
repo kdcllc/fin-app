@@ -16,7 +16,7 @@ import {
   type PrivacyLetter,
 } from "../../src/core";
 import type { LlmChatRequest, LlmProvider } from "../../src/core/llm-types";
-import { channelFor } from "../../src/core/data-broker-letters";
+import { channelFor } from "../../src/core/privacy/data-broker-letters";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 // Invented senders, names and text only (CLAUDE.md rule 6). `.test` domains.

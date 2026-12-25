@@ -19,7 +19,7 @@ export interface SidebarProps {
   onToggleCollapsed: () => void;
   onOpenSearch: () => void;
   /** Ids of the active modules; their groups are shown. Default: none. */
-  activeModuleIds?: ReadonlySet<string>;
+  installedModuleIds?: ReadonlySet<string>;
   /** Shown above Help and Settings (the shared-book status). */
   footer?: ReactNode;
 }
@@ -62,11 +62,11 @@ export function Sidebar({
   onSelectPage,
   onToggleCollapsed,
   onOpenSearch,
-  activeModuleIds = NO_MODULES,
+  installedModuleIds = NO_MODULES,
   footer = null,
 }: SidebarProps) {
   const bottomPages = [pageDef("help"), pageDef("settings")];
-  const groups = sidebarGroups(activeModuleIds);
+  const groups = sidebarGroups(installedModuleIds);
   const groupOf = (id: PageId | null) =>
     id === null ? null : (groups.find((g) => g.pages.some((p) => p.id === id))?.label ?? null);
 

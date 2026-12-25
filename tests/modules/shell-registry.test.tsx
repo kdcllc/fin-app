@@ -5,7 +5,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { Settings } from "lucide-react";
 import type { Repositories } from "../../src/core";
 import type { AppModule } from "../../src/modules/types";
-import { useActiveModules } from "../../src/modules/use-active-modules";
+import { useInstalledModules } from "../../src/modules/use-installed-modules";
 import { allPages, pageDef, sidebarGroups } from "../../src/shell/page-registry";
 import { LEGACY_IMPORT_PAGE_IDS, PAGES, isCorePageId, resolvePageId } from "../../src/shell/pages";
 
@@ -105,6 +105,7 @@ describe("page registry", () => {
       "investments-securities",
       "investments-retirement",
       "investments-metals",
+      "investments-settings",
     ]);
   });
 
@@ -138,6 +139,7 @@ describe("page registry", () => {
       "investments-securities",
       "investments-retirement",
       "investments-metals",
+      "investments-settings",
       "reports",
       "ask",
       "proposals",
@@ -146,6 +148,7 @@ describe("page registry", () => {
       "data-brokers-letters",
       "data-brokers-replies",
       "data-brokers-sightings",
+      "data-brokers-settings",
       "import",
       "entities",
       "help",
@@ -163,28 +166,30 @@ describe("page registry", () => {
 describe("page registry load", () => {
   it("rejects an inconsistent installed list on load", async () => {
     vi.resetModules();
-    vi.doMock("../../src/modules/installed", () => ({
-      INSTALLED_MODULES: [{ ...mod("bad", async () => true), pages: [{ id: "dashboard" }] }],
+    vi.doMock("../../src/modules/built-in", () => ({
+      BUILT_IN_MODULES: [{ ...mod("bad", async () => true), pages: [{ id: "dashboard" }] }],
     }));
     try {
       await expect(import("../../src/shell/page-registry")).rejects.toThrow(/dashboard/);
     } finally {
-      vi.doUnmock("../../src/modules/installed");
+      vi.doUnmock("../../src/modules/built-in");
       vi.resetModules();
     }
   });
 });
 
-function mod(id: string, isActive: AppModule["isActive"]): AppModule {
+function mod(id: string, hasData: (repos: Repositories) => Promise<boolean>): AppModule {
   return {
     id,
     navGroup: { label: id, after: "Books" },
     pages: [{ id: `${id}-page`, label: id, icon: Settings, component: () => null }],
-    isActive,
+    install: { name: id, description: "Test module.", hasData },
   };
 }
 
-const repos = (): Repositories => ({}) as Repositories;
+/** Repositories whose book has no stored install choice, so each module is derived by `hasData`. */
+const repos = (): Repositories =>
+  ({ bookSettings: { get: async () => undefined } }) as unknown as Repositories;
 
 async function flush() {
   await act(async () => {
@@ -192,16 +197,16 @@ async function flush() {
   });
 }
 
-describe("useActiveModules", () => {
+describe("useInstalledModules", () => {
   it("checks each module once on open and once per refresh", async () => {
     const a = vi.fn(async () => true);
     const b = vi.fn(async () => false);
     const modules = [mod("a", a), mod("b", b)];
     const r = repos();
-    const { result } = renderHook(() => useActiveModules(r, modules));
+    const { result } = renderHook(() => useInstalledModules(r, modules));
     await flush();
     expect([a.mock.calls.length, b.mock.calls.length]).toEqual([1, 1]);
-    expect([...result.current.activeIds]).toEqual(["a"]);
+    expect([...result.current.installedIds]).toEqual(["a"]);
     act(() => result.current.refresh());
     await flush();
     expect([a.mock.calls.length, b.mock.calls.length]).toEqual([2, 2]);
@@ -216,9 +221,9 @@ describe("useActiveModules", () => {
       }),
     ];
     const r = repos();
-    const { result } = renderHook(() => useActiveModules(r, modules));
+    const { result } = renderHook(() => useInstalledModules(r, modules));
     await flush();
-    expect([...result.current.activeIds]).toEqual(["ok"]);
+    expect([...result.current.installedIds]).toEqual(["ok"]);
   });
 
   it("applies only the latest request", async () => {
@@ -229,12 +234,12 @@ describe("useActiveModules", () => {
       .mockResolvedValue(false);
     const modules = [mod("a", check)];
     const r = repos();
-    const { result } = renderHook(() => useActiveModules(r, modules));
+    const { result } = renderHook(() => useInstalledModules(r, modules));
     act(() => result.current.refresh());
     await flush();
     await act(async () => first(true));
     await flush();
-    expect(result.current.activeIds.size).toBe(0);
+    expect(result.current.installedIds.size).toBe(0);
   });
 
   it("ignores results for an earlier repos", async () => {
@@ -246,23 +251,46 @@ describe("useActiveModules", () => {
     const modules = [mod("a", check)];
     const r1 = repos();
     const r2 = repos();
-    const { result, rerender } = renderHook(({ r }) => useActiveModules(r, modules), {
+    const { result, rerender } = renderHook(({ r }) => useInstalledModules(r, modules), {
       initialProps: { r: r1 },
     });
     rerender({ r: r2 });
     await flush();
     await act(async () => first(true));
     await flush();
-    expect(result.current.activeIds.size).toBe(0);
+    expect(result.current.installedIds.size).toBe(0);
   });
 });
 
-describe("useActiveModules after a book change", () => {
+describe("useInstalledModules install state", () => {
+  it("lets a stored choice win over the probe and includes modules without an install block", async () => {
+    const stored: Record<string, unknown> = {
+      "modules.a.installed": false,
+      "modules.b.installed": true,
+    };
+    const r = {
+      bookSettings: { get: async (key: string) => stored[key] },
+    } as unknown as Repositories;
+    const probe = vi.fn(async () => true);
+    const always: AppModule = {
+      id: "always",
+      navGroup: { label: "always", after: "Books" },
+      pages: [],
+    };
+    const modules = [mod("a", probe), mod("b", async () => false), always];
+    const { result } = renderHook(() => useInstalledModules(r, modules));
+    await flush();
+    expect([...result.current.installedIds].sort()).toEqual(["always", "b"]);
+    expect(probe).not.toHaveBeenCalled();
+  });
+});
+
+describe("useInstalledModules after a book change", () => {
   it("ignores a refresh that still belongs to the earlier repos", async () => {
     const r1 = repos();
     const r2 = repos();
     const modules = [mod("a", async (r) => r === r1)];
-    const { result, rerender } = renderHook(({ r }) => useActiveModules(r, modules), {
+    const { result, rerender } = renderHook(({ r }) => useInstalledModules(r, modules), {
       initialProps: { r: r1 },
     });
     await flush();
@@ -271,7 +299,7 @@ describe("useActiveModules after a book change", () => {
     await flush();
     act(() => oldRefresh());
     await flush();
-    expect(result.current.activeIds.size).toBe(0);
+    expect(result.current.installedIds.size).toBe(0);
   });
 });
 

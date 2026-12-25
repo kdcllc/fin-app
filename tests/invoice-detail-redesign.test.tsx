@@ -21,17 +21,17 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InvoiceDetail } from "../src/pages/business/InvoiceDetail";
-import { DeleteInvoiceDialog } from "../src/pages/business/DeleteInvoiceDialog";
+import { InvoiceDetail } from "../src/modules/business/pages/InvoiceDetail";
+import { DeleteInvoiceDialog } from "../src/modules/business/pages/DeleteInvoiceDialog";
 import { OverflowMenu } from "../src/components";
-import { InvoiceEditor } from "../src/pages/business/InvoiceEditor";
+import { InvoiceEditor } from "../src/modules/business/pages/InvoiceEditor";
 
 const bridge = vi.hoisted(() => ({
   archiveInvoiceDocuments: vi.fn(),
   attachInvoiceFile: vi.fn(),
   deleteInvoiceFiles: vi.fn(),
 }));
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: vi.fn(async () => {}),

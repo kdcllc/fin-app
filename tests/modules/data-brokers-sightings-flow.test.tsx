@@ -33,10 +33,10 @@ import {
   type PrivacyLetter,
   type SearchPort,
 } from "../../src/core";
-import { tavilySearch } from "../../src/data-brokers-ipc";
+import { tavilySearch } from "../../src/modules/data-brokers/ipc";
 import { FamilyPage } from "../../src/modules/data-brokers/FamilyPage";
 import { SightingsPage } from "../../src/modules/data-brokers/SightingsPage";
-import { DataBrokersSettingsCard } from "../../src/modules/data-brokers/SettingsCard";
+import { DataBrokersSettingsPage } from "../../src/modules/data-brokers/DataBrokersSettingsPage";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 const KEY = "tvly-invented-key-0000";
@@ -149,7 +149,14 @@ describe("path 1: sightings are off until a key is saved and the notice is accep
     expect(searchCalls()).toBe(0);
     page.unmount();
 
-    render(<DataBrokersSettingsCard repos={t.repos} onOpenPage={vi.fn()} />);
+    render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={vi.fn()}
+      />,
+    );
     const turnOnBtn = (await screen.findByRole("button", {
       name: "Turn on sightings",
     })) as HTMLButtonElement;

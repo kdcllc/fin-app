@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: h.pick }));
-vi.mock("../../src/data-brokers-ipc", () => ({
+vi.mock("../../src/modules/data-brokers/ipc", () => ({
   readExport: h.readExport,
   tavilyKeyStatus: vi.fn(async () => ({ stored: false })),
   tavilySetKey: vi.fn(),

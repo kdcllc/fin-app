@@ -21,11 +21,11 @@ export const CLUBS_HINT = "Ask about club members, for example “Who joined the
 
 /** Switches a test flips to change what the sample module reports. */
 export interface ClubsControl {
-  /** What `isActive` answers. */
+  /** What the install probe (`hasData`) answers. */
   active: boolean;
-  /** When true, `isActive` rejects instead. */
+  /** When true, the install probe rejects instead. */
   failing: boolean;
-  /** Number of `isActive` calls made so far. */
+  /** Number of install probe calls made so far. */
   checks: number;
 }
 
@@ -66,10 +66,6 @@ function makeClubsCard(options: ClubsOptions) {
   };
 }
 
-function ClubsSettings() {
-  return <p>Clubs settings body</p>;
-}
-
 function TagClubAction({ transactionId }: RegisterActionProps) {
   return <ToolbarButton label="Tag club" disabled={transactionId === null} onClick={() => {}} />;
 }
@@ -107,13 +103,16 @@ export function createClubsModule(options: ClubsOptions = {}): {
     id: "clubs",
     navGroup: { label: "Clubs", after: "Insights" },
     pages: [{ id: "clubs-roster", label: "Clubs roster", icon: Users, component: ClubsRosterPage }],
-    isActive: async () => {
-      control.checks += 1;
-      if (control.failing) throw new Error("clubs check failed");
-      return control.active;
+    install: {
+      name: "Clubs",
+      description: "A sample module.",
+      hasData: async () => {
+        control.checks += 1;
+        if (control.failing) throw new Error("clubs check failed");
+        return control.active;
+      },
     },
     dashboardCards: [{ id: "clubs-overview", component: makeClubsCard(options) }],
-    settingsSections: [{ id: "settings-clubs", label: "Clubs", component: ClubsSettings }],
     registerActions: [{ id: "tag-club", component: TagClubAction }],
     assistant: {
       toolPrefix: CLUBS_TOOL_PREFIX,

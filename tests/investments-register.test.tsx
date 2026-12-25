@@ -2,7 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { addHolding, createBrokerageAccount, recordBuy, recordSell } from "../src/core";
+import {
+  addHolding,
+  createBrokerageAccount,
+  recordBuy,
+  recordSell,
+  setModuleInstalled,
+} from "../src/core";
 import { investmentsModule } from "../src/modules/investments";
 import { PortfolioCard } from "../src/modules/investments/PortfolioCard";
 import { RegisterPage } from "../src/pages/RegisterPage";
@@ -110,6 +116,31 @@ describe("register on a holding account", () => {
   });
 });
 
+describe("the Investments module removed from the book", () => {
+  const REFUSAL = /This is an investment transaction/;
+
+  it("uses the generic path, shows the core refusal on delete, and keeps Duplicate disabled", async () => {
+    const user = userEvent.setup();
+    const { holding, sell } = await bookWithHolding();
+    await setModuleInstalled(t.repos.bookSettings, "investments", false);
+    render(<RegisterPage repos={t.repos} initialAccountId={holding.id} />);
+    await user.click(await screen.findByRole("button", { name: "Show all dates" }));
+    await screen.findByTestId(`shares-${sell.id}`);
+    await user.click(screen.getByTestId(`shares-${sell.id}`));
+    expect((screen.getByRole("button", { name: /^Duplicate/ }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    await user.click(screen.getByRole("button", { name: /^Delete/ }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete transaction" });
+    await user.click(within(confirm).getByRole("button", { name: "Confirm delete" }));
+    expect(await screen.findByText(REFUSAL)).toBeTruthy();
+    expect(await t.repos.ledger.getTransaction(sell.id)).not.toBeNull();
+    // No module dialog opened for an edit either.
+    await user.click(screen.getByRole("button", { name: /^Edit in dialog$/ }));
+    expect(screen.queryByRole("dialog", { name: "Edit Sell" })).toBeNull();
+  });
+});
+
 describe("an empty holding account", () => {
   it("points to Portfolio instead of offering the hidden entry row", async () => {
     const b = await createBrokerageAccount(t.repos, {
@@ -138,22 +169,22 @@ describe("a book without investments", () => {
       kind: "brokerage",
     });
     await t.repos.ledger.updateAccount(b.account.id, { archived: true });
-    expect(await investmentsModule.isActive(t.repos)).toBe(true);
+    expect(await investmentsModule.install?.hasData(t.repos)).toBe(true);
     const active = new Set(
-      (await investmentsModule.isActive(t.repos)) ? [investmentsModule.id] : [],
+      (await investmentsModule.install?.hasData(t.repos)) ? [investmentsModule.id] : [],
     );
     expect(sidebarGroups(active).map((g) => g.label)).toContain("Investments");
   });
 
   it("is inactive for a book with no brokerage at all", async () => {
-    expect(await investmentsModule.isActive(t.repos)).toBe(false);
+    expect(await investmentsModule.install?.hasData(t.repos)).toBe(false);
   });
 
   it("has no Investments nav group, an unchanged register and no dashboard card", async () => {
     const bank = await addAccount(t, "Main Checking", "ASSET");
-    expect(await investmentsModule.isActive(t.repos)).toBe(false);
+    expect(await investmentsModule.install?.hasData(t.repos)).toBe(false);
     const active = new Set(
-      (await investmentsModule.isActive(t.repos)) ? [investmentsModule.id] : [],
+      (await investmentsModule.install?.hasData(t.repos)) ? [investmentsModule.id] : [],
     );
     expect(sidebarGroups(active).map((g) => g.label)).not.toContain("Investments");
 
@@ -166,7 +197,7 @@ describe("a book without investments", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(container.textContent).toBe("");
     await expect(
-      investmentsModule.isActive({ ...t.repos, investmentAccounts: undefined } as never),
+      investmentsModule.install?.hasData({ ...t.repos, investmentAccounts: undefined } as never),
     ).resolves.toBe(false);
   });
 

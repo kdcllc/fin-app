@@ -10,12 +10,10 @@ import {
   ReceiptText,
   Settings,
 } from "lucide-react";
-import { countActiveBusinesses } from "../../core";
 import type { AppModule } from "../types";
 import { businessAssistant } from "./assistant";
 import { AssignBusinessAction } from "./AssignBusinessAction";
 import { ApplyToInvoicesAction } from "./ApplyToInvoicesAction";
-import { BusinessSettingsCard } from "./BusinessSettingsCard";
 import {
   BusinessReportsModulePage,
   BusinessSettingsModulePage,
@@ -26,9 +24,9 @@ import {
   ReceivablesModulePage,
   TimeLogModulePage,
 } from "./pages";
-import { CategoryBusinessSetting } from "../../pages/business/CategoryBusinessSetting";
-import { businessCategoryTab } from "../../pages/business/categories";
-import { loadCategoryBusinessLabels } from "../../pages/business/category-business-label";
+import { CategoryBusinessSetting } from "./pages/CategoryBusinessSetting";
+import { businessCategoryTab } from "./pages/categories";
+import { loadCategoryBusinessLabels } from "./pages/category-business-label";
 import { ReceivablesCard } from "./ReceivablesCard";
 import { ReceiptsPage } from "./receipts/ReceiptsPage";
 
@@ -66,14 +64,17 @@ export const businessModule: AppModule = {
       component: BusinessSettingsModulePage,
     },
   ],
-  isActive: async (repos) => {
-    if (repos.businesses === undefined) return false;
-    return (await countActiveBusinesses(repos)) > 0;
+  install: {
+    name: "Business",
+    settingsPageId: "business-settings",
+    description:
+      "Invoicing, estimates, customers, time log, deposits, receivables and reports for your businesses.",
+    hasData: async (repos) => {
+      if (repos.businesses === undefined) return false;
+      return (await repos.businesses.listBusinesses(true)).length > 0;
+    },
   },
   dashboardCards: [{ id: "receivables", label: "Receivables", component: ReceivablesCard }],
-  settingsSections: [
-    { id: "settings-business", label: "Business", component: BusinessSettingsCard },
-  ],
   registerActions: [
     { id: "apply-to-invoices", component: ApplyToInvoicesAction },
     { id: "assign-business", component: AssignBusinessAction },

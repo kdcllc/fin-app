@@ -9,7 +9,7 @@ import {
   type QuoteSource,
   type CommodityPatch,
   type NewCommodity,
-} from "../investment-types";
+} from "../commodity-types";
 
 export interface CommoditiesRepo {
   /** Commodities ordered by name, then id; archived ones only when asked. */

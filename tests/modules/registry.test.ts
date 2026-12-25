@@ -5,9 +5,9 @@ import {
   categorySettings,
   dashboardCards,
   findModulePage,
+  installedOnly,
   modulePages,
   registerActions,
-  settingsSections,
   validateModules,
 } from "../../src/modules/registry";
 import type {
@@ -42,10 +42,35 @@ function mod(id: string, extra: Partial<AppModule> = {}): AppModule {
     id,
     navGroup: { label: `Group ${id}`, after: "Books" },
     pages: [],
-    isActive: async () => true,
     ...extra,
   };
 }
+
+describe("installedOnly", () => {
+  const installable = (id: string): AppModule =>
+    mod(id, { install: { name: id, description: "Test module.", hasData: async () => true } });
+
+  it("keeps modules without an install block and the installed ones, in order", () => {
+    const modules = [installable("a"), mod("always"), installable("b")];
+    expect(installedOnly(modules, new Set(["b"])).map((m) => m.id)).toEqual(["always", "b"]);
+    expect(installedOnly(modules, new Set())).toEqual([modules[1]]);
+  });
+
+  it("makes a removed module contribute no page, card, action, setting or assistant", () => {
+    const removed: AppModule = {
+      ...installable("gone"),
+      pages: [{ id: "gone-page", label: "Gone", icon, component: Stub }],
+      dashboardCards: [{ id: "gone-card", component: Stub }],
+      registerActions: [{ id: "gone-action", component: Stub }],
+    };
+    const shown = installedOnly([removed], new Set());
+    expect(modulePages(shown)).toEqual([]);
+    expect(findModulePage(shown, "gone-page")).toBeNull();
+    expect(dashboardCards(shown)).toEqual([]);
+    expect(registerActions(shown)).toEqual([]);
+    expect(modulePages(installedOnly([removed], new Set(["gone"])))).toHaveLength(1);
+  });
+});
 
 describe("modulePages / findModulePage", () => {
   const a = mod("a", { pages: [page("a1"), page("a2")] });
@@ -62,28 +87,23 @@ describe("modulePages / findModulePage", () => {
 
 describe("optional slot collectors", () => {
   const card = (id: string) => ({ id, component: Stub });
-  const section = (id: string) => ({ id, label: id, component: Stub });
   const action = (id: string) => ({ id, component: Stub });
   const full = mod("full", {
     dashboardCards: [card("c1"), card("c2")],
-    settingsSections: [section("s1")],
     registerActions: [action("r1")],
   });
   const full2 = mod("full2", {
     dashboardCards: [card("c3")],
-    settingsSections: [section("s2")],
     registerActions: [action("r2")],
   });
   const bare = mod("bare");
 
   it("preserve module then declaration order", () => {
     expect(dashboardCards([full, full2]).map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
-    expect(settingsSections([full, full2]).map((c) => c.id)).toEqual(["s1", "s2"]);
     expect(registerActions([full, full2]).map((c) => c.id)).toEqual(["r1", "r2"]);
   });
   it("treat absent fields as none", () => {
     expect(dashboardCards([bare])).toEqual([]);
-    expect(settingsSections([bare])).toEqual([]);
     expect(registerActions([bare])).toEqual([]);
     expect(assistants([bare])).toEqual([]);
     expect(dashboardCards([bare, full]).map((c) => c.id)).toEqual(["c1", "c2"]);
@@ -146,14 +166,25 @@ describe("validateModules", () => {
       validateModules([mod("a", { navGroup: g }), mod("b", { navGroup: g })], []),
     ).toThrow(/Shared/);
   });
-  it("rejects repeated settings section ids", () => {
-    const s = { id: "zq9", label: "S", component: Stub };
+  it("rejects a settingsPageId that is not one of the module's own pages", () => {
+    const install = (settingsPageId: string) => ({
+      name: "Zq",
+      description: "d",
+      hasData: async () => false,
+      settingsPageId,
+    });
+    expect(() =>
+      validateModules([mod("a", { pages: [page("a1")], install: install("a1") })], []),
+    ).not.toThrow();
     expect(() =>
       validateModules(
-        [mod("a", { settingsSections: [s] }), mod("b", { settingsSections: [s] })],
+        [
+          mod("a", { pages: [page("a1")] }),
+          mod("b", { pages: [page("b1")], install: install("a1") }),
+        ],
         [],
       ),
-    ).toThrow(/zq9/);
+    ).toThrow(/a1/);
   });
   it("rejects an empty assistant tool prefix", () => {
     expect(() => validateModules([mod("emptymod", { assistant: assistant("") })], [])).toThrow(

@@ -11,7 +11,7 @@ import {
   profitLossTable,
   setBusinessAccounts,
   setTransactionBusiness,
-} from "../../src/core/business-finance";
+} from "../../src/core/business/business-finance";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;

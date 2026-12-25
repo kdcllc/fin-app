@@ -12,9 +12,10 @@ vi.mock("../../src/settings", () => ({
   loadSettings: () => Promise.resolve({ bookPath: null, backups: { retention: 3 } }),
 }));
 
-import { useActiveModules } from "../../src/modules/use-active-modules";
+import { setModuleInstalled } from "../../src/core";
+import { useInstalledModules } from "../../src/modules/use-installed-modules";
 import { dataBrokersModule } from "../../src/modules/data-brokers";
-import { DataBrokersSettingsCard } from "../../src/modules/data-brokers/SettingsCard";
+import { DataBrokersSettingsPage } from "../../src/modules/data-brokers/DataBrokersSettingsPage";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
@@ -51,36 +52,48 @@ async function addMember() {
   });
 }
 
-describe("Data brokers off switch", () => {
-  it("hides the module while off and restores it when on, calling the re-check", async () => {
+describe("Data brokers install state", () => {
+  it("has no on/off toggle on its settings card; Remove (stored false) hides the module and keeps its data", async () => {
     await addMember();
-    const onModuleChanged = vi.fn();
-    const user = userEvent.setup();
-    const active = renderHook(() => useActiveModules(t.repos, [dataBrokersModule]));
-    await waitFor(() => expect(active.result.current.activeIds.has("data-brokers")).toBe(true));
+    render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={vi.fn()}
+      />,
+    );
+    await screen.findByRole("button", { name: /Delete all Data brokers data/ });
+    expect(screen.queryByRole("button", { name: /Turn (on|off) Data brokers/ })).toBeNull();
 
-    render(<DataBrokersSettingsCard repos={t.repos} onModuleChanged={onModuleChanged} />);
-    await user.click(await screen.findByRole("button", { name: "Turn off Data brokers" }));
-    await screen.findByRole("button", { name: "Turn on Data brokers" });
-    expect(onModuleChanged).toHaveBeenCalledTimes(1);
+    const active = renderHook(() => useInstalledModules(t.repos, [dataBrokersModule]));
+    await waitFor(() => expect(active.result.current.installedIds.has("data-brokers")).toBe(true));
+
+    await setModuleInstalled(t.repos.bookSettings, "data-brokers", false);
+    active.result.current.refresh();
+    await waitFor(() => expect(active.result.current.installedIds.has("data-brokers")).toBe(false));
     expect(await t.repos.privacyMembers.list()).toHaveLength(1);
 
+    await setModuleInstalled(t.repos.bookSettings, "data-brokers", true);
     active.result.current.refresh();
-    await waitFor(() => expect(active.result.current.activeIds.has("data-brokers")).toBe(false));
-
-    await user.click(screen.getByRole("button", { name: "Turn on Data brokers" }));
-    expect(onModuleChanged).toHaveBeenCalledTimes(2);
-    active.result.current.refresh();
-    await waitFor(() => expect(active.result.current.activeIds.has("data-brokers")).toBe(true));
+    await waitFor(() => expect(active.result.current.installedIds.has("data-brokers")).toBe(true));
   });
 });
 
 describe("Delete all Data brokers data", () => {
-  it("needs DELETE typed, backs up first, deletes, clears the key and turns the module off", async () => {
+  it("needs DELETE typed, backs up first, deletes, clears the key and keeps the install choice", async () => {
     await addMember();
+    await setModuleInstalled(t.repos.bookSettings, "data-brokers", true);
     const onModuleChanged = vi.fn();
     const user = userEvent.setup();
-    render(<DataBrokersSettingsCard repos={t.repos} onModuleChanged={onModuleChanged} />);
+    render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={onModuleChanged}
+      />,
+    );
     await user.click(await screen.findByRole("button", { name: /Delete all Data brokers data/ }));
 
     const confirm = screen.getByRole("button", { name: "Delete everything" });
@@ -98,8 +111,9 @@ describe("Delete all Data brokers data", () => {
     expect(order).toContain("data_brokers_tavily_clear_key");
     expect(h.invoke.mock.calls.find(([c]) => c === "backup_now")?.[1]).toEqual({ retention: 3 });
 
-    const active = renderHook(() => useActiveModules(t.repos, [dataBrokersModule]));
-    await waitFor(() => expect(active.result.current.activeIds.size).toBe(0));
+    const active = renderHook(() => useInstalledModules(t.repos, [dataBrokersModule]));
+    // The module stays as the user set it (installed), even with its data gone.
+    await waitFor(() => expect(active.result.current.installedIds.has("data-brokers")).toBe(true));
   });
 
   it("deletes nothing when the backup fails", async () => {
@@ -110,7 +124,14 @@ describe("Delete all Data brokers data", () => {
         : Promise.resolve({ stored: false }),
     );
     const user = userEvent.setup();
-    render(<DataBrokersSettingsCard repos={t.repos} />);
+    render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={vi.fn()}
+      />,
+    );
     await user.click(await screen.findByRole("button", { name: /Delete all Data brokers data/ }));
     await user.type(screen.getByLabelText("Type DELETE to confirm"), "DELETE");
     await user.click(screen.getByRole("button", { name: "Delete everything" }));

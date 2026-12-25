@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { BROKER_CATALOG } from "../../src/core/data-broker-catalog";
-import { channelFor } from "../../src/core/data-broker-letters";
-import { STATE_LAWS } from "../../src/core/data-broker-legal";
+import { BROKER_CATALOG } from "../../src/core/privacy/data-broker-catalog";
+import { channelFor } from "../../src/core/privacy/data-broker-letters";
+import { STATE_LAWS } from "../../src/core/privacy/data-broker-legal";
 import {
   DEFAULT_RESPONSE_DAYS,
   dueAtFor,
   nextLetters,
   retryableLetters,
-} from "../../src/core/data-broker-queue";
+} from "../../src/core/privacy/data-broker-queue";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 // All values are invented.

@@ -4,16 +4,16 @@ import {
   BUSINESS_ACTION_KINDS,
   BUSINESS_TOOL_PREFIX,
   createBusinessToolCatalog,
-} from "../../src/core/agent-business-tools";
+} from "../../src/core/business/agent-business-tools";
 import type { AgentTool, ToolResult } from "../../src/core/agent-tool-types";
 import { toolResultMessage } from "../../src/core/agent-loop";
 import type { BusinessActionSummary, PreparedBusinessAction } from "../../src/core";
-import { createBusiness, createCustomer } from "../../src/core/businesses";
-import { createEstimate, markEstimateSent } from "../../src/core/estimates";
-import { createDraft, issueInvoice, voidInvoice } from "../../src/core/invoices";
-import { createRecurringSchedule } from "../../src/core/recurring";
-import { recordManualPayment } from "../../src/core/receivables";
-import { createTimeEntry } from "../../src/core/time-log";
+import { createBusiness, createCustomer } from "../../src/core/business/businesses";
+import { createEstimate, markEstimateSent } from "../../src/core/business/estimates";
+import { createDraft, issueInvoice, voidInvoice } from "../../src/core/business/invoices";
+import { createRecurringSchedule } from "../../src/core/business/recurring";
+import { recordManualPayment } from "../../src/core/business/receivables";
+import { createTimeEntry } from "../../src/core/business/time-log";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 const TODAY = "2026-03-15";

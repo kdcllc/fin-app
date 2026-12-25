@@ -30,7 +30,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Family and consent" },
       {
         kind: "text",
-        text: "Add each person on **Family** (the module appears once you add the first one, from **Settings → Data brokers**). Each person has a consent choice: **Myself** for you, **Agreed — adult family member** for an adult who said yes, and **Skipped — no consent**. Letters are only for adults acting for themselves, so children get no letters, and a person marked **Skipped — no consent** gets none either. A letter gives the person's name, places (city and state) and email addresses, never a birthday, phone number, street or ID.",
+        text: "Add each person on **Family** (first install **Privacy (data brokers)** on **Settings → Modules**; a book that already has household members has it installed). Each person has a consent choice: **Myself** for you, **Agreed — adult family member** for an adult who said yes, and **Skipped — no consent**. Letters are only for adults acting for themselves, so children get no letters, and a person marked **Skipped — no consent** gets none either. A letter gives the person's name, places (city and state) and email addresses, never a birthday, phone number, street or ID.",
       },
       { kind: "heading", text: "Brokers" },
       {
@@ -46,12 +46,12 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Set your state of residence first in **Settings → Data brokers**. No letters are built without it.",
+          "Set your state of residence first in **Privacy settings** (in the Privacy group, or **Settings → Modules → Settings**). No letters are built without it.",
           "Open **Letters** to connect Outlook. The application (client) ID is set in **Business settings**, on the **Email** tab; enter it there first, then come back and click **Connect Outlook**. To send the letters from an alias of that account (a second address of the same Microsoft account), enter it in **Send as (alias)** and click **Save**; add the alias to the Microsoft account first. **Test connection** checks the sign-in without sending, and **Send test email** sends a test from the alias to your own address, or to the address typed in **Send test email to**.",
           "Microsoft shows what fin-app asks for: to send mail as you, to read your mail so replies can be found, and to sign you in. Read the list before you accept.",
           "Read each letter before it is sent; **Letters** shows every one.",
           "Click **Send**. It asks you to confirm the recipients first.",
-          "A daily cap limits how many letters go out in one day. Set it in **Settings → Data brokers**, from 1 to 50; the default is 10. A letter that may have been sent counts toward the cap.",
+          "A daily cap limits how many letters go out in one day. Set it in **Privacy settings**, from 1 to 50; the default is 10. A letter that may have been sent counts toward the cap.",
           "Letters that could not be sent appear under **Not sent**. Click **Send again** on one to retry it. If the letter says it **may already have been sent**, check your Sent folder first.",
         ],
       },
@@ -69,13 +69,13 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
           "Replies from brokers appear under **Replies**, with the person and broker they belong to. A reply that could not be tied to one letter appears under **Not matched to a letter**; click **Mark handled** when you have dealt with a reply.",
         ],
       },
-      { kind: "heading", text: "Turn off or delete" },
+      { kind: "heading", text: "Remove or delete" },
       {
         kind: "steps",
         items: [
-          "Open **Settings → Data brokers** and scroll to **Turn off or delete**.",
-          "**Turn off Data brokers** hides the Privacy pages and stops Sightings. Nothing is deleted; **Turn on Data brokers** brings everything back.",
-          "**Delete all Data brokers data…** makes a backup, then removes family members, letters, replies, sightings, this module's Outlook sign-in and the Tavily key. Type DELETE to confirm. Business email is not touched.",
+          "To hide the module, open **Settings → Modules** and click **Remove** next to **Privacy (data brokers)**, then confirm.",
+          "Removing hides the Privacy pages and stops Sightings. Nothing is deleted; **Install** on **Settings → Modules** brings everything back.",
+          "To erase the data, open **Privacy settings** and click **Delete all Data brokers data…**. It makes a backup, then removes family members, letters, replies, sightings, this module's Outlook sign-in and the Tavily key. Type DELETE to confirm. Business email is not touched.",
         ],
       },
       { kind: "heading", text: "What each category means" },
@@ -114,7 +114,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Get an API key from Tavily. In **Settings → Data brokers → Sightings (optional)** paste it and click **Save key**. The key is stored in your computer's password store, never in the book, and is never shown again.",
+          "Get an API key from Tavily. In **Privacy settings**, in **Sightings (optional)**, paste it and click **Save key**. The key is stored in your computer's password store, never in the book, and is never shown again.",
           "Click **Turn on sightings** and read the notice: it says what is sent and to whom. Confirm to turn it on. **Turn off sightings** stops it again.",
           "Open **Sightings** and click **Search now**. Searches run only when you click it, never by themselves.",
           "Each listing found on a registered broker's site is saved as its address and a label (Possible, Likely or Confirmed), shown as plain text. fin-app asks Tavily for the found pages' text only to judge whether a listing is the person, and never keeps that text: only the address and the label are saved. Click **Open listing** to visit it; it asks first.",

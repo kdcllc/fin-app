@@ -152,9 +152,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
       {queue?.needsResidenceState === true && (
         <InlineAlert tone="warning">
           Set your state of residence before letters can be written.{" "}
-          <Button onClick={() => onOpenPage("settings", { settingsTab: "settings-data-brokers" })}>
-            Open Data brokers settings
-          </Button>
+          <Button onClick={() => onOpenPage("data-brokers-settings")}>Open Privacy settings</Button>
         </InlineAlert>
       )}
       {queue !== null && !queue.needsResidenceState && queue.letters.length === 0 && (

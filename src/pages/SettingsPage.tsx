@@ -36,9 +36,8 @@ import { tabId } from "../components/tab-ids";
 import { HelpLink } from "../help";
 import { AiSettingsSection } from "./AiSettingsSection";
 import type { Repositories } from "../core";
-import { ModuleSlot } from "../modules/ModuleSlot";
-import { INSTALLED_MODULES } from "../modules/installed";
-import { settingsSections } from "../modules/registry";
+import { useInstalledModules } from "../modules/use-installed-modules";
+import { ModulesSection } from "./settings/ModulesSection";
 import type { OpenPage, PageParams } from "../modules/types";
 import { GnuCashSetupSection } from "./gnucash/GnuCashSetupSection";
 import { SecuritySettingsSection } from "./security/SecuritySettingsSection";
@@ -63,16 +62,14 @@ const SETTINGS_TABS: TabItem[] = [
   { id: "ai", label: "AI assistant" },
   { id: "gnucash", label: "GnuCash" },
   { id: "security", label: "Security" },
+  { id: "settings-modules", label: "Modules" },
 ];
 
 /** Reads the tab a page-open request names; null when it names none. */
 function requestedTab(params: PageParams | null | undefined): string | null {
   const value = params?.settingsTab;
   if (typeof value !== "string") return null;
-  const known =
-    SETTINGS_TABS.some((t) => t.id === value) ||
-    settingsSections(INSTALLED_MODULES).some((m) => m.id === value);
-  return known ? value : null;
+  return SETTINGS_TABS.some((t) => t.id === value) ? value : null;
 }
 
 function joinPath(dir: string, name: string): string {
@@ -105,7 +102,7 @@ interface SettingsPageProps {
   bookOpenPath?: string | null;
   /** Opens another page (module sections link to their pages). */
   onOpenPage?: OpenPage;
-  /** Re-checks which modules are active, after a settings section switched one. */
+  /** Re-checks which modules are installed, after a settings section changed one. */
   onModuleChanged?: () => void;
   /**
    * Params the page was opened with. A new object with `settingsTab` selects that tab and moves
@@ -178,7 +175,8 @@ export function SettingsPage({
   onModuleChanged,
   params = null,
 }: SettingsPageProps) {
-  const [tab, setTab] = useState<string>(() => requestedTab(params) ?? "appearance");
+  const { refresh: refreshInstalled } = useInstalledModules(repos);
+  const [requestedTabId, setTab] = useState<string>(() => requestedTab(params) ?? "appearance");
   const [error, setError] = useState<string | null>(null);
   const [bookError, setBookError] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
@@ -519,11 +517,8 @@ export function SettingsPage({
     setRestoreError(null);
   }
 
-  const moduleSections = settingsSections(INSTALLED_MODULES);
-  const tabItems: TabItem[] = [
-    ...SETTINGS_TABS,
-    ...moduleSections.map((m) => ({ id: m.id, label: m.label })),
-  ];
+  const tab = SETTINGS_TABS.some((t) => t.id === requestedTabId) ? requestedTabId : "appearance";
+  const tabItems: TabItem[] = [...SETTINGS_TABS];
 
   return (
     <section className="page settings-page">
@@ -1051,6 +1046,30 @@ export function SettingsPage({
             </section>
           </TabPanel>
 
+          <TabPanel
+            idPrefix={TABS_PREFIX}
+            id="settings-modules"
+            selected={tab === "settings-modules"}
+            keepMounted
+          >
+            <section
+              id="settings-modules"
+              className="settings-section"
+              tabIndex={-1}
+              aria-label="Modules"
+            >
+              <ModulesSection
+                repos={repos}
+                readOnly={readOnly}
+                onOpenPage={onOpenPage}
+                onModuleChanged={() => {
+                  refreshInstalled();
+                  onModuleChanged?.();
+                }}
+              />
+            </section>
+          </TabPanel>
+
           <TabPanel idPrefix={TABS_PREFIX} id="security" selected={tab === "security"}>
             <section
               id="settings-security"
@@ -1071,31 +1090,6 @@ export function SettingsPage({
               )}
             </section>
           </TabPanel>
-
-          {moduleSections.map((section) => (
-            <TabPanel
-              key={section.id}
-              idPrefix={TABS_PREFIX}
-              id={section.id}
-              selected={tab === section.id}
-              keepMounted
-            >
-              <section
-                id={section.id}
-                className="settings-section"
-                tabIndex={-1}
-                aria-label={section.label}
-              >
-                <ModuleSlot modules={INSTALLED_MODULES} slot={section}>
-                  <section.component
-                    repos={repos}
-                    onOpenPage={onOpenPage}
-                    onModuleChanged={onModuleChanged}
-                  />
-                </ModuleSlot>
-              </section>
-            </TabPanel>
-          ))}
         </div>
       </div>
 

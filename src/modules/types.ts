@@ -1,6 +1,6 @@
 /** Frozen module contract. Types only: no runtime imports, and nothing Business-specific. */
 import type { ComponentType } from "react";
-import type { AgentTool, Repositories } from "../core";
+import type { AgentTool, Repositories, Transaction } from "../core";
 import type { PageDef } from "../shell/pages";
 
 /** Free-form params handed to a page when it is opened. */
@@ -14,7 +14,7 @@ export interface ModulePageProps {
   onOpenPage: OpenPage;
   /** Null when the page was opened without params. */
   params: PageParams | null;
-  /** Asks the shell to re-check which modules are active. */
+  /** Asks the shell to re-check which modules are installed. */
   onModuleChanged: () => void;
   /**
    * Set when the page is shown in its own closable tab (opened with `params.openInTab`); closes
@@ -31,19 +31,12 @@ export interface ModulePage {
   component: ComponentType<ModulePageProps>;
 }
 
-/** Props for dashboard cards and settings sections. */
+/** Props for dashboard cards and settings cards (the sections of a module settings page). */
 export interface ModuleSlotProps {
   repos: Repositories | undefined;
   onOpenPage?: OpenPage;
-  /** Asks the shell to re-check which modules are active (settings sections that switch a module). */
+  /** Asks the shell to re-check which modules are installed (settings cards that switch a module). */
   onModuleChanged?: () => void;
-}
-
-export interface ModuleSettingsSection {
-  /** DOM id of the section and id of its Settings tab; unique across modules. */
-  id: string;
-  label: string;
-  component: ComponentType<ModuleSlotProps>;
 }
 
 export interface ModuleCard {
@@ -232,6 +225,49 @@ export interface ModuleAssistant {
   ActionCard: ComponentType<ModuleActionCardProps>;
 }
 
+export interface TransactionEditorProps {
+  repos: Repositories;
+  transactionId: number;
+  onClose: () => void;
+  /** Called after saving; a message, when given, is shown as the page status. */
+  onSaved: (message?: string) => void;
+}
+
+/**
+ * Edits and deletes the transactions a module owns, in place of the generic dialog and delete
+ * (which core refuses for those transactions). The register asks the installed modules' editors.
+ */
+export interface ModuleTransactionEditor {
+  id: string;
+  /** True when the module owns this transaction. Synchronous. */
+  handles(tx: Pick<Transaction, "splits">): boolean;
+  Editor: ComponentType<TransactionEditorProps>;
+  remove(
+    repos: Repositories,
+    transactionId: number,
+    opts: { expected?: Transaction },
+  ): Promise<void>;
+  /** Hint on the disabled Add transaction button of a holding account. */
+  holdingNotice?: string;
+  /** True when `remove` also deletes a transaction of a holding account the page has not loaded. */
+  handlesHolding?: boolean;
+}
+
+/** What the Modules screen shows for an installable module, and how an unset choice is derived. */
+export interface ModuleInstall {
+  /** Name shown on the Modules screen and in "<name> is not installed." notes. */
+  name: string;
+  /** One plain sentence on what the module adds. */
+  description: string;
+  /** True when the book already holds this module's data; used while no choice is stored. */
+  hasData(repos: Repositories): Promise<boolean>;
+  /**
+   * Id of one of this module's own pages that holds its settings; Settings -> Modules shows a
+   * Settings button for it while the module is installed. Absent: no button.
+   */
+  settingsPageId?: string;
+}
+
 export interface AppModule {
   /** Unique module id. */
   id: string;
@@ -239,16 +275,19 @@ export interface AppModule {
   navGroup: { label: string; after: "Overview" | "Books" | "Insights" | "Data" };
   /** Pages the module adds; ids unique across core and modules. */
   pages: readonly ModulePage[];
-  /** Whether the module is currently active for the open book. */
-  isActive(repos: Repositories): Promise<boolean>;
+  /**
+   * Present on a module the user can install or remove per book (Settings -> Modules). Absent:
+   * the module is always installed and not listed there.
+   */
+  install?: ModuleInstall;
   /** Dashboard cards; none when absent. */
   dashboardCards?: readonly ModuleCard[];
-  /** Settings sections; none when absent. */
-  settingsSections?: readonly ModuleSettingsSection[];
   /** Register toolbar actions; none when absent. */
   registerActions?: readonly ModuleRegisterAction[];
   /** Per-category settings; none when absent. */
   categorySettings?: readonly ModuleCategorySetting[];
   /** Chat assistant; none when absent. */
   assistant?: ModuleAssistant;
+  /** Transaction editors for the register; none when absent. */
+  transactionEditors?: readonly ModuleTransactionEditor[];
 }

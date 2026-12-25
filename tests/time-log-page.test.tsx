@@ -16,7 +16,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { TimeLogPage } from "../src/pages/business/TimeLogPage";
+import { TimeLogPage } from "../src/modules/business/pages/TimeLogPage";
 
 let t: TestDb;
 let repos: Repositories;

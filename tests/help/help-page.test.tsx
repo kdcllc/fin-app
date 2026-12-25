@@ -101,7 +101,9 @@ describe("HelpPage", () => {
   it("offers Open for a Business page while the module is active", async () => {
     const user = userEvent.setup();
     const onOpenPage = vi.fn();
-    const spy = vi.spyOn(repos.businesses!, "countActive").mockResolvedValue(1);
+    const spy = vi
+      .spyOn(repos.businesses!, "listBusinesses")
+      .mockResolvedValue([{ id: 1 } as never]);
     try {
       render(
         <HelpPage repos={repos} params={{ topic: "business-invoices" }} onOpenPage={onOpenPage} />,

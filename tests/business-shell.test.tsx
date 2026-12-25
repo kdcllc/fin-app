@@ -7,6 +7,7 @@ import type { AppSettings } from "../src/settings";
 import type { Database, Repositories } from "../src/core";
 import { CommandPalette } from "../src/shell/CommandPalette";
 import { Sidebar } from "../src/shell/Sidebar";
+import { notifyModulesChanged } from "../src/modules/use-installed-modules";
 
 const BUSINESS_LABELS = [
   "Invoices",
@@ -21,15 +22,31 @@ const BUSINESS_LABELS = [
 ];
 
 const countActiveMock = vi.fn<() => Promise<number>>(async () => 0);
+// A stored install choice for Business, as the core install API writes it; undefined = none.
+let storedBusinessInstalled: boolean | undefined;
 let includeBusinessesRepo = true;
 
 function makeRepos(): Repositories {
   const stub: Record<string, unknown> = {
     ledger: { listAccounts: vi.fn(async () => []) },
     batch: vi.fn(async () => []),
+    // No stored install choice: each module is derived from its data probe.
+    bookSettings: {
+      get: vi.fn(async (key: string) =>
+        key === "modules.business.installed" ? storedBusinessInstalled : undefined,
+      ),
+    },
   };
   if (includeBusinessesRepo)
-    stub.businesses = { countActive: countActiveMock, listBusinesses: vi.fn(async () => []) };
+    stub.businesses = {
+      countActive: countActiveMock,
+      // The Business probe lists businesses; the mock count decides how many exist.
+      listBusinesses: vi.fn(async (includeArchived: boolean) =>
+        includeArchived
+          ? Array.from({ length: await countActiveMock() }, (_, i) => ({ id: i + 1 }))
+          : [],
+      ),
+    };
   return stub as unknown as Repositories;
 }
 
@@ -80,7 +97,7 @@ vi.mock("../src/pages/DashboardPage", () => ({
     </section>
   ),
 }));
-vi.mock("../src/pages/business/InvoicesPage", () => ({
+vi.mock("../src/modules/business/pages/InvoicesPage", () => ({
   InvoicesPage: (props: {
     focusInvoiceId?: number | null;
     onCloseTab?: () => void;
@@ -124,7 +141,7 @@ vi.mock("../src/pages/SettingsPage", () => ({
     </section>
   ),
 }));
-vi.mock("../src/pages/business/BusinessSettingsPage", () => ({
+vi.mock("../src/modules/business/pages/BusinessSettingsPage", () => ({
   BusinessSettingsPage: (props: { onBusinessesChanged?: () => void }) => (
     <section className="page">
       <h1>Business settings</h1>
@@ -137,7 +154,7 @@ vi.mock("../src/pages/business/BusinessSettingsPage", () => ({
 
 import App from "../src/App";
 
-function sidebarProps(extra: { activeModuleIds?: ReadonlySet<string> } = {}) {
+function sidebarProps(extra: { installedModuleIds?: ReadonlySet<string> } = {}) {
   return {
     activePageId: null,
     collapsed: false,
@@ -161,12 +178,12 @@ describe("Business sidebar group (component level)", () => {
     const { rerender } = render(<Sidebar {...sidebarProps()} />);
     expect(screen.queryByRole("group", { name: "Business" })).toBeNull();
     expect(businessButtons()).toEqual([]);
-    rerender(<Sidebar {...sidebarProps({ activeModuleIds: new Set() })} />);
+    rerender(<Sidebar {...sidebarProps({ installedModuleIds: new Set() })} />);
     expect(businessButtons()).toEqual([]);
   });
 
   it("shows the Business pages when the business module is active", () => {
-    render(<Sidebar {...sidebarProps({ activeModuleIds: new Set(["business"]) })} />);
+    render(<Sidebar {...sidebarProps({ installedModuleIds: new Set(["business"]) })} />);
     const group = screen.getByRole("group", { name: "Business" });
     expect(
       within(group)
@@ -180,7 +197,7 @@ describe("Business sidebar group (component level)", () => {
 describe("Business command palette entries", () => {
   afterEach(cleanup);
 
-  async function openPalette(activeModuleIds?: ReadonlySet<string>) {
+  async function openPalette(installedModuleIds?: ReadonlySet<string>) {
     render(
       <CommandPalette
         open
@@ -188,7 +205,7 @@ describe("Business command palette entries", () => {
         onClose={() => {}}
         onSelectPage={() => {}}
         onOpenRegister={() => {}}
-        {...(activeModuleIds === undefined ? {} : { activeModuleIds })}
+        {...(installedModuleIds === undefined ? {} : { installedModuleIds })}
       />,
     );
     await screen.findByRole("option", { name: /Dashboard/ });
@@ -222,6 +239,7 @@ describe("App Business group detection", () => {
       backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
     };
     includeBusinessesRepo = true;
+    storedBusinessInstalled = undefined;
     countActiveMock.mockReset();
     countActiveMock.mockResolvedValue(0);
   });
@@ -266,20 +284,36 @@ describe("App Business group detection", () => {
     }
   });
 
-  it("re-checks when Business settings reports that businesses changed", async () => {
+  it("re-checks when Business settings reports that businesses changed, and leaves the page once the module is gone", async () => {
+    countActiveMock.mockResolvedValue(1);
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(1));
-    expect(businessButtons()).toEqual([]);
+    await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
 
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", {
+        name: "Business settings",
+      }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Business settings" });
+    const before = countActiveMock.mock.calls.length;
+    countActiveMock.mockResolvedValue(0);
+    await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
+    await waitFor(() => expect(countActiveMock.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() => expect(businessButtons()).toEqual([]));
+    // The page of a module that is no longer installed gives way to the Dashboard.
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+  });
+
+  it("opens no Business page while the module is not installed", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
-    await screen.findByRole("heading", { level: 1, name: "Business settings" });
-    countActiveMock.mockResolvedValue(1);
-    await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
-    await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    expect(screen.queryByRole("heading", { level: 1, name: "Business settings" })).toBeNull();
   });
 
   it("opens an invoice from the list in its own closable tab, keeping the list", async () => {
@@ -312,6 +346,30 @@ describe("App Business group detection", () => {
       expect(within(strip).queryByRole("tab", { name: /Invoice INV-7/ })).toBeNull(),
     );
     expect(screen.getByRole("heading", { level: 1, name: "Invoices" })).toBeTruthy();
+  });
+
+  it("closes an open Business page tab when the module stops being installed", async () => {
+    countActiveMock.mockResolvedValue(1);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", {
+        name: "Invoices",
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Open invoice 7" }));
+    const strip = screen.getByRole("tablist", { name: "Open pages" });
+    expect(within(strip).getByRole("tab", { name: /Invoice INV-7/ })).toBeTruthy();
+
+    // Remove Business (stored choice false) and tell the shell to re-check.
+    storedBusinessInstalled = false;
+    notifyModulesChanged();
+
+    await waitFor(() => expect(screen.queryByRole("tab", { name: /Invoice INV-7/ })).toBeNull());
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    expect(screen.queryByTestId("tab-invoice")).toBeNull();
   });
 
   it("clears the focused invoice when a page is opened from the sidebar", async () => {
@@ -351,22 +409,27 @@ describe("App Business group detection", () => {
     },
   );
 
-  it("ignores a stale first response that resolves after a newer one (B4)", async () => {
+  it("ignores a stale earlier response that resolves after a newer one (B4)", async () => {
+    countActiveMock.mockResolvedValue(1);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(businessButtons()).toEqual(BUSINESS_LABELS));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", {
+        name: "Business settings",
+      }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Business settings" });
+
     let resolveFirst: (n: number) => void = () => {};
     countActiveMock.mockImplementationOnce(
       () => new Promise<number>((resolve) => (resolveFirst = resolve)),
     );
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-    await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(1));
-
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
-    await screen.findByRole("heading", { level: 1, name: "Business settings" });
+    await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
     countActiveMock.mockResolvedValue(0);
     await user.click(await screen.findByRole("button", { name: "Simulate business change" }));
-    await waitFor(() => expect(countActiveMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(businessButtons()).toEqual([]));
 
     resolveFirst(1);
     await new Promise((resolve) => setTimeout(resolve, 50));

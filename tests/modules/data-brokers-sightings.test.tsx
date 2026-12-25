@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: h.openUrl }));
-vi.mock("../../src/data-brokers-ipc", () => ({
+vi.mock("../../src/modules/data-brokers/ipc", () => ({
   tavilyKeyStatus: h.keyStatus,
   tavilySetKey: h.setKey,
   tavilyClearKey: h.clearKey,
@@ -22,7 +22,7 @@ vi.mock("../../src/data-brokers-ipc", () => ({
 }));
 
 import { SightingsPage } from "../../src/modules/data-brokers/SightingsPage";
-import { DataBrokersSettingsCard } from "../../src/modules/data-brokers/SettingsCard";
+import { DataBrokersSettingsPage } from "../../src/modules/data-brokers/DataBrokersSettingsPage";
 import { searchErrorText } from "../../src/modules/data-brokers/labels";
 import { openTestDb, type TestDb } from "../support/test-db";
 
@@ -77,7 +77,14 @@ async function turnOn() {
 describe("Settings: Sightings section", () => {
   it("clears the key field after saving and never renders the key", async () => {
     const user = userEvent.setup();
-    const { container } = render(<DataBrokersSettingsCard repos={t.repos} onOpenPage={vi.fn()} />);
+    const { container } = render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={vi.fn()}
+      />,
+    );
     const field = (await screen.findByLabelText("Tavily API key")) as HTMLInputElement;
     expect(field.type).toBe("password");
     await user.type(field, KEY);
@@ -92,7 +99,14 @@ describe("Settings: Sightings section", () => {
 
   it("keeps the switch disabled without a key and turns on only after the notice is confirmed", async () => {
     const user = userEvent.setup();
-    render(<DataBrokersSettingsCard repos={t.repos} onOpenPage={vi.fn()} />);
+    render(
+      <DataBrokersSettingsPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={vi.fn()}
+      />,
+    );
     const on = (await screen.findByRole("button", {
       name: "Turn on sightings",
     })) as HTMLButtonElement;
@@ -147,8 +161,10 @@ describe("Sightings page", () => {
     expect((screen.getByRole("button", { name: "Search now" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
-    await user.click(screen.getByRole("button", { name: "Open Data brokers settings" }));
-    expect(p.onOpenPage).toHaveBeenCalledWith("settings", { settingsTab: "settings-data-brokers" });
+    await user.click(screen.getByRole("button", { name: "Open Privacy settings" }));
+    expect(p.onOpenPage).toHaveBeenCalledWith("data-brokers-settings", {
+      section: "data-brokers-settings-sightings",
+    });
     expect(h.search).not.toHaveBeenCalled();
   });
 
