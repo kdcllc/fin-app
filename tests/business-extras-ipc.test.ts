@@ -9,7 +9,7 @@ import { archiveEstimateDocuments, archiveStatementPdf } from "../src/invoice-fi
 import {
   SAMPLE_ESTIMATE_RENDER_SPEC,
   SAMPLE_STATEMENT_SPEC,
-} from "../src/core/business-ipc-samples";
+} from "../src/core/business/business-ipc-samples";
 
 beforeEach(() => invokeMock.mockClear());
 

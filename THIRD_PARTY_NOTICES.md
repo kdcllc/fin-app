@@ -41,7 +41,7 @@ package's own license file).
 
 ## Data-broker registry data
 
-- Used by: `src/core/data-broker-catalog.json` (the data-broker removal module).
+- Used by: `src/core/privacy/data-broker-catalog.json` (the data-broker removal module).
 - Upstream: <https://github.com/gary23w/f-ck_data_brokers>, `data/brokers.json` at commit
   `26930d3a5a6e4f106cdb40789b8dee218d26d287`, which compiles the public data-broker registries
   of California, Oregon and Texas. Converted through <https://github.com/kdcllc/data-broker-removal>

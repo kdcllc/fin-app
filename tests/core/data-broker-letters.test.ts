@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATE_LAWS } from "../../src/core/data-broker-legal";
+import { STATE_LAWS } from "../../src/core/privacy/data-broker-legal";
 import {
   CONFIRM,
   FOLLOWUP_KINDS,
@@ -14,7 +14,7 @@ import {
   signedByOwner,
   type LetterWording,
   type ThreadFacts,
-} from "../../src/core/data-broker-letters";
+} from "../../src/core/privacy/data-broker-letters";
 import {
   directKey,
   householdMember,
@@ -24,7 +24,7 @@ import {
   type Household,
   type LetterKind,
   type RemovalAction,
-} from "../../src/core/data-broker-types";
+} from "../../src/core/privacy/data-broker-types";
 
 // All values are invented: .test domains, 555-01xx phones.
 const HOUSEHOLD: Household = parseHousehold({

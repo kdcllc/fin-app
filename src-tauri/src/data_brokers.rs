@@ -32,7 +32,7 @@ pub const TAVILY_KEY_ENTRY: &str = "data-brokers.tavily";
 /// Largest response body read, in bytes.
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 /// The one catalog source ever fetched (the same text as `CATALOG_SOURCE_URL` in
-/// `src/core/data-broker-catalog-refresh.ts`); never a parameter.
+/// `src/core/privacy/data-broker-catalog-refresh.ts`); never a parameter.
 pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/gary23w/f-ck_data_brokers/main/src/fuck_data_brokers/data/brokers.json";
 /// Largest catalog body read, in bytes.
 pub const MAX_CATALOG_BYTES: usize = 4 * 1024 * 1024;
@@ -848,7 +848,7 @@ mod tests {
 
     #[test]
     fn the_catalog_url_matches_the_core_constant() {
-        let core = include_str!("../../src/core/data-broker-catalog-refresh.ts");
+        let core = include_str!("../../src/core/privacy/data-broker-catalog-refresh.ts");
         assert!(core.contains("export const CATALOG_SOURCE_URL"));
         assert!(core.contains(&format!("\"{CATALOG_URL}\"")));
     }

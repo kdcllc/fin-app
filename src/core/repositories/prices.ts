@@ -1,7 +1,7 @@
 /** Prices repository: one integer price per commodity, day and source (migration 0034). */
 import type { Database } from "../db";
 import { ValidationError } from "../errors";
-import { PRICE_SOURCES, type NewPrice, type Price } from "../investment-types";
+import { PRICE_SOURCES, type NewPrice, type Price } from "../commodity-types";
 
 export interface PricesRepo {
   /**

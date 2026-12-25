@@ -8,10 +8,6 @@ import prettier from "eslint-config-prettier";
 const BUSINESS_MESSAGE =
   "Business code is imported only by src/modules/built-in.ts and src/core/index.ts. Go through a module in src/modules/ instead.";
 
-/** Business-owned file names in src/core (and src/core/repositories). */
-const CORE_NAMES =
-  "(?:agent-business-tools|business[^/]*|invoice[^/]*|estimates|time-log|tracker-import|receivables|collections|email|recurring)";
-
 /** Business-owned files outside src/core. */
 const BUSINESS_UI_FILES = [
   "src/modules/business/**",
@@ -21,26 +17,8 @@ const BUSINESS_UI_FILES = [
   "src/invoice-files.ts",
 ];
 
-/** Business-owned files inside src/core. */
-const BUSINESS_CORE_FILES = [
-  "src/core/agent-business-tools.ts",
-  "src/core/business*.ts",
-  "src/core/invoice*.ts",
-  "src/core/estimates.ts",
-  "src/core/time-log.ts",
-  "src/core/tracker-import.ts",
-  "src/core/receivables.ts",
-  "src/core/collections.ts",
-  "src/core/email.ts",
-  "src/core/recurring.ts",
-  "src/core/statements.ts",
-  "src/core/repositories/business*.ts",
-  "src/core/repositories/invoice*.ts",
-  "src/core/repositories/estimates.ts",
-  "src/core/repositories/time-log.ts",
-  "src/core/repositories/collections.ts",
-  "src/core/repositories/recurring.ts",
-];
+/** Business-owned files inside src/core: the whole src/core/business/ folder. */
+const BUSINESS_CORE_FILES = ["src/core/business/**"];
 
 const CORE_DEEP = {
   group: ["**/core/*", "**/core/*/**"],
@@ -66,14 +44,10 @@ const INVESTMENTS_FROM_OUTSIDE = {
   message: INVESTMENTS_MESSAGE,
 };
 
-const BUSINESS_FROM_CORE_TOP = {
-  regex: `^\\./(?:${CORE_NAMES}|statements|repositories/${CORE_NAMES})(?:\\.ts)?$`,
-  message: BUSINESS_MESSAGE,
-};
-
-// Nested dirs (repositories/, adapters/): ../name is a src/core file, ./name a sibling.
-const BUSINESS_FROM_CORE_NESTED = {
-  regex: `^(?:\\.\\./(?:${CORE_NAMES}|statements|repositories/${CORE_NAMES})|\\./${CORE_NAMES})(?:\\.ts)?$`,
+// Shared core (everything in src/core outside src/core/business/) may not import the Business
+// folder: ./business or ../business (and anything below it).
+const BUSINESS_FROM_CORE = {
+  regex: "^(?:\\.\\.?/)+business(?:/|$)",
   message: BUSINESS_MESSAGE,
 };
 
@@ -144,15 +118,10 @@ export default tseslint.config(
     rules: restrict([CORE_DEEP]),
   },
   {
-    // Non-Business files in src/core: may not import Business-owned core files.
-    files: ["src/core/*.{ts,tsx}"],
+    // Non-Business files in src/core: may not import the src/core/business folder.
+    files: ["src/core/**/*.{ts,tsx}"],
     ignores: [...BUSINESS_CORE_FILES, "src/core/index.ts"],
-    rules: restrict([BUSINESS_FROM_CORE_TOP, BUSINESS_FROM_OUTSIDE_CORE]),
-  },
-  {
-    files: ["src/core/*/**/*.{ts,tsx}"],
-    ignores: BUSINESS_CORE_FILES,
-    rules: restrict([BUSINESS_FROM_CORE_NESTED, BUSINESS_FROM_OUTSIDE_CORE]),
+    rules: restrict([BUSINESS_FROM_CORE, BUSINESS_FROM_OUTSIDE_CORE]),
   },
   prettier,
 );

@@ -9,7 +9,7 @@ import {
   type SearchPort,
   type SearchResult,
 } from "../../src/core";
-import type { PersonProfile } from "../../src/core/data-broker-types";
+import type { PersonProfile } from "../../src/core/privacy/data-broker-types";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 // Invented people, towns and pages only (CLAUDE.md rule 6). Catalog hits use a catalog domain

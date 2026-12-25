@@ -13,8 +13,8 @@ import {
 } from "../../src/core";
 import { BUILT_IN_MODULES } from "../../src/modules/built-in";
 import { assistants } from "../../src/modules/registry";
-import { createBusiness, createCustomer } from "../../src/core/businesses";
-import { createDraft, issueInvoice } from "../../src/core/invoices";
+import { createBusiness, createCustomer } from "../../src/core/business/businesses";
+import { createDraft, issueInvoice } from "../../src/core/business/invoices";
 import { postTransaction } from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 

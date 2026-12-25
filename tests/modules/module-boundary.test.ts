@@ -10,10 +10,6 @@ vi.setConfig({ testTimeout: TEST_TIMEOUT });
 
 const ROOT = path.resolve(__dirname, "../..");
 
-/** Names of Business-owned files in src/core, with or without repositories/. */
-const CORE_BUSINESS_NAME =
-  /^(agent-business-tools|business[^/]*|invoice[^/]*|estimates|time-log|tracker-import|receivables|collections|email|recurring)$/;
-
 /** True when the extension-less, repo-relative path is a Business-owned file or directory. */
 export function isBusinessOwned(rel: string): boolean {
   const p = rel.replace(/\\/g, "/").replace(/\.(tsx?|css)$/, "");
@@ -22,11 +18,8 @@ export function isBusinessOwned(rel: string): boolean {
   if (p === "src/pages/settings/BusinessSettingsSection") return true;
   if (p === "src/pages/chat/BusinessActionCard") return true;
   if (p === "src/invoice-files") return true;
-  const m = /^src\/core\/(repositories\/)?([^/]+)$/.exec(p);
-  if (m) {
-    if (CORE_BUSINESS_NAME.test(m[2])) return true;
-    if (!m[1] && m[2] === "statements") return true;
-  }
+  // Business core lives in its own folder (barrel included): src/core/business/**.
+  if (p === "src/core/business" || p.startsWith("src/core/business/")) return true;
   return false;
 }
 
@@ -138,7 +131,7 @@ function resolveSpecifier(fromRel: string, specifier: string): string | null {
     .replace(/\.tsx?$/, "");
 }
 
-/** Names exported from src/core/<file> (recursing through `export *`). */
+/** Names exported from a src/core file or folder barrel (recursing through `export *`). */
 function exportedNames(rel: string, seen = new Set<string>()): string[] {
   if (seen.has(rel)) return [];
   seen.add(rel);
@@ -146,7 +139,13 @@ function exportedNames(rel: string, seen = new Set<string>()): string[] {
   try {
     text = readFileSync(path.join(ROOT, `${rel}.ts`), "utf8");
   } catch {
-    return [];
+    // A folder resolves to its barrel.
+    try {
+      rel = `${rel}/index`;
+      text = readFileSync(path.join(ROOT, `${rel}.ts`), "utf8");
+    } catch {
+      return [];
+    }
   }
   const sf = ts.createSourceFile(`${rel}.ts`, text, ts.ScriptTarget.Latest, true);
   const names: string[] = [];
@@ -272,7 +271,7 @@ describe("module boundary: scanner proves it can fail", () => {
   it("flags a Business core file imported directly", () => {
     const v = scanSource(
       "src/core/agent-loop.ts",
-      `import { x } from "./agent-business-tools";`,
+      `import { x } from "./business/agent-business-tools";`,
       barrel,
     );
     expect(v).toHaveLength(1);
@@ -343,18 +342,22 @@ describe("module boundary: scanner proves it can fail", () => {
       ),
     ).toHaveLength(1);
     expect(
-      scanSource("src/core/ledger.ts", `import { x } from "./agent-business-tools.ts";`, barrel),
+      scanSource(
+        "src/core/ledger.ts",
+        `import { x } from "./business/agent-business-tools.ts";`,
+        barrel,
+      ),
     ).toHaveLength(1);
   });
 
   it("collects barrel names from named re-exports, aliases and export star", () => {
     const names = businessBarrelNames(
       [
-        `export { isOpenInvoice, type InvoiceRow as Row } from "./receivables";`,
-        `export * as invoiceMath from "./invoice-math";`,
-        `export * from "./estimates";`,
+        `export { isOpenInvoice, type InvoiceRow as Row } from "./business/receivables";`,
+        `export * as invoiceMath from "./business/invoice-math";`,
+        `export * from "./business/estimates";`,
         `export { createLedgerRepo } from "./repositories/ledger";`,
-        `import { createInvoicesRepo } from "./repositories/invoices";`,
+        `import { createInvoicesRepo } from "./business/repositories/invoices";`,
       ].join("\n"),
     );
     expect(names.has("isOpenInvoice")).toBe(true);
@@ -426,12 +429,12 @@ describe("module boundary: ESLint no-restricted-imports", () => {
     ["src/modules/built-in.ts", "../core/ledger"],
     ["src/pages/RegisterPage.tsx", "./business/InvoicesPage"],
     ["src/shell/Sidebar.tsx", "../pages/business/InvoicesPage"],
-    ["src/core/agent-loop.ts", "./agent-business-tools"],
-    ["src/core/repositories/ledger.ts", "./invoices"],
-    ["src/core/repositories/ledger.ts", "../statements"],
-    ["src/core/adapters/rust-sqlite.ts", "../repositories/invoices"],
+    ["src/core/agent-loop.ts", "./business/agent-business-tools"],
+    ["src/core/repositories/ledger.ts", "../business/invoices"],
+    ["src/core/repositories/ledger.ts", "../business"],
+    ["src/core/adapters/rust-sqlite.ts", "../business/repositories/invoices"],
     ["src/core/ledger.ts", "../invoice-files"],
-    ["src/core/agent-loop.ts", "./agent-business-tools.ts"],
+    ["src/core/agent-loop.ts", "./business/agent-business-tools.ts"],
   ])("reports %s importing %s", async (file, spec) => {
     expect((await reports(file, spec)).length).toBeGreaterThan(0);
   });
@@ -441,8 +444,11 @@ describe("module boundary: ESLint no-restricted-imports", () => {
     ["src/modules/built-in.ts", "./business"],
     ["src/core/statement-import.ts", "./repositories/statements"],
     ["src/core/statement-import.ts", "./repositories/recurring-bills"],
-    ["src/core/index.ts", "./businesses"],
+    ["src/core/index.ts", "./business"],
     ["src/core/repositories/ledger.ts", "./statements"],
+    ["src/core/privacy/data-broker-send.ts", "../db"],
+    ["src/core/business/invoices.ts", "../db"],
+    ["src/core/business/invoices.ts", "./repositories/invoices"],
   ])("reports nothing for %s importing %s", async (file, spec) => {
     expect(await reports(file, spec)).toEqual([]);
   });

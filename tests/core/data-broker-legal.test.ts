@@ -4,8 +4,8 @@ import {
   STATE_LAWS,
   legalBasis,
   stateLaw,
-} from "../../src/core/data-broker-legal";
-import { parsePersonProfile, type PersonProfile } from "../../src/core/data-broker-types";
+} from "../../src/core/privacy/data-broker-legal";
+import { parsePersonProfile, type PersonProfile } from "../../src/core/privacy/data-broker-types";
 
 function person(...states: string[]): PersonProfile {
   return parsePersonProfile({

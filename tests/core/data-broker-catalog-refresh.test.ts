@@ -11,9 +11,9 @@ import {
   unregisteredIds,
   type CatalogOverlayRow,
 } from "../../src/core";
-import { identifyBroker } from "../../src/core/data-broker-replies";
-import { composeReminder, emailBrokersOn, nextLetters } from "../../src/core/data-broker-queue";
-import type { Broker } from "../../src/core/data-broker-types";
+import { identifyBroker } from "../../src/core/privacy/data-broker-replies";
+import { composeReminder, emailBrokersOn, nextLetters } from "../../src/core/privacy/data-broker-queue";
+import type { Broker } from "../../src/core/privacy/data-broker-types";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 // Invented brokers only (CLAUDE.md rule 6): .test domains and made-up names. The fixture is

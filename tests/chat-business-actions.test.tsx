@@ -10,8 +10,8 @@ import type {
   LlmToolCall,
 } from "../src/core";
 import { setModuleInstalled } from "../src/core";
-import { createBusiness, createCustomer } from "../src/core/businesses";
-import { createDraft } from "../src/core/invoices";
+import { createBusiness, createCustomer } from "../src/core/business/businesses";
+import { createDraft } from "../src/core/business/invoices";
 import type { AiSettings } from "../src/ai-settings";
 import { openTestDb, type TestDb } from "./support/test-db";
 

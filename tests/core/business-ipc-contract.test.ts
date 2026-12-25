@@ -10,7 +10,7 @@ import {
   SAMPLE_RENDER_SPEC,
   SAMPLE_STATEMENT_SPEC,
   SAMPLE_TRACKER_WORKBOOK,
-} from "../../src/core/business-ipc-samples";
+} from "../../src/core/business/business-ipc-samples";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/business");
 
