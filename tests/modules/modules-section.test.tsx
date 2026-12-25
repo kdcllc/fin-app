@@ -54,9 +54,14 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(async () => {}),
 }));
 
+vi.mock("../../src/modules/use-installed-modules", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/modules/use-installed-modules")>();
+  return { ...actual, notifyModulesChanged: vi.fn(actual.notifyModulesChanged) };
+});
 import { BookReadOnlyContext } from "../../src/book-access";
 import { moduleInstalledKey, type Repositories } from "../../src/core";
 import { SettingsPage } from "../../src/pages/SettingsPage";
+import { notifyModulesChanged } from "../../src/modules/use-installed-modules";
 import { ModulesSection } from "../../src/pages/settings/ModulesSection";
 import type { AppSettings } from "../../src/settings";
 import { openTestDb, type TestDb } from "../support/test-db";
@@ -64,6 +69,7 @@ import { openTestDb, type TestDb } from "../support/test-db";
 // Invented data only; the book is a temporary in-memory database.
 let t: TestDb;
 beforeEach(() => {
+  vi.mocked(notifyModulesChanged).mockClear();
   t = openTestDb();
 });
 afterEach(() => {
@@ -102,16 +108,15 @@ describe("ModulesSection", () => {
     }
   });
 
-  it("installs on one click without a confirm, stores the choice and calls onModuleChanged", async () => {
-    const onModuleChanged = vi.fn();
+  it("installs on one click without a confirm, stores the choice and notifies the shell", async () => {
     const user = userEvent.setup();
-    render(<ModulesSection repos={t.repos} onModuleChanged={onModuleChanged} />);
+    render(<ModulesSection repos={t.repos} />);
     await user.click(
       await within(await waitForCard(BUSINESS)).findByRole("button", { name: "Install" }),
     );
     await screen.findByText("Business installed.");
     expect(await stored("business")).toBe(true);
-    expect(onModuleChanged).toHaveBeenCalledTimes(1);
+    expect(notifyModulesChanged).toHaveBeenCalledTimes(1);
     await waitFor(() =>
       expect(within(card(BUSINESS)).getByRole("status").textContent).toBe("Installed"),
     );
@@ -129,9 +134,8 @@ describe("ModulesSection", () => {
       other_names: [],
       birth_year: null,
     });
-    const onModuleChanged = vi.fn();
     const user = userEvent.setup();
-    render(<ModulesSection repos={t.repos} onModuleChanged={onModuleChanged} />);
+    render(<ModulesSection repos={t.repos} />);
     // Derived from its data: installed without any stored choice.
     await waitFor(() =>
       expect(within(card(PRIVACY)).getByRole("status").textContent).toBe("Installed"),
@@ -144,13 +148,13 @@ describe("ModulesSection", () => {
         "Remove Privacy (data brokers)? Its pages, cards and assistant tools are hidden. Nothing is deleted; install it again to see its data.",
       ),
     ).toBeTruthy();
-    expect(onModuleChanged).not.toHaveBeenCalled();
+    expect(notifyModulesChanged).not.toHaveBeenCalled();
     expect(await stored("data-brokers")).toBeUndefined();
 
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await screen.findByText("Privacy (data brokers) removed.");
     expect(await stored("data-brokers")).toBe(false);
-    expect(onModuleChanged).toHaveBeenCalledTimes(1);
+    expect(notifyModulesChanged).toHaveBeenCalledTimes(1);
     expect(await t.repos.privacyMembers.list()).toHaveLength(1);
     await waitFor(() =>
       expect(within(card(PRIVACY)).getByRole("status").textContent).toBe("Not installed"),
@@ -159,9 +163,8 @@ describe("ModulesSection", () => {
 
   it("cancel leaves the module installed and writes nothing", async () => {
     await t.repos.bookSettings.set(moduleInstalledKey("investments"), true);
-    const onModuleChanged = vi.fn();
     const user = userEvent.setup();
-    render(<ModulesSection repos={t.repos} onModuleChanged={onModuleChanged} />);
+    render(<ModulesSection repos={t.repos} />);
     await waitFor(() =>
       expect(within(card(INVESTMENTS)).getByRole("status").textContent).toBe("Installed"),
     );
@@ -169,7 +172,7 @@ describe("ModulesSection", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText(/Nothing is deleted/)).toBeNull();
     expect(await stored("investments")).toBe(true);
-    expect(onModuleChanged).not.toHaveBeenCalled();
+    expect(notifyModulesChanged).not.toHaveBeenCalled();
     expect(within(card(INVESTMENTS)).getByRole("status").textContent).toBe("Installed");
   });
 
@@ -183,14 +186,13 @@ describe("ModulesSection", () => {
         },
       },
     } as Repositories;
-    const onModuleChanged = vi.fn();
     const user = userEvent.setup();
-    render(<ModulesSection repos={failing} onModuleChanged={onModuleChanged} />);
+    render(<ModulesSection repos={failing} />);
     await user.click(
       await within(await waitForCard(BUSINESS)).findByRole("button", { name: "Install" }),
     );
     expect((await screen.findByRole("alert")).textContent).toContain("disk is full");
-    expect(onModuleChanged).not.toHaveBeenCalled();
+    expect(notifyModulesChanged).not.toHaveBeenCalled();
     expect(within(card(BUSINESS)).getByRole("status").textContent).toBe("Not installed");
     expect(screen.queryByText("Business installed.")).toBeNull();
   });

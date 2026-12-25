@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { archiveImportFile, renameArchivedStatements } from "../src/import-archive";
+import {
+  archiveImportFile,
+  deleteStatementFiles,
+  renameArchivedStatements,
+} from "../src/import-archive";
 import { deleteInvoiceFiles } from "../src/modules/business/invoice-files";
 import { archiveSource } from "../src/pages/import/archive-source";
 
@@ -70,5 +74,12 @@ describe("archive file wrappers", () => {
     invoke.mockResolvedValue(results);
     await expect(deleteInvoiceFiles(["/x/i.pdf"])).resolves.toEqual(results);
     expect(invoke).toHaveBeenCalledWith("delete_invoice_files", { paths: ["/x/i.pdf"] });
+  });
+
+  it("deleteStatementFiles invokes delete_statement_files with paths", async () => {
+    const results = [{ path: "/x/s.pdf", status: "deleted", message: null }];
+    invoke.mockResolvedValue(results);
+    await expect(deleteStatementFiles(["/x/s.pdf"])).resolves.toEqual(results);
+    expect(invoke).toHaveBeenCalledWith("delete_statement_files", { paths: ["/x/s.pdf"] });
   });
 });

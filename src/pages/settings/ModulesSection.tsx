@@ -17,8 +17,6 @@ interface ModulesSectionProps {
   readOnly?: boolean;
   /** Opens a page of the app; the Settings button of an installed module uses it. */
   onOpenPage?: OpenPage;
-  /** Re-checks which modules are installed in the rest of the app. */
-  onModuleChanged?: () => void;
   /** Defaults to the built-in modules. */
   modules?: readonly AppModule[];
 }
@@ -33,7 +31,6 @@ function ModulesList({
   repos,
   readOnly,
   onOpenPage,
-  onModuleChanged,
   modules,
 }: Omit<ModulesSectionProps, "repos" | "modules"> & {
   repos: Repositories;
@@ -55,10 +52,8 @@ function ModulesList({
       if (installed) await installModule(repos, module.id);
       else await setModuleInstalled(repos.bookSettings, module.id, false);
       setConfirmId(null);
-      // Reaches every mounted check once (this list's own, the shell's, Settings' own). A host
-      // that needs its own hook must not pass a callback that calls this again.
+      // Reaches every mounted check once (this list's own and the shell's).
       notifyModulesChanged();
-      onModuleChanged?.();
       setStatus(installed ? `${name} installed.` : `${name} removed.`);
     } catch (e) {
       setError(errorText(e));
@@ -147,19 +142,12 @@ export function ModulesSection({
   repos,
   readOnly,
   onOpenPage,
-  onModuleChanged,
   modules = BUILT_IN_MODULES,
 }: ModulesSectionProps) {
   if (repos === undefined) {
     return <InlineAlert tone="info">Modules need an open book.</InlineAlert>;
   }
   return (
-    <ModulesList
-      repos={repos}
-      readOnly={readOnly}
-      onOpenPage={onOpenPage}
-      onModuleChanged={onModuleChanged}
-      modules={modules}
-    />
+    <ModulesList repos={repos} readOnly={readOnly} onOpenPage={onOpenPage} modules={modules} />
   );
 }

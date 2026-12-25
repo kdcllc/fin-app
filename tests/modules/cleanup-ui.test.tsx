@@ -90,11 +90,12 @@ import {
 } from "../../src/core";
 import { KeepAlivePinnedPages } from "../../src/App";
 import { EmailReviewDialog } from "../../src/components/EmailReviewDialog";
+import { MAIL_PROGRAM_ERROR_TEXT } from "../../src/components/error-text";
 import { DataBrokersSettingsPage } from "../../src/modules/data-brokers/DataBrokersSettingsPage";
 import { FamilyPage } from "../../src/modules/data-brokers/FamilyPage";
 import { errorText, importErrorText } from "../../src/modules/data-brokers/labels";
 import { LettersPage } from "../../src/modules/data-brokers/LettersPage";
-import { notifyModulesChanged, useInstalledModules } from "../../src/modules/use-installed-modules";
+import { useInstalledModules } from "../../src/modules/use-installed-modules";
 import { SettingsPage } from "../../src/pages/SettingsPage";
 import { RegisterPage } from "../../src/pages/RegisterPage";
 import { openTestDb, type TestDb } from "../support/test-db";
@@ -179,7 +180,6 @@ describe("A6 one install is one module re-check", () => {
             settings={settings}
             onUpdate={async () => {}}
             repos={book.repos}
-            onModuleChanged={notifyModulesChanged}
             params={{ settingsTab: "settings-modules" }}
           />
         </>,
@@ -198,10 +198,9 @@ describe("A6 one install is one module re-check", () => {
       await screen.findByText("Investments installed.");
       await waitFor(() => expect(within(row).getByRole("status").textContent).toBe("Installed"));
       await new Promise((r) => setTimeout(r, 50));
-      // Three hook instances are mounted (the shell's, SettingsPage's own and the Modules list's);
-      // each re-checks the module once. Before the fix SettingsPage's wrapper re-checked again,
-      // giving five.
-      expect(version.mock.calls.filter((c) => c[0] === "investments")).toHaveLength(3);
+      // Two hook instances are mounted (the shell's and the Modules list's); each re-checks the
+      // module once. SettingsPage no longer keeps a hook of its own that nothing reads.
+      expect(version.mock.calls.filter((c) => c[0] === "investments")).toHaveLength(2);
     } finally {
       book.close();
     }
@@ -287,7 +286,7 @@ describe("C15 error text never shows raw messages", () => {
     expect(importErrorText(new Error("missing_choice"))).toMatch(/Choose keep, replace or add/);
   });
 
-  it("the email dialog shows a generic sentence when the mail program cannot open", async () => {
+  it("the email dialog explains the failure when the mail program cannot open", async () => {
     h.openUrl.mockRejectedValue(new Error(raw));
     const user = userEvent.setup();
     render(
@@ -308,7 +307,7 @@ describe("C15 error text never shows raw messages", () => {
     );
     await user.click(screen.getByRole("button", { name: "Open in mail program" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Something went wrong. Try again.");
+    expect(alert.textContent).toBe(MAIL_PROGRAM_ERROR_TEXT);
     expect(screen.queryByText(/SQLITE/)).toBeNull();
   });
 });

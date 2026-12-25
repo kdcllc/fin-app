@@ -6,7 +6,7 @@
  */
 import { useId, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { GENERIC_ERROR_TEXT, validationMessage } from "./error-text";
+import { GENERIC_ERROR_TEXT, MAIL_PROGRAM_ERROR_TEXT, validationMessage } from "./error-text";
 import { OutlookError, outlookSend, toOutlookError } from "../outlook";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -113,7 +113,7 @@ export function outlookErrorText(error: OutlookError): string {
     case "needs_read_permission":
       return "Sign in again so fin-app can read broker replies.";
     default:
-      return error.message.trim() === "" ? "Outlook could not send the email." : errorText(error);
+      return "Outlook couldn't complete this. Try again.";
   }
 }
 
@@ -208,8 +208,8 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
     return exclusive(async () => {
       try {
         await openUrl(props.toMailto({ to: toList, cc: ccList, subject, body: message }));
-      } catch (e) {
-        setError(errorText(e));
+      } catch {
+        setError(MAIL_PROGRAM_ERROR_TEXT);
         return;
       }
       await runRecord("mail");

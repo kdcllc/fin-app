@@ -66,7 +66,16 @@ export interface OpenTestDbOptions {
   modules?: string[];
   /** Test override for the `newBook` core baseline SQL (to prove the foreign key gate). */
   coreBaselineSql?: string;
+  /**
+   * Behave like a book opened read-only: after setup, writes through the handle reject
+   * (`PRAGMA query_only`) and `applyModuleSchema` rejects with the Rust `ModuleBookReadOnly` text.
+   */
+  readOnly?: boolean;
 }
+
+/** Rust `ModuleBookReadOnly` text (db.rs). */
+export const MODULE_BOOK_READ_ONLY_MESSAGE =
+  "This book is read-only, so the module can't be installed.";
 
 interface MigrationFile {
   version: number;
@@ -179,6 +188,12 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
     applyMigrations(upTo);
   }
 
+  let readOnly = false;
+  if (options.readOnly) {
+    raw.pragma("query_only = ON");
+    readOnly = true;
+  }
+
   const calls: RecordedDbCall[] = [];
 
   async function execute(sql: string, params: SqlValue[] = []): Promise<ExecuteResult> {
@@ -272,6 +287,8 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
       }
     },
     async applyModuleSchema(moduleId: string): Promise<void> {
+      // Like Rust, the read-only check comes before the already-recorded early return.
+      if (readOnly) throw new Error(MODULE_BOOK_READ_ONLY_MESSAGE);
       applyModule(moduleId);
     },
   };

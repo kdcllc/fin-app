@@ -25,6 +25,7 @@
  * imitates the listing block, and no legal claims (law words, US state names, postal
  * codes in capitals). A rule that fails is named, never the text.
  */
+import { ValidationError } from "../errors";
 import { legalBasis, stateLaw, type StateLaw } from "./data-broker-legal";
 import {
   directKey,
@@ -317,7 +318,8 @@ export function composeDirect(
   wordingIn: LetterWording = NO_WORDING,
 ): RemovalAction {
   const person = householdMember(household, personId);
-  if (!mayAct(person)) throw new Error("no consent: no letter goes for this person");
+  if (!mayAct(person))
+    throw new ValidationError("This person hasn't given consent, so no letter is sent for them.");
   const basis = basisFor(household, person);
   const { channel, to } = channelFor(broker);
   const key = directKey(household.id, person.id, broker.id);
@@ -436,10 +438,11 @@ export function composeFollowup(
     throw new Error(`${kind} is not a follow-up`);
   }
   const person = householdMember(household, facts.person_id);
-  if (!mayAct(person)) throw new Error("no consent: no letter goes for this person");
+  if (!mayAct(person))
+    throw new ValidationError("This person hasn't given consent, so no letter is sent for them.");
   const l = followupLaw(household, person, facts);
   if (kind === "final_notice" && l === null)
-    throw new Error("a final notice needs a law that applies");
+    throw new ValidationError("A final notice needs a privacy law that applies to this person.");
   const { channel, to } = channelFor(broker);
   const subject = "Re: " + subjectFor(broker, facts.key);
   if (channel === "none") {

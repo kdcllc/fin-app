@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ValidationError } from "../../src/core";
 import { STATE_LAWS } from "../../src/core/privacy/data-broker-legal";
 import {
   CONFIRM,
@@ -454,7 +455,9 @@ describe("direct letters", () => {
   });
 
   it("refuses a person with no consent", () => {
-    expect(() => composeDirect(HOUSEHOLD, SPOKEO, "child-1")).toThrow(/no consent/);
+    expect(() => composeDirect(HOUSEHOLD, SPOKEO, "child-1")).toThrow(
+      "This person hasn't given consent, so no letter is sent for them.",
+    );
   });
 
   it("puts the owner's words in the owner's letter only", () => {
@@ -539,15 +542,18 @@ describe("follow-up letters", () => {
     expect(plain.body).not.toContain("days");
     expect(plain.law_state).toBeNull();
   });
-
   it("needs a law for a final notice", () => {
-    expect(() => composeFollowup("final_notice", HOUSEHOLD, SPOKEO, facts(), NOW)).toThrow();
+    const final = () => composeFollowup("final_notice", HOUSEHOLD, SPOKEO, facts(), NOW);
+    expect(final).toThrow(ValidationError);
+    expect(final).toThrow("A final notice needs a privacy law that applies to this person.");
   });
 
   it("refuses first-letter kinds and a person with no consent", () => {
     expect(() => composeFollowup("listing", HOUSEHOLD, SPOKEO, facts(), NOW)).toThrow();
     expect(() => composeFollowup("relisted", HOUSEHOLD, SPOKEO, facts(), NOW)).toThrow();
-    expect(() => composeFollowup("reminder", HOUSEHOLD, SPOKEO, facts("child-1"), NOW)).toThrow();
+    expect(() => composeFollowup("reminder", HOUSEHOLD, SPOKEO, facts("child-1"), NOW)).toThrow(
+      "This person hasn't given consent, so no letter is sent for them.",
+    );
   });
 
   it("adds no detail and takes no owner words", () => {

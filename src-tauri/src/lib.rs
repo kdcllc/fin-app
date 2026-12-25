@@ -300,6 +300,7 @@ pub fn run() {
             bill_files::bills_delete_file,
             archive_files::rename_archived_statements,
             archive_files::delete_invoice_files,
+            archive_files::delete_statement_files,
             llm_ollama::llm_status,
             llm_ollama::llm_list_models,
             llm_ollama::llm_loaded_models,

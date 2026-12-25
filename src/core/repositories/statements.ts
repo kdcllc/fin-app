@@ -63,6 +63,18 @@ export interface StatementsRepo {
   listArchivedStatementImports(): Promise<ArchivedStatementRow[]>;
   /** Record where the source file was archived. @throws ValidationError / ImportRecordNotFoundError */
   setArchive(importId: number, archive: ImportArchive): Promise<void>;
+  /** One undone import's archive columns, or null when the import is missing or not undone. */
+  getUndoneImportArchive(
+    importId: number,
+  ): Promise<{ archivedPath: string | null; archivedSha256: string | null } | null>;
+  /** True when any OTHER import has the same archived path or the same archived sha256. */
+  archiveSharedWithOthers(
+    importId: number,
+    archivedPath: string | null,
+    archivedSha256: string | null,
+  ): Promise<boolean>;
+  /** Delete the row only while it is undone; false when nothing was deleted. */
+  deleteUndoneImport(importId: number): Promise<boolean>;
   /** ONE db.batch. */
   undoImport(importId: number): Promise<{ deleted_transactions: number; restored_links: number }>;
   /** Newest `ledger_balance_date` among not-undone imports. */
@@ -482,6 +494,37 @@ export function createStatementsRepo(db: Database): StatementsRepo {
       if (result.rowsAffected !== 1) {
         throw new ImportRecordNotFoundError(`statement import ${importId} not found`);
       }
+    },
+
+    async getUndoneImportArchive(importId) {
+      const rows = await db.select<{
+        archived_path: string | null;
+        archived_sha256: string | null;
+      }>(
+        "SELECT archived_path, archived_sha256 FROM statement_imports WHERE id = ? AND undone_at IS NOT NULL",
+        [importId],
+      );
+      if (rows.length === 0) return null;
+      return { archivedPath: rows[0].archived_path, archivedSha256: rows[0].archived_sha256 };
+    },
+
+    async archiveSharedWithOthers(importId, archivedPath, archivedSha256) {
+      if (archivedPath === null && archivedSha256 === null) return false;
+      const rows = await db.select<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM statement_imports
+         WHERE id != ?
+           AND ((? IS NOT NULL AND archived_path = ?) OR (? IS NOT NULL AND archived_sha256 = ?))`,
+        [importId, archivedPath, archivedPath, archivedSha256, archivedSha256],
+      );
+      return rows[0].n > 0;
+    },
+
+    async deleteUndoneImport(importId) {
+      const result = await db.execute(
+        "DELETE FROM statement_imports WHERE id = ? AND undone_at IS NOT NULL",
+        [importId],
+      );
+      return result.rowsAffected === 1;
     },
 
     async undoImport(importId) {

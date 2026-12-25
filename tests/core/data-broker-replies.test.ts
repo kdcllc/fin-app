@@ -781,7 +781,7 @@ describe("checkReplies model time budget", () => {
     expect(rows.filter((x) => x.decided_by === "none")).toHaveLength(2);
     expect(rows.filter((x) => x.category === "needs_review")).toHaveLength(2);
   });
-  it("still applies the rules to a reply after the budget is spent", async () => {
+  it("leaves the budget flag false when no later reply needed the model", async () => {
     t = openTestDb();
     let now = 0;
     const provider = {

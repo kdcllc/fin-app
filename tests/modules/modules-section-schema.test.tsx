@@ -54,17 +54,22 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(async () => {}),
 }));
 
+vi.mock("../../src/modules/use-installed-modules", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/modules/use-installed-modules")>();
+  return { ...actual, notifyModulesChanged: vi.fn(actual.notifyModulesChanged) };
+});
 import { renderHook } from "@testing-library/react";
 import { createRepositories, installModule, moduleInstalledKey } from "../../src/core";
 import { ModulesSection } from "../../src/pages/settings/ModulesSection";
 import { BUILT_IN_MODULES } from "../../src/modules/built-in";
-import { useInstalledModules } from "../../src/modules/use-installed-modules";
-import { openTestDb, type TestDb } from "../support/test-db";
+import { notifyModulesChanged, useInstalledModules } from "../../src/modules/use-installed-modules";
+import { MODULE_BOOK_READ_ONLY_MESSAGE, openTestDb, type TestDb } from "../support/test-db";
 
 // Invented data only; the book is a temporary in-memory database. Task 02's component tests cover
 // the legacy-book install and Remove confirm; these cover new-style books.
 let t: TestDb;
 beforeEach(() => {
+  vi.mocked(notifyModulesChanged).mockClear();
   t = openTestDb({ newBook: true });
 });
 afterEach(() => {
@@ -107,22 +112,20 @@ describe("Modules screen on a new book", () => {
   });
 
   it("shows the read-only message and keeps the row not installed when the schema step rejects", async () => {
-    const message = "This book is read-only, so the module can't be installed.";
-    const repos = createRepositories({
-      ...t.db,
-      applyModuleSchema: async () => {
-        throw new Error(message);
-      },
-    });
-    const onModuleChanged = vi.fn();
+    // A real read-only handle; the screen's own read-only flag stays off, so Install is enabled
+    // and the attempt reaches applyModuleSchema, which rejects.
+    t.close();
+    t = openTestDb({ newBook: true, readOnly: true });
+    const message = MODULE_BOOK_READ_ONLY_MESSAGE;
+    const repos = t.repos;
     const user = userEvent.setup();
-    render(<ModulesSection repos={repos} onModuleChanged={onModuleChanged} />);
+    render(<ModulesSection repos={repos} />);
     await waitFor(() => expect(document.querySelectorAll("[data-module]")).toHaveLength(3));
     await user.click(within(row("business")).getByRole("button", { name: "Install" }));
     expect((await screen.findByRole("alert")).textContent).toBe(message);
     expect(within(row("business")).getByRole("status").textContent).toBe("Not installed");
     expect(await t.repos.bookSettings.get(moduleInstalledKey("business"))).toBeUndefined();
-    expect(onModuleChanged).not.toHaveBeenCalled();
+    expect(notifyModulesChanged).not.toHaveBeenCalled();
     expect(await tableExists("customers")).toBe(false);
   });
 

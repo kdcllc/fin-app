@@ -75,6 +75,15 @@ pub fn delete_invoice_files(
     Ok(delete_in_book(&dir, &paths))
 }
 
+#[tauri::command]
+pub fn delete_statement_files(
+    state: State<'_, OpenBookState>,
+    paths: Vec<String>,
+) -> Result<Vec<DeleteResult>, String> {
+    let dir = book_dir_of(&state)?;
+    Ok(delete_statements_in_book(&dir, &paths))
+}
+
 fn rename_result(
     from: &str,
     status: &str,
@@ -203,25 +212,45 @@ fn claim_and_move(from: &Path, target: &Path, link: LinkFn<'_>) -> Result<(), Cl
 
 pub(crate) fn delete_in_book(book_dir: &Path, paths: &[String]) -> Vec<DeleteResult> {
     let root = book_dir.join("invoices");
-    paths.iter().map(|p| delete_one(&root, p)).collect()
+    paths
+        .iter()
+        .map(|p| delete_one(&root, OUTSIDE_INVOICES, p))
+        .collect()
 }
 
-fn delete_one(root: &Path, path: &str) -> DeleteResult {
+pub(crate) fn delete_statements_in_book(book_dir: &Path, paths: &[String]) -> Vec<DeleteResult> {
+    let root = book_dir.join("statements");
+    paths
+        .iter()
+        .map(|p| delete_one(&root, OUTSIDE_STATEMENTS, p))
+        .collect()
+}
+
+fn delete_one(root: &Path, outside: &str, path: &str) -> DeleteResult {
     let result = |status: &str, msg: Option<String>| DeleteResult {
         path: path.to_string(),
         status: status.to_string(),
         message: msg,
     };
+    // A symlink is never followed or removed: refuse it before canonicalising.
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return result("error", Some(outside.to_string()))
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return result("missing", None),
+        Err(e) => return result("error", Some(format!("cannot resolve {path}: {e}"))),
+    }
     let canon = match fs::canonicalize(path) {
         Ok(c) => c,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return result("missing", None),
         Err(e) => return result("error", Some(format!("cannot resolve {path}: {e}"))),
     };
     let Ok(canon_root) = fs::canonicalize(root) else {
-        return result("error", Some(OUTSIDE_INVOICES.to_string()));
+        return result("error", Some(outside.to_string()));
     };
     if !canon.starts_with(&canon_root) || !canon.is_file() {
-        return result("error", Some(OUTSIDE_INVOICES.to_string()));
+        return result("error", Some(outside.to_string()));
     }
     match fs::remove_file(&canon) {
         Ok(()) => result("deleted", None),
@@ -568,6 +597,106 @@ mod tests {
         let dir = f.parent().unwrap();
         assert_eq!(del(&book, dir).status, "error");
         assert!(f.exists());
+        let _ = fs::remove_dir_all(book);
+    }
+
+    fn del_stmt(book: &Path, p: &Path) -> DeleteResult {
+        delete_statements_in_book(book, &[p.to_string_lossy().into_owned()]).remove(0)
+    }
+
+    #[test]
+    fn delete_statement_ok_keeps_directories() {
+        let book = temp_dir("dels-ok");
+        let f = stmt(&book, "a.pdf", "x");
+        assert_eq!(del_stmt(&book, &f).status, "deleted");
+        assert!(!f.exists());
+        assert!(f.parent().unwrap().exists(), "directories are kept");
+        let _ = fs::remove_dir_all(book);
+    }
+
+    #[test]
+    fn delete_statement_missing() {
+        let book = temp_dir("dels-missing");
+        let f = stmt(&book, "a.pdf", "x");
+        fs::remove_file(&f).unwrap();
+        assert_eq!(del_stmt(&book, &f).status, "missing");
+        let _ = fs::remove_dir_all(book);
+    }
+
+    #[test]
+    fn delete_statement_outside_rejected() {
+        let book = temp_dir("dels-out");
+        let f = stmt(&book, "a.pdf", "x");
+        let inv = invoice(&book, "i.pdf");
+        let res = del_stmt(&book, &inv);
+        assert_eq!(res.status, "error");
+        assert_eq!(res.message.as_deref(), Some("outside statements archive"));
+        assert!(inv.exists());
+        let sneaky = f
+            .parent()
+            .unwrap()
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("invoices")
+            .join("Cust")
+            .join("2024")
+            .join("i.pdf");
+        assert_eq!(del_stmt(&book, &sneaky).status, "error");
+        assert!(inv.exists());
+        assert!(f.exists());
+        let _ = fs::remove_dir_all(book);
+    }
+
+    #[test]
+    fn delete_statement_directory_rejected() {
+        let book = temp_dir("dels-dir");
+        let f = stmt(&book, "a.pdf", "x");
+        assert_eq!(del_stmt(&book, f.parent().unwrap()).status, "error");
+        assert!(f.exists());
+        let _ = fs::remove_dir_all(book);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_statement_symlink_outside_rejected() {
+        let book = temp_dir("dels-symlink-out");
+        let f = stmt(&book, "a.pdf", "x");
+        let outside = book.join("secret.txt");
+        fs::write(&outside, "s").unwrap();
+        let link = f.parent().unwrap().join("evil.pdf");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert_eq!(del_stmt(&book, &link).status, "error");
+        assert!(outside.exists());
+        assert!(link.symlink_metadata().is_ok());
+        let _ = fs::remove_dir_all(book);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_statement_symlink_inside_rejected_and_kept() {
+        let book = temp_dir("dels-symlink-in");
+        let f = stmt(&book, "a.pdf", "x");
+        let link = f.parent().unwrap().join("alias.pdf");
+        std::os::unix::fs::symlink(&f, &link).unwrap();
+        let res = del_stmt(&book, &link);
+        assert_eq!(res.status, "error", "{res:?}");
+        assert!(f.exists());
+        assert!(link.symlink_metadata().is_ok());
+        let _ = fs::remove_dir_all(book);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_invoice_symlink_inside_rejected_and_kept() {
+        let book = temp_dir("deli-symlink-in");
+        let f = invoice(&book, "i.pdf");
+        let link = f.parent().unwrap().join("alias.pdf");
+        std::os::unix::fs::symlink(&f, &link).unwrap();
+        let res = del(&book, &link);
+        assert_eq!(res.status, "error", "{res:?}");
+        assert!(f.exists());
+        assert!(link.symlink_metadata().is_ok());
         let _ = fs::remove_dir_all(book);
     }
 }

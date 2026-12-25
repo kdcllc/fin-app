@@ -365,6 +365,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
           "Open **Import** and find the import in **Import history** at the bottom of the page.",
           "Click **Undo** and confirm. The transactions it created are deleted and the ones it linked are restored.",
           "Import the file again with the right choices.",
+          "An undone import has a **Delete** button: it removes the import from the history and deletes its archived file, unless another import uses the same file.",
         ],
       },
       {

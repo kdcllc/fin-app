@@ -45,3 +45,14 @@ export interface RenameResult {
 export async function renameArchivedStatements(renames: RenameRequest[]): Promise<RenameResult[]> {
   return invoke<RenameResult[]>("rename_archived_statements", { renames });
 }
+
+export interface DeleteResult {
+  path: string;
+  status: "deleted" | "missing" | "error";
+  message: string | null;
+}
+
+/** Delete archived statement files (confined to `<book dir>/statements/`; a missing file is not an error). */
+export async function deleteStatementFiles(paths: string[]): Promise<DeleteResult[]> {
+  return invoke<DeleteResult[]>("delete_statement_files", { paths });
+}

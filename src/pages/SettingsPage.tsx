@@ -36,7 +36,6 @@ import { tabId } from "../components/tab-ids";
 import { HelpLink } from "../help";
 import { AiSettingsSection } from "./AiSettingsSection";
 import type { Repositories } from "../core";
-import { useInstalledModules } from "../modules/use-installed-modules";
 import { ModulesSection } from "./settings/ModulesSection";
 import type { OpenPage, PageParams } from "../modules/types";
 import { GnuCashSetupSection } from "./gnucash/GnuCashSetupSection";
@@ -174,7 +173,6 @@ export function SettingsPage({
   onOpenPage,
   params = null,
 }: SettingsPageProps) {
-  useInstalledModules(repos);
   const [requestedTabId, setTab] = useState<string>(() => requestedTab(params) ?? "appearance");
   const [error, setError] = useState<string | null>(null);
   const [bookError, setBookError] = useState<string | null>(null);

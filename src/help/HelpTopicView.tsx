@@ -88,7 +88,8 @@ export function HelpTopicView({
     onOpenPage === undefined
       ? []
       : [...(topic.page === undefined ? [] : [topic.page]), ...(topic.pages ?? [])].filter(
-          (p) => isPageAvailable?.(p.id) === true,
+          (p, i, all) =>
+            all.findIndex((q) => q.id === p.id) === i && isPageAvailable?.(p.id) === true,
         );
   return (
     <article className="help-topic">
