@@ -47,4 +47,11 @@ export interface Database {
    * atomic with the outer transaction (no BEGIN/COMMIT of its own).
    */
   transaction<T>(work: (tx: Database) => Promise<T>): Promise<T>;
+  /**
+   * Apply the module's schema to the open book (creating its tables, or catching
+   * them up to this build's version). A no-op when already current. Rejects on a
+   * read-only book. Absent on adapters that cannot (the module schema is then
+   * assumed present).
+   */
+  applyModuleSchema?(moduleId: string): Promise<void>;
 }

@@ -145,6 +145,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         46,
         include_str!("../migrations/0046_metal_premium_and_dealer.sql"),
     ),
+    (47, include_str!("../migrations/0047_module_schema.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -205,6 +206,8 @@ pub enum BackendError {
     BookLocked,
     /// The book needs a newer fin-app (the value is the version required).
     AppTooOld(String),
+    /// A module schema was requested on a read-only book.
+    ModuleBookReadOnly,
 }
 
 impl fmt::Display for BackendError {
@@ -267,6 +270,12 @@ impl fmt::Display for BackendError {
             ),
             Self::BookLocked => write!(f, "book is encrypted and locked"),
             Self::AppTooOld(version) => write!(f, "this book needs fin-app {version} or newer"),
+            Self::ModuleBookReadOnly => {
+                write!(
+                    f,
+                    "This book is read-only, so the module can't be installed."
+                )
+            }
         }
     }
 }
@@ -465,10 +474,19 @@ fn effective_read_only(
     _kind: &BookKind,
     requested: Option<String>,
 ) -> Result<Option<String>, BackendError> {
-    if user_version(conn)? > latest_migration_version() {
+    if book_is_newer(conn)? {
         return Ok(Some(NEWER_BOOK_REASON.to_string()));
     }
     Ok(requested)
+}
+
+/// True when the book was saved by a newer fin-app: a higher `user_version`, or a
+/// `module_schema` row naming an unknown module or a newer module version.
+fn book_is_newer(conn: &Connection) -> Result<bool, BackendError> {
+    if user_version(conn)? > latest_migration_version() {
+        return Ok(true);
+    }
+    crate::module_schema::has_newer_module_rows(conn, crate::module_schema::registry())
 }
 
 fn set_query_only(conn: &Connection, on: bool) -> Result<(), BackendError> {
@@ -488,7 +506,13 @@ fn open_book_slot(
 ) -> Result<(), BackendError> {
     crate::materialize_book_file(&book_path).map_err(BackendError::Io)?;
     remove_stale_migration_temp(&book_path);
-    let (conn, migrated) = open_book_connection_with(&book_path, &kind, &backups_dir, key)?;
+    let (conn, migrated) = open_book_connection_with(
+        &book_path,
+        &kind,
+        &backups_dir,
+        key,
+        requested_read_only.is_some(),
+    )?;
     let read_only = effective_read_only(&conn, &kind, requested_read_only)?;
     if read_only.is_some() {
         set_query_only(&conn, true)?;
@@ -804,6 +828,7 @@ fn open_book_connection_with(
     kind: &BookKind,
     backups_dir: &Path,
     key: Option<&Dek>,
+    requested_read_only: bool,
 ) -> Result<(Connection, bool), BackendError> {
     #[cfg(test)]
     if FORCE_OPEN_BOOK_CONNECTION_FAILURE.with(|flag| {
@@ -836,14 +861,90 @@ fn open_book_connection_with(
     // check has shown the book is not newer than this build: a book saved by a
     // newer fin-app is opened without touching its bytes (it is forced
     // read-only afterwards by `effective_read_only`).
-    if user_version(&conn)? <= latest_migration_version() {
+    if !book_is_newer(&conn)? {
         conn.pragma_update(None, "journal_mode", "WAL")?;
     }
     conn.pragma_update(None, "synchronous", "NORMAL")?;
 
-    let migrated = maybe_backup_before_migration(&conn, path, kind, backups_dir)?;
+    let mut migrated = maybe_backup_before_migration(&conn, path, kind, backups_dir)?;
     run_migrations(&mut conn)?;
+    if !requested_read_only
+        && run_open_module_migrations(&mut conn, path, kind, backups_dir, migrated)?
+    {
+        migrated = true;
+    }
     Ok((conn, migrated))
+}
+
+/// Bring installed modules up to date on open. Returns true when any module
+/// schema changed. The safety backup is taken first (unless the core migration
+/// backup already predates this open's writes) and for any book that is not fresh.
+fn run_open_module_migrations(
+    conn: &mut Connection,
+    path: &Path,
+    kind: &BookKind,
+    backups_dir: &Path,
+    already_backed_up: bool,
+) -> Result<bool, BackendError> {
+    let registry = crate::module_schema::registry();
+    let modules = crate::module_schema::modules_to_apply_on_open(conn, registry)?;
+    if modules.is_empty() {
+        return Ok(false);
+    }
+    if !already_backed_up && !is_fresh_book(conn)? {
+        backup_open_book(
+            kind,
+            path,
+            backups_dir,
+            crate::backup::DEFAULT_RETENTION,
+            conn,
+        )?;
+    }
+    for id in modules {
+        crate::module_schema::apply_module(conn, id, registry)?;
+    }
+    Ok(true)
+}
+
+/// Apply a module's schema to the open book (install, or catch a removed module
+/// up on reinstall). Takes the safety backup first unless the book is fresh.
+pub(crate) fn apply_module_schema_impl(
+    state: &OpenBookState,
+    module_id: &str,
+) -> Result<(), BackendError> {
+    let registry = crate::module_schema::registry();
+    let mut guard = lock_book(state);
+    let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
+    if !registry.iter().any(|(id, _)| *id == module_id) {
+        return Err(BackendError::Sqlite(format!("unknown module: {module_id}")));
+    }
+    if book.read_only.is_some() {
+        return Err(BackendError::ModuleBookReadOnly);
+    }
+    if !crate::module_schema::is_pending(&book.conn, module_id, registry)? {
+        return Ok(());
+    }
+    if !is_fresh_book(&book.conn)? {
+        backup_open_book(
+            &book.kind,
+            &book.path,
+            &book.backups_dir,
+            crate::backup::DEFAULT_RETENTION,
+            &book.conn,
+        )?;
+    }
+    crate::module_schema::apply_module(&mut book.conn, module_id, registry)?;
+    book.dirty = true;
+    Ok(())
+}
+
+/// Apply a module's schema to the open book (see [`apply_module_schema_impl`]).
+#[tauri::command(async)]
+pub fn apply_module_schema(
+    state: State<'_, OpenBookState>,
+    module_id: String,
+) -> Result<(), BackendError> {
+    apply_module_schema_impl(&state, &module_id)
 }
 
 pub(crate) fn latest_migration_version() -> i64 {
@@ -963,7 +1064,8 @@ fn reopen_book(
     dirty: bool,
     key: Option<&Dek>,
 ) -> Result<Book, BackendError> {
-    let (conn, _migrated) = open_book_connection_with(path, kind, backups_dir, key)?;
+    let (conn, _migrated) =
+        open_book_connection_with(path, kind, backups_dir, key, read_only.is_some())?;
     let read_only = effective_read_only(&conn, kind, read_only.clone())?;
     if read_only.is_some() {
         set_query_only(&conn, true)?;
@@ -1224,6 +1326,11 @@ fn assert_not_legacy_book(conn: &Connection, path: &Path) -> Result<(), BackendE
 /// Apply every shipped migration whose version is greater than the file's
 /// current `PRAGMA user_version`. See [`apply_migrations`].
 fn run_migrations(conn: &mut Connection) -> Result<(), BackendError> {
+    // A brand-new book starts from the core baseline (no module tables); an
+    // existing book climbs the legacy chain.
+    if user_version(conn)? == 0 {
+        return crate::module_schema::apply_core_baseline(conn, latest_migration_version());
+    }
     apply_migrations(conn, MIGRATIONS)
 }
 
@@ -1237,7 +1344,10 @@ fn run_migrations(conn: &mut Connection) -> Result<(), BackendError> {
 /// pass `PRAGMA foreign_key_check` before its transaction commits; any
 /// violation rolls that migration back. Foreign keys are restored ON on every
 /// exit path.
-fn apply_migrations(conn: &mut Connection, migrations: &[(i64, &str)]) -> Result<(), BackendError> {
+pub(crate) fn apply_migrations(
+    conn: &mut Connection,
+    migrations: &[(i64, &str)],
+) -> Result<(), BackendError> {
     let current = user_version(conn)?;
     if migrations.iter().all(|(version, _)| *version <= current) {
         return Ok(());
@@ -1278,7 +1388,7 @@ fn apply_pending_migrations(
 
 /// Rows reported by `PRAGMA foreign_key_check`, as `table(rowid)->parent`
 /// (at most 10, enough to name the culprit).
-fn foreign_key_violations(conn: &Connection) -> Result<Vec<String>, BackendError> {
+pub(crate) fn foreign_key_violations(conn: &Connection) -> Result<Vec<String>, BackendError> {
     let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
     let rows = stmt.query_map([], |row| {
         let table: String = row.get(0)?;
@@ -1475,7 +1585,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0046).
+    /// Tables after all shipped migrations (0001–0047), a legacy-path book.
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1532,6 +1642,7 @@ mod tests {
         "lot_assignments",
         "lots",
         "metal_products",
+        "module_schema",
         "outlook_connections",
         "outlook_settings",
         "payee_aliases",
@@ -1662,8 +1773,12 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 46, "latest migration should be version 46");
-        assert_eq!(table_names(&conn), EXPECTED_TABLES);
+        assert_eq!(LATEST_VERSION, 47, "latest migration should be version 47");
+        assert_eq!(
+            table_names(&conn),
+            crate::module_schema::tests::core_tables(),
+            "a new book holds core tables only"
+        );
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
             "splits.account_id index should exist after migration 9"
@@ -1679,7 +1794,10 @@ mod tests {
         let _state = open_session(&book.path_str());
         let conn = inspect(&book.path);
         assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
-        assert_eq!(table_names(&conn), EXPECTED_TABLES);
+        assert_eq!(
+            table_names(&conn),
+            crate::module_schema::tests::core_tables()
+        );
     }
 
     #[test]
@@ -2782,6 +2900,7 @@ mod tests {
     fn migration_37_seeds_contribution_limits_and_adds_retirement_tag_tables() {
         let book = TempBook::new("retirement37");
         let state = open_session(&book.path_str());
+        apply_module_schema_impl(&state, "investments").unwrap();
 
         assert_eq!(count(&state, "contribution_limits"), 38);
         let conn = inspect(&book.path);
@@ -2830,6 +2949,7 @@ mod tests {
     fn migration_38_adds_metal_products_with_checks() {
         let book = TempBook::new("metals38");
         let state = open_session(&book.path_str());
+        apply_module_schema_impl(&state, "investments").unwrap();
 
         assert_eq!(count(&state, "metal_products"), 0);
         let conn = inspect(&book.path);
