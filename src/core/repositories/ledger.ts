@@ -16,6 +16,7 @@ import type {
   XlsxBusinessKey,
 } from "../entities";
 import { EntityInUseError, ForeignKeyViolationError, ValidationError } from "../errors";
+import { moduleTablesPresent } from "../module-schema";
 import { buildUpdate, toFlag } from "./helpers";
 
 /** One split joined to its transaction, as the register query returns it. */
@@ -577,7 +578,10 @@ export function createLedgerRepo(db: Database): LedgerRepo {
     ];
   }
 
-  function replaceStatements(id: number, transaction: NewTransaction): BatchStatement[] {
+  async function replaceStatements(
+    id: number,
+    transaction: NewTransaction,
+  ): Promise<BatchStatement[]> {
     const header = buildUpdate(
       "transactions",
       {
@@ -601,14 +605,16 @@ export function createLedgerRepo(db: Database): LedgerRepo {
     // D5: a date edit into another calendar year moves the retirement tags' tax year with it (the
     // same rule as `reattach`). Runs before the header so the old year is still readable.
     const year = transaction.date.slice(0, 4);
-    const moveTags = ["retirement_contributions", "retirement_distributions"].map(
-      (table): BatchStatement => ({
-        sql: `UPDATE ${table} SET tax_year = CAST(? AS INTEGER)
+    // The tags live in the Investments module; a book without it has none to move.
+    const tagTables = (await moduleTablesPresent(db, "investments"))
+      ? ["retirement_contributions", "retirement_distributions"]
+      : [];
+    const moveTags = tagTables.map((table): BatchStatement => ({
+      sql: `UPDATE ${table} SET tax_year = CAST(? AS INTEGER)
               WHERE transaction_id = ?
                 AND ? <> (SELECT substr(date, 1, 4) FROM transactions WHERE id = ?)`,
-        params: [year, id, year, id],
-      }),
-    );
+      params: [year, id, year, id],
+    }));
     return [
       ...moveTags,
       header,
@@ -835,7 +841,7 @@ export function createLedgerRepo(db: Database): LedgerRepo {
     async replaceTransaction(id, transaction) {
       const existing = await getTransaction(id);
       if (existing === null) return null;
-      await db.batch(replaceStatements(id, transaction));
+      await db.batch(await replaceStatements(id, transaction));
       return getTransaction(id);
     },
 
@@ -845,7 +851,7 @@ export function createLedgerRepo(db: Database): LedgerRepo {
         params: [id],
       }));
       if (replace !== undefined) {
-        statements.push(...replaceStatements(replace.id, replace.transaction));
+        statements.push(...(await replaceStatements(replace.id, replace.transaction)));
       }
       const insertIndex = statements.length;
       if (insert !== undefined) statements.push(...insertStatements(insert));

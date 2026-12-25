@@ -66,11 +66,13 @@ interface TaxSplit {
 }
 
 async function loadTaxAccounts(repos: Repositories) {
+  // Category rules live in the Business module; a book without it has none.
+  const hasBusiness = (await repos.moduleSchema.version("business")) !== null;
   const [accounts, mappings, lines, rules, businesses] = await Promise.all([
     repos.ledger.listAccounts(),
     repos.taxLines.listMappings(),
     repos.taxLines.list({ includeArchived: true }),
-    repos.businessFinance.listCategoryRules(),
+    hasBusiness ? repos.businessFinance.listCategoryRules() : Promise.resolve([]),
     repos.businesses.listBusinesses(true),
   ]);
   const tree = accounts.map((a) => ({ id: a.id, parentId: a.parent_id }));

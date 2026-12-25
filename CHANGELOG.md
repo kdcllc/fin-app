@@ -3,6 +3,23 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.47.0] - 2026-12-25
+
+### What's new
+
+- **Modules bring their own tables.** A new book starts with only what every book needs. Installing **Business**, **Privacy (data brokers)** or **Investments** on **Settings → Modules** creates that module's tables, after a safety copy of the book. **Remove** still deletes nothing, and installing again brings everything back.
+
+### Improvements
+
+- **Module updates only for installed modules.** When a future version changes a module's tables, the change runs when you open a book that has the module installed, after a safety copy. A removed module is brought up to date when you install it again.
+- **Read-only books.** fin-app also refuses to add a module's tables to a book that is open read-only.
+- **Under the hood.** Editing transactions, the TXF export, shared Outlook connections, moving categories and the commodity checks now work in books without a module's tables.
+
+### Upgrade note
+
+- Opening a book in 0.47.0 adds a small table that records which module tables the book has; nothing else in your book changes, and every module keeps its data and its installed or removed state. A safety copy is made first.
+- After that, older versions of fin-app (0.46.0 and earlier) open the book read-only and ask you to update. A new book made in 0.47.0 also opens read-only in older versions, and their module pages may show errors there.
+
 ## [0.46.0] - 2026-12-25
 
 ### What's new

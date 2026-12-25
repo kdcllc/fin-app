@@ -17,8 +17,18 @@ no `install` block: they are always installed and not listed on the Modules scre
 - A module is TypeScript and React. It reads and writes the book only through
   `src/core` (import from `../../core`, never a deeper path).
 - A module cannot add tables by itself. A module with its own data needs
-  repositories in `src/core`, their place in `Repositories`, and a migration.
+  repositories in `src/core`, their place in `Repositories`, and its own schema.
   That is core work; do it first.
+- Each installable module owns its schema. New books get only the core schema
+  (`src-tauri/migrations/baseline/core.sql`); a module's tables are created when it is
+  installed (`src-tauri/migrations/modules/<id>/0001_baseline.sql`, applied by the Rust
+  `apply_module_schema` command after a safety backup). A schema change for a module is a
+  new numbered file in its folder, added to the module's list in
+  `src-tauri/src/module_schema.rs`; it runs on open for books that have the module
+  installed, and when a removed module is installed again. Never edit a baseline or a
+  shipped file. Core code outside the module folders must not touch a module's tables
+  unless it first checks that the schema is applied (`src/core/module-schema.ts`);
+  `tests/core/module-schema-core.test.ts` fails on new couplings.
 
 ## Steps
 

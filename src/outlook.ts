@@ -266,6 +266,17 @@ type PrivacyOutlookRepo = Repositories["privacyOutlook"];
 
 let bookRepo: OutlookRepo | null = null;
 let privacyRepo: PrivacyOutlookRepo | null = null;
+let privacyAvailable: () => Promise<boolean> = () => Promise.resolve(true);
+
+/** The module's repository, or `null` when none is wired or its schema is not applied in this book. */
+async function activePrivacy(): Promise<PrivacyOutlookRepo | null> {
+  if (privacyRepo === null) return null;
+  try {
+    return (await privacyAvailable()) ? privacyRepo : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Share Outlook through the open book from now on; `null` stops (no book open). The optional
@@ -274,9 +285,12 @@ let privacyRepo: PrivacyOutlookRepo | null = null;
 export function setOutlookBook(
   repo: OutlookRepo | null,
   privacy: PrivacyOutlookRepo | null = null,
+  /** Whether the module's table exists in this book; omitted means always. */
+  available: () => Promise<boolean> = () => Promise.resolve(true),
 ): void {
   bookRepo = repo;
   privacyRepo = repo === null ? null : privacy;
+  privacyAvailable = available;
 }
 
 /** The module id that has an account in the book (`privacy_outlook`). */
@@ -291,7 +305,7 @@ export function outlookModuleKey(bookPath: string, moduleId: string): string {
 async function sharedToken(connectionId: string): Promise<string | null> {
   const fromBusiness = bookRepo === null ? null : await bookRepo.tokenFor(connectionId);
   if (fromBusiness !== null) return fromBusiness;
-  return privacyRepo === null ? null : privacyRepo.tokenFor(connectionId);
+  return (await (await activePrivacy())?.tokenFor(connectionId)) ?? null;
 }
 
 /** Copy the book's token into the password store when this computer has none. True when it can send. */
@@ -310,7 +324,7 @@ async function publishSignIn(connectionId: string): Promise<void> {
     if (token !== null) {
       // Each repository ignores a connection that is not its own.
       await bookRepo?.setToken(connectionId, token);
-      await privacyRepo?.setToken(connectionId, token);
+      await (await activePrivacy())?.setToken(connectionId, token);
     }
   } catch {
     // The send already succeeded; the next send copies it again.
@@ -378,7 +392,7 @@ async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<Outl
         },
       ] as [string, OutlookConnection],
   );
-  const module = privacyRepo === null ? null : await privacyRepo.get();
+  const module = (await (await activePrivacy())?.get()) ?? null;
   if (module !== null) {
     shared.push([
       `${prefix}module:${MODULE_ID}`,
@@ -486,12 +500,13 @@ export async function saveOutlookConnection(
   const prefix = repo === null ? null : await bookPrefix();
   if (repo !== null && prefix !== null && key === `${prefix}module:${MODULE_ID}`) {
     // The module's account lives in `privacy_outlook`; it is never parsed as a business id.
-    if (privacyRepo === null) throw new Error("module Outlook connection is not available");
+    const privacy = await activePrivacy();
+    if (privacy === null) throw new Error("module Outlook connection is not available");
     const clean = connection === null ? null : cleanConnection(connection);
     if (connection !== null && clean === null) throw new Error("invalid Outlook connection");
-    if (clean === null) await privacyRepo.remove();
+    if (clean === null) await privacy.remove();
     else {
-      await privacyRepo.upsert({
+      await privacy.upsert({
         connection_id: clean.connectionId,
         address: clean.address,
         name: clean.name,
@@ -543,7 +558,7 @@ export async function sendAsFor(connectionId: string): Promise<string | null> {
       const rows = await bookRepo.list();
       const hit = rows.find((r) => r.connection_id === connectionId);
       if (hit) return hit.send_as;
-      const module = privacyRepo === null ? null : await privacyRepo.get();
+      const module = (await (await activePrivacy())?.get()) ?? null;
       if (module?.connection_id === connectionId) return module.send_as;
       return null;
     }
@@ -565,8 +580,9 @@ export async function setOutlookSendAs(key: string, sendAs: string): Promise<Out
   const repo = bookRepo;
   const prefix = repo === null ? null : await bookPrefix();
   if (repo !== null && prefix !== null && key === `${prefix}module:${MODULE_ID}`) {
-    if (privacyRepo === null) throw new Error("module Outlook connection is not available");
-    await privacyRepo.setSendAs(value === "" ? null : value);
+    const privacy = await activePrivacy();
+    if (privacy === null) throw new Error("module Outlook connection is not available");
+    await privacy.setSendAs(value === "" ? null : value);
     return loadOutlookSettings();
   }
   if (repo !== null && prefix !== null && key.startsWith(prefix)) {

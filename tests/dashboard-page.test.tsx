@@ -352,9 +352,12 @@ describe("DashboardPage", () => {
       recurringBills: {
         ...t.repos.recurringBills,
         list: async (...args: Parameters<typeof realList>) => {
-          // Count the page's own reads (Bills to pay reads active bills on its own schedule).
-          if (args[0] === undefined) listCalls += 1;
-          if (hold) {
+          // Only the page's own refresh reads (no filter) count and can be held. Bills to pay
+          // and the dashboard month read active bills on their own schedule; holding one of
+          // those would not keep Refresh loading, so the hold could be spent on the wrong read.
+          const ownRead = args[0] === undefined;
+          if (ownRead) listCalls += 1;
+          if (ownRead && hold) {
             hold = false;
             await new Promise<void>((resolve) => (release = resolve));
           }

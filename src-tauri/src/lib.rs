@@ -19,6 +19,7 @@ mod invoice_archive;
 mod invoice_render;
 mod llm_ollama;
 mod llm_types;
+mod module_schema;
 mod ocr;
 mod outlook;
 mod outlook_auth;
@@ -256,6 +257,7 @@ pub fn run() {
             db::db_select,
             db::db_execute,
             db::db_batch,
+            db::apply_module_schema,
             db::backup_now,
             db::list_backups,
             db::restore_backup,
