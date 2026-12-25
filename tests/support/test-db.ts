@@ -64,6 +64,8 @@ export interface OpenTestDbOptions {
    */
   newBook?: boolean;
   modules?: string[];
+  /** Test override for the `newBook` core baseline SQL (to prove the foreign key gate). */
+  coreBaselineSql?: string;
 }
 
 interface MigrationFile {
@@ -155,8 +157,19 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
     raw.pragma("foreign_keys = OFF");
     try {
       raw.exec("BEGIN");
-      raw.exec(readFileSync(CORE_BASELINE_FILE, "utf8"));
-      raw.exec("COMMIT");
+      try {
+        raw.exec(options.coreBaselineSql ?? readFileSync(CORE_BASELINE_FILE, "utf8"));
+        const violations = raw.pragma("foreign_key_check") as unknown[];
+        if (violations.length > 0) {
+          throw new Error(
+            `core baseline left foreign key violations: ${JSON.stringify(violations)}`,
+          );
+        }
+        raw.exec("COMMIT");
+      } catch (error) {
+        raw.exec("ROLLBACK");
+        throw error;
+      }
     } finally {
       raw.pragma("foreign_keys = ON");
     }

@@ -317,6 +317,8 @@ const MODULE_TABLES = [
   "privacy_catalog_brokers",
   "privacy_catalog_refreshes",
   "privacy_imports",
+  "privacy_letters",
+  "privacy_members",
   "privacy_outlook",
   "privacy_replies",
   "privacy_searches",
@@ -357,14 +359,36 @@ const SKIP_DIRS = ["core/business/", "core/investments/", "core/privacy/", "modu
 const TABLE_ALT = MODULE_TABLES.join("|");
 const SQL_RE = new RegExp(`\\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\\s+(?:${TABLE_ALT})\\b`, "i");
 const LITERAL_RE = new RegExp(`(["'\`])(?:${TABLE_ALT})\\1`);
-const REPO_RE = new RegExp(`\\brepos\\.(?:${MODULE_REPO_KEYS.join("|")})\\b`);
+const REPO_KEYS = MODULE_REPO_KEYS.join("|");
+const REPO_RE = new RegExp(`\\brepos\\.(?:${REPO_KEYS})\\b`);
+
+/** Names that hold the whole repository set: `repos`, `const r = repos`, `r: Repositories`. */
+function repoAliases(source: string): string[] {
+  const names = new Set(["repos"]);
+  for (const m of source.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*repos\s*[;,\n]/g)) {
+    names.add(m[1]);
+  }
+  for (const m of source.matchAll(/\b(\w+)\s*:\s*Repositories\b/g)) names.add(m[1]);
+  return [...names];
+}
+
+/** True when the source reads a module repository: `repos.lots`, `r.lots`, or `{ lots } = repos`. */
+function reachesModuleRepo(source: string): boolean {
+  if (REPO_RE.test(source)) return true;
+  const aliases = repoAliases(source);
+  const access = new RegExp(`\\b(?:${aliases.join("|")})\\.(?:${REPO_KEYS})\\b`);
+  const destructure = new RegExp(
+    `\\{[^}]*\\b(?:${REPO_KEYS})\\b[^}]*\\}\\s*=\\s*(?:${aliases.join("|")})(?![\\w.])`,
+  );
+  return access.test(source) || destructure.test(source);
+}
 
 /** Which kinds of coupling the source has: a = SQL, b = table-name literal, c = repo call. */
 export function couplings(source: string): string[] {
   const out: string[] = [];
   if (SQL_RE.test(source)) out.push("a");
   if (LITERAL_RE.test(source)) out.push("b");
-  if (REPO_RE.test(source)) out.push("c");
+  if (reachesModuleRepo(source)) out.push("c");
   return out;
 }
 
@@ -393,6 +417,30 @@ describe("guard scan", () => {
     expect(couplings("const t = 'privacy_outlook';")).toEqual(["b"]);
     expect(couplings("await repos.retirementTags.list()")).toEqual(["c"]);
     expect(couplings("repos.businesses.list(); repos.outlook.list()")).toEqual([]);
+  });
+
+  it("catches destructured and aliased repository access (kind c)", () => {
+    expect(couplings("const { lots } = repos;")).toEqual(["c"]);
+    expect(couplings("const { businesses, retirementTags: tags } = repos;")).toEqual(["c"]);
+    expect(couplings("const r = repos;\nawait r.retirementTags.list();")).toEqual(["c"]);
+    expect(couplings("function f(store: Repositories) { return store.lots.list(); }")).toEqual([
+      "c",
+    ]);
+    expect(couplings("const { lots } = repos.ledger;")).toEqual([]);
+    expect(couplings("const r = other;\nr.lots.list();")).toEqual([]);
+    expect(couplings("const { businesses } = repos;")).toEqual([]);
+  });
+
+  it("lists exactly the tables that the module baseline files create", () => {
+    const created: string[] = [];
+    for (const id of ["business", "investments", "data-brokers"]) {
+      const sql = readFileSync(
+        join(SRC, `../src-tauri/migrations/modules/${id}/0001_baseline.sql`),
+        "utf8",
+      );
+      created.push(...[...sql.matchAll(/^CREATE TABLE "?(\w+)"? /gm)].map((m) => m[1]));
+    }
+    expect([...MODULE_TABLES].sort()).toEqual(created.sort());
   });
 
   it("finds no coupling in shared code outside the allow-list", () => {

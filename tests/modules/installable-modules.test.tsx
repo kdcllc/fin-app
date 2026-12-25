@@ -97,7 +97,55 @@ vi.mock("../../src/modules/business/pages/InvoicesPage", () => ({
     ),
 }));
 
+vi.mock("../../src/llm-bridge", () => ({
+  llmStatus: async () => ({
+    reachable: true,
+    version: "0.9.1",
+    baseUrl: "http://127.0.0.1:11434",
+    localOnly: "on",
+    error: null,
+  }),
+  llmListModels: async () => [
+    {
+      name: "qwen3.5:9b",
+      digest: "x",
+      sizeBytes: 6e9,
+      capabilities: ["completion", "tools"],
+      contextLength: null,
+      parameterSize: "9B",
+      quantization: "Q4_K_M",
+      family: null,
+      license: null,
+      remote: false,
+    },
+  ],
+  hardwareProfile: async () => ({}),
+  llmLoadedModels: async () => [],
+  createOllamaProvider: () => ({
+    chat: async () => ({ message: { role: "assistant", content: "" }, cancelled: false }),
+    cancel: async () => {},
+  }),
+  createReadonlySqlPort: () => null,
+}));
+vi.mock("../../src/ai-settings", async () => {
+  const actual =
+    await vi.importActual<typeof import("../../src/ai-settings")>("../../src/ai-settings");
+  return {
+    ...actual,
+    loadAiSettings: async () => ({
+      baseUrl: "http://127.0.0.1:11434",
+      primaryModel: "qwen3.5:9b",
+      numCtx: 16384,
+      sqlToolEnabled: false,
+    }),
+  };
+});
+
 import App from "../../src/App";
+import { ChatPage } from "../../src/pages/ChatPage";
+import { forgetChat } from "../../src/pages/chat-session";
+import { RegisterPage } from "../../src/pages/RegisterPage";
+import { createBusiness } from "../../src/core";
 
 type Choice = boolean | undefined;
 interface Setup {
@@ -136,9 +184,6 @@ interface ModuleFacts {
   pageId: string;
   cards: string[];
   tabs: string[];
-  actionIds: string[];
-  categoryIds: string[];
-  toolPrefixes: string[];
 }
 
 const MODULES: ModuleFacts[] = [
@@ -156,9 +201,6 @@ const MODULES: ModuleFacts[] = [
     pageId: "invoices",
     cards: ["Receivables"],
     tabs: ["Business"],
-    actionIds: ["apply-to-invoices", "assign-business"],
-    categoryIds: ["business-use"],
-    toolPrefixes: ["business"],
   },
   {
     id: "investments",
@@ -167,9 +209,6 @@ const MODULES: ModuleFacts[] = [
     pageId: "investments-portfolio",
     cards: ["Portfolio", "Market prices"],
     tabs: ["Investments", "Retirement"],
-    actionIds: [],
-    categoryIds: [],
-    toolPrefixes: [],
   },
   {
     id: "data-brokers",
@@ -178,9 +217,6 @@ const MODULES: ModuleFacts[] = [
     pageId: "data-brokers-family",
     cards: [],
     tabs: ["Data brokers"],
-    actionIds: [],
-    categoryIds: [],
-    toolPrefixes: [],
   },
 ];
 
@@ -252,13 +288,13 @@ describe.each(MODULES)("gating of $id in the app shell", (m) => {
     await settled([m.group]);
     const group = screen.getByRole("group", { name: m.group });
     for (const label of m.pages) {
-      expect(within(group).getByRole("button", { name: label })).toBeTruthy();
+      expect(within(group).getByRole("button", { name: label }).textContent).toContain(label);
     }
 
     await user.click(screen.getByRole("button", { name: "Customize" }));
     const main = screen.getByRole("main");
     for (const card of m.cards) {
-      expect(await within(main).findByText(card, { exact: true })).toBeTruthy();
+      expect((await within(main).findByText(card, { exact: true })).textContent).toBe(card);
     }
     await user.click(screen.getByRole("button", { name: "Done" }));
 
@@ -377,8 +413,12 @@ describe("Bills and Receipts are always present and not on the Modules screen", 
     await choose(ALL_OFF);
     const user = await renderApp();
     await settled([]);
-    expect(within(nav()).getByRole("button", { name: "Insurance" })).toBeTruthy();
-    expect(within(nav()).getByRole("button", { name: "Bills Grid" })).toBeTruthy();
+    expect(within(nav()).getByRole("button", { name: "Insurance" }).textContent).toContain(
+      "Insurance",
+    );
+    expect(within(nav()).getByRole("button", { name: "Bills Grid" }).textContent).toContain(
+      "Bills Grid",
+    );
     expect((await paletteOptions(user)).some((o) => o.includes("Insurance"))).toBe(true);
 
     await settingsTabs(user);
@@ -413,8 +453,8 @@ describe("Modules screen end to end", () => {
     expect(
       within(screen.getByRole("group", { name: "Investments" })).getByRole("button", {
         name: "Portfolio",
-      }),
-    ).toBeTruthy();
+      }).textContent,
+    ).toContain("Portfolio");
     expect(openBookMock).toHaveBeenCalledTimes(1);
   });
 
@@ -433,7 +473,7 @@ describe("Modules screen end to end", () => {
     await settled(["Privacy"]);
     await openModules(user);
     await user.click(within(row("data-brokers")).getByRole("button", { name: "Remove" }));
-    expect(screen.getByText(/Nothing is deleted/)).toBeTruthy();
+    expect(screen.queryByText(/Nothing is deleted/)).not.toBeNull();
     expect(screen.queryByRole("group", { name: "Privacy" })).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await settled([]);
@@ -448,8 +488,10 @@ describe("Modules screen end to end", () => {
     await user.click(within(nav()).getByRole("button", { name: "Invoices" }));
     await user.click(await screen.findByRole("button", { name: "Open invoice 7" }));
     const strip = screen.getByRole("tablist", { name: "Open pages" });
-    expect(within(strip).getByRole("tab", { name: /Invoice INV-7/ })).toBeTruthy();
-    expect(screen.getByTestId("tab-invoice")).toBeTruthy();
+    expect(within(strip).getByRole("tab", { name: /Invoice INV-7/ }).textContent).toContain(
+      "INV-7",
+    );
+    expect(screen.getByTestId("tab-invoice").textContent).toBe("tab body");
 
     await user.click(within(strip).getAllByRole("tab")[0]);
     await user.click(within(nav()).getByRole("button", { name: "Settings" }));
@@ -461,5 +503,71 @@ describe("Modules screen end to end", () => {
     await settled([]);
     await waitFor(() => expect(screen.queryByRole("tab", { name: /Invoice INV-7/ })).toBeNull());
     expect(screen.queryByTestId("tab-invoice")).toBeNull();
+  });
+});
+
+describe("the Register and Chat pages follow the installed state of Business", () => {
+  const BUSINESS_HINT = /Create an invoice for Acme/;
+
+  async function bookWithBusinessAndTransaction(): Promise<number> {
+    await createBusiness(t.repos, { name: "Acme" });
+    const asset = (await t.repos.ledger.getSystemAccount("root_asset"))!;
+    const expense = (await t.repos.ledger.getSystemAccount("root_expense"))!;
+    const checking = await t.repos.ledger.insertAccount({
+      name: "Test Checking",
+      type: "ASSET",
+      parent_id: asset.id,
+    });
+    await t.repos.ledger.insertTransaction({
+      date: "2026-03-03",
+      payee_id: null,
+      memo: "supplies",
+      splits: [
+        { account_id: checking.id, amount_cents: -1000 },
+        { account_id: expense.id, amount_cents: 1000 },
+      ],
+    });
+    return checking.id;
+  }
+
+  async function openRegister(accountId: number): Promise<void> {
+    render(<RegisterPage repos={t.repos} initialAccountId={accountId} />);
+    await screen.findByRole("button", { name: "Show all dates" });
+  }
+
+  it("Register shows the Business action while installed and drops it when removed", async () => {
+    const accountId = await bookWithBusinessAndTransaction();
+    await choose({ business: true });
+    await openRegister(accountId);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Business…/ })).not.toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: /^Business…/ }).textContent).toContain("Business…");
+    cleanup();
+
+    await choose({ business: false });
+    await openRegister(accountId);
+    // The installed state loads after the first paint: wait for the settled toolbar.
+    await screen.findByRole("button", { name: "Reconcile" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Business…/ })).toBeNull());
+    expect(screen.queryByRole("button", { name: /^Apply to invoices/ })).toBeNull();
+  });
+
+  it("Chat offers the Business assistant hint while installed and omits it when removed", async () => {
+    await createBusiness(t.repos, { name: "Acme" });
+    await choose({ business: true });
+    forgetChat(t.repos);
+    render(<ChatPage repos={t.repos} />);
+    expect((await screen.findByText(BUSINESS_HINT)).textContent).toContain("Mark INV-2026-014");
+    cleanup();
+
+    await choose({ business: false });
+    forgetChat(t.repos);
+    render(<ChatPage repos={t.repos} />);
+    await screen.findByRole("group", { name: "Example questions" });
+    // Wait past the availability check, then confirm the hint never appears.
+    await waitFor(() => expect(screen.queryByText(BUSINESS_HINT)).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText(BUSINESS_HINT)).toBeNull();
   });
 });

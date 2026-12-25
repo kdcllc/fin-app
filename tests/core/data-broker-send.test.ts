@@ -9,6 +9,7 @@ import {
   sendNextLetters,
   type LetterMessage,
 } from "../../src/core";
+import { sendBatch } from "../../src/core/privacy/data-broker-send";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 // Invented people only (CLAUDE.md rule 6). Recipients are read from the catalog.
@@ -368,5 +369,27 @@ describe("isLikelyCloudSyncedPath", () => {
     "",
   ])("does not flag %s", (path) => {
     expect(isLikelyCloudSyncedPath(path)).toBe(false);
+  });
+});
+
+describe("sendBatch (C17)", () => {
+  it("sends only what fits under the daily cap and reports stoppedAtCap", async () => {
+    await setUp(50);
+    const batch = (await nextLetters(t.repos, NOW())).letters.slice(0, 5);
+    expect(batch).toHaveLength(5);
+    await setCap(2);
+    const report = await sendBatch(t.repos, batch, fakeSend, NOW);
+    expect(report).toMatchObject({ sent: 2, failed: 0, stoppedAtCap: true });
+    expect(calls.map((c) => c.to[0])).toEqual(batch.slice(0, 2).map((l) => l.recipient));
+    expect(await t.repos.privacyLetters.sentCountOn("2026-03-10")).toBe(2);
+    expect(await t.repos.privacyLetters.list()).toHaveLength(2);
+  });
+
+  it("does not report stoppedAtCap when the batch fits exactly in the room", async () => {
+    await setUp(50);
+    const batch = (await nextLetters(t.repos, NOW())).letters.slice(0, 3);
+    await setCap(3);
+    const report = await sendBatch(t.repos, batch, fakeSend, NOW);
+    expect(report).toMatchObject({ sent: 3, failed: 0, stoppedAtCap: false });
   });
 });

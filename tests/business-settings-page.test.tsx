@@ -343,7 +343,7 @@ describe("archived-only note", () => {
     expect(screen.queryByText(ONE)).toBeNull();
   });
 
-  it("is absent while any business is active, and with no business", async () => {
+  it("is absent while any business is still active", async () => {
     await createBusiness(repos, { name: "First Shop" });
     const second = await createBusiness(repos, { name: "Second Shop" });
     await archiveBusiness(repos, second.id, true);

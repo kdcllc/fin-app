@@ -1260,6 +1260,48 @@ mod tests {
         assert_eq!((ok.status, ok.body.as_str()), (200, "hello"));
     }
 
+    fn post_to(url: String) -> TavilyPost {
+        TavilyPost {
+            url,
+            bearer: "test-key".to_string(),
+            // Empty: the stub reads only the request head, and unread body bytes would reset the
+            // connection when it closes.
+            body: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn post_reads_a_raw_body_over_the_parsed_cap_whole_and_refuses_one_over_the_raw_ceiling()
+    {
+        let t = ReqwestTransport::build(false, Duration::from_secs(10));
+        // 20 results of 120 000 characters of raw page text: about 2.3 MiB, over MAX_BODY_BYTES
+        // but well under the raw ceiling, so the whole body must come back.
+        let big = "x".repeat(20 * 120_000);
+        assert!(big.len() > MAX_BODY_BYTES && big.len() < MAX_RAW_BODY_BYTES);
+        let expected = big.clone();
+        let (url, _l) = stub(move |s| {
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                big.len()
+            );
+            let _ = s.write_all(big.as_bytes());
+        });
+        let reply = t.post(post_to(url)).await.unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body.len(), expected.len());
+        assert_eq!(reply.body, expected);
+        // A declared length over the raw ceiling is refused before any body is read.
+        let (url, _l) = stub(|s| {
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                MAX_RAW_BODY_BYTES + 1
+            );
+        });
+        assert_eq!(t.post(post_to(url)).await.unwrap_err(), NetError::TooLarge);
+    }
+
     #[tokio::test]
     async fn transport_times_out_and_maps_a_mid_body_drop_to_a_network_error() {
         let t = ReqwestTransport::build(false, Duration::from_millis(300));

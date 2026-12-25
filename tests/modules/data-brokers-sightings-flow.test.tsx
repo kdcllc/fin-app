@@ -451,7 +451,7 @@ describe("path 4: import an export through the wizard", () => {
     const reasons = secondReport.letters
       .filter((l) => l.status === "skipped" && l.reason === "already in the book")
       .map((l) => l.reason);
-    expect(reasons.length).toBeGreaterThan(0);
+    expect(reasons.length).toBe(letters.length);
     expect(logs[0].letters_added).toBe(0);
   });
 });

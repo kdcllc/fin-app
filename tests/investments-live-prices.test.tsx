@@ -19,7 +19,7 @@ import { SecuritiesPage } from "../src/modules/investments/SecuritiesPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 // Invented brokerage, tickers, prices and keys only (CLAUDE.md rule 6). No network: the Tauri
-// invoke and the settings store are mocked; the real bridge (src/price-quotes.ts) runs on them.
+// invoke and the settings store are mocked; the real bridge (src/modules/investments/price-quotes.ts) runs on them.
 
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 

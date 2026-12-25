@@ -85,6 +85,11 @@ export default tseslint.config(
       globals: { ...globals.browser, ...globals.node },
     },
   },
+  {
+    // The data layer never logs: errors are returned or thrown, not printed.
+    files: ["src/core/**/*.{ts,tsx}"],
+    rules: { "no-console": "error" },
+  },
   // Core boundary (src/core/README.md): everything outside src/core imports
   // core ONLY via its public entry (src/core/index.ts) — deep imports into
   // adapters/repositories/SQL modules are forbidden.

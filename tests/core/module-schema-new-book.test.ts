@@ -3,6 +3,9 @@
  * them, Remove keeps them, and legacy books keep every module's schema. All values are invented;
  * databases are in memory.
  */
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
@@ -111,12 +114,22 @@ describe("a new book is core-only", () => {
     const bill = await t.repos.bills.createBill(payee.id, "2031-05");
     expect((await t.repos.bills.getBill(bill.id))?.payee_id).toBe(payee.id);
 
+    // Mapped to the medical-expense line; the other core flows above post to unmapped accounts.
+    await t.db.execute(
+      "INSERT INTO account_tax_lines (account_id, tax_line_id) VALUES (?, (SELECT id FROM tax_lines WHERE code = 'SCH_A_MEDICAL'))",
+      [fuel.id],
+    );
+    await t.db.execute("UPDATE transactions SET date = '2031-05-07' WHERE id = ?", [posted.id]);
     const txf = await buildTxfExport(t.repos, {
       tax_year: 2031,
-      mode: "summary",
+      mode: "detail",
       generated_on: "2032-01-15",
     });
-    expect(txf).toBeDefined();
+    expect(txf.records).toBe(1);
+    const lines = txf.text.split("\r\n");
+    expect(lines).toContain("D01/15/2032");
+    expect(lines).toContain("N484");
+    expect(lines).toContain("D05/07/2031");
   });
 });
 
@@ -198,11 +211,12 @@ describe("installing each module on a new book", () => {
       const anchor = MODULE_TABLES[id][0];
       const rowsAfterRemove = await count(anchor);
 
-      // Re-applying must not rerun the baseline: a spy-free proof is an unchanged version row
-      // and surviving data (a rerun of CREATE TABLE would fail on the existing tables).
+      // Re-applying must not rerun the baseline: a sentinel version survives (a rerun would record
+      // version 1 again, or fail on the existing tables) and the module's rows stay.
+      await t.db.execute("UPDATE module_schema SET version = 7 WHERE module_id = ?", [id]);
       await installModule(t.repos, id);
       expect(await getModuleInstalled(settings, id, yes, t.repos.moduleSchema)).toBe(true);
-      expect(await t.repos.moduleSchema.version(id)).toBe(1);
+      expect(await t.repos.moduleSchema.version(id)).toBe(7);
       expect(await count(anchor)).toBe(rowsAfterRemove);
     });
   }
@@ -266,5 +280,93 @@ describe("a legacy book", () => {
     expect(await getModuleInstalled(settings, "business", no)).toBe(true);
     await setModuleInstalled(settings, "business", false);
     expect(await getModuleInstalled(settings, "business", yes)).toBe(false);
+  });
+});
+
+describe("the new-book test helper", () => {
+  it("rolls back and throws when the core baseline leaves a foreign key violation", () => {
+    const bad = `CREATE TABLE parent (id INTEGER PRIMARY KEY);
+CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent (id));
+INSERT INTO child (id, parent_id) VALUES (1, 99);`;
+    expect(() => openTestDb({ newBook: true, coreBaselineSql: bad })).toThrow(
+      /core baseline left foreign key violations/,
+    );
+  });
+
+  it("still opens with the committed core baseline", async () => {
+    t = openTestDb({ newBook: true });
+    expect(await t.db.select("PRAGMA foreign_key_check")).toEqual([]);
+  });
+});
+
+describe("the baseline generator", () => {
+  type Generator = {
+    MIGRATIONS_DIR: string;
+    MODULE_TABLES: Record<string, string[]>;
+    generate: (dir?: string) => Record<string, string>;
+    checkBaselines: (migrationsDir?: string, baselineDir?: string) => string[];
+  };
+  const load = async (): Promise<Generator> =>
+    (await import("../../scripts/generate-module-baselines.mjs")) as unknown as Generator;
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  function copyOfMigrations(from: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "fin-baselines-"));
+    dirs.push(dir);
+    cpSync(from, dir, { recursive: true });
+    return dir;
+  }
+
+  it("reproduces every committed baseline byte for byte from migrations 0001-0047", async () => {
+    const g = await load();
+    expect(g.checkBaselines()).toEqual([]);
+    const generated = g.generate();
+    expect(Object.keys(generated).sort()).toEqual([
+      "baseline/core.sql",
+      "modules/business/0001_baseline.sql",
+      "modules/data-brokers/0001_baseline.sql",
+      "modules/investments/0001_baseline.sql",
+    ]);
+    for (const [path, content] of Object.entries(generated)) {
+      expect(content, path).toBe(readFileSync(join(g.MIGRATIONS_DIR, path), "utf8"));
+    }
+  });
+
+  it("flags a tampered baseline file and only that one", async () => {
+    const g = await load();
+    const copy = copyOfMigrations(g.MIGRATIONS_DIR);
+    const file = join(copy, "modules/investments/0001_baseline.sql");
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8").replace("CREATE TABLE lots", "CREATE TABLE lotz"),
+    );
+    expect(g.checkBaselines(g.MIGRATIONS_DIR, copy)).toEqual([
+      "modules/investments/0001_baseline.sql",
+    ]);
+  });
+
+  it("flags a stale core baseline when a new migration changes the schema", async () => {
+    const g = await load();
+    const copy = copyOfMigrations(g.MIGRATIONS_DIR);
+    const next = readdirSync(copy).filter((n) => /^\d{4}_/.test(n)).length + 1;
+    writeFileSync(
+      join(copy, `${String(next).padStart(4, "0")}_extra.sql`),
+      "CREATE TABLE extra_core_table (id INTEGER PRIMARY KEY);",
+    );
+    expect(g.checkBaselines(copy, g.MIGRATIONS_DIR)).toEqual(["baseline/core.sql"]);
+  });
+
+  it("owns exactly the module tables that the module baselines create", async () => {
+    const g = await load();
+    for (const [moduleId, tables] of Object.entries(g.MODULE_TABLES)) {
+      const sql = readFileSync(
+        join(g.MIGRATIONS_DIR, `modules/${moduleId}/0001_baseline.sql`),
+        "utf8",
+      );
+      const created = [...sql.matchAll(/^CREATE TABLE "?(\w+)"? /gm)].map((m) => m[1]);
+      expect(created, moduleId).toEqual(tables);
+    }
   });
 });
