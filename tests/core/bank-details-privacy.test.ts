@@ -11,7 +11,7 @@ import {
   type BankDetails,
   type ReadonlySqlPort,
 } from "../../src/core";
-import { INSTALLED_MODULES } from "../../src/modules/installed";
+import { BUILT_IN_MODULES } from "../../src/modules/built-in";
 import { assistants } from "../../src/modules/registry";
 import { createBusiness, createCustomer } from "../../src/core/businesses";
 import { createDraft, issueInvoice } from "../../src/core/invoices";
@@ -293,7 +293,7 @@ describe("bank details privacy: agent tools", () => {
     return createAgentToolCatalog({
       sqlToolEnabled: true,
       proposalsEnabled: true,
-      moduleTools: assistants(INSTALLED_MODULES).flatMap((a) => a.createTools()),
+      moduleTools: assistants(BUILT_IN_MODULES).flatMap((a) => a.createTools()),
     });
   }
 

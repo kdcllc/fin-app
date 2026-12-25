@@ -138,22 +138,22 @@ describe("a book without investments", () => {
       kind: "brokerage",
     });
     await t.repos.ledger.updateAccount(b.account.id, { archived: true });
-    expect(await investmentsModule.isActive(t.repos)).toBe(true);
+    expect(await investmentsModule.install?.hasData(t.repos)).toBe(true);
     const active = new Set(
-      (await investmentsModule.isActive(t.repos)) ? [investmentsModule.id] : [],
+      (await investmentsModule.install?.hasData(t.repos)) ? [investmentsModule.id] : [],
     );
     expect(sidebarGroups(active).map((g) => g.label)).toContain("Investments");
   });
 
   it("is inactive for a book with no brokerage at all", async () => {
-    expect(await investmentsModule.isActive(t.repos)).toBe(false);
+    expect(await investmentsModule.install?.hasData(t.repos)).toBe(false);
   });
 
   it("has no Investments nav group, an unchanged register and no dashboard card", async () => {
     const bank = await addAccount(t, "Main Checking", "ASSET");
-    expect(await investmentsModule.isActive(t.repos)).toBe(false);
+    expect(await investmentsModule.install?.hasData(t.repos)).toBe(false);
     const active = new Set(
-      (await investmentsModule.isActive(t.repos)) ? [investmentsModule.id] : [],
+      (await investmentsModule.install?.hasData(t.repos)) ? [investmentsModule.id] : [],
     );
     expect(sidebarGroups(active).map((g) => g.label)).not.toContain("Investments");
 
@@ -166,7 +166,7 @@ describe("a book without investments", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(container.textContent).toBe("");
     await expect(
-      investmentsModule.isActive({ ...t.repos, investmentAccounts: undefined } as never),
+      investmentsModule.install?.hasData({ ...t.repos, investmentAccounts: undefined } as never),
     ).resolves.toBe(false);
   });
 

@@ -193,7 +193,7 @@ export interface Violation {
   reason: string;
 }
 
-const EXEMPT = new Set(["src/modules/installed.ts", "src/core/index.ts"]);
+const EXEMPT = new Set(["src/modules/built-in.ts", "src/core/index.ts"]);
 
 /** Scan one file's text; `rel` is its repo-relative path. */
 export function scanSource(rel: string, text: string, barrelNames: Set<string>): Violation[] {
@@ -367,7 +367,7 @@ describe("module boundary: scanner proves it can fail", () => {
 
   it("lets installed.ts and Business files import Business code", () => {
     expect(
-      scanSource("src/modules/installed.ts", `import { m } from "./business";`, barrel),
+      scanSource("src/modules/built-in.ts", `import { m } from "./business";`, barrel),
     ).toEqual([]);
     expect(
       scanSource(
@@ -423,7 +423,7 @@ describe("module boundary: ESLint no-restricted-imports", () => {
   it.each([
     ["src/pages/RegisterPage.tsx", "../core/ledger"],
     ["src/pages/business/InvoicesPage.tsx", "../../core/ledger"],
-    ["src/modules/installed.ts", "../core/ledger"],
+    ["src/modules/built-in.ts", "../core/ledger"],
     ["src/pages/RegisterPage.tsx", "./business/InvoicesPage"],
     ["src/shell/Sidebar.tsx", "../pages/business/InvoicesPage"],
     ["src/core/agent-loop.ts", "./agent-business-tools"],
@@ -438,7 +438,7 @@ describe("module boundary: ESLint no-restricted-imports", () => {
 
   it.each([
     ["src/pages/DashboardPage.tsx", "../core"],
-    ["src/modules/installed.ts", "./business"],
+    ["src/modules/built-in.ts", "./business"],
     ["src/core/statement-import.ts", "./repositories/statements"],
     ["src/core/statement-import.ts", "./repositories/recurring-bills"],
     ["src/core/index.ts", "./businesses"],
@@ -485,7 +485,7 @@ describe("module boundary: ESLint no-restricted-imports", () => {
 // ---- Investments module: a separate isolation check (src/modules/README.md) -------------
 
 /** Files allowed to import Investments module code from outside it. */
-const INVESTMENTS_IMPORTERS = new Set(["src/modules/installed.ts", "src/pages/RegisterPage.tsx"]);
+const INVESTMENTS_IMPORTERS = new Set(["src/modules/built-in.ts", "src/pages/RegisterPage.tsx"]);
 
 function isInvestmentsFile(rel: string): boolean {
   const p = rel.replace(/\\/g, "/").replace(/\.(tsx?|css)$/, "");
@@ -533,7 +533,7 @@ describe("module boundary: Investments module", () => {
       ),
     ).toEqual([]);
     expect(
-      scanInvestments("src/modules/installed.ts", `import { m } from "./investments";`),
+      scanInvestments("src/modules/built-in.ts", `import { m } from "./investments";`),
     ).toEqual([]);
   });
 
@@ -570,7 +570,7 @@ describe("module boundary: Investments module", () => {
 
     it.each([
       ["src/pages/RegisterPage.tsx", "../modules/investments/data"],
-      ["src/modules/installed.ts", "./investments"],
+      ["src/modules/built-in.ts", "./investments"],
       ["src/modules/investments/index.tsx", "./data"],
       ["src/modules/investments/data.ts", "../../core"],
     ])("reports nothing for %s importing %s", async (file, spec) => {

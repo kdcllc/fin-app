@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { HELP_TOPICS, HELP_TOPIC_IDS, searchHelp, type HelpTopic } from "../../src/help";
 import { blockText } from "../../src/help/search";
-import { INSTALLED_MODULES } from "../../src/modules/installed";
+import { BUILT_IN_MODULES } from "../../src/modules/built-in";
 import { PAGES } from "../../src/shell/pages";
 
 const pageIds = new Set<string>([
   ...PAGES.map((p) => p.id),
-  ...INSTALLED_MODULES.flatMap((m) => (m.pages ?? []).map((p) => p.id)),
+  ...BUILT_IN_MODULES.flatMap((m) => (m.pages ?? []).map((p) => p.id)),
 ]);
 
 const fullText = (t: HelpTopic): string =>

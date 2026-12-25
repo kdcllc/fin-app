@@ -1,7 +1,7 @@
-/** Settings: turn the Data brokers module off or on, and delete all of its data. */
-import { useEffect, useState } from "react";
+/** Settings: delete all Data brokers data. Install and Remove live on the Modules screen. */
+import { useState } from "react";
 import { Button, Card, Dialog, Field, InlineAlert, TextInput } from "../../components";
-import { isModuleOff, setModuleOff, type Repositories } from "../../core";
+import type { Repositories } from "../../core";
 import { backupNow } from "../../backup";
 import { tavilyClearKey } from "../../data-brokers-ipc";
 import { outlookDisconnect, outlookModuleKey, saveOutlookConnection } from "../../outlook";
@@ -25,34 +25,11 @@ export function ModuleControls({
   repos: Repositories;
   onModuleChanged?: () => void;
 }) {
-  const [off, setOff] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
-
-  useEffect(() => {
-    void isModuleOff(repos.bookSettings, MODULE_ID)
-      .then(setOff)
-      .catch((e: unknown) => setError(errorText(e)));
-  }, [repos]);
-
-  async function toggle() {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const next = off !== true;
-      await setModuleOff(repos.bookSettings, MODULE_ID, next);
-      setOff(next);
-      onModuleChanged?.();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function close() {
     setConfirming(false);
@@ -81,7 +58,6 @@ export function ModuleControls({
       } catch {
         failed.push("the Tavily key");
       }
-      setOff(false);
       close();
       setNotice(
         failed.length === 0
@@ -98,17 +74,13 @@ export function ModuleControls({
   }
 
   return (
-    <Card title="Turn off or delete">
+    <Card title="Delete data">
       <div className="settings-stack">
         <p>
-          {off === true
-            ? "Data brokers is off: its sidebar group and pages are hidden and Sightings never run. Nothing was deleted."
-            : "Turning it off hides the Privacy pages and stops Sightings. Nothing is deleted, and turning it on restores everything."}
+          To hide the Privacy pages without deleting anything, remove the module under Settings,
+          Modules.
         </p>
         <div className="settings-actions">
-          <Button disabled={busy || off === null} onClick={() => void toggle()}>
-            {off === true ? "Turn on Data brokers" : "Turn off Data brokers"}
-          </Button>
           <Button variant="danger" disabled={busy} onClick={() => setConfirming(true)}>
             Delete all Data brokers data…
           </Button>

@@ -63,8 +63,9 @@ import {
   type StatusBarItem,
 } from "../components";
 import { ModuleSlot } from "../modules/ModuleSlot";
-import { INSTALLED_MODULES } from "../modules/installed";
-import { registerActions } from "../modules/registry";
+import { BUILT_IN_MODULES } from "../modules/built-in";
+import { installedOnly, registerActions } from "../modules/registry";
+import { useInstalledModules } from "../modules/use-installed-modules";
 import { isInvestmentTransaction } from "../modules/investments/data";
 import { InvestmentEditDialog } from "../modules/investments/InvestmentEditDialog";
 import { useAccountChangeSync } from "../account-changes";
@@ -245,6 +246,7 @@ export function RegisterPage({
   findRequest,
   focusRequest,
 }: RegisterPageProps) {
+  const { installedIds } = useInstalledModules(repos);
   const showAllReasonId = useId();
   const newImbalanceId = useId();
   const editImbalanceId = useId();
@@ -1604,10 +1606,10 @@ export function RegisterPage({
                     if (reconcilable) onReconcile(selectedAccount.id);
                   }}
                 />
-                {registerActions(INSTALLED_MODULES).map((action) => (
+                {registerActions(installedOnly(BUILT_IN_MODULES, installedIds)).map((action) => (
                   <ModuleSlot
                     key={`${selectedId}:${action.id}`}
-                    modules={INSTALLED_MODULES}
+                    modules={BUILT_IN_MODULES}
                     slot={action}
                     onError={() => setActionDialog(action.id, false)}
                   >

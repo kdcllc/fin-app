@@ -50,7 +50,7 @@ describe("Family page", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Skipped — no consent")).toBeTruthy();
     expect(onModuleChanged).toHaveBeenCalledTimes(1);
-    expect(await dataBrokersModule.isActive(t.repos)).toBe(true);
+    expect(await dataBrokersModule.install?.hasData(t.repos)).toBe(true);
 
     await user.click(screen.getByRole("button", { name: "Edit Alex Testperson" }));
     const name = screen.getByLabelText(/Full name/);
@@ -63,7 +63,7 @@ describe("Family page", () => {
     await user.click(screen.getByRole("button", { name: "Archive Alex Renamed" }));
     await waitFor(() => expect(screen.queryByText("Alex Renamed")).toBeNull());
     expect(onModuleChanged).toHaveBeenCalledTimes(2);
-    expect(await dataBrokersModule.isActive(t.repos)).toBe(false);
+    expect(await dataBrokersModule.install?.hasData(t.repos)).toBe(false);
   });
 });
 

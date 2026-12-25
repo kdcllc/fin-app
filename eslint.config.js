@@ -6,7 +6,7 @@ import tseslint from "typescript-eslint";
 import prettier from "eslint-config-prettier";
 
 const BUSINESS_MESSAGE =
-  "Business code is imported only by src/modules/installed.ts and src/core/index.ts. Go through a module in src/modules/ instead.";
+  "Business code is imported only by src/modules/built-in.ts and src/core/index.ts. Go through a module in src/modules/ instead.";
 
 /** Business-owned file names in src/core (and src/core/repositories). */
 const CORE_NAMES =
@@ -55,7 +55,7 @@ const BUSINESS_FROM_OUTSIDE_CORE = {
 };
 
 const INVESTMENTS_MESSAGE =
-  "Investments module code is imported only by src/modules/installed.ts and src/pages/RegisterPage.tsx.";
+  "Investments module code is imported only by src/modules/built-in.ts and src/pages/RegisterPage.tsx.";
 
 /** Investments module files, and the one page outside the module that may import them. */
 const INVESTMENTS_FILES = ["src/modules/investments/**"];
@@ -120,7 +120,7 @@ export default tseslint.config(
   // core ONLY via its public entry (src/core/index.ts) — deep imports into
   // adapters/repositories/SQL modules are forbidden.
   // Module boundary: Business-owned files are imported only by
-  // src/modules/installed.ts and src/core/index.ts. Flat config replaces
+  // src/modules/built-in.ts and src/core/index.ts. Flat config replaces
   // rule options per file, so every block below carries ALL patterns that
   // apply to its files.
   {
@@ -129,7 +129,7 @@ export default tseslint.config(
       ...BUSINESS_UI_FILES,
       ...INVESTMENTS_FILES,
       ...INVESTMENTS_IMPORTERS,
-      "src/modules/installed.ts",
+      "src/modules/built-in.ts",
       "src/core/**",
     ],
     rules: restrict([CORE_DEEP, BUSINESS_FROM_OUTSIDE_CORE, INVESTMENTS_FROM_OUTSIDE]),
@@ -140,7 +140,7 @@ export default tseslint.config(
     rules: restrict([CORE_DEEP, BUSINESS_FROM_OUTSIDE_CORE]),
   },
   {
-    files: [...BUSINESS_UI_FILES, "src/modules/installed.ts"],
+    files: [...BUSINESS_UI_FILES, "src/modules/built-in.ts"],
     rules: restrict([CORE_DEEP]),
   },
   {

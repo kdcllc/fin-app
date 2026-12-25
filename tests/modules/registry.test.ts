@@ -5,6 +5,7 @@ import {
   categorySettings,
   dashboardCards,
   findModulePage,
+  installedOnly,
   modulePages,
   registerActions,
   settingsSections,
@@ -42,10 +43,37 @@ function mod(id: string, extra: Partial<AppModule> = {}): AppModule {
     id,
     navGroup: { label: `Group ${id}`, after: "Books" },
     pages: [],
-    isActive: async () => true,
     ...extra,
   };
 }
+
+describe("installedOnly", () => {
+  const installable = (id: string): AppModule =>
+    mod(id, { install: { name: id, description: "Test module.", hasData: async () => true } });
+
+  it("keeps modules without an install block and the installed ones, in order", () => {
+    const modules = [installable("a"), mod("always"), installable("b")];
+    expect(installedOnly(modules, new Set(["b"])).map((m) => m.id)).toEqual(["always", "b"]);
+    expect(installedOnly(modules, new Set())).toEqual([modules[1]]);
+  });
+
+  it("makes a removed module contribute no page, card, section, action, setting or assistant", () => {
+    const removed: AppModule = {
+      ...installable("gone"),
+      pages: [{ id: "gone-page", label: "Gone", icon, component: Stub }],
+      dashboardCards: [{ id: "gone-card", component: Stub }],
+      settingsSections: [{ id: "settings-gone", label: "Gone", component: Stub }],
+      registerActions: [{ id: "gone-action", component: Stub }],
+    };
+    const shown = installedOnly([removed], new Set());
+    expect(modulePages(shown)).toEqual([]);
+    expect(findModulePage(shown, "gone-page")).toBeNull();
+    expect(dashboardCards(shown)).toEqual([]);
+    expect(settingsSections(shown)).toEqual([]);
+    expect(registerActions(shown)).toEqual([]);
+    expect(modulePages(installedOnly([removed], new Set(["gone"])))).toHaveLength(1);
+  });
+});
 
 describe("modulePages / findModulePage", () => {
   const a = mod("a", { pages: [page("a1"), page("a2")] });

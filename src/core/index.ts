@@ -460,7 +460,12 @@ export {
 } from "./data-broker-replies";
 export { dueFollowups, sendFollowups, type DueFollowup } from "./data-broker-followups";
 export type { PrivacyDataRepo } from "./repositories/privacy-data";
-export { isModuleOff, moduleOffKey, setModuleOff } from "./module-switch";
+export {
+  getModuleInstalled,
+  isModuleRemoved,
+  moduleInstalledKey,
+  setModuleInstalled,
+} from "./module-install";
 export type { PrivacyOutlookConnection, PrivacyOutlookRepo } from "./repositories/privacy-outlook";
 export {
   DEFAULT_RESPONSE_DAYS,

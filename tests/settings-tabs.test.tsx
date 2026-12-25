@@ -87,7 +87,16 @@ function makeSettings(): AppSettings {
   };
 }
 
-const NAMES = ["Appearance", "Backups", "Updates", "Shared book", "AI assistant"];
+const NAMES = [
+  "Appearance",
+  "Backups",
+  "Updates",
+  "Shared book",
+  "AI assistant",
+  "GnuCash",
+  "Security",
+  "Modules",
+];
 
 function selectedTabs(): string[] {
   return screen
@@ -114,7 +123,7 @@ describe("Settings tabs", () => {
       within(list)
         .getAllByRole("tab")
         .map((t) => t.textContent)
-        // Installed modules add their own tabs after these five.
+        // Installed modules add their own tabs after these eight.
         .slice(0, NAMES.length),
     ).toEqual(NAMES);
     expect(selectedTabs()).toEqual(["Appearance"]);

@@ -14,7 +14,7 @@ export interface ModulePageProps {
   onOpenPage: OpenPage;
   /** Null when the page was opened without params. */
   params: PageParams | null;
-  /** Asks the shell to re-check which modules are active. */
+  /** Asks the shell to re-check which modules are installed. */
   onModuleChanged: () => void;
   /**
    * Set when the page is shown in its own closable tab (opened with `params.openInTab`); closes
@@ -35,7 +35,7 @@ export interface ModulePage {
 export interface ModuleSlotProps {
   repos: Repositories | undefined;
   onOpenPage?: OpenPage;
-  /** Asks the shell to re-check which modules are active (settings sections that switch a module). */
+  /** Asks the shell to re-check which modules are installed (settings sections that switch a module). */
   onModuleChanged?: () => void;
 }
 
@@ -232,6 +232,16 @@ export interface ModuleAssistant {
   ActionCard: ComponentType<ModuleActionCardProps>;
 }
 
+/** What the Modules screen shows for an installable module, and how an unset choice is derived. */
+export interface ModuleInstall {
+  /** Name shown on the Modules screen and in "<name> is not installed." notes. */
+  name: string;
+  /** One plain sentence on what the module adds. */
+  description: string;
+  /** True when the book already holds this module's data; used while no choice is stored. */
+  hasData(repos: Repositories): Promise<boolean>;
+}
+
 export interface AppModule {
   /** Unique module id. */
   id: string;
@@ -239,8 +249,11 @@ export interface AppModule {
   navGroup: { label: string; after: "Overview" | "Books" | "Insights" | "Data" };
   /** Pages the module adds; ids unique across core and modules. */
   pages: readonly ModulePage[];
-  /** Whether the module is currently active for the open book. */
-  isActive(repos: Repositories): Promise<boolean>;
+  /**
+   * Present on a module the user can install or remove per book (Settings -> Modules). Absent:
+   * the module is always installed and not listed there.
+   */
+  install?: ModuleInstall;
   /** Dashboard cards; none when absent. */
   dashboardCards?: readonly ModuleCard[];
   /** Settings sections; none when absent. */

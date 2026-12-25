@@ -144,6 +144,15 @@ afterEach(() => {
   t.close();
 });
 
+/** The Business card on the Modules screen. */
+async function businessModuleCard(): Promise<HTMLElement> {
+  return waitFor(() => {
+    const el = document.querySelector<HTMLElement>('[data-module="business"]');
+    if (el === null) throw new Error("Business card not shown yet");
+    return el;
+  });
+}
+
 describe("business invoicing through the real app shell", () => {
   it("creates a business in Business settings, then a customer, an overdue invoice, its documents and the dashboard A/R card", async () => {
     const user = userEvent.setup();
@@ -156,6 +165,11 @@ describe("business invoicing through the real app shell", () => {
 
     // --- the REAL SettingsPage card opens the Business settings page, which creates the business
     await goTo(user, "Settings");
+    await user.click(await screen.findByRole("tab", { name: "Modules" }));
+    await user.click(
+      await within(await businessModuleCard()).findByRole("button", { name: "Install" }),
+    );
+    await screen.findByText("Business installed.");
     await user.click(await screen.findByRole("tab", { name: "Business" }));
     await user.click(await screen.findByRole("button", { name: "Set up your business" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });

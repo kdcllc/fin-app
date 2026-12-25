@@ -1503,6 +1503,12 @@ describe("SettingsPage Business card", () => {
 
   function reposWith(count: number): Repositories {
     return {
+      // The user installed Business, so even a book with no business shows its section.
+      bookSettings: {
+        get: vi.fn(async (key: string) =>
+          key === "modules.business.installed" ? true : undefined,
+        ),
+      },
       businesses: {
         listBusinesses: vi.fn(async () =>
           Array.from({ length: count }, (_, i) => ({ id: i + 1, name: `B${i + 1}` })),
@@ -1543,6 +1549,7 @@ describe("SettingsPage Business card", () => {
         "Business profile, invoice numbering and templates moved to Business settings.",
       ),
     ).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Business" }));
     await user.click(screen.getByRole("button", { name: "Open Business settings" }));
     expect(onOpenPage).toHaveBeenCalledWith("business-settings");
   });
@@ -1559,16 +1566,16 @@ describe("SettingsPage Business card", () => {
       />,
     );
     expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Business" }));
     await user.click(screen.getByRole("button", { name: "Set up your business" }));
     expect(onOpenPage).toHaveBeenCalledWith("business-settings");
   });
 
-  it("without repos shows the Open Business settings copy; without onOpenPage no button", async () => {
-    const { rerender } = render(
+  it("without repos the Business section is not shown, so no Business button either", async () => {
+    render(
       <SettingsPage settings={makeSettings()} onUpdate={async () => {}} onOpenPage={() => {}} />,
     );
-    expect(screen.getByRole("button", { name: "Open Business settings" })).toBeTruthy();
-    rerender(<SettingsPage settings={makeSettings()} onUpdate={async () => {}} />);
+    expect(screen.queryByRole("tab", { name: "Business" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open Business settings" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Set up your business" })).toBeNull();
   });

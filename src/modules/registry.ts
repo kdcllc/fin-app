@@ -106,3 +106,14 @@ export function validateModules(
     }
   }
 }
+
+/**
+ * The modules that contribute to the shell: those without an `install` block (always present)
+ * and those whose id is in `installedIds`.
+ */
+export function installedOnly(
+  modules: readonly AppModule[],
+  installedIds: ReadonlySet<string>,
+): AppModule[] {
+  return modules.filter((m) => m.install === undefined || installedIds.has(m.id));
+}

@@ -10,7 +10,6 @@ import {
   ReceiptText,
   Settings,
 } from "lucide-react";
-import { countActiveBusinesses } from "../../core";
 import type { AppModule } from "../types";
 import { businessAssistant } from "./assistant";
 import { AssignBusinessAction } from "./AssignBusinessAction";
@@ -66,9 +65,14 @@ export const businessModule: AppModule = {
       component: BusinessSettingsModulePage,
     },
   ],
-  isActive: async (repos) => {
-    if (repos.businesses === undefined) return false;
-    return (await countActiveBusinesses(repos)) > 0;
+  install: {
+    name: "Business",
+    description:
+      "Invoicing, estimates, customers, time log, deposits, receivables and reports for your businesses.",
+    hasData: async (repos) => {
+      if (repos.businesses === undefined) return false;
+      return (await repos.businesses.listBusinesses(true)).length > 0;
+    },
   },
   dashboardCards: [{ id: "receivables", label: "Receivables", component: ReceivablesCard }],
   settingsSections: [

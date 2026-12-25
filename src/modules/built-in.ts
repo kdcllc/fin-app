@@ -6,7 +6,7 @@ import { investmentsModule } from "./investments";
 import { receiptsModule } from "./receipts";
 import type { AppModule } from "./types";
 
-export const INSTALLED_MODULES: readonly AppModule[] = [
+export const BUILT_IN_MODULES: readonly AppModule[] = [
   businessModule,
   billsModule,
   receiptsModule,

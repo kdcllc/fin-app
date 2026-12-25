@@ -18,7 +18,14 @@ export const dataBrokersModule: AppModule = {
     { id: "data-brokers-replies", label: "Replies", icon: Inbox, component: RepliesPage },
     { id: "data-brokers-sightings", label: "Sightings", icon: Radar, component: SightingsPage },
   ],
-  isActive: async (repos) => (await repos.privacyMembers.list()).length > 0,
+  install: {
+    name: "Privacy (data brokers)",
+    description:
+      "Ask data brokers to remove your household's records: family, brokers, letters, replies and sightings.",
+    hasData: async (repos) =>
+      (await repos.privacyMembers.list()).length > 0 ||
+      (await repos.privacyLetters.list()).length > 0,
+  },
   settingsSections: [
     { id: "settings-data-brokers", label: "Data brokers", component: DataBrokersSettingsCard },
   ],

@@ -9,6 +9,5 @@ export const receiptsModule: AppModule = {
   id: "receipts",
   navGroup: { label: "Receipts", after: "Books" },
   pages: [],
-  isActive: async () => true,
   assistant: receiptsAssistant,
 };

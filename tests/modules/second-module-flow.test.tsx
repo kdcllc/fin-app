@@ -38,8 +38,8 @@ vi.setConfig({ testTimeout: 20_000 });
 const installed = vi.hoisted(() => ({ modules: [] as readonly AppModule[] }));
 const llm = vi.hoisted(() => ({ requests: [] as LlmChatRequest[] }));
 
-vi.mock("../../src/modules/installed", () => ({
-  get INSTALLED_MODULES() {
+vi.mock("../../src/modules/built-in", () => ({
+  get BUILT_IN_MODULES() {
     return installed.modules;
   },
 }));
@@ -407,6 +407,7 @@ describe("no module installed", () => {
       "AI assistant",
       "GnuCash",
       "Security",
+      "Modules",
     ]);
     expect(screen.queryByText(/Business|Invoic/)).toBeNull();
 
@@ -420,13 +421,17 @@ describe("no module installed", () => {
 });
 
 describe("Business lifecycle on a real in-memory book", () => {
-  it("creates a business, opens an invoice from a link, then archives it", async () => {
+  it("installs Business, creates a business, opens an invoice from a link, then archives it", async () => {
     const options: ClubsOptions = {};
     const user = await openApp([businessModule, clubs(options).module]);
     await expectGroups(["Overview", "Books", "Insights", "Clubs", "Data"]);
 
-    // Create the first business through Settings -> Business settings.
+    // Install Business on the Modules screen, then create the first business in its settings.
     await user.click(navButton("Settings"));
+    await user.click(await screen.findByRole("tab", { name: "Modules" }));
+    await user.click(await screen.findByRole("button", { name: "Install" }));
+    await screen.findByText("Business installed.");
+    await expectGroups(["Overview", "Books", "Business", "Insights", "Clubs", "Data"]);
     await user.click(await screen.findByRole("tab", { name: "Business" }));
     await user.click(await screen.findByRole("button", { name: "Set up your business" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
@@ -435,8 +440,6 @@ describe("Business lifecycle on a real in-memory book", () => {
     await user.type(screen.getByLabelText(/Business name/), "Acme Studio");
     await user.click(screen.getByRole("button", { name: "Create business" }));
 
-    // The group appears without a reload.
-    await expectGroups(["Overview", "Books", "Business", "Insights", "Clubs", "Data"]);
     expect(navButtons("Business")).toEqual(BUSINESS_PAGE_LABELS);
 
     // An invoice exists; a link on the Dashboard opens it in the Invoices page.
@@ -456,11 +459,11 @@ describe("Business lifecycle on a real in-memory book", () => {
     await screen.findByRole("heading", { level: 1, name: "Invoices" });
     expect(await screen.findAllByText(new RegExp(invoice.number ?? "INV"))).not.toHaveLength(0);
 
-    // Archive the business: the group disappears, the sample module stays.
+    // Archive the business: the module stays installed because the user chose it.
     await user.click(navButton("Business settings"));
     await user.click(await screen.findByRole("button", { name: "Archive" }));
     await screen.findByText("Acme Studio was archived.");
-    await expectGroups(["Overview", "Books", "Insights", "Clubs", "Data"]);
+    await expectGroups(["Overview", "Books", "Business", "Insights", "Clubs", "Data"]);
     expect(await listBusinesses(t.repos)).toHaveLength(0);
   });
 });

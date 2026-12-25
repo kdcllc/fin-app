@@ -10,7 +10,7 @@
  * untrusted text: it is compared as a string and never followed, and page text is never stored.
  */
 import { activeCatalog, loadActiveCatalog } from "./data-broker-catalog";
-import { isModuleOff } from "./module-switch";
+import { isModuleRemoved } from "./module-install";
 import { bookHousehold } from "./data-broker-queue";
 import type { Broker, PersonProfile } from "./data-broker-types";
 import type { Repositories } from "./index";
@@ -408,7 +408,7 @@ export async function runSightings(
   if (searching) throw new Error("already_searching");
   searching = true;
   try {
-    if (await isModuleOff(repos.bookSettings, "data-brokers")) throw new Error("sightings_off");
+    if (await isModuleRemoved(repos.bookSettings, "data-brokers")) throw new Error("sightings_off");
     const sw = await repos.privacySettings.sightings();
     if (!sw.enabled || sw.notice_at === null) throw new Error("sightings_off");
     await loadActiveCatalog(repos);

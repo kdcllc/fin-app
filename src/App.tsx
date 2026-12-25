@@ -6,6 +6,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useMemo,
   useRef,
@@ -72,9 +73,9 @@ import { TabStrip } from "./shell/TabStrip";
 import { CommandPalette } from "./shell/CommandPalette";
 import { useShortcuts } from "./shell/use-shortcuts";
 import { isCorePageId, resolvePageId, type CorePageId, type PageId } from "./shell/pages";
-import { INSTALLED_MODULES } from "./modules/installed";
+import { BUILT_IN_MODULES } from "./modules/built-in";
 import { findModulePage } from "./modules/registry";
-import { useActiveModules } from "./modules/use-active-modules";
+import { notifyModulesChanged, useInstalledModules } from "./modules/use-installed-modules";
 import type { OpenPage, PageParams } from "./modules/types";
 import type { TabAction } from "./shell/tab-model";
 import {
@@ -848,7 +849,7 @@ interface PinnedPageProps {
   onOpenPage?: OpenPage;
   /** Params the page was opened with; null when none. */
   params?: PageParams | null;
-  /** Re-check which modules are active (module settings pages). */
+  /** Re-check which modules are installed (module settings pages). */
   onModuleChanged?: () => void;
   /** True when this page is the one visible in the pinned tab (keep-alive pages stay mounted hidden). */
   active?: boolean;
@@ -954,12 +955,18 @@ function CorePinnedPage({
 function PinnedPage(props: PinnedPageProps) {
   const { pageId, repos, onOpenPage = () => {}, params = null, onModuleChanged = () => {} } = props;
   if (isCorePageId(pageId)) return <CorePinnedPage {...props} pageId={pageId} />;
-  const modulePage = findModulePage(INSTALLED_MODULES, pageId);
+  const modulePage = findModulePage(BUILT_IN_MODULES, pageId);
   if (modulePage === null) return <CorePinnedPage {...props} pageId="dashboard" />;
   const Page = modulePage.component;
   return (
     <Page repos={repos} onOpenPage={onOpenPage} params={params} onModuleChanged={onModuleChanged} />
   );
+}
+
+/** A core page, a page of a module without an install block, or a page of an installed module. */
+function pageUsable(pageId: string, installedIds: ReadonlySet<string>): boolean {
+  const owner = BUILT_IN_MODULES.find((m) => m.pages.some((p) => p.id === pageId));
+  return owner === undefined || owner.install === undefined || installedIds.has(owner.id);
 }
 
 interface ModuleTabPageProps {
@@ -980,7 +987,7 @@ function ModuleTabPage({
   onModuleChanged,
   onCloseTab,
 }: ModuleTabPageProps) {
-  const modulePage = findModulePage(INSTALLED_MODULES, pageId);
+  const modulePage = findModulePage(BUILT_IN_MODULES, pageId);
   if (modulePage === null) return null;
   const Page = modulePage.component;
   return (
@@ -1191,8 +1198,16 @@ function ReadyShell({
         : onSettingsUpdate(patch),
     [bookReadOnly, onSettingsUpdate],
   );
-  const { activeIds: activeModuleIds, refresh: refreshModules } = useActiveModules(repos);
-  const openPage = useCallback((pageId: PageId, params?: PageParams) => {
+  const { installedIds: installedModuleIds } = useInstalledModules(repos);
+  // Every page that shows module contributions re-checks, not only the shell.
+  const refreshModules = notifyModulesChanged;
+  const installedRef = useRef(installedModuleIds);
+  useLayoutEffect(() => {
+    installedRef.current = installedModuleIds;
+  }, [installedModuleIds]);
+  const openPage = useCallback((requested: PageId, params?: PageParams) => {
+    // A page of a module that is not installed opens the Dashboard instead.
+    const pageId = pageUsable(requested, installedRef.current) ? requested : "dashboard";
     // "register" is a tab, not a page: open the account's register, at a transaction if given.
     if ((pageId as string) === "register" && typeof params?.accountId === "number") {
       const transactionId = params.transactionId;
@@ -1221,6 +1236,22 @@ function ReadyShell({
     setPageParams(params ?? null);
     dispatch({ type: "selectPage", pageId: resolvePageId(pageId) });
   }, []);
+  // A module that stops being installed takes its open pages with it: its tabs close and the
+  // pinned page falls back to the Dashboard. The Bills and Receipts ids are always present once
+  // the check has run, so an empty set means it has not run yet.
+  useEffect(() => {
+    if (installedModuleIds.size === 0) return;
+    for (const tab of tabState.tabs) {
+      if (tab.kind === "pageTab" && !pageUsable(tab.pageId ?? "dashboard", installedModuleIds)) {
+        dispatch({ type: "close", id: tab.id });
+      } else if (
+        tab.kind === "page" &&
+        !pageUsable(tab.pageId ?? "dashboard", installedModuleIds)
+      ) {
+        dispatch({ type: "selectPage", pageId: "dashboard" });
+      }
+    }
+  }, [installedModuleIds, tabState.tabs]);
   const handleOpenProposals = useCallback((changeSetId: number) => {
     setFocusChangeSetId(changeSetId);
     dispatch({ type: "selectPage", pageId: "proposals" });
@@ -1288,7 +1319,7 @@ function ReadyShell({
           onSelectPage={(pageId) => openPage(pageId)}
           onToggleCollapsed={() => setCollapsed((c) => !c)}
           onOpenSearch={openPalette}
-          activeModuleIds={activeModuleIds}
+          installedModuleIds={installedModuleIds}
           footer={
             shared !== null ? <SharedStatusPanel shared={shared} collapsed={collapsed} /> : null
           }
@@ -1444,7 +1475,7 @@ function ReadyShell({
           onClose={closePalette}
           onSelectPage={(pageId) => openPage(pageId)}
           onOpenRegister={handleOpenRegister}
-          activeModuleIds={activeModuleIds}
+          installedModuleIds={installedModuleIds}
         />
       </div>
     </ToastRegion>

@@ -751,7 +751,7 @@ describe("Portfolio: delete or close a brokerage", () => {
       kind: "brokerage",
     });
     await t.repos.ledger.archiveAccount(b.account.id);
-    expect(await investmentsModule.isActive(t.repos)).toBe(true);
+    expect(await investmentsModule.install?.hasData(t.repos)).toBe(true);
     const user = userEvent.setup();
     renderRo(<PortfolioPage {...pageProps()} />);
     await screen.findByText("No brokerage accounts yet");

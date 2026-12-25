@@ -19,8 +19,9 @@ import {
 import { useShownAgain } from "../use-shown-again";
 import { GettingStartedCard } from "./GettingStartedCard";
 import { ModuleSlot } from "../modules/ModuleSlot";
-import { INSTALLED_MODULES } from "../modules/installed";
-import { dashboardCards } from "../modules/registry";
+import { BUILT_IN_MODULES } from "../modules/built-in";
+import { dashboardCards, installedOnly } from "../modules/registry";
+import { useInstalledModules } from "../modules/use-installed-modules";
 import type { ModuleCard, OpenPage } from "../modules/types";
 import { BillsToPay } from "./bills/BillsToPay";
 import { useBillsToPay } from "./bills/bills-to-pay-data";
@@ -204,7 +205,8 @@ export function DashboardPage({
   // Changes made on other pages show without reopening; typed input is kept.
   useAccountChangeSync(() => void refreshData());
 
-  const moduleCards = dashboardCards(INSTALLED_MODULES);
+  const { installedIds } = useInstalledModules(repos);
+  const moduleCards = dashboardCards(installedOnly(BUILT_IN_MODULES, installedIds));
   const widgets = buildWidgets(moduleCards);
   const monthName = MONTH_NAMES_LONG[month - 1];
   const monthLabel = `${monthName} ${year}`;
@@ -285,7 +287,7 @@ export function DashboardPage({
         const card = moduleCards.find((c) => `module:${c.id}` === id);
         if (card === undefined) return null;
         return (
-          <ModuleSlot modules={INSTALLED_MODULES} slot={card}>
+          <ModuleSlot modules={BUILT_IN_MODULES} slot={card}>
             <card.component repos={repos} onOpenPage={onOpenPage} />
           </ModuleSlot>
         );
@@ -377,6 +379,8 @@ export function DashboardPage({
       )}
 
       <DashboardWidgets
+        // The layout is read once per mount; a changed widget set (a module installed or removed) re-reads it.
+        key={widgets.map((w) => w.id).join("|")}
         widgets={widgets}
         renderWidget={renderWidget}
         customizing={customizing}

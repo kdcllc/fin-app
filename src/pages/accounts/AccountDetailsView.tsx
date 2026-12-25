@@ -9,7 +9,7 @@ import {
   type Repositories,
 } from "../../core";
 import { ModuleSlot } from "../../modules/ModuleSlot";
-import { INSTALLED_MODULES } from "../../modules/installed";
+import { BUILT_IN_MODULES } from "../../modules/built-in";
 import type { ModuleCategorySetting } from "../../modules/types";
 import { TYPE_LABELS, accountPath, describeSubtype } from "./account-utils";
 import {
@@ -281,7 +281,7 @@ export function AccountDetailsView({
       {account.type === "EXPENSE" && repos !== undefined && categorySettings.length > 0 ? (
         <div className="account-details__settings">
           {categorySettings.map((setting) => (
-            <ModuleSlot key={setting.id} modules={INSTALLED_MODULES} slot={setting}>
+            <ModuleSlot key={setting.id} modules={BUILT_IN_MODULES} slot={setting}>
               <setting.component
                 repos={repos}
                 accountId={account.id}

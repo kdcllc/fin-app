@@ -22,7 +22,7 @@ import {
   type Repositories,
 } from "../../src/core";
 import * as core from "../../src/core";
-import { INSTALLED_MODULES } from "../../src/modules/installed";
+import { BUILT_IN_MODULES } from "../../src/modules/built-in";
 import { billsModule } from "../../src/modules/bills";
 import { receiptsModule } from "../../src/modules/receipts";
 import { investmentsModule } from "../../src/modules/investments";
@@ -131,8 +131,8 @@ describe("business module definition", () => {
       (t) => t.spec.name,
     );
     expect(toolNames.length).toBeGreaterThan(0);
-    expect(() => validateModules(INSTALLED_MODULES, corePageIds, toolNames)).not.toThrow();
-    expect(INSTALLED_MODULES).toEqual([
+    expect(() => validateModules(BUILT_IN_MODULES, corePageIds, toolNames)).not.toThrow();
+    expect(BUILT_IN_MODULES).toEqual([
       businessModule,
       billsModule,
       receiptsModule,
@@ -161,17 +161,25 @@ describe("business module definition", () => {
     });
   });
 
-  it("isActive follows the active business count, false without a repository, rejection propagates", async () => {
-    const withCount = (n: number | Error) =>
+  it("install probe: true with any business (archived included), false without a repository, rejection propagates", async () => {
+    expect(businessModule.install?.name).toBe("Business");
+    const withBusinesses = (n: number | Error) =>
       ({
         businesses: {
-          countActive: vi.fn(() => (n instanceof Error ? Promise.reject(n) : Promise.resolve(n))),
+          listBusinesses: vi.fn((includeArchived: boolean) => {
+            expect(includeArchived).toBe(true);
+            return n instanceof Error
+              ? Promise.reject(n)
+              : Promise.resolve(Array.from({ length: n }));
+          }),
         },
       }) as unknown as Repositories;
-    expect(await businessModule.isActive(withCount(1))).toBe(true);
-    expect(await businessModule.isActive(withCount(0))).toBe(false);
-    expect(await businessModule.isActive({} as Repositories)).toBe(false);
-    await expect(businessModule.isActive(withCount(new Error("boom")))).rejects.toThrow("boom");
+    expect(await businessModule.install?.hasData(withBusinesses(1))).toBe(true);
+    expect(await businessModule.install?.hasData(withBusinesses(0))).toBe(false);
+    expect(await businessModule.install?.hasData({} as Repositories)).toBe(false);
+    await expect(
+      businessModule.install?.hasData(withBusinesses(new Error("boom"))),
+    ).rejects.toThrow("boom");
   });
 
   it("page wrappers are stable and pass focusInvoiceId and onBusinessesChanged", () => {

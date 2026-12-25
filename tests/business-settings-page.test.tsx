@@ -160,6 +160,15 @@ afterEach(() => {
   t.close();
 });
 
+/** The Business card on the Modules screen. */
+async function businessModuleCard(): Promise<HTMLElement> {
+  return waitFor(() => {
+    const el = document.querySelector<HTMLElement>('[data-module="business"]');
+    if (el === null) throw new Error("Business card not shown yet");
+    return el;
+  });
+}
+
 describe("Business settings page entry points", () => {
   it("the sidebar entry opens the page with its header and the section content", async () => {
     await createBusiness(repos, { name: "Acme Studio" });
@@ -183,6 +192,11 @@ describe("Business settings page entry points", () => {
     expect(within(nav()).queryByRole("button", { name: "Business settings" })).toBeNull();
 
     await user.click(within(nav()).getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Modules" }));
+    await user.click(
+      await within(await businessModuleCard()).findByRole("button", { name: "Install" }),
+    );
+    await screen.findByText("Business installed.");
     await user.click(await screen.findByRole("tab", { name: "Business" }));
     await user.click(await screen.findByRole("button", { name: "Set up your business" }));
     await screen.findByRole("heading", { level: 1, name: "Business settings" });
@@ -255,6 +269,11 @@ describe("register that stays open while a business is added or archived", () =>
     expect(within(bar).queryByRole("button", { name: "Apply to invoices" })).toBeNull();
 
     await user.click(within(nav()).getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Modules" }));
+    await user.click(
+      await within(await businessModuleCard()).findByRole("button", { name: "Install" }),
+    );
+    await screen.findByText("Business installed.");
     await user.click(await screen.findByRole("tab", { name: "Business" }));
     await user.click(await screen.findByRole("button", { name: "Set up your business" }));
     await user.click(await screen.findByRole("button", { name: "Create business" }));

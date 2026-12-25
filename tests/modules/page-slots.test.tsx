@@ -19,17 +19,18 @@ import {
 } from "../../src/core";
 import { ToolbarButton } from "../../src/components";
 import type { AppModule, ModuleSlotProps, RegisterActionProps } from "../../src/modules/types";
+import { setModuleInstalled } from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 const slots = vi.hoisted(() => ({ modules: null as readonly AppModule[] | null }));
 
-vi.mock("../../src/modules/installed", async () => {
-  const actual = await vi.importActual<typeof import("../../src/modules/installed")>(
-    "../../src/modules/installed",
+vi.mock("../../src/modules/built-in", async () => {
+  const actual = await vi.importActual<typeof import("../../src/modules/built-in")>(
+    "../../src/modules/built-in",
   );
   return {
-    get INSTALLED_MODULES() {
-      return slots.modules ?? actual.INSTALLED_MODULES;
+    get BUILT_IN_MODULES() {
+      return slots.modules ?? actual.BUILT_IN_MODULES;
     },
   };
 });
@@ -202,7 +203,6 @@ function fakeModule(id: string, parts: Partial<AppModule> = {}): AppModule {
     id,
     navGroup: { label: id, after: "Books" },
     pages: [],
-    isActive: async () => false,
     ...parts,
   };
 }
@@ -212,7 +212,7 @@ const COLUMNS_NEEDLE = { name: "Dashboard", level: 1 } as const;
 // ---- dashboard --------------------------------------------------------------------------
 
 describe("dashboard slots", () => {
-  it("renders module cards in module order, even when the module is inactive", async () => {
+  it("renders module cards in module order", async () => {
     slots.modules = [
       fakeModule("alpha", { dashboardCards: [{ id: "a1", component: fakeCard("Card A1") }] }),
       fakeModule("beta", {
@@ -298,6 +298,7 @@ describe("settings slots", () => {
       "AI assistant",
       "GnuCash",
       "Security",
+      "Modules",
       "Alpha",
       "Beta",
     ]);
@@ -326,6 +327,9 @@ describe("settings slots", () => {
   it("shows the Business section with no business, and keeps the core sections on a slot error", async () => {
     const user = userEvent.setup();
     const onOpenPage = vi.fn();
+    for (const id of ["business", "investments", "data-brokers"]) {
+      await setModuleInstalled(repos.bookSettings, id, true);
+    }
     render(
       <SettingsPage
         settings={makeSettings()}
@@ -334,12 +338,14 @@ describe("settings slots", () => {
         onOpenPage={onOpenPage}
       />,
     );
-    expect(
-      within(await screen.findByRole("tablist"))
-        .getAllByRole("tab")
-        .slice(-4)
-        .map((tab) => tab.textContent),
-    ).toEqual(["Business", "Investments", "Retirement", "Data brokers"]);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("tablist"))
+          .getAllByRole("tab")
+          .slice(-4)
+          .map((tab) => tab.textContent),
+      ).toEqual(["Business", "Investments", "Retirement", "Data brokers"]),
+    );
     await user.click(screen.getByRole("tab", { name: "Business" }));
     expect(await screen.findByText("Invoicing is off until you add a business.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Set up your business" }));
