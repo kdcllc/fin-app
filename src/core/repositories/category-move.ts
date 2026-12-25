@@ -4,6 +4,7 @@
  * plain rows; writes are statement builders that the caller runs in ONE `Repositories.batch`
  * (so a move, a merge or a starter-set write is atomic).
  */
+import { moduleTablesPresent } from "../module-schema";
 import type { BatchStatement, Database, SqlValue } from "../db";
 import type { ReconcileState } from "../entities";
 
@@ -193,7 +194,9 @@ export function createCategoryMoveRepo(db: Database): CategoryMoveRepo {
       return rows.map((r) => ({ ...r, archived: r.archived === 1 })).sort((a, b) => a.id - b.id);
     },
 
-    listBusinessTaxLines() {
+    async listBusinessTaxLines() {
+      // Without the Business module there are no tax lines to carry over.
+      if (!(await moduleTablesPresent(db, "business"))) return [];
       return db.select<BusinessTaxLineRow>(
         "SELECT business_id, account_id, line_key FROM business_tax_lines ORDER BY business_id, account_id",
       );

@@ -163,6 +163,7 @@ import {
   yoyWindowForCalendarYear,
 } from "./report-queries";
 
+import { createModuleSchemaRepo, type ModuleSchemaRepo } from "./module-schema";
 export type { BatchStatement, Database, ExecuteResult, SqlValue } from "./db";
 export {
   DatabaseLockedError,
@@ -422,6 +423,7 @@ export type { ReceiptsRepo } from "./repositories/receipts";
 export { createReceiptsRepo } from "./repositories/receipts";
 export {
   getModuleInstalled,
+  installModule,
   isModuleRemoved,
   moduleInstalledKey,
   setModuleInstalled,
@@ -755,6 +757,7 @@ export interface Repositories {
   privacyCatalog: PrivacyCatalogRepo;
   privacyData: PrivacyDataRepo;
   bookSettings: BookSettingsRepo;
+  moduleSchema: ModuleSchemaRepo;
   payments: PaymentsRepo;
   quickbooks: QuickbooksRepo;
   recurringBills: RecurringBillsRepo;
@@ -822,6 +825,7 @@ export function createRepositories(db: Database): Repositories {
       privacyCatalog: createPrivacyCatalogRepo(database),
       privacyData: createPrivacyDataRepo(database),
       bookSettings: createBookSettingsRepo(database),
+      moduleSchema: createModuleSchemaRepo(database),
       payments: createPaymentsRepo(database, ledger),
       quickbooks: createQuickbooksRepo(database),
       recurringBills: createRecurringBillsRepo(database),
@@ -849,6 +853,14 @@ export {
 } from "./dashboard-overview";
 
 // Installable modules: each folder's barrel is its public surface.
+export {
+  createModuleSchemaRepo,
+  getModuleSchemaVersion,
+  hasModuleSchema,
+  moduleTablesPresent,
+  SCHEMA_MODULE_IDS,
+  type ModuleSchemaRepo,
+} from "./module-schema";
 export * from "./business";
 export * from "./privacy";
 export * from "./investments";

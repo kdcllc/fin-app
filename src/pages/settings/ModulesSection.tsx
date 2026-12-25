@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { Button, Card, InlineAlert } from "../../components";
-import { setModuleInstalled, type Repositories } from "../../core";
+import { installModule, setModuleInstalled, type Repositories } from "../../core";
 import { useBookReadOnly } from "../../book-access";
 import { BUILT_IN_MODULES } from "../../modules/built-in";
 import { notifyModulesChanged, useInstalledModules } from "../../modules/use-installed-modules";
@@ -52,7 +52,8 @@ function ModulesList({
     setError(null);
     setStatus(null);
     try {
-      await setModuleInstalled(repos.bookSettings, module.id, installed);
+      if (installed) await installModule(repos, module.id);
+      else await setModuleInstalled(repos.bookSettings, module.id, false);
       setConfirmId(null);
       refresh();
       notifyModulesChanged();

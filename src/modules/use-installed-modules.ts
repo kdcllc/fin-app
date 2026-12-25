@@ -1,6 +1,6 @@
 /** Tracks which modules are installed for the open book. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getModuleInstalled, type Repositories } from "../core";
+import { getModuleInstalled, SCHEMA_MODULE_IDS, type Repositories } from "../core";
 import { BUILT_IN_MODULES } from "./built-in";
 import type { AppModule } from "./types";
 
@@ -49,8 +49,14 @@ export function useInstalledModules(
           if (install === undefined) return m.id;
           if (repos === undefined) return null;
           try {
-            return (await getModuleInstalled(repos.bookSettings, m.id, () =>
-              install.hasData(repos),
+            return (await getModuleInstalled(
+              repos.bookSettings,
+              m.id,
+              () => install.hasData(repos),
+              // Only modules that own tables are gated; partial test stubs have no schema repo.
+              SCHEMA_MODULE_IDS.has(m.id)
+                ? (repos as Partial<Repositories>).moduleSchema
+                : undefined,
             ))
               ? m.id
               : null;
