@@ -3,6 +3,17 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.47.1] - 2026-12-25
+
+### Improvements
+
+- **Replies find their letter more reliably.** fin-app now remembers the Message-ID of each removal letter it sends (from your Sent Items, with the sign-in you already have) and matches a broker's reply to it first; the letter's ref and the only-letter rule still apply when that is not available. Replies that land in **Junk Email** are read too.
+- **Safer reply checks.** Only Microsoft's own authentication result on a reply counts, a lone DMARC pass no longer proves a sender, and hidden-text tricks in replies (`!important`, stray quotes) are handled like a browser would. When the local model's time for a check runs out, the rest are sorted by rules and the **Replies** page says so.
+- **Import from data-broker-removal.** Imported letters keep the source's ref, so replies to letters sent by the other app match directly; a name-only match is shown as **Possibly a different person with the same name**; **Import** stays off when nothing would be imported; clearer messages for a folder with two households.
+- **Safer screens.** A module page that fails shows a message with **Try again** instead of a blank screen; error messages no longer show database text; **Privacy settings** waits for its card before showing Sightings and Delete all; a warning shows when the book looks like a cloud-synced copy that may also send letters.
+- **Read-only books.** A module whose tables need an update is hidden on a book open read-only, and **Settings → Modules** says how to update it.
+- **Under the hood.** Sightings writes are all-or-nothing per person; the Tavily search counts its size limit after trimming page text; the export reader refuses links; the Windows `windows` crate is updated to 0.101; one Install or Remove re-checks each module list once; help links both **Replies** and **Sightings**.
+
 ## [0.47.0] - 2026-12-25
 
 ### What's new
