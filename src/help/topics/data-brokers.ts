@@ -30,7 +30,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Family and consent" },
       {
         kind: "text",
-        text: "Add each person on **Family** (the module appears once you add the first one, from **Settings → Data brokers**). Each person has a consent choice: **Myself** for you, **Agreed — adult family member** for an adult who said yes, and **Skipped — no consent**. Letters are only for adults acting for themselves, so children get no letters, and a person marked **Skipped — no consent** gets none either. A letter gives the person's name, places (city and state) and email addresses, never a birthday, phone number, street or ID.",
+        text: "Add each person on **Family** (first install **Privacy (data brokers)** on **Settings → Modules**; a book that already has household members has it installed). Each person has a consent choice: **Myself** for you, **Agreed — adult family member** for an adult who said yes, and **Skipped — no consent**. Letters are only for adults acting for themselves, so children get no letters, and a person marked **Skipped — no consent** gets none either. A letter gives the person's name, places (city and state) and email addresses, never a birthday, phone number, street or ID.",
       },
       { kind: "heading", text: "Brokers" },
       {
@@ -69,13 +69,13 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
           "Replies from brokers appear under **Replies**, with the person and broker they belong to. A reply that could not be tied to one letter appears under **Not matched to a letter**; click **Mark handled** when you have dealt with a reply.",
         ],
       },
-      { kind: "heading", text: "Turn off or delete" },
+      { kind: "heading", text: "Remove or delete" },
       {
         kind: "steps",
         items: [
-          "Open **Settings → Data brokers** and scroll to **Turn off or delete**.",
-          "**Turn off Data brokers** hides the Privacy pages and stops Sightings. Nothing is deleted; **Turn on Data brokers** brings everything back.",
-          "**Delete all Data brokers data…** makes a backup, then removes family members, letters, replies, sightings, this module's Outlook sign-in and the Tavily key. Type DELETE to confirm. Business email is not touched.",
+          "To hide the module, open **Settings → Modules** and click **Remove** next to **Privacy (data brokers)**, then confirm.",
+          "Removing hides the Privacy pages and stops Sightings. Nothing is deleted; **Install** on **Settings → Modules** brings everything back.",
+          "To erase the data, open **Settings → Data brokers** and click **Delete all Data brokers data…**. It makes a backup, then removes family members, letters, replies, sightings, this module's Outlook sign-in and the Tavily key. Type DELETE to confirm. Business email is not touched.",
         ],
       },
       { kind: "heading", text: "What each category means" },

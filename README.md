@@ -473,7 +473,7 @@ The rest of this section describes every page in detail.
   The personal TXF leaves out categories of a business that files its own return. The Tax tab's
   CSV, Excel and PDF exports end with a statement of the "other deductions" line, and meals on a
   form without a meals line are named in a note.
-- **Business** — a sidebar section (hidden until an active business exists) with Invoices,
+- **Business** — a sidebar section (shown while Business is installed on Settings → Modules) with Invoices,
   Estimates, Customers, Time Log, Deposits & Matching, Receivables, Receipts, and Business Reports;
   the Business settings page (also opened from the Settings → Business card, whose button reads
   "Set up your business" when none exists) manages one or
@@ -576,7 +576,7 @@ The rest of this section describes every page in detail.
   to **Link**. **Missing Receipts** lists a business's expense transactions for a year with no
   receipt linked (the business expense rules of Business Reports), optionally only those of $75 or
   more, with **Attach Receipt…** to store a receipt already linked to one.
-- **Investments** — a sidebar section (shown once a brokerage exists, open or closed).
+- **Investments** — a sidebar section (shown while Investments is installed on Settings → Modules).
   **Portfolio** lists brokerages with their holdings, lots and gains, a **Current prices**
   strip (latest price, change since the previous stored price, source and time) and closed
   brokerages with **Reopen**; an empty brokerage can be deleted and one with history closed.
@@ -587,7 +587,7 @@ The rest of this section describes every page in detail.
   prices, melt value, storage places and premiums. fin-app keeps records and does not give
   tax or investment advice.
 - **Data brokers** — an optional module (from 0.38.0): a **Privacy** sidebar group (Family,
-  Brokers, Letters, Replies, Sightings) shown once the book has a member; add the first one from **Settings → Data
+  Brokers, Letters, Replies, Sightings) shown while the module is installed on **Settings → Modules**; add the first member from **Settings → Data
   brokers** → **Open Family**. **Family** adds, edits and archives each person with a consent
   value (self, agreed or none; none is skipped; there is no guardian value, so
   children get no letters and a book's former guardian members become none). A letter gives
@@ -724,7 +724,7 @@ lookup error above and restart using the command in this section.
 
 - `src/` — React + TypeScript frontend
 - `src/help/` — the Help topics, search and the `HelpLink` button
-- `src/modules/` — built-in modules (see its [README](src/modules/README.md)); the Business module's wiring is in `src/modules/business/`, its pages in `src/pages/business/`, and its logic and SQL in `src/core`
+- `src/modules/` — built-in modules (see its [README](src/modules/README.md)); the Business module's wiring is in `src/modules/business/`, its pages in `src/modules/business/pages/`, and its logic and SQL in `src/core/business/`; installable modules (Business, Investments, Data brokers) are installed or removed per book on Settings → Modules
 - `src-tauri/` — Rust backend (Tauri commands, config in `src-tauri/tauri.conf.json`)
 - `scripts/` — the PDFium and OCR model fetch scripts
 - `scripts/release-notes.mjs` — reads a version's section from `CHANGELOG.md` for CI

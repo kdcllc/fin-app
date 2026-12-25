@@ -92,19 +92,19 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
 
 | Source project | fin-app |
 |---|---|
-| `src/dbr/catalog/*.yaml` | `src/core/data-broker-catalog.json` + `data-broker-catalog.ts` (done) |
-| `src/dbr/legal.py` | `src/core/data-broker-legal.ts` (done) |
-| `src/dbr/letters.py` | `src/core/data-broker-letters.ts` (done) |
-| `src/dbr/models.py` (household, broker) | `src/core/data-broker-types.ts` (done) |
-| household YAML, settings YAML, ledger JSON | book tables `privacy_members`, `privacy_settings`, `privacy_letters` (migration 0039) behind `repos.privacyMembers`, `repos.privacySettings`, `repos.privacyLetters`; the queue in `src/core/data-broker-queue.ts` (done) |
+| `src/dbr/catalog/*.yaml` | `src/core/privacy/data-broker-catalog.json` + `data-broker-catalog.ts` (done) |
+| `src/dbr/legal.py` | `src/core/privacy/data-broker-legal.ts` (done) |
+| `src/dbr/letters.py` | `src/core/privacy/data-broker-letters.ts` (done) |
+| `src/dbr/models.py` (household, broker) | `src/core/privacy/data-broker-types.ts` (done) |
+| household YAML, settings YAML, ledger JSON | book tables `privacy_members`, `privacy_settings`, `privacy_letters` (migration 0039) behind `repos.privacyMembers`, `repos.privacySettings`, `repos.privacyLetters`; the queue in `src/core/privacy/data-broker-queue.ts` (done) |
 | web UI pages (Family, Brokers, Sending) | the `data-brokers` `AppModule` in `src/modules/data-brokers/`: Family, Brokers, Letters, Replies and Sightings pages and the Data brokers settings section (done) |
-| SMTP / Outlook.com sending | fin-app's `outlook_send` command (Mail.Send) through `src/core/data-broker-send.ts`; the module's own Outlook connection is kept in the book (`privacy_outlook`, `repos.privacyOutlook`) like Business sign-ins (done) |
-| IMAP / Outlook.com reading, reply agent | `outlook_list_messages` (Graph, GET only; `Mail.Read` asked only by the module's sign-in) and `src/core/data-broker-replies.ts`: sender authentication from the topmost `Authentication-Results` header, rules first, then the local Ollama model, else "needs review"; replies kept in `privacy_replies` (`repos.privacyReplies`) (done) |
-| follow-up planner (`followups.py`) | `src/core/data-broker-followups.ts`: one `reminder` per letter past its `due_at` with no authenticated closing reply, sent only after the owner confirms, within the daily cap (done) |
+| SMTP / Outlook.com sending | fin-app's `outlook_send` command (Mail.Send) through `src/core/privacy/data-broker-send.ts`; the module's own Outlook connection is kept in the book (`privacy_outlook`, `repos.privacyOutlook`) like Business sign-ins (done) |
+| IMAP / Outlook.com reading, reply agent | `outlook_list_messages` (Graph, GET only; `Mail.Read` asked only by the module's sign-in) and `src/core/privacy/data-broker-replies.ts`: sender authentication from the topmost `Authentication-Results` header, rules first, then the local Ollama model, else "needs review"; replies kept in `privacy_replies` (`repos.privacyReplies`) (done) |
+| follow-up planner (`followups.py`) | `src/core/privacy/data-broker-followups.ts`: one `reminder` per letter past its `due_at` with no authenticated closing reply, sent only after the owner confirms, within the daily cap (done) |
 | 15-minute Azure job | a check when the Replies page opens and on **Check replies**; nothing runs in the background (deadlines are days, not minutes) (done) |
-| Tavily sightings (`search/`, `sightings.py`) | `data_brokers_tavily_search` (Rust, POST to Tavily only, key in the OS password store) and `src/core/data-broker-sightings.ts` (the source's three queries, match labels, seen / gone / back) behind `repos.privacySightings` (done) |
-| household YAML, settings YAML and ledger JSON from a running source install | `data_brokers_read_export` (Rust, read-only, bounded) and `src/core/data-broker-import.ts` (plan, per-person choices, one transaction, `repos.privacyImports`) (done) |
-| one-time catalog copy | **Refresh catalog**: `data_brokers_fetch_catalog` (Rust, GET only, fixed URL) and `src/core/data-broker-catalog-refresh.ts` (plan, review, apply) over `repos.privacyCatalog`; `loadActiveCatalog` serves shipped + reviewed overlay per book (done, 0.44.0) |
+| Tavily sightings (`search/`, `sightings.py`) | `data_brokers_tavily_search` (Rust, POST to Tavily only, key in the OS password store) and `src/core/privacy/data-broker-sightings.ts` (the source's three queries, match labels, seen / gone / back) behind `repos.privacySightings` (done) |
+| household YAML, settings YAML and ledger JSON from a running source install | `data_brokers_read_export` (Rust, read-only, bounded) and `src/core/privacy/data-broker-import.ts` (plan, per-person choices, one transaction, `repos.privacyImports`) (done) |
+| one-time catalog copy | **Refresh catalog**: `data_brokers_fetch_catalog` (Rust, GET only, fixed URL) and `src/core/privacy/data-broker-catalog-refresh.ts` (plan, review, apply) over `repos.privacyCatalog`; `loadActiveCatalog` serves shipped + reviewed overlay per book (done, 0.44.0) |
 | Azure Key Vault secrets | the OS password store (`keyring`), as fin-app already does |
 
 ## Phases

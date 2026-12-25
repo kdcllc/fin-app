@@ -1,15 +1,17 @@
 # `src/modules` — adding a module
 
 A **module** is a feature group: pages, dashboard cards, settings sections, register
-actions and chat tools. Its pages are listed only when it applies to the open book;
-its cards, settings sections and register actions always render, so each must handle a
-book the module does not apply to. Business (invoices, estimates, customers) and
-Bills (the Insurance page, the Bills due card and the bill and policy chat tools) are the
-installed modules, as are Receipts, Investments and Data brokers (letters asking data brokers to remove a household's listings, their replies and follow-ups, optional sightings and an import from data-broker-removal).
+actions and chat tools. A module with an `install` block is installed or removed per
+book on Settings → Modules, and only an installed module contributes anything to the
+shell. Business (invoices, estimates, customers), Investments and Data brokers (letters
+asking data brokers to remove a household's listings, their replies and follow-ups,
+optional sightings and an import from data-broker-removal) are installable. Bills (the
+Insurance page, the Bills due card and the bill and policy chat tools) and Receipts have
+no `install` block: they are always installed and not listed on the Modules screen.
 
 ## What a module is, and is not
 
-- Modules are **compiled in**. They are listed in `installed.ts` and built with
+- Modules are **compiled in**. They are listed in `built-in.ts` (`BUILT_IN_MODULES`) and built with
   the app. fin-app loads no outside code at run time and has no plug-in system.
   The reason: any code in the main webview can run any SQL on the book.
 - A module is TypeScript and React. It reads and writes the book only through
@@ -24,15 +26,19 @@ installed modules, as are Receipts, Investments and Data brokers (letters asking
    (the contract is `types.ts`; it has no runtime imports).
 2. Give it an `id`, a `navGroup` (`label`, and which core group it follows:
    `Overview`, `Books`, `Insights` or `Data`) and its `pages`.
-3. Write `isActive(repos)`: true when the module applies to the open book. It runs when
-   a book opens and when one of your pages calls `onModuleChanged()`, so call that after a
-   change that turns the module on or off. Pages of an inactive module are not listed but
-   still open through `onOpenPage`: link your setup page from a settings section, as
-   Business does.
+3. To make the module installable per book, add an `install` block:
+   `{ name, description, hasData(repos) }`. `name` and `description` are shown on
+   Settings → Modules; `hasData` says whether the book already holds the module's data.
+   Leave `install` out for a module that is always installed. The install state is
+   per book (`src/core/module-install.ts`): a stored Install or Remove choice
+   (`modules.<id>.installed`) wins; otherwise a legacy `modules.<id>.off` means removed;
+   otherwise `hasData` decides, derived on every check and never persisted. Removing
+   deletes nothing. The shell re-checks when a page or section calls `onModuleChanged()`
+   (`notifyModulesChanged`, `useInstalledModules` in `use-installed-modules.ts`).
 4. Add any dashboard cards, settings sections, register actions or assistant. Put CSS in
    `src/styles/pages/` and add an `@import` for it in `src/App.css`.
-5. Add one line to `INSTALLED_MODULES` in `installed.ts`.
-6. Update the tests that pin the one-module list (see Tests), then run
+5. Add one line to `BUILT_IN_MODULES` in `built-in.ts`.
+6. Update the tests that pin the module list (see Tests), then run
    `npm run typecheck`, `npm run lint` and `npx vitest run tests/modules`.
 
 Example, a module with one page. Components live in their own file; ESLint
@@ -64,23 +70,28 @@ export const helloModule: AppModule = {
   id: "hello",
   navGroup: { label: "Hello", after: "Insights" },
   pages: [{ id: "hello-page", label: "Hello", icon: Star, component: HelloPage }],
-  isActive: async () => true,
+  install: {
+    name: "Hello",
+    description: "A greeting page.",
+    hasData: async () => false,
+  },
 };
 ```
 
-In `installed.ts`, import `helloModule` and list it: `[businessModule, helloModule]`.
+In `built-in.ts`, import `helloModule` and add it to `BUILT_IN_MODULES`.
 
 ## What a module can add
 
-| Contribution          | Shows where                                | Needs the module active |
-| --------------------- | ------------------------------------------ | ----------------------- |
-| `pages`               | Sidebar group and command palette          | Yes                     |
-| `dashboardCards`      | Dashboard                                  | No                      |
-| `settingsSections`    | Settings page, one tab each                | No                      |
-| `registerActions`     | Register toolbar                           | No                      |
-| `categorySettings`    | Pages that show expense categories         | No                      |
-| `assistant` tools     | Ask (chat): tools, prompt, example hint    | Its `isAvailable` true  |
-| `assistant` card/line | Ask (chat): action cards and history lines | No                      |
+| Contribution          | Shows where                                                   | Needs the module installed      |
+| --------------------- | ------------------------------------------------------------- | ------------------------------- |
+| `pages`               | Sidebar group and command palette                             | Yes                             |
+| `dashboardCards`      | Dashboard                                                     | Yes                             |
+| `settingsSections`    | Settings page, one tab each                                   | Yes                             |
+| `registerActions`     | Register toolbar                                              | Yes                             |
+| `categorySettings`    | Pages that show expense categories                            | Yes                             |
+| `assistant` tools     | Ask (chat): tools, prompt, example hint                       | Yes, and its `isAvailable` true |
+| `assistant` card/line | Ask (chat): action cards and history lines                    | No (card becomes a note)        |
+| `transactionEditors`  | Register: edit and delete of the transactions the module owns | Yes                             |
 
 A settings section is a tab of Settings, named by its `id`. A page opens Settings at that tab by passing `{ settingsTab: <section id> }` with `onOpenPage("settings", ...)`; an unknown tab is ignored.
 
@@ -92,9 +103,17 @@ it without loading each component. Pages read the slot through `categorySettings
 An optional `tab` (`ModuleCategoryTab`) shapes the Categories tab of Manage Entities: `load` returns the
 groups and each category's group and tax line, `loadForm`, `saveForm` and `FormFields` add fields to the
 category form, `BulkAction` acts on the ticked categories and `AddAction` creates starter categories.
-Without a tab from an active module the page shows one plain list.
+Without a tab from an installed module the page shows one plain list.
 
-"Active" means `isActive` returned true; a rejected `isActive` counts as not active.
+A transaction editor (`ModuleTransactionEditor`: `handles`, `Editor`, `remove`, and optionally
+`holdingNotice` and `handlesHolding`) edits and deletes the transactions a module owns, in
+place of the generic dialog and delete, which core refuses for those transactions. The
+register asks the installed modules' editors (`transactionEditors(modules)` in `registry.ts`).
+
+The shell filters modules with `installedOnly(modules, installedIds)` in `registry.ts`: a
+module without an `install` block is always kept, and one with it is kept only when its id
+is installed. A removed module's pages, cards, settings sections, register actions, category
+settings and assistant tools are not offered. A rejected install check hides only that module.
 A dashboard card, settings section or register action that throws while rendering
 is caught by `ModuleSlot` and shows an error alert. Pages and chat action cards have no such guard:
 an error there can take down the whole window.
@@ -124,34 +143,39 @@ an error there can take down the whole window.
   register-action ids and tool names are not checked at all. Nav group labels and
   settings section ids are compared only between modules, not with core ones such as
   `Books` or `settings-ai`.
-- ESLint blocks imports of Business code from anywhere except `installed.ts` and
-  `src/core/index.ts`. `tests/modules/module-boundary.test.ts` also blocks
-  Business names taken from the core barrel, and any import of `src/modules`
-  from `src/core`; ESLint does not enforce those two. Both path lists name
-  Business files only. A new module already cannot import Business code, but nothing
-  stops other code from importing the new module. Do not add its paths to those lists:
-  that would let it import Business code. To isolate it, add a separate pattern to
-  `eslint.config.js` and a separate check to that test.
+- The boundary is by folder. An installable module owns a core folder and a UI folder:
+  Business is `src/core/business/` and `src/modules/business/`, Investments is
+  `src/core/investments/` and `src/modules/investments/`, and Data brokers is
+  `src/core/privacy/` (the folder name differs from the module id) and
+  `src/modules/data-brokers/`. Each core folder has a `repositories/` folder and an
+  `index.ts` barrel; `src/core/index.ts` composes the three barrels and re-exports them.
+  The `MODULES` table in `eslint.config.js` lists the folder globs. ESLint blocks code
+  outside a module's folders from importing them, except `built-in.ts`, `src/core/index.ts`
+  and the other exempt importers named there; it also stops one module importing another.
+  `tests/modules/module-boundary.test.ts` checks the same at file and name level for all
+  three modules (its own `MODULES` list; `SHARED_NAMES` is an allow-list of names that
+  several modules may use), including names taken from the core barrel and any import of
+  `src/modules` from `src/core`. A new installable module adds an entry to both tables.
 
 ## Tests
 
-Adding a module breaks tests that pin today's list:
-`tests/modules/business-module.test.tsx` (list equality),
-`tests/modules/shell-registry.test.tsx` (page order) and
-`tests/modules/page-slots.test.tsx` (when the module adds a settings section).
-Update them. `tests/support/sample-module.tsx` is a complete fictional module
+Adding a module can break tests that pin today's list, such as
+`tests/modules/business-module.test.tsx`, `tests/modules/shell-registry.test.tsx` (page
+order) and `tests/modules/page-slots.test.tsx`; update them.
+`tests/modules/installable-modules.test.tsx` and `tests/modules/modules-section.test.tsx`
+cover install state and the Modules screen. `tests/support/sample-module.tsx` is a complete fictional module
 that fills every slot, and `tests/modules/second-module-flow.test.tsx` runs it
 through the whole app.
 
 ## Worked example: Business
 
-`business/` holds only the wiring: `index.tsx`, cards, the register actions and the
-assistant. The pages stay in `src/modules/business/pages/`, the chat card in
+`business/` holds the wiring (`index.tsx`, cards, the register actions and the
+assistant) and its pages in `src/modules/business/pages/`. The chat card is in
 `src/modules/business/BusinessActionCard.tsx`, the body of the Business settings page in
 `src/modules/business/BusinessSettingsSection.tsx` and its form in
 `src/modules/business/pages/settings/BusinessEditor.tsx` (the Settings tab is only a card that
 links there, `business/BusinessSettingsCard.tsx`), the file bridge in
-`src/modules/business/invoice-files.ts`, and the logic and SQL in `src/core`.
+`src/modules/business/invoice-files.ts`, and the logic and SQL in `src/core/business/`.
 
 ## Contributing
 

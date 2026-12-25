@@ -5,7 +5,7 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
     id: "business-start",
     title: "Business: first steps",
     section: "Business",
-    summary: "Turn on the Business module and set up your first business.",
+    summary: "Install the Business module and set up your first business.",
     keywords: [
       "business",
       "module",
@@ -19,11 +19,12 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
     body: [
       {
         kind: "text",
-        text: "The Business module adds invoices, estimates, customers, a time log, receivables and business reports to fin-app. Its pages are hidden until you add a business.",
+        text: "The Business module adds invoices, estimates, customers, a time log, receivables and business reports to fin-app. Install it first on **Settings → Modules**. Its pages show in the menu once it is installed.",
       },
       {
         kind: "steps",
         items: [
+          "If Business is not installed yet, open **Settings → Modules** and click **Install** next to **Business**.",
           "Open **Settings** and the **Business** tab, and click **Set up your business**. This opens **Business settings**.",
           "On the **Profile** tab enter the **Business name**, and add the legal name, address and logo if you want them on invoices.",
           "On the **Tax & accounts** tab choose the **Legal structure**, which sets the tax form. Then choose the **Business accounts**, the bank and card accounts that belong to this business, and the **Deposit accounts**, where customers pay you.",

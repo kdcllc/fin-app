@@ -51,6 +51,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
+          "If Investments is not installed yet, open **Settings → Modules** and click **Install** next to **Investments**. A book that already has an investment account or a metal holding has it installed.",
           "Open **Settings** and find the **Investments** card.",
           "Click **Add brokerage account**. Give it a name, pick its kind and, if you like, the institution.",
           "Click **Save**. The **Portfolio** and **Securities and prices** pages now show under **Investments** in the menu.",
@@ -96,7 +97,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "Open **Settings**, find the **Investments** card and, under **Live prices**, tick **Get live prices on this computer**. The card shows this once you have a brokerage account.",
+          "Open **Settings**, find the **Investments** card and, under **Live prices**, tick **Get live prices on this computer**. The card shows this while Investments is installed.",
           "Nothing to sign up for: the default sources need no key. If you like, type a Tiingo key (used after Yahoo Finance and CNBC) or a goldprice.dev key (raises the free limit) in its box and click **Save key**.",
           "Open **Securities and prices** and click a security. Set **Live price** to the service and check the **Quote symbol** (the ticker, or XAU, XAG, XPT or XPD for a metal), then click **Save changes**. New securities start with the usual service for their kind while live prices are on for this computer, and Off otherwise.",
           "Open **Portfolio**. Prices refresh when the page opens and every 15 minutes while it stays open. Click **Refresh prices** to ask now; a line on the page says what was updated.",
@@ -133,7 +134,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       {
         kind: "steps",
         items: [
-          "On **Retirement**, click **Add retirement account** (or add one under **Settings**), then pick its **Retirement type**.",
+          "On **Retirement**, click **Add retirement account** (or add one under **Settings**, once Investments is installed), then pick its **Retirement type**.",
           "To record a contribution, click **Record contribution**. Pick the **Account** and the **Kind**: **Paycheck deferral**, **Personal contribution** or **Employer contribution**. Enter the date, the amount and **From account**, and check the **Tax year**.",
           "An employer contribution is income to the account. Leave **From account** blank and it comes from the **Employer Contributions** income account.",
           "A paycheck is usually a split transaction in the register: income in, your bank account and the retirement account's Cash out. Enter it there, then find it under **Not marked yet** on **Retirement** and click **Mark as contribution**.",

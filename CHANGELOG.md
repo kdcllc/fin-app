@@ -3,6 +3,23 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.46.0] - 2026-12-25
+
+### What's new
+
+- **Install or remove modules per book.** **Settings** has a new **Modules** tab listing **Business**, **Privacy (data brokers)** and **Investments**, each with **Install** or **Remove**. A module that is not installed shows nothing in the app: no sidebar group, pages, Dashboard cards, settings tab, register actions, category settings or Ask tools. **Remove** asks first and deletes nothing; install the module again and its data is back. Bills and Receipts are always present.
+- **Modules follow your book until you choose.** Until you press **Install** or **Remove**, a module counts as installed when the book already uses it (a business, a brokerage or retirement account or metal product, or a household member), so existing books look the same after the update. Your choice is saved in the book.
+
+### Improvements
+
+- **Data brokers settings.** The **Turn off Data brokers** button is replaced by **Remove** on the Modules tab; **Delete all Data brokers data** stays where it was.
+- **Investment transactions in the register.** Duplicate stays off for buys, sells and other transactions with share or metal quantities, also when Investments is not installed; editing or deleting one without the module installed shows why it is refused.
+- **Under the hood.** The code of Business, Privacy and Investments now lives in separate modules, so each can be added or removed without touching the rest of the app.
+
+### Upgrade note
+
+- Nothing in your book changes when you open it in 0.46.0. A module you remove in 0.46.0 still shows in an older version of fin-app on the same shared book.
+
 ## [0.45.0] - 2026-12-24
 
 ### What's new
