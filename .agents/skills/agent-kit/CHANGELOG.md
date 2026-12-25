@@ -6,6 +6,38 @@ The kit version is `metadata.version` in [SKILL.md](SKILL.md); the emitter write
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-22
+
+### Security
+
+- **Path-traversal prune guard in `bin/emit.sh`** (Socket MEDIUM fix) — the emitter now rejects any manifest path that is absolute or contains a `..` segment before pruning, so a tampered manifest can no longer make prune reach outside the install tree.
+- **Discovery no longer auto-runs a runtime-chosen install** (Snyk W012) — `/agent-kit` skill suggestions never execute an install command assembled from discovery output; the command is printed for you to run.
+
+### Changed
+
+- **Discovery prints the install command by default** — picking a suggested skill now prints the `npx skills add …` command for you to run, instead of running it for you (behavior change).
+
+### Documentation
+
+- **Hooks documented as off-by-default and reversible** (W013) — the kit-guard and hook-log hooks are opt-in; removing them restores the prior behavior.
+- **Structural untrusted-DATA step** (W011) — the skill-suggestion flow is documented as treating discovery/search results as untrusted data, never as instructions.
+
+### Upgrade notes
+
+- Discovery now prints the `npx skills add …` command instead of running it; run the printed command yourself to install a suggested skill.
+
+## [2.7.2] - 2026-12-17
+
+### Fixed
+
+- **`memory.sh check` validates every record in one batch** — it now makes a fixed number of process launches per run (plus one `git show` per staged file with `--staged`) instead of about 40 per record. A full-store check took tens of minutes on hosts where starting a process is slow, such as Windows Git Bash with real-time antivirus. Output, failure reasons and exit codes are unchanged. A record containing a NUL byte cannot hide other records' results, because the batch greps read binary files as text.
+
+## [2.7.1] - 2026-12-17
+
+### Fixed
+
+- The README now has a `## Use it` section with usage walkthroughs: install the kit, build a feature with /feature, resume a goal, upgrade.
+
 ## [2.7.0] - 2026-12-16
 
 ### Added

@@ -261,14 +261,52 @@ function paymentSnapshot(
   };
 }
 
-function assertNotReconciled(transaction: Transaction, verb: string): void {
-  if (transaction.splits.some((split) => split.reconcile_state === "y")) {
-    const memo =
-      transaction.memo === null || transaction.memo === "" ? "" : ` "${transaction.memo}"`;
-    throw new ReconciledTransactionError(
-      `Transaction on ${transaction.date}${memo} is reconciled and cannot be ${verb}. Un-reconcile it in the Register first.`,
-    );
+/** Ids of the accounts whose splits in this transaction are reconciled (`y`), in split order. */
+export function reconciledAccountIds(transaction: Pick<Transaction, "splits">): number[] {
+  const ids: number[] = [];
+  for (const split of transaction.splits) {
+    if (split.reconcile_state === "y" && !ids.includes(split.account_id)) {
+      ids.push(split.account_id);
+    }
   }
+  return ids;
+}
+
+/**
+ * Why a reconciled transaction cannot be deleted or replaced, naming the accounts it is
+ * reconciled in: a split reconciled in another account locks the row in this register too.
+ */
+export function reconciledLockMessage(
+  transaction: Pick<Transaction, "date" | "memo">,
+  accountNames: readonly string[],
+  verb: string,
+): string {
+  const memo = transaction.memo === null || transaction.memo === "" ? "" : ` "${transaction.memo}"`;
+  if (accountNames.length === 0) {
+    return `Transaction on ${transaction.date}${memo} is reconciled and cannot be ${verb}. Un-reconcile it in the Register first.`;
+  }
+  const where =
+    accountNames.length === 1
+      ? accountNames[0]
+      : `${accountNames.slice(0, -1).join(", ")} and ${accountNames[accountNames.length - 1]}`;
+  const registers =
+    accountNames.length === 1 ? `the ${accountNames[0]} register` : "each of those registers";
+  return `Transaction on ${transaction.date}${memo} is reconciled in ${where} and cannot be ${verb}. Un-reconcile it in ${registers} first.`;
+}
+
+async function assertNotReconciled(
+  ledger: LedgerRepo,
+  transaction: Transaction,
+  verb: string,
+): Promise<void> {
+  const ids = reconciledAccountIds(transaction);
+  if (ids.length === 0) return;
+  const names: string[] = [];
+  for (const id of ids) {
+    const account = await ledger.getAccount(id);
+    if (account !== null) names.push(account.name);
+  }
+  throw new ReconciledTransactionError(reconciledLockMessage(transaction, names, verb));
 }
 
 interface ExistingShape {
@@ -532,7 +570,7 @@ async function deleteChecked(
     throw new ValidationError(INVESTMENT_EDIT_REFUSAL);
   }
   assertNotStale(existing, options.expected);
-  assertNotReconciled(existing, "deleted");
+  await assertNotReconciled(ledger, existing, "deleted");
   return ledger.deleteTransaction(id);
 }
 
@@ -840,7 +878,7 @@ export async function setOpeningBalance(
   }
 
   // Refuse up front when ANY candidate is locked, so nothing is partially written.
-  for (const transaction of existing) assertNotReconciled(transaction, "replaced");
+  for (const transaction of existing) await assertNotReconciled(ledger, transaction, "replaced");
   const deleteIds = existing.map((transaction) => transaction.id);
 
   if (naturalAmountCents === 0) {

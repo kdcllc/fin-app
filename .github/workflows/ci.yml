@@ -557,3 +557,65 @@ jobs:
 
           print("latest.json includes Linux, Windows, and macOS with url + signature.")
           PY
+
+  snap:
+    # Repackages this run's .deb as a snap. On a release run it is also uploaded to the
+    # store's edge channel, once the SNAPCRAFT_STORE_CREDENTIALS secret exists; moving a
+    # revision to stable is a manual step (docs/RELEASING.md). It comes after
+    # verify-release, so a snap problem never blocks the GitHub release.
+    name: Snap package
+    needs:
+      - release-meta
+      - build-tauri
+      - verify-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the .deb of this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fin-app-ubuntu-22.04
+          path: installers
+
+      - name: Place the .deb for snapcraft
+        run: |
+          set -euo pipefail
+          mkdir -p snap/local/build
+          cp installers/deb/*.deb snap/local/build/fin-app.deb
+
+      - name: Build snap
+        id: snap
+        uses: snapcore/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
+
+      - name: Upload snap artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fin-app-snap
+          if-no-files-found: error
+          path: ${{ steps.snap.outputs.snap }}
+
+      - name: Check for the store credentials
+        id: store
+        if: needs.release-meta.outputs.is_release == 'true'
+        env:
+          CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          if [ -n "${CREDENTIALS}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::SNAPCRAFT_STORE_CREDENTIALS is not set: the snap was built but not uploaded to the store."
+          fi
+
+      - name: Publish to the edge channel
+        if: steps.store.outputs.ready == 'true'
+        uses: snapcore/action-publish@214b86e5ca036ead1668c79afb81e550e6c54d40 # v1.2.0
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ steps.snap.outputs.snap }}
+          release: edge

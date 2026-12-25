@@ -19,8 +19,8 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { CustomersPage } from "../src/pages/business/CustomersPage";
-import { BusinessPicker } from "../src/pages/business/BusinessPicker";
+import { CustomersPage } from "../src/modules/business/pages/CustomersPage";
+import { BusinessPicker } from "../src/modules/business/pages/BusinessPicker";
 
 let t: TestDb;
 let repos: Repositories;

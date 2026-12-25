@@ -10,6 +10,10 @@ const RAW_MONEY_FORMAT = /\bformat(?:Cents|Money|Currency)\s*\(/;
 
 const FILES = [
   "pages/DashboardPage.tsx",
+  // The Dashboard's widgets (key figures, bars, recurring list, setup) live here.
+  ...readdirSync(join(SRC, "pages/dashboard"))
+    .filter((f) => f.endsWith(".tsx"))
+    .map((f) => `pages/dashboard/${f}`),
   "pages/ProposalsPage.tsx",
   ...readdirSync(join(SRC, "pages/proposals"))
     .filter((f) => f.endsWith(".tsx"))
@@ -29,7 +33,8 @@ describe("money uses tabular digits on Dashboard and Proposals", () => {
   });
 
   it("Dashboard and the proposal item table do render <Money>", () => {
-    expect(read("pages/DashboardPage.tsx")).toContain("<Money");
+    expect(read("pages/dashboard/KeyFigures.tsx")).toContain("<Money");
+    expect(read("pages/dashboard/TopCategories.tsx")).toContain("<Money");
     expect(read("pages/proposals/ItemTable.tsx")).toContain("<Money");
   });
 });

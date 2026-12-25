@@ -29,10 +29,10 @@ import {
 import type { GnucashBook } from "../src/core/gnucash-types";
 import type { LlmProvider } from "../src/core";
 import type { AiSettings } from "../src/ai-settings";
-import { InvoiceDetail } from "../src/pages/business/InvoiceDetail";
-import { EstimateDetail } from "../src/pages/business/EstimateDetail";
+import { InvoiceDetail } from "../src/modules/business/pages/InvoiceDetail";
+import { EstimateDetail } from "../src/modules/business/pages/EstimateDetail";
 import { PaymentsPage } from "../src/pages/PaymentsPage";
-import { DepositMatchingPage } from "../src/pages/business/DepositMatchingPage";
+import { DepositMatchingPage } from "../src/modules/business/pages/DepositMatchingPage";
 import { DashboardPage } from "../src/pages/DashboardPage";
 import { TaxLinesDialog } from "../src/pages/accounts/TaxLinesDialog";
 import { ImportPage } from "../src/pages/ImportPage";
@@ -41,8 +41,8 @@ import { GnuCashImportPanel } from "../src/pages/gnucash/GnuCashImportPanel";
 import { QuickBooksPage } from "../src/pages/QuickBooksPage";
 import { ChatPage } from "../src/pages/ChatPage";
 import { forgetChat } from "../src/pages/chat-session";
-import { InvoiceXlsxImportWizard } from "../src/pages/business/InvoiceXlsxImportWizard";
-import { TrackerImportWizard } from "../src/pages/business/TrackerImportWizard";
+import { InvoiceXlsxImportWizard } from "../src/modules/business/pages/InvoiceXlsxImportWizard";
+import { TrackerImportWizard } from "../src/modules/business/pages/TrackerImportWizard";
 import { AccountsPage } from "../src/pages/AccountsPage";
 import { RegisterPage } from "../src/pages/RegisterPage";
 import { ReconcilePage } from "../src/pages/ReconcilePage";
@@ -76,7 +76,7 @@ const gnu = vi.hoisted(() => ({
 }));
 const qbRead = vi.hoisted(() => ({ readStatementFile: vi.fn(), readWorkbook: vi.fn() }));
 
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: vi.fn(async () => {}),

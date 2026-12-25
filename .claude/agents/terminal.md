@@ -1,7 +1,7 @@
 ---
 name: terminal
 description: Command runner for fin-app. Spawn with a Bash or PowerShell command and the result you need back (exit code, last N lines, a match, pass/fail, a path). Executes that command and returns only that result — never dumps the raw stream into the caller, never edits with Edit/Write tools.
-model: haiku
+model: claude-haiku-5-5
 effort: low
 tools: Bash, Read
 ---

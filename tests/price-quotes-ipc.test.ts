@@ -48,7 +48,7 @@ import {
   saveLivePrices,
   tauriPriceQuotes,
   toPriceQuotesError,
-} from "../src/price-quotes";
+} from "../src/modules/investments/price-quotes";
 
 const C = fixture.commands;
 
@@ -72,7 +72,7 @@ afterEach(() => {
 /** The module as after an app restart: no key changes remembered. */
 async function freshModule() {
   vi.resetModules();
-  return import("../src/price-quotes");
+  return import("../src/modules/investments/price-quotes");
 }
 
 function onlyCall() {
@@ -226,7 +226,7 @@ describe("attempt record in settings.json", () => {
     expect(backing.get("livePricesAttempts")).toEqual({ version: 1, records: RECORDS });
     expect(saves.count).toBe(1);
     vi.resetModules();
-    const fresh = await import("../src/price-quotes");
+    const fresh = await import("../src/modules/investments/price-quotes");
     expect(await fresh.loadAttempts()).toEqual(RECORDS);
   });
 

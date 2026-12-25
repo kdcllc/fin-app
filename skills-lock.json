@@ -1,8 +1,8 @@
 {
   "skills": {
     "agent-kit": {
-      "commit": "187c1fbbac5db6c9d710e8f7eed26b30f373fed5",
-      "computedHash": "34964f6a082b141e7bc9a20d531771302d4dce80710a55d40935cd6c4253f874",
+      "commit": "bc0c7b6196f969bb6802c5d7f0a8f18de6939aaf",
+      "computedHash": "80de45a942217b409f794b6313060f910a69df4c64eb18af6ec7ed06cec7c8f1",
       "skillPath": "skills/agent-kit/SKILL.md",
       "source": "kdcllc/skills",
       "sourceType": "github"
@@ -87,6 +87,13 @@
       "computedHash": "7e12e68aa50152eb7ba9ea1f88ca5380c846ea0175f8ab6788bb79b7faf12ca0",
       "skillPath": "skills/rust-best-practices/SKILL.md",
       "source": "apollographql/skills",
+      "sourceType": "github"
+    },
+    "rust-testing": {
+      "commit": "88e768f5966094ce7ee163d205ce61c0a566ae31",
+      "computedHash": "4a16853504a8d9ee1af3abb29e4db9b506ddc46f5ef6bafff45193a1a1a1e520",
+      "skillPath": "skills/rust-testing/SKILL.md",
+      "source": "affaan-m/ECC",
       "sourceType": "github"
     },
     "setup-ts-deep-modules": {

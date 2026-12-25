@@ -1,0 +1,146 @@
+{
+  "brokers": {
+    "alpha": {
+      "name": "Alpha Data Co",
+      "source": "california registry",
+      "website": "https://www.alpha-data.test/",
+      "email": "privacy@alpha-data.test",
+      "rights_url": "https://alpha-data.test/optout"
+    },
+    "beta": {
+      "name": "Beta Info LLC",
+      "source": "oregon registry",
+      "website": "beta-info.test",
+      "email": "Privacy@Beta-Info.test"
+    },
+    "gamma": {
+      "name": "Gamma Co",
+      "source": "texas registry",
+      "website": "gamma-co.test",
+      "email": "optout@mail-gamma.test"
+    },
+    "delta": {
+      "name": "Delta Duplicate",
+      "source": "california registry",
+      "website": "www.alpha-data.test/other",
+      "email": "delta@alpha-data.test"
+    },
+    "epsilon": {
+      "name": "Epsilon Merge",
+      "source": "california registry",
+      "website": "epsilon.test",
+      "email": "privacy@epsilon.test",
+      "same_as": "alpha"
+    },
+    "zeta": {
+      "name": "Zeta No Site",
+      "source": "california registry",
+      "email": "privacy@zeta.test"
+    },
+    "eta": {
+      "name": "Eta No Channel",
+      "source": "texas registry",
+      "website": "eta.test",
+      "rights_url": "https://other-host.test/rights"
+    },
+    "theta": {
+      "name": "Theta Bad Mail",
+      "source": "texas registry",
+      "website": "theta.test",
+      "email": "bad mail@theta.test",
+      "rights_url": "https://theta.test/rights"
+    },
+    "iota": {
+      "name": "Iota Shared Mailbox",
+      "source": "oregon registry",
+      "website": "iota.test",
+      "email": "privacy@same-co.test"
+    },
+    "kappa": {
+      "name": "Kappa Long Id",
+      "source": "oregon registry",
+      "website": "https://xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.test/",
+      "email": "privacy@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.test"
+    },
+    "lambda": {
+      "name": "Lambda Odd Host",
+      "source": "california registry",
+      "website": "lambda.test",
+      "email": "privacy@mail.123"
+    },
+    "pp-one": {
+      "name": "People One",
+      "source": "california registry",
+      "website": "pp-one.test",
+      "email": "legal@pp-one.test"
+    },
+    "same-co": {
+      "name": "Same Co",
+      "source": "texas registry",
+      "website": "same-co.test",
+      "email": "privacy@same-co.test"
+    },
+    "chg-co": {
+      "name": "Change Co",
+      "source": "oregon registry",
+      "website": "chg-co.test",
+      "email": "new-box@chg-co.test"
+    },
+    "back-co": {
+      "name": "Back Co",
+      "source": "texas registry",
+      "website": "back-co.test",
+      "email": "privacy@back-co.test"
+    },
+    "multi-1": {
+      "name": "Multi Site One",
+      "source": "california registry",
+      "website": "multi-first.test; multi-co.test;;",
+      "email": "privacy@multi-co.test"
+    },
+    "multi-2": {
+      "name": "Multi Site Two",
+      "source": "oregon registry",
+      "website": "multi-two.test, n/a www.multi-two-b.test",
+      "email": "privacy@multi-two.test"
+    },
+    "rep-1": {
+      "name": "Reported One",
+      "source": "reported broker",
+      "website": "rep-one.test",
+      "email": "a@rep-one.test"
+    },
+    "rep-2": {
+      "name": "Reported Two",
+      "source": "reported broker",
+      "website": "rep-two.test",
+      "email": "a@rep-two.test"
+    },
+    "plat-1": {
+      "name": "Platform One",
+      "source": "platform",
+      "website": "plat.test",
+      "email": "a@plat.test"
+    }
+  },
+  "credit": "invented fixture",
+  "sources": {
+    "ca": {
+      "name": "Registry A",
+      "brokers": 6,
+      "captured": "2026-12-20T00:00:00Z",
+      "last_modified": "2026-12-19"
+    },
+    "or": {
+      "name": "Registry B",
+      "brokers": 5,
+      "captured": "2026-12-20"
+    },
+    "tx": {
+      "name": "Registry C",
+      "brokers": 7,
+      "captured": "2026-12-21",
+      "last_modified": "2026-12-18"
+    }
+  }
+}

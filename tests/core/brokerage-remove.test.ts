@@ -15,7 +15,7 @@ import {
   recordSell,
 } from "../../src/core";
 import { createTransfer } from "../../src/core/ledger";
-import { createBusiness, setDepositAccounts } from "../../src/core/businesses";
+import { createBusiness, setDepositAccounts } from "../../src/core/business/businesses";
 import { defaultTreatment } from "../../src/modules/investments/retirement-labels";
 import { openTestDb, type TestDb } from "../support/test-db";
 

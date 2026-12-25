@@ -21,9 +21,9 @@ import {
   type Customer,
   type Repositories,
 } from "../src/core";
-import { milliToText } from "../src/pages/business/invoice-format";
+import { milliToText } from "../src/modules/business/pages/invoice-format";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InvoicesPage } from "../src/pages/business/InvoicesPage";
+import { InvoicesPage } from "../src/modules/business/pages/InvoicesPage";
 
 const bridge = vi.hoisted(() => ({
   archiveInvoiceDocuments: vi.fn(),
@@ -35,13 +35,13 @@ const opener = vi.hoisted(() => ({
   openUrl: vi.fn<(url: string) => Promise<void>>(async () => {}),
 }));
 
-vi.mock("../src/invoice-files", () => bridge);
+vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("@tauri-apps/plugin-opener", () => opener);
-vi.mock("../src/pages/business/TrackerImportWizard", () => ({
+vi.mock("../src/modules/business/pages/TrackerImportWizard", () => ({
   TrackerImportWizard: () => null,
 }));
-vi.mock("../src/pages/business/InvoiceXlsxImportWizard", () => ({
+vi.mock("../src/modules/business/pages/InvoiceXlsxImportWizard", () => ({
   InvoiceXlsxImportWizard: (props: { open: boolean; businessId: number; onClose: () => void }) =>
     props.open ? (
       <div role="dialog" aria-label="Xlsx wizard">

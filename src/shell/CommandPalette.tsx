@@ -13,7 +13,7 @@ export interface CommandPaletteProps {
   onSelectPage: (pageId: PageId) => void;
   onOpenRegister: (accountId: number) => void;
   /** Ids of the active modules; their pages are listed. Default: none. */
-  activeModuleIds?: ReadonlySet<string>;
+  installedModuleIds?: ReadonlySet<string>;
 }
 
 type PaletteEntry =
@@ -165,14 +165,14 @@ export function CommandPalette({
   onClose,
   onSelectPage,
   onOpenRegister,
-  activeModuleIds = NO_MODULES,
+  installedModuleIds = NO_MODULES,
 }: CommandPaletteProps) {
   const pageEntries = useMemo(
     (): PaletteEntry[] =>
       allPages()
-        .filter((p) => p.moduleId === null || activeModuleIds.has(p.moduleId))
+        .filter((p) => p.moduleId === null || installedModuleIds.has(p.moduleId))
         .map((p) => ({ key: `page:${p.id}`, kind: "page", label: p.label, pageId: p.id })),
-    [activeModuleIds],
+    [installedModuleIds],
   );
   function handleSelect(entry: PaletteEntry) {
     if (entry.kind === "page") onSelectPage(entry.pageId);

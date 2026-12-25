@@ -1,17 +1,17 @@
 /**
- * Status bar for an open shared book: label, Save to share, and state banners.
- * Polls the backend status every 15 s. All backend calls go through the
- * `shared-book.ts` wrappers.
+ * Shared-book status: one hook that owns the polled status and the Save to share action, and
+ * two views of it. `SharedStatusPanel` is the compact label + Save to share block at the foot
+ * of the sidebar; `SharedStatusAlerts` holds the state banners (read-only, lock lost,
+ * conflict, share unreachable, save errors) that stay at the top of the main column, because
+ * they block saving and must not be missed. `SharedStatusBar` composes both for callers that
+ * want them together. Polls the backend status every 15 s. All backend calls go through the
+ * `shared-book.ts` wrappers (see `shared-book-status.ts`).
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Check, CircleDot, CloudOff, Lock, TriangleAlert } from "lucide-react";
 import { Button, InlineAlert } from "./components";
-import {
-  saveSharedBook,
-  sharedBookStatus,
-  statusLabel,
-  type SharedBookStatus,
-} from "./shared-book";
+import { statusLabel, type SharedBookStatus } from "./shared-book";
+import { useSharedBookStatus, type SharedStatusController } from "./shared-book-status";
 
 const STATE_ICONS: Record<NonNullable<SharedBookStatus["state"]>, ReactNode> = {
   saved: <Check size={14} />,
@@ -22,79 +22,59 @@ const STATE_ICONS: Record<NonNullable<SharedBookStatus["state"]>, ReactNode> = {
   share_unreachable: <CloudOff size={14} />,
 };
 
-export const STATUS_POLL_MS = 15_000;
+export interface SharedStatusPanelProps {
+  shared: SharedStatusController;
+  /** Collapsed sidebar: icon-only Save button whose name and tooltip carry the status. */
+  collapsed?: boolean;
+}
 
-export type SharedStatusBarProps = {
-  initialStatus: SharedBookStatus;
-  /** Called whenever a new polled or saved status is stored. */
-  onStatusChange?: (status: SharedBookStatus) => void;
-};
-
-export function SharedStatusBar({ initialStatus, onStatusChange }: SharedStatusBarProps) {
-  const [status, setStatus] = useState<SharedBookStatus>(initialStatus);
-  const [now, setNow] = useState(() => Date.now());
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const tick = setInterval(() => setNow(Date.now()), STATUS_POLL_MS);
-    return () => clearInterval(tick);
-  }, []);
-
-  const onStatusChangeRef = useRef(onStatusChange);
-  useEffect(() => {
-    onStatusChangeRef.current = onStatusChange;
-  });
-
-  useEffect(() => {
-    let cancelled = false;
-    const timer = setInterval(() => {
-      void sharedBookStatus()
-        .then((next) => {
-          if (cancelled) return;
-          setStatus(next);
-          onStatusChangeRef.current?.(next);
-          setNow(Date.now());
-        })
-        .catch(() => {
-          // A failed poll keeps the last known status.
-        });
-    }, STATUS_POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, []);
-
-  async function handleSave() {
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const next = await saveSharedBook();
-      setStatus(next);
-      onStatusChange?.(next);
-      setNow(Date.now());
-    } catch (e) {
-      setSaveError(e instanceof Error ? e.message : String(e));
-    }
-    setSaving(false);
-  }
-
-  const locked = status.state === "read_only" || status.state === "lock_lost";
-
-  return (
-    <div className="shared-status-bar">
-      <div className="shared-status-row">
-        <span className="shared-status-state" role="status">
-          <span className="shared-status-icon" aria-hidden="true">
-            {status.state !== null && STATE_ICONS[status.state]}
-          </span>
-          <span className="shared-status-label">{statusLabel(status, now)}</span>
+/** Compact status label and Save to share button for the sidebar foot. */
+export function SharedStatusPanel({ shared, collapsed = false }: SharedStatusPanelProps) {
+  const { status, now, saving, locked } = shared;
+  const label = statusLabel(status, now);
+  const icon = status.state !== null ? STATE_ICONS[status.state] : null;
+  const buttonText = saving ? "Saving…" : "Save to share";
+  if (collapsed) {
+    return (
+      <div className="shared-status-panel" data-collapsed="">
+        <span className="ui-visually-hidden" role="status">
+          {label}
         </span>
-        <Button size="sm" disabled={saving || locked} onClick={() => void handleSave()}>
-          {saving ? "Saving…" : "Save to share"}
-        </Button>
+        <button
+          type="button"
+          className="nav-item shared-status-panel__icon-button"
+          aria-label={buttonText}
+          title={`${label} — ${buttonText}`}
+          disabled={saving || locked}
+          onClick={() => void shared.save()}
+        >
+          <span className="shared-status-icon" aria-hidden="true">
+            {icon}
+          </span>
+        </button>
       </div>
+    );
+  }
+  return (
+    <div className="shared-status-panel">
+      <span className="shared-status-state" role="status">
+        <span className="shared-status-icon" aria-hidden="true">
+          {icon}
+        </span>
+        <span className="shared-status-label">{label}</span>
+      </span>
+      <Button size="sm" disabled={saving || locked} onClick={() => void shared.save()}>
+        {buttonText}
+      </Button>
+    </div>
+  );
+}
+
+/** State banners for the shared book; renders nothing when there is nothing to report. */
+export function SharedStatusAlerts({ shared }: { shared: SharedStatusController }) {
+  const { status, saveError } = shared;
+  return (
+    <>
       {status.state === "read_only" && (
         <InlineAlert tone="warning" className="shared-banner">
           {status.readOnlyReason
@@ -129,6 +109,24 @@ export function SharedStatusBar({ initialStatus, onStatusChange }: SharedStatusB
       )}
       {status.lastError !== null && <p className="muted shared-last-error">{status.lastError}</p>}
       {saveError !== null && <InlineAlert tone="error">{saveError}</InlineAlert>}
+    </>
+  );
+}
+
+export type SharedStatusBarProps = {
+  initialStatus: SharedBookStatus;
+  /** Called whenever a new polled or saved status is stored. */
+  onStatusChange?: (status: SharedBookStatus) => void;
+};
+
+/** Panel and alerts together, in one block. */
+export function SharedStatusBar({ initialStatus, onStatusChange }: SharedStatusBarProps) {
+  const shared = useSharedBookStatus(initialStatus, onStatusChange);
+  if (shared === null) return null;
+  return (
+    <div className="shared-status-bar">
+      <SharedStatusPanel shared={shared} />
+      <SharedStatusAlerts shared={shared} />
     </div>
   );
 }

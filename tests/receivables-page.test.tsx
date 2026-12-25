@@ -16,7 +16,7 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { ReceivablesPage } from "../src/pages/business/ReceivablesPage";
+import { ReceivablesPage } from "../src/modules/business/pages/ReceivablesPage";
 import { DashboardPage } from "../src/pages/DashboardPage";
 
 let t: TestDb;
@@ -169,7 +169,7 @@ describe("Dashboard accounts receivable card", () => {
 
   it("is absent with no open invoices or deposits", async () => {
     render(<DashboardPage repos={repos} onOpenPage={onOpenPage} />);
-    await screen.findByText("Due this month");
+    await screen.findByRole("heading", { name: /^Recurring bills in / });
     await waitFor(() => expect(screen.queryByText("Accounts receivable")).toBeNull());
   });
 
@@ -177,7 +177,7 @@ describe("Dashboard accounts receivable card", () => {
     await issued(alpha.id, 20000, 45);
     const partial = { ...repos, businesses: undefined } as unknown as Repositories;
     render(<DashboardPage repos={partial} onOpenPage={onOpenPage} />);
-    await screen.findByText("Due this month");
+    await screen.findByRole("heading", { name: /^Recurring bills in / });
     expect(screen.queryByText("Accounts receivable")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -192,7 +192,7 @@ describe("Dashboard accounts receivable card", () => {
       },
     } as unknown as Repositories;
     render(<DashboardPage repos={failing} onOpenPage={onOpenPage} />);
-    await screen.findByText("Due this month");
+    await screen.findByRole("heading", { name: /^Recurring bills in / });
     expect(screen.queryByText("Accounts receivable")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -211,7 +211,7 @@ describe("Receivables without an active business", () => {
     await archiveBusiness(repos, biz.id, true);
     const spy = vi.spyOn(repos.businesses, "listBusinesses");
     render(<DashboardPage repos={repos} onOpenPage={onOpenPage} />);
-    await screen.findByText("Due this month");
+    await screen.findByRole("heading", { name: /^Recurring bills in / });
     await listSettled(spy);
     expect(spy).toHaveBeenCalledWith(false);
     expect(screen.queryByText("Accounts receivable")).toBeNull();

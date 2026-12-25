@@ -41,6 +41,8 @@ interface Props {
   onOpenPage: OpenPage;
   /** Split this receipt's file into several receipts (absent: not offered). */
   onSplit?: (receipt: ReceiptRow) => void;
+  /** Shown inside a dialog whose title already names the receipt: no own heading or card frame. */
+  inDialog?: boolean;
 }
 
 function errorText(e: unknown): string {
@@ -54,6 +56,7 @@ export function ReceiptDetail({
   onChanged,
   onOpenPage,
   onSplit,
+  inDialog = false,
 }: Props) {
   const headingId = useId();
   const [payees, setPayees] = useState<Payee[]>([]);
@@ -179,9 +182,14 @@ export function ReceiptDetail({
 
   const label = receiptLabel(receipt);
   return (
-    <article className="receipts-detail" aria-labelledby={headingId}>
+    <article
+      className="receipts-detail"
+      data-in-dialog={inDialog || undefined}
+      aria-labelledby={inDialog ? undefined : headingId}
+      aria-label={inDialog ? label : undefined}
+    >
       <header className="receipts-detail__header">
-        <h2 id={headingId}>{label}</h2>
+        {!inDialog && <h2 id={headingId}>{label}</h2>}
         <div className="receipts-detail__file">
           <span className="receipts-muted" title={receipt.archived_path}>
             {receipt.archived_path}

@@ -205,7 +205,7 @@ describe("listOverdueInvoices", () => {
   });
 
   it("does not restate the open-invoice predicate (AC6 grep)", () => {
-    const src = readFileSync("src/core/collections.ts", "utf8");
+    const src = readFileSync("src/core/business/collections.ts", "utf8");
     expect(src).not.toMatch(/status *=== *["']sent["']/);
   });
 });

@@ -18,8 +18,8 @@ import {
   type TaxTreatment,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { BusinessReportsPage } from "../src/pages/business/BusinessReportsPage";
-import { TaxTab } from "../src/pages/business/reports/TaxTab";
+import { BusinessReportsPage } from "../src/modules/business/pages/BusinessReportsPage";
+import { TaxTab } from "../src/modules/business/pages/reports/TaxTab";
 
 const TAX_DISCLAIMER =
   "This report helps you prepare a return. It is not a tax return or tax advice. It does not cover K-1s, depreciation schedules or balance sheets.";
@@ -146,14 +146,14 @@ describe("assigning lines", () => {
 
     const needs = await screen.findByRole("table", { name: /Needs a tax line/ });
     expect(screen.getByRole("heading", { name: "Needs a tax line (2)" })).toBeTruthy();
-    expect(within(needs).getByText(/Expenses:Supplies/)).toBeTruthy();
+    expect(within(needs).getByText(/Supplies/, { selector: "td" })).toBeTruthy();
     const totals = () => screen.getByLabelText("Tax line totals").textContent;
     expect(totals()).toContain("$900.00");
     expect(totals()).toContain("$140.00");
     expect(totals()).toContain("$760.00");
 
     // The picker lists only expense lines, not income lines.
-    const picker = screen.getByLabelText("Tax line for Expenses:Supplies") as HTMLSelectElement;
+    const picker = screen.getByLabelText("Tax line for Supplies") as HTMLSelectElement;
     const optionTexts = Array.from(picker.options).map((o) => o.textContent);
     expect(optionTexts).toContain("Line 22  Supplies");
     expect(optionTexts.some((o) => o?.includes("Gross receipts"))).toBe(false);
@@ -161,7 +161,7 @@ describe("assigning lines", () => {
     await user.selectOptions(picker, "schedule_c.supplies");
     // Choosing alone saves nothing.
     expect(screen.getByRole("heading", { name: "Needs a tax line (2)" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Set line for Expenses:Supplies" }));
+    await user.click(screen.getByRole("button", { name: "Set line for Supplies" }));
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "Needs a tax line (1)" })).toBeTruthy(),
     );
@@ -177,17 +177,17 @@ describe("assigning lines", () => {
     // Another business is unaffected.
     const other = await businessTaxReport(repos, b.biz, { year: 2026, basis: "cash" });
     expect(other.lines.some((l) => l.line_key === "schedule_c.supplies")).toBe(false);
-    expect(other.unassigned.map((u) => u.label)).toContain("Expenses:Supplies");
+    expect(other.unassigned.map((u) => u.label)).toContain("Supplies");
 
     // Move it to Travel (24a), then reset it.
     await user.click(
       within(expenses).getByRole("button", { name: /Show categories for line 22 Supplies/ }),
     );
     await user.selectOptions(
-      screen.getByLabelText("Move Expenses:Supplies to another line"),
+      screen.getByLabelText("Move Supplies to another line"),
       "schedule_c.travel",
     );
-    await user.click(screen.getByRole("button", { name: "Set line to move Expenses:Supplies" }));
+    await user.click(screen.getByRole("button", { name: "Set line to move Supplies" }));
     await waitFor(() =>
       expect(
         (
@@ -199,7 +199,7 @@ describe("assigning lines", () => {
     );
     expect(totals()).toContain("$140.00");
     await user.click(screen.getByRole("button", { name: /Show categories for line 24a Travel/ }));
-    await user.click(screen.getByRole("button", { name: "Reset the line for Expenses:Supplies" }));
+    await user.click(screen.getByRole("button", { name: "Reset the line for Supplies" }));
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "Needs a tax line (2)" })).toBeTruthy(),
     );

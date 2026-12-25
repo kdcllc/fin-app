@@ -3,15 +3,175 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.47.0] - 2026-12-25
+
+### What's new
+
+- **Modules bring their own tables.** A new book starts with only what every book needs. Installing **Business**, **Privacy (data brokers)** or **Investments** on **Settings → Modules** creates that module's tables, after a safety copy of the book. **Remove** still deletes nothing, and installing again brings everything back.
+
+### Improvements
+
+- **Module updates only for installed modules.** When a future version changes a module's tables, the change runs when you open a book that has the module installed, after a safety copy. A removed module is brought up to date when you install it again.
+- **Read-only books.** fin-app also refuses to add a module's tables to a book that is open read-only.
+- **Under the hood.** Editing transactions, the TXF export, shared Outlook connections, moving categories and the commodity checks now work in books without a module's tables.
+
+### Upgrade note
+
+- Opening a book in 0.47.0 adds a small table that records which module tables the book has; nothing else in your book changes, and every module keeps its data and its installed or removed state. A safety copy is made first.
+- After that, older versions of fin-app (0.46.0 and earlier) open the book read-only and ask you to update. A new book made in 0.47.0 also opens read-only in older versions, and their module pages may show errors there.
+
+## [0.46.0] - 2026-12-25
+
+### What's new
+
+- **Install or remove modules per book.** **Settings** has a new **Modules** tab listing **Business**, **Privacy (data brokers)** and **Investments**, each with **Install** or **Remove**. A module that is not installed shows nothing in the app: no sidebar group, pages, Dashboard cards, settings page, register actions, category settings or Ask tools. **Remove** asks first and deletes nothing; install the module again and its data is back. Bills and Receipts are always present.
+- **Modules follow your book until you choose.** Until you press **Install** or **Remove**, a module counts as installed when the book already uses it (a business, a brokerage or retirement account or metal product, or a household member), so existing books look the same after the update. Your choice is saved in the book.
+- **Each module has its own settings page.** Module settings moved out of the main **Settings** page into the module's sidebar group: **Business settings**, **Investments settings** (accounts, live prices and Retirement) and **Privacy settings** (data brokers, Sightings and **Delete all Data brokers data**). On **Settings → Modules**, **Settings** next to an installed module opens its page, and links such as **Turn on in Investments settings** and **Retirement settings** go straight there.
+
+### Improvements
+
+- **Data brokers settings.** The **Turn off Data brokers** button is replaced by **Remove** on the Modules tab; **Delete all Data brokers data** is now on **Privacy settings**.
+- **Investment transactions in the register.** Duplicate stays off for buys, sells and other transactions with share or metal quantities, also when Investments is not installed; editing or deleting one without the module installed shows why it is refused.
+- **Under the hood.** The code of Business, Privacy and Investments now lives in separate modules, so each can be added or removed without touching the rest of the app.
+
+### Upgrade note
+
+- Nothing in your book changes when you open it in 0.46.0. A module you remove in 0.46.0 still shows in an older version of fin-app on the same shared book.
+
+## [0.45.0] - 2026-12-24
+
+### What's new
+
+- **A Dashboard you can arrange.** The Dashboard opens with the figures that matter at a glance: **Cash available**, **Credit cards owed**, **Spent so far** and **Income so far** compared with the same days last month, and **Overdue bills**. Below them are **Bills to pay**, **Where the money went** (your top spending categories), **Recurring bills** for the month with how many are paid, and the cards of your modules. Click **Customize** to drag widgets by their bar or use their arrows, make them wider or narrower, hide them, or **Reset to default**. Your layout is saved on this computer. A month stepper replaces the year, month and tolerance boxes; the recurring bills setup sits in a section at the bottom.
+- **Bills to pay.** The Bills Grid, Payments and the Dashboard list overdue bills of any year and bills due in the next 14 days, including recurring bills with no matching payment yet, with what is left to pay. **Open bill** or **Find payment** opens the bill (switching the grid to its year), and **Record payment** opens the payment form with the payee and amount filled in. Grid cells with an overdue bill are tinted red.
+- **Metals valued by spot + premium.** In **Edit product**, **Value by** has a third choice, **Spot + premium**: melt value plus a premium you set, in dollars per piece or a percent of melt, so the value follows the live spot price. A negative premium gives what a dealer would pay you.
+- **Check price at a dealer.** **Check price** on a metal product opens APMEX or JM Bullion's search, or the dealer link you saved for the product, in your browser. The price you type is saved with the dealer's name and date, and **Your price** shows where it came from and how old it is, marked **Old** after 7 days. fin-app never reads a dealer's site itself.
+- **Record a metal purchase from its product.** Each row under **Products** on Metals shows the pieces you hold and your latest price, with **Record purchase** (enter what you paid) and **Check price**. The header button is now **Record purchase**, and it tells you when a location or product has to be added first.
+
+### Improvements
+
+- **A shorter sidebar.** Sidebar groups open and close; Overview and Books start open, the group of the page you are on always opens, and your choice is remembered. **Help** and **Settings** stay at the bottom without scrolling.
+- **Clearer reconciled transactions.** A transaction that is reconciled in another account now shows a lock in the register, and **Delete** says right away which account it is reconciled in instead of failing after you confirm.
+- **Overdue means overdue.** On the Dashboard, a recurring bill due later this month counts as due, not overdue.
+- **The metal product dialog scrolls in one place,** with its scrollbar beside the fields instead of over them.
+
+### Upgrade note
+
+- Opening a book in 0.45.0 updates it so metal products can be valued by spot + premium and keep a dealer link, and typed prices can keep the dealer's name. Your products and prices stay as they were. An older version of fin-app opens a book updated by 0.45.0 read-only.
+
+## [0.44.0] - 2026-12-24
+
+### What's new
+
+- **Refresh the broker catalog.** **Brokers** has a **Refresh catalog** button and shows when the catalog was last updated. The button fetches the current list of registered data brokers from the California, Oregon and Texas state registries (gary23w/f-ck_data_brokers) and opens a review window: brokers that are **Added**, **Registered again**, **No longer registered**, and brokers whose mailbox or opt-out page **Changed**, each with a checkbox. Nothing is written until you click **Apply**; **Cancel** changes nothing. A changed mailbox or opt-out page of a broker you already have is never ticked for you (a broker that is registered again is ticked, with its new contacts shown), and a mailbox on another domain than the broker's site is flagged.
+- **No longer registered.** A broker that left the registries stays in the list, tagged **No longer registered**, so old letters and replies keep its name, but it gets no new letters.
+- **Nothing is dropped silently.** **Not imported** in the review window lists every registry row that was merged into another or skipped, with the reason. The hand-checked people-search sites are never changed.
+- **The refreshed catalog is saved in your book**, so a shared book shows the same list on every computer. fin-app never refreshes by itself.
+
+## [0.43.0] - 2026-12-24
+
+### Improvements
+
+- **Removal letters list your email addresses.** A first removal letter now gives the person's email addresses after their name and places, so a broker can find records kept by email. A letter still never includes a birthday, phone number, street address or ID. These letters follow the open-source project [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers).
+- **A firmer answer when a broker asks for more details.** The follow-up now declines to give more personal information, asks the broker to use the details already sent and what it already holds, and asks it to offer another way to verify by email if it truly needs one.
+- **Letters only for adults acting for themselves.** The Guardian consent choice is gone, so the app no longer writes letters for children. The Family page offers Myself, Agreed and Skipped.
+
+### Upgrade note
+
+- Opening a book in 0.43.0 updates it: anyone marked **Guardian** becomes **Skipped**, and their letters that were waiting to be sent are marked not sent ("this person is skipped"), so they never go out. Letters already sent stay as they were. Importing from data-broker-removal brings a guardian person in as Skipped, with the reason shown. An older version of fin-app opens a book updated by 0.43.0 read-only.
+
+## [0.42.1] - 2026-12-24
+
+### Improvements
+
+- **Help for the Ubuntu store copy.** A new help topic, **The Ubuntu store copy**, lists the three permissions the store copy keeps off (the password store, USB and other drives, and locking an encrypted book when the computer sleeps), how to turn each one on in App Center or a terminal, and how to update now. The message about a missing password store and the store note under **Check for updates** in **Settings** now point to this topic instead of showing the commands.
+- **Plainer store listing.** The Ubuntu store description now says what fin-app does, and leaves the commands to the help topic.
+
+## [0.42.0] - 2026-12-23
+
+### What's new
+
+- **Save to share in the sidebar.** For a shared book, the save status and **Save to share** sit at the bottom of the sidebar instead of a strip across the top of every page. Warnings that stop saving (read-only, another computer took over, a conflict, the shared folder can't be reached) still show at the top.
+- **Invoices in their own tab.** Clicking an invoice in **All invoices** opens it in its own tab, like an account register, so the list keeps its filters. The invoice's **Lines** table now ends with the total quantity and amount.
+- **Invoice numbers that follow yours.** In **Business settings → Invoices & estimates**, **Match my existing invoice numbers** works out the number pattern from your most recent invoice number and its date, and carries on counting from it. **What the tokens mean** explains each part of a pattern.
+- **Email templates as a list.** The **Email** tab lists the invoice, reminder and estimate emails. Double-click one to edit it with a preview filled with sample values, and insert placeholders with a click.
+- **Send as an Outlook alias, and test the connection.** Both Outlook connections (Business and Data brokers) can send from an alias of the signed-in account. **Test connection** checks the sign-in without sending, and **Send test email** can go to any address you type.
+- **Receipts edit in a window.** Clicking a receipt (or **Edit**) opens it over the list, so you no longer scroll past a whole year of receipts.
+- **Clearer business categories.** Business reports name categories without the leading "Expenses:". The category form and the help explain that a category counts for a business only when its **Purpose** is that business.
+- **Settings sections down the side.** Settings lists its sections on the left, so every section stays in view, Data brokers included.
+- **Sightings search more.** Sightings also search a person's other names (one search each, by name and state) and add a search worded like a people-search listing. A page on a site that is not on fin-app's broker list is shown as **Unlisted site (possible data broker)** when the search result's title and snippet name the person and read like a people-search listing. After **Search now**, **Searches sent to Tavily** lists every search with what came back, what was on broker sites and what was kept.
+- **Not this person.** A wrong sighting can be marked **Not this person**: it moves to a list under the person, later searches skip it, and **Restore** brings it back.
+- **Turn off or delete Data brokers.** **Settings → Data brokers** can turn the module off (its pages are hidden, nothing is deleted) or delete all of its data after a backup.
+- **Family addresses typed your way.** An address can be written without commas and with the state as a code or a full name, for example 42 Birch Lane Oakmere WA 99999.
+
+### Upgrade note
+
+- Your book upgrades to schema 43: it adds an optional "send as" address to the Outlook connections and a table for sightings marked Not this person; existing data is kept. Sightings now also send each person's other names to Tavily; the notice in **Settings → Data brokers** says so.
+
+## [0.41.0] - 2026-12-23
+
+### What's new
+
+- **fin-app in the Ubuntu store.** fin-app is packaged as a snap for the Snap Store, so it can be installed from the Ubuntu App Center (first on the edge channel, then stable). The `.deb`, AppImage and `.rpm` installers stay as they are.
+- **Store copies update from the store.** In a copy installed from the store, **Settings → Updates** says the store updates it; fin-app does not download updates itself there.
+- **Permissions to turn on in the store copy.** The store copy keeps sign-ins, API keys and the key of an encrypted book in your password store only after `sudo snap connect fin-app:password-manager-service`; books on USB and other drives need `sudo snap connect fin-app:removable-media`, and locking an encrypted book when the computer sleeps needs `sudo snap connect fin-app:login-session-observe`. The message about a missing password store names the first command.
+
+### Upgrade note
+
+- Nothing changes for copies installed from GitHub. A copy installed from the store keeps its own settings in `~/snap/fin-app/common`, so on first start you choose your book again; keep the book outside that folder, because removing the snap deletes it.
+
+## [0.40.0] - 2026-12-23
+
+### What's new
+
+- **Sightings (optional).** **Sightings** shows where the consenting adults in your household are listed on data broker sites. It is off until you turn it on in **Settings → Data brokers**, and it needs your own Tavily API key. Only then does fin-app send a person's name, city and state to Tavily, an outside search service, and only when you click **Search now**. Children, dependents and people marked Skipped are never searched. The key is kept in your computer's password store.
+- **Seen, Gone and Back.** Each listing is saved as its address and a label (Possible, Likely or Confirmed); the text of the pages is used to judge a match and is never kept. After a letter was sent to a broker, a Likely or Confirmed listing that two searches in a row no longer find is marked **Gone**, and **Back** if it returns. These are labels only; they change nothing else.
+- **Import from data-broker-removal.** On **Family**, **Import from data-broker-removal** reads the export folder of the standalone project and shows a full report first: the people, settings and letters it would add, and everything it leaves out with the reason. For a person already in your book you choose to keep, replace or add. The ledger's letters come in as sent letters, and importing the same folder again adds no letters twice.
+- **Replies fixes.** A reply that failed its sender check no longer counts as proof from the broker; hidden text in broker mail is handled more safely; a closing reply sorted by the local model no longer cancels a follow-up, only one the rules sorted from a proved sender; the note shown when the model fails now names **Settings → AI assistant → Ask model**.
+- **Help.** The **Data brokers** help topic explains sightings, the Tavily key and the import.
+
+### Upgrade note
+
+- Your book upgrades to schema 41: it adds tables for sightings and for imports; existing data is kept. Sightings are off until you turn them on, and nothing is sent to Tavily without a key and your confirmation of the notice.
+
+## [0.39.0] - 2026-12-23
+
+### What's new
+
+- **Replies page.** **Replies** reads your Outlook inbox for answers from data brokers when you open it and when you click **Check replies**. Each reply is sorted (done, needs more information, confirmation link, refused, no record, acknowledged, automatic reply or needs review) and tied to the letter it answers when that is clear. Only the Inbox is read, so check Junk for broker mail. Replies that could not be tied to one letter appear under **Not matched to a letter**.
+- **Confirmation links you open yourself.** When a broker asks you to confirm by link and the mail was proved to come from that broker, **Open confirmation link** shows the link's site and asks before opening it in your browser. fin-app never opens a link on its own.
+- **Follow-ups.** **Letters** lists letters that are past their answer date with no closing reply from the broker. **Send follow-ups** asks you to confirm, sends one follow-up per letter on the same thread, and respects the daily cap. A reply that was not proved to come from the broker never cancels a follow-up.
+- **Clearer messages.** Sign-in and sending problems now read as plain sentences, and a letter that may have been sent counts toward the daily cap.
+- **Help.** The **Data brokers** help topic explains replies, links, follow-ups and signing in again.
+
+### Upgrade note
+
+- Your book upgrades to schema 40: it adds a table for broker replies, lets the letter record hold follow-ups, and remembers when replies were last checked; existing letters are kept. The Data brokers sign-in asks once more, with **Sign in again**, so fin-app can read replies; a work or school Microsoft account may need Mail.Read added to the app registration. Business email is unchanged and does not read mail.
+
+## [0.38.0] - 2026-12-23
+
+### What's new
+
+- **Data brokers module.** Ask data brokers to delete your household's personal information. Add the people in your household, choose each person's consent (a person with consent none is skipped), and every registered broker with a privacy mailbox is on by default; turn any off on **Brokers**.
+- **Letters you can read first.** **Letters** shows every letter before it is sent, with the law it cites when one applies. **Send** asks you to confirm, and a daily cap (**Settings → Data brokers**, 1 to 50, default 10) limits how many go out in a day.
+- **Sent through Outlook, kept in the book.** Connect Outlook on the Letters page. Each letter is recorded, letters that failed appear under **Not sent** with **Send again**, and a letter that may already have been sent says so first.
+- **Help.** The **Data brokers** help topic explains the module. Reading replies and follow-ups are not done yet and come in a later version.
+
+### Upgrade note
+
+- Your book upgrades to schema 39; the change only adds tables. The module appears once you add a member from **Settings → Data brokers**. The book holds the module's Outlook sign-in and the members' details, so anyone who can read the book can see them and send as that account.
+
 ## [0.37.0] - 2026-12-22
 
 ### What's new
+
 - **Encrypt your book.** **Settings → Security → Encrypt this book…** turns your book into an encrypted file that only opens with your passphrase, a printed recovery key, or a key this computer remembers. The wizard checks that your passphrase is strong, has you print and confirm a recovery kit, and checks the encrypted book before it replaces the old one.
 - **Unlock and lock.** A computer that remembers the book opens it without typing. Otherwise fin-app asks for the passphrase, offers this computer's recovery copy when there is one, and after three wrong tries the recovery key. fin-app locks after 15 minutes without activity, when the screen locks and when the computer sleeps; the **Security** tab sets the time (1 to 60 minutes, or never), locks now, changes the passphrase, turns the recovery copies on or off and forgets this computer.
 - **Shared books stay shared.** An encrypted shared book opens on your other computer with the passphrase, because a small **fin-app.db.keys** file travels with it. Saving, conflict copies and closing work the same way, also while the app is locked.
 - **Help.** The **Backups and shared books** help topic explains encryption, the recovery kit and the lock.
 
 ### Upgrade note
+
 - This version does not change a plain book. Encrypting is your choice. Encrypt a shared book only after every computer that uses it runs 0.37.0 or newer; an older fin-app cannot open an encrypted book. The wizard keeps an unencrypted copy (**fin-app.db.plaintext-premigration**) and your older backups stay unencrypted; delete that copy once the encrypted book opens everywhere.
 
 ## [0.36.1] - 2026-12-22

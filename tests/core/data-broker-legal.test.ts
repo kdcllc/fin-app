@@ -4,8 +4,8 @@ import {
   STATE_LAWS,
   legalBasis,
   stateLaw,
-} from "../../src/core/data-broker-legal";
-import { parsePersonProfile, type PersonProfile } from "../../src/core/data-broker-types";
+} from "../../src/core/privacy/data-broker-legal";
+import { parsePersonProfile, type PersonProfile } from "../../src/core/privacy/data-broker-types";
 
 function person(...states: string[]): PersonProfile {
   return parsePersonProfile({
@@ -15,6 +15,14 @@ function person(...states: string[]): PersonProfile {
     addresses: states.map((s) => ({ city: "X", state: s })),
   });
 }
+
+describe("parsePersonProfile", () => {
+  it("rejects the consent guardian", () => {
+    expect(() =>
+      parsePersonProfile({ id: "p", full_name: "A B", consent: "guardian", addresses: [] }),
+    ).toThrow();
+  });
+});
 
 describe("legalBasis", () => {
   it("makes North Carolina voluntary", () => {
@@ -41,11 +49,9 @@ describe("state law table", () => {
     );
   });
 
-  it("cites no law for a no-law state, a minor or a non-resident", () => {
+  it("cites no law for a no-law state or a non-resident", () => {
     expect(stateLaw("NC", person("NC"))).toBeNull();
     expect(stateLaw("CA", person("NC"))).toBeNull();
-    const minor = { ...person("TX"), consent: "guardian" as const };
-    expect(stateLaw("TX", minor)).toBeNull();
   });
 
   it("finds a law for every listed state", () => {

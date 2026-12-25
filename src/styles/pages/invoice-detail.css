@@ -97,6 +97,15 @@
   width: 100%;
 }
 
+.invoice-detail__lines-total > * {
+  border-top: 2px solid var(--color-border);
+  font-weight: var(--font-weight-semibold);
+}
+
+.invoice-detail__lines-total > th {
+  text-align: start;
+}
+
 .invoice-detail__totals-list {
   display: grid;
   grid-template-columns: 1fr auto;

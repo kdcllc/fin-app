@@ -15,9 +15,9 @@ import {
 import { openTestDb, type TestDb } from "./support/test-db";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("../src/invoice-files", () => ({ readLogoPng: vi.fn() }));
+vi.mock("../src/modules/business/invoice-files", () => ({ readLogoPng: vi.fn() }));
 
-import { BusinessSettingsSection } from "../src/pages/settings/BusinessSettingsSection";
+import { BusinessSettingsSection } from "../src/modules/business/BusinessSettingsSection";
 import {
   DepositMatchingModulePage,
   BusinessSettingsModulePage,
@@ -722,7 +722,7 @@ describe("Categories tab inside the editor", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search categories" }), "gro{Enter}");
     expect((await getBusiness(repos, b.id))?.email).toBeNull();
     await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Business setting for Expenses:Groceries" }),
+      await screen.findByRole("combobox", { name: "Business setting for Groceries" }),
       "Always Acme",
     );
     await waitFor(async () =>

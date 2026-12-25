@@ -6,8 +6,8 @@ import {
   enabledBrokers,
   hostAllowed,
   validateCatalog,
-} from "../../src/core/data-broker-catalog";
-import { parseBroker } from "../../src/core/data-broker-types";
+} from "../../src/core/privacy/data-broker-catalog";
+import { parseBroker } from "../../src/core/privacy/data-broker-types";
 
 const A = { id: "a", name: "A", domain: "a.test", kind: "people_search" };
 const B = { id: "b", name: "B", domain: "b.test", kind: "people_search" };

@@ -17,9 +17,11 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import {
   OutlookError,
   outlookCancelConnect,
+  outlookCheckConnection,
   outlookConnect,
   outlookDisconnect,
   outlookHasSignIn,
+  outlookListMessages,
   outlookSend,
   toOutlookError,
   type OutlookMessage,
@@ -43,6 +45,46 @@ describe("outlook commands against the shared fixture", () => {
     );
     expect(out).toEqual(C.outlook_connect.result);
     expect(lastCall()).toEqual(["outlook_connect", C.outlook_connect.args]);
+  });
+
+  it("outlook_connect adds readMail only when asked, next to the fixture arguments", async () => {
+    invokeMock.mockResolvedValue(C.outlook_connect.result);
+    await outlookConnect(
+      C.outlook_connect.args.clientId,
+      C.outlook_connect.args.connectionId,
+      true,
+    );
+    expect(lastCall()).toEqual(["outlook_connect", { ...C.outlook_connect.args, readMail: true }]);
+    expect(C.outlook_connect.optionalArgs).toEqual(["readMail"]);
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(C.outlook_connect.result);
+    await outlookConnect(
+      C.outlook_connect.args.clientId,
+      C.outlook_connect.args.connectionId,
+      false,
+    );
+    expect(lastCall()).toEqual(["outlook_connect", C.outlook_connect.args]);
+  });
+
+  it("outlook_list_messages sends the fixture arguments and returns the fixture result", async () => {
+    invokeMock.mockResolvedValue(C.outlook_list_messages.result);
+    const a = C.outlook_list_messages.args;
+    const out = await outlookListMessages(a.clientId, a.connectionId, {
+      since: a.since,
+      max: a.max,
+    });
+    expect(out).toEqual(C.outlook_list_messages.result);
+    expect(lastCall()).toEqual(["outlook_list_messages", a]);
+  });
+
+  it("outlook_list_messages leaves since out when not given", async () => {
+    invokeMock.mockResolvedValue({ messages: [], more: false });
+    const a = C.outlook_list_messages.args;
+    await outlookListMessages(a.clientId, a.connectionId, { max: 5 });
+    expect(lastCall()).toEqual([
+      "outlook_list_messages",
+      { clientId: a.clientId, connectionId: a.connectionId, max: 5 },
+    ]);
   });
 
   it("outlook_cancel_connect takes no arguments", async () => {
@@ -71,6 +113,16 @@ describe("outlook commands against the shared fixture", () => {
     ]);
   });
 
+  it("outlook_check_connection sends the fixture arguments and returns the account", async () => {
+    invokeMock.mockResolvedValue(C.outlook_check_connection.result);
+    const out = await outlookCheckConnection(
+      C.outlook_check_connection.args.clientId,
+      C.outlook_check_connection.args.connectionId,
+    );
+    expect(out).toEqual(C.outlook_check_connection.result);
+    expect(lastCall()).toEqual(["outlook_check_connection", C.outlook_check_connection.args]);
+  });
+
   it("outlook_disconnect and outlook_has_sign_in send connectionId and return the fixture", async () => {
     invokeMock.mockResolvedValue(C.outlook_disconnect.result);
     await outlookDisconnect(C.outlook_disconnect.args.connectionId);
@@ -83,9 +135,9 @@ describe("outlook commands against the shared fixture", () => {
 });
 
 describe("outlook error codes against the shared fixture", () => {
-  it("the fixture lists 14 distinct codes", () => {
+  it("the fixture lists 15 distinct codes", () => {
     const codes = fixture.errors.map((e) => e.code);
-    expect(new Set(codes).size).toBe(14);
+    expect(new Set(codes).size).toBe(15);
   });
 
   for (const e of fixture.errors) {

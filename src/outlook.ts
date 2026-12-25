@@ -27,7 +27,8 @@ export type OutlookErrorCode =
   | "bad_attachment"
   | "bad_address"
   | "send_unknown"
-  | "rejected";
+  | "rejected"
+  | "needs_read_permission";
 
 const CODES: ReadonlySet<string> = new Set<OutlookErrorCode>([
   "invalid_client_id",
@@ -44,6 +45,7 @@ const CODES: ReadonlySet<string> = new Set<OutlookErrorCode>([
   "bad_address",
   "send_unknown",
   "rejected",
+  "needs_read_permission",
 ]);
 
 export class OutlookError extends Error {
@@ -88,6 +90,22 @@ export interface OutlookAccount {
   name: string | null;
 }
 
+/** One inbox message, as `outlook_list_messages` returns it (read-only). */
+export interface OutlookInboxMessage {
+  id: string;
+  internetMessageId: string | null;
+  subject: string;
+  fromAddress: string;
+  fromName: string | null;
+  /** ISO-8601 UTC. */
+  receivedAt: string;
+  bodyType: "text" | "html";
+  body: string;
+  headers: { name: string; value: string }[];
+  /** True when the body or a header value was cut to its limit. */
+  truncated: boolean;
+}
+
 export interface OutlookMessage {
   to: string[];
   cc: string[];
@@ -96,6 +114,16 @@ export interface OutlookMessage {
   body: string;
   /** Archived file paths inside the open book's invoice archive. */
   attachments: string[];
+  /** Alias to send as; `outlookSend` fills it from the connection's saved alias when left out. */
+  sendAs?: string;
+}
+
+/** Same rule as the backend's address check: one plain address. */
+export function validSendAs(value: string): boolean {
+  const a = value.trim();
+  const at = a.indexOf("@");
+  if (at < 1 || at === a.length - 1 || a.indexOf("@", at + 1) !== -1) return false;
+  return ![...a].some((c) => /[\s<>,;]/.test(c) || c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
 }
 
 /** A random id for a new connection; matches the pattern the backend checks. */
@@ -106,8 +134,16 @@ export function newConnectionId(): string {
 }
 
 /** Sign in in the system browser; resolves when the account is connected. */
-export function outlookConnect(clientId: string, connectionId: string): Promise<OutlookAccount> {
-  return call<OutlookAccount>("outlook_connect", { clientId, connectionId });
+export function outlookConnect(
+  clientId: string,
+  connectionId: string,
+  readMail?: boolean,
+): Promise<OutlookAccount> {
+  // `readMail` (Data brokers only) also asks for Mail.Read; Business sends exactly the two ids.
+  return call<OutlookAccount>(
+    "outlook_connect",
+    readMail ? { clientId, connectionId, readMail: true } : { clientId, connectionId },
+  );
 }
 
 export function outlookCancelConnect(): Promise<void> {
@@ -124,22 +160,82 @@ export async function outlookSend(
   connectionId: string,
   message: OutlookMessage,
 ): Promise<void> {
-  const send = () => call<void>("outlook_send", { clientId, connectionId, message });
+  const sendAs = message.sendAs ?? (await sendAsFor(connectionId));
+  const full = sendAs ? { ...message, sendAs } : message;
+  const send = () => call<void>("outlook_send", { clientId, connectionId, message: full });
   const repo = bookRepo;
   if (repo === null) return send();
-  await fillLocalSignIn(repo, connectionId);
+  await fillLocalSignIn(connectionId);
   try {
     await send();
   } catch (e) {
     const err = toOutlookError(e);
     if (err.code !== "sign_in_expired") throw err;
-    const shared = await repo.tokenFor(connectionId).catch(() => null);
+    const shared = await sharedToken(connectionId).catch(() => null);
     const local = await outlookExportSignIn(connectionId).catch(() => null);
     if (shared === null || shared === local) throw err;
     await outlookImportSignIn(connectionId, shared);
     await send();
   }
-  await publishSignIn(repo, connectionId);
+  await publishSignIn(connectionId);
+}
+
+/**
+ * Test the sign-in without sending anything: refreshes the token and reads the profile.
+ * Uses the same book-token sync as `outlookSend`. Resolves with the account Microsoft reports.
+ */
+export async function outlookCheckConnection(
+  clientId: string,
+  connectionId: string,
+): Promise<OutlookAccount> {
+  const check = () => call<OutlookAccount>("outlook_check_connection", { clientId, connectionId });
+  if (bookRepo === null) return check();
+  await fillLocalSignIn(connectionId);
+  let result: OutlookAccount;
+  try {
+    result = await check();
+  } catch (e) {
+    const err = toOutlookError(e);
+    if (err.code !== "sign_in_expired") throw err;
+    const shared = await sharedToken(connectionId).catch(() => null);
+    const local = await outlookExportSignIn(connectionId).catch(() => null);
+    if (shared === null || shared === local) throw err;
+    await outlookImportSignIn(connectionId, shared);
+    result = await check();
+  }
+  await publishSignIn(connectionId);
+  return result;
+}
+
+/**
+ * List inbox messages (oldest first, read-only). Uses the same book-token sync as `outlookSend`.
+ * `more` is true when the list stopped at `max` with mail left.
+ */
+export async function outlookListMessages(
+  clientId: string,
+  connectionId: string,
+  opts: { since?: string; max: number },
+): Promise<{ messages: OutlookInboxMessage[]; more: boolean }> {
+  const args: Record<string, unknown> = { clientId, connectionId, max: opts.max };
+  if (opts.since !== undefined) args.since = opts.since;
+  const list = () =>
+    call<{ messages: OutlookInboxMessage[]; more: boolean }>("outlook_list_messages", args);
+  if (bookRepo === null) return list();
+  await fillLocalSignIn(connectionId);
+  let result: { messages: OutlookInboxMessage[]; more: boolean };
+  try {
+    result = await list();
+  } catch (e) {
+    const err = toOutlookError(e);
+    if (err.code !== "sign_in_expired") throw err;
+    const shared = await sharedToken(connectionId).catch(() => null);
+    const local = await outlookExportSignIn(connectionId).catch(() => null);
+    if (shared === null || shared === local) throw err;
+    await outlookImportSignIn(connectionId, shared);
+    result = await list();
+  }
+  await publishSignIn(connectionId);
+  return result;
 }
 
 export function outlookDisconnect(connectionId: string): Promise<void> {
@@ -150,7 +246,7 @@ export function outlookDisconnect(connectionId: string): Promise<void> {
 export async function outlookHasSignIn(connectionId: string): Promise<boolean> {
   const local = await call<boolean>("outlook_has_sign_in", { connectionId });
   if (local || bookRepo === null) return local;
-  return fillLocalSignIn(bookRepo, connectionId);
+  return fillLocalSignIn(connectionId);
 }
 
 /** This computer's refresh token for the connection, to copy into the book; `null` when none. */
@@ -166,28 +262,70 @@ export function outlookImportSignIn(connectionId: string, refreshToken: string):
 // ---------------------------------------------------------------- shared through the book
 
 type OutlookRepo = Repositories["outlook"];
+type PrivacyOutlookRepo = Repositories["privacyOutlook"];
 
 let bookRepo: OutlookRepo | null = null;
+let privacyRepo: PrivacyOutlookRepo | null = null;
+let privacyAvailable: () => Promise<boolean> = () => Promise.resolve(true);
 
-/** Share Outlook through the open book from now on; `null` stops (no book open). */
-export function setOutlookBook(repo: OutlookRepo | null): void {
+/** The module's repository, or `null` when none is wired or its schema is not applied in this book. */
+async function activePrivacy(): Promise<PrivacyOutlookRepo | null> {
+  if (privacyRepo === null) return null;
+  try {
+    return (await privacyAvailable()) ? privacyRepo : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Share Outlook through the open book from now on; `null` stops (no book open). The optional
+ * second repository holds the data-brokers module's account.
+ */
+export function setOutlookBook(
+  repo: OutlookRepo | null,
+  privacy: PrivacyOutlookRepo | null = null,
+  /** Whether the module's table exists in this book; omitted means always. */
+  available: () => Promise<boolean> = () => Promise.resolve(true),
+): void {
   bookRepo = repo;
+  privacyRepo = repo === null ? null : privacy;
+  privacyAvailable = available;
+}
+
+/** The module id that has an account in the book (`privacy_outlook`). */
+const MODULE_ID = "data-brokers";
+
+/** In-memory `connections` key of a module's account. */
+export function outlookModuleKey(bookPath: string, moduleId: string): string {
+  return `${bookPath}::module:${moduleId}`;
+}
+
+/** The book's copy of a connection's token, from whichever repository holds the connection. */
+async function sharedToken(connectionId: string): Promise<string | null> {
+  const fromBusiness = bookRepo === null ? null : await bookRepo.tokenFor(connectionId);
+  if (fromBusiness !== null) return fromBusiness;
+  return (await (await activePrivacy())?.tokenFor(connectionId)) ?? null;
 }
 
 /** Copy the book's token into the password store when this computer has none. True when it can send. */
-async function fillLocalSignIn(repo: OutlookRepo, connectionId: string): Promise<boolean> {
+async function fillLocalSignIn(connectionId: string): Promise<boolean> {
   if (await call<boolean>("outlook_has_sign_in", { connectionId }).catch(() => false)) return true;
-  const shared = await repo.tokenFor(connectionId).catch(() => null);
+  const shared = await sharedToken(connectionId).catch(() => null);
   if (shared === null) return false;
   await outlookImportSignIn(connectionId, shared);
   return true;
 }
 
 /** Copy this computer's token into the book; a failure only means the book copy stays older. */
-async function publishSignIn(repo: OutlookRepo, connectionId: string): Promise<void> {
+async function publishSignIn(connectionId: string): Promise<void> {
   try {
     const token = await outlookExportSignIn(connectionId);
-    if (token !== null) await repo.setToken(connectionId, token);
+    if (token !== null) {
+      // Each repository ignores a connection that is not its own.
+      await bookRepo?.setToken(connectionId, token);
+      await (await activePrivacy())?.setToken(connectionId, token);
+    }
   } catch {
     // The send already succeeded; the next send copies it again.
   }
@@ -233,7 +371,7 @@ async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<Outl
           address: conn.address,
           name: conn.name,
         });
-        await publishSignIn(repo, conn.connectionId);
+        await publishSignIn(conn.connectionId);
       } catch {
         // A business that no longer exists, or a read-only book: leave it on this computer.
       }
@@ -246,9 +384,26 @@ async function withBook(repo: OutlookRepo, local: OutlookSettings): Promise<Outl
     (r) =>
       [
         `${prefix}${r.business_id}`,
-        { connectionId: r.connection_id, address: r.address, name: r.name },
+        {
+          connectionId: r.connection_id,
+          address: r.address,
+          name: r.name,
+          ...(r.send_as ? { sendAs: r.send_as } : {}),
+        },
       ] as [string, OutlookConnection],
   );
+  const module = (await (await activePrivacy())?.get()) ?? null;
+  if (module !== null) {
+    shared.push([
+      `${prefix}module:${MODULE_ID}`,
+      {
+        connectionId: module.connection_id,
+        address: module.address,
+        name: module.name,
+        ...(module.send_as ? { sendAs: module.send_as } : {}),
+      },
+    ]);
+  }
   return { clientId, connections: Object.fromEntries(shared) };
 }
 
@@ -274,6 +429,7 @@ function cleanConnection(value: unknown): OutlookConnection | null {
     connectionId: v.connectionId,
     address: v.address,
     name: typeof v.name === "string" && v.name !== "" ? v.name : null,
+    ...(typeof v.sendAs === "string" && v.sendAs.trim() !== "" ? { sendAs: v.sendAs.trim() } : {}),
   };
 }
 
@@ -342,6 +498,23 @@ export async function saveOutlookConnection(
 ): Promise<OutlookSettings> {
   const repo = bookRepo;
   const prefix = repo === null ? null : await bookPrefix();
+  if (repo !== null && prefix !== null && key === `${prefix}module:${MODULE_ID}`) {
+    // The module's account lives in `privacy_outlook`; it is never parsed as a business id.
+    const privacy = await activePrivacy();
+    if (privacy === null) throw new Error("module Outlook connection is not available");
+    const clean = connection === null ? null : cleanConnection(connection);
+    if (connection !== null && clean === null) throw new Error("invalid Outlook connection");
+    if (clean === null) await privacy.remove();
+    else {
+      await privacy.upsert({
+        connection_id: clean.connectionId,
+        address: clean.address,
+        name: clean.name,
+      });
+      await publishSignIn(clean.connectionId);
+    }
+    return loadOutlookSettings();
+  }
   if (repo !== null && prefix !== null && key.startsWith(prefix)) {
     const businessId = Number(key.slice(prefix.length));
     if (Number.isInteger(businessId)) {
@@ -355,7 +528,7 @@ export async function saveOutlookConnection(
           address: clean.address,
           name: clean.name,
         });
-        await publishSignIn(repo, clean.connectionId);
+        await publishSignIn(clean.connectionId);
       }
     }
   }
@@ -378,6 +551,66 @@ export async function saveOutlookConnection(
   return loadOutlookSettings();
 }
 
+/** The saved alias of a connection (book or this computer), or `null`. Never throws. */
+export async function sendAsFor(connectionId: string): Promise<string | null> {
+  try {
+    if (bookRepo !== null) {
+      const rows = await bookRepo.list();
+      const hit = rows.find((r) => r.connection_id === connectionId);
+      if (hit) return hit.send_as;
+      const module = (await (await activePrivacy())?.get()) ?? null;
+      if (module?.connection_id === connectionId) return module.send_as;
+      return null;
+    }
+    const local = await loadLocalOutlookSettings();
+    const found = Object.values(local.connections).find((c) => c.connectionId === connectionId);
+    return found?.sendAs ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Save (or clear, with a blank value) the alias to send as for the account under `key`.
+ * Rejects when the value is not one plain address or no account is saved under `key`.
+ */
+export async function setOutlookSendAs(key: string, sendAs: string): Promise<OutlookSettings> {
+  const value = sendAs.trim();
+  if (value !== "" && !validSendAs(value)) throw new Error("That is not a valid email address.");
+  const repo = bookRepo;
+  const prefix = repo === null ? null : await bookPrefix();
+  if (repo !== null && prefix !== null && key === `${prefix}module:${MODULE_ID}`) {
+    const privacy = await activePrivacy();
+    if (privacy === null) throw new Error("module Outlook connection is not available");
+    await privacy.setSendAs(value === "" ? null : value);
+    return loadOutlookSettings();
+  }
+  if (repo !== null && prefix !== null && key.startsWith(prefix)) {
+    const businessId = Number(key.slice(prefix.length));
+    if (Number.isInteger(businessId)) {
+      await repo.setSendAs(businessId, value === "" ? null : value);
+      return loadOutlookSettings();
+    }
+  }
+  await change((current) => {
+    const conn = current.connections[key];
+    if (!conn) throw new Error("No Outlook account is connected.");
+    const rest: OutlookConnection = {
+      connectionId: conn.connectionId,
+      address: conn.address,
+      name: conn.name,
+    };
+    return {
+      ...current,
+      connections: {
+        ...current.connections,
+        [key]: value === "" ? rest : { ...rest, sendAs: value },
+      },
+    };
+  });
+  return loadOutlookSettings();
+}
+
 /** Set (or clear with `null`) the application (client) id, in the book too when one is open. */
 export async function setOutlookClientId(clientId: string | null): Promise<OutlookSettings> {
   const next = clientId !== null && clientId.trim() !== "" ? clientId.trim() : null;
@@ -387,4 +620,47 @@ export async function setOutlookClientId(clientId: string | null): Promise<Outlo
     await change((current) => ({ ...current, clientId: next }));
   }
   return loadOutlookSettings();
+}
+
+// ---------------------------------------------------------------- connecting
+
+/** An account that was signed in and saved. */
+export interface ConnectedAccount {
+  address: string;
+  connectionId: string;
+}
+
+/**
+ * Sign in and remember the account under `key`. The old sign-in is removed only after the save
+ * succeeded; when the save fails or `isGone()` says the screen left, the new sign-in is removed.
+ * Resolves `null` when the screen is gone. Rejects with the `OutlookError` or the save error.
+ */
+export async function connectOutlookAccount(args: {
+  clientId: string;
+  key: string;
+  oldConnectionId: string | null;
+  isGone: () => boolean;
+  /** Also ask to read the inbox (the Data brokers connection only). */
+  readMail?: boolean;
+}): Promise<ConnectedAccount | null> {
+  const connectionId = newConnectionId();
+  const account = await outlookConnect(args.clientId, connectionId, args.readMail);
+  if (args.isGone()) {
+    await outlookDisconnect(connectionId).catch(() => undefined);
+    return null;
+  }
+  try {
+    await saveOutlookConnection(args.key, {
+      connectionId,
+      address: account.address,
+      name: account.name,
+    });
+  } catch (e) {
+    await outlookDisconnect(connectionId).catch(() => undefined);
+    throw e;
+  }
+  if (args.oldConnectionId !== null && args.oldConnectionId !== connectionId) {
+    await outlookDisconnect(args.oldConnectionId).catch(() => undefined);
+  }
+  return { address: account.address, connectionId };
 }

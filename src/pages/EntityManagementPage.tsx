@@ -49,11 +49,11 @@ import { AccountDetailsDialog, type AccountDetailsTarget } from "./accounts/Acco
 import { CloseAccountDialog } from "./accounts/CloseAccountDialog";
 import { useBookReadOnly } from "../book-access";
 import { useAccountChangeSync } from "../account-changes";
-import { INSTALLED_MODULES } from "../modules/installed";
+import { BUILT_IN_MODULES } from "../modules/built-in";
 import { categorySettings, categoryTab } from "../modules/registry";
 import type { CategoryGrouping, OpenPage } from "../modules/types";
 import { useCategoryMerge } from "./categories/useCategoryMerge";
-import { useActiveModules } from "../modules/use-active-modules";
+import { useInstalledModules } from "../modules/use-installed-modules";
 
 const ACCOUNT_PARENT_TYPES = ["ASSET", "LIABILITY"] as const;
 
@@ -117,14 +117,14 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
   const [status, setStatus] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<EntityKind>("payee");
   const readOnly = useBookReadOnly();
-  const { activeIds } = useActiveModules(repos);
+  const { installedIds } = useInstalledModules(repos);
   const activeSettings = useMemo(
-    () => categorySettings(INSTALLED_MODULES.filter((m) => activeIds.has(m.id))),
-    [activeIds],
+    () => categorySettings(BUILT_IN_MODULES.filter((m) => installedIds.has(m.id))),
+    [installedIds],
   );
   const moduleTab = useMemo(
-    () => categoryTab(INSTALLED_MODULES.filter((m) => activeIds.has(m.id))),
-    [activeIds],
+    () => categoryTab(BUILT_IN_MODULES.filter((m) => installedIds.has(m.id))),
+    [installedIds],
   );
   const [grouping, setGrouping] = useState<{ tab: unknown; value: CategoryGrouping } | null>(null);
   const [groupingFailed, setGroupingFailed] = useState(false);

@@ -19,9 +19,9 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { InvoicesPage } from "../src/pages/business/InvoicesPage";
-import { EstimatesPage } from "../src/pages/business/EstimatesPage";
-import { OutlookConnection } from "../src/pages/business/settings/OutlookConnection";
+import { InvoicesPage } from "../src/modules/business/pages/InvoicesPage";
+import { EstimatesPage } from "../src/modules/business/pages/EstimatesPage";
+import { OutlookConnection } from "../src/modules/business/pages/settings/OutlookConnection";
 
 const h = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
@@ -52,11 +52,13 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 vi.mock("../src/settings", () => ({
   loadSettings: async () => ({ bookPath: "/books/fin-app.db" }),
 }));
-vi.mock("../src/invoice-files", () => h.bridge);
+vi.mock("../src/modules/business/invoice-files", () => h.bridge);
 vi.mock("@tauri-apps/plugin-opener", () => h.opener);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("../src/pages/business/TrackerImportWizard", () => ({ TrackerImportWizard: () => null }));
-vi.mock("../src/pages/business/InvoiceXlsxImportWizard", () => ({
+vi.mock("../src/modules/business/pages/TrackerImportWizard", () => ({
+  TrackerImportWizard: () => null,
+}));
+vi.mock("../src/modules/business/pages/InvoiceXlsxImportWizard", () => ({
   InvoiceXlsxImportWizard: () => null,
 }));
 

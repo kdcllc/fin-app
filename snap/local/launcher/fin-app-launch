@@ -1,0 +1,6 @@
+#!/bin/sh
+# Keep app data in the folder all snap revisions share. The default folder is copied for each
+# revision, so the absolute book paths fin-app saves would point at an old copy after an update.
+export XDG_DATA_HOME="$SNAP_USER_COMMON/.local/share"
+mkdir -p "$XDG_DATA_HOME"
+exec "$SNAP/usr/bin/fin-app" "$@"

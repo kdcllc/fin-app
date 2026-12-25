@@ -28,8 +28,10 @@ use crate::book_crypto::{BookCryptoError, BookKeyState, CryptoErrorKind, Dek};
 use crate::shared_types::{BookKind, BookOptions};
 
 /// All schema migrations in order: (`user_version` after applying, SQL).
-/// Every future schema change is appended here as a new version — never edit
-/// an already-shipped migration file.
+/// Every future core schema change is appended here as a new version, and
+/// `migrations/baseline/core.sql` is updated to match (the baseline-equivalence
+/// tests check this); never edit an already-shipped migration file. A module's
+/// tables change only through its own folder (see `module_schema.rs`).
 /// App-owned tables used for fresh-book detection (see pre-migration backup hook).
 pub(crate) const APP_TABLES: &[&str] = &[
     "accounts",
@@ -122,6 +124,30 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (37, include_str!("../migrations/0037_retirement.sql")),
     (38, include_str!("../migrations/0038_metal_products.sql")),
+    (39, include_str!("../migrations/0039_data_brokers.sql")),
+    (
+        40,
+        include_str!("../migrations/0040_data_broker_replies.sql"),
+    ),
+    (
+        41,
+        include_str!("../migrations/0041_data_broker_sightings.sql"),
+    ),
+    (42, include_str!("../migrations/0042_outlook_send_as.sql")),
+    (
+        43,
+        include_str!("../migrations/0043_privacy_sighting_dismissals.sql"),
+    ),
+    (
+        44,
+        include_str!("../migrations/0044_privacy_members_no_guardian.sql"),
+    ),
+    (45, include_str!("../migrations/0045_privacy_catalog.sql")),
+    (
+        46,
+        include_str!("../migrations/0046_metal_premium_and_dealer.sql"),
+    ),
+    (47, include_str!("../migrations/0047_module_schema.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -182,6 +208,8 @@ pub enum BackendError {
     BookLocked,
     /// The book needs a newer fin-app (the value is the version required).
     AppTooOld(String),
+    /// A module schema was requested on a read-only book.
+    ModuleBookReadOnly,
 }
 
 impl fmt::Display for BackendError {
@@ -244,6 +272,12 @@ impl fmt::Display for BackendError {
             ),
             Self::BookLocked => write!(f, "book is encrypted and locked"),
             Self::AppTooOld(version) => write!(f, "this book needs fin-app {version} or newer"),
+            Self::ModuleBookReadOnly => {
+                write!(
+                    f,
+                    "This book is read-only, so the module can't be installed."
+                )
+            }
         }
     }
 }
@@ -442,10 +476,19 @@ fn effective_read_only(
     _kind: &BookKind,
     requested: Option<String>,
 ) -> Result<Option<String>, BackendError> {
-    if user_version(conn)? > latest_migration_version() {
+    if book_is_newer(conn)? {
         return Ok(Some(NEWER_BOOK_REASON.to_string()));
     }
     Ok(requested)
+}
+
+/// True when the book was saved by a newer fin-app: a higher `user_version`, or a
+/// `module_schema` row naming an unknown module or a newer module version.
+fn book_is_newer(conn: &Connection) -> Result<bool, BackendError> {
+    if user_version(conn)? > latest_migration_version() {
+        return Ok(true);
+    }
+    crate::module_schema::has_newer_module_rows(conn, crate::module_schema::registry())
 }
 
 fn set_query_only(conn: &Connection, on: bool) -> Result<(), BackendError> {
@@ -465,7 +508,13 @@ fn open_book_slot(
 ) -> Result<(), BackendError> {
     crate::materialize_book_file(&book_path).map_err(BackendError::Io)?;
     remove_stale_migration_temp(&book_path);
-    let (conn, migrated) = open_book_connection_with(&book_path, &kind, &backups_dir, key)?;
+    let (conn, migrated) = open_book_connection_with(
+        &book_path,
+        &kind,
+        &backups_dir,
+        key,
+        requested_read_only.is_some(),
+    )?;
     let read_only = effective_read_only(&conn, &kind, requested_read_only)?;
     if read_only.is_some() {
         set_query_only(&conn, true)?;
@@ -781,6 +830,7 @@ fn open_book_connection_with(
     kind: &BookKind,
     backups_dir: &Path,
     key: Option<&Dek>,
+    requested_read_only: bool,
 ) -> Result<(Connection, bool), BackendError> {
     #[cfg(test)]
     if FORCE_OPEN_BOOK_CONNECTION_FAILURE.with(|flag| {
@@ -813,14 +863,90 @@ fn open_book_connection_with(
     // check has shown the book is not newer than this build: a book saved by a
     // newer fin-app is opened without touching its bytes (it is forced
     // read-only afterwards by `effective_read_only`).
-    if user_version(&conn)? <= latest_migration_version() {
+    if !book_is_newer(&conn)? {
         conn.pragma_update(None, "journal_mode", "WAL")?;
     }
     conn.pragma_update(None, "synchronous", "NORMAL")?;
 
-    let migrated = maybe_backup_before_migration(&conn, path, kind, backups_dir)?;
+    let mut migrated = maybe_backup_before_migration(&conn, path, kind, backups_dir)?;
     run_migrations(&mut conn)?;
+    if !requested_read_only
+        && run_open_module_migrations(&mut conn, path, kind, backups_dir, migrated)?
+    {
+        migrated = true;
+    }
     Ok((conn, migrated))
+}
+
+/// Bring installed modules up to date on open. Returns true when any module
+/// schema changed. The safety backup is taken first (unless the core migration
+/// backup already predates this open's writes) and for any book that is not fresh.
+fn run_open_module_migrations(
+    conn: &mut Connection,
+    path: &Path,
+    kind: &BookKind,
+    backups_dir: &Path,
+    already_backed_up: bool,
+) -> Result<bool, BackendError> {
+    let registry = crate::module_schema::registry();
+    let modules = crate::module_schema::modules_to_apply_on_open(conn, registry)?;
+    if modules.is_empty() {
+        return Ok(false);
+    }
+    if !already_backed_up && !is_fresh_book(conn)? {
+        backup_open_book(
+            kind,
+            path,
+            backups_dir,
+            crate::backup::DEFAULT_RETENTION,
+            conn,
+        )?;
+    }
+    for id in modules {
+        crate::module_schema::apply_module(conn, id, registry)?;
+    }
+    Ok(true)
+}
+
+/// Apply a module's schema to the open book (install, or catch a removed module
+/// up on reinstall). Takes the safety backup first unless the book is fresh.
+pub(crate) fn apply_module_schema_impl(
+    state: &OpenBookState,
+    module_id: &str,
+) -> Result<(), BackendError> {
+    let registry = crate::module_schema::registry();
+    let mut guard = lock_book(state);
+    let book = guard.as_mut().ok_or(BackendError::NoBookOpen)?;
+    if !registry.iter().any(|(id, _)| *id == module_id) {
+        return Err(BackendError::Sqlite(format!("unknown module: {module_id}")));
+    }
+    if book.read_only.is_some() {
+        return Err(BackendError::ModuleBookReadOnly);
+    }
+    if !crate::module_schema::is_pending(&book.conn, module_id, registry)? {
+        return Ok(());
+    }
+    if !is_fresh_book(&book.conn)? {
+        backup_open_book(
+            &book.kind,
+            &book.path,
+            &book.backups_dir,
+            crate::backup::DEFAULT_RETENTION,
+            &book.conn,
+        )?;
+    }
+    crate::module_schema::apply_module(&mut book.conn, module_id, registry)?;
+    book.dirty = true;
+    Ok(())
+}
+
+/// Apply a module's schema to the open book (see [`apply_module_schema_impl`]).
+#[tauri::command(async)]
+pub fn apply_module_schema(
+    state: State<'_, OpenBookState>,
+    module_id: String,
+) -> Result<(), BackendError> {
+    apply_module_schema_impl(&state, &module_id)
 }
 
 pub(crate) fn latest_migration_version() -> i64 {
@@ -940,7 +1066,8 @@ fn reopen_book(
     dirty: bool,
     key: Option<&Dek>,
 ) -> Result<Book, BackendError> {
-    let (conn, _migrated) = open_book_connection_with(path, kind, backups_dir, key)?;
+    let (conn, _migrated) =
+        open_book_connection_with(path, kind, backups_dir, key, read_only.is_some())?;
     let read_only = effective_read_only(&conn, kind, read_only.clone())?;
     if read_only.is_some() {
         set_query_only(&conn, true)?;
@@ -1201,6 +1328,11 @@ fn assert_not_legacy_book(conn: &Connection, path: &Path) -> Result<(), BackendE
 /// Apply every shipped migration whose version is greater than the file's
 /// current `PRAGMA user_version`. See [`apply_migrations`].
 fn run_migrations(conn: &mut Connection) -> Result<(), BackendError> {
+    // A brand-new book starts from the core baseline (no module tables); an
+    // existing book climbs the legacy chain.
+    if user_version(conn)? == 0 {
+        return crate::module_schema::apply_core_baseline(conn, latest_migration_version());
+    }
     apply_migrations(conn, MIGRATIONS)
 }
 
@@ -1214,7 +1346,10 @@ fn run_migrations(conn: &mut Connection) -> Result<(), BackendError> {
 /// pass `PRAGMA foreign_key_check` before its transaction commits; any
 /// violation rolls that migration back. Foreign keys are restored ON on every
 /// exit path.
-fn apply_migrations(conn: &mut Connection, migrations: &[(i64, &str)]) -> Result<(), BackendError> {
+pub(crate) fn apply_migrations(
+    conn: &mut Connection,
+    migrations: &[(i64, &str)],
+) -> Result<(), BackendError> {
     let current = user_version(conn)?;
     if migrations.iter().all(|(version, _)| *version <= current) {
         return Ok(());
@@ -1255,7 +1390,7 @@ fn apply_pending_migrations(
 
 /// Rows reported by `PRAGMA foreign_key_check`, as `table(rowid)->parent`
 /// (at most 10, enough to name the culprit).
-fn foreign_key_violations(conn: &Connection) -> Result<Vec<String>, BackendError> {
+pub(crate) fn foreign_key_violations(conn: &Connection) -> Result<Vec<String>, BackendError> {
     let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
     let rows = stmt.query_map([], |row| {
         let table: String = row.get(0)?;
@@ -1452,7 +1587,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0038).
+    /// Tables after all shipped migrations (0001–0047), a legacy-path book.
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1509,12 +1644,24 @@ mod tests {
         "lot_assignments",
         "lots",
         "metal_products",
+        "module_schema",
         "outlook_connections",
         "outlook_settings",
         "payee_aliases",
         "payees",
         "pdf_layouts",
         "prices",
+        "privacy_catalog_brokers",
+        "privacy_catalog_refreshes",
+        "privacy_imports",
+        "privacy_letters",
+        "privacy_members",
+        "privacy_outlook",
+        "privacy_replies",
+        "privacy_searches",
+        "privacy_settings",
+        "privacy_sighting_dismissals",
+        "privacy_sightings",
         "quickbooks_import_accounts",
         "quickbooks_import_txns",
         "quickbooks_imports",
@@ -1628,8 +1775,12 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 38, "latest migration should be version 38");
-        assert_eq!(table_names(&conn), EXPECTED_TABLES);
+        assert_eq!(LATEST_VERSION, 47, "latest migration should be version 47");
+        assert_eq!(
+            table_names(&conn),
+            crate::module_schema::tests::core_tables(),
+            "a new book holds core tables only"
+        );
         assert!(
             index_names(&conn).contains(&"idx_splits_account_id".to_string()),
             "splits.account_id index should exist after migration 9"
@@ -1645,7 +1796,10 @@ mod tests {
         let _state = open_session(&book.path_str());
         let conn = inspect(&book.path);
         assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
-        assert_eq!(table_names(&conn), EXPECTED_TABLES);
+        assert_eq!(
+            table_names(&conn),
+            crate::module_schema::tests::core_tables()
+        );
     }
 
     #[test]
@@ -2748,6 +2902,7 @@ mod tests {
     fn migration_37_seeds_contribution_limits_and_adds_retirement_tag_tables() {
         let book = TempBook::new("retirement37");
         let state = open_session(&book.path_str());
+        apply_module_schema_impl(&state, "investments").unwrap();
 
         assert_eq!(count(&state, "contribution_limits"), 38);
         let conn = inspect(&book.path);
@@ -2796,6 +2951,7 @@ mod tests {
     fn migration_38_adds_metal_products_with_checks() {
         let book = TempBook::new("metals38");
         let state = open_session(&book.path_str());
+        apply_module_schema_impl(&state, "investments").unwrap();
 
         assert_eq!(count(&state, "metal_products"), 0);
         let conn = inspect(&book.path);
@@ -2829,6 +2985,661 @@ mod tests {
             )
             .unwrap();
         assert_eq!(value_by, "melt");
+    }
+
+    #[test]
+    fn migration_46_adds_metal_premium_and_dealer_and_keeps_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..45]).unwrap();
+        // Invented sample rows written before the migration.
+        conn.execute_batch(
+            "INSERT INTO commodities (id, kind, symbol, name) VALUES
+               (700, 'metal', 'SGC1', 'Sample Gold Coin 1 oz'),
+               (701, 'metal', 'SSB10', 'Sample Silver Bar 10 oz');
+             INSERT INTO metal_products
+               (commodity_id, metal, form, fineness_ppm, weight_unit, fine_weight, value_by, year)
+               VALUES (700, 'gold', 'coin', 916700, 'troy_oz', 1000000, 'price', 2021),
+                      (701, 'silver', 'bar', 999000, 'troy_oz', 10000000, 'melt', NULL);
+             INSERT INTO prices (commodity_id, date, price, source)
+               VALUES (700, '2026-03-01', 123456, 'manual');",
+        )
+        .unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
+        assert!(index_names(&conn).contains(&"idx_metal_products_metal".to_string()));
+
+        let kept: Vec<(i64, String, Option<i64>)> = conn
+            .prepare(
+                "SELECT commodity_id, value_by, year FROM metal_products ORDER BY commodity_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            kept,
+            vec![
+                (700, "price".to_string(), Some(2021)),
+                (701, "melt".to_string(), None)
+            ]
+        );
+        let dealer: Option<String> = conn
+            .query_row(
+                "SELECT dealer FROM prices WHERE commodity_id = 700",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dealer, None);
+
+        let set = |sql: &str| conn.execute(sql, []);
+        // Premium needs a kind and an amount, in range for its kind.
+        assert!(
+            set("UPDATE metal_products SET value_by = 'premium' WHERE commodity_id = 701").is_err()
+        );
+        assert!(
+            set("UPDATE metal_products SET premium_kind = 'percent' WHERE commodity_id = 701")
+                .is_err()
+        );
+        assert!(set("UPDATE metal_products SET premium_kind = 'percent', premium_amount = 100001 WHERE commodity_id = 701").is_err());
+        assert!(set("UPDATE metal_products SET premium_kind = 'bogus', premium_amount = 5 WHERE commodity_id = 701").is_err());
+        set("UPDATE metal_products SET value_by = 'premium', premium_kind = 'percent', premium_amount = 450 WHERE commodity_id = 701").unwrap();
+        set("UPDATE metal_products SET value_by = 'premium', premium_kind = 'per_piece', premium_amount = -2500 WHERE commodity_id = 700").unwrap();
+        // Dealer links are https only.
+        assert!(set("UPDATE metal_products SET price_url = 'http://dealer.example/p' WHERE commodity_id = 700").is_err());
+        set("UPDATE metal_products SET price_url = 'https://dealer.example/p/1' WHERE commodity_id = 700").unwrap();
+        // A price may name its dealer, at most 60 characters.
+        set("UPDATE prices SET dealer = 'Sample Dealer' WHERE commodity_id = 700").unwrap();
+        assert!(set(&format!(
+            "UPDATE prices SET dealer = '{}' WHERE commodity_id = 700",
+            "x".repeat(61)
+        ))
+        .is_err());
+
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    #[test]
+    fn migration_39_adds_data_broker_tables() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
+        let tables = table_names(&conn);
+        for t in [
+            "privacy_members",
+            "privacy_settings",
+            "privacy_letters",
+            "privacy_outlook",
+        ] {
+            assert!(tables.contains(&t.to_string()), "missing table {t}");
+        }
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    #[test]
+    fn migration_39_keeps_every_existing_row() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..38]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 38);
+        conn.execute_batch(
+            "INSERT INTO commodities (id, kind, symbol, name)
+                 VALUES (7, 'stock', 'ABCD', 'Abcd Corp');
+             INSERT INTO prices (id, commodity_id, date, price, source, fetched_at)
+                 VALUES (21, 7, '2026-12-01', 12500000, 'manual', NULL);",
+        )
+        .unwrap();
+        let snapshot = |c: &Connection| -> (i64, i64, i64) {
+            (
+                c.query_row("SELECT count(*) FROM commodities", [], |r| r.get(0))
+                    .unwrap(),
+                c.query_row("SELECT count(*) FROM prices", [], |r| r.get(0))
+                    .unwrap(),
+                c.query_row("SELECT price FROM prices WHERE id = 21", [], |r| r.get(0))
+                    .unwrap(),
+            )
+        };
+        let before = snapshot(&conn);
+        apply_migrations(&mut conn, &MIGRATIONS[38..39]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 39);
+        assert_eq!(snapshot(&conn), before);
+    }
+
+    #[test]
+    fn migration_39_constraints_refuse_bad_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..39]).unwrap();
+        let member = |consent: &str| {
+            conn.execute(
+                &format!("INSERT INTO privacy_members (full_name, consent) VALUES ('Sample Person', '{consent}')"),
+                [],
+            )
+        };
+        assert!(member("maybe").is_err());
+        member("self").unwrap();
+
+        let settings = |id: i64, cap: i64| {
+            conn.execute(
+                &format!("INSERT INTO privacy_settings (id, daily_cap) VALUES ({id}, {cap})"),
+                [],
+            )
+        };
+        assert!(settings(1, 0).is_err());
+        assert!(settings(1, 51).is_err());
+        settings(1, 10).unwrap();
+        assert!(settings(1, 10).is_err());
+        assert!(settings(2, 10).is_err());
+        let (intro_cap, default_on): (i64, i64) = conn
+            .query_row(
+                "SELECT daily_cap, include_default_off FROM privacy_settings",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((intro_cap, default_on), (10, 1));
+        assert!(conn
+            .execute("UPDATE privacy_settings SET residence_state = 'ca'", [])
+            .is_err());
+
+        let outlook = |id: i64, cid: &str| {
+            conn.execute(
+                &format!("INSERT INTO privacy_outlook (id, connection_id, address) VALUES ({id}, '{cid}', 'sample@example.test')"),
+                [],
+            )
+        };
+        outlook(1, "c1").unwrap();
+        assert!(outlook(1, "c2").is_err());
+        assert!(outlook(2, "c2").is_err());
+
+        let letter = |kind: &str| {
+            conn.execute(
+                &format!("INSERT INTO privacy_letters (member_id, broker_id, kind, recipient, subject, legal_basis, state)
+                 VALUES (1, 'sample-broker', '{kind}', 'privacy@example.test', 'Subject', 'ccpa', 'queued')"),
+                [],
+            )
+        };
+        assert!(letter("reminder").is_err());
+        letter("direct").unwrap();
+        assert!(letter("direct").is_err());
+        assert!(conn
+            .execute("DELETE FROM privacy_members WHERE id = 1", [])
+            .is_err());
+    }
+
+    fn letter_sql(kind: &str) -> String {
+        format!("INSERT INTO privacy_letters (member_id, broker_id, kind, recipient, subject, legal_basis, state)
+             VALUES (1, 'sample-broker', '{kind}', 'privacy@example.test', 'Subject', 'ccpa', 'queued')")
+    }
+
+    #[test]
+    fn migration_40_upgrades_a_39_book_keeping_letters() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..39]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO privacy_members (id, full_name, consent) VALUES (1, 'Sample Person', 'self');
+             INSERT INTO privacy_settings (id) VALUES (1);",
+        )
+        .unwrap();
+        conn.execute(&letter_sql("direct"), []).unwrap();
+        conn.execute(
+            "UPDATE privacy_letters SET state = 'sent', sent_at = '2026-01-02T03:04:05Z', due_at = '2026-02-01T00:00:00Z', message_id = 'm-1', law_state = 'CA'",
+            [],
+        )
+        .unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[39..40]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 40);
+        let row: (i64, String, String, String, String, String) = conn
+            .query_row(
+                "SELECT member_id, broker_id, kind, state, due_at, message_id FROM privacy_letters",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                1,
+                "sample-broker".into(),
+                "direct".into(),
+                "sent".into(),
+                "2026-02-01T00:00:00Z".into(),
+                "m-1".into()
+            )
+        );
+        let checked: Option<String> = conn
+            .query_row("SELECT replies_checked_at FROM privacy_settings", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(checked.is_none());
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    #[test]
+    fn migration_40_letter_kinds_and_uniqueness() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        conn.execute(
+            "INSERT INTO privacy_members (full_name, consent) VALUES ('Sample Person', 'self')",
+            [],
+        )
+        .unwrap();
+        assert!(conn.execute(&letter_sql("other"), []).is_err());
+        conn.execute(&letter_sql("direct"), []).unwrap();
+        conn.execute(&letter_sql("reminder"), []).unwrap();
+        assert!(conn.execute(&letter_sql("reminder"), []).is_err());
+        assert!(conn
+            .execute("DELETE FROM privacy_members WHERE id = 1", [])
+            .is_err());
+    }
+
+    fn reply_sql(
+        key: &str,
+        category: &str,
+        decided_by: &str,
+        excerpt_len: usize,
+        letter: &str,
+    ) -> String {
+        format!(
+            "INSERT INTO privacy_replies (message_key, letter_id, received_at, sender, subject, category, decided_by, authenticated, excerpt)
+             VALUES ('{key}', {letter}, '2026-01-02T03:04:05Z', 'privacy@example.test', 'Re: Subject', '{category}', '{decided_by}', 1, '{}')",
+            "x".repeat(excerpt_len)
+        )
+    }
+
+    #[test]
+    fn migration_40_reply_checks_and_letter_delete() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        conn.execute("INSERT INTO privacy_members (id, full_name, consent) VALUES (1, 'Sample Person', 'self')", [])
+            .unwrap();
+        conn.execute(&letter_sql("direct"), []).unwrap();
+        assert!(conn
+            .execute(&reply_sql("k1", "bogus", "rules", 5, "NULL"), [])
+            .is_err());
+        assert!(conn
+            .execute(&reply_sql("k1", "done", "bogus", 5, "NULL"), [])
+            .is_err());
+        assert!(conn
+            .execute(&reply_sql("k1", "done", "rules", 2001, "NULL"), [])
+            .is_err());
+        conn.execute(&reply_sql("k1", "done", "rules", 2000, "1"), [])
+            .unwrap();
+        assert!(conn
+            .execute(&reply_sql("k1", "done", "rules", 5, "NULL"), [])
+            .is_err());
+        conn.execute("DELETE FROM privacy_letters WHERE id = 1", [])
+            .unwrap();
+        let letter: Option<i64> = conn
+            .query_row(
+                "SELECT letter_id FROM privacy_replies WHERE message_key = 'k1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(letter.is_none());
+    }
+
+    fn conn_at_40() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..40]).unwrap();
+        conn
+    }
+
+    #[test]
+    fn migration_41_upgrades_a_40_book_keeping_letters_replies_and_settings() {
+        let mut conn = conn_at_40();
+        conn.execute_batch(
+            "INSERT INTO privacy_members (id, full_name, consent) VALUES (1, 'Sample Person', 'self');
+             INSERT INTO privacy_settings (id, daily_cap, replies_checked_at) VALUES (1, 7, '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+        conn.execute(&letter_sql("direct"), []).unwrap();
+        conn.execute(
+            "INSERT INTO privacy_replies (message_key, letter_id, received_at, sender, subject, category, decided_by, authenticated, excerpt)
+             VALUES ('k1', 1, '2026-01-02T00:00:00Z', 'a@example.test', 'S', 'done', 'rules', 1, 'x')",
+            [],
+        )
+        .unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[40..41]).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 41);
+        let (cap, checked, enabled, notice): (i64, String, i64, Option<String>) = conn
+            .query_row(
+                "SELECT daily_cap, replies_checked_at, sightings_enabled, sightings_notice_at FROM privacy_settings",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (cap, checked.as_str(), enabled),
+            (7, "2026-01-01T00:00:00Z", 0)
+        );
+        assert!(notice.is_none());
+        let (broker, closed, imported): (String, Option<String>, i64) = conn
+            .query_row(
+                "SELECT broker_id, closed_at, imported FROM privacy_letters",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(broker, "sample-broker");
+        assert!(closed.is_none());
+        assert_eq!(imported, 0);
+        let replies: i64 = conn
+            .query_row("SELECT count(*) FROM privacy_replies", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(replies, 1);
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    #[test]
+    fn migration_42_adds_nullable_send_as_to_both_outlook_tables() {
+        let conn = conn_at_41();
+        conn.execute_batch(
+            "INSERT INTO businesses (id, name) VALUES (1, 'Acme Test');
+             INSERT INTO outlook_connections (business_id, connection_id, address)
+               VALUES (1, 'conn-test-0001', 'a@example.test');
+             INSERT INTO privacy_outlook (id, connection_id, address)
+               VALUES (1, 'conn-test-0002', 'b@example.test');",
+        )
+        .unwrap();
+        for t in ["outlook_connections", "privacy_outlook"] {
+            let v: Option<String> = conn
+                .query_row(&format!("SELECT send_as FROM {t}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(v, None, "{t}");
+        }
+    }
+
+    #[test]
+    fn migration_43_adds_sighting_dismissals_keyed_by_member_and_url() {
+        let conn = conn_at_41();
+        conn.execute_batch(
+            "INSERT INTO privacy_sighting_dismissals
+               (member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at)
+               VALUES (1, 'https://example.test/p/1', 'spokeo', 'possible', 'seen',
+                       '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');",
+        )
+        .unwrap();
+        let dup = conn.execute(
+            "INSERT INTO privacy_sighting_dismissals
+               (member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at)
+               VALUES (1, 'https://example.test/p/1', 'spokeo', 'possible', 'seen',
+                       '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-03T00:00:00Z')",
+            [],
+        );
+        assert!(dup.is_err(), "one dismissal per member and URL");
+        conn.execute("DELETE FROM privacy_members WHERE id = 1", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM privacy_sighting_dismissals",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "removed with the member");
+    }
+
+    #[test]
+    fn migration_44_drops_guardian_consent_and_keeps_referencing_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..43]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO privacy_members (id, full_name, consent) VALUES
+               (1, 'Avery Example', 'self'), (2, 'Casey Example', 'agreed'),
+               (3, 'Robin Example', 'guardian'), (4, 'Drew Example', 'none');
+             INSERT INTO privacy_letters (id, member_id, broker_id, kind, recipient, subject, legal_basis, state)
+               VALUES (1, 3, 'b1', 'direct', 'a@example.test', 's', 'voluntary', 'queued'),
+                      (2, 3, 'b2', 'direct', 'a@example.test', 's', 'voluntary', 'sent'),
+                      (3, 1, 'b1', 'direct', 'a@example.test', 's', 'voluntary', 'queued');
+             INSERT INTO privacy_replies (message_key, letter_id, received_at, sender, subject, category, decided_by, authenticated, excerpt)
+               VALUES ('k1', 1, '2026-01-01T00:00:00Z', 'x@example.test', 's', 'done', 'rules', 0, 'ok');
+             INSERT INTO privacy_sightings (member_id, broker_id, url, label, status, first_seen_at, last_seen_at)
+               VALUES (3, 'b1', 'https://example.test/p/1', 'possible', 'seen', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+             INSERT INTO privacy_searches (member_id, searched_at, hits) VALUES (3, '2026-01-01T00:00:00Z', 1);
+             INSERT INTO privacy_sighting_dismissals
+               (member_id, url, broker_id, label, status, first_seen_at, last_seen_at, dismissed_at)
+               VALUES (3, 'https://example.test/p/1', 'b1', 'possible', 'seen',
+                       '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');",
+        )
+        .unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), LATEST_VERSION);
+
+        let rows: Vec<(i64, String)> = conn
+            .prepare("SELECT id, consent FROM privacy_members ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (1, "self".to_string()),
+                (2, "agreed".to_string()),
+                (3, "none".to_string()),
+                (4, "none".to_string())
+            ]
+        );
+        let letter = |id: i64| -> (String, Option<String>) {
+            conn.query_row(
+                "SELECT state, error_code FROM privacy_letters WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            letter(1),
+            ("failed".to_string(), Some("no_consent".to_string()))
+        );
+        assert_eq!(letter(2), ("sent".to_string(), None));
+        assert_eq!(letter(3), ("queued".to_string(), None));
+        for t in [
+            "privacy_replies",
+            "privacy_sightings",
+            "privacy_searches",
+            "privacy_sighting_dismissals",
+        ] {
+            let n: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "{t} row survives");
+        }
+        assert!(conn
+            .execute(
+                "INSERT INTO privacy_members (full_name, consent) VALUES ('Sam Example', 'guardian')",
+                []
+            )
+            .is_err());
+        conn.execute(
+            "INSERT INTO privacy_members (full_name, consent) VALUES ('Sam Example', 'agreed')",
+            [],
+        )
+        .unwrap();
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(stmt.query([]).unwrap().next().unwrap().is_none());
+    }
+
+    fn conn_at_41() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        conn.execute_batch(
+            "INSERT INTO privacy_members (id, full_name, consent) VALUES (1, 'Sample Person', 'self');",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn sighting_sql(broker: &str, url: &str, label: &str, status: &str, misses: i64) -> String {
+        format!(
+            "INSERT INTO privacy_sightings (member_id, broker_id, url, label, status, first_seen_at, last_seen_at, misses)
+             VALUES (1, '{broker}', '{url}', '{label}', '{status}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', {misses})"
+        )
+    }
+
+    #[test]
+    fn migration_41_sighting_constraints_refuse_bad_rows() {
+        let conn = conn_at_41();
+        let url = "https://broker.test/p/1";
+        conn.execute(&sighting_sql("b1", url, "possible", "seen", 0), [])
+            .unwrap();
+        // Duplicate (member, broker, url).
+        assert!(conn
+            .execute(&sighting_sql("b1", url, "likely", "seen", 0), [])
+            .is_err());
+        // Bad label, bad status, negative misses, empty broker, empty and over-long url.
+        assert!(conn
+            .execute(
+                &sighting_sql("b1", "https://broker.test/2", "sure", "seen", 0),
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                &sighting_sql("b1", "https://broker.test/3", "likely", "lost", 0),
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                &sighting_sql("b1", "https://broker.test/4", "likely", "seen", -1),
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                &sighting_sql("", "https://broker.test/5", "likely", "seen", 0),
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(&sighting_sql("b1", "", "likely", "seen", 0), [])
+            .is_err());
+        let long = format!("https://broker.test/{}", "a".repeat(2040));
+        assert!(conn
+            .execute(&sighting_sql("b1", &long, "likely", "seen", 0), [])
+            .is_err());
+        // A member that does not exist.
+        assert!(conn
+            .execute(
+                "INSERT INTO privacy_sightings (member_id, broker_id, url, label, status, first_seen_at, last_seen_at)
+                 VALUES (99, 'b1', 'https://broker.test/9', 'possible', 'seen', 'a', 'b')",
+                [],
+            )
+            .is_err());
+        // Every label and status is accepted.
+        for (i, (label, status)) in [("confirmed", "gone"), ("likely", "back")]
+            .iter()
+            .enumerate()
+        {
+            conn.execute(
+                &sighting_sql(
+                    "b2",
+                    &format!("https://broker.test/ok{i}"),
+                    label,
+                    status,
+                    2,
+                ),
+                [],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn migration_41_search_import_and_settings_constraints() {
+        let conn = conn_at_41();
+        let search = |hits: i64| {
+            conn.execute(
+                &format!("INSERT INTO privacy_searches (member_id, searched_at, hits, error_code) VALUES (1, '2026-01-01T00:00:00Z', {hits}, NULL)"),
+                [],
+            )
+        };
+        search(0).unwrap();
+        assert!(search(-1).is_err());
+        let import = |col: &str, v: i64, report: &str| {
+            conn.execute(
+                &format!("INSERT INTO privacy_imports (imported_at, {col}, report) VALUES ('2026-01-01T00:00:00Z', {v}, '{report}')"),
+                [],
+            )
+        };
+        import("people_added", 1, "{}").unwrap();
+        for col in [
+            "people_added",
+            "people_replaced",
+            "people_kept",
+            "letters_added",
+            "letters_skipped",
+            "not_imported",
+        ] {
+            assert!(import(col, -1, "{}").is_err(), "{col} accepts negatives");
+        }
+        assert!(import("people_added", 0, "{not json").is_err());
+        conn.execute("INSERT INTO privacy_settings (id) VALUES (1)", [])
+            .unwrap();
+        assert!(conn
+            .execute("UPDATE privacy_settings SET sightings_enabled = 2", [])
+            .is_err());
+        conn.execute("UPDATE privacy_settings SET sightings_enabled = 1", [])
+            .unwrap();
+        conn.execute(&letter_sql("direct"), []).unwrap();
+        assert!(conn
+            .execute("UPDATE privacy_letters SET imported = 2", [])
+            .is_err());
+        conn.execute(
+            "UPDATE privacy_letters SET imported = 1, closed_at = '2026-02-01T00:00:00Z'",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn migration_41_deleting_a_member_cascades_sightings_and_searches() {
+        let conn = conn_at_41();
+        conn.execute(
+            &sighting_sql("b1", "https://broker.test/a", "possible", "seen", 0),
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO privacy_searches (member_id, searched_at, hits) VALUES (1, '2026-01-01T00:00:00Z', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM privacy_members WHERE id = 1", [])
+            .unwrap();
+        for table in ["privacy_sightings", "privacy_searches"] {
+            let n: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 0, "{table} kept rows of a deleted person");
+        }
     }
 
     #[test]

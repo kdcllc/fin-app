@@ -350,6 +350,35 @@ async function main() {
   );
   await shot("retirement");
 
+  // Data brokers: the Replies page lists the stored replies. The isolated app has no Outlook
+  // connection, so the mailbox check is skipped and Check replies is not pressed.
+  await sidebar("Replies");
+  await waitFor(
+    "the Replies page with its stored replies",
+    `${VISIBLE}
+     const page = [...document.querySelectorAll("section.page")].find(shown);
+     return !!page && page.innerText.includes("Please confirm your request") &&
+       page.innerText.includes("Open confirmation link") &&
+       page.innerText.includes("No Outlook account is connected");`,
+  );
+  await js(`document.activeElement && document.activeElement.blur(); return true;`);
+  await shot("data-brokers");
+
+  // Data brokers, Sightings: stored listings (Seen, Gone, Back). The isolated app has no Tavily
+  // key, so the page shows its no-key notice and Search now is disabled; nothing is searched.
+  await sidebar("Sightings");
+  await waitFor(
+    "the Sightings page with its stored listings",
+    `${VISIBLE}
+     const page = [...document.querySelectorAll("section.page")].find(shown);
+     return !!page && page.innerText.includes("Sightings") &&
+       page.innerText.includes("No Tavily key is stored") &&
+       page.innerText.includes("Seen") && page.innerText.includes("Gone") &&
+       page.innerText.includes("Back");`,
+  );
+  await js(`document.activeElement && document.activeElement.blur(); return true;`);
+  await shot("data-brokers-sightings");
+
   // Ask: open the saved chat (stored messages; nothing is sent to a model).
   await sidebar("Ask");
   await waitFor(

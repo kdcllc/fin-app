@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createBusiness, type Repositories } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
-import { BusinessPicker } from "../src/pages/business/BusinessPicker";
+import { BusinessPicker } from "../src/modules/business/pages/BusinessPicker";
 
 let t: TestDb;
 let repos: Repositories;

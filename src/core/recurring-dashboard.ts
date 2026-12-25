@@ -68,8 +68,20 @@ function monthWindow(year: number, month: number): { from: string; to: string } 
   };
 }
 
-function getDefaultAsOfDate(year: number, month: number): string {
-  return monthWindow(year, month).to;
+/**
+ * The date a bill counts as overdue after: today in the current month (a bill due later this
+ * month is still due, not overdue), the month's last day for a past month, and its first day
+ * for a future month (nothing is overdue yet).
+ */
+export function getDefaultAsOfDate(
+  year: number,
+  month: number,
+  today: string = localToday(),
+): string {
+  const window = monthWindow(year, month);
+  if (today > window.to) return window.to;
+  if (today < window.from) return window.from;
+  return today;
 }
 
 function normalizeMonthToPhase(month: number): number {

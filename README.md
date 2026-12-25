@@ -33,16 +33,17 @@ bring your history with you.
 
 ## What you can do
 
-| Area          | Highlights                                                                                                                                                                                                       |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Ledger**    | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction                                                         |
-| **Import**    | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates              |
-| **Reconcile** | Tick transactions against a statement until the difference is $0.00, with a full history                                                                                                                         |
-| **Reports**   | Spending by category, payee, account and year, plus trends over time                                                                                                                                             |
-| **Business**  | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
-| **Ask**       | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval     |
-| **Help**      | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module                                                                                                          |
-| **Safety**    | Automatic timestamped backups, restore, and an optional shared book on a network drive                                                                                                                           |
+| Area             | Highlights                                                                                                                                                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ledger**       | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction                                                         |
+| **Import**       | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates              |
+| **Reconcile**    | Tick transactions against a statement until the difference is $0.00, with a full history                                                                                                                         |
+| **Data brokers** | Optional module: family list, broker list, letters sent from your Outlook, replies sorted for you, follow-ups you approve, opt-in sightings and an import                                                        |
+| **Reports**      | Spending by category, payee, account and year, plus trends over time                                                                                                                                             |
+| **Business**     | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports |
+| **Ask**          | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can record bill payments and receipts and donate invoices, and any change waits for your approval     |
+| **Help**         | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module                                                                                                          |
+| **Safety**       | Automatic timestamped backups, restore, and an optional shared book on a network drive                                                                                                                           |
 
 ## Download and install
 
@@ -472,10 +473,9 @@ The rest of this section describes every page in detail.
   The personal TXF leaves out categories of a business that files its own return. The Tax tab's
   CSV, Excel and PDF exports end with a statement of the "other deductions" line, and meals on a
   form without a meals line are named in a note.
-- **Business** — a sidebar section (hidden until an active business exists) with Invoices,
+- **Business** — a sidebar section (shown while Business is installed on Settings → Modules) with Invoices,
   Estimates, Customers, Time Log, Deposits & Matching, Receivables, Receipts, and Business Reports;
-  the Business settings page (also opened from the Settings → Business card, whose button reads
-  "Set up your business" when none exists) manages one or
+  the Business settings page (in the Business group, or via **Settings → Modules → Settings**) manages one or
   more businesses with a default business, each with a logo (PNG, up to 1 MB), an invoice
   numbering pattern (optionally reset yearly, and numbered per business or per customer —
   per customer needs `{CUST}` in the pattern and uses each customer's code, 1–20 letters,
@@ -575,16 +575,42 @@ The rest of this section describes every page in detail.
   to **Link**. **Missing Receipts** lists a business's expense transactions for a year with no
   receipt linked (the business expense rules of Business Reports), optionally only those of $75 or
   more, with **Attach Receipt…** to store a receipt already linked to one.
-- **Investments** — a sidebar section (shown once a brokerage exists, open or closed).
+- **Investments** — a sidebar section (shown while Investments is installed on Settings → Modules).
   **Portfolio** lists brokerages with their holdings, lots and gains, a **Current prices**
   strip (latest price, change since the previous stored price, source and time) and closed
   brokerages with **Reopen**; an empty brokerage can be deleted and one with history closed.
   **Securities and prices** keeps typed prices and, when live prices are on in
-  Settings → Investments, keyless quotes from Yahoo Finance, CNBC and goldprice.dev.
+  Investments settings, keyless quotes from Yahoo Finance, CNBC and goldprice.dev.
   **Retirement** tracks contributions against editable IRS limits, withdrawals, rollovers and
   totals by tax treatment (values include cash). **Metals** tracks bullion products, spot
   prices, melt value, storage places and premiums. fin-app keeps records and does not give
   tax or investment advice.
+- **Data brokers** — an optional module (from 0.38.0): a **Privacy** sidebar group (Family,
+  Brokers, Letters, Replies, Sightings) shown while the module is installed on **Settings → Modules**; add the first member from **Privacy settings** → **Open Family**. **Family** adds, edits and archives each person with a consent
+  value (self, agreed or none; none is skipped; there is no guardian value, so
+  children get no letters and a book's former guardian members become none). A letter gives
+  the person's name, places (city and state) and email addresses, never a birthday, phone
+  number, street or ID; the letters follow [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers). **Brokers** has **Include every
+  registered broker** (on by default) and turns single brokers off; **Refresh catalog** (from 0.44.0) fetches the California, Oregon and Texas registry list only when you click it and opens a review of added, registered-again, no-longer-registered and changed brokers (a changed mailbox or opt-out page is never pre-ticked); only ticked items are saved, in the book, and a broker no longer registered stays, tagged **No longer registered**, with no new letters. **Privacy settings** (in the Privacy group)
+  sets the state of residence, an optional letter intro and closing, and letters per day (1 to
+  50, default 10). **Letters** previews each letter with the law it cites and connects Outlook
+  (the application (client) ID is set in Business settings → Email); **Send** asks you to
+  confirm the recipients, failed letters wait under **Not sent** with **Send again** (which
+  warns when a letter may already have been sent), and every letter is recorded in the book.
+  **Replies** (from 0.39.0) checks the module's Outlook inbox when it opens and on **Check
+  replies** (read-only; the module's sign-in asks once more for Mail.Read), sorts each broker
+  reply (rules first, then the local Ask model, else **Needs review**), shows a confirmation
+  link only when the mail is authenticated and the link is on the broker's own domain, and opens it only when you
+  confirm, and lets you mark a reply handled. **Letters** lists **Follow-ups due** (one per
+  letter past its deadline with no closing reply) and sends them after you confirm, within the
+  daily limit. **Sightings** (from 0.40.0, optional) searches Tavily for which brokers list a
+  consenting adult (only name, city and state are sent, only when you press **Search now**,
+  never for skipped people); it stays off until you store a Tavily key and accept
+  the notice in **Privacy settings**, keeps only each listing's address and match label,
+  and marks a Likely or Confirmed listing **Gone** after two searches miss it following its letter (**Back** if it
+  returns). **Family → Import from data-broker-removal…** reads that project's data folder,
+  lists everything it will and will not import with the reason, asks keep / replace / add for a
+  person already in the book, and brings letters it sent in as sent letters, all in one step.
 - **Help** — the **Help** page at the bottom of the sidebar, above Settings: searchable topics
   grouped by section (Start, Import, Books, Business and Ask), available offline, covering every
   import. A **Help** button on every import screen (Import, Settings → GnuCash and the
@@ -606,6 +632,7 @@ The rest of this section describes every page in detail.
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
     --default-toolchain stable --component rustfmt --component clippy
   ```
+
 - **Perl** (and `make` on Linux/macOS): the encrypted-book build compiles a vendored OpenSSL for
   SQLCipher. Linux and macOS usually have Perl already; on Windows install Strawberry Perl (GitHub's
   Windows runners include it).
@@ -695,7 +722,7 @@ lookup error above and restart using the command in this section.
 
 - `src/` — React + TypeScript frontend
 - `src/help/` — the Help topics, search and the `HelpLink` button
-- `src/modules/` — built-in modules (see its [README](src/modules/README.md)); the Business module's wiring is in `src/modules/business/`, its pages in `src/pages/business/`, and its logic and SQL in `src/core`
+- `src/modules/` — built-in modules (see its [README](src/modules/README.md)); the Business module's wiring is in `src/modules/business/`, its pages in `src/modules/business/pages/`, and its logic and SQL in `src/core/business/`; installable modules (Business, Investments, Data brokers) are installed or removed per book on Settings → Modules
 - `src-tauri/` — Rust backend (Tauri commands, config in `src-tauri/tauri.conf.json`)
 - `scripts/` — the PDFium and OCR model fetch scripts
 - `scripts/release-notes.mjs` — reads a version's section from `CHANGELOG.md` for CI

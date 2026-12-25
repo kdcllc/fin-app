@@ -3,7 +3,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { OutlookConnection } from "../src/pages/business/settings/OutlookConnection";
+import { OutlookConnection } from "../src/modules/business/pages/settings/OutlookConnection";
 
 const h = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
@@ -227,7 +227,9 @@ describe("Outlook connection (Email tab)", () => {
     const user = userEvent.setup();
     render(<OutlookConnection businessId={7} />);
     await user.click(await screen.findByRole("button", { name: "Send test email" }));
-    await screen.findByText("Test email sent to owner@mine.example.com. Check that inbox.");
+    await screen.findByText(
+      "Test email sent from owner@mine.example.com to owner@mine.example.com. Check that inbox.",
+    );
     const sent = calls("outlook_send");
     expect(sent).toHaveLength(1);
     expect(sent[0][1]).toMatchObject({
@@ -249,6 +251,84 @@ describe("Outlook connection (Email tab)", () => {
     await user.click(await screen.findByRole("button", { name: "Send test email" }));
     expect(await screen.findByText(/^Test email not sent: /)).toBeTruthy();
     expect(screen.queryByText(/Test email sent/)).toBeNull();
+  });
+
+  it("saves a Send as alias, shows it in the Connected line, and a blank clears it", async () => {
+    seed({ "/books/fin-app.db::7": conn("owner@mine.example.com") });
+    const user = userEvent.setup();
+    render(<OutlookConnection businessId={7} />);
+    const field = await screen.findByLabelText("Send as (alias)");
+    expect(screen.getByText(/Blank sends as owner@mine.example.com\./)).toBeTruthy();
+    await user.type(field, "alias@outlook.test");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Emails will be sent as alias@outlook.test.");
+    expect((stored().connections["/books/fin-app.db::7"] as { sendAs?: string }).sendAs).toBe(
+      "alias@outlook.test",
+    );
+    expect(await screen.findByText("alias@outlook.test", { selector: "strong" })).toBeTruthy();
+    await user.clear(field);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Send as cleared.");
+    expect(
+      (stored().connections["/books/fin-app.db::7"] as { sendAs?: string }).sendAs,
+    ).toBeUndefined();
+  });
+
+  it("refuses an alias that is not one address and saves nothing", async () => {
+    seed({ "/books/fin-app.db::7": conn("owner@mine.example.com") });
+    const user = userEvent.setup();
+    render(<OutlookConnection businessId={7} />);
+    await user.type(await screen.findByLabelText("Send as (alias)"), "two@a.test, b@c.test");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Enter one email address/)).toBeTruthy();
+    expect(
+      (stored().connections["/books/fin-app.db::7"] as { sendAs?: string }).sendAs,
+    ).toBeUndefined();
+  });
+
+  it("Send test email goes out from the alias and says what to check", async () => {
+    seed({
+      "/books/fin-app.db::7": { ...conn("owner@mine.example.com"), sendAs: "alias@outlook.test" },
+    });
+    const user = userEvent.setup();
+    render(<OutlookConnection businessId={7} />);
+    await user.click(await screen.findByRole("button", { name: "Send test email" }));
+    await screen.findByText(
+      "Test email sent from alias@outlook.test to owner@mine.example.com. Check that the message shows alias@outlook.test as the sender.",
+    );
+    expect(calls("outlook_send")[0][1]).toMatchObject({
+      message: { to: ["owner@mine.example.com"], sendAs: "alias@outlook.test" },
+    });
+  });
+
+  it("Test connection checks the sign-in without sending and reports the account", async () => {
+    seed({ "/books/fin-app.db::7": conn("owner@mine.example.com") });
+    h.invoke.mockImplementation(async (cmd) => {
+      if (cmd === "outlook_has_sign_in") return true;
+      if (cmd === "outlook_check_connection")
+        return { address: "primary@outlook.test", name: null };
+      return undefined;
+    });
+    const user = userEvent.setup();
+    render(<OutlookConnection businessId={7} />);
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    await screen.findByText("Signed in as primary@outlook.test.");
+    expect(calls("outlook_check_connection")[0][1]).toEqual({ clientId: ID, connectionId: OLD });
+    expect(calls("outlook_send")).toHaveLength(0);
+  });
+
+  it("Test connection names the problem when the sign-in has expired", async () => {
+    seed({ "/books/fin-app.db::7": conn("owner@mine.example.com") });
+    h.invoke.mockImplementation(async (cmd) => {
+      if (cmd === "outlook_has_sign_in") return true;
+      if (cmd === "outlook_check_connection")
+        return Promise.reject({ code: "sign_in_expired", message: "x" });
+      return undefined;
+    });
+    const user = userEvent.setup();
+    render(<OutlookConnection businessId={7} />);
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(/^Connection test failed: /)).toBeTruthy();
   });
 
   it("admin_approval explains the one-time approval", async () => {

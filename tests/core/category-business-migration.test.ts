@@ -117,8 +117,8 @@ describe("migration 0026", () => {
     ]);
     expect(tax.unassigned.map((u) => [u.label, u.total_cents])).toEqual([
       ["Uncategorized income", 70],
-      ["Expenses:Uncategorized", 330],
-      ["Expenses:Fuel", 250],
+      ["Uncategorized", 330],
+      ["Fuel", 250],
     ]);
     expect(await businessActivityYears(t.repos, a)).toEqual([2026, 2025]);
     expect(await businessActivityYears(t.repos, b)).toEqual([]);

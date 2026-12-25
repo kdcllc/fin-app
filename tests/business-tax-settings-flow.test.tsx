@@ -207,11 +207,9 @@ describe("settings to reports to tax lines to the register (R2)", () => {
     await user.click(screen.getByRole("tab", { name: "Tax" }));
     const totals = () => screen.getByLabelText("Tax line totals").textContent ?? "";
     await waitFor(() => expect(totals()).toContain("$200.00"));
-    const picker = (await screen.findByLabelText(
-      "Tax line for Expenses:Supplies",
-    )) as HTMLSelectElement;
+    const picker = (await screen.findByLabelText("Tax line for Supplies")) as HTMLSelectElement;
     await user.selectOptions(picker, "schedule_c.supplies");
-    await user.click(screen.getByRole("button", { name: "Set line for Expenses:Supplies" }));
+    await user.click(screen.getByRole("button", { name: "Set line for Supplies" }));
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "Needs a tax line (1)" })).toBeTruthy(),
     );
@@ -256,7 +254,7 @@ describe("settings to reports to tax lines to the register (R2)", () => {
     await user.click(screen.getByRole("tab", { name: "Tax" }));
     await waitFor(() => expect(totals()).toContain("$820.00"));
     expect(totals()).toContain("$80.00");
-    expect(screen.queryByLabelText("Tax line for Expenses:Shop Rent")).toBeNull();
+    expect(screen.queryByLabelText("Tax line for Shop Rent")).toBeNull();
     const pl = await businessProfitLoss(repos, biz, { year: 2026, basis: "cash" });
     const tax = await businessTaxReport(repos, biz, { year: 2026, basis: "cash" });
     expect([pl.expense_cents, tax.expense_cents]).toEqual([8000, 8000]);

@@ -224,6 +224,7 @@ describe("sidebar", () => {
         name: g.getAttribute("aria-label"),
         items: within(g)
           .getAllByRole("button")
+          .filter((b) => !b.classList.contains("nav-group__toggle"))
           .map((b) => b.textContent),
       }));
     // The Bills module may or may not be active yet; Bills Grid is listed either way.
@@ -237,6 +238,7 @@ describe("sidebar", () => {
     ]);
     const all = within(nav())
       .getAllByRole("button")
+      .filter((b) => !b.classList.contains("nav-group__toggle"))
       .map((b) => b.textContent);
     expect(all.slice(-2)).toEqual(["Help", "Settings"]);
   });
@@ -267,6 +269,7 @@ describe("sidebar", () => {
     await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
     const all = within(nav())
       .getAllByRole("button")
+      .filter((b) => !b.classList.contains("nav-group__toggle"))
       .map((b) => b.getAttribute("aria-label"));
     expect(all.slice(-2)).toEqual(["Help", "Settings"]);
   });

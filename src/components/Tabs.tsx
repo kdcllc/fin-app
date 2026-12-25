@@ -23,6 +23,8 @@ export interface TabsProps {
   onSelect: (id: string) => void;
   onClose?: (id: string) => void;
   className?: string;
+  /** `vertical`: a stacked list (Up/Down move between tabs). Default `horizontal`. */
+  orientation?: "horizontal" | "vertical";
 }
 
 export function Tabs({
@@ -32,6 +34,7 @@ export function Tabs({
   onClose,
   idPrefix,
   className,
+  orientation = "horizontal",
   "aria-label": ariaLabel,
 }: TabsProps) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -49,8 +52,10 @@ export function Tabs({
       return;
     }
     let next: number;
-    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
-    else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    const forward = orientation === "vertical" ? "ArrowDown" : "ArrowRight";
+    const back = orientation === "vertical" ? "ArrowUp" : "ArrowLeft";
+    if (event.key === forward) next = (index + 1) % tabs.length;
+    else if (event.key === back) next = (index - 1 + tabs.length) % tabs.length;
     else if (event.key === "Home") next = 0;
     else if (event.key === "End") next = tabs.length - 1;
     else return;
@@ -65,6 +70,8 @@ export function Tabs({
       ref={listRef}
       role="tablist"
       aria-label={ariaLabel}
+      aria-orientation={orientation}
+      data-orientation={orientation}
       className={cx("ui-tabs", className)}
       onKeyDown={onKeyDown}
     >

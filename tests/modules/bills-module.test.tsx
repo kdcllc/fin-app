@@ -74,8 +74,7 @@ describe("bills module", () => {
     expect(billsModule.id).toBe("bills");
     expect(billsModule.navGroup).toEqual({ label: "Bills & insurance", after: "Books" });
     expect(billsModule.pages.map((p) => [p.id, p.label])).toEqual([["insurance", "Insurance"]]);
-    expect(await billsModule.isActive(t.repos)).toBe(true);
-    expect(billsModule.settingsSections).toBeUndefined();
+    expect(billsModule.install).toBeUndefined();
     expect(billsModule.registerActions).toBeUndefined();
     expect(billsModule.categorySettings).toBeUndefined();
     expect(billsModule.assistant?.toolPrefix).toBe("bills_prepare_");

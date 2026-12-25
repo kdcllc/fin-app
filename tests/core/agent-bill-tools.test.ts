@@ -11,7 +11,7 @@ import {
 } from "../../src/core";
 import { createBillToolCatalog, maskPolicyNumber } from "../../src/core/agent-bill-tools";
 import { runAgentTurn } from "../../src/core/agent-loop";
-import { INSTALLED_MODULES } from "../../src/modules/installed";
+import { BUILT_IN_MODULES } from "../../src/modules/built-in";
 import { assistants } from "../../src/modules/registry";
 import { billsAssistant } from "../../src/modules/bills/assistant";
 import { openTestDb, type TestDb } from "../support/test-db";
@@ -236,7 +236,7 @@ describe("history at the default numCtx", () => {
   }
 
   it("keeps prior turns with every installed module tool offered", async () => {
-    const all = assistants(INSTALLED_MODULES).flatMap((a) => a.createTools());
+    const all = assistants(BUILT_IN_MODULES).flatMap((a) => a.createTools());
     expect(all.map((x) => x.spec.name)).toEqual(
       expect.arrayContaining(["bills_list", "documents_search", "insurance_policies_list"]),
     );
@@ -245,7 +245,7 @@ describe("history at the default numCtx", () => {
   });
 
   it("would lose prior turns if the bills specs were bloated (the test bites)", async () => {
-    const all = assistants(INSTALLED_MODULES).flatMap((a) => a.createTools());
+    const all = assistants(BUILT_IN_MODULES).flatMap((a) => a.createTools());
     const bloated = all.map((x) =>
       x.spec.name === "documents_search"
         ? { ...x, spec: { ...x.spec, description: `${x.spec.description} ${"pad ".repeat(7000)}` } }

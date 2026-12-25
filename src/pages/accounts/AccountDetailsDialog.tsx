@@ -12,9 +12,9 @@ import {
 } from "../../core";
 import { useBookReadOnly } from "../../book-access";
 import { useAccountChanges } from "../../account-changes";
-import { INSTALLED_MODULES } from "../../modules/installed";
+import { BUILT_IN_MODULES } from "../../modules/built-in";
 import { categorySettings } from "../../modules/registry";
-import { useActiveModules } from "../../modules/use-active-modules";
+import { useInstalledModules } from "../../modules/use-installed-modules";
 import { isProtected, taxLineOptionText, toUiErrorMessage } from "./account-utils";
 import {
   ALL_ACCOUNT_TYPES,
@@ -119,12 +119,12 @@ export function AccountDetailsDialog({
   onClosedChange,
 }: AccountDetailsDialogProps): JSX.Element {
   const readOnly = useBookReadOnly();
-  const { activeIds } = useActiveModules(repos);
+  const { installedIds } = useInstalledModules(repos);
   // Other open pages (a category list) show the setting too, so they must hear about a change.
   const { notify: notifyAccountChange } = useAccountChanges();
   const activeSettings = useMemo(
-    () => categorySettings(INSTALLED_MODULES.filter((m) => activeIds.has(m.id))),
-    [activeIds],
+    () => categorySettings(BUILT_IN_MODULES.filter((m) => installedIds.has(m.id))),
+    [installedIds],
   );
   const formId = useId();
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });

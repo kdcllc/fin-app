@@ -1,10 +1,22 @@
 /** The Register ledger grid: banded, keyboard-navigable rows with an R (reconcile state) cell. */
 import { Fragment, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Lock } from "lucide-react";
 import { naturalBalance, type AccountType, type Payee, type RegisterRow } from "../../core";
 import { Button, Money, type SortDirection } from "../../components";
 import { sortRows } from "../../components/sort-rows";
 import { amountColumns, formatScaledNumber, holdingRowPrice } from "./helpers";
+
+/** This account's side is not reconciled, but another account's split is: the row is locked. */
+function reconciledElsewhere(row: RegisterRow): boolean {
+  return (
+    row.reconcile_state !== "y" && row.transaction.splits.some((s) => s.reconcile_state === "y")
+  );
+}
+
+function elsewhereText(row: RegisterRow): string {
+  const where = row.counterpart.startsWith("—") ? "another account" : row.counterpart;
+  return `Reconciled in ${where}: this transaction cannot be deleted here`;
+}
 
 export interface RegisterGridProps {
   rows: RegisterRow[];
@@ -333,6 +345,16 @@ export function RegisterGrid({
                   >
                     {row.reconcile_state}
                   </Button>
+                  {reconciledElsewhere(row) ? (
+                    <span
+                      className="register-r-elsewhere"
+                      role="img"
+                      aria-label={elsewhereText(row)}
+                      title={elsewhereText(row)}
+                    >
+                      <Lock size={12} aria-hidden={true} />
+                    </span>
+                  ) : null}
                 </td>
                 <td
                   role="gridcell"
