@@ -598,7 +598,7 @@ The rest of this section describes every page in detail.
   (the application (client) ID is set in Business settings → Email); **Send** asks you to
   confirm the recipients, failed letters wait under **Not sent** with **Send again** (which
   warns when a letter may already have been sent), and every letter is recorded in the book.
-  **Replies** (from 0.39.0) checks the module's Outlook inbox when it opens and on **Check
+  **Replies** (from 0.39.0) checks the module's Outlook Inbox and Junk Email when it opens and on **Check
   replies** (read-only; the module's sign-in asks once more for Mail.Read), sorts each broker
   reply (rules first, then the local Ask model, else **Needs review**), shows a confirmation
   link only when the mail is authenticated and the link is on the broker's own domain, and opens it only when you
