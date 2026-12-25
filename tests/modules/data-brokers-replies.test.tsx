@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   openUrl: vi.fn(),
   connected: true,
   model: null as string | null,
+  budgetSpent: false,
 }));
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: h.openUrl }));
@@ -45,6 +46,17 @@ vi.mock("../../src/outlook", async (importOriginal) => {
     }),
   };
 });
+vi.mock("../../src/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/core")>();
+  return {
+    ...real,
+    // The model budget is a real-time limit; this flag reports it as spent on an ordinary check.
+    checkReplies: async (...args: Parameters<typeof real.checkReplies>) => {
+      const report = await real.checkReplies(...args);
+      return h.budgetSpent ? { ...report, modelBudgetSpent: true } : report;
+    },
+  };
+});
 vi.mock("../../src/settings", () => ({
   loadSettings: async () => ({ bookPath: "/books/sample/fin-app.db" }),
 }));
@@ -66,6 +78,7 @@ beforeEach(async () => {
   t = openTestDb();
   h.connected = true;
   h.model = null;
+  h.budgetSpent = false;
   h.list.mockReset();
   h.list.mockResolvedValue({ messages: [], more: false });
   h.send.mockReset();
@@ -111,17 +124,18 @@ const checkButton = () => screen.findByRole("button", { name: /Check replies|Che
 
 describe("Replies page checking", () => {
   it("checks once on open, never on a timer, and again only on the button", async () => {
-    const user = userEvent.setup();
+    // Fake timers go in before the first check, so a timer the page might start is caught.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     render(<RepliesPage {...props()} />);
     await waitFor(() => expect(h.list).toHaveBeenCalledTimes(1));
     const button = (await checkButton()) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
-    vi.useFakeTimers();
     await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
-    vi.useRealTimers();
     expect(h.list).toHaveBeenCalledTimes(1);
     await user.click(button);
     await waitFor(() => expect(h.list).toHaveBeenCalledTimes(2));
+    vi.useRealTimers();
   });
 
   it("disables the button while a check runs", async () => {
@@ -164,6 +178,19 @@ describe("Replies page checking", () => {
     );
     expect(screen.getAllByText("Needs review").length).toBeGreaterThan(0);
     expect(screen.getByText(/Not sorted/)).toBeTruthy();
+  });
+
+  it("tells the user when the model's time ran out during a check", async () => {
+    h.budgetSpent = true;
+    render(<RepliesPage {...props()} />);
+    expect(
+      await screen.findByText(/The local model's time ran out during this check/),
+    ).toBeTruthy();
+    cleanup();
+    h.budgetSpent = false;
+    render(<RepliesPage {...props()} />);
+    await screen.findByText(/0 new, 0 need review/);
+    expect(screen.queryByText(/time ran out/)).toBeNull();
   });
 
   it("shows the same rules-only note, naming the setting, when a model is set but every call failed", async () => {

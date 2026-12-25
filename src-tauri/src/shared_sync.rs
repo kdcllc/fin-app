@@ -409,9 +409,9 @@ fn pull_into_temp(shared_path: &Path, tmp: &Path, fp: &Fingerprint) -> Result<()
     integrity_ok_local(tmp)?;
     let conn = Connection::open(tmp).map_err(|e| BackendError::BackupNotValid(e.to_string()))?;
     // Bake the WAL header into the bytes we hash, as opening the book would.
-    // A book saved by a newer fin-app is opened without any write (db.rs), so
-    // its bytes are hashed as they are.
-    if crate::db::user_version(&conn)? <= crate::db::latest_migration_version() {
+    // A book saved by a newer fin-app (a higher user_version, or a newer or unknown module
+    // row) is opened without any write (db.rs), so its bytes are hashed as they are.
+    if !crate::db::book_is_newer(&conn)? {
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(sql_err)?;
     }
@@ -1059,6 +1059,30 @@ mod tests {
         // The pulled copy already carries the WAL header (bytes 18/19 = 2).
         let bytes = fs::read(working_copy_path(&dir)).unwrap();
         assert_eq!((bytes[18], bytes[19]), (2, 2));
+    }
+
+    #[test]
+    fn pull_of_a_book_with_a_newer_module_row_gets_no_wal_header() {
+        let tmp = Tmp::new();
+        let shared = make_shared(&tmp, &["a"]);
+        {
+            // user_version stays at 0; only a module row is newer than this build knows.
+            let conn = Connection::open(&shared).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE module_schema (module_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+                 INSERT INTO module_schema VALUES ('business', 9999);",
+            )
+            .unwrap();
+        }
+        let dir = local_dir_for(&tmp.local(), &shared);
+        let working = working_copy_path(&dir);
+        pull_shared(&shared, &working, "lockid1234567890", 100).expect("pull");
+        let bytes = fs::read(&working).unwrap();
+        assert_ne!(
+            (bytes[18], bytes[19]),
+            (2, 2),
+            "a newer book is hashed as it is"
+        );
     }
 
     #[test]

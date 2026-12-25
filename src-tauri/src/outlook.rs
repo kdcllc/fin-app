@@ -150,6 +150,8 @@ pub struct Env {
     client: reqwest::Client,
     store: Arc<dyn SecretStore>,
     wait: Duration,
+    /// Pause between looks at Sent Items after a tracked send.
+    lookup_delay: Duration,
 }
 
 impl Env {
@@ -166,6 +168,7 @@ impl Env {
             client,
             store: Arc::new(KeyringStore),
             wait: auth::CONNECT_TIMEOUT,
+            lookup_delay: SENT_LOOKUP_DELAY,
         })
     }
 
@@ -185,6 +188,7 @@ impl Env {
                 .unwrap(),
             store,
             wait,
+            lookup_delay: Duration::from_millis(5),
         }
     }
 }
@@ -478,6 +482,18 @@ pub struct OutlookMessage {
     /// An alias of the signed-in account to send as; `None` or blank sends as the account.
     #[serde(default)]
     pub send_as: Option<String>,
+    /// The letter's `[ref ...]` token (ten hex digits). When set, a successful send looks the
+    /// sent copy up in Sent Items and returns its Message-ID; it is never sent to Microsoft.
+    #[serde(default)]
+    pub tracking_ref: Option<String>,
+}
+
+/// What `outlook_send` returns. `internet_message_id` is only ever set for a tracked send whose
+/// Sent Items copy was found; a miss is `None`, never an error (the message went out).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SendOutcome {
+    pub internet_message_id: Option<String>,
 }
 
 fn valid_address(a: &str) -> bool {
@@ -650,6 +666,8 @@ pub async fn check_connection(
     read_me(env, &access).await
 }
 
+/// Send without looking at Sent Items (the message's `tracking_ref` is ignored).
+#[cfg(test)]
 pub async fn send(
     env: &Env,
     client_id: &str,
@@ -657,6 +675,124 @@ pub async fn send(
     msg: &OutlookMessage,
     archive_root: Option<PathBuf>,
 ) -> Result<(), OutlookError> {
+    let mut plain = msg.clone();
+    plain.tracking_ref = None;
+    send_tracked(env, client_id, connection_id, &plain, archive_root)
+        .await
+        .map(|_| ())
+}
+
+/// Looks at Sent Items after a tracked send, and the pause between looks.
+const SENT_LOOKUP_ATTEMPTS: usize = 4;
+const SENT_LOOKUP_DELAY: Duration = Duration::from_millis(1_500);
+
+/// `YYYY-MM-DDTHH:MM:SS` (UTC) for whole seconds since the Unix epoch.
+fn iso_seconds(secs: u64) -> String {
+    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
+}
+
+#[derive(Deserialize)]
+struct SentPage {
+    #[serde(default)]
+    value: Vec<SentCopy>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SentCopy {
+    #[serde(default)]
+    internet_message_id: Option<String>,
+    #[serde(default)]
+    subject: Option<String>,
+    #[serde(default)]
+    sent_date_time: Option<String>,
+}
+
+/// The Message-ID of the newest Sent Items copy whose subject carries `[ref <token>]` and that
+/// was sent at or after `started` (`YYYY-MM-DDTHH:MM:SS`, UTC). Graph does not return
+/// `internetMessageHeaders` for Sent Items, so the subject token is the key. Any failure, token,
+/// consent or transport, means `None`: the send already succeeded and nothing is prompted.
+async fn find_sent_copy(
+    env: &Env,
+    client_id: &str,
+    connection_id: &str,
+    token: &str,
+    started: &str,
+) -> Option<String> {
+    let needle = format!("[ref {}]", token.to_ascii_lowercase());
+    let access = access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true)
+        .await
+        .ok()?;
+    let mut url = url::Url::parse(&format!(
+        "{}/me/mailFolders/sentitems/messages",
+        env.endpoints.graph
+    ))
+    .ok()?;
+    url.query_pairs_mut()
+        .append_pair("$select", "internetMessageId,subject,sentDateTime")
+        .append_pair("$orderby", "sentDateTime desc")
+        .append_pair("$top", "10");
+    for attempt in 0..SENT_LOOKUP_ATTEMPTS {
+        if attempt > 0 {
+            tokio::time::sleep(env.lookup_delay).await;
+        }
+        let Ok(resp) = env
+            .client
+            .get(url.clone())
+            .bearer_auth(access.expose())
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if resp.status().as_u16() != 200 {
+            continue;
+        }
+        let Ok(page) = resp.json::<SentPage>().await else {
+            continue;
+        };
+        let hit = page.value.into_iter().find(|c| {
+            c.subject
+                .as_deref()
+                .is_some_and(|s| s.to_ascii_lowercase().contains(&needle))
+                && c.sent_date_time
+                    .as_deref()
+                    .is_some_and(|t| t.len() >= 19 && t.is_char_boundary(19) && &t[..19] >= started)
+        });
+        if let Some(id) = hit
+            .and_then(|c| c.internet_message_id)
+            .filter(|i| !i.is_empty())
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+/// Send, then (when the message has a `tracking_ref`) look the sent copy up for its Message-ID.
+pub async fn send_tracked(
+    env: &Env,
+    client_id: &str,
+    connection_id: &str,
+    msg: &OutlookMessage,
+    archive_root: Option<PathBuf>,
+) -> Result<SendOutcome, OutlookError> {
     if !auth::is_guid(client_id) {
         return Err(OutlookError::new(ErrorCode::InvalidClientId));
     }
@@ -668,6 +804,10 @@ pub async fn send(
 
     let mut access = access_token(env, client_id, connection_id).await?;
     let url = format!("{}/me/sendMail", env.endpoints.graph);
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| iso_seconds(d.as_secs()))
+        .unwrap_or_default();
     for attempt in 0..2 {
         let resp = env
             .client
@@ -680,7 +820,17 @@ pub async fn send(
             .map_err(|e| transport_error(&e))?;
         let status = resp.status().as_u16();
         match status {
-            202 => return Ok(()),
+            202 => {
+                let id = match msg.tracking_ref.as_deref().map(str::trim) {
+                    Some(t) if !t.is_empty() => {
+                        find_sent_copy(env, client_id, connection_id, t, &started).await
+                    }
+                    _ => None,
+                };
+                return Ok(SendOutcome {
+                    internet_message_id: id,
+                });
+            }
             // Only a 401 is tried again, once, after a fresh access token.
             401 if attempt == 0 => {
                 access = access_token(env, client_id, connection_id).await?;
@@ -732,6 +882,10 @@ pub struct InboxMessage {
     pub body_type: String,
     pub body: String,
     pub headers: Vec<InboxHeader>,
+    /// The `In-Reply-To` header value (the Message-ID of the mail this one answers), when present.
+    pub in_reply_to: Option<String>,
+    /// The `References` header value (the thread's Message-IDs), when present.
+    pub references: Option<String>,
     /// True when the body or a header value was cut to its limit.
     pub truncated: bool,
 }
@@ -846,7 +1000,15 @@ fn to_inbox(m: GraphMessage) -> InboxMessage {
             name: h.name,
             value: cut(h.value, MAX_HEADER_CHARS, &mut truncated),
         })
-        .collect();
+        .collect::<Vec<InboxHeader>>();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|h| h.name.trim().eq_ignore_ascii_case(name))
+            .map(|h| h.value.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let (in_reply_to, references) = (header("In-Reply-To"), header("References"));
     InboxMessage {
         id: m.id,
         internet_message_id: m.internet_message_id.filter(|i| !i.is_empty()),
@@ -857,6 +1019,8 @@ fn to_inbox(m: GraphMessage) -> InboxMessage {
         body_type: body_type.to_string(),
         body,
         headers,
+        in_reply_to,
+        references,
         truncated,
     }
 }
@@ -888,10 +1052,22 @@ fn valid_since(s: &str) -> bool {
     let n = |r: std::ops::Range<usize>| s[r].parse::<u32>().unwrap_or(99);
     fraction
         && (1..=12).contains(&n(5..7))
-        && (1..=31).contains(&n(8..10))
+        && (1..=days_in_month(n(0..4), n(5..7))).contains(&n(8..10))
         && n(11..13) < 24
         && n(14..16) < 60
         && n(17..19) < 61
+}
+
+/// Days in a month of the proleptic Gregorian calendar (`month` is 1..=12).
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 fn same_origin(a: &url::Url, b: &url::Url) -> bool {
@@ -900,31 +1076,26 @@ fn same_origin(a: &url::Url, b: &url::Url) -> bool {
         && a.port_or_known_default() == b.port_or_known_default()
 }
 
-/// List inbox messages, oldest first, read-only (GET requests only). Nothing is marked read,
-/// moved or deleted.
-pub async fn list_messages(
+/// The mail folders read for broker replies: Inbox first, then Junk Email (a broker's answer
+/// is often filed there).
+const REPLY_FOLDERS: [&str; 2] = ["inbox", "junkemail"];
+
+/// One folder, oldest first, read-only (GET only), up to `max` messages. `more` is true when
+/// the folder had mail left past `max`.
+#[allow(clippy::too_many_arguments)]
+async fn list_folder(
     env: &Env,
+    graph: &url::Url,
+    folder: &str,
+    access: &mut Secret,
     client_id: &str,
     connection_id: &str,
     since: Option<&str>,
-    max: u32,
-) -> Result<ListResult, OutlookError> {
-    if !auth::is_guid(client_id) {
-        return Err(OutlookError::new(ErrorCode::InvalidClientId));
-    }
-    check_connection_id(connection_id)?;
-    if since.is_some_and(|s| !valid_since(s)) {
-        return Err(OutlookError::rejected_with("The start time is not valid."));
-    }
-    let max = max.clamp(1, MAX_MESSAGES) as usize;
-    let graph = url::Url::parse(&env.endpoints.graph)
-        .map_err(|_| OutlookError::rejected_with("Bad Microsoft address."))?;
-    let mut access =
-        access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true).await?;
+    max: usize,
+) -> Result<(Vec<InboxMessage>, bool), OutlookError> {
     let mut retried = false;
-
     let mut first = url::Url::parse(&format!(
-        "{}/me/mailFolders/inbox/messages",
+        "{}/me/mailFolders/{folder}/messages",
         env.endpoints.graph
     ))
     .map_err(|_| OutlookError::rejected_with("Bad Microsoft address."))?;
@@ -957,7 +1128,7 @@ pub async fn list_messages(
             200 => {}
             401 if !retried => {
                 retried = true;
-                access = access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true)
+                *access = access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true)
                     .await?;
                 next = Some(url);
                 continue;
@@ -967,10 +1138,10 @@ pub async fn list_messages(
             429 | 503 => return Err(busy_error(&resp)),
             other => return Err(OutlookError::rejected_status(other)),
         }
-        let page: GraphPage = resp
-            .json()
-            .await
-            .map_err(|_| OutlookError::rejected_status(status))?;
+        // A 200 whose body is not the expected JSON is a reading problem, not a refusal.
+        let page: GraphPage = resp.json().await.map_err(|_| {
+            OutlookError::rejected_with("Microsoft sent an answer that could not be read.")
+        })?;
         let room = max - messages.len();
         if page.value.len() > room {
             more = true;
@@ -983,14 +1154,71 @@ pub async fn list_messages(
             }
             let parsed = url::Url::parse(&link)
                 .ok()
-                .filter(|u| same_origin(u, &graph))
+                .filter(|u| same_origin(u, graph))
                 .ok_or_else(|| {
                     OutlookError::rejected_with("Microsoft gave an unexpected address.")
                 })?;
             next = Some(parsed);
         }
     }
-    Ok(ListResult { messages, more })
+    Ok((messages, more))
+}
+
+/// List Inbox and Junk Email messages, oldest first, read-only (GET requests only), merged and
+/// de-duplicated by message id. Nothing is marked read, moved or deleted. A folder that stopped at
+/// `max` already holds `max` messages, all older than its unread rest, so cutting the merged list
+/// to `max` never returns anything newer than that rest: the caller's next `since` cannot skip it.
+pub async fn list_messages(
+    env: &Env,
+    client_id: &str,
+    connection_id: &str,
+    since: Option<&str>,
+    max: u32,
+) -> Result<ListResult, OutlookError> {
+    if !auth::is_guid(client_id) {
+        return Err(OutlookError::new(ErrorCode::InvalidClientId));
+    }
+    check_connection_id(connection_id)?;
+    if since.is_some_and(|s| !valid_since(s)) {
+        return Err(OutlookError::rejected_with("The start time is not valid."));
+    }
+    let max = max.clamp(1, MAX_MESSAGES) as usize;
+    let graph = url::Url::parse(&env.endpoints.graph)
+        .map_err(|_| OutlookError::rejected_with("Bad Microsoft address."))?;
+    let mut access =
+        access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true).await?;
+
+    let mut merged: Vec<InboxMessage> = Vec::new();
+    let mut more = false;
+    for folder in REPLY_FOLDERS {
+        let (messages, cut_here) = list_folder(
+            env,
+            &graph,
+            folder,
+            &mut access,
+            client_id,
+            connection_id,
+            since,
+            max,
+        )
+        .await?;
+        more |= cut_here;
+        for m in messages {
+            if !merged.iter().any(|x| x.id == m.id) {
+                merged.push(m);
+            }
+        }
+    }
+    // Stable sort: ties keep Inbox before Junk.
+    merged.sort_by(|a, b| a.received_at.cmp(&b.received_at));
+    if merged.len() > max {
+        merged.truncate(max);
+        more = true;
+    }
+    Ok(ListResult {
+        messages: merged,
+        more,
+    })
 }
 
 // ------------------------------------------------------------------ commands
@@ -1032,10 +1260,10 @@ pub async fn outlook_send(
     client_id: String,
     connection_id: String,
     message: OutlookMessage,
-) -> Result<(), OutlookError> {
+) -> Result<SendOutcome, OutlookError> {
     let env = Env::production()?;
     let root = crate::invoice_archive::invoice_archive_root(&book);
-    send(&env, &client_id, &connection_id, &message, root).await
+    send_tracked(&env, &client_id, &connection_id, &message, root).await
 }
 
 /// Inbox messages, oldest first, read-only. Needs a sign-in made with `readMail`.
@@ -1322,6 +1550,7 @@ mod tests {
             body: "Hello,\nplease find it attached.".into(),
             attachments: vec![],
             send_as: None,
+            tracking_ref: None,
         }
     }
 
@@ -2122,6 +2351,7 @@ mod tests {
                 let base = b2.lock().unwrap().clone();
                 pages(req, k, &base)
             }
+            "/v1.0/me/mailFolders/junkemail/messages" => json(200, r#"{"value":[]}"#),
             _ => json(404, "{}"),
         })
         .await;
@@ -2226,6 +2456,20 @@ mod tests {
         let reqs = f.all("/v1.0/me/mailFolders/inbox/messages");
         assert_eq!(top(&reqs[0]).as_deref(), Some("50"));
         assert_eq!(top(reqs.last().unwrap()).as_deref(), Some("1"));
+        for r in f.reqs.lock().unwrap().iter().filter(|r| r.path != "/token") {
+            assert_eq!(
+                r.method, "GET",
+                "the next link is followed with GET: {}",
+                r.path
+            );
+        }
+
+        // `more` is false when the list ends exactly at max, true one short of it.
+        let out = list_messages(&env(&f, &store), CLIENT, CONN, None, 4)
+            .await
+            .unwrap();
+        assert_eq!(out.messages.len(), 4);
+        assert!(!out.more, "exactly max messages and nothing left");
     }
 
     #[tokio::test]
@@ -2373,5 +2617,341 @@ mod tests {
                 .unwrap_err();
             assert_ne!(e.code, ErrorCode::NeedsReadPermission, "{body}");
         }
+    }
+
+    // ---- tracked send (Sent Items lookup)
+
+    fn now_secs() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    fn sent_copy(subject: &str, id: &str, at: &str) -> String {
+        format!(r#"{{"internetMessageId":"{id}","subject":"{subject}","sentDateTime":"{at}"}}"#)
+    }
+
+    /// Stand-in with tokens, sendMail (202) and a Sent Items route answered by `sent`.
+    async fn ms_sent(sent: impl Fn(&Req, usize) -> Resp + Send + Sync + 'static) -> Fake {
+        let n = Arc::new(AtomicU64::new(0));
+        fake(move |req, nth| match req.path.as_str() {
+            "/token" => json(200, &token_json(&format!("ACC-R{nth}"), "REF-0")),
+            "/v1.0/me/sendMail" => json(202, ""),
+            "/v1.0/me/mailFolders/sentitems/messages" => {
+                sent(req, n.fetch_add(1, Ordering::SeqCst) as usize)
+            }
+            _ => json(404, "{}"),
+        })
+        .await
+    }
+
+    fn tracked() -> OutlookMessage {
+        OutlookMessage {
+            subject: "Request [ref 0a1b2c3d4e]".into(),
+            tracking_ref: Some("0a1b2c3d4e".into()),
+            ..msg()
+        }
+    }
+
+    #[test]
+    fn iso_seconds_formats_known_instants() {
+        assert_eq!(iso_seconds(0), "1970-01-01T00:00:00");
+        assert_eq!(iso_seconds(1_709_210_096), "2024-02-29T12:34:56");
+        assert_eq!(iso_seconds(1_767_225_599), "2025-12-31T23:59:59");
+    }
+
+    #[tokio::test]
+    async fn a_tracked_send_returns_the_newest_matching_sent_copy_id() {
+        let fresh = iso_seconds(now_secs() + 60);
+        let page = format!(
+            r#"{{"value":[{},{},{}]}}"#,
+            sent_copy("Other mail", "<other@outlook.test>", &format!("{fresh}Z")),
+            sent_copy(
+                "Request [REF 0a1b2c3d4e]",
+                "<new@outlook.test>",
+                &format!("{fresh}Z")
+            ),
+            sent_copy(
+                "Request [ref 0a1b2c3d4e]",
+                "<old@outlook.test>",
+                "2020-01-01T00:00:00Z"
+            ),
+        );
+        let f = ms_sent(move |_, _| json(200, &page)).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = send_tracked(&env(&f, &store), CLIENT, CONN, &tracked(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            out.internet_message_id.as_deref(),
+            Some("<new@outlook.test>")
+        );
+        let q = f.all("/v1.0/me/mailFolders/sentitems/messages")[0].clone();
+        assert_eq!(q.method, "GET");
+        let q: std::collections::HashMap<_, _> = url::form_urlencoded::parse(q.query.as_bytes())
+            .into_owned()
+            .collect();
+        assert_eq!(q["$orderby"], "sentDateTime desc");
+        assert_eq!(q["$select"], "internetMessageId,subject,sentDateTime");
+        assert_eq!(q["$top"], "10");
+        // The send used the send scopes; only the lookup used the (existing) read scopes.
+        let scopes: Vec<String> = f
+            .all("/token")
+            .iter()
+            .map(|r| form_of(r)["scope"].clone())
+            .collect();
+        assert_eq!(scopes, [auth::SCOPES, auth::READ_SCOPES]);
+        assert_eq!(f.count("/v1.0/me/sendMail"), 1);
+    }
+
+    #[tokio::test]
+    async fn the_sent_copy_is_found_after_a_few_retries() {
+        let fresh = iso_seconds(now_secs() + 60);
+        let page = format!(
+            r#"{{"value":[{}]}}"#,
+            sent_copy(
+                "Request [ref 0a1b2c3d4e]",
+                "<late@outlook.test>",
+                &format!("{fresh}Z")
+            )
+        );
+        let f = ms_sent(move |_, k| {
+            if k < 2 {
+                json(200, r#"{"value":[]}"#)
+            } else {
+                json(200, &page)
+            }
+        })
+        .await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = send_tracked(&env(&f, &store), CLIENT, CONN, &tracked(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            out.internet_message_id.as_deref(),
+            Some("<late@outlook.test>")
+        );
+        assert_eq!(f.count("/v1.0/me/mailFolders/sentitems/messages"), 3);
+    }
+
+    #[tokio::test]
+    async fn a_missing_sent_copy_is_no_id_and_never_an_error() {
+        let stale = r#"{"value":[{"internetMessageId":"<old@outlook.test>","subject":"Request [ref 0a1b2c3d4e]","sentDateTime":"2020-01-01T00:00:00Z"}]}"#;
+        for body in [stale, r#"{"value":[]}"#, "not json"] {
+            let f = ms_sent(move |_, _| json(200, body)).await;
+            let store = Arc::new(MemoryStore::default());
+            signed_in(&store);
+            let out = send_tracked(&env(&f, &store), CLIENT, CONN, &tracked(), None)
+                .await
+                .unwrap();
+            assert_eq!(out.internet_message_id, None, "{body}");
+            assert_eq!(
+                f.count("/v1.0/me/mailFolders/sentitems/messages"),
+                SENT_LOOKUP_ATTEMPTS
+            );
+            assert_eq!(f.count("/v1.0/me/sendMail"), 1);
+        }
+        // Graph errors on the lookup are retried and still not an error.
+        let f = ms_sent(|_, _| json(403, "{}")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = send_tracked(&env(&f, &store), CLIENT, CONN, &tracked(), None)
+            .await
+            .unwrap();
+        assert_eq!(out.internet_message_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_read_token_or_consent_failure_is_no_id_and_asks_for_nothing() {
+        let f = fake(|req, _| match req.path.as_str() {
+            "/token" if form_of(req)["scope"] == auth::READ_SCOPES => json(
+                400,
+                r#"{"error":"interaction_required","error_description":"consent needed"}"#,
+            ),
+            "/token" => json(200, &token_json("ACC-S", "REF-0")),
+            "/v1.0/me/sendMail" => json(202, ""),
+            _ => json(404, "{}"),
+        })
+        .await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = send_tracked(&env(&f, &store), CLIENT, CONN, &tracked(), None)
+            .await
+            .unwrap();
+        assert_eq!(out.internet_message_id, None);
+        assert_eq!(f.count("/v1.0/me/mailFolders/sentitems/messages"), 0);
+        assert_eq!(f.count("/authorize"), 0, "no sign-in prompt");
+    }
+
+    #[tokio::test]
+    async fn an_untracked_send_never_touches_sent_items() {
+        let f = ms_sent(|_, _| json(200, r#"{"value":[]}"#)).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = send_tracked(&env(&f, &store), CLIENT, CONN, &msg(), None)
+            .await
+            .unwrap();
+        assert_eq!(out, SendOutcome::default());
+        assert_eq!(f.count("/v1.0/me/mailFolders/sentitems/messages"), 0);
+        // A blank ref counts as none.
+        let blank = OutlookMessage {
+            tracking_ref: Some("  ".into()),
+            ..msg()
+        };
+        send_tracked(&env(&f, &store), CLIENT, CONN, &blank, None)
+            .await
+            .unwrap();
+        assert_eq!(f.count("/v1.0/me/mailFolders/sentitems/messages"), 0);
+        // The tracking ref is never part of what Microsoft receives.
+        let body = f.all("/v1.0/me/sendMail")[0].text();
+        assert!(!body.contains("trackingRef"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_send_does_not_look_in_sent_items() {
+        let f = fake(|req, _| match req.path.as_str() {
+            "/token" => json(200, &token_json("ACC-S", "REF-0")),
+            "/v1.0/me/sendMail" => json(413, "{}"),
+            _ => json(404, "{}"),
+        })
+        .await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let e = send_tracked(&env(&f, &store), CLIENT, CONN, &tracked(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::TooLarge);
+        assert_eq!(f.count("/v1.0/me/mailFolders/sentitems/messages"), 0);
+    }
+
+    // ---- junk mail, headers, dates, malformed JSON
+
+    fn msg_in(id: &str, at: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","internetMessageId":"<{id}@broker.test>","subject":"Re: Request","receivedDateTime":"{at}","body":{{"contentType":"text","content":"x"}},"internetMessageHeaders":[{{"name":"in-reply-to","value":" <sent-1@outlook.test> "}},{{"name":"References","value":"<a@x.test> <sent-1@outlook.test>"}}]}}"#
+        )
+    }
+
+    /// Inbox and Junk Email stand-in; each answers its own page.
+    async fn two_folders(inbox_page: String, junk_page: String) -> Fake {
+        fake(move |req, nth| match req.path.as_str() {
+            "/token" => json(200, &token_json(&format!("ACC-R{nth}"), "REF-0")),
+            "/v1.0/me/mailFolders/inbox/messages" => json(200, &inbox_page),
+            "/v1.0/me/mailFolders/junkemail/messages" => json(200, &junk_page),
+            _ => json(404, "{}"),
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn list_reads_inbox_and_junk_merged_oldest_first_without_duplicates() {
+        let inbox_page = format!(
+            r#"{{"value":[{},{}]}}"#,
+            msg_in("i1", "2026-01-02T00:00:00Z"),
+            msg_in("shared", "2026-01-04T00:00:00Z")
+        );
+        let junk_page = format!(
+            r#"{{"value":[{},{}]}}"#,
+            msg_in("j1", "2026-01-03T00:00:00Z"),
+            msg_in("shared", "2026-01-04T00:00:00Z")
+        );
+        let f = two_folders(inbox_page, junk_page).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap();
+        let ids: Vec<&str> = out.messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["i1", "j1", "shared"]);
+        assert!(!out.more);
+        assert_eq!(f.count("/v1.0/me/mailFolders/junkemail/messages"), 1);
+        for r in f.reqs.lock().unwrap().iter().filter(|r| r.path != "/token") {
+            assert_eq!(r.method, "GET");
+        }
+        // The reply headers come out as their own fields.
+        assert_eq!(
+            out.messages[0].in_reply_to.as_deref(),
+            Some("<sent-1@outlook.test>")
+        );
+        assert_eq!(
+            out.messages[0].references.as_deref(),
+            Some("<a@x.test> <sent-1@outlook.test>")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cut_folder_keeps_the_merged_list_from_skipping_its_unread_mail() {
+        // Inbox has more past max (2): its last message is Jan 2; junk has a Jan 5 message
+        // that must not be returned yet, or the next `since` would skip the inbox mail between.
+        let inbox_page = format!(
+            r#"{{"value":[{},{},{}]}}"#,
+            msg_in("i1", "2026-01-01T00:00:00Z"),
+            msg_in("i2", "2026-01-02T00:00:00Z"),
+            msg_in("i3", "2026-01-03T00:00:00Z")
+        );
+        let junk_page = format!(r#"{{"value":[{}]}}"#, msg_in("j1", "2026-01-05T00:00:00Z"));
+        let f = two_folders(inbox_page, junk_page).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = list_messages(&env(&f, &store), CLIENT, CONN, None, 2)
+            .await
+            .unwrap();
+        let ids: Vec<&str> = out.messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["i1", "i2"]);
+        assert!(out.more);
+    }
+
+    #[tokio::test]
+    async fn list_errors_in_the_junk_folder_are_reported_not_hidden() {
+        let f = fake(|req, nth| match req.path.as_str() {
+            "/token" => json(200, &token_json(&format!("ACC-R{nth}"), "REF-0")),
+            "/v1.0/me/mailFolders/inbox/messages" => json(200, r#"{"value":[]}"#),
+            "/v1.0/me/mailFolders/junkemail/messages" => json(500, "{}"),
+            _ => json(404, "{}"),
+        })
+        .await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let e = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Rejected);
+    }
+
+    #[test]
+    fn valid_since_rejects_impossible_calendar_dates() {
+        for bad in [
+            "2026-02-30T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2100-02-29T00:00:00Z",
+            "2026-06-00T00:00:00Z",
+        ] {
+            assert!(!valid_since(bad), "{bad}");
+        }
+        for good in [
+            "2024-02-29T00:00:00Z",
+            "2000-02-29T00:00:00Z",
+            "2026-12-31T23:59:59Z",
+            "2026-04-30T00:00:00.5Z",
+        ] {
+            assert!(valid_since(good), "{good}");
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_json_from_graph_is_a_read_error_not_a_refusal_status() {
+        let f = inbox(|_, _, _| json(200, "<html>not json</html>")).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let e = list_messages(&env(&f, &store), CLIENT, CONN, None, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Rejected);
+        assert!(!e.message.contains("HTTP 200"), "{}", e.message);
+        assert!(e.message.contains("could not be read"), "{}", e.message);
     }
 }

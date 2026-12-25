@@ -119,6 +119,68 @@ describe("Import wizard", () => {
     expect((await t.repos.privacyMembers.list()).map((m) => m.id)).toEqual([existing.id]);
   });
 
+  it("D17: Import stays disabled when nothing would be imported", async () => {
+    h.readExport.mockResolvedValue({ files: [], skipped: [] });
+    const user = userEvent.setup();
+    render(<FamilyPage {...props()} />);
+    await user.click(
+      await screen.findByRole("button", { name: /Import from data-broker-removal/ }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Choose folder" }));
+    await screen.findByText(/People to add \(0\)/);
+    expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("D17: a conflict kept as it is, with nothing else to import, leaves Import disabled", async () => {
+    await seedAlex();
+    h.readExport.mockResolvedValue({
+      files: [
+        {
+          path: "solo.yaml",
+          text: [
+            "id: solo",
+            "members:",
+            "  - id: alex-t",
+            "    full_name: Alex Testperson",
+            "    birth_year: 1980",
+            "    consent: self",
+            "",
+          ].join("\n"),
+        },
+      ],
+      skipped: [],
+    });
+    const user = userEvent.setup();
+    render(<FamilyPage {...props()} />);
+    await user.click(
+      await screen.findByRole("button", { name: /Import from data-broker-removal/ }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Choose folder" }));
+    await screen.findByText(/Already in the book/);
+    await user.click(screen.getByLabelText("Keep the one in the book"));
+    const importBtn = screen.getByRole("button", { name: "Import" }) as HTMLButtonElement;
+    expect(screen.getByText(/People to add \(0\)/)).toBeTruthy();
+    expect(importBtn.disabled).toBe(true);
+    await user.click(screen.getByLabelText("Replace it with the imported one"));
+    expect(importBtn.disabled).toBe(false);
+  });
+
+  it("D17: a replace shows the consent label, not the stored value", async () => {
+    await t.repos.privacyMembers.create({
+      full_name: "Alex Testperson",
+      birth_year: 1980,
+      consent: "agreed",
+    });
+    const user = userEvent.setup();
+    await openReport(user);
+    await user.click(screen.getByLabelText("Replace it with the imported one"));
+    const list = screen.getByRole("list", { name: /Fields that will change for Alex/ });
+    expect(within(list).getByText("Consent: Agreed — adult family member → Myself")).toBeTruthy();
+    expect(within(list).queryByText(/agreed → self/)).toBeNull();
+  });
+
   it("applies with the choices and shows the counts", async () => {
     await seedAlex();
     const user = userEvent.setup();

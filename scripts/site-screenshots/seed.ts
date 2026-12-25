@@ -17,6 +17,7 @@
 import BetterSqlite3 from "better-sqlite3";
 import {
   addHolding,
+  BROKER_CATALOG,
   applyCsvMapping,
   closeBrokerageAccount,
   commitStatementImport,
@@ -848,11 +849,14 @@ async function main(): Promise<void> {
     emails: ["jamie@example.test"],
     consent: "agreed",
   });
+  // A broker's mailbox is the catalog's `privacy_email`; a `.test` stand-in only when it has none.
+  const mailboxOf = (brokerId: string, domain: string): string =>
+    BROKER_CATALOG.find((b) => b.id === brokerId)?.privacy_email ?? `privacy@${domain}`;
   const sentLetter = (memberId: number, brokerId: string, domain: string, daysAgo: number) =>
     repos.privacyLetters.record({
       member_id: memberId,
       broker_id: brokerId,
-      recipient: `privacy@${domain}`,
+      recipient: mailboxOf(brokerId, domain),
       subject: "Request to delete personal information",
       legal_basis: "ccpa",
       law_state: "CA",
@@ -881,7 +885,7 @@ async function main(): Promise<void> {
       letter_id: letter.id,
       broker_id: letter.broker_id,
       received_at: `${addDays(today, -daysAgo)}T10:30:00.000Z`,
-      sender: `privacy@${domain}`,
+      sender: mailboxOf(letter.broker_id, domain),
       subject,
       category,
       decided_by: decidedBy,

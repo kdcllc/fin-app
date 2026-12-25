@@ -13,6 +13,7 @@ import {
 import {
   CONSENTS,
   parseAddressLine,
+  ValidationError,
   type DataBrokerAddress,
   type DataBrokerConsent,
   type PrivacyMember,
@@ -65,7 +66,7 @@ function toDraft(m: PrivacyMember): Draft {
 }
 
 /** Thrown by `toInput` for an address line it cannot read; shown under the Addresses field. */
-class AddressLineError extends Error {}
+class AddressLineError extends ValidationError {}
 
 function toInput(d: Draft): PrivacyMemberInput {
   const year = d.birth_year.trim();

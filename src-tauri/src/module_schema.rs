@@ -8,8 +8,10 @@
 //! 0047 records every module as applied.
 
 use rusqlite::Connection;
+use serde::Serialize;
+use tauri::State;
 
-use crate::db::{foreign_key_violations, user_version, BackendError};
+use crate::db::{foreign_key_violations, user_version, BackendError, OpenBookState};
 
 /// Core schema of a new book (user_version = latest migration version).
 pub(crate) const CORE_BASELINE: &str = include_str!("../migrations/baseline/core.sql");
@@ -254,6 +256,41 @@ pub(crate) fn modules_to_apply_on_open(
         }
     }
     Ok(out)
+}
+
+/// One module's schema state in the open book.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleStatus {
+    pub module_id: String,
+    /// The recorded version; `None` when the module is not installed in this book.
+    pub applied: Option<i64>,
+    /// The newest version this build knows.
+    pub latest: i64,
+}
+
+/// The state of every module of `registry` in `conn`, in registry order.
+pub(crate) fn module_status(
+    conn: &Connection,
+    registry: Registry,
+) -> Result<Vec<ModuleStatus>, BackendError> {
+    let recorded = recorded_versions(conn)?;
+    Ok(registry
+        .iter()
+        .map(|(id, migrations)| ModuleStatus {
+            module_id: (*id).to_string(),
+            applied: recorded.iter().find(|(r, _)| r == id).map(|(_, v)| *v),
+            latest: latest_version(migrations),
+        })
+        .collect())
+}
+
+/// Which modules the open book has installed and at which version (read-only).
+#[tauri::command(async)]
+pub fn module_schema_status(
+    state: State<'_, OpenBookState>,
+) -> Result<Vec<ModuleStatus>, BackendError> {
+    crate::db::with_conn(&state, |conn| module_status(conn, registry()))
 }
 
 #[cfg(test)]
@@ -860,5 +897,28 @@ pub(crate) mod tests {
         // business at version 9 is above this build's latest (2 in the injected registry);
         // the injected v2 migration must not run.
         newer_module_row_opens_read_only("newer-mod", "business", 9);
+    }
+
+    #[test]
+    fn status_lists_every_module_with_applied_and_latest_versions() {
+        let book = TempBook::new("status");
+        let state = OpenBookState::new();
+        open_book_impl(&state, &book.path_str()).unwrap();
+        let status = with_conn(&state, |c| module_status(c, registry())).unwrap();
+        let ids: Vec<&str> = status.iter().map(|m| m.module_id.as_str()).collect();
+        assert_eq!(ids, ["business", "investments", "data-brokers"]);
+        assert!(status.iter().all(|m| m.applied.is_none() && m.latest == 1));
+        apply_module_schema_impl(&state, "investments").unwrap();
+        let status = with_conn(&state, |c| module_status(c, registry())).unwrap();
+        let applied: Vec<Option<i64>> = status.iter().map(|m| m.applied).collect();
+        assert_eq!(applied, [None, Some(1), None]);
+        assert_eq!(
+            serde_json::to_value(&status[1]).unwrap(),
+            json!({ "moduleId": "investments", "applied": 1, "latest": 1 })
+        );
+        assert_eq!(
+            serde_json::to_value(&status[0]).unwrap(),
+            json!({ "moduleId": "business", "applied": null, "latest": 1 })
+        );
     }
 }

@@ -227,7 +227,7 @@ describe("EstimatesPage send", () => {
     opener.openUrl.mockRejectedValueOnce(new Error("no mail client"));
     await user.click(screen.getByRole("button", { name: "Send" }));
     await user.click(await screen.findByRole("button", { name: "Open in mail program" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/no mail client/);
+    expect((await screen.findByRole("alert")).textContent).toBe("Something went wrong. Try again.");
     expect((await getEstimateDetail(repos, est.id, TODAY))!.status).toBe("draft");
     expect(screen.queryByText(/Attach the generated PDF manually/)).toBeNull();
   });

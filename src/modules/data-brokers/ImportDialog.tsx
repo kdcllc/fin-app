@@ -19,7 +19,7 @@ import {
   type Repositories,
 } from "../../core";
 import { readExport } from "./ipc";
-import { folderErrorText, importErrorText, useActiveCatalog } from "./labels";
+import { CONSENT_LABELS, folderErrorText, importErrorText, useActiveCatalog } from "./labels";
 
 const brokerName = (id: string) => activeCatalog().find((b) => b.id === id)?.name ?? id;
 
@@ -46,13 +46,19 @@ const show = (v: unknown): string => {
   return String(v);
 };
 
+/** A field's value as plain text; consent shows its label, never the stored value. */
+const showField = (key: string, v: unknown): string =>
+  key === "consent" && typeof v === "string" && v in CONSENT_LABELS
+    ? CONSENT_LABELS[v as keyof typeof CONSENT_LABELS]
+    : show(v);
+
 /** The fields a replace would change, as "Label: old → new". */
 function changedFields(p: PlannedPerson, existing: PrivacyMember | undefined): string[] {
   if (p.fields === null || existing === undefined) return [];
   const out: string[] = [];
   for (const [k, label] of FIELD_LABELS) {
-    const before = show(existing[k]);
-    const after = show(p.fields[k]);
+    const before = showField(k, existing[k]);
+    const after = showField(k, p.fields[k]);
     if (before !== after) out.push(`${label}: ${before} → ${after}`);
   }
   return out;
@@ -149,6 +155,13 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
   const toAdd = plan?.people.filter((p) => p.action === "add") ?? [];
   const letters = plan?.letters ?? [];
   const lettersIn = letters.filter((l) => l.status === "import" && !l.inBook);
+  const picked = Object.values(choices);
+  // Nothing to write: no one to add, no letters, no settings, and every conflict kept as it is.
+  const importsNothing =
+    toAdd.length === 0 &&
+    lettersIn.length === 0 &&
+    (plan?.settings.imported.length ?? 0) === 0 &&
+    conflicts.every((p) => choices[p.source.id] === "keep");
   const nameOf = (i: number) => plan?.people[i]?.source.full_name || "Unnamed person";
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -184,7 +197,7 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
         <h3>{`People to add (${toAdd.length})`}</h3>
         <ul>
           {toAdd.map((p) => (
-            <li key={p.index}>{p.source.full_name}</li>
+            <li key={p.source.id}>{p.source.full_name}</li>
           ))}
         </ul>
         <h3>{`Already in the book (${conflicts.length})`}</h3>
@@ -193,13 +206,18 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
           const choice = choices[p.source.id];
           const changes = changedFields(p, existing);
           return (
-            <fieldset key={p.index} className="data-brokers-conflict">
+            <fieldset key={p.source.id} className="data-brokers-conflict">
               <legend>{p.source.full_name}</legend>
+              {p.possibleNamesake === true && (
+                <p className="data-brokers-namesake">
+                  Possibly a different person with the same name
+                </p>
+              )}
               {(["keep", "replace", "add"] as const).map((c) => (
                 <label key={c} className="data-brokers-choice">
                   <input
                     type="radio"
-                    name={`choice-${p.index}`}
+                    name={`choice-${p.source.id}`}
                     checked={choice === c}
                     onChange={() => setChoices((prev) => ({ ...prev, [p.source.id]: c }))}
                   />{" "}
@@ -212,8 +230,8 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
                     <p>Nothing would change.</p>
                   ) : (
                     <ul aria-label={`Fields that will change for ${p.source.full_name}`}>
-                      {changes.map((c) => (
-                        <li key={c}>{c}</li>
+                      {changes.map((c, i) => (
+                        <li key={`${p.source.id}-change-${i}`}>{c}</li>
                       ))}
                     </ul>
                   )}
@@ -221,8 +239,8 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
               )}
               {p.reasons.length > 0 && (
                 <ul>
-                  {p.reasons.map((r) => (
-                    <li key={r}>{r}</li>
+                  {p.reasons.map((r, i) => (
+                    <li key={`${p.source.id}-reason-${i}`}>{r}</li>
                   ))}
                 </ul>
               )}
@@ -236,11 +254,11 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
               {plan.people
                 .filter((p) => p.action === "not_imported")
                 .map((p) => (
-                  <li key={p.index}>
+                  <li key={p.source.id || `person-${p.index}`}>
                     {p.source.full_name || `Person ${p.index + 1}`}
                     <ul>
-                      {p.reasons.map((r) => (
-                        <li key={r}>{r}</li>
+                      {p.reasons.map((r, i) => (
+                        <li key={`reason-${i}`}>{r}</li>
                       ))}
                     </ul>
                   </li>
@@ -253,8 +271,8 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
             <h3>Fields left out of people to add</h3>
             <ul>
               {toAdd.flatMap((p) =>
-                p.reasons.map((r) => (
-                  <li key={`${p.index}-${r}`}>{`${p.source.full_name}: ${r}`}</li>
+                p.reasons.map((r, i) => (
+                  <li key={`${p.source.id}-left-${i}`}>{`${p.source.full_name}: ${r}`}</li>
                 )),
               )}
             </ul>
@@ -268,8 +286,8 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
         </p>
         {plan.settings.notImported.length > 0 && (
           <ul>
-            {plan.settings.notImported.map((n) => (
-              <li key={n.item}>{`${n.item}: ${n.reason}`}</li>
+            {plan.settings.notImported.map((n, i) => (
+              <li key={`${n.item}-${i}`}>{`${n.item}: ${n.reason}`}</li>
             ))}
           </ul>
         )}
@@ -301,8 +319,8 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
           <>
             <h3>Files and fields not imported</h3>
             <ul>
-              {plan.notImported.map((n) => (
-                <li key={`${n.where}-${n.item}-${n.reason}`}>
+              {plan.notImported.map((n, i) => (
+                <li key={`${n.where}-${n.item}-${i}`}>
                   {`${n.item}: ${n.reason}${n.count !== undefined ? ` (${n.count})` : ""}`}
                 </li>
               ))}
@@ -316,13 +334,16 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
         <Button variant="secondary" onClick={close}>
           Cancel
         </Button>
-        <Button variant="primary" disabled={!allChosen || busy} onClick={() => setStep("confirm")}>
+        <Button
+          variant="primary"
+          disabled={!allChosen || importsNothing || busy}
+          onClick={() => setStep("confirm")}
+        >
           Import
         </Button>
       </>
     );
   } else if (step === "confirm" && plan !== null) {
-    const picked = Object.values(choices);
     body = (
       <>
         <p>This will change your book:</p>

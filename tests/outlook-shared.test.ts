@@ -27,6 +27,7 @@ import {
   outlookHasSignIn,
   outlookKey,
   outlookModuleKey,
+  outlookListMessages,
   outlookSend,
   saveOutlookConnection,
   sendAsFor,
@@ -47,6 +48,9 @@ let keyring: Map<string, string>;
 /** Messages the mocked `outlook_send` received. */
 let sent: Record<string, unknown>[];
 let sendWith: (token: string | undefined) => void;
+/** What `outlook_list_messages` does with the token it finds, and the answer it gives. */
+let listWith: (token: string | undefined) => void;
+let sendAnswer: unknown;
 
 let t: TestDb;
 let businessId: number;
@@ -59,6 +63,10 @@ beforeEach(async () => {
   sendWith = (token) => {
     if (token === undefined) throw { code: "sign_in_expired", message: "expired" };
   };
+  listWith = (token) => {
+    if (token === undefined) throw { code: "sign_in_expired", message: "expired" };
+  };
+  sendAnswer = null;
   invokeMock.mockReset();
   invokeMock.mockImplementation(async (cmd, args) => {
     const id = args?.connectionId as string;
@@ -73,7 +81,10 @@ beforeEach(async () => {
       case "outlook_send":
         sent.push(args?.message as Record<string, unknown>);
         sendWith(keyring.get(id));
-        return null;
+        return sendAnswer;
+      case "outlook_list_messages":
+        listWith(keyring.get(id));
+        return { messages: [], more: false };
       default:
         throw new Error(`unexpected ${cmd}`);
     }
@@ -188,6 +199,86 @@ describe("sharing through the book", () => {
     await outlookSend(CLIENT, CONN, MSG);
     expect(keyring.get(CONN)).toBe("token-new");
     expect(invokeMock.mock.calls.filter(([c]) => c === "outlook_send")).toHaveLength(2);
+  });
+
+  it("a list with an expired local sign-in is retried once with the book's newer token", async () => {
+    await t.repos.outlook.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    await t.repos.outlook.setToken(CONN, "token-new");
+    keyring.set(CONN, "token-stale");
+    listWith = (token) => {
+      if (token !== "token-new") throw { code: "sign_in_expired", message: "expired" };
+    };
+    const out = await outlookListMessages(CLIENT, CONN, { max: 5 });
+    expect(out).toEqual({ messages: [], more: false });
+    expect(keyring.get(CONN)).toBe("token-new");
+    expect(invokeMock.mock.calls.filter(([c]) => c === "outlook_list_messages")).toHaveLength(2);
+  });
+
+  it("a list that gives up when the book has no newer token, and does not retry", async () => {
+    await t.repos.outlook.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    await t.repos.outlook.setToken(CONN, "token-same");
+    keyring.set(CONN, "token-same");
+    listWith = () => {
+      throw { code: "sign_in_expired", message: "expired" };
+    };
+    await expect(outlookListMessages(CLIENT, CONN, { max: 5 })).rejects.toMatchObject({
+      code: "sign_in_expired",
+    });
+    expect(invokeMock.mock.calls.filter(([c]) => c === "outlook_list_messages")).toHaveLength(1);
+  });
+
+  it("a rotated token is written back to the book after a list", async () => {
+    await t.repos.outlook.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    await t.repos.outlook.setToken(CONN, "token-old");
+    keyring.set(CONN, "token-old");
+    listWith = () => {
+      keyring.set(CONN, "token-rotated");
+    };
+    await outlookListMessages(CLIENT, CONN, { since: "2026-01-01T00:00:00Z", max: 5 });
+    expect(await t.repos.outlook.tokenFor(CONN)).toBe("token-rotated");
+    expect(invokeMock).toHaveBeenCalledWith("outlook_list_messages", {
+      clientId: CLIENT,
+      connectionId: CONN,
+      max: 5,
+      since: "2026-01-01T00:00:00Z",
+    });
+  });
+
+  it("a tracked send resolves with the sent copy's Message-ID, also after a token retry", async () => {
+    await t.repos.outlook.upsert({
+      business_id: businessId,
+      connection_id: CONN,
+      address: "pat@example.com",
+      name: null,
+    });
+    await t.repos.outlook.setToken(CONN, "token-new");
+    keyring.set(CONN, "token-stale");
+    sendWith = (token) => {
+      if (token !== "token-new") throw { code: "sign_in_expired", message: "expired" };
+    };
+    sendAnswer = { internetMessageId: "<sent-1@outlook.test>" };
+    const out = await outlookSend(CLIENT, CONN, { ...MSG, trackingRef: "0a1b2c3d4e" });
+    expect(out).toEqual({ internetMessageId: "<sent-1@outlook.test>" });
+    expect(sent.at(-1)).toMatchObject({ trackingRef: "0a1b2c3d4e" });
+    sendAnswer = { internetMessageId: null };
+    expect(await outlookSend(CLIENT, CONN, MSG)).toEqual({});
+    sendAnswer = null;
+    expect(await outlookSend(CLIENT, CONN, MSG)).toEqual({});
   });
 
   it("copies this computer's accounts into the book once, and a later disconnect elsewhere sticks", async () => {

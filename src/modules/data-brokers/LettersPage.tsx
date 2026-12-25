@@ -5,6 +5,7 @@ import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from
 import {
   activeCatalog,
   dueFollowups,
+  isLikelyCloudSyncedPath,
   isSending,
   localDay,
   nextLetters,
@@ -21,6 +22,7 @@ import {
   type SendLetter,
 } from "../../core";
 import { outlookSend } from "../../outlook";
+import { loadSettings } from "../../settings";
 import type { ModulePageProps } from "../types";
 import { DataBrokersOutlook, type ModuleOutlookState } from "./DataBrokersOutlook";
 import { codeText, errorText, useActiveCatalog } from "./labels";
@@ -47,6 +49,19 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cloudSynced, setCloudSynced] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void loadSettings()
+      .then((app) => {
+        if (live) setCloudSynced(app.bookPath ? isLikelyCloudSyncedPath(app.bookPath) : false);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const reload = useCallback(async () => {
     try {
@@ -146,6 +161,13 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           </Button>
         }
       />
+      {cloudSynced && (
+        <InlineAlert tone="warning">
+          This book is in a folder that looks cloud-synced. If another synced copy of this book is
+          open on another computer, it may also send letters, and a broker could get the same letter
+          twice. Send from one copy only.
+        </InlineAlert>
+      )}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
       <DataBrokersOutlook readOnly={readOnly} onState={setOutlook} />

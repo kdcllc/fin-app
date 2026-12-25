@@ -221,6 +221,12 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
           assistant → Ask model.
         </InlineAlert>
       )}
+      {report !== null && report.modelBudgetSpent && (
+        <InlineAlert tone="info">
+          The local model&apos;s time ran out during this check, so the rest of the replies were
+          sorted by rules only. Unsorted replies are marked &quot;Needs review&quot;.
+        </InlineAlert>
+      )}
       {report !== null && (
         <InlineAlert tone="success">
           {`${report.added} new, ${report.needsReview} need review.`}

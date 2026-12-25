@@ -18,7 +18,7 @@
           "attachments": ["/books/invoices/Alpha Co/2026/INV-0007-v1.pdf"]
         }
       },
-      "result": null
+      "result": { "internetMessageId": null }
     },
     "outlook_disconnect": { "args": { "connectionId": "c0123456789abcdef" }, "result": null },
     "outlook_has_sign_in": { "args": { "connectionId": "c0123456789abcdef" }, "result": true },
@@ -50,6 +50,8 @@
             "bodyType": "text",
             "body": "We have removed the record.",
             "headers": [{ "name": "Authentication-Results", "value": "spf=pass dkim=pass" }],
+            "inReplyTo": null,
+            "references": null,
             "truncated": false
           }
         ],
@@ -74,5 +76,16 @@
     { "code": "rejected", "message": "Microsoft refused the request." },
     { "code": "needs_read_permission", "message": "This sign-in cannot read mail yet. Sign in again to allow reading broker replies." }
   ],
+  "sendTracked": {
+    "message": {
+      "to": ["privacy@broker.test"],
+      "cc": [],
+      "subject": "Request [ref 0a1b2c3d4e]",
+      "body": "Hello",
+      "attachments": [],
+      "trackingRef": "0a1b2c3d4e"
+    },
+    "result": { "internetMessageId": "<sent-0001@outlook.test>" }
+  },
   "busyWithWait": { "code": "busy", "message": "Microsoft asks to try again later.", "retryAfterSecs": 30 }
 }

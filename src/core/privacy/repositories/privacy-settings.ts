@@ -129,6 +129,13 @@ export function createPrivacySettingsRepo(db: Database): PrivacySettingsRepo {
       if (noticeAt !== null && (typeof noticeAt !== "string" || noticeAt.trim() === "")) {
         throw new ValidationError("noticeAt: must be a time or empty");
       }
+      if (
+        noticeAt !== null &&
+        (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(noticeAt) ||
+          Number.isNaN(Date.parse(noticeAt)))
+      ) {
+        throw new ValidationError("noticeAt: must be an ISO timestamp");
+      }
       if (enabled && noticeAt === null) {
         throw new ValidationError("noticeAt: sightings need the time the notice was accepted");
       }

@@ -57,7 +57,7 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
    connection), at most the daily cap (a setting, 1 to 50, default 10) a day, only after
    the owner has read the previews and pressed Send.
 5. **Replies and follow-ups** (phase 2). The broker mailbox is read (never marked,
-   moved or deleted); a reply is matched to its letter by the letter's ref (or the only letter sent to that broker) and sorted
+   moved or deleted); a reply is matched to its letter by the sent letter's Message-ID (`In-Reply-To`/`References`), then by the letter's ref (or the only letter sent to that broker) and sorted
    (done, needs more information, confirmation link, refused, no record, acknowledged, automatic reply, needs review). A letter with
    no closing reply (done, no record or refused, from a proved sender) by its deadline (45 days under a state law, otherwise 30) gets one follow-up. A confirmation
    link is opened only for an authenticated mail from that broker, only on the broker's
@@ -114,8 +114,8 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
    tests and help. Every catalog broker with a privacy mailbox is on by default; the daily
    cap is a setting (1 to 50, default 10); replies go to the connected Outlook account.
 2. **Replies and follow-ups** (shipped in 0.39.0) — [phase-2-goal](phase-2-goal/goal.md):
-   `Mail.Read` for the module sign-in only, the inbox read oldest first (never marked, moved
-   or deleted), replies matched by the letter's ref (or the only letter to that broker) and
+   `Mail.Read` for the module sign-in only, the Inbox and Junk Email read oldest first (never marked, moved
+   or deleted), replies matched by the sent letter's Message-ID, then the letter's ref (or the only letter to that broker) and
    sorted, confirmation links shown only when the mail is authenticated and the link is on the broker's own domain
    and opened only by the owner, one follow-up per overdue letter after approval; letters that
    may already have been sent count toward the cap, and a letter is claimed before it is sent.

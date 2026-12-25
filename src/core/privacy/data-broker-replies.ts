@@ -28,6 +28,10 @@ export interface InboxMessage {
   bodyType: "text" | "html";
   body: string;
   headers: { name: string; value: string }[];
+  /** `In-Reply-To` header value: the Message-ID of the mail this one answers. */
+  inReplyTo?: string | null;
+  /** `References` header value: the thread's Message-IDs. */
+  references?: string | null;
   truncated: boolean;
 }
 
@@ -47,6 +51,11 @@ export const LINK_CAP = 2_048;
 export const MAX_PER_CHECK = 200;
 export const FIRST_CHECK_DAYS = 60;
 export const MODEL_TIMEOUT_MS = 30_000;
+/**
+ * Total wall time one check may spend waiting on the model, across all replies (5 minutes). Once
+ * spent, the remaining replies are sorted by the rules only and the report says so.
+ */
+export const MODEL_BUDGET_MS = 300_000;
 
 // --- text helpers -----------------------------------------------------------------------
 
@@ -115,9 +124,15 @@ const BLOCKS = new Set([
   "pre",
 ]);
 const SIZE_STYLE = /^(?:max-height|width|height)$/;
-const TAG =
-  /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)(?:[^>"']|"[^"]*"|'[^']*')*(?:["'][\s\S]*)?(?:>|$)/g;
-const ATTR = /([a-zA-Z_:][-\w:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+// Browser-style quoting: a quote opens a string only right after `=` in a tag. Any other quote
+// (`alt=Dave's`, `width="100%""`) is an ordinary character. An opening quote that never closes
+// swallows the rest of the text (second alternative of TAG), which `readHtml` reports as malformed.
+const TAG_BODY = `(?:=\\s*"[^"]*"|=\\s*'[^']*'|=(?!\\s*["'])|[^>=])*`;
+const TAG = new RegExp(
+  `<!--[\\s\\S]*?-->|<(\\/?)([a-zA-Z][a-zA-Z0-9:-]*)(${TAG_BODY})>|<(\\/?)([a-zA-Z][a-zA-Z0-9:-]*)${TAG_BODY}(?:=\\s*["'][\\s\\S]*)?(?:>|$)`,
+  "g",
+);
+const ATTR = /([a-zA-Z_:][-\w:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
 function attributesOf(src: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -175,9 +190,16 @@ function hiddenStyle(raw: string): boolean {
     .replace(/\s+/g, "")
     .toLowerCase();
   const decl = new Map<string, string>();
+  const important = new Set<string>();
   for (const part of style.split(";")) {
     const at = part.indexOf(":");
-    if (at > 0) decl.set(part.slice(0, at), part.slice(at + 1).replace(/!important$/, ""));
+    if (at <= 0) continue;
+    const prop = part.slice(0, at);
+    const bang = part.endsWith("!important");
+    // CSS cascade: a later declaration wins, unless an earlier one is `!important` and it is not.
+    if (important.has(prop) && !bang) continue;
+    decl.set(prop, part.slice(at + 1).replace(/!important$/, ""));
+    if (bang) important.add(prop);
   }
   if (decl.get("display") === "none") return true;
   const vis = decl.get("visibility");
@@ -352,7 +374,22 @@ const AR_METHOD = /^([a-z0-9_-]+)(?:\/[0-9]+)?=([a-z0-9_-]+)$/;
 const AR_KEY = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)?$/;
 const AR_EQUALS = /[ ]*=[ ]*/g;
 
-type Results = [method: string, result: string, props: Map<string, string>][];
+/** `ambiguous` marks a segment with a repeated property: it can veto but never authenticate. */
+type Results = [method: string, result: string, props: Map<string, string>, ambiguous: boolean][];
+
+/**
+ * The authserv-id of a Microsoft receiving server: `mx.microsoft.com` or a host under
+ * `outlook.com` (`*.protection.outlook.com`), `office365.com`, `office.com`, `microsoft.com`,
+ * `hotmail.com` or `live.com`. Microsoft's topmost header carries none at all (see parseResults).
+ */
+const MICROSOFT_AUTHSERV =
+  /^(?:[a-z0-9-]+\.)*(?:outlook\.com|office365\.com|office\.com|microsoft\.com|hotmail\.com|live\.com)$/;
+
+interface ParsedHeader {
+  results: Results;
+  /** The header's authserv-id; null when it has none (Microsoft's topmost header). */
+  authservId: string | null;
+}
 
 function stripComments(value: string): string | null {
   let out = "";
@@ -368,7 +405,7 @@ function stripComments(value: string): string | null {
 }
 
 /** The results of one header, or null when it is anything but plain or has two dmarc results. */
-function parseResults(raw: string): Results | null {
+function parseResults(raw: string): ParsedHeader | null {
   const value = raw.replace(/\r?\n(?=[ \t])/g, "").replace(/\t/g, " ");
   if (!/^[ -~]*$/.test(value)) return null;
   if (value.includes("=?") || value.includes('"') || value.includes("\\")) return null;
@@ -382,11 +419,13 @@ function parseResults(raw: string): Results | null {
     .filter(Boolean);
   // Microsoft's topmost header has no authserv-id: the first segment is already a result.
   const noId = firstTokens.length > 0 && AR_METHOD.test(firstTokens[0]);
+  let authservId: string | null = null;
   if (!noId) {
     const head = segments[0].split(/\s+/).filter(Boolean);
     if (head.length < 1 || head.length > 2 || (head.length === 2 && !/^\d+$/.test(head[1]))) {
       return null;
     }
+    authservId = head[0].toLowerCase().replace(/\.+$/, "");
   }
   const results: Results = [];
   let dmarcs = 0;
@@ -404,19 +443,26 @@ function parseResults(raw: string): Results | null {
       const val = eq < 0 ? "" : token.slice(eq + 1);
       if (eq < 0 || val === "" || !AR_KEY.test(key)) return null;
       duplicate = duplicate || props.has(key);
-      props.set(key, val.replace(/\.+$/, ""));
+      const clean = val.replace(/\.+$/, "");
+      // A repeated property keeps its first value, except that a failing compauth is never hidden.
+      if (!props.has(key) || (key === "compauth" && (clean === "fail" || clean === "softfail"))) {
+        props.set(key, clean);
+      }
     }
-    if (!duplicate) results.push([m[1], m[2], props]);
+    results.push([m[1], m[2], props, duplicate]);
   }
-  return dmarcs > 1 ? null : results;
+  return dmarcs > 1 ? null : { results, authservId };
 }
 
 /**
  * Whether the receiving server proved the sender: only the topmost `Authentication-Results`
- * header counts (Graph lists headers top first); `dmarc=pass` with `header.from` equal to the
- * From domain (on the broker's domain), `dkim=pass` with `header.d` on the broker's domain, or
- * `spf=pass` with `smtp.mailfrom` on the broker's domain. A missing or garbled header is false, and
- * so is one that carries `compauth=fail` or `compauth=softfail`, whatever else passed.
+ * header counts (Graph lists headers top first; lower, forgeable ones never do) and only when it
+ * has no authserv-id (Microsoft's own format) or a Microsoft one (`MICROSOFT_AUTHSERV`); a foreign
+ * authserv-id fails. Proof is `dkim=pass` with `header.d` on the broker's domain, or `spf=pass`
+ * with `smtp.mailfrom` on the broker's domain. A `dmarc=pass` alone proves nothing: it counts only
+ * with such an aligned `dkim` or `spf` pass in the same header. A missing or garbled header is
+ * false, and so is one that carries `compauth=fail` or `compauth=softfail`, even in a segment
+ * with a repeated property, whatever else passed.
  */
 export function authenticated(
   headers: readonly { name: string; value: string }[],
@@ -428,16 +474,17 @@ export function authenticated(
   if (!HOST_RE.test(fromDomain) || !within(fromDomain, base)) return false;
   const top = headers.find((h) => h.name.trim().toLowerCase() === "authentication-results");
   if (top === undefined) return false;
-  const results = parseResults(top.value);
-  if (results === null) return false;
+  const parsed = parseResults(top.value);
+  if (parsed === null) return false;
+  if (parsed.authservId !== null && !MICROSOFT_AUTHSERV.test(parsed.authservId)) return false;
+  const { results } = parsed;
   // Microsoft's composite verdict: a fail or softfail vetoes whatever else passed.
   for (const [method, result, props] of results) {
     const comp = method === "compauth" ? result : props.get("compauth");
     if (comp === "fail" || comp === "softfail") return false;
   }
-  for (const [method, result, props] of results) {
-    if (result !== "pass") continue;
-    if (method === "dmarc" && props.get("header.from") === fromDomain) return true;
+  for (const [method, result, props, ambiguous] of results) {
+    if (result !== "pass" || ambiguous) continue;
     if (method === "dkim") {
       const d = props.get("header.d");
       if (d !== undefined && d.includes(".") && within(d, base)) return true;
@@ -1133,23 +1180,52 @@ export function confirmLink(
 
 // --- matching ----------------------------------------------------------------------------
 
+const MESSAGE_ID = /<([^<>\s]+)>/g;
+const idOf = (value: string): string => value.trim().replace(/^<|>$/g, "").toLowerCase();
+
+/** The lower-cased Message-IDs (without angle brackets) named in `In-Reply-To` and `References`. */
+function repliedIds(message: Pick<InboxMessage, "inReplyTo" | "references">): Set<string> {
+  const out = new Set<string>();
+  for (const value of [message.inReplyTo, message.references]) {
+    if (typeof value !== "string") continue;
+    for (const m of value.matchAll(MESSAGE_ID)) out.add(m[1].toLowerCase());
+  }
+  return out;
+}
+
 /**
- * The direct letter a reply answers: by the `[ref ...]` token in its subject (a reminder shares
- * its thread's ref and resolves to that thread's direct letter), else the only `sent` direct
- * letter to that broker. Two candidates or none give null: it never guesses between two people.
+ * The direct letter a reply answers, first match wins: (1) the letter whose stored Message-ID the
+ * reply's `In-Reply-To` or `References` names; (2) the `[ref ...]` token in its subject; (3) the
+ * only `sent` direct letter to that broker. A reminder (found by 1 or 2) shares its thread's
+ * direct letter. Letters without a stored Message-ID (sent before it was kept, or the lookup
+ * missed) use (2) and (3) as before. Two candidates or none give null: it never guesses between
+ * two people.
  */
 export function matchLetter(
-  message: Pick<InboxMessage, "subject">,
+  message: Pick<InboxMessage, "subject"> & Partial<Pick<InboxMessage, "inReplyTo" | "references">>,
   letters: readonly PrivacyLetter[],
   broker: Broker,
 ): PrivacyLetter | null {
   const ofBroker = letters.filter((l) => l.broker_id === broker.id);
+  const directOf = (hit: PrivacyLetter): PrivacyLetter | null =>
+    ofBroker.find((l) => l.kind === "direct" && l.member_id === hit.member_id) ?? null;
+  const ids = repliedIds(message);
+  if (ids.size > 0) {
+    const byId = ofBroker.find(
+      (l) =>
+        typeof l.message_id === "string" &&
+        l.message_id.trim() !== "" &&
+        ids.has(idOf(l.message_id)),
+    );
+    if (byId !== undefined) {
+      const direct = directOf(byId);
+      if (direct !== null) return direct;
+    }
+  }
   const ref = refOf(message.subject);
   if (ref !== null) {
     const hit = ofBroker.find((l) => refOf(l.subject) === ref);
-    if (hit !== undefined) {
-      return ofBroker.find((l) => l.kind === "direct" && l.member_id === hit.member_id) ?? null;
-    }
+    if (hit !== undefined) return directOf(hit);
   }
   const sent = ofBroker.filter((l) => l.kind === "direct" && l.state === "sent");
   return sent.length === 1 ? sent[0] : null;
@@ -1170,6 +1246,16 @@ export interface CheckReport {
   modelCalls: number;
   /** Model calls that gave no verdict because of an error, invalid output or a timeout. */
   modelFailed: number;
+  /** The per-check model time budget ran out: later replies were sorted by the rules only. */
+  modelBudgetSpent: boolean;
+}
+
+/** Test hooks for `checkReplies`. */
+export interface CheckOptions {
+  /** Model time budget in ms; default `MODEL_BUDGET_MS`. */
+  modelBudgetMs?: number;
+  /** Milliseconds clock; default `Date.now`. */
+  clock?: () => number;
 }
 
 let checking = false;
@@ -1190,7 +1276,11 @@ export async function checkReplies(
   list: ListInbox,
   model: ReplyModel,
   now: Date,
+  options: CheckOptions = {},
 ): Promise<CheckReport> {
+  const budget = options.modelBudgetMs ?? MODEL_BUDGET_MS;
+  const clock = options.clock ?? Date.now;
+  let modelSpentMs = 0;
   if (checking) throw new Error("already_checking");
   checking = true;
   try {
@@ -1209,6 +1299,7 @@ export async function checkReplies(
       more,
       modelCalls: 0,
       modelFailed: 0,
+      modelBudgetSpent: false,
     };
     let newest: string | null = null;
     for (const m of messages) {
@@ -1238,9 +1329,13 @@ export async function checkReplies(
         category = byRules;
         decidedBy = "rules";
       } else {
-        const verdict = await modelCategory(model, text, m.subject);
+        const spent = model !== null && modelSpentMs >= budget;
+        if (spent) report.modelBudgetSpent = true;
+        const began = clock();
+        const verdict = await modelCategory(spent ? null : model, text, m.subject);
+        if (!spent) modelSpentMs += Math.max(0, clock() - began);
         ({ category, decided_by: decidedBy } = verdict);
-        if (model !== null) report.modelCalls += 1;
+        if (model !== null && !spent) report.modelCalls += 1;
         if (verdict.failed === true) report.modelFailed += 1;
       }
       const link =

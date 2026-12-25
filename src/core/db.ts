@@ -54,4 +54,16 @@ export interface Database {
    * assumed present).
    */
   applyModuleSchema?(moduleId: string): Promise<void>;
+  /**
+   * Applied and latest schema version of every module, in registry order. Read-only; absent on
+   * adapters that cannot report it.
+   */
+  moduleSchemaStatus?(): Promise<ModuleSchemaStatus[]>;
+}
+
+/** One module's schema state in the open book; `applied` is null when not applied. */
+export interface ModuleSchemaStatus {
+  moduleId: string;
+  applied: number | null;
+  latest: number;
 }

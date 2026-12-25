@@ -28,7 +28,11 @@ const B: DataBroker = {
   mail_domain: null,
 };
 const H = (name: string, value: string) => ({ name, value });
-const AUTH = H("Authentication-Results", "mx.example.test; dmarc=pass header.from=example.test");
+// Microsoft's own topmost format: no authserv-id, aligned spf and dkim passes, compauth.
+const AUTH = H(
+  "Authentication-Results",
+  "spf=pass (sender IP is 203.0.113.5) smtp.mailfrom=example.test; dkim=pass (signature was verified) header.d=example.test;dmarc=pass action=none header.from=example.test;compauth=pass reason=100",
+);
 const none: { name: string; value: string }[] = [];
 
 let t: TestDb | undefined;
@@ -68,23 +72,28 @@ describe("replyAuthenticated", () => {
   const ok = (v: string, extra: { name: string; value: string }[] = []) =>
     replyAuthenticated([H("Authentication-Results", v), ...extra], from, B);
   it("accepts each pass form", () => {
-    expect(ok("mx.test; dmarc=pass header.from=example.test")).toBe(true);
-    expect(ok("mx.test; dkim=pass header.d=mail.example.test")).toBe(true);
-    expect(ok("mx.test; spf=pass smtp.mailfrom=bounce@example.test")).toBe(true);
+    expect(ok("mx.microsoft.com 1; dkim=pass header.d=mail.example.test")).toBe(true);
+    expect(ok("mx.microsoft.com 1; spf=pass smtp.mailfrom=bounce@example.test")).toBe(true);
   });
   it("refuses a pass for another domain, a failure and a missing header", () => {
-    expect(ok("mx.test; dmarc=pass header.from=evil.test")).toBe(false);
-    expect(ok("mx.test; dkim=pass header.d=evil.test")).toBe(false);
-    expect(ok("mx.test; spf=pass smtp.mailfrom=x@evil.test")).toBe(false);
-    expect(ok("mx.test; dmarc=fail header.from=example.test")).toBe(false);
+    expect(ok("mx.microsoft.com 1; dmarc=pass header.from=evil.test")).toBe(false);
+    expect(ok("mx.microsoft.com 1; dkim=pass header.d=evil.test")).toBe(false);
+    expect(ok("mx.microsoft.com 1; spf=pass smtp.mailfrom=x@evil.test")).toBe(false);
+    expect(ok("mx.microsoft.com 1; dmarc=fail header.from=example.test")).toBe(false);
     expect(replyAuthenticated(none, from, B)).toBe(false);
     expect(replyAuthenticated([H("Subject", "x")], from, B)).toBe(false);
   });
   it("counts only the topmost header: a forged lower one under a failing top one is false", () => {
-    const forged = H("Authentication-Results", "x.test; dmarc=pass header.from=example.test");
+    const forged = H(
+      "Authentication-Results",
+      "mx.microsoft.com 1; dkim=pass header.d=example.test; dmarc=pass header.from=example.test",
+    );
     expect(
       replyAuthenticated(
-        [H("Authentication-Results", "mx.test; dmarc=fail header.from=example.test"), forged],
+        [
+          H("Authentication-Results", "mx.microsoft.com 1; dmarc=fail header.from=example.test"),
+          forged,
+        ],
         from,
         B,
       ),
@@ -92,12 +101,14 @@ describe("replyAuthenticated", () => {
   });
   it("rejects a pass hidden in a comment or smuggled into a value", () => {
     expect(
-      ok("mx.test; spf=fail smtp.mailfrom=evil.test (;dmarc=pass header.from=example.test)"),
+      ok(
+        "mx.microsoft.com 1; spf=fail smtp.mailfrom=evil.test (;dmarc=pass header.from=example.test)",
+      ),
     ).toBe(false);
-    expect(ok('mx.test; spf=fail smtp.mailfrom="a;dmarc=pass header.from=example.test"')).toBe(
-      false,
-    );
-    expect(ok("mx.test; dmarc=pass header.from=example.test)(")).toBe(false);
+    expect(
+      ok('mx.microsoft.com 1; spf=fail smtp.mailfrom="a;dmarc=pass header.from=example.test"'),
+    ).toBe(false);
+    expect(ok("mx.microsoft.com 1; dmarc=pass header.from=example.test)(")).toBe(false);
   });
   it("reads a Microsoft-format header without an authserv-id", () => {
     expect(
@@ -113,8 +124,62 @@ describe("replyAuthenticated", () => {
   });
   it("ignores a header carrying two dmarc results", () => {
     expect(
-      ok("mx.test; dmarc=fail header.from=evil.test; dmarc=pass header.from=example.test"),
+      ok(
+        "mx.microsoft.com 1; dmarc=fail header.from=evil.test; dmarc=pass header.from=example.test",
+      ),
     ).toBe(false);
+  });
+  it("trusts only a topmost header with no authserv-id or a Microsoft one", () => {
+    const pass = "dkim=pass header.d=example.test; dmarc=pass header.from=example.test";
+    expect(ok(pass)).toBe(true);
+    expect(ok(`mx.microsoft.com 1; ${pass}`)).toBe(true);
+    expect(ok(`BN8NAM12FT012.mail.protection.outlook.com; ${pass}`)).toBe(true);
+    expect(ok(`mx.attacker.test; ${pass}`)).toBe(false);
+    expect(ok(`mx.microsoft.com.attacker.test; ${pass}`)).toBe(false);
+    expect(ok(`outlook.com.evil.test 1; ${pass}`)).toBe(false);
+  });
+  it("a forged lower header claiming Microsoft with dmarc=pass loses to a failing top one", () => {
+    const top = H(
+      "Authentication-Results",
+      "spf=fail smtp.mailfrom=evil.test; dkim=none; dmarc=fail action=none header.from=example.test",
+    );
+    const forged = H(
+      "Authentication-Results",
+      "mx.microsoft.com 1; dkim=pass header.d=example.test; dmarc=pass header.from=example.test",
+    );
+    expect(replyAuthenticated([top, forged], from, B)).toBe(false);
+  });
+  it("a lone dmarc=pass without an aligned spf or dkim pass proves nothing", () => {
+    expect(ok("dmarc=pass action=none header.from=example.test")).toBe(false);
+    expect(ok("mx.microsoft.com 1; dmarc=pass header.from=example.test")).toBe(false);
+    expect(
+      ok(
+        "spf=pass smtp.mailfrom=evil.test; dkim=pass header.d=evil.test; dmarc=pass header.from=example.test",
+      ),
+    ).toBe(false);
+    // A realistic Microsoft header with aligned passes still authenticates.
+    expect(
+      ok(
+        "spf=pass (sender IP is 203.0.113.5) smtp.mailfrom=example.test; dkim=pass (signature was verified) header.d=example.test;dmarc=pass action=none header.from=example.test;compauth=pass reason=100",
+      ),
+    ).toBe(true);
+  });
+  it("a repeated property keeps the compauth veto and cannot authenticate", () => {
+    expect(
+      ok(
+        "dkim=pass header.d=example.test; dmarc=pass header.from=example.test; compauth=fail reason=001 reason=002 compauth=pass",
+      ),
+    ).toBe(false);
+    expect(
+      ok(
+        "dkim=pass header.d=example.test; compauth=pass reason=100; compauth=softfail compauth=pass",
+      ),
+    ).toBe(false);
+    // A duplicate in a passing segment never counts as proof by itself.
+    expect(ok("dkim=pass header.d=example.test header.d=evil.test")).toBe(false);
+    expect(
+      ok("spf=pass smtp.mailfrom=example.test; dkim=pass header.d=example.test header.d=evil.test"),
+    ).toBe(true);
   });
   it("refuses a sender that is not on the broker's domain", () => {
     expect(replyAuthenticated([AUTH], "a@evil.test", B)).toBe(false);
@@ -255,6 +320,47 @@ describe("matchLetter", () => {
       matchLetter({ subject: "Hello" }, [letter(1, 1, "aaaaaaaaaa", { state: "failed" })], B),
     ).toBeNull();
   });
+  it("matches by the stored Message-ID in In-Reply-To or References before the ref", () => {
+    const a2 = letter(5, 1, "aaaaaaaaaa", { message_id: "<sent-a@outlook.test>" });
+    const b2 = letter(6, 2, "bbbbbbbbbb", { message_id: "<SENT-B@outlook.test>" });
+    // The id names letter b while the subject ref says a: the id wins.
+    const reply = {
+      subject: "Re: x [ref aaaaaaaaaa]",
+      inReplyTo: "<other@x.test>",
+      references: "<root@x.test>\n <sent-b@outlook.test>",
+    };
+    expect(matchLetter(reply, [a2, b2], B)?.id).toBe(6);
+    expect(
+      matchLetter({ subject: "Hello", inReplyTo: " <sent-a@outlook.test> " }, [a2, b2], B)?.id,
+    ).toBe(5);
+    // A reminder's id resolves to its thread's direct letter.
+    const rem = letter(7, 2, "bbbbbbbbbb", {
+      kind: "reminder",
+      message_id: "<rem-b@outlook.test>",
+    });
+    expect(
+      matchLetter({ subject: "Hello", inReplyTo: "<rem-b@outlook.test>" }, [a2, b2, rem], B)?.id,
+    ).toBe(6);
+  });
+  it("falls back to the ref, then the single sent letter, when no id matches", () => {
+    const old = letter(8, 1, "aaaaaaaaaa", { message_id: null });
+    const unknown = { subject: "Re: x [ref aaaaaaaaaa]", inReplyTo: "<nobody@x.test>" };
+    expect(matchLetter(unknown, [old, b], B)?.id).toBe(8);
+    expect(matchLetter({ subject: "Hello", inReplyTo: "<nobody@x.test>" }, [old], B)?.id).toBe(8);
+    expect(matchLetter({ subject: "Hello", inReplyTo: "<nobody@x.test>" }, [old, b], B)).toBeNull();
+    expect(matchLetter({ subject: "Hello", references: null, inReplyTo: null }, [old], B)?.id).toBe(
+      8,
+    );
+  });
+  it("never matches another broker's letter by Message-ID", () => {
+    const x = letter(9, 1, "cccccccccc", {
+      broker_id: "other",
+      message_id: "<sent-x@outlook.test>",
+    });
+    expect(
+      matchLetter({ subject: "Hello", inReplyTo: "<sent-x@outlook.test>" }, [x], B),
+    ).toBeNull();
+  });
   it("ignores a ref that belongs to another broker's letter", () => {
     const x = letter(4, 1, "cccccccccc", { broker_id: "other" });
     expect(matchLetter({ subject: "[ref cccccccccc]" }, [x], B)).toBeNull();
@@ -340,7 +446,12 @@ function mail(i: number, over: Partial<InboxMessage> = {}): InboxMessage {
     receivedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
     bodyType: "text",
     body: "Your listing has been removed.",
-    headers: [H("Authentication-Results", `mx.test; dmarc=pass header.from=${live.domain}`)],
+    headers: [
+      H(
+        "Authentication-Results",
+        `spf=pass smtp.mailfrom=${live.domain}; dkim=pass header.d=${live.domain}; dmarc=pass action=none header.from=${live.domain}; compauth=pass reason=100`,
+      ),
+    ],
     truncated: false,
     ...over,
   };
@@ -379,6 +490,7 @@ describe("checkReplies", () => {
       more: false,
       modelCalls: 0,
       modelFailed: 0,
+      modelBudgetSpent: false,
     });
     const rows = await t.repos.privacyReplies.list();
     expect(rows.map((x) => x.category).sort()).toEqual(["done", "needs_info", "needs_review"]);
@@ -563,15 +675,52 @@ describe("visibleText: more hidden forms", () => {
   });
 });
 
+describe("visibleText: quote tokenizing and !important", () => {
+  const vis = (html: string) => visibleText({ bodyType: "html", body: `<p>seen</p>${html}` });
+  it("a stray quote outside an attribute value is an ordinary character", () => {
+    expect(vis("<img alt=Dave's src=x.png><p>shown-1</p>")).toContain("shown-1");
+    expect(vis('<img width="100%""><p>shown-2</p>')).toContain("shown-2");
+    expect(vis("<span title=a'b>shown-3</span>")).toContain("shown-3");
+  });
+  it("still hides what follows an unclosed quote after an equals sign", () => {
+    expect(vis('<span title="x>gone-1</span>')).not.toContain("gone-1");
+    expect(vis("<span title = 'x>gone-2</span>")).not.toContain("gone-2");
+  });
+  it("hides an element hidden after a stray-quote attribute", () => {
+    expect(vis("<span title=a'b style='display:none'>gone-3</span>")).not.toContain("gone-3");
+  });
+  it("an !important declaration wins over a later normal one", () => {
+    expect(vis("<span style='display:none!important;display:block'>gone-4</span>")).not.toContain(
+      "gone-4",
+    );
+    expect(vis("<span style='display:none !important; display:block'>gone-5</span>")).not.toContain(
+      "gone-5",
+    );
+    expect(vis("<span style='display:none;display:block'>shown-4</span>")).toContain("shown-4");
+    expect(vis("<span style='display:block!important;display:none'>shown-5</span>")).toContain(
+      "shown-5",
+    );
+  });
+});
+
 describe("checkReplies: unbalanced-quote tag", () => {
   it("gives no rules verdict for a message with an unbalanced quote", async () => {
     t = openTestDb();
     const body =
-      "<p>Your listing has been removed.</p><img alt=Dave's src=logo.png><p>Please send a copy of your ID.</p>";
+      '<p>Your listing has been removed.</p><span title="x>hidden</span><p>Please send a copy of your ID.</p>';
     await checkReplies(t.repos, mailbox([mail(1, { bodyType: "html", body })]).list, null, NOW);
     const [row] = await t.repos.privacyReplies.list();
     expect(row.decided_by).not.toBe("rules");
     expect(row.category).toBe("needs_review");
+  });
+  it("reads benign sloppy quotes like a browser and still sorts by the rules", async () => {
+    t = openTestDb();
+    const body =
+      '<p>Your listing has been removed.</p><img alt=Dave\'s src=logo.png width="100%""><p>Thank you.</p>';
+    await checkReplies(t.repos, mailbox([mail(1, { bodyType: "html", body })]).list, null, NOW);
+    const [row] = await t.repos.privacyReplies.list();
+    expect(row.decided_by).toBe("rules");
+    expect(row.category).toBe("done");
   });
   it("does not send a message with no visible text to the model", async () => {
     t = openTestDb();
@@ -604,5 +753,67 @@ describe("checkReplies model counts", () => {
     );
     const r = await checkReplies(t.repos, mailbox(msgs).list, { provider, model: "m" }, NOW);
     expect(r).toMatchObject({ added: 3, modelCalls: 3, modelFailed: 1 });
+  });
+});
+
+describe("checkReplies model time budget", () => {
+  it("sorts the remaining replies by rules only once the budget is spent", async () => {
+    t = openTestDb();
+    let now = 0;
+    const chat = vi.fn(async () => {
+      now += 200;
+      return {
+        message: { role: "assistant" as const, content: '{"category":"needs_info"}' },
+        cancelled: false,
+      };
+    });
+    const provider = { cancel: async () => undefined, chat } as unknown as LlmProvider;
+    const msgs = [1, 2, 3, 4].map((n) =>
+      mail(n, { body: `Our offices close early today number ${n}.` }),
+    );
+    const r = await checkReplies(t.repos, mailbox(msgs).list, { provider, model: "m" }, NOW, {
+      modelBudgetMs: 350,
+      clock: () => now,
+    });
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(r).toMatchObject({ added: 4, modelCalls: 2, modelBudgetSpent: true });
+    const rows = await t.repos.privacyReplies.list();
+    expect(rows.filter((x) => x.decided_by === "none")).toHaveLength(2);
+    expect(rows.filter((x) => x.category === "needs_review")).toHaveLength(2);
+  });
+  it("still applies the rules to a reply after the budget is spent", async () => {
+    t = openTestDb();
+    let now = 0;
+    const provider = {
+      cancel: async () => undefined,
+      chat: async () => {
+        now += 1_000;
+        return {
+          message: { role: "assistant" as const, content: '{"category":"needs_info"}' },
+          cancelled: false,
+        };
+      },
+    } as unknown as LlmProvider;
+    const msgs = [
+      mail(1, { body: "Our offices close early today number 1." }),
+      mail(2, { body: "Your listing has been removed." }),
+    ];
+    const r = await checkReplies(t.repos, mailbox(msgs).list, { provider, model: "m" }, NOW, {
+      modelBudgetMs: 500,
+      clock: () => now,
+    });
+    expect(r.modelBudgetSpent).toBe(false);
+    const rows = await t.repos.privacyReplies.list();
+    expect(rows.find((x) => x.subject !== "" && x.category === "done")?.decided_by).toBe("rules");
+  });
+  it("does not flag the budget when no model is configured", async () => {
+    t = openTestDb();
+    const r = await checkReplies(
+      t.repos,
+      mailbox([mail(1, { body: "Hello there." })]).list,
+      null,
+      NOW,
+    );
+    expect(r.modelBudgetSpent).toBe(false);
   });
 });

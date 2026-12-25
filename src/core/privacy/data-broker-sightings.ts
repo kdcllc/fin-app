@@ -493,47 +493,54 @@ export async function runSightings(
         continue;
       }
 
-      const existing = await repos.privacySightings.listFor(member.id);
-      const byKey = new Map<string, PrivacySighting>();
-      for (const s of existing) byKey.set(`${s.broker_id}\n${s.url}`, s);
-      const found = new Set<number>();
-      for (const hit of best.values()) {
-        const prior = byKey.get(`${hit.brokerId}\n${hit.url}`);
-        let status: "seen" | "back" | "gone" = "seen";
-        if (prior) {
-          found.add(prior.id);
-          if (prior.status === "gone") {
-            status = "back";
-            report.back += 1;
+      // One person's writes are all or nothing; the report counts apply only after the commit.
+      const delta = { newSeen: 0, back: 0, gone: 0 };
+      await repos.withTransaction(async (tx) => {
+        const existing = await tx.privacySightings.listFor(member.id);
+        const byKey = new Map<string, PrivacySighting>();
+        for (const s of existing) byKey.set(`${s.broker_id}\n${s.url}`, s);
+        const found = new Set<number>();
+        for (const hit of best.values()) {
+          const prior = byKey.get(`${hit.brokerId}\n${hit.url}`);
+          let status: "seen" | "back" | "gone" = "seen";
+          if (prior) {
+            found.add(prior.id);
+            if (prior.status === "gone") {
+              status = "back";
+              delta.back += 1;
+            } else {
+              status = prior.status;
+            }
           } else {
-            status = prior.status;
+            delta.newSeen += 1;
           }
-        } else {
-          report.newSeen += 1;
+          await tx.privacySightings.upsertSeen(
+            {
+              member_id: member.id,
+              broker_id: hit.brokerId,
+              url: hit.url,
+              label: hit.label,
+              status,
+            },
+            at,
+          );
         }
-        await repos.privacySightings.upsertSeen(
-          {
-            member_id: member.id,
-            broker_id: hit.brokerId,
-            url: hit.url,
-            label: hit.label,
-            status,
-          },
-          at,
-        );
-      }
-      const lettered = sentTo.get(String(member.id));
-      for (const s of existing) {
-        if (found.has(s.id)) continue;
-        if (s.label === "possible" || !lettered?.has(s.broker_id)) continue;
-        const misses = await repos.privacySightings.markMissed(s.id, at);
-        if (misses >= GONE_AFTER_MISSES && s.status !== "gone") {
-          await repos.privacySightings.setStatus(s.id, "gone");
-          report.gone += 1;
+        const lettered = sentTo.get(String(member.id));
+        for (const s of existing) {
+          if (found.has(s.id)) continue;
+          if (s.label === "possible" || !lettered?.has(s.broker_id)) continue;
+          const misses = await tx.privacySightings.markMissed(s.id, at);
+          if (misses >= GONE_AFTER_MISSES && s.status !== "gone") {
+            await tx.privacySightings.setStatus(s.id, "gone");
+            delta.gone += 1;
+          }
         }
-      }
+        await tx.privacySightings.recordSearch(member.id, at, best.size, null);
+      });
+      report.newSeen += delta.newSeen;
+      report.back += delta.back;
+      report.gone += delta.gone;
       report.kept += best.size;
-      await repos.privacySightings.recordSearch(member.id, at, best.size, null);
     }
     return report;
   } finally {

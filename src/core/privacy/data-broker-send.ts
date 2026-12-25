@@ -13,6 +13,7 @@ import {
   dueAtFor,
   localDay,
   nextLetters,
+  refOf,
   type QueuedLetter,
 } from "./data-broker-queue";
 import type { Repositories } from "../index";
@@ -25,9 +26,18 @@ export interface LetterMessage {
   subject: string;
   body: string;
   attachments: string[];
+  /**
+   * The letter's `[ref ...]` token (from its subject), so the mail function can look the sent
+   * copy up and return its Message-ID. Absent when the subject carries no ref.
+   */
+  trackingRef?: string;
 }
 
-export type SendLetter = (message: LetterMessage) => Promise<void>;
+/**
+ * Sends one letter. It may resolve with the sent copy's Message-ID (`outlookSend` does for a
+ * tracked message); the id is stored on the letter and later matches a broker's reply.
+ */
+export type SendLetter = (message: LetterMessage) => Promise<void | { internetMessageId?: string }>;
 
 export interface SendReport {
   sent: number;
@@ -77,10 +87,53 @@ export async function withSendLock<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Whether a book path looks like it lives in a folder a cloud service syncs (OneDrive, Dropbox,
+ * iCloud Drive, Google Drive, Box; Windows, macOS and Linux layouts). The send claim is per book
+ * file, so two synced copies of one book can each send the same letter: the app warns. A hint
+ * only, from the path text; nothing is read from disk.
+ */
+export function isLikelyCloudSyncedPath(path: string): boolean {
+  const parts = path
+    .replace(/\\/g, "/")
+    .toLowerCase()
+    .split("/")
+    .filter((p) => p !== "");
+  const joined = `/${parts.join("/")}/`;
+  if (joined.includes("/library/cloudstorage/") || joined.includes("/library/mobile documents/")) {
+    return true;
+  }
+  return parts.some(
+    (p) =>
+      p.startsWith("onedrive") ||
+      p === "dropbox" ||
+      p.startsWith("dropbox (") ||
+      p === "icloud drive" ||
+      p === "iclouddrive" ||
+      p === "com~apple~clouddocs" ||
+      p === "google drive" ||
+      p === "googledrive" ||
+      p.startsWith("googledrive-") ||
+      p === "my drive" ||
+      p === "box" ||
+      p === "box sync" ||
+      p.startsWith("box-box"),
+  );
+}
+
 export const stamp = (at: Date): string => at.toISOString().replace(/\.\d{3}Z$/, "Z");
 
 function messageOf(l: QueuedLetter): LetterMessage {
-  return { to: [l.recipient], cc: [], subject: l.subject, body: l.body, attachments: [] };
+  const message: LetterMessage = {
+    to: [l.recipient],
+    cc: [],
+    subject: l.subject,
+    body: l.body,
+    attachments: [],
+  };
+  const ref = refOf(l.subject);
+  if (ref !== null) message.trackingRef = ref;
+  return message;
 }
 
 /**
@@ -108,8 +161,11 @@ export async function sendClaimed(
   if (!(await claim({ ...base, state: "queued", queued_at: stamp(now()) }))) {
     return { status: "skipped" };
   }
+  let messageId: string | null = null;
   try {
-    await send(messageOf(l));
+    const sent = await send(messageOf(l));
+    const id = sent === undefined || sent === null ? undefined : sent.internetMessageId;
+    if (typeof id === "string" && id.trim() !== "") messageId = id.trim().slice(0, 998);
   } catch (e) {
     const code = sendErrorCode(e);
     await repos.privacyLetters.record({
@@ -128,6 +184,7 @@ export async function sendClaimed(
       sent_at: sentAt,
       due_at: dueAtFor(sentAt, l.law_state),
       queued_at: sentAt,
+      message_id: messageId,
     });
   } catch {
     // The row stays `queued`, so it shows up for review instead of being sent again.

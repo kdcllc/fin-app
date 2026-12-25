@@ -237,6 +237,10 @@ describe("Sightings page", () => {
       "already_searching",
       "sightings_off",
       "no_address",
+      "store_failed",
+      "rejected",
+      "too_large",
+      "invalid_request",
     ]) {
       const text = searchErrorText(code);
       expect(text).not.toBe("Something went wrong. Try again.");

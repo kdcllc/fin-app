@@ -355,6 +355,7 @@ async fn send_never_shows_a_token_or_server_answer_and_keeps_only_refresh_tokens
             body: M_MSG.into(),
             attachments: vec![],
             send_as: None,
+            tracking_ref: None,
         };
         let result = send(&env(&server, &store), GUID, ID, &message, None).await;
         let secrets = secrets(&server);

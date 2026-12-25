@@ -148,12 +148,12 @@ interface EditState extends BlankState {
 
 const STALE_MESSAGE = "This transaction was changed somewhere else.";
 
-/** The snapshot with this account's splits in `from` states moved to `to` (as the core does). */
 /** A split with a quantity: such a transaction is never duplicated, whichever module owns it. */
 function hasQuantity(tx: Pick<Transaction, "splits">): boolean {
   return tx.splits.some((s) => s.quantity !== undefined && s.quantity !== null);
 }
 
+/** The snapshot with this account's splits in `from` states moved to `to` (as the core does). */
 function withStates(
   tx: Transaction,
   accountId: number,
@@ -304,7 +304,7 @@ export function RegisterPage({
   const [detailsOpen, setDetailsOpen] = useState(false);
   /** The transaction open in the standard edit dialog. */
   const [dialogTxId, setDialogTxId] = useState<number | null>(null);
-  /** Investment transaction open in the Investments module's edit dialog. */
+  /** Editors contributed by installed modules; the first that handles a transaction opens it. */
   const editors = useMemo(
     () => transactionEditors(installedOnly(BUILT_IN_MODULES, installedIds)),
     [installedIds],
@@ -1779,7 +1779,11 @@ export function RegisterPage({
                     ) : isHolding ? (
                       <EmptyState
                         title="No transactions"
-                        description="Investment transactions are recorded from Investments › Portfolio."
+                        description={
+                          installedIds.has("investments")
+                            ? "Investment transactions are recorded from Investments › Portfolio."
+                            : "Install Investments on Settings → Modules to manage holdings."
+                        }
                       />
                     ) : (
                       <EmptyState

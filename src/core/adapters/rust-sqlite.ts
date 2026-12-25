@@ -12,7 +12,7 @@
  * failures propagate — nothing is swallowed.
  */
 import { invoke } from "@tauri-apps/api/core";
-import type { BatchStatement, Database, ExecuteResult, SqlValue } from "../db";
+import type { BatchStatement, Database, ExecuteResult, ModuleSchemaStatus, SqlValue } from "../db";
 import { mapSqliteError } from "../errors";
 import { withDatabaseLockedRetry } from "./locked-retry";
 
@@ -151,6 +151,11 @@ export async function openRustSqliteDatabase(bookPath: string): Promise<Database
     applyModuleSchema(moduleId: string): Promise<void> {
       return runSerialized(() =>
         runDirect(() => invoke<void>("apply_module_schema", { moduleId })),
+      );
+    },
+    moduleSchemaStatus(): Promise<ModuleSchemaStatus[]> {
+      return runSerialized(() =>
+        runDirect(() => invoke<ModuleSchemaStatus[]>("module_schema_status")),
       );
     },
   };

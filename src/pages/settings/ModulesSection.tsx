@@ -39,13 +39,13 @@ function ModulesList({
   repos: Repositories;
   modules: readonly AppModule[];
 }) {
-  const { installedIds, refresh } = useInstalledModules(repos, modules);
+  const bookReadOnly = useBookReadOnly();
+  const locked = readOnly === true || bookReadOnly;
+  const { installedIds, needsUpdateIds } = useInstalledModules(repos, modules, locked);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const bookReadOnly = useBookReadOnly();
-  const locked = readOnly === true || bookReadOnly;
 
   async function change(module: AppModule, name: string, installed: boolean) {
     setBusyId(module.id);
@@ -55,7 +55,8 @@ function ModulesList({
       if (installed) await installModule(repos, module.id);
       else await setModuleInstalled(repos.bookSettings, module.id, false);
       setConfirmId(null);
-      refresh();
+      // Reaches every mounted check once (this list's own, the shell's, Settings' own). A host
+      // that needs its own hook must not pass a callback that calls this again.
       notifyModulesChanged();
       onModuleChanged?.();
       setStatus(installed ? `${name} installed.` : `${name} removed.`);
@@ -75,14 +76,20 @@ function ModulesList({
         const install = m.install;
         if (install === undefined) return null;
         const installed = installedIds.has(m.id);
+        const needsUpdate = needsUpdateIds.has(m.id);
         const busy = busyId === m.id;
         return (
           <Card key={m.id} title={install.name}>
             <div className="modules-row" data-module={m.id}>
               <p className="modules-description">{install.description}</p>
               <p className="modules-status" role="status">
-                {installed ? "Installed" : "Not installed"}
+                {needsUpdate ? "Needs an update" : installed ? "Installed" : "Not installed"}
               </p>
+              {needsUpdate && (
+                <p className="settings-note">
+                  Needs an update — open this book with write access to update {install.name}.
+                </p>
+              )}
               {confirmId === m.id ? (
                 <div className="modules-confirm" role="group" aria-label={`Remove ${install.name}`}>
                   <p>

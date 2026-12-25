@@ -135,7 +135,8 @@ describe("Delete all Data brokers data", () => {
     await user.click(await screen.findByRole("button", { name: /Delete all Data brokers data/ }));
     await user.type(screen.getByLabelText("Type DELETE to confirm"), "DELETE");
     await user.click(screen.getByRole("button", { name: "Delete everything" }));
-    await screen.findByText(/disk full/);
+    await screen.findByText(/Something went wrong\. Try again\./);
+    expect(screen.queryByText(/disk full/)).toBeNull();
     expect(await t.repos.privacyMembers.list()).toHaveLength(1);
   });
 });

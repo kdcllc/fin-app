@@ -271,6 +271,8 @@ describe("privacySightings", () => {
     expect((await R.list())[0].label).toBe("confirmed");
     expect(await R.markMissed(r.id, "2026-03-04T00:00:00Z")).toBe(1);
     expect(await R.markMissed(r.id, "2026-03-05T00:00:00Z")).toBe(2);
+    await expect(R.markMissed(r.id, "not a time")).rejects.toThrow(/at:/);
+    expect((await R.listFor(m.id))[0].misses).toBe(2); // the rejected call counted nothing
     await R.setStatus(r.id, "gone");
     await R.upsertSeen(row(m.id, { status: "back" }), "2026-03-06T00:00:00Z");
     r = (await R.listFor(m.id))[0];
@@ -293,6 +295,9 @@ describe("privacySettings sightings", () => {
     const S = t.repos.privacySettings;
     expect(await S.sightings()).toEqual({ enabled: false, notice_at: null });
     await expect(S.setSightings(true, null)).rejects.toThrow(/noticeAt/);
+    await expect(S.setSightings(true, "yesterday")).rejects.toThrow(/ISO timestamp/);
+    await expect(S.setSightings(true, "2026-13-45T00:00:00Z")).rejects.toThrow(/ISO timestamp/);
+    expect(await S.sightings()).toEqual({ enabled: false, notice_at: null });
     await S.setSightings(true, "2026-03-01T00:00:00Z");
     expect(await S.sightings()).toEqual({ enabled: true, notice_at: "2026-03-01T00:00:00Z" });
     const stale = {

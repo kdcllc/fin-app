@@ -65,6 +65,8 @@ export interface HelpTopic {
   related: readonly HelpTopicId[];
   /** The app page this topic is about; offers an `Open` button. */
   page?: { id: string; label: string };
+  /** More pages this topic is about, each with its own `Open` button, after `page`. */
+  pages?: readonly { id: string; label: string }[];
 }
 
 export function isHelpTopicId(value: unknown): value is HelpTopicId {

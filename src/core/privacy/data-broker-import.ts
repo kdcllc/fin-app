@@ -12,7 +12,7 @@
 import { parse as parseYaml } from "yaml";
 import { activeCatalog, loadActiveCatalog } from "./data-broker-catalog";
 import { basisFor, checkText, lawStateFor, subjectFor } from "./data-broker-letters";
-import { dueAtFor } from "./data-broker-queue";
+import { dueAtFor, refOf } from "./data-broker-queue";
 import {
   directKey,
   parsePersonProfile,
@@ -59,7 +59,13 @@ export interface ParsedExport {
 }
 
 const NO_HOUSEHOLD = "no household file in this folder";
-const YAML_OPTIONS = { maxAliasCount: 20, strict: true, prettyErrors: false } as const;
+const MANY_HOUSEHOLDS = "This folder has more than one household; import one household at a time";
+const YAML_OPTIONS = {
+  maxAliasCount: 20,
+  strict: true,
+  prettyErrors: false,
+  logLevel: "error",
+} as const;
 
 type Parsed = { ok: true; doc: unknown } | { ok: false };
 
@@ -147,7 +153,7 @@ export function readSourceExport(read: SourceExport): ParsedExport {
     }
     const id = (settings ?? requests)?.[1] ?? "";
     if (householdId === null) {
-      note(f.path, NO_HOUSEHOLD);
+      note(f.path, households.length > 1 ? MANY_HOUSEHOLDS : NO_HOUSEHOLD);
       continue;
     }
     if (id !== householdId) {
@@ -180,6 +186,11 @@ export interface PlannedPerson {
   source: { id: string; full_name: string };
   action: PersonAction;
   existingId?: number;
+  /**
+   * A conflict matched by name alone (a birth year is missing on one side): it may be a
+   * different person with the same name. The owner's Keep/Replace/Add choice is the guard.
+   */
+  possibleNamesake?: boolean;
   /** The member fields to write, when the person is importable. */
   fields: PrivacyMemberInput | null;
   reasons: string[];
@@ -217,6 +228,11 @@ export interface PlannedLetter {
   recipient: string;
   /** The existing member already has a letter of this kind to this broker. */
   inBook: boolean;
+  /**
+   * The request key the source project gave this thread (`key`, 16 hex characters; its first ten are
+   * the subject ref). Null when fin-app makes the ref (no usable source key, or a collision).
+   */
+  sourceKey: string | null;
 }
 
 export interface ImportPlan {
@@ -343,7 +359,16 @@ function planPeople(
         ? "matches an existing member by name and birth year"
         : "matches an existing member by name alone (a birth year is missing on one side)",
     );
-    return { index, source, action: "conflict", existingId: match.id, fields, reasons };
+    const namesake = match.birth_year === null || person.birth_year === null;
+    return {
+      index,
+      source,
+      action: "conflict",
+      existingId: match.id,
+      possibleNamesake: namesake,
+      fields,
+      reasons,
+    };
   });
 }
 
@@ -430,6 +455,8 @@ interface RawMessage {
   reserved_at: unknown;
 }
 
+const SOURCE_KEY = /^[0-9a-f]{16}$/i;
+
 const THREAD_MAPPED = new Set([
   "person_id",
   "broker_id",
@@ -450,6 +477,7 @@ function planLetters(
   residenceState: string,
   existingLetters: ReadonlySet<string>,
   items: NotImportedItem[],
+  existingRefs: ReadonlySet<string>,
 ): PlannedLetter[] {
   const doc = parsed.ledger?.doc;
   if (!isRecord(doc)) {
@@ -498,6 +526,7 @@ function planLetters(
     }
     for (const k of Object.keys(raw)) {
       if (THREAD_MAPPED.has(k)) continue;
+      if (k === "key" && SOURCE_KEY.test(String(raw.key))) continue; // kept as the letter's ref
       const v = raw[k];
       if (v === null || v === undefined || (Array.isArray(v) && v.length === 0)) continue;
       miss(`thread.${safeName(k)}`, "not imported");
@@ -517,6 +546,7 @@ function planLetters(
       legal_basis: "voluntary" as LegalBasis,
       recipient: "",
       inBook: false,
+      sourceKey: null,
     };
     const reject = (reason: string): void => {
       out.push({ ...base, status: "not_imported", reason });
@@ -594,6 +624,7 @@ function planLetters(
       inBook:
         person.existingId !== undefined &&
         existingLetters.has(`${person.existingId}:${brokerId}:direct`),
+      sourceKey: SOURCE_KEY.test(String(raw.key)) ? String(raw.key).toLowerCase() : null,
     };
     const epoch = typeof raw.epoch === "number" ? raw.epoch : 0;
     const reminders: PlannedLetter[] = [];
@@ -603,6 +634,9 @@ function planLetters(
       if (!isRecord(mr)) {
         miss("thread.messages", "entry is not an object");
         continue;
+      }
+      for (const f of ["id", "response_days"]) {
+        if (mr[f] !== null && mr[f] !== undefined) miss(`message.${f}`, "not imported");
       }
       const m = mr as unknown as RawMessage;
       const mkind = typeof m.kind === "string" ? m.kind : "";
@@ -659,6 +693,7 @@ function planLetters(
     const at = best.get(key);
     if (at === undefined || d.at < direct[at].at) best.set(key, i);
   });
+  const usedRefs = new Set<string>();
   direct.forEach((d, i) => {
     const key = `${d.letter.person}|${d.letter.broker_id}`;
     if (best.get(key) !== i) {
@@ -671,6 +706,16 @@ function planLetters(
     } else if (d.letter.inBook) {
       d.letter.status = "skipped";
       d.letter.reason = "already in the book";
+    } else if (d.letter.sourceKey !== null) {
+      // keep the source's ref unless another letter already uses it
+      const ref = d.letter.sourceKey.slice(0, 10).toLowerCase();
+      if (existingRefs.has(ref) || usedRefs.has(ref)) {
+        miss("letter ref", "the source ref is already used in this book; a new ref was made");
+        d.letter.sourceKey = null;
+        for (const r of d.reminders) r.sourceKey = null;
+      } else {
+        usedRefs.add(ref);
+      }
     }
     for (const r of d.reminders) {
       if (r.status === "import" && r.inBook) {
@@ -702,10 +747,24 @@ export async function planImport(repos: Repositories, parsed: ParsedExport): Pro
   const settings = planSettings(parsed, notImported);
   const book = await repos.privacySettings.get();
   const residence = settings.values.residence_state ?? book.residence_state ?? "";
+  const existingList = await repos.privacyLetters.list();
   const existingLetters = new Set(
-    (await repos.privacyLetters.list()).map((l) => `${l.member_id}:${l.broker_id}:${l.kind}`),
+    existingList.map((l) => `${l.member_id}:${l.broker_id}:${l.kind}`),
   );
-  const letters = planLetters(parsed, people, residence, existingLetters, notImported);
+  const existingRefs = new Set(
+    existingList.flatMap((l) => {
+      const ref = refOf(l.subject);
+      return ref === null ? [] : [ref];
+    }),
+  );
+  const letters = planLetters(
+    parsed,
+    people,
+    residence,
+    existingLetters,
+    notImported,
+    existingRefs,
+  );
   return { people, settings, letters, notImported, message: null };
 }
 
@@ -843,7 +902,7 @@ export async function applyImport(
         broker_id: l.broker_id,
         kind: l.kind,
         recipient: broker.privacy_email ?? l.recipient,
-        subject: subjectFor(broker, directKey("book", `m${who.id}`, broker.id)),
+        subject: subjectFor(broker, l.sourceKey ?? directKey("book", `m${who.id}`, broker.id)),
         legal_basis: l.legal_basis,
         law_state: l.law_state,
         sent_at: l.sent_at,

@@ -84,9 +84,12 @@ export function HelpTopicView({
   onOpenPage,
   isPageAvailable,
 }: HelpTopicViewProps) {
-  const page = topic.page;
-  const showPage =
-    page !== undefined && onOpenPage !== undefined && isPageAvailable?.(page.id) === true;
+  const openable =
+    onOpenPage === undefined
+      ? []
+      : [...(topic.page === undefined ? [] : [topic.page]), ...(topic.pages ?? [])].filter(
+          (p) => isPageAvailable?.(p.id) === true,
+        );
   return (
     <article className="help-topic">
       <Heading level={headingLevel}>{topic.title}</Heading>
@@ -96,11 +99,13 @@ export function HelpTopicView({
           <Block block={block} level={headingLevel + 1} />
         </Fragment>
       ))}
-      {showPage ? (
+      {onOpenPage !== undefined && openable.length > 0 ? (
         <p>
-          <Button variant="primary" onClick={() => onOpenPage(page.id)}>
-            {`Open ${page.label}`}
-          </Button>
+          {openable.map((p) => (
+            <Button key={p.id} variant="primary" onClick={() => onOpenPage(p.id)}>
+              {`Open ${p.label}`}
+            </Button>
+          ))}
         </p>
       ) : null}
       {topic.related.length > 0 && onSelectTopic ? (

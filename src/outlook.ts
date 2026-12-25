@@ -102,6 +102,10 @@ export interface OutlookInboxMessage {
   bodyType: "text" | "html";
   body: string;
   headers: { name: string; value: string }[];
+  /** The `In-Reply-To` header value (the Message-ID of the mail answered), `null` when absent. */
+  inReplyTo: string | null;
+  /** The `References` header value (the thread's Message-IDs), `null` when absent. */
+  references: string | null;
   /** True when the body or a header value was cut to its limit. */
   truncated: boolean;
 }
@@ -116,6 +120,16 @@ export interface OutlookMessage {
   attachments: string[];
   /** Alias to send as; `outlookSend` fills it from the connection's saved alias when left out. */
   sendAs?: string;
+  /**
+   * The letter's `[ref ...]` token. When set, the backend looks the sent copy up in Sent Items
+   * after a successful send and returns its Message-ID; it is not part of the mail.
+   */
+  trackingRef?: string;
+}
+
+/** What `outlookSend` resolves with; `internetMessageId` only for a tracked send whose copy was found. */
+export interface OutlookSendResult {
+  internetMessageId?: string;
 }
 
 /** Same rule as the backend's address check: one plain address. */
@@ -159,15 +173,25 @@ export async function outlookSend(
   clientId: string,
   connectionId: string,
   message: OutlookMessage,
-): Promise<void> {
+): Promise<OutlookSendResult> {
   const sendAs = message.sendAs ?? (await sendAsFor(connectionId));
   const full = sendAs ? { ...message, sendAs } : message;
-  const send = () => call<void>("outlook_send", { clientId, connectionId, message: full });
+  const send = async (): Promise<OutlookSendResult> => {
+    const r = await call<{ internetMessageId?: string | null } | null | undefined>("outlook_send", {
+      clientId,
+      connectionId,
+      message: full,
+    });
+    return typeof r?.internetMessageId === "string"
+      ? { internetMessageId: r.internetMessageId }
+      : {};
+  };
   const repo = bookRepo;
   if (repo === null) return send();
   await fillLocalSignIn(connectionId);
+  let result: OutlookSendResult;
   try {
-    await send();
+    result = await send();
   } catch (e) {
     const err = toOutlookError(e);
     if (err.code !== "sign_in_expired") throw err;
@@ -175,9 +199,10 @@ export async function outlookSend(
     const local = await outlookExportSignIn(connectionId).catch(() => null);
     if (shared === null || shared === local) throw err;
     await outlookImportSignIn(connectionId, shared);
-    await send();
+    result = await send();
   }
   await publishSignIn(connectionId);
+  return result;
 }
 
 /**

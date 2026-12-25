@@ -64,6 +64,7 @@ export {
   refOf,
 } from "./data-broker-queue";
 export {
+  isLikelyCloudSyncedPath,
   isSending,
   sendErrorCode,
   sendLetterAgain,

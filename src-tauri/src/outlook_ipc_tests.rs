@@ -96,6 +96,29 @@ fn the_send_message_in_the_fixture_deserializes_field_for_field() {
 }
 
 #[test]
+fn the_tracked_send_message_and_result_match_the_fixture() {
+    use crate::outlook::SendOutcome;
+    let fx = fixture();
+    let msg: OutlookMessage = serde_json::from_value(fx["sendTracked"]["message"].clone()).unwrap();
+    assert_eq!(msg.tracking_ref.as_deref(), Some("0a1b2c3d4e"));
+    // An untracked message (no trackingRef) still deserializes.
+    let plain: OutlookMessage =
+        serde_json::from_value(fx["commands"]["outlook_send"]["args"]["message"].clone()).unwrap();
+    assert_eq!(plain.tracking_ref, None);
+    let found = SendOutcome {
+        internet_message_id: Some("<sent-0001@outlook.test>".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(found).unwrap(),
+        fx["sendTracked"]["result"]
+    );
+    assert_eq!(
+        serde_json::to_value(SendOutcome::default()).unwrap(),
+        fx["commands"]["outlook_send"]["result"]
+    );
+}
+
+#[test]
 fn the_connect_result_serializes_to_the_fixture_result() {
     let fx = fixture();
     let result = ConnectResult {
@@ -235,6 +258,8 @@ fn the_list_result_serializes_to_the_fixture_result() {
                     value: h["value"].as_str().unwrap().into(),
                 })
                 .collect(),
+            in_reply_to: m["inReplyTo"].as_str().map(Into::into),
+            references: m["references"].as_str().map(Into::into),
             truncated: m["truncated"].as_bool().unwrap(),
         }],
         more: fx["commands"]["outlook_list_messages"]["result"]["more"]
