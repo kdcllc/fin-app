@@ -34,6 +34,7 @@ import {
   mergeCategories,
   moveToCategory,
   postTransaction,
+  SCHEMA_MODULE_IDS,
   setModuleInstalled,
   type NewTransaction,
   type Repositories,
@@ -433,7 +434,9 @@ describe("guard scan", () => {
 
   it("lists exactly the tables that the module baseline files create", () => {
     const created: string[] = [];
-    for (const id of ["business", "investments", "data-brokers"]) {
+    const dirs = readdirSync(join(SRC, "../src-tauri/migrations/modules")).sort();
+    expect([...SCHEMA_MODULE_IDS].sort()).toEqual(dirs);
+    for (const id of dirs) {
       const sql = readFileSync(
         join(SRC, `../src-tauri/migrations/modules/${id}/0001_baseline.sql`),
         "utf8",
