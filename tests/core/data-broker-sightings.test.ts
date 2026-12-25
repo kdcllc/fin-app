@@ -554,6 +554,30 @@ describe("runSightings", () => {
     expect((await t.repos.privacySightings.lastSearches())[0].error_code).toBe("rejected");
   });
 
+  it("writes one person's sightings in one transaction: a failing write leaves nothing", async () => {
+    const m = await setUp();
+    const repos = t.repos;
+    const orig = repos.withTransaction.bind(repos);
+    (repos as { withTransaction: typeof repos.withTransaction }).withTransaction = (work) =>
+      orig((tx) =>
+        work({
+          ...tx,
+          privacySightings: {
+            ...tx.privacySightings,
+            recordSearch: async () => {
+              throw new Error("disk full");
+            },
+          },
+        } as typeof tx),
+      );
+    const r = recorder(() => ok([FOUND]));
+    expect(r.calls).toHaveLength(0);
+    await expect(runSightings(repos, r.port, NOW)).rejects.toThrow("disk full");
+    expect(r.calls.length).toBeGreaterThan(0); // the failing write was reached
+    expect(await repos.privacySightings.listFor(m.id)).toEqual([]);
+    expect(await repos.privacySightings.lastSearches()).toEqual([]);
+  });
+
   it.each(["quota", "invalid_key", "no_key", "offline", "busy", "store_failed"])(
     "%s stops the pass for everyone and keeps what was stored",
     async (code) => {

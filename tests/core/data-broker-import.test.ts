@@ -1,11 +1,12 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyImport,
   dueFollowups,
   nextLetters,
   planImport,
+  refOf,
   readSourceExport,
   sendNextLetters,
   type ImportPlan,
@@ -62,6 +63,14 @@ describe("readSourceExport", () => {
     const p = readSourceExport(f);
     expect(p.household).toBeNull();
     expect(p.message).toMatch(/more than one household/);
+    // settings and ledger files are not blamed on a missing household file
+    const manyReasons = p.notImported.filter((n) => /^(settings|requests)\//.test(n.item));
+    expect(manyReasons.length).toBe(2);
+    for (const n of manyReasons) {
+      expect(n.reason).toBe(
+        "This folder has more than one household; import one household at a time",
+      );
+    }
     const g = fixture();
     g.files.push({ path: "settings/zzz.yaml", text: "a: 1\n" });
     expect(readSourceExport(g).notImported).toContainEqual({
@@ -69,6 +78,26 @@ describe("readSourceExport", () => {
       item: "settings/zzz.yaml",
       reason: "belongs to another household",
     });
+  });
+
+  it("logs no warning for an unresolved YAML tag", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const emit = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      const f = fixture();
+      f.files = f.files.map((x) =>
+        x.path === "testfam.yaml"
+          ? { ...x, text: x.text.replace("id: testfam", "id: !mystery testfam") }
+          : x,
+      );
+      expect(f.files.find((x) => x.path === "testfam.yaml")?.text).toContain("!mystery");
+      readSourceExport(f);
+      expect(warn).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      emit.mockRestore();
+    }
   });
 
   it("reports a malformed ledger per file without throwing", () => {
@@ -215,16 +244,110 @@ describe("planImport", () => {
     );
     const items = plan.notImported.map((n) => n.item);
     expect(items).toEqual(
-      expect.arrayContaining([
-        "thread.key",
-        "thread.listing_url",
-        "thread.reply_keys",
-        "inbox_read_at",
-      ]),
+      expect.arrayContaining(["thread.listing_url", "thread.reply_keys", "inbox_read_at"]),
     );
+    expect(items).not.toContain("thread.key"); // the source key is kept as the letter's ref
+    expect(items).toContain("message.id");
     expect(items).toContain("message answer_id");
     expect(items).toContain("message reminder");
     expect(items).toContain("message direct");
+  });
+
+  it("lists message id and response_days as not imported, and takes recipients from the catalog", async () => {
+    const f = fixture();
+    f.files = f.files.map((x) =>
+      x.path === "requests/testfam.json"
+        ? {
+            ...x,
+            text: x.text
+              .replace(
+                '{"id": "m2", "kind": "reminder"',
+                '{"id": "m2", "response_days": 9, "kind": "reminder"',
+              )
+              .replace(
+                '"person_id": "cy-t", "broker_id": "spokeo"',
+                '"recipient": "attacker@example.test", "person_id": "cy-t", "broker_id": "spokeo"',
+              ),
+          }
+        : x,
+    );
+    expect(f.files.find((x) => x.path === "requests/testfam.json")?.text).toContain(
+      "response_days",
+    );
+    const plan = await planImport(t.repos, readSourceExport(f));
+    const by = new Map(plan.notImported.map((n) => [n.item, n]));
+    expect(by.get("message.id")).toMatchObject({ where: "ledger", reason: "not imported" });
+    expect(by.get("message.response_days")).toMatchObject({
+      where: "ledger",
+      reason: "not imported",
+    });
+    expect(by.get("thread.recipient")).toMatchObject({ reason: "not imported" });
+    const cy = letter(plan, "cy-t", "spokeo");
+    expect(cy.status).toBe("import");
+    expect(cy.recipient).not.toContain("attacker");
+    expect(cy.recipient).toBe(letter(plan, "alex-t", "spokeo").recipient);
+    for (const l of plan.letters.filter((x) => x.status === "import")) {
+      expect(l.recipient).toMatch(/@/);
+      expect(l.recipient).not.toContain("example.test");
+    }
+  });
+
+  it("flags a name-only match as a possible namesake, not a match with both birth years", async () => {
+    await t.repos.privacyMembers.create({
+      full_name: "Alex Testperson",
+      birth_year: 1980,
+      consent: "self",
+    });
+    await t.repos.privacyMembers.create({ full_name: "Cy Testperson", consent: "self" });
+    const plan = await planImport(t.repos, readSourceExport(fixture()));
+    expect(find(plan, "alex-t")).toMatchObject({ action: "conflict", possibleNamesake: false });
+    expect(find(plan, "cy-t")).toMatchObject({ action: "conflict", possibleNamesake: true });
+    expect(find(plan, "bea-t").possibleNamesake).toBeUndefined();
+  });
+
+  it("keeps the source's ref on imported letters and makes a new one on a collision", async () => {
+    const plan = await planImport(t.repos, readSourceExport(fixture()));
+    expect(letter(plan, "alex-t", "spokeo").sourceKey).toBe("aaaaaaaaaaaaaaaa");
+    await applyImport(t.repos, plan, { "alex-t": "add", "cy-t": "add" }, NOW);
+    const rows = await t.repos.privacyLetters.list();
+    const refs = new Map(
+      rows.map((l) => [`${l.member_id}:${l.broker_id}:${l.kind}`, refOf(l.subject)]),
+    );
+    expect(refs.get("1:spokeo:direct")).toBe("aaaaaaaaaa");
+    expect(refs.get("1:spokeo:reminder")).toBe("aaaaaaaaaa");
+    expect(refs.get("1:whitepages:direct")).toBe("cccccccccc"); // the earlier of two threads
+    expect(refs.get("2:spokeo:direct")).toBe("ffffffffff");
+
+    // a book that already uses a source ref: keep fin-app's own ref and say so
+    t.close();
+    t = openTestDb();
+    const m = await t.repos.privacyMembers.create({ full_name: "Dee Other", consent: "self" });
+    await t.repos.privacyLetters.record({
+      member_id: m.id,
+      broker_id: "whitepages",
+      recipient: "x@example.test",
+      subject: "Personal information deletion request (X) [ref aaaaaaaaaa]",
+      legal_basis: "voluntary",
+      law_state: null,
+      state: "sent",
+      sent_at: "2026-01-01T00:00:00Z",
+    });
+    const plan2 = await planImport(t.repos, readSourceExport(fixture()));
+    expect(letter(plan2, "alex-t", "spokeo").sourceKey).toBeNull();
+    expect(letter(plan2, "alex-t", "spokeo", "reminder").sourceKey).toBeNull();
+    expect(letter(plan2, "cy-t", "spokeo").sourceKey).toBe("ffffffffffffffff");
+    expect(plan2.notImported).toContainEqual({
+      where: "ledger",
+      item: "letter ref",
+      reason: "the source ref is already used in this book; a new ref was made",
+    });
+    await applyImport(t.repos, plan2, { "alex-t": "add", "cy-t": "add" }, NOW);
+    const imported = (await t.repos.privacyLetters.list()).filter((l) => l.imported);
+    const alexRefs = imported.filter((l) => l.member_id !== m.id && l.broker_id === "spokeo");
+    expect(alexRefs.map((l) => refOf(l.subject))).not.toContain("aaaaaaaaaa");
+    expect(imported.some((l) => refOf(l.subject) === "ffffffffff")).toBe(true);
+    // the book's own ref stays unique
+    expect(imported.filter((l) => refOf(l.subject) === "aaaaaaaaaa")).toEqual([]);
   });
 
   it("offers nothing without a household file", async () => {

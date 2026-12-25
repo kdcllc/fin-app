@@ -398,7 +398,10 @@ describe("path 4: import an export through the wizard", () => {
     expect(text).toMatch(/Letters to add/);
     expect(text).toMatch(/Letters skipped or not imported/);
     expect(text).toMatch(/Files and fields not imported/);
-    expect(text).toMatch(/disabled_brokers|no-such-broker|letter_closing/);
+    expect(text).toContain("disabled_brokers entry: broker is not in the catalog");
+    expect(text).toContain("letter_closing: letters, digits, spaces");
+    expect(text).toContain("household_id: not imported");
+    expect(text).toContain("message.id: not imported (5)");
 
     expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -439,6 +442,17 @@ describe("path 4: import an export through the wizard", () => {
     expect(JSON.stringify(await t.repos.privacyLetters.list())).toBe(before);
     expect(await t.repos.privacyLetters.list()).toHaveLength(letters.length);
     expect((await t.repos.privacyMembers.list()).length).toBe(2);
+    // the second import's stored report lists every letter as already in the book
+    const logs = await t.repos.privacyImports.list();
+    const secondReport = logs[0].report as {
+      letters: { status: string; reason: string | null }[];
+    };
+    expect(secondReport.letters.length).toBeGreaterThan(0);
+    const reasons = secondReport.letters
+      .filter((l) => l.status === "skipped" && l.reason === "already in the book")
+      .map((l) => l.reason);
+    expect(reasons.length).toBeGreaterThan(0);
+    expect(logs[0].letters_added).toBe(0);
   });
 });
 
@@ -446,6 +460,7 @@ describe("path 5: Tavily errors end the pass with a sentence", () => {
   it.each([
     ["quota", /no searches left/],
     ["invalid_key", /did not accept the key/],
+    ["store_failed", /password store is not available/],
   ])("shows a sentence for %s and stops after the first call", async (code, sentence) => {
     const { sam, robin } = await adults();
     await turnOn();
@@ -463,5 +478,26 @@ describe("path 5: Tavily errors end the pass with a sentence", () => {
     expect(last.find((s) => s.member_id === sam.id)).toMatchObject({ error_code: code });
     expect(last.find((s) => s.member_id === robin.id)).toBeUndefined();
     expect(await t.repos.privacySightings.list()).toEqual([]);
+  });
+
+  it.each([
+    ["rejected", /could not complete the search/],
+    ["too_large", /more than fin-app can read/],
+    ["invalid_request", /could not be built for this person/],
+  ])("shows a sentence for %s, records it for the person and goes on", async (code, sentence) => {
+    const { sam, robin } = await adults();
+    await turnOn();
+    h.searchError = { code, message: "raw provider text" };
+    const user = userEvent.setup();
+    render(<SightingsPage {...props()} />);
+    const button = await searchButton();
+    await waitFor(() => expect(button.disabled).toBe(false));
+    await user.click(button);
+    expect((await screen.findAllByText(sentence)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(new RegExp(code))).toBeNull();
+    expect(screen.queryByText(/raw provider text/)).toBeNull();
+    const last = await t.repos.privacySightings.lastSearches();
+    expect(last.find((s) => s.member_id === sam.id)).toMatchObject({ error_code: code });
+    expect(last.find((s) => s.member_id === robin.id)).toMatchObject({ error_code: code });
   });
 });

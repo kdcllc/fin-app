@@ -62,7 +62,10 @@ export interface PrivacySightingsRepo {
    * status as given, label raised (never lowered).
    */
   upsertSeen(row: PrivacySightingInput, at: string): Promise<void>;
-  /** Count one more pass that did not find the listing; returns the new count. */
+  /**
+   * Count one more pass (at `at`, an ISO timestamp, validated; the table keeps no miss time)
+   * that did not find the listing; returns the new count.
+   */
   markMissed(id: number, at: string): Promise<number>;
   setStatus(id: number, status: SightingStatus): Promise<void>;
   /** Log one person's search: how many listings it kept, or the error code. */
@@ -81,6 +84,8 @@ export interface PrivacySightingsRepo {
   /** URLs of the member's marked listings. */
   dismissedUrls(memberId: number): Promise<Set<string>>;
 }
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
 const COLUMNS = "id, member_id, broker_id, url, label, status, first_seen_at, last_seen_at, misses";
 
@@ -116,7 +121,10 @@ export function createPrivacySightingsRepo(db: Database): PrivacySightingsRepo {
       );
     },
 
-    async markMissed(id) {
+    async markMissed(id, at) {
+      if (!ISO_TIME.test(at) || Number.isNaN(Date.parse(at))) {
+        throw new ValidationError("at: must be an ISO timestamp");
+      }
       await db.execute("UPDATE privacy_sightings SET misses = misses + 1 WHERE id = ?", [id]);
       const rows = await db.select<{ misses: number }>(
         "SELECT misses FROM privacy_sightings WHERE id = ?",
