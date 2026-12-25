@@ -484,7 +484,7 @@ fn effective_read_only(
 
 /// True when the book was saved by a newer fin-app: a higher `user_version`, or a
 /// `module_schema` row naming an unknown module or a newer module version.
-fn book_is_newer(conn: &Connection) -> Result<bool, BackendError> {
+pub(crate) fn book_is_newer(conn: &Connection) -> Result<bool, BackendError> {
     if user_version(conn)? > latest_migration_version() {
         return Ok(true);
     }

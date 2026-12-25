@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   BROKER_CATALOG,
+  isLikelyCloudSyncedPath,
   isSending,
   nextLetters,
   retryableLetters,
@@ -295,5 +296,77 @@ describe("cap and claims (B1, B8)", () => {
       outcome: "unavailable",
     });
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("tracked sends keep the sent copy's Message-ID", () => {
+  it("passes the letter's ref and stores the returned id on the sent letter", async () => {
+    await setUp(2);
+    const seen: LetterMessage[] = [];
+    const send = async (m: LetterMessage) => {
+      seen.push(m);
+      return { internetMessageId: `<sent-${seen.length}@outlook.test>` };
+    };
+    const r = await sendNextLetters(t.repos, send, NOW);
+    expect(r.sent).toBe(2);
+    expect(seen.every((m) => /^[0-9a-f]{10}$/.test(m.trackingRef ?? ""))).toBe(true);
+    for (const m of seen) expect(m.subject).toContain(`[ref ${m.trackingRef}]`);
+    const rows = await t.repos.privacyLetters.list();
+    expect(rows.map((x) => x.message_id).sort()).toEqual(
+      ["<sent-1@outlook.test>", "<sent-2@outlook.test>"].sort(),
+    );
+  });
+
+  it("stores no id when the send gave none (void, empty or missing)", async () => {
+    await setUp(3);
+    const answers: unknown[] = [undefined, {}, { internetMessageId: "  " }];
+    let i = 0;
+    const send = async () => answers[i++] as undefined;
+    await sendNextLetters(t.repos, send, NOW);
+    const rows = await t.repos.privacyLetters.list();
+    expect(rows).toHaveLength(3);
+    expect(rows.every((x) => x.state === "sent" && x.message_id === null)).toBe(true);
+  });
+
+  it("keeps the id when a failed letter is sent again", async () => {
+    await setUp(1);
+    const first = (await nextLetters(t.repos, NOW())).letters[0];
+    fail.set(first.recipient, { code: "offline" });
+    await sendNextLetters(t.repos, fakeSend, NOW);
+    const failed = (await t.repos.privacyLetters.list())[0];
+    expect(failed.message_id).toBeNull();
+    const send = async () => ({ internetMessageId: "<again@outlook.test>" });
+    expect(await sendLetterAgain(t.repos, failed, send, NOW)).toEqual({ outcome: "sent" });
+    expect((await t.repos.privacyLetters.list())[0].message_id).toBe("<again@outlook.test>");
+  });
+});
+
+describe("isLikelyCloudSyncedPath", () => {
+  it.each([
+    "C:\\Users\\pat\\OneDrive\\Books\\home.db",
+    "C:\\Users\\pat\\OneDrive - Example Co\\home.db",
+    "/Users/pat/Library/CloudStorage/OneDrive-Personal/home.db",
+    "/Users/pat/Dropbox/Finance/home.db",
+    "D:\\Dropbox (Personal)\\home.db",
+    "/Users/pat/Library/Mobile Documents/com~apple~CloudDocs/home.db",
+    "C:\\Users\\pat\\iCloudDrive\\home.db",
+    "/Users/pat/Library/CloudStorage/GoogleDrive-pat@example.test/My Drive/home.db",
+    "G:\\My Drive\\home.db",
+    "/home/pat/Google Drive/home.db",
+    "/home/pat/Box/home.db",
+    "/Users/pat/Library/CloudStorage/Box-Box/home.db",
+    "C:\\Users\\pat\\Box Sync\\home.db",
+  ])("flags %s", (path) => {
+    expect(isLikelyCloudSyncedPath(path)).toBe(true);
+  });
+  it.each([
+    "C:\\Users\\pat\\Documents\\home.db",
+    "/home/pat/finance/home.db",
+    "/Users/pat/Documents/Books/home.db",
+    "/srv/boxes/home.db",
+    "/home/pat/mydropboxlike/home.db",
+    "",
+  ])("does not flag %s", (path) => {
+    expect(isLikelyCloudSyncedPath(path)).toBe(false);
   });
 });

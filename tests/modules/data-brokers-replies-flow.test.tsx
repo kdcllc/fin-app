@@ -169,7 +169,10 @@ async function twoSentLetters() {
 }
 
 const pass = (domain: string) => [
-  { name: "Authentication-Results", value: `dmarc=pass action=none header.from=${domain}` },
+  {
+    name: "Authentication-Results",
+    value: `spf=pass smtp.mailfrom=${domain}; dkim=pass header.d=${domain}; dmarc=pass action=none header.from=${domain}; compauth=pass reason=100`,
+  },
 ];
 
 let n = 0;
@@ -321,7 +324,9 @@ describe("path 4: the daily cap counts letters that may have gone out", () => {
     expect(first).toMatchObject({ sent: 1, failed: 1, codes: ["send_unknown"] });
     expect(await t.repos.privacyLetters.sentCountOn("2026-03-10")).toBe(2);
     const second = await sendNextLetters(t.repos, fakeSend, SENT_AT);
-    expect(second).toMatchObject({ sent: 0, failed: 0 });
+    // The preview is already cut to the room left (none), so the batch is empty and never
+    // reaches the cap check inside it: nothing is sent and `stoppedAtCap` stays false.
+    expect(second).toEqual({ sent: 0, failed: 0, stoppedAtCap: false, codes: [] });
     expect(h.sent).toHaveLength(1);
     const rows = await t.repos.privacyLetters.list();
     expect(

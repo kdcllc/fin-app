@@ -33,7 +33,13 @@ vi.mock("../../src/settings", () => ({
   loadSettings: async () => ({ bookPath: "/books/sample/fin-app.db" }),
 }));
 
-import { BROKER_CATALOG, nextLetters, sendFollowups, sendNextLetters } from "../../src/core";
+import {
+  BROKER_CATALOG,
+  dueFollowups,
+  nextLetters,
+  sendFollowups,
+  sendNextLetters,
+} from "../../src/core";
 import { LettersPage } from "../../src/modules/data-brokers/LettersPage";
 import { openTestDb, type TestDb } from "../support/test-db";
 
@@ -155,6 +161,29 @@ describe("Letters page sending", () => {
     );
     const row = (await t.repos.privacyLetters.list()).find((r) => r.id === failed?.id);
     expect(row?.kind).toBe("reminder");
+  });
+
+  it("confirms follow-ups with their recipients and sends only after confirm", async () => {
+    const user = userEvent.setup();
+    await sendNextLetters(
+      t.repos,
+      async () => undefined,
+      () => new Date("2026-03-10T15:00:00Z"),
+    );
+    const s = await t.repos.privacySettings.get();
+    await t.repos.privacySettings.save({ ...s, daily_cap: 5 });
+    const due = await dueFollowups(t.repos, new Date());
+    expect(due.length).toBeGreaterThan(0);
+    render(<LettersPage {...props()} />);
+    const button = await screen.findByRole("button", { name: "Send follow-ups" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    await user.click(button);
+    const dialog = await screen.findByRole("dialog");
+    for (const d of due) expect(dialog.textContent).toContain(d.reminder.recipient);
+    expect(h.send).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Send follow-ups" }));
+    await waitFor(() => expect(h.send).toHaveBeenCalledTimes(due.length));
+    expect(h.send.mock.calls.map((c) => c[2].to[0])).toEqual(due.map((d) => d.reminder.recipient));
   });
 
   it("does not offer Send without a connected account", async () => {

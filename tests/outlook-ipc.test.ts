@@ -96,13 +96,36 @@ describe("outlook commands against the shared fixture", () => {
     expect(C.outlook_cancel_connect.args).toBeNull();
   });
 
+  it("outlook_send with a tracking ref sends it and resolves with the Message-ID", async () => {
+    const fx = (await import("./fixtures/outlook-ipc.json")).default as unknown as {
+      sendTracked: { message: OutlookMessage; result: { internetMessageId: string } };
+    };
+    invokeMock.mockResolvedValue(fx.sendTracked.result);
+    const out = await outlookSend(
+      C.outlook_send.args.clientId,
+      C.outlook_send.args.connectionId,
+      fx.sendTracked.message,
+    );
+    expect(out).toEqual({ internetMessageId: "<sent-0001@outlook.test>" });
+    expect(lastCall()[1]).toMatchObject({ message: fx.sendTracked.message });
+    expect(Object.keys(fx.sendTracked.message).sort()).toEqual([
+      "attachments",
+      "body",
+      "cc",
+      "subject",
+      "to",
+      "trackingRef",
+    ]);
+  });
+
   it("outlook_send sends the message with exactly the fixture fields", async () => {
     invokeMock.mockResolvedValue(C.outlook_send.result);
-    await outlookSend(
+    const out = await outlookSend(
       C.outlook_send.args.clientId,
       C.outlook_send.args.connectionId,
       C.outlook_send.args.message as OutlookMessage,
     );
+    expect(out).toEqual({});
     expect(lastCall()).toEqual(["outlook_send", C.outlook_send.args]);
     expect(Object.keys(C.outlook_send.args.message).sort()).toEqual([
       "attachments",

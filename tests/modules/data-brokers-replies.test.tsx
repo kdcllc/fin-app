@@ -111,17 +111,18 @@ const checkButton = () => screen.findByRole("button", { name: /Check replies|Che
 
 describe("Replies page checking", () => {
   it("checks once on open, never on a timer, and again only on the button", async () => {
-    const user = userEvent.setup();
+    // Fake timers go in before the first check, so a timer the page might start is caught.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     render(<RepliesPage {...props()} />);
     await waitFor(() => expect(h.list).toHaveBeenCalledTimes(1));
     const button = (await checkButton()) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
-    vi.useFakeTimers();
     await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
-    vi.useRealTimers();
     expect(h.list).toHaveBeenCalledTimes(1);
     await user.click(button);
     await waitFor(() => expect(h.list).toHaveBeenCalledTimes(2));
+    vi.useRealTimers();
   });
 
   it("disables the button while a check runs", async () => {

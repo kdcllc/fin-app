@@ -258,6 +258,7 @@ pub fn run() {
             db::db_execute,
             db::db_batch,
             db::apply_module_schema,
+            module_schema::module_schema_status,
             db::backup_now,
             db::list_backups,
             db::restore_backup,
