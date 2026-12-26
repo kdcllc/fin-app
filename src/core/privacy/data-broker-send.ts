@@ -11,9 +11,11 @@ import {
   bookHousehold,
   composeReminder,
   dueAtFor,
+  loadTemplateSetup,
   localDay,
   nextLetters,
   refOf,
+  templateFor,
   type QueuedLetter,
 } from "./data-broker-queue";
 import type { Repositories } from "../index";
@@ -247,6 +249,7 @@ async function composeFor(
   repos: Repositories,
   memberId: number,
   brokerId: string,
+  now: Date,
 ): Promise<QueuedLetter | null> {
   await loadActiveCatalog(repos);
   const settings = await repos.privacySettings.get();
@@ -258,7 +261,14 @@ async function composeFor(
   if (member === undefined || member.archived || member.consent === "none") return null;
   const household = bookHousehold(settings, members);
   const { wording } = checkWording(settings.letter_intro, settings.letter_closing);
-  const a = composeDirect(household, broker, `m${memberId}`, wording);
+  const setup = await loadTemplateSetup(repos);
+  const a = composeDirect(
+    household,
+    broker,
+    `m${memberId}`,
+    wording,
+    templateFor(setup, memberId, now),
+  );
   if (a.channel !== "email" || a.to === null) return null;
   return {
     member_id: memberId,
@@ -298,7 +308,7 @@ export function sendLetterAgain(
       );
       letter = direct === undefined ? null : await composeReminder(repos, direct, now());
     } else {
-      letter = await composeFor(repos, current.member_id, current.broker_id);
+      letter = await composeFor(repos, current.member_id, current.broker_id, now());
     }
     if (letter === null) return { outcome: "unavailable" };
     const r = await sendClaimed(repos, letter, send, now, (i) =>

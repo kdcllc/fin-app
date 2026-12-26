@@ -155,7 +155,7 @@ describe("Modules screen on a new book", () => {
     );
     expect(await tableExists("privacy_searches")).toBe(true);
     expect(await t.repos.privacyMembers.list()).toHaveLength(1);
-    expect(await t.repos.moduleSchema.version("data-brokers")).toBe(1);
+    expect(await t.repos.moduleSchema.version("data-brokers")).toBe(2);
   });
 });
 

@@ -1653,6 +1653,7 @@ mod tests {
         "prices",
         "privacy_catalog_brokers",
         "privacy_catalog_refreshes",
+        "privacy_custom_fields",
         "privacy_imports",
         "privacy_letters",
         "privacy_members",

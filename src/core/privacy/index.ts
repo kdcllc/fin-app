@@ -6,7 +6,36 @@ export type {
   PrivacyMemberInput,
   PrivacyMembersRepo,
 } from "./repositories/privacy-members";
-export type { PrivacySettings, PrivacySettingsRepo } from "./repositories/privacy-settings";
+export type {
+  PrivacySettings,
+  PrivacySettingsInput,
+  PrivacySettingsRepo,
+} from "./repositories/privacy-settings";
+export type {
+  PrivacyCustomField,
+  PrivacyCustomFieldInput,
+  PrivacyCustomFieldsRepo,
+} from "./repositories/privacy-custom-fields";
+export {
+  BUILTIN_PLACEHOLDERS,
+  checkCustomKey,
+  checkCustomLabel,
+  checkCustomValue,
+  checkTemplate,
+  DEFAULT_LETTER_BODY,
+  DEFAULT_LETTER_SUBJECT,
+  MAX_CUSTOM_FIELDS_PER_SCOPE,
+  TEMPLATE_BODY_MAX_CHARS,
+  TEMPLATE_BODY_MAX_LINES,
+  TEMPLATE_SUBJECT_MAX_CHARS,
+  type TemplateField,
+} from "./letter-template";
+export {
+  previewLetters,
+  type LetterPreview,
+  type PreviewOptions,
+  type PreviewStatus,
+} from "./data-broker-preview";
 export type {
   PrivacyImport,
   PrivacyImportInput,
@@ -62,6 +91,10 @@ export {
   type RetryableLetters,
   composeReminder,
   refOf,
+  loadTemplateSetup,
+  type TemplateDraft,
+  type TemplateFieldValue,
+  type TemplateSetup,
 } from "./data-broker-queue";
 export {
   isLikelyCloudSyncedPath,

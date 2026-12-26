@@ -1,5 +1,5 @@
 /**
- * Removes everything the data-broker module keeps in the book (migrations 0039-0041 and 0043) in one
+ * Removes everything the data-broker module keeps in the book (migrations 0039-0041 and 0043, module version 2) in one
  * batch, and its off switch. Touches no other table. Secrets outside the book (Tavily key,
  * Outlook sign-in) are cleared by the caller.
  */
@@ -18,6 +18,8 @@ const TABLES = [
   "privacy_searches",
   "privacy_imports",
   "privacy_letters",
+  // Household fields have no member, so the members' delete doesn't cascade to them.
+  "privacy_custom_fields",
   "privacy_members",
   "privacy_settings",
   "privacy_outlook",
@@ -26,8 +28,17 @@ const TABLES = [
 export function createPrivacyDataRepo(db: Database): PrivacyDataRepo {
   return {
     async deleteAll() {
+      // A book still at module version 1 has no custom field table.
+      const present = new Set(
+        (
+          await db.select<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+        ).map((r) => r.name),
+      );
       await db.batch([
-        ...TABLES.map((t) => ({ sql: `DELETE FROM ${t}`, params: [] })),
+        ...TABLES.filter((t) => present.has(t)).map((t) => ({
+          sql: `DELETE FROM ${t}`,
+          params: [],
+        })),
         { sql: "DELETE FROM book_settings WHERE key = ?", params: ["modules.data-brokers.off"] },
       ]);
     },

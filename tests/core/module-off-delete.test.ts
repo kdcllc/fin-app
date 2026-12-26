@@ -16,6 +16,7 @@ const TABLES = [
   "privacy_sighting_dismissals",
   "privacy_searches",
   "privacy_imports",
+  "privacy_custom_fields",
 ];
 
 async function count(table: string): Promise<number> {
@@ -37,6 +38,8 @@ describe("module install choice", () => {
 describe("privacyData.deleteAll", () => {
   it("removes every module row and nothing else", async () => {
     t = openTestDb();
+    // A legacy book is at module version 1; catch up so the custom field table exists.
+    await t.db.applyModuleSchema?.("data-brokers");
     const m = await t.repos.privacyMembers.create({
       full_name: "Avery Example",
       other_names: [],
@@ -57,6 +60,12 @@ describe("privacyData.deleteAll", () => {
       daily_cap: 5,
     });
     await t.repos.privacySettings.setSightings(true, "2026-01-01T00:00:00Z");
+    await t.repos.privacyCustomFields.upsert({
+      member_id: null,
+      key: "case_no",
+      label: "Case",
+      value: "A1",
+    });
     await t.repos.privacyOutlook.upsert({
       connection_id: "conn-test-1",
       address: "me@example.test",
@@ -97,6 +106,7 @@ describe("privacyData.deleteAll", () => {
     expect(await count("privacy_outlook")).toBe(1);
     for (const tb of [
       "privacy_letters",
+      "privacy_custom_fields",
       "privacy_replies",
       "privacy_sightings",
       "privacy_sighting_dismissals",
