@@ -311,3 +311,27 @@ export function outcomeReasonText(reason: string | null): string {
     )
     .join("; ");
 }
+
+/** Short descriptions of the letter template's built-in placeholders, for the editor's chips. */
+export const LETTER_PLACEHOLDER_HELP: Readonly<Record<string, string>> = {
+  name: "The person's full name",
+  first_name: "The person's first name",
+  broker: "The broker's name",
+  date: "Today's date",
+  places: "The person's cities and states",
+  intro: "Your letter intro (only in your own letters)",
+  closing: "Your letter closing (only in your own letters)",
+  request: "The fixed legal request; must appear once in the body",
+  signer: "The name the letter is signed with",
+};
+
+/** A custom field key suggested from its label: lowercase letters, digits and `_`, 31 at most. */
+export function customKeyFromLabel(label: string): string {
+  return label
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^[^a-z]+/, "")
+    .slice(0, 31)
+    .replace(/_+$/, "");
+}

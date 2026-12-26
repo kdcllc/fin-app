@@ -20,6 +20,8 @@ import {
   type PrivacyMemberInput,
 } from "../../core";
 import type { ModulePageProps } from "../types";
+import { useBookReadOnly } from "../../book-access";
+import { CustomFieldsCard } from "./CustomFieldsCard";
 import { ImportDialog } from "./ImportDialog";
 import { CONSENT_LABELS, errorText, lines } from "./labels";
 
@@ -99,6 +101,7 @@ function splitError(message: string | null): { field: keyof Draft | null; rule: 
 }
 
 export function FamilyPage({ repos, onModuleChanged }: ModulePageProps) {
+  const readOnly = useBookReadOnly();
   const [members, setMembers] = useState<PrivacyMember[] | null>(null);
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(BLANK);
@@ -252,6 +255,16 @@ export function FamilyPage({ repos, onModuleChanged }: ModulePageProps) {
             </div>
           </form>
         </Card>
+      )}
+      {typeof editing === "number" && (
+        <CustomFieldsCard
+          key={editing}
+          repos={repos}
+          memberId={editing}
+          title={`Custom fields for ${members?.find((m) => m.id === editing)?.full_name ?? "this person"}`}
+          hint="Values this person's letters can use as {key}. A person's field beats a household field with the same key (household fields are in Privacy settings)."
+          readOnly={readOnly}
+        />
       )}
       {members !== null && members.length === 0 && editing === null && (
         <EmptyState

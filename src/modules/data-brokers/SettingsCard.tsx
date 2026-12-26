@@ -55,7 +55,13 @@ export function DataBrokersSettingsCard({ repos, onOpenPage }: ModuleSlotProps) 
     setError(null);
     setSaved(false);
     try {
-      const next = await repos.privacySettings.save({ ...settings, daily_cap: Number(cap) });
+      // The letter templates are saved by their own editor: undefined keeps what is stored.
+      const next = await repos.privacySettings.save({
+        ...settings,
+        letter_subject_template: undefined,
+        letter_body_template: undefined,
+        daily_cap: Number(cap),
+      });
       setSettings(next);
       setCap(String(next.daily_cap));
       setSaved(true);

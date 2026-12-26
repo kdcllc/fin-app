@@ -191,3 +191,44 @@
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
+
+/* Letter template editor, custom fields and per-person letter groups. */
+.data-brokers-template__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.data-brokers-template__preview {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.data-brokers-template__pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.data-brokers-custom-field {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 6px);
+}
+
+.data-brokers-letter-item + .data-brokers-letter-item {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.data-brokers-sample-note {
+  margin: 0 0 var(--space-2);
+  font-style: italic;
+  color: var(--color-text-muted, inherit);
+}
