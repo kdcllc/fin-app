@@ -14,6 +14,7 @@ import type { AppModule } from "../types";
 import { businessAssistant } from "./assistant";
 import { AssignBusinessAction } from "./AssignBusinessAction";
 import { ApplyToInvoicesAction } from "./ApplyToInvoicesAction";
+import { businessExporter } from "./export";
 import {
   BusinessReportsModulePage,
   BusinessSettingsModulePage,
@@ -89,4 +90,5 @@ export const businessModule: AppModule = {
     },
   ],
   assistant: businessAssistant,
+  exporter: businessExporter,
 };
