@@ -2,6 +2,7 @@
 import { Coins, Gem, PiggyBank, Settings, TrendingUp } from "lucide-react";
 import type { AppModule } from "../types";
 import { deleteInvestmentTransaction } from "../../core";
+import { investmentsExporter } from "./export";
 import { hasInvestmentsData, isInvestmentTransaction } from "./data";
 import { InvestmentEditDialog } from "./InvestmentEditDialog";
 import { InvestmentsSettingsPage } from "./InvestmentsSettingsPage";
@@ -48,6 +49,7 @@ export const investmentsModule: AppModule = {
     { id: "portfolio", label: "Portfolio", component: PortfolioCard },
     { id: "market-prices", label: "Market prices", component: MarketPricesCard },
   ],
+  exporter: investmentsExporter,
   transactionEditors: [
     {
       id: "investments",

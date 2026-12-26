@@ -1,6 +1,13 @@
 /** Frozen module contract. Types only: no runtime imports, and nothing Business-specific. */
 import type { ComponentType } from "react";
-import type { AgentTool, Repositories, Transaction } from "../core";
+import type {
+  AgentTool,
+  ExportAccountSkip,
+  ExportRequest,
+  IifExtraBlocks,
+  Repositories,
+  Transaction,
+} from "../core";
 import type { PageDef } from "../shell/pages";
 
 /** Free-form params handed to a page when it is opened. */
@@ -268,6 +275,17 @@ export interface ModuleInstall {
   settingsPageId?: string;
 }
 
+/**
+ * What a module adds to the Export page. Callers use only INSTALLED modules' hooks (the list
+ * passed through `installedOnly`), so a removed module contributes nothing.
+ */
+export interface ModuleExporter {
+  /** Accounts to leave out of the export, with the reason shown in the skipped list. */
+  skipAccounts?(repos: Repositories): Promise<ExportAccountSkip[]>;
+  /** Extra IIF list sections (such as customers) and notes for the date range. */
+  iifLists?(repos: Repositories, request: ExportRequest): Promise<IifExtraBlocks>;
+}
+
 export interface AppModule {
   /** Unique module id. */
   id: string;
@@ -290,4 +308,6 @@ export interface AppModule {
   assistant?: ModuleAssistant;
   /** Transaction editors for the register; none when absent. */
   transactionEditors?: readonly ModuleTransactionEditor[];
+  /** Export hooks; none when absent. */
+  exporter?: ModuleExporter;
 }

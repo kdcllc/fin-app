@@ -47,6 +47,7 @@ mod snap;
 mod statement_file;
 mod statement_render;
 mod tracker_reader;
+mod export_file;
 mod txf_file;
 mod window_layout;
 mod xlsx_reader;
@@ -288,6 +289,7 @@ pub fn run() {
             ocr::ocr_pdf_page,
             ocr::ocr_image_file,
             txf_file::write_txf_file,
+            export_file::write_export_file,
             import_archive::archive_import_file,
             bill_files::bills_archive_file,
             bill_files::bills_scan_source,

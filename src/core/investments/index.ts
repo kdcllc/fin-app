@@ -272,3 +272,8 @@ export type {
   MetalTotals,
   MetalsOverview,
 } from "./metals";
+export {
+  createInvestmentExportSkipsRepo,
+  INVESTMENT_ACCOUNT_SKIP_REASON,
+  type InvestmentExportSkipsRepo,
+} from "./export-skips";

@@ -4,6 +4,7 @@ import {
   assistants,
   categorySettings,
   dashboardCards,
+  exporters,
   findModulePage,
   installedOnly,
   modulePages,
@@ -14,6 +15,7 @@ import type {
   AppModule,
   ModuleAssistant,
   ModuleCategorySetting,
+  ModuleExporter,
   ModulePage,
 } from "../../src/modules/types";
 
@@ -233,5 +235,31 @@ describe("categorySettings", () => {
     const b = mod("b", { categorySettings: [setting("same")] });
     expect(() => validateModules([a, b], [])).toThrow("Duplicate category setting id: same");
     expect(() => validateModules([a], [])).not.toThrow();
+  });
+});
+
+describe("module exporter hook", () => {
+  const hook: ModuleExporter = { skipAccounts: async () => [{ id: 1, reason: "r" }] };
+
+  it("collects the hooks of the given modules in order", () => {
+    const modules = [mod("a", { exporter: hook }), mod("b"), mod("c", { exporter: {} })];
+    expect(exporters(modules)).toEqual([hook, {}]);
+  });
+
+  it("a module that is not installed contributes no hook", () => {
+    const m = mod("opt", {
+      exporter: hook,
+      install: { name: "opt", description: "d", hasData: async () => true },
+    });
+    expect(exporters(installedOnly([m], new Set()))).toEqual([]);
+    expect(exporters(installedOnly([m], new Set(["opt"])))).toEqual([hook]);
+  });
+
+  it("validateModules accepts a hook and rejects a non-function slot", () => {
+    expect(() => validateModules([mod("a", { exporter: hook })], [])).not.toThrow();
+    const bad = mod("bad", {
+      exporter: { skipAccounts: "x" as unknown as ModuleExporter["skipAccounts"] },
+    });
+    expect(() => validateModules([bad], [])).toThrow("exporter.skipAccounts must be a function");
   });
 });
