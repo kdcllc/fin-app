@@ -132,7 +132,7 @@ _[Superseded by the ledger-core goal (schema v9, migration `0009_double_entry_le
 ### v0.3 — GnuCash integration
 
 7. Read-only GnuCash SQLite import (transactions → payments, account/category GUID mapping). _[Imports now land as payment-shaped ledger transactions.]_
-8. ~~Reverse flow: export entered bill payments as QIF/CSV for GnuCash import (zero-risk path).~~ _[Retired in the ledger-core goal.]_
+8. ~~Reverse flow: export entered bill payments as QIF/CSV for GnuCash import (zero-risk path).~~ _[Retired in the ledger-core goal. QIF export returned in 0.48.0 on Data › Export, with QuickBooks IIF and CSV.]_
 9. ~~Reconciliation view: fin-app payments vs. GnuCash transactions.~~ _[Retired in the ledger-core goal.]_
 
 ### v0.4 — GnuCash direct write (optional, guarded)

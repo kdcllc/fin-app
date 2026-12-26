@@ -9,7 +9,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 
 - **Export to GnuCash, QuickBooks or TurboTax.** A new **Data › Export** page, next to Import. Pick a date range and the accounts to include, then:
   - **GnuCash:** **Export QIF…** writes a QIF file (accounts, categories and transactions with their splits) to load with **File › Import › Import QIF**. Your GnuCash book is never touched.
-  - **QuickBooks Desktop:** **Export IIF…** writes the chart of accounts and your transactions; with the Business module installed it also carries your customer list.
+  - **QuickBooks Desktop:** **Export IIF…** writes your transactions and the accounts they use; with the Business module installed it also carries your customer list.
   - **QuickBooks Online:** **Export CSV…** writes one bank or card account as Date, Description, Amount for the bank-transaction upload.
   - **TurboTax:** **Export TXF…** opens the existing TXF export.
 - **Nothing is dropped silently.** Investment and holding accounts are left out of these files, and the result lists each one with how many transactions were skipped.

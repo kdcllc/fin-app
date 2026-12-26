@@ -46,7 +46,7 @@ export const EXPORT_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "TurboTax" },
       {
         kind: "text",
-        text: "Click **Export TXF…**, choose the tax year and save the file. TurboTax reads it with **Import** in its tax-data step.",
+        text: "Click **Export TXF…**, choose the tax year and save the file, then import the file in TurboTax.",
       },
       { kind: "heading", text: "What is left out" },
       {
