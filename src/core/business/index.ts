@@ -7,6 +7,7 @@ export * from "./business-parse";
 export * from "./businesses";
 export * from "./invoice-numbering";
 export * from "./invoice-math";
+export * from "./invoice-days";
 export * from "./invoices";
 export * from "./invoice-matching";
 export * from "./receivables";

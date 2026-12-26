@@ -1,12 +1,22 @@
-/** Privacy settings page (sidebar, Privacy group): letters, Sightings and deleting the module's data. */
+/**
+ * Privacy settings page (sidebar, Privacy group): letters, the letter template and household
+ * custom fields, Sightings and deleting the module's data.
+ */
 import { useEffect, useState } from "react";
+import { useBookReadOnly } from "../../book-access";
 import { PageHeader } from "../../components";
 import type { ModulePageProps } from "../types";
 import { useSectionScroll } from "../use-section-scroll";
+import { CustomFieldsCard } from "./CustomFieldsCard";
+import { LetterTemplateEditor } from "./LetterTemplateEditor";
 import { ModuleControls } from "./ModuleControls";
 import { DataBrokersSettingsCard, SightingsSettings } from "./SettingsCard";
 
-const SECTION_IDS = ["data-brokers-settings-general", "data-brokers-settings-sightings"] as const;
+const SECTION_IDS = [
+  "data-brokers-settings-general",
+  "data-brokers-settings-template",
+  "data-brokers-settings-sightings",
+] as const;
 
 export function DataBrokersSettingsPage({
   repos,
@@ -15,6 +25,8 @@ export function DataBrokersSettingsPage({
   params,
 }: ModulePageProps) {
   useSectionScroll(params, SECTION_IDS);
+  const readOnly = useBookReadOnly();
+  const [fieldsVersion, setFieldsVersion] = useState(0);
   // Sightings and Delete all show only once the Data brokers card's own settings have loaded.
   const [loadedFor, setLoadedFor] = useState<typeof repos | null>(null);
   const cardLoaded = loadedFor === repos;
@@ -32,7 +44,10 @@ export function DataBrokersSettingsPage({
   }, [repos]);
   return (
     <section className="page data-brokers-settings-page">
-      <PageHeader title="Privacy settings" subtitle="Letters, Sightings and your Privacy data" />
+      <PageHeader
+        title="Privacy settings"
+        subtitle="Letters, templates, Sightings and your Privacy data"
+      />
       <div className="settings-stack">
         <div id="data-brokers-settings-general">
           <DataBrokersSettingsCard
@@ -40,6 +55,25 @@ export function DataBrokersSettingsPage({
             onOpenPage={onOpenPage}
             onModuleChanged={onModuleChanged}
           />
+        </div>
+        <div id="data-brokers-settings-template">
+          {cardLoaded && (
+            <>
+              <LetterTemplateEditor
+                repos={repos}
+                fieldsVersion={fieldsVersion}
+                readOnly={readOnly}
+              />
+              <CustomFieldsCard
+                repos={repos}
+                memberId={null}
+                title="Household custom fields"
+                hint="Values every letter template can use as {key}. A person's own field on the Family page beats a household field with the same key."
+                readOnly={readOnly}
+                onChanged={() => setFieldsVersion((v) => v + 1)}
+              />
+            </>
+          )}
         </div>
         <div id="data-brokers-settings-sightings">
           {cardLoaded && <SightingsSettings repos={repos} />}

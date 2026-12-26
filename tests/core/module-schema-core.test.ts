@@ -316,6 +316,7 @@ const MODULE_TABLES = [
   "retirement_distributions",
   "metal_products",
   "privacy_catalog_brokers",
+  "privacy_custom_fields",
   "privacy_catalog_refreshes",
   "privacy_imports",
   "privacy_letters",
@@ -408,7 +409,7 @@ const IMPORTER_RE =
 
 describe("guard scan", () => {
   it("derives the module repository keys from core/index.ts", () => {
-    expect(MODULE_REPO_KEYS).toHaveLength(24);
+    expect(MODULE_REPO_KEYS).toHaveLength(25);
     expect(MODULE_REPO_KEYS).toEqual(
       expect.arrayContaining(["invoices", "lots", "privacyData", "investmentExportSkips"]),
     );
@@ -439,10 +440,12 @@ describe("guard scan", () => {
     const dirs = readdirSync(join(SRC, "../src-tauri/migrations/modules")).sort();
     expect([...SCHEMA_MODULE_IDS].sort()).toEqual(dirs);
     for (const id of dirs) {
-      const sql = readFileSync(
-        join(SRC, `../src-tauri/migrations/modules/${id}/0001_baseline.sql`),
-        "utf8",
-      );
+      const dir = join(SRC, `../src-tauri/migrations/modules/${id}`);
+      const sql = readdirSync(dir)
+        .filter((n) => n.endsWith(".sql"))
+        .sort()
+        .map((n) => readFileSync(join(dir, n), "utf8"))
+        .join("\n");
       created.push(...[...sql.matchAll(/^CREATE TABLE "?(\w+)"? /gm)].map((m) => m[1]));
     }
     expect([...MODULE_TABLES].sort()).toEqual(created.sort());

@@ -357,3 +357,32 @@ describe("isIsoTimestamp", () => {
     }
   });
 });
+
+describe("privacy letter templates and custom fields", () => {
+  it("round-trips the templates and a field, refuses a bad template naming the field", async () => {
+    t = openTestDb({ newBook: true, modules: ["data-brokers"] });
+    const d = await t.repos.privacySettings.get();
+    expect(d.letter_subject_template).toBeNull();
+    const s = await t.repos.privacySettings.save({
+      ...d,
+      letter_subject_template: "Removal for {name}",
+      letter_body_template: "{request}\n\n{signer}",
+    });
+    expect(s.letter_subject_template).toBe("Removal for {name}");
+    expect(s.letter_body_template).toBe("{request}\n\n{signer}");
+    await expect(
+      t.repos.privacySettings.save({ ...s, letter_body_template: "{request} {request}" }),
+    ).rejects.toThrow(/letter_body_template.*exactly once/);
+    const f = await t.repos.privacyCustomFields.upsert({
+      member_id: null,
+      key: "case_no",
+      label: "Case",
+      value: "A-1",
+    });
+    expect(await t.repos.privacyCustomFields.list()).toEqual([
+      { id: f.id, member_id: null, key: "case_no", label: "Case", value: "A-1", sort_order: 0 },
+    ]);
+    // a field key now exists, so a template may use it
+    await t.repos.privacySettings.save({ ...s, letter_body_template: "{request}\n{case_no}" });
+  });
+});

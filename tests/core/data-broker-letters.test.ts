@@ -593,3 +593,17 @@ describe("follow-up letters", () => {
     expect(a.to).toBeNull();
   });
 });
+
+describe("composeDirect with an empty template", () => {
+  it("is byte-identical to no template at all, for the owner and an agreed adult", () => {
+    for (const id of ["parent-1", "parent-2"]) {
+      const w = W(INTRO, CLOSING);
+      expect(composeDirect(HOUSEHOLD, SPOKEO, id, w, {})).toEqual(
+        composeDirect(HOUSEHOLD, SPOKEO, id, w),
+      );
+      expect(composeDirect(HOUSEHOLD, SPOKEO, id, w, { subject: null, body: null })).toEqual(
+        composeDirect(HOUSEHOLD, SPOKEO, id, w),
+      );
+    }
+  });
+});

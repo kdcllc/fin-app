@@ -1090,7 +1090,11 @@ export interface InvoiceRenderSpec {
     quantityMilli: number;
     unitPriceCents: number;
     amountCents: number;
+    /** True only for an inserted date-only day row (nothing stored). */
+    blank: boolean;
   }[];
+  /** Sum of every real line's quantity thousandths. */
+  totalQuantityMilli: number;
   customFields: { label: string; value: string }[];
   subtotalCents: number;
   discountCents: number;

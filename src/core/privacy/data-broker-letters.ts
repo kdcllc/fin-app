@@ -114,13 +114,18 @@ export function normalize(text: string | null | undefined): string {
 export function checkText(
   field: string,
   text: string | null | undefined,
+  limits: { readonly chars: number; readonly lines: number } = {
+    chars: MAX_CHARS,
+    lines: MAX_LINES,
+  },
 ): { clean: string | null; errors: string[] } {
   const clean = normalize(text);
   if (!clean) return { clean: null, errors: [] };
   const errors: string[] = [];
   // JS counts UTF-16 units; count code points as Python does.
-  if ([...clean].length > MAX_CHARS) errors.push(`${field}: at most ${MAX_CHARS} characters`);
-  if (clean.split("\n").length > MAX_LINES) errors.push(`${field}: at most ${MAX_LINES} lines`);
+  if ([...clean].length > limits.chars) errors.push(`${field}: at most ${limits.chars} characters`);
+  if (clean.split("\n").length > limits.lines)
+    errors.push(`${field}: at most ${limits.lines} lines`);
   if (!ALLOWED.test(clean)) {
     // Also refuses tabs, control characters, invisible format characters (bidi controls,
     // zero-width joiners), look-alike letters from other scripts, "@", "/", "_", braces.
@@ -304,6 +309,63 @@ function baseAction(
   };
 }
 
+// --- templates ------------------------------------------------------------------------
+
+/** What a custom subject, body and field values add to a first letter; all optional. */
+export interface LetterTemplate {
+  /** null or absent: the default subject. */
+  readonly subject?: string | null;
+  /** null or absent: the default body. */
+  readonly body?: string | null;
+  /** Custom field values for this person (person value already over household value). */
+  readonly fields?: Readonly<Record<string, string>>;
+  /** The letter's date for `{date}`; now when absent. */
+  readonly now?: Date;
+}
+
+export const DEFAULT_LETTER_SUBJECT = "Personal information deletion request ({broker})";
+
+/**
+ * Reproduces the letter as it was before templates existed: an empty `{intro}` or `{closing}`
+ * line goes with the blank line after it.
+ */
+export const DEFAULT_LETTER_BODY = [
+  "Hello,",
+  "",
+  "{intro}",
+  "",
+  "{request}",
+  "",
+  "{closing}",
+  "",
+  "{signer}",
+].join("\n");
+
+const PLACEHOLDER = /\{([a-z][a-z0-9_]*)\}/g;
+const ONLY_PLACEHOLDER = /^\{([a-z][a-z0-9_]*)\}$/;
+
+/**
+ * template with each `{key}` replaced by its value, in one pass (a value is never scanned again).
+ * A line holding only a placeholder whose value is empty is dropped together with one blank line
+ * after it. A key with no value fills as empty.
+ */
+export function fillLetterTemplate(
+  template: string,
+  values: Readonly<Record<string, string>>,
+): string {
+  const lines = template.split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const only = ONLY_PLACEHOLDER.exec(lines[i]);
+    if (only !== null && (values[only[1]] ?? "") === "") {
+      if (lines[i + 1] === "") i += 1;
+      continue;
+    }
+    out.push(lines[i].replace(PLACEHOLDER, (_m, k: string) => values[k] ?? ""));
+  }
+  return out.join("\n");
+}
+
 // --- the direct letter ----------------------------------------------------------------
 
 /**
@@ -316,6 +378,7 @@ export function composeDirect(
   broker: Broker,
   personId: string,
   wordingIn: LetterWording = NO_WORDING,
+  template?: LetterTemplate,
 ): RemovalAction {
   const person = householdMember(household, personId);
   if (!mayAct(person))
@@ -323,6 +386,7 @@ export function composeDirect(
   const basis = basisFor(household, person);
   const { channel, to } = channelFor(broker);
   const key = directKey(household.id, person.id, broker.id);
+  const customSubject = template?.subject ? template.subject : null;
   const base = baseAction(
     household,
     broker,
@@ -352,12 +416,7 @@ export function composeDirect(
   }
   const open = basis === "voluntary" ? DIRECT_VOLUNTARY_OPENER : opener(basis, household, person);
   const signer = person.full_name;
-  const intro = wording.intro ? [wording.intro, ""] : [];
-  const closing = wording.closing ? [wording.closing, ""] : [];
-  const body = [
-    "Hello,",
-    "",
-    ...intro,
+  const request = [
     open,
     "",
     emails.length > 0
@@ -373,11 +432,25 @@ export function composeDirect(
       "please tell me so.",
     "",
     CONFIRM,
-    "",
-    ...closing,
-    signer,
   ].join("\n");
-  return { ...base, body };
+  const values: Record<string, string> = {
+    ...(template?.fields ?? {}),
+    name: person.full_name,
+    first_name: person.full_name.trim().split(/\s+/)[0] ?? "",
+    broker: broker.name,
+    date: dateText(template?.now ?? new Date()),
+    places,
+    intro: wording.intro ?? "",
+    closing: wording.closing ?? "",
+    request,
+    signer,
+  };
+  const body = fillLetterTemplate(template?.body ? template.body : DEFAULT_LETTER_BODY, values);
+  const subject =
+    customSubject === null
+      ? subjectFor(broker, key)
+      : `${fillLetterTemplate(customSubject, values).replace(/\s+/g, " ").trim()} [ref ${key.slice(0, 10)}]`;
+  return { ...base, subject, body };
 }
 
 // --- follow-up letters ----------------------------------------------------------------

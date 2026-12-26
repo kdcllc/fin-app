@@ -8,9 +8,12 @@ import { useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { Button, Dialog, Field, InlineAlert, TextInput } from "../../../../components";
 import {
+  customFieldKey,
+  customPlaceholderValues,
   DEFAULT_EMAIL_TEMPLATES,
   EMAIL_PLACEHOLDERS,
   fillTemplate,
+  type PlaceholderField,
   type EmailPlaceholderValues,
   type EmailTemplate,
   type EmailTemplateKind,
@@ -45,6 +48,8 @@ export interface EmailTemplatesProps {
   /** The template in effect for each kind: the draft, or the default where it is blank. */
   resolved: Record<EmailTemplateKind, EmailTemplate>;
   businessName: string;
+  /** The business's own custom fields: their keys are offered as placeholders and fill the preview. */
+  customFields?: readonly PlaceholderField[];
   disabled: boolean;
   onChange: (kind: EmailTemplateKind, patch: Partial<{ subject: string; body: string }>) => void;
 }
@@ -53,12 +58,19 @@ export function EmailTemplates({
   drafts,
   resolved,
   businessName,
+  customFields = [],
   disabled,
   onChange,
 }: EmailTemplatesProps) {
   const [openKind, setOpenKind] = useState<EmailTemplateKind | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const values = sampleValues(businessName);
+  const custom = customPlaceholderValues({ business: customFields });
+  const customKeys = [
+    ...new Set(
+      customFields.map((f) => customFieldKey(f.label)).filter((k): k is string => k !== null),
+    ),
+  ];
   const open = EMAIL_KINDS.find((k) => k.kind === openKind) ?? null;
 
   function insertPlaceholder(kind: EmailTemplateKind, placeholder: string) {
@@ -198,10 +210,30 @@ export function EmailTemplates({
                     {`{${p}}`}
                   </Button>
                 ))}
+                {customKeys.map((k) => (
+                  <Button
+                    key={`custom-${k}`}
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled}
+                    title="Custom field"
+                    aria-label={`Insert custom field {${k}}`}
+                    onClick={() => insertPlaceholder(open.kind, k)}
+                  >
+                    {`{${k}} (custom)`}
+                  </Button>
+                ))}
               </div>
+              <p className="ui-field__hint">
+                Custom fields fill as {"{key}"}, the label in lowercase with _ for spaces. An
+                invoice&apos;s or estimate&apos;s own field beats the customer&apos;s, which beats
+                the business&apos;s. The preview fills only this business&apos;s fields; invoice and
+                customer keys show as {"{key}"} here.
+              </p>
               {(() => {
                 const unknown = unknownPlaceholders(
                   `${drafts[open.kind].subject}\n${drafts[open.kind].body}`,
+                  customKeys,
                 );
                 return unknown.length > 0 ? (
                   <InlineAlert tone="warning">{`Unknown placeholder: ${unknown.join(", ")}`}</InlineAlert>
@@ -218,10 +250,10 @@ export function EmailTemplates({
                 <span>From: {values.business}</span>
               </p>
               <p className="email-template-dialog__subject">
-                {fillTemplate(resolved[open.kind].subject, values)}
+                {fillTemplate(resolved[open.kind].subject, values, custom)}
               </p>
               <div className="email-template-dialog__body">
-                {fillTemplate(resolved[open.kind].body, values)}
+                {fillTemplate(resolved[open.kind].body, values, custom)}
               </div>
               <p className="email-template-dialog__note">
                 Sample values. The real email uses the invoice&apos;s own details and attaches its

@@ -31,7 +31,13 @@ afterEach(() => t?.close());
 const MODULE_TABLES: Record<string, string[]> = {
   business: ["customers", "invoices", "estimates", "invoice_lines", "time_entries"],
   investments: ["investment_accounts", "lots", "lot_assignments", "metal_products"],
-  "data-brokers": ["privacy_searches", "privacy_replies", "privacy_outlook", "privacy_settings"],
+  "data-brokers": [
+    "privacy_searches",
+    "privacy_replies",
+    "privacy_outlook",
+    "privacy_settings",
+    "privacy_custom_fields",
+  ],
 };
 
 async function tableExists(name: string): Promise<boolean> {
@@ -200,7 +206,8 @@ describe("installing each module on a new book", () => {
 
       await installModule(t.repos, id);
       for (const name of MODULE_TABLES[id]) expect(await tableExists(name), name).toBe(true);
-      expect(await t.repos.moduleSchema.version(id)).toBe(1);
+      // data-brokers has a version 2 migration (letter templates and custom fields)
+      expect(await t.repos.moduleSchema.version(id)).toBe(id === "data-brokers" ? 2 : 1);
       expect(await getModuleInstalled(settings, id, yes, t.repos.moduleSchema)).toBe(true);
 
       expect(await representative[id]()).toBe(1);
@@ -259,8 +266,11 @@ describe("hasData probes on a new book", () => {
 describe("a legacy book", () => {
   it("reports every module schema applied at version 1", async () => {
     t = openTestDb();
+    // Tables of a later module version (privacy_custom_fields) arrive when the module is caught up.
     for (const tables of Object.values(MODULE_TABLES)) {
-      for (const name of tables) expect(await tableExists(name), name).toBe(true);
+      for (const name of tables.filter((n) => n !== "privacy_custom_fields")) {
+        expect(await tableExists(name), name).toBe(true);
+      }
     }
     for (const id of Object.keys(MODULE_TABLES)) {
       expect(await t.repos.moduleSchema.version(id), id).toBe(1);

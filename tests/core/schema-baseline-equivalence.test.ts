@@ -13,7 +13,12 @@ const MODULES = ["business", "investments", "data-brokers"];
 
 /** Tables a module baseline creates, from its CREATE TABLE lines. */
 function moduleTables(moduleId: string): string[] {
-  const sql = readFileSync(join(MIGRATIONS, "modules", moduleId, "0001_baseline.sql"), "utf8");
+  const dir = join(MIGRATIONS, "modules", moduleId);
+  const sql = readdirSync(dir)
+    .filter((n) => n.endsWith(".sql"))
+    .sort()
+    .map((n) => readFileSync(join(dir, n), "utf8"))
+    .join("\n");
   return sql
     .split("\n")
     .filter((line) => line.startsWith("CREATE TABLE "))
@@ -44,6 +49,8 @@ describe("schema baseline equivalence", () => {
     const legacy = openTestDb();
     const fresh = openTestDb({ newBook: true, modules: MODULES });
     try {
+      // The legacy chain records every module at version 1; catch the modules up like an open.
+      for (const id of MODULES) await legacy.db.applyModuleSchema?.(id);
       const a = await dump(legacy);
       const b = await dump(fresh);
       expect(b.master).toEqual(a.master);

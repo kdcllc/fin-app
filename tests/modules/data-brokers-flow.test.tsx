@@ -1,6 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { BROKER_CATALOG, nextLetters, sendNextLetters, type LetterMessage } from "../../src/core";
+import { LettersPage } from "../../src/modules/data-brokers/LettersPage";
 import { openTestDb, type TestDb } from "../support/test-db";
+
+vi.mock("../../src/modules/data-brokers/ipc", () => ({
+  tavilyKeyStatus: async () => ({ stored: false }),
+  tavilySetKey: vi.fn(),
+  tavilyClearKey: vi.fn(),
+  tavilySearch: vi.fn(),
+  readExport: vi.fn(),
+}));
 
 // A fictional household. Invented names, .test domains and 555-01xx phones only (CLAUDE.md
 // rule 6). Recipients are read from BROKER_CATALOG, never typed here.
@@ -36,7 +47,10 @@ beforeEach(() => {
   t = openTestDb();
   sent = [];
 });
-afterEach(() => t.close());
+afterEach(() => {
+  cleanup();
+  t.close();
+});
 
 describe("data brokers household flow", () => {
   it("previews each letter with the right legal basis and a catalog recipient", async () => {
@@ -105,5 +119,32 @@ describe("data brokers household flow", () => {
     const pairs = sent.map((m) => m.to[0] + m.subject);
     expect(new Set(pairs).size).toBe(pairs.length);
     expect(sent.length).toBeGreaterThan(2);
+  });
+});
+
+describe("Letters page grouped by person", () => {
+  it("shows one section per consenting member, with a sample for one with nothing queued", async () => {
+    // Cap 1: only the owner's first letter is queued today; Robin has nothing queued.
+    await household(1);
+    await t.repos.privacyMembers.create({
+      full_name: "Casey Testperson",
+      consent: "none",
+      addresses: [{ city: "Reno", state: "NV", street: null, postal_code: null }],
+    });
+    render(
+      <LettersPage repos={t.repos} onOpenPage={vi.fn()} params={null} onModuleChanged={vi.fn()} />,
+    );
+    const sam = await screen.findByRole("region", { name: "Letters for Sam Testperson" });
+    const robin = await screen.findByRole("region", { name: "Letters for Robin Testperson" });
+    expect(screen.queryByRole("region", { name: "Letters for Casey Testperson" })).toBeNull();
+    expect(within(sam).getAllByRole("heading", { name: /^Sam Testperson to / })).toHaveLength(1);
+    expect(within(sam).queryByText(/Preview only, not queued today/)).toBeNull();
+    expect(within(robin).queryAllByRole("heading", { name: /^Robin Testperson to / })).toHaveLength(
+      0,
+    );
+    expect(within(robin).getByText(/Preview only, not queued today/)).toBeTruthy();
+    expect(within(robin).getByText(/Robin Testperson/, { selector: "pre" })).toBeTruthy();
+    // The preview queues nothing.
+    expect(await t.repos.privacyLetters.list()).toEqual([]);
   });
 });

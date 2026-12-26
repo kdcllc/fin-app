@@ -57,9 +57,11 @@ import {
   recordManualPayment,
   recordReminder,
   suggestLateFees,
+  totalQuantityMilli,
   unlinkPayment,
   updateRecurringSchedule,
   voidInvoice,
+  withBlankDays,
   writeOffInvoice,
   type Business,
   type Customer,
@@ -151,6 +153,8 @@ type Modal =
   | "latefee"
   | "deleteSchedule"
   | null;
+
+type DetailLine = InvoiceDetailData["lines"][number] | { blankDate: string };
 
 /** Why the late fee button is disabled, or `null` when it can be used. */
 interface LateFeeState {
@@ -925,20 +929,37 @@ export function InvoiceDetail({
               </tr>
             </thead>
             <tbody>
-              {detail.lines.map((line) => (
-                <tr key={line.id}>
-                  <td>{line.service_date ?? ""}</td>
-                  <td>{line.description}</td>
-                  <td>{line.kind}</td>
-                  <td className="invoice-detail__num">{milliToText(line.quantity_milli)}</td>
-                  <td className="invoice-detail__num">
-                    <Money cents={line.unit_price_cents} tone="none" />
-                  </td>
-                  <td className="invoice-detail__num">
-                    <Money cents={line.amount_cents} tone="none" />
-                  </td>
-                </tr>
-              ))}
+              {withBlankDays<DetailLine>(
+                detail.lines,
+                detail.period_start,
+                detail.period_end,
+                (line) => ("blankDate" in line ? line.blankDate : line.service_date),
+                (date) => ({ blankDate: date }),
+              ).map((line) =>
+                "blankDate" in line ? (
+                  <tr
+                    key={`blank-${line.blankDate}`}
+                    className="invoice-detail__blank-day"
+                    data-testid="blank-day-row"
+                  >
+                    <td>{line.blankDate}</td>
+                    <td colSpan={5} />
+                  </tr>
+                ) : (
+                  <tr key={line.id}>
+                    <td>{line.service_date ?? ""}</td>
+                    <td>{line.description}</td>
+                    <td>{line.kind}</td>
+                    <td className="invoice-detail__num">{milliToText(line.quantity_milli)}</td>
+                    <td className="invoice-detail__num">
+                      <Money cents={line.unit_price_cents} tone="none" />
+                    </td>
+                    <td className="invoice-detail__num">
+                      <Money cents={line.amount_cents} tone="none" />
+                    </td>
+                  </tr>
+                ),
+              )}
             </tbody>
             {detail.lines.length > 0 && (
               <tfoot>
@@ -947,7 +968,7 @@ export function InvoiceDetail({
                     Total
                   </th>
                   <td className="invoice-detail__num" data-testid="lines-total-qty">
-                    {milliToText(detail.lines.reduce((sum, l) => sum + l.quantity_milli, 0))}
+                    {milliToText(totalQuantityMilli(detail.lines))}
                   </td>
                   <td aria-hidden="true" />
                   <td className="invoice-detail__num" data-testid="lines-total-amount">

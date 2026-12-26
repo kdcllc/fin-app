@@ -97,6 +97,10 @@ import {
   type PrivacyMembersRepo,
 } from "./privacy/repositories/privacy-members";
 import {
+  createPrivacyCustomFieldsRepo,
+  type PrivacyCustomFieldsRepo,
+} from "./privacy/repositories/privacy-custom-fields";
+import {
   createPrivacySettingsRepo,
   type PrivacySettingsRepo,
 } from "./privacy/repositories/privacy-settings";
@@ -762,6 +766,7 @@ export interface Repositories {
   outlook: BusinessOutlookRepo;
   privacyMembers: PrivacyMembersRepo;
   privacySettings: PrivacySettingsRepo;
+  privacyCustomFields: PrivacyCustomFieldsRepo;
   privacyLetters: PrivacyLettersRepo;
   privacyImports: PrivacyImportsRepo;
   privacyReplies: PrivacyRepliesRepo;
@@ -832,6 +837,7 @@ export function createRepositories(db: Database): Repositories {
       outlook: createBusinessOutlookRepo(database),
       privacyMembers: createPrivacyMembersRepo(database),
       privacySettings: createPrivacySettingsRepo(database),
+      privacyCustomFields: createPrivacyCustomFieldsRepo(database),
       privacyLetters: createPrivacyLettersRepo(database),
       privacyImports: createPrivacyImportsRepo(database),
       privacyReplies: createPrivacyRepliesRepo(database),

@@ -952,6 +952,7 @@ export function BusinessEditor({
                 ) as Record<EmailTemplateKind, EmailTemplate>
               }
               businessName={name}
+              customFields={customFields}
               disabled={disabled}
               onChange={(kind, patch) =>
                 setEmails((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }))

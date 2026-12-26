@@ -1,19 +1,25 @@
-/** Letters page: a preview of the next letters, Send through Outlook, and what went out. */
+/**
+ * Letters page: the next letters grouped by person (a person with nothing queued today gets a
+ * sample letter, marked as a preview), Send through Outlook, and what went out.
+ */
 import { useCallback, useEffect, useState } from "react";
 import { useBookReadOnly } from "../../book-access";
 import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
 import {
   activeCatalog,
   dueFollowups,
+  emailBrokersOn,
   isLikelyCloudSyncedPath,
   isSending,
   localDay,
   nextLetters,
+  previewLetters,
   retryableLetters,
   sendFollowups,
   sendLetterAgain,
   sendNextLetters,
   type DueFollowup,
+  type LetterPreview,
   type NextLetters,
   type PrivacyLetter,
   type PrivacyMember,
@@ -44,6 +50,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
   const [retry, setRetry] = useState<RetryableLetters>({ failed: [], staleQueued: [] });
   const [due, setDue] = useState<DueFollowup[]>([]);
   const [sentRows, setSentRows] = useState<PrivacyLetter[]>([]);
+  const [samples, setSamples] = useState<LetterPreview[]>([]);
   const [outlook, setOutlook] = useState<ModuleOutlookState>({ clientId: null, connection: null });
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [sending, setSending] = useState(false);
@@ -75,12 +82,18 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
         dueFollowups(repos, now),
       ]);
       const sent = await repos.privacyLetters.sentCountOn(localDay(now));
+      const firstBroker = emailBrokersOn(s)[0];
+      const previews =
+        firstBroker === undefined || s.residence_state === null
+          ? []
+          : await previewLetters(repos, { now, brokerId: firstBroker.id });
       setQueue(q);
       setMembers(m);
       setRemaining(Math.max(0, s.daily_cap - sent));
       setRetry(r);
       setDue(d);
       setSentRows(all.filter((l) => l.state === "sent"));
+      setSamples(previews);
     } catch (e) {
       setError(errorText(e));
     }
@@ -180,22 +193,55 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
       {queue !== null && !queue.needsResidenceState && queue.letters.length === 0 && (
         <EmptyState title="No letters to send" description="Every person and broker is covered." />
       )}
-      {queue?.letters.map((l) => (
-        <Card
-          key={`${l.member_id}:${l.broker_id}`}
-          title={`${memberName(l.member_id)} to ${brokerName(l.broker_id)}`}
-        >
-          <dl className="data-brokers-letter">
-            <dt>Recipient</dt>
-            <dd>{l.recipient}</dd>
-            <dt>Legal basis</dt>
-            <dd>{BASIS_LABELS[l.legal_basis]}</dd>
-            <dt>Subject</dt>
-            <dd>{l.subject}</dd>
-          </dl>
-          <pre className="data-brokers-body">{l.body}</pre>
-        </Card>
-      ))}
+      {queue !== null &&
+        !queue.needsResidenceState &&
+        members
+          .filter((m) => m.consent !== "none")
+          .map((m) => {
+            const mine = queue.letters.filter((l) => l.member_id === m.id);
+            const sample = samples.find((p) => p.member_id === m.id);
+            return (
+              <Card key={m.id} title={m.full_name}>
+                <section aria-label={`Letters for ${m.full_name}`}>
+                  {mine.map((l) => (
+                    <div key={`${l.member_id}:${l.broker_id}`} className="data-brokers-letter-item">
+                      <h3>{`${m.full_name} to ${brokerName(l.broker_id)}`}</h3>
+                      <dl className="data-brokers-letter">
+                        <dt>Recipient</dt>
+                        <dd>{l.recipient}</dd>
+                        <dt>Legal basis</dt>
+                        <dd>{BASIS_LABELS[l.legal_basis]}</dd>
+                        <dt>Subject</dt>
+                        <dd>{l.subject}</dd>
+                      </dl>
+                      <pre className="data-brokers-body">{l.body}</pre>
+                    </div>
+                  ))}
+                  {mine.length === 0 && (
+                    <div className="data-brokers-letter-item data-brokers-letter-item--sample">
+                      <p className="data-brokers-sample-note">
+                        {sample?.broker_name != null
+                          ? `Preview only, not queued today: a sample letter to ${sample.broker_name}.`
+                          : "Preview only, not queued today."}
+                      </p>
+                      {sample?.reason != null && sample.status !== "letter" && (
+                        <p className="ui-field__hint">{sample.reason}</p>
+                      )}
+                      {sample?.subject != null && (
+                        <dl className="data-brokers-letter">
+                          <dt>Subject</dt>
+                          <dd>{sample.subject}</dd>
+                        </dl>
+                      )}
+                      {sample?.body != null && (
+                        <pre className="data-brokers-body">{sample.body}</pre>
+                      )}
+                    </div>
+                  )}
+                </section>
+              </Card>
+            );
+          })}
       {due.length > 0 && (
         <Card title="Follow-ups due">
           <p>

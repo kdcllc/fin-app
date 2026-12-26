@@ -60,12 +60,66 @@ export function buildMailto(input: MailtoInput): string {
 
 const KNOWN_PLACEHOLDERS: ReadonlySet<string> = new Set(EMAIL_PLACEHOLDERS);
 
-/** Single-pass substitution of the known placeholders; substituted values are never re-scanned. */
-export function fillTemplate(template: string, values: EmailPlaceholderValues): string {
-  return template.replace(/\{([a-z_]+)\}/g, (match, key: string) => {
-    if (!KNOWN_PLACEHOLDERS.has(key)) return match;
-    const value = values[key as EmailPlaceholder];
-    return value === undefined ? match : value;
+/** Longest custom placeholder key a label turns into. */
+export const CUSTOM_PLACEHOLDER_KEY_MAX = 32;
+
+/**
+ * The `{key}` a custom field's label fills: lowercase letters, digits and `_` (each run of other
+ * characters becomes one `_`), starting with a letter, at most 32 characters. null when nothing is
+ * left or the key is a built-in placeholder (the built-in wins).
+ */
+export function customFieldKey(label: string): string | null {
+  const key = label
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^[^a-z]+/, "")
+    .slice(0, CUSTOM_PLACEHOLDER_KEY_MAX)
+    .replace(/_+$/, "");
+  if (key === "" || KNOWN_PLACEHOLDERS.has(key)) return null;
+  return key;
+}
+
+/** A custom field as a placeholder source: only its label and value matter. */
+export interface PlaceholderField {
+  label: string;
+  value: string;
+}
+
+/**
+ * Custom placeholder values by key: invoice (or estimate) fields over customer fields over
+ * business fields. Within one level the first field of a key (in sort order) is used.
+ */
+export function customPlaceholderValues(fields: {
+  business?: readonly PlaceholderField[];
+  customer?: readonly PlaceholderField[];
+  invoice?: readonly PlaceholderField[];
+}): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const level of [fields.business, fields.customer, fields.invoice]) {
+    const seen = new Set<string>();
+    for (const field of level ?? []) {
+      const key = customFieldKey(field.label);
+      if (key === null || seen.has(key)) continue;
+      seen.add(key);
+      out[key] = field.value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Single-pass substitution of the built-in placeholders, then the custom keys; substituted values
+ * are never re-scanned. An unknown key, or one with no value, stays as literal text.
+ */
+export function fillTemplate(
+  template: string,
+  values: EmailPlaceholderValues,
+  custom: Readonly<Record<string, string>> = {},
+): string {
+  return template.replace(/\{([a-z][a-z0-9_]*)\}/g, (match, key: string) => {
+    if (KNOWN_PLACEHOLDERS.has(key)) return values[key as EmailPlaceholder] ?? match;
+    return Object.prototype.hasOwnProperty.call(custom, key) ? custom[key] : match;
   });
 }
 

@@ -3,6 +3,22 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.49.0] - 2026-12-26
+
+### What's new
+
+- **Every day of the week on a timesheet invoice.** When an invoice or estimate has a period of up to 31 days and at least one line dated in it, each day you didn't enter shows as an empty dated row: on the invoice screen and on the printed PDF and Excel file. Nothing is saved for those rows and totals don't change.
+- **Total quantity.** A **Total qty** row under the lines adds up every line's quantity (for example the hours for the week). It shows on the invoice screen, in the editor, and on the PDF and Excel file.
+- **Write your own privacy letters.** **Privacy settings** has a letter template editor like the business email templates: a subject and a body with placeholders such as `{name}`, `{broker}` and `{date}` that you click to insert, and **Reset to default**. The body keeps one `{request}` block, the part that asks the broker to delete your records, and the reference that ties a reply to your letter always ends the subject. Without a template, letters stay exactly as before.
+- **Your own data points.** Add custom fields (a label and a value) for the whole household in Privacy settings, or for one person on the **Family** page, and use them as placeholders. A person's field wins over a household field with the same name. Business email templates can now use your custom fields too: `{po_number}` from a field labelled "PO Number", taken from the invoice first, then the customer, then the business.
+- **A preview for each person.** The template editor previews the letter for any family member and broker you pick. The **Letters** page now shows one section per person, with a sample letter for anyone who has nothing to send today.
+
+### Notes
+
+- Your text and custom values follow the same rules as the letter intro (no links, email addresses, header-like lines or legal claims), also once they are put together. If a person's letter would break them, that person gets the default letter and the page says so.
+- Follow-up letters keep their standard wording.
+- An invoice you already sent is saved as a new file version the next time you email or print it, because the layout changed.
+
 ## [0.48.0] - 2026-12-25
 
 ### What's new

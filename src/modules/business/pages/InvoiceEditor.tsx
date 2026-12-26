@@ -31,6 +31,7 @@ import {
   parseMoneyToCents,
   parsePercentToBp,
   parseQuantityToMilli,
+  totalQuantityMilli,
   updateDraft,
   type Business,
   type Customer,
@@ -577,6 +578,14 @@ export function InvoiceEditor({
             </div>
           );
         })}
+        {rows.length > 0 && (
+          <p className="invoice-editor__total-qty" data-testid="editor-total-qty">
+            Total qty{" "}
+            {milliToText(
+              totalQuantityMilli(parsed.lines.map((l) => ({ quantity_milli: l.quantity_milli }))),
+            )}
+          </p>
+        )}
         <div className="toolbar-row" role="group" aria-label="Add line">
           <Button size="sm" icon={<Plus size={14} />} onClick={() => addLine("hourly")}>
             Add hourly line

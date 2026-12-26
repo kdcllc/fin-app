@@ -97,6 +97,10 @@
   width: 100%;
 }
 
+.invoice-detail__blank-day > td {
+  color: var(--color-text-muted);
+}
+
 .invoice-detail__lines-total > * {
   border-top: 2px solid var(--color-border);
   font-weight: var(--font-weight-semibold);

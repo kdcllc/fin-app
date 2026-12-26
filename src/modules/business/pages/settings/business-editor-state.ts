@@ -83,12 +83,15 @@ export const EMAIL_KINDS: readonly { kind: EmailTemplateKind; label: string }[] 
 
 export type EmailDrafts = Record<EmailTemplateKind, { subject: string; body: string }>;
 
-/** Placeholders written in `text` that core does not know (warning only, never blocks saving). */
-export function unknownPlaceholders(text: string): string[] {
-  const known: readonly string[] = EMAIL_PLACEHOLDERS;
+/**
+ * Placeholders written in `text` that are neither built-in nor one of `customKeys` (the custom
+ * field keys); a warning only, never blocks saving.
+ */
+export function unknownPlaceholders(text: string, customKeys: Iterable<string> = []): string[] {
+  const known = new Set<string>([...EMAIL_PLACEHOLDERS, ...customKeys]);
   const found = new Set<string>();
   for (const match of text.matchAll(/\{([^{}\s]+)\}/g)) {
-    if (!known.includes(match[1])) found.add(`{${match[1]}}`);
+    if (!known.has(match[1])) found.add(`{${match[1]}}`);
   }
   return [...found];
 }
