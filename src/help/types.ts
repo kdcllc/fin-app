@@ -13,6 +13,7 @@ export const HELP_TOPIC_IDS = [
   "import-quickbooks",
   "import-payees",
   "import-fix",
+  "export",
   "register",
   "search",
   "reconcile",

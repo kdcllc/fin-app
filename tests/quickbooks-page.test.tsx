@@ -112,7 +112,7 @@ describe("QuickBooksPage", () => {
       .getAllByRole("button")
       .filter((b) => !b.classList.contains("nav-group__toggle"))
       .map((b) => b.textContent);
-    expect(labels).toEqual(["Import", "Manage Entities"]);
+    expect(labels).toEqual(["Import", "Export", "Manage Entities"]);
   });
 
   it("picks files, reviews the plan and imports after a backup", async () => {

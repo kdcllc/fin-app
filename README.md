@@ -37,6 +37,7 @@ bring your history with you.
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Ledger**       | Double-entry accounts, a GnuCash-style register with splits, running balances and cleared/reconciled marks, and a Search page that finds any transaction                                                         |
 | **Import**       | One Import page for OFX, QFX, CSV and PDF statements (with OCR for scans), Excel workbooks, QuickBooks exports and GnuCash books: match payees you already have, review every line, skip duplicates              |
+| **Export**       | Export page under Data: GnuCash QIF, QuickBooks IIF (with Business customers) and Online CSV, and TurboTax TXF, for a date range and the accounts you choose                                                     |
 | **Reconcile**    | Tick transactions against a statement until the difference is $0.00, with a full history                                                                                                                         |
 | **Data brokers** | Optional module: family list, broker list, letters sent from your Outlook, replies sorted for you, follow-ups you approve, opt-in sightings and an import                                                        |
 | **Reports**      | Spending by category, payee, account and year, plus trends over time                                                                                                                                             |
@@ -221,6 +222,21 @@ The rest of this section describes every page in detail.
   stage. The statement import history with Undo is at the bottom of the page. Old links to
   the Statements, GnuCash and QuickBooks pages open Import. Invoice imports stay on
   Invoices.
+- **Export page** — one page under Data, right after Import, that writes your transactions to a
+  file for another program. A shared **From** and **To** date range (the last full year by
+  default) and a list of the asset and liability accounts to export apply to every card.
+  **Export QIF…** writes a GnuCash file (In GnuCash: File, Import, Import QIF). **Export IIF
+  for QuickBooks Desktop…** writes an IIF file (QuickBooks: File, Utilities, Import, IIF
+  Files); with the Business module installed it also holds the customer list. **Export CSV
+  for QuickBooks Online…** writes the bank or card account you pick (Transactions, Bank
+  transactions, Upload from file; card charges are negative, so the upload's sign option may be
+  needed). **Export TXF…** opens the TurboTax export. Holding accounts (shares and metals) are
+  always left out, and brokerage cash accounts are left out while Investments is installed; a
+  transaction that touches one is left out whole. Invoices and payments are not exported yet.
+  Names with accents may not import correctly in QuickBooks Desktop. The result shows the file
+  name, the transaction count and every account left out with its count; with nothing to export
+  no file is written. Exporting only reads the book, so it works on a read-only book. fin-app
+  does not remember what was exported before: the dates decide.
 - **Statement import** — on the Import page, import bank and card statements (OFX 1.x/2.x, QFX, CSV, PDF) into an
   asset or liability account. The account is suggested and remembered (OFX bank/account
   id; for CSV, a per-account column profile). Check the lines before importing: lines

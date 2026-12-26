@@ -25,6 +25,7 @@ import { runScheduledBackupIfDue } from "./backup";
 import { checkForUpdate } from "./updater";
 import { FirstRun } from "./FirstRun";
 import { ImportHubPage } from "./pages/import-hub/ImportHubPage";
+import { ExportPage } from "./pages/ExportPage";
 import { HelpPage } from "./pages/HelpPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { EntityManagementPage } from "./pages/EntityManagementPage";
@@ -939,6 +940,8 @@ function CorePinnedPage({
           active={active}
         />
       );
+    case "export":
+      return <ExportPage repos={repos} />;
     case "reports":
       return <ReportsPage repos={repos} />;
     case "ask":
