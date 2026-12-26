@@ -9,7 +9,14 @@ import type {
   LateFeeSuggestion,
 } from "./business-types";
 import { getBusiness, getCustomer, listCustomers } from "./businesses";
-import { buildMailto, fillTemplate, parseEmailList, resolveEmailTemplate } from "./email";
+import {
+  buildMailto,
+  customPlaceholderValues,
+  fillTemplate,
+  parseEmailList,
+  resolveEmailTemplate,
+  type PlaceholderField,
+} from "./email";
 import { ValidationError } from "../errors";
 import type { Repositories } from "../index";
 import { addDaysIso } from "./invoice-math";
@@ -107,6 +114,20 @@ export async function listOverdueInvoices(
 
 // ---------------------------------------------------------------- email drafts
 
+/** Custom placeholder values of an email: own fields over the customer's over the business's. */
+async function customValuesFor(
+  repos: Repositories,
+  businessId: number,
+  customerId: number,
+  own: readonly PlaceholderField[],
+): Promise<Record<string, string>> {
+  const [business, customer] = await Promise.all([
+    repos.businesses.listCustomFields({ business_id: businessId }),
+    repos.businesses.listCustomFields({ customer_id: customerId }),
+  ]);
+  return customPlaceholderValues({ business, customer, invoice: own });
+}
+
 function draftOf(to: string[], subject: string, body: string): EmailDraft {
   return { to, cc: [], subject, body, mailto: buildMailto({ to, subject, body }) };
 }
@@ -135,10 +156,11 @@ async function buildInvoiceKindEmail(
     business: business.name,
   };
   const template = resolveEmailTemplate(business, kind);
+  const custom = await customValuesFor(repos, business.id, customer.id, inv.custom_fields);
   return draftOf(
     parseEmailList(customer.billing_emails),
-    fillTemplate(template.subject, values),
-    fillTemplate(template.body, values),
+    fillTemplate(template.subject, values, custom),
+    fillTemplate(template.body, values, custom),
   );
 }
 
@@ -188,11 +210,13 @@ export async function buildCustomerReminderEmail(
     business: business.name,
   };
   const template = resolveEmailTemplate(business, "reminder");
+  // One email covers several invoices, so only customer and business fields fill it.
+  const custom = await customValuesFor(repos, business.id, customer.id, []);
   const body =
-    `${fillTemplate(template.body, values)}\n\nOverdue invoices:\n${lines.join("\n")}\n\n` +
+    `${fillTemplate(template.body, values, custom)}\n\nOverdue invoices:\n${lines.join("\n")}\n\n` +
     `Total overdue: ${formatMoney(totalCents, currency)}`;
   const to = parseEmailList(customer.billing_emails);
-  const subject = fillTemplate(template.subject, values);
+  const subject = fillTemplate(template.subject, values, custom);
   return { ...draftOf(to, subject, body), invoice_ids: overdue.map((inv) => inv.id) };
 }
 
@@ -221,10 +245,16 @@ export async function buildEstimateEmail(
     business: business.name,
   };
   const template = resolveEmailTemplate(business, "estimate");
+  const custom = await customValuesFor(
+    repos,
+    business.id,
+    customer.id,
+    await repos.estimates.listCustomFields(estimateId),
+  );
   return draftOf(
     parseEmailList(customer.billing_emails),
-    fillTemplate(template.subject, values),
-    fillTemplate(template.body, values),
+    fillTemplate(template.subject, values, custom),
+    fillTemplate(template.body, values, custom),
   );
 }
 
