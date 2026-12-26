@@ -498,7 +498,9 @@ The rest of this section describes every page in detail.
   per customer needs `{CUST}` in the pattern and uses each customer's code, 1–20 letters,
   digits, `-` or `_`, unique per business — with its own counter), payment terms, payment instructions, a tax
   rate, deposit accounts, and custom fields printed on invoices, plus an estimate numbering
-  pattern and validity (days), email templates (invoice, reminder, estimate), and a late-fee
+  pattern and validity (days), email templates (invoice, reminder, estimate; from 0.49.0 a custom
+  field labelled "PO Number" is the placeholder `{po_number}`, taken from the invoice, then the
+  customer, then the business), and a late-fee
   rule (none, percent or flat, after a number of days). Invoices have hourly,
   item, and expense lines with tax and discount; you can issue, mark sent, void, create a
   credit note, write off, or duplicate an invoice, and back-fill a past invoice with its
@@ -513,6 +515,10 @@ The rest of this section describes every page in detail.
   `invoices/<customer>/<year>/` next to the book (next to the shared book when shared),
   the PDF with a classic letterhead layout, a bordered line table, "Page x of y" and a
   DRAFT, PAID or VOID stamp; an existing file is never overwritten, and an unchanged invoice is not regenerated.
+  From 0.49.0, an invoice or estimate whose period spans at most 31 days, with at least one line
+  dated in it, shows an empty dated row for each day without a line (screen, PDF and XLSX; nothing
+  is stored and totals do not change), and a **Total qty** row sums every line's quantity on the
+  screen, in the editor, and in the PDF and XLSX.
   Payments are tracked on a cash basis by linking existing ledger deposits (the ledger
   is never changed): Deposits & Matching suggests matches, including one deposit paying
   several invoices (up to 8) of one customer or, as a low-confidence fallback, of several
@@ -610,7 +616,13 @@ The rest of this section describes every page in detail.
   number, street or ID; the letters follow [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers). **Brokers** has **Include every
   registered broker** (on by default) and turns single brokers off; **Refresh catalog** (from 0.44.0) fetches the California, Oregon and Texas registry list only when you click it and opens a review of added, registered-again, no-longer-registered and changed brokers (a changed mailbox or opt-out page is never pre-ticked); only ticked items are saved, in the book, and a broker no longer registered stays, tagged **No longer registered**, with no new letters. **Privacy settings** (in the Privacy group)
   sets the state of residence, an optional letter intro and closing, and letters per day (1 to
-  50, default 10). **Letters** previews each letter with the law it cites and connects Outlook
+  50, default 10); from 0.49.0 it also has a letter template editor (subject and body with
+  placeholders such as `{name}`, `{broker}` and `{date}`; the body keeps one `{request}` block and
+  the reply reference always ends the subject; owner text, custom values and the filled letter pass
+  the same text rules as the intro, else that person gets the default letter, flagged) with a
+  preview for any person and broker, and household custom fields; **Family** edits each
+  person's own custom fields, which win over a household field with the same key. **Letters**
+  shows one section per person (a sample letter for anyone with nothing to send today), previews each letter with the law it cites and connects Outlook
   (the application (client) ID is set in Business settings → Email); **Send** asks you to
   confirm the recipients, failed letters wait under **Not sent** with **Send again** (which
   warns when a letter may already have been sent), and every letter is recorded in the book.
