@@ -107,12 +107,12 @@ afterEach(() => {
   t.close();
 });
 
-function mount(opts: { readOnly?: boolean } = {}) {
+function mount(opts: { readOnly?: boolean; repos?: Repositories } = {}) {
   const pick = vi.fn(async (name: string) => `/tmp/out/${name}`);
   const write = vi.fn(async () => undefined);
   const view = render(
     <BookReadOnlyContext.Provider value={opts.readOnly ?? false}>
-      <ExportPage repos={repos} pickSavePath={pick} writeFile={write} />
+      <ExportPage repos={opts.repos ?? repos} pickSavePath={pick} writeFile={write} />
     </BookReadOnlyContext.Provider>,
   );
   return { pick, write, ...view };
@@ -157,7 +157,7 @@ describe("Export page", () => {
     await screen.findByText(/Saved .*\.iif/);
     expect(first.write.mock.calls[0][1]).toContain("!CUST");
     expect(first.write.mock.calls[0][2]).toBe("iif");
-    expect(screen.getByText("1 customers exported")).toBeTruthy();
+    expect(screen.getByText("1 customer exported")).toBeTruthy();
     cleanup();
 
     await setModuleInstalled(repos.bookSettings, "business", false);
@@ -181,6 +181,62 @@ describe("Export page", () => {
     expect(within(left).queryByText(/Investment account/)).toBeNull();
     expect(within(left).getByText(/EXA.*Holding account/)).toBeTruthy();
     expect(write.mock.calls[0][1]).toContain("Sample Brokerage");
+  });
+
+  it("keeps the export buttons disabled until the installed-modules check completes", async () => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = {
+      ...repos,
+      bookSettings: new Proxy(repos.bookSettings, {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver);
+          if (typeof value !== "function") return value;
+          return async (...args: unknown[]) => {
+            await gate;
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      }),
+    } as Repositories;
+    const { write } = mount({ repos: slow });
+    const qif = await screen.findByRole("button", { name: "Export QIF…" });
+    await screen.findAllByText("Sample Checking");
+    expect((qif as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Export IIF for QuickBooks Desktop…",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    release();
+    await waitFor(() => expect((qif as HTMLButtonElement).disabled).toBe(false));
+    await user.click(qif);
+    await screen.findByText(/Saved .*\.qif/);
+    const left = screen.getByText("Left out").parentElement!;
+    expect(
+      within(left).getAllByText(/Sample Brokerage.*Investment account/).length,
+    ).toBeGreaterThan(0);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer always-skipped accounts in the picker, only under Always left out", async () => {
+    mount();
+    await ready();
+    const list = document.querySelector(".export-page__account-list") as HTMLElement;
+    expect(within(list).getByText("Sample Checking")).toBeTruthy();
+    expect(within(list).getByText("Sample Card")).toBeTruthy();
+    expect(within(list).queryByText(/Sample Brokerage/)).toBeNull();
+    expect(within(list).queryByText("EXA")).toBeNull();
+    const always = screen.getByTestId("export-skipped-accounts");
+    expect(
+      within(always).getAllByText(/Sample Brokerage.*Investment account/).length,
+    ).toBeGreaterThan(0);
+    expect(within(always).getByText(/EXA.*Holding account/)).toBeTruthy();
   });
 
   it("writes the Online CSV for the chosen bank or card account", async () => {

@@ -164,6 +164,7 @@ const PAGE_HEADINGS: [nav: string, heading: string][] = [
   ["Ask", "Ask"],
   ["Proposals", "Proposals"],
   ["Import", "Import"],
+  ["Export", "Export"],
   ["Manage Entities", "Manage Entities"],
   ["Help", "Help"],
   ["Settings", "Settings"],

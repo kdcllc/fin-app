@@ -87,7 +87,7 @@ export function ExportPage({
   pickSavePath = defaultPickSavePath,
   writeFile = writeExportFile,
 }: ExportPageProps) {
-  const { installedIds } = useInstalledModules(repos);
+  const { installedIds, loaded } = useInstalledModules(repos);
   const hooks = useMemo(
     () => exporters(installedOnly(BUILT_IN_MODULES, installedIds)),
     [installedIds],
@@ -149,20 +149,33 @@ export function ExportPage({
     };
   }, [repos, hooks]);
 
-  const csvAccounts = useMemo(
-    () => (accounts ?? []).filter((a) => a.kind === "bank" || a.kind === "credit_card"),
-    [accounts],
+  // Accounts that are always left out are not offered; they are listed under "Always left out".
+  const offered = useMemo(() => {
+    if (accounts === null) return null;
+    const skipIds = new Set(skippedAccounts.map((s) => s.id));
+    return accounts.filter((a) => !skipIds.has(a.id));
+  }, [accounts, skippedAccounts]);
+  const chosenOffered = useMemo(
+    () => new Set((offered ?? []).filter((a) => chosen.has(a.id)).map((a) => a.id)),
+    [offered, chosen],
   );
+  const csvAccounts = useMemo(
+    () => (offered ?? []).filter((a) => a.kind === "bank" || a.kind === "credit_card"),
+    [offered],
+  );
+  const csvChoice = csvAccounts.some((a) => a.id === csvAccount)
+    ? csvAccount
+    : (csvAccounts[0]?.id ?? null);
   const rangeValid = from !== "" && to !== "" && from <= to;
-  const allChosen = accounts !== null && chosen.size === accounts.length;
+  const allChosen = offered !== null && chosenOffered.size === offered.length;
 
   const request = useCallback(
     (ids?: number[]): ExportRequest => ({
       from,
       to,
-      accountIds: ids ?? (allChosen ? "all" : [...chosen]),
+      accountIds: ids ?? (allChosen ? "all" : [...chosenOffered]),
     }),
-    [from, to, allChosen, chosen],
+    [from, to, allChosen, chosenOffered],
   );
 
   function toggle(id: number) {
@@ -183,9 +196,9 @@ export function ExportPage({
       const result = await runExport({
         repos,
         kind,
-        request: kind === "csv" && csvAccount !== null ? request([csvAccount]) : request(),
+        request: kind === "csv" && csvChoice !== null ? request([csvChoice]) : request(),
         hooks,
-        csvAccountId: csvAccount ?? undefined,
+        csvAccountId: csvChoice ?? undefined,
         pickSavePath,
         writeFile,
       });
@@ -197,8 +210,13 @@ export function ExportPage({
     }
   }
 
-  const noAccounts = accounts !== null && accounts.length === 0;
-  const canRun = rangeValid && busy === null && accounts !== null && (allChosen || chosen.size > 0);
+  const noAccounts = offered !== null && offered.length === 0;
+  const canRun =
+    loaded &&
+    rangeValid &&
+    busy === null &&
+    offered !== null &&
+    (allChosen || chosenOffered.size > 0);
 
   return (
     <section className="page export-page">
@@ -237,7 +255,7 @@ export function ExportPage({
               <div className="export-page__account-actions">
                 <Button
                   size="sm"
-                  onClick={() => setChosen(new Set((accounts ?? []).map((a) => a.id)))}
+                  onClick={() => setChosen(new Set((offered ?? []).map((a) => a.id)))}
                 >
                   Select all
                 </Button>
@@ -246,7 +264,7 @@ export function ExportPage({
                 </Button>
               </div>
               <ul className="export-page__account-list">
-                {(accounts ?? []).map((a) => (
+                {(offered ?? []).map((a) => (
                   <li key={a.id}>
                     <Checkbox
                       label={a.name}
@@ -307,7 +325,7 @@ export function ExportPage({
         <div className="export-page__csv">
           <Field label="Account for the Online CSV (one bank or card account)">
             <Select
-              value={csvAccount ?? ""}
+              value={csvChoice ?? ""}
               disabled={csvAccounts.length === 0 || busy !== null}
               onChange={(e) => setCsvAccount(Number(e.target.value))}
             >
@@ -320,7 +338,7 @@ export function ExportPage({
           </Field>
           <Button
             variant="primary"
-            disabled={!canRun || csvAccount === null}
+            disabled={!canRun || csvChoice === null}
             loading={busy === "csv"}
             onClick={() => run("csv")}
           >

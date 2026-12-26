@@ -110,7 +110,7 @@ describe("businessExporter.iifLists", () => {
     expect(accnt).toBeLessThan(cust);
     expect(cust).toBeLessThan(trns);
     expect(lines[cust + 1].split("\t")[1]).toBe("Gamma");
-    expect(extra.notes).toEqual(["1 customers exported"]);
+    expect(extra.notes).toEqual(["1 customer exported"]);
   });
 
   it("returns nothing without the Business schema", async () => {

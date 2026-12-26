@@ -96,6 +96,6 @@ export async function buildIifCustomers(
   }
   return {
     lists: rows.length > 0 ? [{ header: HEADER, rows }] : [],
-    notes: [`${rows.length} customers exported`],
+    notes: [rows.length === 1 ? "1 customer exported" : `${rows.length} customers exported`],
   };
 }
