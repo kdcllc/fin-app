@@ -4,6 +4,7 @@ import {
   BarChart3,
   Banknote,
   CircleHelp,
+  Download,
   Grid3x3,
   Landmark,
   LayoutDashboard,
@@ -25,6 +26,7 @@ export type CorePageId =
   | "ask"
   | "proposals"
   | "import"
+  | "export"
   | "entities"
   | "help"
   | "settings";
@@ -54,6 +56,7 @@ export const PAGES: PageDef[] = [
   { id: "ask", label: "Ask", icon: MessageSquare, group: "Insights" },
   { id: "proposals", label: "Proposals", icon: ListChecks, group: "Insights" },
   { id: "import", label: "Import", icon: Upload, group: "Data" },
+  { id: "export", label: "Export", icon: Download, group: "Data" },
   { id: "entities", label: "Manage Entities", icon: Users, group: "Data" },
   { id: "help", label: "Help", icon: CircleHelp, group: "Settings" },
   { id: "settings", label: "Settings", icon: Settings, group: "Settings" },

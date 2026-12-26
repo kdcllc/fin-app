@@ -1,0 +1,70 @@
+!Option:AutoSwitch
+!Account
+NSample Card
+TCCard
+^
+NSample Checking
+TBank
+^
+NSample Savings
+TBank
+^
+!Clear:AutoSwitch
+!Type:Cat
+NFuel
+E
+^
+NGroceries
+E
+^
+NRent
+E
+^
+NSalary
+I
+^
+!Account
+NSample Card
+TCCard
+^
+!Type:CCard
+D01/10/2025
+T-45.00
+PCorner Market
+LGroceries
+^
+D05/01/2025
+T45.00
+MCard payment
+L[Sample Checking]
+^
+!Account
+NSample Checking
+TBank
+^
+!Type:Bank
+D01/05/2025
+T3000.00
+PExample Employer
+MJanuary pay
+LSalary
+^
+D02/01/2025
+T-500.00
+MMove to savings
+L[Sample Savings]
+^
+D02/03/2025
+T-1200.00
+PExample Landlord
+N1042
+LRent
+^
+D03/04/2025
+T-50.00
+PBig Store
+SGroceries
+$-30.00
+SFuel
+$-20.00
+^

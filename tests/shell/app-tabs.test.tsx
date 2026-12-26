@@ -234,7 +234,7 @@ describe("sidebar", () => {
       { name: "Overview", items: ["Dashboard"] },
       { name: "Books", items: ["Accounts", "Payments", "Search"] },
       { name: "Insights", items: ["Reports", "Ask", "Proposals"] },
-      { name: "Data", items: ["Import", "Manage Entities"] },
+      { name: "Data", items: ["Import", "Export", "Manage Entities"] },
     ]);
     const all = within(nav())
       .getAllByRole("button")

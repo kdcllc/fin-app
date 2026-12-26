@@ -4,6 +4,7 @@ import { BOOKS_TOPICS } from "./books";
 import { BILLS_INSURANCE_TOPICS } from "./bills-insurance";
 import { BUSINESS_TOPICS } from "./business-topics";
 import { DATA_BROKERS_TOPICS } from "./data-brokers";
+import { EXPORT_TOPICS } from "./export";
 import { IMPORT_TOPICS } from "./import";
 import { INVESTMENTS_TOPICS } from "./investments-topics";
 import { START_TOPICS } from "./start";
@@ -12,6 +13,7 @@ import { START_TOPICS } from "./start";
 export const HELP_TOPICS: readonly HelpTopic[] = [
   ...START_TOPICS,
   ...IMPORT_TOPICS,
+  ...EXPORT_TOPICS,
   ...BOOKS_TOPICS,
   ...BILLS_INSURANCE_TOPICS,
   ...INVESTMENTS_TOPICS,

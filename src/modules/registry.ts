@@ -5,6 +5,7 @@ import type {
   ModuleCard,
   ModuleCategorySetting,
   ModuleCategoryTab,
+  ModuleExporter,
   ModulePage,
   ModuleRegisterAction,
   ModuleTransactionEditor,
@@ -37,6 +38,11 @@ export function categoryTab(modules: readonly AppModule[]): ModuleCategoryTab | 
 
 export function transactionEditors(modules: readonly AppModule[]): ModuleTransactionEditor[] {
   return modules.flatMap((m) => m.transactionEditors ?? []);
+}
+
+/** The export hooks of the given modules (pass installed modules only). */
+export function exporters(modules: readonly AppModule[]): ModuleExporter[] {
+  return modules.flatMap((m) => (m.exporter ? [m.exporter] : []));
 }
 
 export function assistants(modules: readonly AppModule[]): ModuleAssistant[] {
@@ -86,6 +92,11 @@ export function validateModules(
     const settingsPageId = m.install?.settingsPageId;
     if (settingsPageId !== undefined && !m.pages.some((p) => p.id === settingsPageId)) {
       throw new Error(`Module ${m.id} settingsPageId is not one of its pages: ${settingsPageId}`);
+    }
+    for (const [hook, fn] of Object.entries(m.exporter ?? {})) {
+      if (typeof fn !== "function") {
+        throw new Error(`Module ${m.id} exporter.${hook} must be a function`);
+      }
     }
     if (m.assistant && m.assistant.toolPrefix === "") {
       throw new Error(`Assistant tool prefix must not be empty (module ${m.id})`);

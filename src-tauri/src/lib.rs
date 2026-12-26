@@ -10,6 +10,7 @@ mod data_brokers;
 #[cfg(test)]
 mod data_brokers_ipc_tests;
 mod db;
+mod export_file;
 mod gnucash_book;
 mod gnucash_reader;
 mod gnucash_xml;
@@ -288,6 +289,7 @@ pub fn run() {
             ocr::ocr_pdf_page,
             ocr::ocr_image_file,
             txf_file::write_txf_file,
+            export_file::write_export_file,
             import_archive::archive_import_file,
             bill_files::bills_archive_file,
             bill_files::bills_scan_source,

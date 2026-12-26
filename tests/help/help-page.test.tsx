@@ -24,7 +24,7 @@ describe("HelpPage", () => {
     render(<HelpPage repos={repos} params={null} onOpenPage={() => {}} />);
     expect(screen.getByRole("heading", { level: 1, name: "Help" })).toBeTruthy();
     expect(screen.getByRole("searchbox", { name: "Search help" })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("31 topics");
+    expect(screen.getByRole("status").textContent).toBe("32 topics");
     const sections = within(list())
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.textContent);
@@ -49,7 +49,7 @@ describe("HelpPage", () => {
     expect(screen.getByText("No topic matches")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("0 topics");
     await user.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByRole("status").textContent).toBe("31 topics");
+    expect(screen.getByRole("status").textContent).toBe("32 topics");
   });
 
   it("shows the chosen topic and moves focus to it", async () => {
@@ -79,7 +79,7 @@ describe("HelpPage", () => {
   it("shows the list for an unknown topic", () => {
     render(<HelpPage repos={repos} params={{ topic: "nope" }} onOpenPage={() => {}} />);
     expect(screen.getByText("Choose a topic from the list.")).toBeTruthy();
-    expect(within(list()).getAllByRole("button").length).toBe(31);
+    expect(within(list()).getAllByRole("button").length).toBe(32);
   });
 
   it("opens core pages but offers Business pages only while the module is active", async () => {

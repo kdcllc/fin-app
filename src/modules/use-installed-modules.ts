@@ -12,6 +12,11 @@ export interface InstalledModules {
    * so they cannot be updated now. They are not in `installedIds`.
    */
   needsUpdateIds: ReadonlySet<string>;
+  /**
+   * False until the first check for the current `repos` has applied (and again after `repos`
+   * changes), so a consumer can wait for `installedIds` to be real before acting on it.
+   */
+  loaded: boolean;
   /** Re-checks every module once. */
   refresh: () => void;
 }
@@ -45,6 +50,7 @@ export function useInstalledModules(
   const bookReadOnly = readOnly ?? contextReadOnly;
   const [installedIds, setInstalledIds] = useState<ReadonlySet<string>>(NONE);
   const [needsUpdateIds, setNeedsUpdateIds] = useState<ReadonlySet<string>>(NONE);
+  const [loadedFor, setLoadedFor] = useState<{ repos: Repositories | undefined } | null>(null);
   const requestRef = useRef(0);
   const currentReposRef = useRef(repos);
   useLayoutEffect(() => {
@@ -88,6 +94,7 @@ export function useInstalledModules(
       const behind = new Set(results.filter((r) => r.behind).map((r) => r.id));
       setInstalledIds((prev) => (sameIds(prev, next) ? prev : next));
       setNeedsUpdateIds((prev) => (sameIds(prev, behind) ? prev : behind));
+      setLoadedFor((prev) => (prev !== null && prev.repos === repos ? prev : { repos }));
     })();
   }, [repos, modules, bookReadOnly]);
 
@@ -99,5 +106,6 @@ export function useInstalledModules(
     };
   }, [refresh]);
 
-  return { installedIds, needsUpdateIds, refresh };
+  const loaded = loadedFor !== null && loadedFor.repos === repos;
+  return { installedIds, needsUpdateIds, loaded, refresh };
 }

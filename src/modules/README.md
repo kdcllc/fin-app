@@ -92,15 +92,16 @@ In `built-in.ts`, import `helloModule` and add it to `BUILT_IN_MODULES`.
 
 ## What a module can add
 
-| Contribution          | Shows where                                                   | Needs the module installed      |
-| --------------------- | ------------------------------------------------------------- | ------------------------------- |
-| `pages`               | Sidebar group and command palette                             | Yes                             |
-| `dashboardCards`      | Dashboard                                                     | Yes                             |
-| `registerActions`     | Register toolbar                                              | Yes                             |
-| `categorySettings`    | Pages that show expense categories                            | Yes                             |
-| `assistant` tools     | Ask (chat): tools, prompt, example hint                       | Yes, and its `isAvailable` true |
-| `assistant` card/line | Ask (chat): action cards and history lines                    | No (card becomes a note)        |
-| `transactionEditors`  | Register: edit and delete of the transactions the module owns | Yes                             |
+| Contribution          | Shows where                                                                                                         | Needs the module installed      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `pages`               | Sidebar group and command palette                                                                                   | Yes                             |
+| `dashboardCards`      | Dashboard                                                                                                           | Yes                             |
+| `registerActions`     | Register toolbar                                                                                                    | Yes                             |
+| `categorySettings`    | Pages that show expense categories                                                                                  | Yes                             |
+| `assistant` tools     | Ask (chat): tools, prompt, example hint                                                                             | Yes, and its `isAvailable` true |
+| `assistant` card/line | Ask (chat): action cards and history lines                                                                          | No (card becomes a note)        |
+| `transactionEditors`  | Register: edit and delete of the transactions the module owns                                                       | Yes                             |
+| `exporter`            | Data › Export: `skipAccounts` (accounts left out and listed) and `iifLists` (extra IIF list blocks such as `!CUST`) | Yes                             |
 
 A module has no slot on the main Settings page (the old `settingsSections` slot is removed). Its settings are a module page in its own sidebar group, like Business settings, Investments settings and Privacy settings. Set `install.settingsPageId` to that page id and Settings → Modules shows a **Settings** button for it while the module is installed; `validateModules` rejects an id that is not one of the module's own pages. A settings page may take `{ section }` in its params and scroll that section (a DOM id) into view; `useSectionScroll` does it. A legacy `settingsTab` that is not a core tab opens the default tab.
 

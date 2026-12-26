@@ -71,6 +71,11 @@ import {
   type RecurringDashboardOptions,
 } from "./recurring-dashboard";
 import { createLedgerRepo, type LedgerRepo } from "./repositories/ledger";
+import { createExportRepo, type ExportRepo } from "./repositories/export";
+import {
+  createInvestmentExportSkipsRepo,
+  type InvestmentExportSkipsRepo,
+} from "./investments/export-skips";
 import { createImportLogRepo, type ImportLogRepo } from "./repositories/import-log";
 import { createPaymentsRepo, type PaymentsRepo } from "./repositories/payments";
 import { createPayeesRepo, type PayeesRepo } from "./repositories/payees";
@@ -706,6 +711,8 @@ export type {
   QuickbooksRepo,
 } from "./repositories/quickbooks";
 export { divRoundHalfAway, valueCents } from "./money-math";
+export * from "./export";
+export type { ExportRepo } from "./repositories/export";
 export type { CommoditiesRepo } from "./repositories/commodities";
 export type { PricesRepo } from "./repositories/prices";
 
@@ -746,6 +753,10 @@ export interface Repositories {
   transactionSearch: TransactionSearchRepo;
   importLog: ImportLogRepo;
   ledger: LedgerRepo;
+  /** Export reads (accounts, transactions in a range); see `selectForExport`. */
+  exportData: ExportRepo;
+  /** Accounts the Investments module leaves out of an export (empty without its tables). */
+  investmentExportSkips: InvestmentExportSkipsRepo;
   payees: PayeesRepo;
   payeeAliases: PayeeAliasesRepo;
   outlook: BusinessOutlookRepo;
@@ -814,6 +825,8 @@ export function createRepositories(db: Database): Repositories {
       transactionSearch: createTransactionSearchRepo(database),
       importLog: createImportLogRepo(database),
       ledger,
+      exportData: createExportRepo(database),
+      investmentExportSkips: createInvestmentExportSkipsRepo(database),
       payees: createPayeesRepo(database, ledger),
       payeeAliases: createPayeeAliasesRepo(database),
       outlook: createBusinessOutlookRepo(database),
