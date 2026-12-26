@@ -10,6 +10,7 @@ mod data_brokers;
 #[cfg(test)]
 mod data_brokers_ipc_tests;
 mod db;
+mod export_file;
 mod gnucash_book;
 mod gnucash_reader;
 mod gnucash_xml;
@@ -47,7 +48,6 @@ mod snap;
 mod statement_file;
 mod statement_render;
 mod tracker_reader;
-mod export_file;
 mod txf_file;
 mod window_layout;
 mod xlsx_reader;

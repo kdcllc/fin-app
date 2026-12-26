@@ -789,8 +789,6 @@ export interface Repositories {
 export function createRepositories(db: Database): Repositories {
   function wire(database: Database): Repositories {
     const ledger = createLedgerRepo(database);
-    // Own binding: a module-core repo that checks the module schema itself (tests/core/module-schema-core.test.ts).
-    const investmentExportSkips = createInvestmentExportSkipsRepo(database);
     const repos: Repositories = {
       accounts: createAccountsRepo(database, ledger),
       bankDetails: createBankDetailsRepo(database),
@@ -828,7 +826,7 @@ export function createRepositories(db: Database): Repositories {
       importLog: createImportLogRepo(database),
       ledger,
       exportData: createExportRepo(database),
-      investmentExportSkips,
+      investmentExportSkips: createInvestmentExportSkipsRepo(database),
       payees: createPayeesRepo(database, ledger),
       payeeAliases: createPayeeAliasesRepo(database),
       outlook: createBusinessOutlookRepo(database),
