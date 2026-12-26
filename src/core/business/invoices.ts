@@ -27,6 +27,7 @@ import {
 } from "./businesses";
 import { ValidationError } from "../errors";
 import type { Repositories } from "../index";
+import { renderSpecLines } from "./invoice-days";
 import { formatInvoiceNumber } from "./invoice-numbering";
 import {
   addDaysIso,
@@ -852,6 +853,7 @@ export async function buildRenderSpec(repos: Repositories, id: number): Promise<
     status = "paid";
   }
 
+  const specLines = renderSpecLines(detail.lines, detail.period_start, detail.period_end);
   return {
     title: detail.kind === "credit_note" ? "Credit Note" : "Invoice",
     status,
@@ -883,14 +885,8 @@ export async function buildRenderSpec(repos: Repositories, id: number): Promise<
     periodStart: detail.period_start,
     periodEnd: detail.period_end,
     hourlyRateCents: detail.hourly_rate_cents,
-    lines: detail.lines.map((line) => ({
-      kind: line.kind,
-      date: line.service_date,
-      description: line.description,
-      quantityMilli: line.quantity_milli,
-      unitPriceCents: line.unit_price_cents,
-      amountCents: line.amount_cents,
-    })),
+    lines: specLines.lines,
+    totalQuantityMilli: specLines.totalQuantityMilli,
     customFields,
     subtotalCents: detail.subtotal_cents,
     discountCents: detail.discount_cents,

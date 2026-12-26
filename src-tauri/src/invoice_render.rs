@@ -73,6 +73,9 @@ pub struct RenderLine {
     pub quantity_milli: i64,
     pub unit_price_cents: i64,
     pub amount_cents: i64,
+    /// An inserted date-only day row (`blank`): only the date prints. Older specs omit it.
+    #[serde(default)]
+    pub blank: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +99,9 @@ pub struct InvoiceRenderSpec {
     pub period_end: Option<String>,
     pub hourly_rate_cents: Option<i64>,
     pub lines: Vec<RenderLine>,
+    /// Sum of every real line's quantity thousandths (`totalQuantityMilli`); older specs omit it.
+    #[serde(default)]
+    pub total_quantity_milli: i64,
     pub custom_fields: Vec<RenderCustomField>,
     pub subtotal_cents: i64,
     pub discount_cents: i64,
@@ -563,6 +569,13 @@ fn lp(x: f32, y: f32, bezier: bool) -> LinePoint {
 }
 
 const HEADER_H: f32 = 7.0;
+/// Height of the Total qty row under the line table.
+const QTY_ROW_H: f32 = LINE_H - 0.6;
+/// Drop from the Total qty row's top border to its text baseline.
+const QTY_TEXT_DROP: f32 = 3.4;
+/// Clearance from the Total qty row's bottom border to the first totals baseline: the row's
+/// grid line spans the full width, so a smaller gap strikes through "Subtotal".
+const TOTALS_GAP: f32 = 3.0;
 
 /// Shaded, bordered header row of the line table; advances `c.y` past it.
 fn table_header(c: &mut PdfCanvas) {
@@ -782,30 +795,52 @@ pub(crate) fn render_invoice_pdf(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, Re
                 false,
             );
         }
+        if !l.blank {
+            c.text_right_helv(
+                &format_qty(l.quantity_milli),
+                TABLE_EDGES[3] - CELL_PAD,
+                y,
+                9.0,
+                false,
+            );
+            c.text_right_helv(
+                &format_money(l.unit_price_cents, cur),
+                TABLE_EDGES[4] - CELL_PAD,
+                y,
+                9.0,
+                false,
+            );
+            c.text_right_helv(
+                &format_money(l.amount_cents, cur),
+                TABLE_EDGES[5] - CELL_PAD,
+                y,
+                9.0,
+                false,
+            );
+        }
+        c.y = bot;
+    }
+    // Total quantity row under the lines.
+    {
+        let row_h = QTY_ROW_H;
+        if c.ensure(row_h) {
+            table_header(&mut c);
+        }
+        let top = c.y;
+        let bot = top - row_h;
+        c.stroke_rect(LEFT, bot, RIGHT, top, 0.5, GRID_GREY);
+        let y = top - QTY_TEXT_DROP;
+        c.text_at("Total qty", TABLE_EDGES[1] + CELL_PAD, y, 9.0, true);
         c.text_right_helv(
-            &format_qty(l.quantity_milli),
+            &format_qty(spec.total_quantity_milli),
             TABLE_EDGES[3] - CELL_PAD,
             y,
             9.0,
-            false,
-        );
-        c.text_right_helv(
-            &format_money(l.unit_price_cents, cur),
-            TABLE_EDGES[4] - CELL_PAD,
-            y,
-            9.0,
-            false,
-        );
-        c.text_right_helv(
-            &format_money(l.amount_cents, cur),
-            TABLE_EDGES[5] - CELL_PAD,
-            y,
-            9.0,
-            false,
+            true,
         );
         c.y = bot;
     }
-    c.y -= 3.0;
+    c.y -= TOTALS_GAP;
 
     // Totals: right-aligned block, double rule, bold final row.
     let mut totals: Vec<(String, String)> =
@@ -1153,6 +1188,10 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
         if let Some(d) = non_empty(&l.date) {
             ws.write_string(r, 1, d).map_err(xerr)?;
         }
+        if l.blank {
+            r += 1;
+            continue;
+        }
         ws.write_string(r, 2, &l.description).map_err(xerr)?;
         ws.write_number_with_format(r, 3, qty_cell_value(l.quantity_milli), &qty_fmt)
             .map_err(xerr)?;
@@ -1178,6 +1217,10 @@ pub(crate) fn render_invoice_xlsx(spec: &InvoiceRenderSpec) -> Result<Vec<u8>, R
     // The 0-based index after the final line row equals that row's 1-based number. Capture it
     // before the spacer row advances `r`, so the SUM range stops at the last line row.
     let last_line_row_1based = first + spec.lines.len() as u32;
+    // Total quantity row directly under the lines (also the spacer row before the totals).
+    ws.write_string(r, 2, "Total qty").map_err(xerr)?;
+    ws.write_number_with_format(r, 3, qty_cell_value(spec.total_quantity_milli), &qty_fmt)
+        .map_err(xerr)?;
     r += 1;
 
     // Totals.
@@ -1695,6 +1738,114 @@ mod tests {
         spec.lines.clear();
         let (f, header) = sum_formula(&spec);
         assert_eq!(f, format!("SUM(E{0}:E{0})", header + 1));
+    }
+
+    fn blank_day_spec() -> InvoiceRenderSpec {
+        let mut spec = fixture_spec();
+        let blank = RenderLine {
+            kind: RenderLineKind::Hourly,
+            date: Some("2026-02-12".into()),
+            description: String::new(),
+            quantity_milli: 777,
+            unit_price_cents: 4242,
+            amount_cents: 4243,
+            blank: true,
+        };
+        spec.lines.insert(1, blank);
+        spec.total_quantity_milli = 9500;
+        spec
+    }
+
+    #[test]
+    fn spec_without_blank_or_total_quantity_still_parses() {
+        let doc: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let mut part = doc["spec"].clone();
+        part.as_object_mut().unwrap().remove("totalQuantityMilli");
+        for line in part["lines"].as_array_mut().unwrap() {
+            line.as_object_mut().unwrap().remove("blank");
+        }
+        let spec: InvoiceRenderSpec = serde_json::from_value(part).unwrap();
+        assert_eq!(spec.total_quantity_milli, 0);
+        assert!(spec.lines.iter().all(|l| !l.blank));
+    }
+
+    #[test]
+    fn pdf_shows_total_quantity_row_and_blank_day_date() {
+        let spec = blank_day_spec();
+        let bytes = render_invoice_pdf(&spec).unwrap();
+        assert!(contains(&bytes, "Total qty"));
+        assert!(contains(&bytes, "9.5"));
+        assert!(contains(&bytes, "2026-02-12"));
+        // Sentinel values on the blank line must not print.
+        assert!(!contains(&bytes, "0.777"));
+        assert!(!contains(&bytes, "42.42"));
+        assert!(!contains(&bytes, "42.43"));
+    }
+
+    /// Baseline y (mm) of the first `(text) Tj` in an uncompressed PDF, from its `x y Td`.
+    fn text_baseline_mm(bytes: &[u8], text: &str) -> f32 {
+        let s = String::from_utf8_lossy(bytes);
+        let at = s.find(&format!("({text}) Tj")).expect(text);
+        let td = s[..at].rfind(" Td").unwrap();
+        let line = s[..td].rsplit('\n').next().unwrap();
+        let y_pt: f32 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        y_pt / MM_TO_PT
+    }
+
+    #[test]
+    fn invoice_totals_clear_the_total_qty_row() {
+        let mut long = fixture_spec();
+        long.customer.emails = (0..3).map(|i| format!("someone{i}@example.test")).collect();
+        for spec in [
+            fixture_spec(),
+            blank_day_spec(),
+            paid_spec(),
+            estimate_spec(),
+            long,
+        ] {
+            let bytes = render_invoice_pdf(&spec).unwrap();
+            let qty_y = text_baseline_mm(&bytes, "Total qty");
+            let row_bottom = qty_y - (QTY_ROW_H - QTY_TEXT_DROP);
+            let subtotal_y = text_baseline_mm(&bytes, "Subtotal");
+            assert!(
+                row_bottom - subtotal_y >= 3.0 - 0.01,
+                "Subtotal baseline only {:.2} mm below the Total qty row",
+                row_bottom - subtotal_y
+            );
+        }
+    }
+
+    #[test]
+    fn xlsx_blank_rows_are_empty_and_total_qty_row_exists() {
+        let spec = blank_day_spec();
+        let bytes = render_invoice_xlsx(&spec).unwrap();
+        let mut wb = open_sheet(&bytes);
+        let range = wb.worksheet_range("Invoice").unwrap();
+        let (r0, c0) = range.start().unwrap();
+        let cell = |r: u32, c: u32| range.get_value((r, c)).cloned();
+        let (date_row, _, _) = range
+            .used_cells()
+            .find(|(_, _, d)| matches!(d, Data::String(s) if s == "2026-02-12"))
+            .unwrap();
+        let row = date_row as u32 + r0;
+        for col in [2u32, 3, 4] {
+            assert!(
+                matches!(cell(row, col), None | Some(Data::Empty)),
+                "col {col}: {:?}",
+                cell(row, col)
+            );
+        }
+        let (tr, tc, _) = range
+            .used_cells()
+            .find(|(_, _, d)| matches!(d, Data::String(s) if s == "Total qty"))
+            .unwrap();
+        let total = range
+            .get_value((tr as u32 + r0, tc as u32 + c0 + 1))
+            .cloned();
+        assert!(
+            matches!(total, Some(Data::Float(f)) if (f - 9.5).abs() < 1e-9),
+            "{total:?}"
+        );
     }
 
     const FIXTURE_PAID: &str = include_str!("../../tests/fixtures/business/render-spec-paid.json");

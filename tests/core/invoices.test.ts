@@ -682,6 +682,41 @@ describe("payment deposits", () => {
 });
 
 describe("buildRenderSpec", () => {
+  it("fills blank day rows for a period and totals the real quantities without changing money", async () => {
+    const dated = (service_date: string, qty: number) =>
+      item(1000, { kind: "hourly", service_date, quantity_milli: qty });
+    const lines = [dated("2030-03-04", 2000), dated("2030-03-06", 3500), dated("2030-03-09", 1000)];
+    const withPeriod = await createDraft(repos, {
+      business_id: biz.id,
+      customer_id: cust.id,
+      lines,
+      period_start: "2030-03-04",
+      period_end: "2030-03-10",
+    });
+    const without = await createDraft(repos, {
+      business_id: biz.id,
+      customer_id: cust.id,
+      lines,
+    });
+    const spec = await buildRenderSpec(repos, withPeriod.id);
+    const plain = await buildRenderSpec(repos, without.id);
+    expect(spec.lines).toHaveLength(7);
+    expect(spec.lines.filter((l) => l.blank)).toHaveLength(4);
+    expect(spec.lines.map((l) => l.date)).toEqual([
+      "2030-03-04",
+      "2030-03-05",
+      "2030-03-06",
+      "2030-03-07",
+      "2030-03-08",
+      "2030-03-09",
+      "2030-03-10",
+    ]);
+    expect(spec.totalQuantityMilli).toBe(6500);
+    expect(plain.lines.every((l) => !l.blank)).toBe(true);
+    expect(spec.subtotalCents).toBe(plain.subtotalCents);
+    expect(spec.totalCents).toBe(plain.totalCents);
+  });
+
   it("combines business, customer, lines, print fields and totals with camelCase keys", async () => {
     await updateBusiness(repos, biz.id, {
       address: "1 Main St\n\nSpringfield",
@@ -731,7 +766,9 @@ describe("buildRenderSpec", () => {
       { label: "Vendor", value: "V1" },
       { label: "PO", value: "P9" },
     ]);
-    expect(spec.lines).toEqual([
+    // An undated-only invoice gets no blank day rows even with a period.
+    expect(spec.lines.filter((l) => l.blank)).toHaveLength(0);
+    expect(spec.lines.filter((l) => !l.blank)).toEqual([
       {
         kind: "item",
         date: null,
@@ -739,8 +776,10 @@ describe("buildRenderSpec", () => {
         quantityMilli: 1000,
         unitPriceCents: 10000,
         amountCents: 10000,
+        blank: false,
       },
     ]);
+    expect(spec.totalQuantityMilli).toBe(1000);
     expect(spec.subtotalCents).toBe(10000);
     expect(spec.discountCents).toBe(1000);
     expect(spec.discountLabel).toBe("Discount (10%)");

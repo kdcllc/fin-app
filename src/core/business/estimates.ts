@@ -21,6 +21,7 @@ import { ValidationError } from "../errors";
 import type { Repositories } from "../index";
 import { createDraft } from "./invoices";
 import { addDaysIso, computeTotals, lineAmountCents } from "./invoice-math";
+import { renderSpecLines } from "./invoice-days";
 import { formatInvoiceNumber } from "./invoice-numbering";
 import type { EstimateFieldMap, EstimateRow } from "./repositories/estimates";
 import type { StoredLine } from "./repositories/invoices";
@@ -480,6 +481,7 @@ export async function buildEstimateRenderSpec(
     }
   }
 
+  const specLines = renderSpecLines(detail.lines, detail.period_start, detail.period_end);
   return {
     title: "Estimate",
     currency: business.currency,
@@ -510,14 +512,8 @@ export async function buildEstimateRenderSpec(
     periodStart: detail.period_start,
     periodEnd: detail.period_end,
     hourlyRateCents: detail.hourly_rate_cents,
-    lines: detail.lines.map((line) => ({
-      kind: line.kind,
-      date: line.service_date,
-      description: line.description,
-      quantityMilli: line.quantity_milli,
-      unitPriceCents: line.unit_price_cents,
-      amountCents: line.amount_cents,
-    })),
+    lines: specLines.lines,
+    totalQuantityMilli: specLines.totalQuantityMilli,
     customFields,
     subtotalCents: detail.subtotal_cents,
     discountCents: detail.discount_cents,

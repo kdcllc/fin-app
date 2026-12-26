@@ -51,6 +51,7 @@ export const SAMPLE_RENDER_SPEC: InvoiceRenderSpec = {
       quantityMilli: 8500,
       unitPriceCents: 7500,
       amountCents: 63750,
+      blank: false,
     },
     {
       kind: "item",
@@ -59,8 +60,10 @@ export const SAMPLE_RENDER_SPEC: InvoiceRenderSpec = {
       quantityMilli: 1000,
       unitPriceCents: 5000,
       amountCents: 5000,
+      blank: false,
     },
   ],
+  totalQuantityMilli: 9500,
   customFields: [{ label: "PO Number", value: "PO-123" }],
   subtotalCents: 68750,
   discountCents: 1000,
