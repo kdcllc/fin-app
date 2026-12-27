@@ -13,8 +13,8 @@ Each version's section becomes its GitHub release notes and the in-app update no
 
 ### Notes
 
-- From this version the app records which files each email sent. Files made earlier are protected when their invoice or estimate is already marked sent (including voided invoices); files of drafts can be deleted.
-- The business tables of your book are upgraded the first time you open it. Another computer still on an older version opens the upgraded book read-only until it is updated.
+- From this version the app records which files each email sent. For files made earlier, only the ones that went out are kept: the newest PDF and Excel made by the time the invoice or estimate was sent, or an invoice reminder was sent. Every other older version, and every file of a draft, can be deleted.
+- The business tables of your book are upgraded the first time you open it (module version 3). Another computer still on an older version opens the upgraded book read-only until it is updated.
 - A file saved from another computer of a shared book that can't be found on this one stays listed; delete it from the computer that made it. Files you attached yourself are not affected.
 
 ## [0.49.0] - 2026-12-26

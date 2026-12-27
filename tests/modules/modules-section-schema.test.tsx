@@ -178,7 +178,7 @@ describe("useInstalledModules schema gate", () => {
 
 describe("B4 read-only book with a module behind its latest schema", () => {
   const status = (investmentsApplied: number | null) => async () => [
-    { moduleId: "business", applied: null, latest: 2 },
+    { moduleId: "business", applied: null, latest: 3 },
     { moduleId: "investments", applied: investmentsApplied, latest: 2 },
     { moduleId: "data-brokers", applied: null, latest: 1 },
   ];

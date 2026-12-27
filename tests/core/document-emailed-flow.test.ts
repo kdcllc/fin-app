@@ -245,7 +245,7 @@ describe("a v1 book upgraded to v2", () => {
     const addDoc = async (inv: number, kind: string, path: string) =>
       (
         await t.db.execute(
-          "INSERT INTO invoice_documents (invoice_id, kind, archived_path, sha256) VALUES (?, ?, ?, ?)",
+          "INSERT INTO invoice_documents (invoice_id, kind, archived_path, sha256, created_at) VALUES (?, ?, ?, ?, '2026-02-01 09:00:00')",
           [inv, kind, path, `sha-${path}`],
         )
       ).lastInsertId;

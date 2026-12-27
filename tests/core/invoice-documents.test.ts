@@ -121,7 +121,7 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   return "none";
 }
 
-describe("schema v2 backfill", () => {
+describe("schema v2 backfill (end state after v3)", () => {
   it("marks documents of sent invoices and estimates as emailed, leaves drafts unemailed", async () => {
     t = openTestDb({
       newBook: true,
@@ -143,7 +143,7 @@ describe("schema v2 backfill", () => {
     const draftEstX = await estDoc(draftEst, "xlsx", `${ARCHIVE}de.xlsx`, "sha-de");
 
     await t.repos.moduleSchema.apply("business");
-    expect(await t.repos.moduleSchema.version("business")).toBe(2);
+    expect(await t.repos.moduleSchema.version("business")).toBe(3);
 
     const emailed = async (table: string, id: number) =>
       (
@@ -154,10 +154,11 @@ describe("schema v2 backfill", () => {
       )[0].emailed_at;
     expect(await emailed("invoice_documents", sentPdf)).toBe("2026-02-03T10:00:00Z");
     expect(await emailed("invoice_documents", sentAtt)).toBe("2026-02-03T10:00:00Z");
-    // A void invoice that never had sent_at is not a draft: its documents use created_at.
-    expect(await emailed("invoice_documents", voidPdf)).toBe("2026-01-02 03:04:05");
+    // v3 narrowing: a void invoice that never had a send moment keeps no mark on its PDF.
+    expect(await emailed("invoice_documents", voidPdf)).toBeNull();
     expect(await emailed("invoice_documents", draftPdf)).toBeNull();
-    expect(await emailed("estimate_documents", estPdf)).toBe("2026-03-04T11:00:00Z");
+    // The estimate PDF was made after it was sent (default created_at is now), so it is deletable.
+    expect(await emailed("estimate_documents", estPdf)).toBeNull();
     expect(await emailed("estimate_documents", draftEstX)).toBeNull();
   });
 });
