@@ -486,7 +486,7 @@ export interface CatalogApplyResult {
   readonly skipped: readonly CatalogApplySkip[];
 }
 
-/** Removed rows first (they free mailboxes), then changed/reactivated, then added. */
+/** Removed rows first (they stay in the catalog, unregistered), then changed/reactivated, then added. */
 const APPLY_ORDER: Record<CatalogChange["kind"], number> = {
   removed: 0,
   changed: 1,
@@ -547,7 +547,6 @@ export async function applyCatalogRefreshDetailed(
         skip("not_in_catalog");
         continue;
       }
-      unindex(existing);
       rows.push({ ...existing, status: "unregistered", updated_at: stamp });
       applied.removed += 1;
       continue;
@@ -591,8 +590,20 @@ export async function applyCatalogRefreshDetailed(
   try {
     validateCatalog({ brokers: [...merged.values()] });
   } catch {
+    const all = [...merged.values()];
+    const culprit = rows.find((r) => {
+      const mail = r.privacy_email?.toLowerCase();
+      return all.some(
+        (o) =>
+          o.id !== r.id &&
+          ([r.domain, ...r.aliases].some((t) => o.domain === t || o.aliases.includes(t)) ||
+            (mail !== undefined && o.privacy_email?.toLowerCase() === mail)),
+      );
+    });
     throw new ValidationError(
-      "The selected changes would leave the broker list with a repeated site or mailbox. Nothing was changed.",
+      culprit === undefined
+        ? "The selected changes would leave the broker list with a repeated site or mailbox. Nothing was changed."
+        : `${culprit.name}: shares a site or mailbox with another broker. Nothing was changed.`,
     );
   }
 

@@ -25,7 +25,7 @@ import { useBookReadOnly } from "../../book-access";
 import type { ModulePageProps } from "../types";
 import { CurrentPricesStrip } from "./CurrentPricesStrip";
 import { errorText } from "./data";
-import { formatScaled, scaledToCents } from "./decimal";
+import { formatScaled, formatScaledDollars, hasSubCent, scaledToCents } from "./decimal";
 import {
   READ_ONLY_NOTE,
   freshnessById,
@@ -47,6 +47,15 @@ import { MetalPriceDialog } from "./MetalPriceDialog";
 import { MetalLocationDialog, type MetalLocationMode } from "./MetalLocationDialog";
 import { MetalLotsTable } from "./MetalLotsTable";
 import { MetalProductDialog, type MetalProductMode } from "./MetalProductDialog";
+
+/** A price in dollars: whole cents through <Money>, a price finer than a cent as its exact text. */
+function PriceMoney({ price, scale }: { price: number; scale: number }) {
+  return hasSubCent(price, scale) ? (
+    <span className="ui-money">{formatScaledDollars(price, scale)}</span>
+  ) : (
+    <Money cents={scaledToCents(price, scale)} tone="none" />
+  );
+}
 
 /** "APMEX, 3 days ago" or "today": where a typed price came from and how old it is. */
 function ownPriceNote(price: Price, today: string): string {
@@ -271,10 +280,7 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                   ) : (
                     <>
                       <td className="investments-num">
-                        <Money
-                          cents={scaledToCents(s.price.price, s.commodity.price_scale)}
-                          tone="none"
-                        />
+                        <PriceMoney price={s.price.price} scale={s.commodity.price_scale} />
                       </td>
                       <td>{s.price.date}</td>
                       <td>
@@ -457,9 +463,9 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                               "—"
                             ) : (
                               <>
-                                <Money
-                                  cents={scaledToCents(p.ownPrice.price, p.commodity.price_scale)}
-                                  tone="none"
+                                <PriceMoney
+                                  price={p.ownPrice.price}
+                                  scale={p.commodity.price_scale}
                                 />
                                 <span className="investments-note metals-price-age">
                                   {ownPriceNote(p.ownPrice, today)}
@@ -677,10 +683,7 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                           <span className="investments-note">No own price</span>
                         ) : (
                           <>
-                            <Money
-                              cents={scaledToCents(price.price, commodity.price_scale)}
-                              tone="none"
-                            />
+                            <PriceMoney price={price.price} scale={commodity.price_scale} />
                             <span className="investments-note metals-price-age">
                               {ownPriceNote(price, today)}
                             </span>

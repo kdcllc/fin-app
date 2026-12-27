@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   formatScaled,
+  formatScaledDollars,
+  hasSubCent,
   parseScaled,
   scaleDigits,
   scaledToCents,
@@ -50,5 +52,14 @@ describe("investments decimal inputs", () => {
     expect(scaledToCents(251_250, 10_000)).toBe(2_513);
     expect(scaledToCents(-251_250, 10_000)).toBe(-2_513);
     expect(scaledToCents(9_007_199_254_740_991n, 1_000_000)).toBe(900_719_925_474);
+  });
+
+  it("hasSubCent and formatScaledDollars keep a fraction of a cent exact", () => {
+    expect(hasSubCent(2_500, 100)).toBe(false);
+    expect(hasSubCent(1_234_500, 1_000_000)).toBe(true);
+    expect(hasSubCent(1_230_000, 1_000_000)).toBe(false);
+    expect(formatScaledDollars(1_234_500, 1_000_000)).toBe("$1.2345");
+    expect(formatScaledDollars(4_000, 1_000_000)).toBe("$0.004");
+    expect(formatScaledDollars(25_000_000, 1_000_000)).toBe("$25.00");
   });
 });

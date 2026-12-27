@@ -69,3 +69,14 @@ export function scaledToCents(scaled: number | bigint, scale: number): number {
   const q = (abs * 2n + den) / (den * 2n);
   return Number(num < 0n ? -q : q);
 }
+
+/** True when a scaled price has a fraction of a cent left over (rounding to cents would hide it). */
+export function hasSubCent(scaled: number | bigint, scale: number): boolean {
+  return (BigInt(scaled) * 100n) % BigInt(scale) !== 0n;
+}
+
+/** The exact dollar text of a scaled price, keeping at least two decimals ("$1.2345", "$0.004"). */
+export function formatScaledDollars(scaled: number | bigint, scale: number): string {
+  const text = formatScaled(scaled, scale, 2);
+  return text.startsWith("-") ? `-$${text.slice(1)}` : `$${text}`;
+}

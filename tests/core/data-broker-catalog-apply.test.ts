@@ -153,4 +153,81 @@ describe("applyCatalogRefresh with a partial selection", () => {
     expect(res.record.added).toBe(1);
     expect(res.skipped.map((s) => s.reason).sort()).toEqual(["not_in_catalog", "people_search"]);
   });
+
+  const goodOne = {
+    "good-one": {
+      name: "Good One",
+      source: "texas registry",
+      website: "good-one.test",
+      email: "privacy@good-one.test",
+    },
+  };
+
+  it("skips a ticked add that takes a removed broker's mailbox instead of failing the apply", async () => {
+    const { current, rows } = await upstream(goodOne);
+    const gone = current.find((b) => b.kind === "registered_broker" && b.privacy_email)!;
+    const kept: Record<string, unknown> = { ...rows };
+    delete kept[gone.id];
+    const p0 = planCatalogRefresh(body(kept), current, unregisteredIds(), NOW);
+    const removed = p0.changes.find((c) => c.broker_id === gone.id);
+    expect(removed?.kind).toBe("removed");
+    // A hand-built plan: the new broker takes the mailbox of the one being removed. The removed
+    // broker stays in the catalog (unregistered), so the mailbox is still held.
+    const added = p0.changes.find((c) => c.broker_id === "good-one-test")!;
+    const p = {
+      ...p0,
+      changes: [
+        ...p0.changes.filter((c) => c.broker_id !== "good-one-test"),
+        {
+          ...added,
+          broker: {
+            ...added.broker!,
+            privacy_email: gone.privacy_email,
+            mail_domain: gone.privacy_email!.split("@")[1],
+          },
+        },
+      ],
+    };
+    const res = await applyCatalogRefreshDetailed(
+      t.repos,
+      p,
+      new Set([gone.id, "good-one-test"]),
+      NOW,
+    );
+    expect(res.skipped).toEqual([
+      { broker_id: "good-one-test", name: "Good One", reason: "duplicate_mailbox" },
+    ]);
+    expect(res.record).toMatchObject({ removed: 1, added: 0 });
+  });
+
+  it("names the broker when the merged catalog is still inconsistent (defence in depth)", async () => {
+    const { current, rows } = await upstream(goodOne);
+    const [x, y] = current.filter((b) => b.kind === "registered_broker");
+    const p0 = planCatalogRefresh(body(rows), current, unregisteredIds(), NOW);
+    const added = p0.changes.find((c) => c.broker_id === "good-one-test")!;
+    // A hand-built plan: the change for X carries a record with Y's id and X's domain, so it
+    // overwrites Y while X stays, and the two end up sharing a site.
+    const bad = {
+      ...p0,
+      changes: [
+        {
+          ...added,
+          kind: "changed" as const,
+          broker_id: x.id,
+          broker: {
+            ...added.broker!,
+            id: y.id,
+            domain: x.domain,
+            privacy_email: null,
+            mail_domain: null,
+            opt_out_url: null,
+          },
+        },
+      ],
+    };
+    await expect(applyCatalogRefreshDetailed(t.repos, bad, new Set([x.id]), NOW)).rejects.toThrow(
+      "Good One: shares a site or mailbox with another broker. Nothing was changed.",
+    );
+    expect(await t.repos.privacyCatalog.list()).toHaveLength(0);
+  });
 });
