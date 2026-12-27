@@ -507,6 +507,7 @@ function CustomerEditor({
           <TextInput
             autoComplete="off"
             value={form.phone}
+            inputMode="tel"
             onChange={(e) => set("phone", e.target.value)}
           />
         </Field>

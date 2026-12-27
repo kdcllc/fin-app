@@ -346,7 +346,7 @@ export function EstimateEditor({
               <TextInput
                 autoComplete="off"
                 aria-label={`Line ${n} description`}
-                placeholder="Description"
+                placeholder="Description…"
                 value={row.description}
                 onChange={(e) => updateRow(row.key, { description: e.target.value })}
               />

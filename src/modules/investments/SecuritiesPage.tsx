@@ -114,7 +114,12 @@ function QuoteFields({
             ))}
           </Select>
         ) : (
-          <TextInput autoComplete="off" value={quote} onChange={(e) => onQuote(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            spellCheck={false}
+            value={quote}
+            onChange={(e) => onQuote(e.target.value)}
+          />
         )}
       </Field>
     </>
@@ -367,6 +372,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
               <TextInput
                 autoComplete="off"
                 value={symbol}
+                spellCheck={false}
                 onChange={(e) => setSymbol(e.target.value)}
               />
             </Field>
@@ -432,6 +438,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                 <TextInput
                   autoComplete="off"
                   value={editSymbol}
+                  spellCheck={false}
                   onChange={(e) => setEditSymbol(e.target.value)}
                 />
               </Field>

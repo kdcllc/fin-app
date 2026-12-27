@@ -422,6 +422,8 @@ export function RecurringSetup({
                 aria-label="Recurring expected amount"
                 placeholder="120.00"
                 value={recurringForm.expectedAmountText}
+                inputMode="decimal"
+                autoComplete="off"
                 onChange={(event) => {
                   const { value } = event.currentTarget;
                   setRecurringForm((current) => ({
@@ -518,6 +520,8 @@ export function RecurringSetup({
                         <Field label="Expected amount">
                           <TextInput
                             value={draft.expectedAmountText}
+                            inputMode="decimal"
+                            autoComplete="off"
                             onChange={(event) => {
                               const { value } = event.currentTarget;
                               setSuggestionDrafts((current) => ({

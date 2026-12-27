@@ -381,6 +381,10 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
           error={toError ?? undefined}
         >
           <TextInput
+            name="to"
+            inputMode="email"
+            spellCheck={false}
+            autoComplete="off"
             value={to}
             onChange={(e) => setTo(e.target.value)}
             disabled={locked}
@@ -392,7 +396,15 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
           hint="Optional. Separate addresses with commas."
           error={ccError ?? undefined}
         >
-          <TextInput value={cc} onChange={(e) => setCc(e.target.value)} disabled={locked} />
+          <TextInput
+            name="cc"
+            inputMode="email"
+            spellCheck={false}
+            autoComplete="off"
+            value={cc}
+            onChange={(e) => setCc(e.target.value)}
+            disabled={locked}
+          />
         </Field>
         <Field label="Subject">
           <TextInput

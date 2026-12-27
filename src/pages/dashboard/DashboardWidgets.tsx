@@ -4,7 +4,7 @@
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
-import { Button } from "../../components";
+import { Button, ConfirmDialog } from "../../components";
 import { WidgetFrame } from "./WidgetFrame";
 import {
   clearLayout,
@@ -46,6 +46,7 @@ export function DashboardWidgets({
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ id: string; side: DropSide } | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
   const keepFocus = useRef<{ id: string; direction: MoveDirection } | null>(null);
 
@@ -132,21 +133,27 @@ export function DashboardWidgets({
             </div>
           )}
           <div className="dash-customize__actions">
-            <Button
-              onClick={() => {
-                clearLayout();
-                setSaved(null);
-                setAnnouncement("Dashboard reset to the default layout.");
-              }}
-            >
-              Reset to default
-            </Button>
+            <Button onClick={() => setConfirmReset(true)}>Reset to default</Button>
             <Button variant="primary" onClick={onDone}>
               Done
             </Button>
           </div>
         </section>
       )}
+      <ConfirmDialog
+        open={confirmReset}
+        title="Reset dashboard layout?"
+        message="This puts every widget back in its default place and size and shows the hidden ones. Nothing is changed until you reset."
+        confirmLabel="Reset"
+        tone="danger"
+        onCancel={() => setConfirmReset(false)}
+        onConfirm={() => {
+          clearLayout();
+          setSaved(null);
+          setConfirmReset(false);
+          setAnnouncement("Dashboard reset to the default layout.");
+        }}
+      />
       <p role="status" className="ui-visually-hidden">
         {announcement}
       </p>

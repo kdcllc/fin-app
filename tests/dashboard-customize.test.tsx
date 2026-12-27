@@ -310,8 +310,30 @@ describe("Customize dashboard", () => {
     await user.click(screen.getByRole("button", { name: "Show Where the money went" }));
     expect(order()).toContain("top-categories");
     await user.click(screen.getByRole("button", { name: "Reset to default" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Reset" }),
+    );
     expect(order().slice(0, 2)).toEqual(["key-figures", "bills-to-pay"]);
     expect(window.localStorage.getItem(LAYOUT_STORAGE_KEY)).toBeNull();
+  });
+
+  it("asks before resetting and keeps the saved layout exactly when cancelled", async () => {
+    const user = userEvent.setup();
+    const previous = JSON.stringify([
+      { id: "bills-to-pay", size: "full", hidden: false },
+      { id: "key-figures", hidden: true },
+      { id: "module:not-installed", hidden: false },
+    ]);
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, previous);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Customize" }));
+    const before = order();
+    await user.click(screen.getByRole("button", { name: "Reset to default" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(window.localStorage.getItem(LAYOUT_STORAGE_KEY)).toBe(previous);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(order()).toEqual(before);
+    expect(window.localStorage.getItem(LAYOUT_STORAGE_KEY)).toBe(previous);
   });
 
   it("moves a widget by dragging its bar onto the left or right half of another", async () => {

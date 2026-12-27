@@ -253,7 +253,7 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
       {report !== null && report.modelBudgetSpent && (
         <InlineAlert tone="info">
           The local model&apos;s time ran out during this check, so the rest of the replies were
-          sorted by rules only. Unsorted replies are marked &quot;Needs review&quot;.
+          sorted by rules only. Unsorted replies are marked “Needs review”.
         </InlineAlert>
       )}
       {report !== null && (
