@@ -3,6 +3,20 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.50.0] - 2026-12-26
+
+### What's new
+
+- **Send a test to yourself.** Every privacy letter on the **Letters** page (letters ready to send, sample letters and follow-ups) and the letter preview in the template editor have a **Send to me** button. It sends that exact letter to your own Outlook address, or to an address you type. The subject starts with "[Test]" and nothing is recorded: the letter isn't marked sent, the daily limit isn't used and no broker reply is expected.
+- **Test a business email before the customer gets it.** The email review window has **Send to me** too. It sends the subject, message and PDF and Excel files as you've edited them, without marking the invoice or estimate sent or logging a reminder.
+- **Delete invoice and estimate files you never sent.** The files list of an invoice or estimate has a **Delete** button on PDF and Excel versions that were never emailed. It removes the file from your archive folder and from the book, after you confirm. Files that went out by email show **Emailed** and can't be deleted.
+
+### Notes
+
+- From this version the app records which files each email sent. Files made earlier are protected when their invoice or estimate is already marked sent (including voided invoices); files of drafts can be deleted.
+- The business tables of your book are upgraded the first time you open it. Another computer still on an older version opens the upgraded book read-only until it is updated.
+- A file saved from another computer of a shared book that can't be found on this one stays listed; delete it from the computer that made it. Files you attached yourself are not affected.
+
 ## [0.49.0] - 2026-12-26
 
 ### What's new
