@@ -298,7 +298,9 @@ export function EstimateEditor({
         <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
           <option value="">Choose a customer…</option>
           {customers
-            .filter((c) => !c.archived || String(c.id) === customerId)
+            .filter(
+              (c) => !c.archived || String(c.id) === customerId || c.id === detail?.customer_id,
+            )
             .map((c) => (
               <option key={c.id} value={String(c.id)}>
                 {c.archived ? `${c.name} (archived)` : c.name}
@@ -342,18 +344,21 @@ export function EstimateEditor({
           return (
             <div key={row.key} className="toolbar-row" role="group" aria-label={`Line ${n}`}>
               <TextInput
+                autoComplete="off"
                 aria-label={`Line ${n} description`}
-                placeholder="Description"
+                placeholder="Description…"
                 value={row.description}
                 onChange={(e) => updateRow(row.key, { description: e.target.value })}
               />
               <TextInput
+                autoComplete="off"
                 aria-label={`Line ${n} quantity`}
                 inputMode="decimal"
                 value={row.qty}
                 onChange={(e) => updateRow(row.key, { qty: e.target.value })}
               />
               <TextInput
+                autoComplete="off"
                 aria-label={`Line ${n} unit price`}
                 inputMode="decimal"
                 placeholder="0.00"
@@ -382,6 +387,7 @@ export function EstimateEditor({
       <div className="toolbar-row">
         <Field label="Tax (%)">
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={taxText}
             onChange={(e) => setTaxText(e.target.value)}
@@ -400,6 +406,7 @@ export function EstimateEditor({
         {discountKind !== "none" && (
           <Field label={discountKind === "percent" ? "Discount (%)" : "Discount ($)"}>
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={discountText}
               onChange={(e) => setDiscountText(e.target.value)}

@@ -24,6 +24,7 @@ import {
   reopenBrokerageAccount,
   type ClosedBrokerage,
   type HoldingPosition,
+  type Metal,
   type PriceFreshness,
   type Repositories,
 } from "../../core";
@@ -46,6 +47,7 @@ import {
   type Brokerage,
 } from "./data";
 import { formatScaled } from "./decimal";
+import { METAL_LABELS } from "./metal-labels";
 import {
   AUTO_REFRESH_MS,
   READ_ONLY_NOTE,
@@ -188,6 +190,13 @@ function RemoveBrokerageDialog({
   );
 }
 
+/** "No spot price for gold": names the metal whose spot is missing. */
+function noSpotPriceText(metal: Metal | undefined): string {
+  return metal === undefined
+    ? "No spot price"
+    : `No spot price for ${METAL_LABELS[metal].toLowerCase()}`;
+}
+
 export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: ModulePageProps) {
   const readOnly = useBookReadOnly();
   const [removals, setRemovals] = useState<ReadonlyMap<number, RemovalKind>>(new Map());
@@ -195,6 +204,8 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
   const [closed, setClosed] = useState<ClosedBrokerage[]>([]);
   // Metal products valued by their own price: without one they say "No price", not "No spot price".
   const [ownPriceIds, setOwnPriceIds] = useState<ReadonlySet<number>>(new Set());
+  // The metal of each product, so a melt row without a spot price says which spot is missing.
+  const [productMetals, setProductMetals] = useState<ReadonlyMap<number, Metal>>(new Map());
   const [reopening, setReopening] = useState<number | null>(null);
   const [positions, setPositions] = useState<HoldingPosition[]>([]);
   const [dialog, setDialog] = useState<DialogState>(
@@ -283,13 +294,16 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
           list.map((b) => b.account.id),
         );
         const closedList = await listClosedBrokerages(repos);
+        const productList = await repos.metalProducts.list();
         const ownPrice = new Set(
-          (await repos.metalProducts.list())
+          productList
             .filter((product) => product.value_by === "price")
             .map((product) => product.commodity_id),
         );
+        const metals = new Map(productList.map((product) => [product.commodity_id, product.metal]));
         if (cancelled) return;
         setOwnPriceIds(ownPrice);
+        setProductMetals(metals);
         setBrokerages(list);
         setClosed(closedList);
         setPositions(all);
@@ -489,7 +503,7 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
                             ? `Melt value (spot on ${p.spotPrice.date})`
                             : p.price === null
                               ? p.commodity.kind === "metal" && !ownPriceIds.has(p.commodity.id)
-                                ? "No spot price"
+                                ? noSpotPriceText(productMetals.get(p.commodity.id))
                                 : "No price"
                               : `${formatScaled(p.price.price, p.commodity.price_scale, 2)} on ${p.price.date} (${live ? priceSourceLabel(p.price.source, p.commodity.kind) : p.price.source})`}
                           {live &&

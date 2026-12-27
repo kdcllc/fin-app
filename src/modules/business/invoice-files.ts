@@ -149,3 +149,16 @@ export async function readLogoPng(path: string): Promise<string> {
 export async function readTrackerWorkbook(path: string): Promise<TrackerWorkbook> {
   return readWorkbook(path);
 }
+
+/** The notice after a document delete; says when the file was kept for another record. */
+export function documentDeletedNotice(
+  doc: { kind: string; version: number },
+  result: { sharedFileKept: boolean },
+): string {
+  const base = `${doc.kind.toUpperCase()} v${doc.version} deleted.`;
+  return result.sharedFileKept ? `${base} The file was kept because another record uses it.` : base;
+}
+
+/** The one text for an unreadable business logo on the invoice, estimate and statement paths. */
+export const INVALID_LOGO_MESSAGE =
+  "The business logo is not a valid PNG image. Choose it again in the business settings.";

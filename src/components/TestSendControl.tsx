@@ -10,6 +10,7 @@ import { Button } from "./Button";
 import { Field, TextInput } from "./Field";
 import { InlineAlert } from "./Feedback";
 import { validTestAddress } from "../core";
+import { toOutlookError } from "../outlook";
 
 export interface TestSendControlProps {
   /** The address the field starts with (the sending address). */
@@ -24,15 +25,22 @@ export interface TestSendControlProps {
   disabled?: boolean;
   /** Names what the test sends, to tell several controls apart ("letter to Sample Broker"). */
   context?: string;
+  /**
+   * Signs in again; offered as "Connect again" when the test failed because the sign-in expired.
+   * Omit it when the page cannot sign in (the sentence still says to connect again).
+   */
+  onConnectAgain?: () => Promise<void>;
 }
 
 export function TestSendControl(props: TestSendControlProps) {
-  const { defaultAddress, send, errorText, disabledReason, disabled, context } = props;
+  const { defaultAddress, send, errorText, disabledReason, disabled, context, onConnectAgain } =
+    props;
   // What the user typed; null shows the default.
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
   const goneRef = useRef(false);
   const lock = useRef(false);
 
@@ -57,11 +65,34 @@ export function TestSendControl(props: TestSendControlProps) {
     setBusy(true);
     setError(null);
     setNotice(null);
+    setExpired(false);
     try {
       await send(to);
       if (!goneRef.current) setNotice(`Test sent to ${to}. Nothing was recorded.`);
     } catch (e) {
-      if (!goneRef.current) setError(`Test not sent: ${errorText(e)}`);
+      if (!goneRef.current) {
+        setError(`Test not sent: ${errorText(e)}`);
+        setExpired(toOutlookError(e).code === "sign_in_expired");
+      }
+    } finally {
+      lock.current = false;
+      if (!goneRef.current) setBusy(false);
+    }
+  }
+
+  async function connectAgain() {
+    if (onConnectAgain === undefined || busy || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      await onConnectAgain();
+      if (!goneRef.current) {
+        setError(null);
+        setExpired(false);
+      }
+    } catch (e) {
+      // A cancelled sign-in is the user's choice; anything else is said, and Connect again stays.
+      if (!goneRef.current && toOutlookError(e).code !== "cancelled") setError(errorText(e));
     } finally {
       lock.current = false;
       if (!goneRef.current) setBusy(false);
@@ -88,6 +119,8 @@ export function TestSendControl(props: TestSendControlProps) {
             e.preventDefault();
             void run();
           }}
+          name="test-send-address"
+          inputMode="email"
           autoComplete="off"
           spellCheck={false}
           disabled={off || busy}
@@ -103,6 +136,17 @@ export function TestSendControl(props: TestSendControlProps) {
         >
           {busy ? "Sending test…" : "Send to me"}
         </Button>
+        {expired && onConnectAgain !== undefined && (
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="test-send-connect"
+            disabled={off || busy}
+            onClick={() => void connectAgain()}
+          >
+            Connect again
+          </Button>
+        )}
       </div>
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}

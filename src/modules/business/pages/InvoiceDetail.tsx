@@ -59,6 +59,7 @@ import {
   suggestLateFees,
   totalQuantityMilli,
   unlinkPayment,
+  recurringPauseNotice,
   updateRecurringSchedule,
   voidInvoice,
   withBlankDays,
@@ -82,9 +83,12 @@ import {
   attachInvoiceFile,
   deleteInvoiceFiles,
   documentDeleteErrorText,
+  documentDeletedNotice,
   documentFileIo,
+  INVALID_LOGO_MESSAGE,
 } from "../invoice-files";
-import { DeleteDocumentDialog } from "./DeleteDocumentDialog";
+import { useBookReadOnly } from "../../../book-access";
+import { DELETE_READ_ONLY_REASON, DeleteDocumentDialog } from "./DeleteDocumentDialog";
 import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
 import { DonateInvoiceDialog } from "./DonateInvoiceDialog";
 import { DonationExpensesDialog } from "./DonationExpensesDialog";
@@ -97,6 +101,7 @@ function errorMessage(e: unknown): string {
   if (typeof e === "object" && e !== null) {
     const obj = e as { kind?: unknown; message?: unknown };
     if (obj.kind === "no_book_open") return "Open a book before archiving invoice documents.";
+    if (obj.kind === "invalid_logo") return INVALID_LOGO_MESSAGE;
     if (typeof obj.message === "string") return obj.message;
     if (typeof obj.kind === "string") return obj.kind;
   }
@@ -161,6 +166,7 @@ type Modal =
   | "recurring"
   | "latefee"
   | "deleteSchedule"
+  | "resumeSchedule"
   | null;
 
 type DetailLine = InvoiceDetailData["lines"][number] | { blankDate: string };
@@ -199,6 +205,7 @@ export function InvoiceDetail({
   onOpenEmailSettings,
   onDeleted,
 }: InvoiceDetailProps) {
+  const readOnly = useBookReadOnly();
   const [detail, setDetail] = useState<InvoiceDetailData | null>(null);
   const [business, setBusiness] = useState<Business | null>(null);
   const [customer, setCustomer] = useState<Customer | null>(null);
@@ -215,6 +222,9 @@ export function InvoiceDetail({
   const [feeParent, setFeeParent] = useState<{ id: number; number: string | null } | null>(null);
   const [frequency, setFrequency] = useState<RecurringFrequency>("monthly");
   const [firstRun, setFirstRun] = useState("");
+  const [resumeCandidates, setResumeCandidates] = useState<{ id: number; label: string }[]>([]);
+  const [resumeSourceId, setResumeSourceId] = useState("");
+  const [resumeRun, setResumeRun] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -403,15 +413,16 @@ export function InvoiceDetail({
   /** Deletes one unsent generated file: the file and its row, then the list reloads. */
   async function confirmDeleteDocument() {
     const doc = docToDelete;
+    if (readOnly) return; // never remove a file the book cannot record
     if (!doc || !detail) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     pendingNotice.current = null;
     try {
-      await deleteInvoiceDocument(repos, detail.id, doc.id, await documentFileIo());
+      const result = await deleteInvoiceDocument(repos, detail.id, doc.id, await documentFileIo());
       setDocToDelete(null);
-      pendingNotice.current = `${doc.kind.toUpperCase()} v${doc.version} deleted.`;
+      pendingNotice.current = documentDeletedNotice(doc, result);
       reload();
       onChanged?.();
     } catch (e) {
@@ -651,6 +662,66 @@ export function InvoiceDetail({
         next_run_date: firstRun,
       });
       return `Recurring schedule created for ${invoiceLabel(d)}.`;
+    }, true);
+  }
+
+  /** Resume: a void source needs a new source invoice of the same customer first. */
+  function resumeSchedule() {
+    if (!detail || schedule === null) return;
+    if (detail.status !== "void") {
+      const id = schedule.id;
+      void run(async () => {
+        await updateRecurringSchedule(repos, id, { active: true });
+        return "Schedule resumed.";
+      });
+      return;
+    }
+    const d = detail;
+    setModalError(null);
+    setResumeSourceId("");
+    setResumeRun(
+      schedule.next_run_date < today
+        ? nextRunDate(today, schedule.frequency, schedule.anchor_day)
+        : schedule.next_run_date,
+    );
+    setResumeCandidates([]);
+    setModal("resumeSchedule");
+    void listInvoices(repos, {
+      business_id: d.business_id,
+      customer_id: d.customer_id,
+      statuses: ["sent", "partial", "paid", "overdue"],
+    })
+      .then((rows) =>
+        setResumeCandidates(
+          rows
+            .filter((r) => r.kind === "invoice" && r.id !== d.id)
+            .map((r) => ({ id: r.id, label: invoiceLabel(r) })),
+        ),
+      )
+      .catch((e) => setModalError(errorMessage(e)));
+  }
+
+  function submitResume() {
+    if (schedule === null) return;
+    const sourceId = Number(resumeSourceId);
+    if (!Number.isInteger(sourceId) || sourceId <= 0) {
+      setModalError("Choose the invoice to repeat.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(resumeRun) || resumeRun < today) {
+      setModalError("Enter a next run date on or after today.");
+      return;
+    }
+    const id = schedule.id;
+    void run(async () => {
+      const resumed = await updateRecurringSchedule(repos, id, {
+        active: true,
+        source_invoice_id: sourceId,
+        next_run_date: resumeRun,
+      });
+      return `Schedule resumed on ${
+        resumeCandidates.find((c) => c.id === resumed.source_invoice_id)?.label ?? "the new invoice"
+      }.`;
     }, true);
   }
 
@@ -1166,17 +1237,22 @@ export function InvoiceDetail({
               {FREQUENCY_LABEL[schedule.frequency]} · next run {schedule.next_run_date} ·{" "}
               {schedule.active ? "Active" : "Paused"}
             </p>
+            {recurringPauseNotice(schedule, detail.number) !== null && (
+              <InlineAlert tone="warning">
+                {recurringPauseNotice(schedule, detail.number)}
+              </InlineAlert>
+            )}
             <div className="toolbar-row">
               <Button
                 size="sm"
-                disabled={busy}
+                disabled={busy || readOnly}
                 onClick={() =>
-                  void run(async () => {
-                    await updateRecurringSchedule(repos, schedule.id, {
-                      active: !schedule.active,
-                    });
-                    return schedule.active ? "Schedule paused." : "Schedule resumed.";
-                  })
+                  schedule.active
+                    ? void run(async () => {
+                        await updateRecurringSchedule(repos, schedule.id, { active: false });
+                        return "Schedule paused.";
+                      })
+                    : resumeSchedule()
                 }
               >
                 {schedule.active ? "Pause schedule" : "Resume schedule"}
@@ -1184,12 +1260,18 @@ export function InvoiceDetail({
               <Button
                 size="sm"
                 variant="danger"
-                disabled={busy}
+                disabled={busy || readOnly}
                 onClick={() => setModal("deleteSchedule")}
               >
                 Delete schedule
               </Button>
             </div>
+            {readOnly && (
+              <p className="invoice-extras__hint">
+                This book is read-only, so the schedule cannot be changed. Reopen it for writing
+                first.
+              </p>
+            )}
           </section>
         </Card>
       )}
@@ -1213,16 +1295,28 @@ export function InvoiceDetail({
                   Reveal in folder
                 </Button>{" "}
                 {documentDeletable(doc) ? (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    data-testid="document-delete"
-                    aria-label={`Delete ${basename(doc.archived_path)}`}
-                    disabled={busy}
-                    onClick={() => setDocToDelete(doc)}
-                  >
-                    Delete
-                  </Button>
+                  <>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      data-testid="document-delete"
+                      aria-label={`Delete ${basename(doc.archived_path)}`}
+                      disabled={busy}
+                      aria-disabled={readOnly || undefined}
+                      aria-describedby={readOnly ? `doc-delete-reason-${doc.id}` : undefined}
+                      title={readOnly ? DELETE_READ_ONLY_REASON : undefined}
+                      onClick={() => {
+                        if (!readOnly) setDocToDelete(doc);
+                      }}
+                    >
+                      Delete
+                    </Button>
+                    {readOnly && (
+                      <span id={`doc-delete-reason-${doc.id}`} className="ui-visually-hidden">
+                        {DELETE_READ_ONLY_REASON}
+                      </span>
+                    )}
+                  </>
                 ) : (
                   doc.emailed_at !== null && (
                     <span className="invoice-detail__emailed" data-testid="document-emailed">
@@ -1314,6 +1408,7 @@ export function InvoiceDetail({
             }
           >
             <TextInput
+              autoComplete="off"
               value={numberOverride}
               placeholder={issuePreview ?? undefined}
               onChange={(e) => setNumberOverride(e.target.value)}
@@ -1339,6 +1434,7 @@ export function InvoiceDetail({
         <div className="settings-stack">
           <Field label="Amount ($)">
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={payAmount}
               onChange={(e) => setPayAmount(e.target.value)}
@@ -1355,7 +1451,11 @@ export function InvoiceDetail({
             )}
           </Field>
           <Field label="Note">
-            <TextInput value={payNote} onChange={(e) => setPayNote(e.target.value)} />
+            <TextInput
+              autoComplete="off"
+              value={payNote}
+              onChange={(e) => setPayNote(e.target.value)}
+            />
           </Field>
           {modalError !== null && <InlineAlert tone="error">{modalError}</InlineAlert>}
         </div>
@@ -1381,7 +1481,11 @@ export function InvoiceDetail({
             </InlineAlert>
           )}
           <Field label="Void reason" required>
-            <TextInput value={reason} onChange={(e) => setReason(e.target.value)} />
+            <TextInput
+              autoComplete="off"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
           </Field>
           {modalError !== null && !hasPayments && (
             <InlineAlert tone="error">{modalError}</InlineAlert>
@@ -1408,13 +1512,18 @@ export function InvoiceDetail({
             hint={`Up to the balance of ${centsToDollarText(Math.max(detail.balance_cents, 0))}.`}
           >
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={creditAmount}
               onChange={(e) => setCreditAmount(e.target.value)}
             />
           </Field>
           <Field label="Credit reason" required>
-            <TextInput value={reason} onChange={(e) => setReason(e.target.value)} />
+            <TextInput
+              autoComplete="off"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
           </Field>
           {modalError !== null && <InlineAlert tone="error">{modalError}</InlineAlert>}
         </div>
@@ -1469,6 +1578,48 @@ export function InvoiceDetail({
                 aria-label="First run date"
                 value={firstRun}
                 onChange={setFirstRun}
+              />
+            )}
+          </Field>
+          {modalError !== null && <InlineAlert tone="error">{modalError}</InlineAlert>}
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={modal === "resumeSchedule"}
+        title="Resume schedule"
+        onClose={closeModal}
+        footer={
+          <>
+            <Button onClick={closeModal}>Cancel</Button>
+            <Button variant="primary" loading={busy} onClick={submitResume}>
+              Resume schedule
+            </Button>
+          </>
+        }
+      >
+        <div className="settings-stack">
+          <p>
+            This invoice was voided, so the schedule needs a new invoice to copy. Drafts will be
+            copied from the invoice you choose.
+          </p>
+          <Field label="Invoice to repeat">
+            <Select value={resumeSourceId} onChange={(e) => setResumeSourceId(e.target.value)}>
+              <option value="">Choose an invoice</option>
+              {resumeCandidates.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Next run date">
+            {(props) => (
+              <DateInput
+                id={props.id}
+                aria-label="Next run date"
+                value={resumeRun}
+                onChange={setResumeRun}
               />
             )}
           </Field>

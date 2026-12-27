@@ -131,7 +131,7 @@ export function DataBrokersOutlook({
         <>
           <p>No account connected. Letters are sent from the account you connect.</p>
           <Button onClick={() => void connect()} disabled={busy || readOnly === true}>
-            {busy ? "Waiting for sign-in..." : "Connect Outlook"}
+            {busy ? "Waiting for sign-in…" : "Connect Outlook"}
           </Button>
         </>
       ) : (
@@ -155,7 +155,7 @@ export function DataBrokersOutlook({
             <>
               <p>Sign in again so fin-app can read broker replies.</p>
               <Button onClick={() => void connect()} disabled={busy || readOnly === true}>
-                {busy ? "Waiting for sign-in..." : "Sign in again"}
+                {busy ? "Waiting for sign-in…" : "Sign in again"}
               </Button>
             </>
           )}

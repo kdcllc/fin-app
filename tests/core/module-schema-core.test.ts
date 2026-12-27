@@ -70,7 +70,7 @@ async function account(
 describe("schema access and install", () => {
   it("reads the module schema version and presence", async () => {
     t = openTestDb({ newBook: true, modules: ["business"] });
-    expect(await getModuleSchemaVersion(t.db, "business")).toBe(3);
+    expect(await getModuleSchemaVersion(t.db, "business")).toBe(4);
     expect(await hasModuleSchema(t.db, "business")).toBe(true);
     expect(await hasModuleSchema(t.db, "investments")).toBe(false);
     expect(await t.repos.moduleSchema.version("investments")).toBeNull();
@@ -127,7 +127,7 @@ describe("schema access and install", () => {
     await installModule(t.repos, "business");
     await setModuleInstalled(t.repos.bookSettings, "business", false);
     expect(await tableExists("invoices")).toBe(true);
-    expect(await t.repos.moduleSchema.version("business")).toBe(3);
+    expect(await t.repos.moduleSchema.version("business")).toBe(4);
   });
 });
 

@@ -359,6 +359,7 @@ export function BusinessReportsPage({
         cell: (r) => (
           <div className="business-reports__reported">
             <TextInput
+              autoComplete="off"
               aria-label={`Reported 1099 amount for ${r.customer_name}`}
               inputMode="decimal"
               value={

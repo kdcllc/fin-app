@@ -139,6 +139,7 @@ export function MoveMetalDialog({
         </p>
         <Field label="From">
           <TextInput
+            autoComplete="off"
             readOnly
             value={loaded === null ? "" : `${loaded.commodity.name} at ${loaded.fromName}`}
           />
@@ -154,6 +155,7 @@ export function MoveMetalDialog({
         </Field>
         <Field label="Pieces" required>
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={pieces}
             onChange={(e) => setPieces(e.target.value)}
@@ -190,6 +192,7 @@ export function MoveMetalDialog({
                     label={`Lot bought ${l.lot.open_date} (${formatScaled(l.piecesOpen, loaded.commodity.quantity_scale)} held)`}
                   >
                     <TextInput
+                      autoComplete="off"
                       inputMode="decimal"
                       value={picks[l.lot.id] ?? ""}
                       onChange={(e) => setPicks((p) => ({ ...p, [l.lot.id]: e.target.value }))}

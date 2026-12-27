@@ -280,8 +280,14 @@ export interface RecurringSchedule {
   next_run_date: string;
   active: boolean;
   last_generated_invoice_id: number | null;
+  /** Day of the month a monthly schedule runs on (1-31); month ends clamp without drifting. */
+  anchor_day: number | null;
+  /** Why the schedule was paused automatically; `null` when running or paused by the owner. */
+  paused_reason: RecurringPausedReason | null;
   created_at: string;
 }
+
+export type RecurringPausedReason = "source_voided";
 
 export interface TimeEntry {
   id: number;
@@ -480,6 +486,11 @@ export interface RecurringSchedulePatch {
   frequency?: RecurringFrequency;
   next_run_date?: string;
   active?: boolean;
+  /**
+   * Resume only: a new source invoice (same customer, not void). The next draft is copied from
+   * it, so the previously generated draft chain is dropped as the base.
+   */
+  source_invoice_id?: number;
 }
 
 export interface NewTimeEntry {

@@ -269,6 +269,7 @@ export function SellDialog({
         </Field>
         <Field label="Shares" required>
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={shares}
             onChange={(e) => setShares(e.target.value)}
@@ -278,13 +279,19 @@ export function SellDialog({
           <>
             <Field label="Price per share" required>
               <TextInput
+                autoComplete="off"
                 inputMode="decimal"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
               />
             </Field>
             <Field label="Fee">
-              <TextInput inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} />
+              <TextInput
+                autoComplete="off"
+                inputMode="decimal"
+                value={fee}
+                onChange={(e) => setFee(e.target.value)}
+              />
             </Field>
             <p className="investments-total">
               Proceeds: {proceeds === null ? "—" : <Money cents={proceeds} tone="none" />}
@@ -293,6 +300,7 @@ export function SellDialog({
         ) : (
           <Field label="Proceeds (after fee)" required>
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={total}
               onChange={(e) => setTotal(e.target.value)}
@@ -327,6 +335,7 @@ export function SellDialog({
                     label={`Lot opened ${lot.openDate} (${formatScaled(lot.open, commodity.quantity_scale)} open)`}
                   >
                     <TextInput
+                      autoComplete="off"
                       inputMode="decimal"
                       value={picks[lot.id] ?? ""}
                       onChange={(e) => setPicks((p) => ({ ...p, [lot.id]: e.target.value }))}
@@ -338,7 +347,7 @@ export function SellDialog({
           )}
         </fieldset>
         <Field label="Memo">
-          <TextInput value={memo} onChange={(e) => setMemo(e.target.value)} />
+          <TextInput autoComplete="off" value={memo} onChange={(e) => setMemo(e.target.value)} />
         </Field>
         {error !== null && (
           <p className="investments-error" role="alert">

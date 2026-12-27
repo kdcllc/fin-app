@@ -293,6 +293,7 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
         )}
         <Field label="Name" required>
           <TextInput
+            autoComplete="off"
             value={shownName}
             disabled={mode.kind === "details"}
             onChange={(e) => {
@@ -302,7 +303,11 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
           />
         </Field>
         <Field label="Symbol">
-          <TextInput value={symbol} onChange={(e) => setSymbol(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value)}
+          />
         </Field>
         <Field label="Metal">
           <Select value={metal} onChange={(e) => setMetal(e.target.value as Metal)}>
@@ -323,13 +328,21 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
           </Select>
         </Field>
         <Field label="Series">
-          <TextInput value={series} onChange={(e) => setSeries(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={series}
+            onChange={(e) => setSeries(e.target.value)}
+          />
         </Field>
         <Field label="Mint">
-          <TextInput value={mint} onChange={(e) => setMint(e.target.value)} />
+          <TextInput autoComplete="off" value={mint} onChange={(e) => setMint(e.target.value)} />
         </Field>
         <Field label="Country">
-          <TextInput value={country} onChange={(e) => setCountry(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+          />
         </Field>
         <Field
           label="Year"
@@ -337,6 +350,7 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
           error={parsedYear.error ?? undefined}
         >
           <TextInput
+            autoComplete="off"
             inputMode="numeric"
             value={yearText}
             onChange={(e) => setYearText(e.target.value)}
@@ -347,7 +361,11 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
           hint="For example 0.9999 or 999.9"
           error={parsedFineness.error ?? undefined}
         >
-          <TextInput value={fineness} onChange={(e) => setFineness(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={fineness}
+            onChange={(e) => setFineness(e.target.value)}
+          />
         </Field>
         {parsedFineness.ppm !== null && (
           <p className="investments-note">Fineness: {formatFineness(parsedFineness.ppm)}</p>
@@ -385,6 +403,7 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
         {!byGross && (
           <Field label="Fine weight" required>
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={fineText}
               onChange={(e) => setFineText(e.target.value)}
@@ -396,6 +415,7 @@ export function MetalProductDialog({ repos, mode, onClose, onSaved }: MetalProdu
           error={weight.error ?? undefined}
         >
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={grossText}
             onChange={(e) => setGrossText(e.target.value)}

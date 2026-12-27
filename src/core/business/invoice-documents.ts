@@ -35,6 +35,15 @@ export function documentDeletable(doc: AnyDocument): boolean {
   return (doc.kind === "pdf" || doc.kind === "xlsx") && doc.emailed_at === null;
 }
 
+/**
+ * `fileRemoved`: the archived file was deleted from disk. `sharedFileKept`: the row went but the
+ * file stayed because another record (same path or same content) still uses it.
+ */
+export interface DocumentDeleteResult {
+  fileRemoved: boolean;
+  sharedFileKept: boolean;
+}
+
 interface DeleteTarget {
   table: "invoice_documents" | "estimate_documents";
   get(): Promise<InvoiceDocument | EstimateDocument | null>;
@@ -46,7 +55,7 @@ async function deleteDocument(
   target: DeleteTarget,
   docId: number,
   io: DocumentFileIo,
-): Promise<{ fileRemoved: boolean }> {
+): Promise<DocumentDeleteResult> {
   const doc = await target.get();
   if (!doc) throw new DocumentDeleteError("not_found", "That file no longer exists.");
   if (doc.kind !== "pdf" && doc.kind !== "xlsx") {
@@ -66,7 +75,7 @@ async function deleteDocument(
   );
   if (used) {
     await target.remove(docId);
-    return { fileRemoved: false };
+    return { fileRemoved: false, sharedFileKept: true };
   }
   const outcome = await io.removeFile(doc.archived_path);
   if (outcome === "missing" && !io.inBookArchive(doc.archived_path)) {
@@ -76,7 +85,7 @@ async function deleteDocument(
     );
   }
   await target.remove(docId);
-  return { fileRemoved: outcome === "deleted" };
+  return { fileRemoved: outcome === "deleted", sharedFileKept: false };
 }
 
 /** Deletes an unsent generated document of an invoice: the file first, the row only after it. */
@@ -85,7 +94,7 @@ export function deleteInvoiceDocument(
   invoiceId: number,
   docId: number,
   io: DocumentFileIo,
-): Promise<{ fileRemoved: boolean }> {
+): Promise<DocumentDeleteResult> {
   return deleteDocument(
     repos,
     {
@@ -104,7 +113,7 @@ export function deleteEstimateDocument(
   estimateId: number,
   docId: number,
   io: DocumentFileIo,
-): Promise<{ fileRemoved: boolean }> {
+): Promise<DocumentDeleteResult> {
   return deleteDocument(
     repos,
     {

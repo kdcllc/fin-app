@@ -102,6 +102,10 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
         kind: "text",
         text: "**More actions** has Duplicate, Credit note, Donate, Write off, Void, Make recurring and Delete invoice. Delete invoice works only when the invoice has no payments or credit notes. **Receivables** shows what is overdue and suggests late fees.",
       },
+      {
+        kind: "text",
+        text: "A recurring schedule copies an invoice into a new draft on its run date. Monthly schedules keep their day of the month (an invoice on the 31st runs on the last day of shorter months, then on the 31st again). If you void the invoice a schedule copies, the schedule pauses itself and says why. On the voided invoice choose **Resume schedule**, pick another invoice of the same customer and a next run date, or delete the schedule. A customer can have its own late fee: in **Edit customer**, tick **Use this customer's own late fee**.",
+      },
       { kind: "heading", text: "Donate work to a nonprofit" },
       {
         kind: "steps",

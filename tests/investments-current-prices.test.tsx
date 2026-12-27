@@ -335,6 +335,20 @@ describe("Securities and prices", () => {
     expect(made.commodity.symbol).toBeNull();
   });
 
+  it("MET-F10: explains why a metal product has no live price", async () => {
+    h.store.set("livePrices", { enabled: true });
+    await product();
+    const user = userEvent.setup();
+    renderRo(<SecuritiesPage {...pageProps()} />);
+    await user.click(await screen.findByRole("button", { name: "Sample silver round" }));
+    await screen.findByLabelText("Edit name");
+    expect(
+      screen.getAllByText(
+        "Metal products are valued from the spot price; set it on the Metals page.",
+      ).length,
+    ).toBe(1);
+  });
+
   it("core refuses a live source for a product with a plain message", async () => {
     const made = await product();
     await expect(
@@ -486,7 +500,7 @@ describe("maintenance F7 / F8 / F9: Securities labels and exact price text", () 
 });
 
 describe("Portfolio: melt product without a spot", () => {
-  it("says No spot price, not No price", async () => {
+  it("MET-F8: says which spot price is missing, not just No price", async () => {
     const made = await createMetalProduct(t.repos, {
       name: "Sample platinum bar",
       metal: "platinum",
@@ -508,7 +522,7 @@ describe("Portfolio: melt product without a spot", () => {
     });
     renderRo(<PortfolioPage {...pageProps()} />);
     const table = await screen.findByRole("table", { name: "Holdings in Sample Brokerage" });
-    expect(within(table).getByText("No spot price")).toBeTruthy();
+    expect(within(table).getByText("No spot price for platinum")).toBeTruthy();
     expect(within(table).queryByText("No price")).toBeNull();
   });
 });

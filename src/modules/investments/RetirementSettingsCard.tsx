@@ -182,6 +182,7 @@ export function RetirementSettingsCard({ repos }: ModuleSlotProps) {
           </Field>
           <Field label="New year">
             <TextInput
+              autoComplete="off"
               inputMode="numeric"
               value={newYear}
               onChange={(e) => setNewYear(e.target.value)}
@@ -209,6 +210,7 @@ export function RetirementSettingsCard({ repos }: ModuleSlotProps) {
                   <td>{LIMIT_KIND_LABELS[kind]}</td>
                   <td>
                     <TextInput
+                      autoComplete="off"
                       aria-label={`${LIMIT_KIND_LABELS[kind]} amount`}
                       inputMode="decimal"
                       value={drafts[kind] ?? ""}
@@ -245,10 +247,20 @@ export function RetirementSettingsCard({ repos }: ModuleSlotProps) {
 
         <h3 className="retirement-subtitle">Estimate and catch-up</h3>
         <Field label="Assumed tax rate (%)" hint="Used only for the after-tax estimate.">
-          <TextInput inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            inputMode="decimal"
+            value={rate}
+            onChange={(e) => setRate(e.target.value)}
+          />
         </Field>
         <Field label="Birth year" hint="Optional; used only to apply catch-up limits.">
-          <TextInput inputMode="numeric" value={birth} onChange={(e) => setBirth(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            inputMode="numeric"
+            value={birth}
+            onChange={(e) => setBirth(e.target.value)}
+          />
         </Field>
         <Field label={`HSA coverage for ${year ?? ""}`}>
           <Select

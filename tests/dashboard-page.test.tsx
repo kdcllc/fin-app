@@ -642,6 +642,55 @@ describe("DashboardPage", () => {
     expect(await t.repos.recurringBills.list()).toHaveLength(0);
   });
 
+  it("moves a widget from the keyboard only and keeps focus on the same button", async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    render(<DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />);
+    await screen.findByText(NO_DEFINITIONS);
+    const order = () =>
+      Array.from(document.querySelectorAll<HTMLElement>(".dash-grid > .dash-widget")).map(
+        (el) => el.dataset.widget,
+      );
+    expect(order().slice(0, 3)).toEqual(["key-figures", "bills-to-pay", "top-categories"]);
+
+    // Reach Customize and the first widget's Move right with Tab alone.
+    const reach = async (name: string) => {
+      for (let i = 0; i < 80; i++) {
+        if (document.activeElement?.getAttribute("aria-label") === name) return;
+        await user.tab();
+      }
+      throw new Error(`Could not reach "${name}" with Tab`);
+    };
+    for (let i = 0; i < 80 && document.activeElement?.textContent !== "Customize"; i++) {
+      await user.tab();
+    }
+    expect(document.activeElement?.textContent).toBe("Customize");
+    await user.keyboard("{Enter}");
+    expect(
+      screen
+        .getByRole("button", { name: "Move Key figures left" })
+        .getAttribute("aria-disabled") === "true",
+    ).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Move Key figures left" }).getAttribute("title"),
+    ).toBe("Move Key figures left: Already first.");
+
+    await reach("Move Bills to pay right");
+    await user.keyboard("{Enter}");
+    expect(order().slice(0, 3)).toEqual(["key-figures", "top-categories", "bills-to-pay"]);
+    expect(
+      screen.getByText("Bills to pay moved to position 3 of", { exact: false }).textContent,
+    ).toMatch(/row \d+, column \d+\.$/);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Move Bills to pay right");
+
+    // Down goes to the next row, with focus kept on Move down.
+    await reach("Move Bills to pay down");
+    await user.keyboard("{Enter}");
+    expect(order().indexOf("bills-to-pay")).toBeGreaterThan(order().indexOf("recurring-month"));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Move Bills to pay down");
+    window.localStorage.clear();
+  });
+
   it("falls back to the current year for an invalid initialYear", async () => {
     dashboardSpy.calls.length = 0;
     render(<DashboardPage repos={db().repos} initialYear={0} initialMonth={1} />);

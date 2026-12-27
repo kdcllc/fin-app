@@ -438,13 +438,27 @@ export function TimeLogPage({ repos, onOpenPage }: BusinessPageProps) {
           )}
         </Field>
         <Field label="Hours" required>
-          <TextInput value={formHours} onChange={(e) => setFormHours(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            inputMode="decimal"
+            value={formHours}
+            onChange={(e) => setFormHours(e.target.value)}
+          />
         </Field>
         <Field label="Description" required>
-          <TextInput value={formDescription} onChange={(e) => setFormDescription(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={formDescription}
+            onChange={(e) => setFormDescription(e.target.value)}
+          />
         </Field>
         <Field label="Rate ($/h)" hint="Blank uses the customer default">
-          <TextInput value={formRate} onChange={(e) => setFormRate(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            inputMode="decimal"
+            value={formRate}
+            onChange={(e) => setFormRate(e.target.value)}
+          />
         </Field>
         <div className="time-log-form-actions">
           <Button variant="primary" loading={busy} onClick={() => void submitForm()}>
@@ -530,10 +544,10 @@ export function TimeLogPage({ repos, onOpenPage }: BusinessPageProps) {
               onChange={(e) => {
                 setBillCustomer(e.target.value);
                 setBillTarget("new");
-                if (e.target.value === "") {
-                  setBillCount(null);
-                  setBillDrafts([]);
-                }
+                // Drop the previous customer's count and drafts until the new ones load.
+                setBillCount(null);
+                setBillDrafts([]);
+                setBillError(null);
               }}
             >
               <option value="">Select a customer</option>
@@ -550,7 +564,10 @@ export function TimeLogPage({ repos, onOpenPage }: BusinessPageProps) {
                 id={props.id}
                 aria-label="Through date"
                 value={billThrough}
-                onChange={setBillThrough}
+                onChange={(value) => {
+                  setBillThrough(value);
+                  setBillCount(null);
+                }}
               />
             )}
           </Field>
@@ -565,6 +582,9 @@ export function TimeLogPage({ repos, onOpenPage }: BusinessPageProps) {
               ))}
             </Select>
           </Field>
+          {billCustomer !== "" && billCount === null && billError === null && (
+            <p role="status">Counting unbilled entries…</p>
+          )}
           {billCount === 0 && <p>Nothing unbilled for this customer.</p>}
           {billCount !== null && billCount > 0 && (
             <p>{billCount} unbilled entries will be billed.</p>

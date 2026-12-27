@@ -32,6 +32,7 @@ import {
   archiveEstimateDocuments,
   archiveInvoiceDocuments,
   archiveStatementPdf,
+  INVALID_LOGO_MESSAGE,
 } from "../invoice-files";
 import { connectOutlookAccount, loadOutlookSettings, outlookKey } from "../../../outlook";
 import { loadSettings } from "../../../settings";
@@ -41,6 +42,7 @@ function errorMessage(e: unknown): string {
   if (typeof e === "object" && e !== null) {
     const obj = e as { kind?: unknown; message?: unknown };
     if (obj.kind === "no_book_open") return "Open a book before archiving documents.";
+    if (obj.kind === "invalid_logo") return INVALID_LOGO_MESSAGE;
     if (typeof obj.message === "string") return obj.message;
     if (typeof obj.kind === "string") return obj.kind;
   }
@@ -253,12 +255,13 @@ export async function resolveOutlook(businessId: number): Promise<OutlookState> 
 // ---------------------------------------------------------------- the hook
 
 /** Marks the attached files emailed; a failure is returned as a warning and never undoes the send. */
-async function markAttachmentsEmailed(
+export async function markAttachmentsEmailed(
   repos: Repositories | null,
   paths: string[],
+  page: "invoice" | "estimate",
 ): Promise<string | null> {
   if (paths.length === 0) return null;
-  const warning = `The files could not be marked as emailed, so they can still be deleted from the invoice page.`;
+  const warning = `The files could not be marked as emailed, so they can still be deleted from the ${page} page.`;
   if (repos === null) return warning;
   try {
     await markDocumentsEmailed(repos, paths, new Date().toISOString());
@@ -301,6 +304,8 @@ export interface UseEmailReviewOptions {
   onOpenSettings?: () => void;
   /** Where a real send marks its attached documents emailed; defaults to the repositories the document helpers last used. */
   repos?: Repositories;
+  /** The page whose files are sent, named in the marking-failure warning; default "invoice". */
+  documentPage?: "invoice" | "estimate";
 }
 
 export function useEmailReview(options: UseEmailReviewOptions): {
@@ -356,6 +361,7 @@ export function useEmailReview(options: UseEmailReviewOptions): {
       const warning = await markAttachmentsEmailed(
         opts.repos ?? lastRepos,
         attachments.map((a) => a.path),
+        opts.documentPage ?? "invoice",
       );
       if (outcome === "unrecorded") {
         opts.onChanged?.();

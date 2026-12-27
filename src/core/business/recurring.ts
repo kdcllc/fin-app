@@ -15,6 +15,7 @@ import type {
 } from "./business-types";
 import { ValidationError } from "../errors";
 import type { Repositories } from "../index";
+import type { ScheduleUpdate } from "./repositories/recurring";
 import { addDaysIso } from "./invoice-math";
 import { duplicateInvoice, getInvoiceDetail, updateDraft } from "./invoices";
 
@@ -59,16 +60,44 @@ function shiftOneMonth(date: string): string {
   return `${pad(nextYear, 4)}-${pad(nextMonth, 2)}-${pad(daysInMonth(nextYear, nextMonth), 2)}`;
 }
 
+/** Day of the month of an ISO date. */
+export function dayOfMonth(date: string): number {
+  return Number(date.slice(8, 10));
+}
+
 /**
- * Next run date, computed from the current run date. Monthly keeps the day-of-month clamped to
- * the target month, so it drifts after a short month (2026-01-31 -> 2026-02-28 -> 2026-03-28).
+ * Next run date, computed from the current run date. Monthly runs on the anchor day of the
+ * month, clamped to the target month's last day, without drifting afterwards (anchor 31:
+ * 2026-01-31 -> 2026-02-28 -> 2026-03-31 -> 2026-04-30). Without `anchorDay` the day of `date`
+ * is the anchor, which drifts after a short month. Weekly and biweekly ignore the anchor.
  */
-export function nextRunDate(date: string, frequency: RecurringFrequency): string {
+export function nextRunDate(
+  date: string,
+  frequency: RecurringFrequency,
+  anchorDay?: number | null,
+): string {
   assertIsoDate(date, "run date");
   assertFrequency(frequency);
   if (frequency === "weekly") return addDaysIso(date, 7);
   if (frequency === "biweekly") return addDaysIso(date, 14);
-  return nextMonthClamped(date);
+  const anchor = anchorDay ?? dayOfMonth(date);
+  if (!Number.isInteger(anchor) || anchor < 1 || anchor > 31) {
+    throw new ValidationError("anchor day must be a whole number from 1 to 31");
+  }
+  const [year, month] = date.split("-").map(Number);
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const day = Math.min(anchor, daysInMonth(nextYear, nextMonth));
+  return `${pad(nextYear, 4)}-${pad(nextMonth, 2)}-${pad(day, 2)}`;
+}
+
+/** The sentence shown on a schedule that paused itself, or `null` for a running/owner-paused one. */
+export function recurringPauseNotice(
+  schedule: Pick<RecurringSchedule, "active" | "paused_reason">,
+  sourceInvoiceNumber: string | null,
+): string | null {
+  if (schedule.active || schedule.paused_reason !== "source_voided") return null;
+  return `Paused: source invoice ${sourceInvoiceNumber ?? "(no number)"} was voided`;
 }
 
 export async function createRecurringSchedule(
@@ -93,6 +122,7 @@ export async function createRecurringSchedule(
       source_invoice_id: source.id,
       frequency: input.frequency,
       next_run_date: input.next_run_date,
+      anchor_day: dayOfMonth(input.next_run_date),
     });
     return requireSchedule(tx, id);
   });
@@ -118,11 +148,44 @@ export async function updateRecurringSchedule(
         throw new ValidationError("this invoice already has an active recurring schedule");
       }
     }
-    await tx.recurringSchedules.update(id, {
+    const fields: ScheduleUpdate = {
       frequency: patch.frequency,
       next_run_date: patch.next_run_date,
       active: patch.active,
-    });
+    };
+    // A new run date re-anchors a monthly schedule on that day.
+    if (patch.next_run_date !== undefined) fields.anchor_day = dayOfMonth(patch.next_run_date);
+    if (patch.active === false) fields.paused_reason = null; // the owner's own pause
+    if (patch.source_invoice_id !== undefined) {
+      if (patch.active !== true) {
+        throw new ValidationError("a new source invoice can only be chosen when resuming");
+      }
+      const source = await tx.invoices.getInvoice(patch.source_invoice_id);
+      if (!source) throw new ValidationError(`invoice ${patch.source_invoice_id} does not exist`);
+      if (source.kind !== "invoice") throw new ValidationError("a credit note cannot be scheduled");
+      if (source.status === "void") throw new ValidationError("a void invoice cannot be scheduled");
+      if (
+        source.business_id !== current.business_id ||
+        source.customer_id !== current.customer_id
+      ) {
+        throw new ValidationError("the new source invoice must belong to the same customer");
+      }
+      if (await tx.recurringSchedules.getActiveForSource(source.id, id)) {
+        throw new ValidationError("this invoice already has an active recurring schedule");
+      }
+      fields.source_invoice_id = source.id;
+      // The next draft is copied from the new source, not from the old chain of drafts.
+      fields.last_generated_invoice_id = null;
+    }
+    if (patch.active === true) {
+      const sourceId = patch.source_invoice_id ?? current.source_invoice_id;
+      const source = await tx.invoices.getInvoice(sourceId);
+      if (source?.status === "void") {
+        throw new ValidationError("the source invoice is void: choose a new source invoice first");
+      }
+      fields.paused_reason = null;
+    }
+    await tx.recurringSchedules.update(id, fields);
     return requireSchedule(tx, id);
   });
 }
@@ -228,7 +291,7 @@ export async function generateDueRecurringDrafts(
               period_start: draft.periodStart,
             });
           }
-          runDate = nextRunDate(runDate, schedule.frequency);
+          runDate = nextRunDate(runDate, schedule.frequency, schedule.anchor_day);
         }
         await tx.recurringSchedules.update(schedule.id, {
           next_run_date: runDate,

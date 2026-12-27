@@ -1,14 +1,28 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DashboardPage } from "../src/pages/DashboardPage";
 import {
   LAYOUT_STORAGE_KEY,
   defaultLayout,
+  gridPositions,
+  mergeSavedLayout,
+  moveBlockedReason,
   moveWidget,
   moveWidgetBefore,
+  moveWidgetDirection,
+  moveWidgetRelative,
   normalizeLayout,
+  readLayout,
   type WidgetInfo,
 } from "../src/pages/dashboard/dashboard-layout";
 import { openTestDb, type TestDb } from "./support/test-db";
@@ -57,6 +71,164 @@ describe("dashboard layout", () => {
   });
 });
 
+describe("dashboard layout moves", () => {
+  // Rows: [a] [b d] [e] [f g]  (c hidden; "a" and "e" are full width)
+  const MIXED: WidgetInfo[] = [
+    { id: "a", label: "A", defaultSize: "full" },
+    { id: "b", label: "B", defaultSize: "half" },
+    { id: "c", label: "C", defaultSize: "half", defaultHidden: true },
+    { id: "d", label: "D", defaultSize: "half" },
+    { id: "e", label: "E", defaultSize: "full" },
+    { id: "f", label: "F", defaultSize: "half" },
+    { id: "g", label: "G", defaultSize: "half" },
+  ];
+  const ids = (l: { id: string }[]) => l.map((i) => i.id);
+
+  it("flows half and full widgets into rows and columns", () => {
+    const shown = defaultLayout(MIXED).filter((i) => !i.hidden);
+    expect(Object.fromEntries(gridPositions(shown))).toEqual({
+      a: { row: 0, col: 0 },
+      b: { row: 1, col: 0 },
+      d: { row: 1, col: 1 },
+      e: { row: 2, col: 0 },
+      f: { row: 3, col: 0 },
+      g: { row: 3, col: 1 },
+    });
+  });
+
+  it("drops before or after a target by side", () => {
+    const layout = defaultLayout(MIXED);
+    expect(ids(moveWidgetRelative(layout, "g", "b", "before"))).toEqual([
+      "a",
+      "g",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+    ]);
+    // Right half of D: B passes D and lands after it.
+    expect(ids(moveWidgetRelative(layout, "b", "d", "after"))).toEqual([
+      "a",
+      "c",
+      "d",
+      "b",
+      "e",
+      "f",
+      "g",
+    ]);
+    expect(ids(moveWidgetRelative(layout, "a", "g", "after"))).toEqual([
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+      "a",
+    ]);
+    expect(ids(moveWidgetRelative(layout, "a", "a", "after"))).toEqual(ids(layout));
+  });
+
+  it("moves left, right, up and down on a mixed layout", () => {
+    const layout = defaultLayout(MIXED);
+    expect(ids(moveWidgetDirection(layout, "d", "left"))).toEqual([
+      "a",
+      "d",
+      "b",
+      "c",
+      "e",
+      "f",
+      "g",
+    ]);
+    expect(ids(moveWidgetDirection(layout, "b", "right"))).toEqual([
+      "a",
+      "c",
+      "d",
+      "b",
+      "e",
+      "f",
+      "g",
+    ]);
+    // Up: same column in the row above (a full row above is the only choice).
+    expect(ids(moveWidgetDirection(layout, "d", "up"))).toEqual([
+      "d",
+      "a",
+      "b",
+      "c",
+      "e",
+      "f",
+      "g",
+    ]);
+    // Down from the right column lands in the right column of the next row pair.
+    expect(ids(moveWidgetDirection(layout, "g", "up"))).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "g",
+      "e",
+      "f",
+    ]);
+    expect(ids(moveWidgetDirection(layout, "b", "down"))).toEqual([
+      "a",
+      "c",
+      "d",
+      "e",
+      "b",
+      "f",
+      "g",
+    ]);
+    // A full widget going down passes the last widget of the row below.
+    expect(ids(moveWidgetDirection(layout, "a", "down"))).toEqual([
+      "b",
+      "c",
+      "d",
+      "a",
+      "e",
+      "f",
+      "g",
+    ]);
+  });
+
+  it("disables moves that cannot act and says why", () => {
+    const layout = defaultLayout(MIXED);
+    expect(moveBlockedReason(layout, "a", "left")).toBe("Already first.");
+    expect(moveBlockedReason(layout, "a", "up")).toBe("Already in the top row.");
+    expect(moveBlockedReason(layout, "g", "right")).toBe("Already last.");
+    expect(moveBlockedReason(layout, "g", "down")).toBe("Already in the bottom row.");
+    expect(moveBlockedReason(layout, "c", "left")).toBe("This widget is hidden.");
+    expect(moveBlockedReason(layout, "b", "right")).toBeNull();
+    expect(ids(moveWidgetDirection(layout, "a", "up"))).toEqual(ids(layout));
+  });
+
+  it("loads a layout saved by 0.50.0 unchanged and keeps entries of missing widgets on save", () => {
+    const saved = [
+      { id: "d", size: "full", hidden: false },
+      { id: "x-module", size: "half", hidden: true },
+      { id: "a", size: "half", hidden: false },
+    ];
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(saved));
+    const loaded = readLayout(MIXED);
+    expect(loaded.slice(0, 2)).toEqual([
+      { id: "d", size: "full", hidden: false },
+      { id: "a", size: "half", hidden: false },
+    ]);
+    const merged = mergeSavedLayout(loaded, saved, MIXED);
+    expect(merged.map((m) => (m as { id: string }).id)).toEqual([
+      "d",
+      "x-module",
+      "a",
+      "b",
+      "c",
+      "e",
+      "f",
+      "g",
+    ]);
+    expect(normalizeLayout(merged, MIXED)).toEqual(loaded);
+    window.localStorage.clear();
+  });
+});
+
 describe("Customize dashboard", () => {
   let t: TestDb;
 
@@ -102,10 +274,11 @@ describe("Customize dashboard", () => {
     expect(screen.getByRole("button", { name: "Customize" }).getAttribute("aria-pressed")).toBe(
       "true",
     );
-    expect(screen.getByRole("button", { name: "Move Key figures up" })).toHaveProperty(
-      "disabled",
-      true,
-    );
+    const upButton = screen.getByRole("button", { name: "Move Key figures up" });
+    expect(upButton.getAttribute("aria-disabled")).toBe("true");
+    expect(upButton.getAttribute("aria-describedby")).toBeTruthy();
+    await user.click(upButton);
+    expect(order()[0]).toBe("key-figures");
 
     await user.click(screen.getByRole("button", { name: "Move Bills to pay up" }));
     expect(order().slice(0, 2)).toEqual(["bills-to-pay", "key-figures"]);
@@ -137,11 +310,33 @@ describe("Customize dashboard", () => {
     await user.click(screen.getByRole("button", { name: "Show Where the money went" }));
     expect(order()).toContain("top-categories");
     await user.click(screen.getByRole("button", { name: "Reset to default" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Reset" }),
+    );
     expect(order().slice(0, 2)).toEqual(["key-figures", "bills-to-pay"]);
     expect(window.localStorage.getItem(LAYOUT_STORAGE_KEY)).toBeNull();
   });
 
-  it("moves a widget by dragging its bar onto another widget", async () => {
+  it("asks before resetting and keeps the saved layout exactly when cancelled", async () => {
+    const user = userEvent.setup();
+    const previous = JSON.stringify([
+      { id: "bills-to-pay", size: "full", hidden: false },
+      { id: "key-figures", hidden: true },
+      { id: "module:not-installed", hidden: false },
+    ]);
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, previous);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Customize" }));
+    const before = order();
+    await user.click(screen.getByRole("button", { name: "Reset to default" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(window.localStorage.getItem(LAYOUT_STORAGE_KEY)).toBe(previous);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(order()).toEqual(before);
+    expect(window.localStorage.getItem(LAYOUT_STORAGE_KEY)).toBe(previous);
+  });
+
+  it("moves a widget by dragging its bar onto the left or right half of another", async () => {
     const user = userEvent.setup();
     await ready();
     await user.click(screen.getByRole("button", { name: "Customize" }));
@@ -149,19 +344,34 @@ describe("Customize dashboard", () => {
       document.querySelector(`[data-widget="${id}"] .dash-widget__bar`) as HTMLElement;
     const frame = (id: string) => document.querySelector(`[data-widget="${id}"]`) as HTMLElement;
     const dataTransfer = { setData: () => {}, effectAllowed: "", dropEffect: "" };
+    /** jsdom has no DragEvent, so the pointer position is set on the event itself. */
+    const drag = (type: "dragOver" | "drop", id: string, clientX: number) => {
+      const event = createEvent[type](frame(id), { dataTransfer });
+      Object.defineProperty(event, "clientX", { value: clientX });
+      fireEvent(frame(id), event);
+    };
+    const stub = (id: string) => {
+      frame(id).getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
+    };
+    stub("top-categories");
 
-    // Down: the dragged widget lands after the target.
+    // Right half: the dragged widget lands after the target, and the edge shows it.
     fireEvent.dragStart(bar("key-figures"), { dataTransfer });
-    fireEvent.dragOver(frame("top-categories"), { dataTransfer });
-    fireEvent.drop(frame("top-categories"), { dataTransfer });
+    drag("dragOver", "top-categories", 90);
+    expect(frame("top-categories").getAttribute("data-drop-side")).toBe("after");
+    drag("drop", "top-categories", 90);
     await waitFor(() =>
       expect(order().slice(0, 3)).toEqual(["bills-to-pay", "top-categories", "key-figures"]),
     );
 
-    // Up: it lands before the target.
+    // Left half: it lands before the target.
+    stub("bills-to-pay");
     fireEvent.dragStart(bar("recurring-month"), { dataTransfer });
-    fireEvent.drop(frame("bills-to-pay"), { dataTransfer });
+    drag("dragOver", "bills-to-pay", 10);
+    expect(frame("bills-to-pay").getAttribute("data-drop-side")).toBe("before");
+    drag("drop", "bills-to-pay", 10);
     await waitFor(() => expect(order()[0]).toBe("recurring-month"));
+    expect(document.querySelector("[data-drop-side]")).toBeNull();
   });
 
   it("makes widget contents inert while arranging", async () => {

@@ -128,9 +128,13 @@ describe("Import wizard", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Choose folder" }));
     await screen.findByText(/People to add \(0\)/);
-    expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(
-      true,
+    const importBtn = screen.getByRole("button", { name: "Import" }) as HTMLButtonElement;
+    expect(importBtn.disabled).toBe(true);
+    // DBS-17: the reason is said, and the button points at it.
+    const reason = screen.getByText(
+      /There is nothing to import: no new people, letters or settings/,
     );
+    expect(importBtn.getAttribute("aria-describedby")).toBe(reason.id);
   });
 
   it("D17: a conflict kept as it is, with nothing else to import, leaves Import disabled", async () => {

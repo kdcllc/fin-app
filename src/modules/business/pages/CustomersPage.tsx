@@ -17,6 +17,7 @@ import {
   Money,
   PageHeader,
   Checkbox,
+  Select,
   TextInput,
   type DataTableColumn,
   Toast,
@@ -29,17 +30,20 @@ import {
   createCustomer,
   customerBalances,
   effectiveTermsDays,
+  formatBpAsPercent,
   formatLocalIsoDate,
   getBusiness,
   listCustomFields,
   listCustomers,
   parseMoneyToCents,
+  parsePercentToBp,
   recordReminder,
   saveCustomFields,
   updateCustomer,
   type Business,
   type Customer,
   type CustomerBalance,
+  type LateFeeKind,
   type NewCustomField,
   type NewCustomer,
 } from "../../../core";
@@ -90,6 +94,33 @@ interface FormState {
   linePrefix: string;
   payerMatch: string;
   notes: string;
+  lateOverride: boolean;
+  lateKind: LateFeeKind;
+  lateValue: string;
+  lateDays: string;
+}
+
+/** The business's own late fee rule, shown as a hint and used to prefill a new override. */
+interface LateFeeDefault {
+  kind: LateFeeKind;
+  value: number;
+  afterDays: number;
+}
+
+function lateValueText(kind: LateFeeKind, value: number): string {
+  if (kind === "percent") return formatBpAsPercent(value).replace(/%$/, "");
+  if (kind === "flat") return centsToDollarText(value);
+  return "";
+}
+
+/** One sentence describing a late fee rule, e.g. "1.5% of the balance, added 30 days after the due date". */
+function describeLateFee(rule: LateFeeDefault): string {
+  if (rule.kind === "none") return "no late fee";
+  const amount =
+    rule.kind === "percent"
+      ? `${formatBpAsPercent(rule.value)} of the balance`
+      : `$${centsToDollarText(rule.value)} flat`;
+  return `${amount}, added ${rule.afterDays} ${rule.afterDays === 1 ? "day" : "days"} after the due date`;
 }
 
 const EMPTY_FORM: FormState = {
@@ -105,9 +136,14 @@ const EMPTY_FORM: FormState = {
   linePrefix: "",
   payerMatch: "",
   notes: "",
+  lateOverride: false,
+  lateKind: "percent",
+  lateValue: "",
+  lateDays: "",
 };
 
-function formFromCustomer(c: Customer): FormState {
+function formFromCustomer(c: Customer, fee: LateFeeDefault | null): FormState {
+  const kind = c.late_fee_kind ?? fee?.kind ?? "percent";
   return {
     name: c.name,
     company: c.company ?? "",
@@ -121,11 +157,25 @@ function formFromCustomer(c: Customer): FormState {
     linePrefix: c.line_prefix ?? "",
     payerMatch: c.payer_match ?? "",
     notes: c.notes ?? "",
+    lateOverride: c.late_fee_override,
+    lateKind: kind,
+    lateValue: c.late_fee_value === null ? "" : lateValueText(kind, c.late_fee_value),
+    lateDays: String(c.late_fee_after_days ?? fee?.afterDays ?? ""),
   };
 }
 
 type FieldErrors = Partial<
-  Record<"name" | "externalId" | "rate" | "nextSeq" | "terms" | "billingEmails", string>
+  Record<
+    | "name"
+    | "externalId"
+    | "rate"
+    | "nextSeq"
+    | "terms"
+    | "billingEmails"
+    | "lateValue"
+    | "lateDays",
+    string
+  >
 >;
 
 /** Validates and converts the form; returns field errors or the core input fields. */
@@ -166,9 +216,40 @@ function convertForm(
   const emails = parseEmails(form.billingEmails);
   if (emails.error !== null) errors.billingEmails = emails.error;
 
+  // Late fee override: percent in basis points, flat in integer cents, days a whole number.
+  // Core re-validates the ranges; these checks only turn the text into numbers.
+  let lateValue: number | null = null;
+  let lateDays: number | null = null;
+  if (form.lateOverride) {
+    if (form.lateKind === "none") {
+      lateValue = 0;
+    } else if (form.lateKind === "percent") {
+      lateValue = parsePercentToBp(form.lateValue);
+      if (lateValue === null) {
+        errors.lateValue = "Enter a percentage from 0 to 100 with at most 2 decimals, e.g. 1.5";
+      }
+    } else {
+      lateValue = parseMoneyToCents(form.lateValue);
+      if (lateValue === null || lateValue < 0) {
+        lateValue = null;
+        errors.lateValue = "Enter a dollar amount of 0 or more, e.g. 25.00";
+      }
+    }
+    const days = form.lateDays.trim();
+    if (!/^\d+$/.test(days) || Number(days) > 365) {
+      errors.lateDays = "Enter whole days from 0 to 365.";
+    } else {
+      lateDays = Number(days);
+    }
+  }
+
   if (Object.keys(errors).length > 0) return { errors };
   return {
     fields: {
+      late_fee_override: form.lateOverride,
+      late_fee_kind: form.lateOverride ? form.lateKind : null,
+      late_fee_value: form.lateOverride ? lateValue : null,
+      late_fee_after_days: form.lateOverride ? lateDays : null,
       name: form.name.trim(),
       company: blankToNull(form.company),
       external_id: blankToNull(form.externalId),
@@ -191,6 +272,7 @@ interface CustomerEditorProps {
   repos: BusinessPageProps["repos"];
   businessId: number;
   defaultTermsDays: number | null;
+  lateFeeDefault: LateFeeDefault | null;
   seqScope: Business["seq_scope"];
   target: EditorTarget;
   onClose: () => void;
@@ -201,6 +283,7 @@ function CustomerEditor({
   repos,
   businessId,
   defaultTermsDays,
+  lateFeeDefault,
   seqScope,
   target,
   onClose,
@@ -208,13 +291,28 @@ function CustomerEditor({
 }: CustomerEditorProps) {
   const editing = target.kind === "edit" ? target.customer : null;
   const [form, setForm] = useState<FormState>(
-    editing ? formFromCustomer(editing) : { ...EMPTY_FORM },
+    editing
+      ? formFromCustomer(editing, lateFeeDefault)
+      : {
+          ...EMPTY_FORM,
+          lateKind: lateFeeDefault?.kind ?? "percent",
+          lateDays: lateFeeDefault === null ? "" : String(lateFeeDefault.afterDays),
+        },
   );
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [customFields, setCustomFields] = useState<NewCustomField[]>([]);
   const [fieldsLoaded, setFieldsLoaded] = useState(editing === null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const focusFirstError = useRef(false);
+
+  // After a failed submit, move focus to the first invalid field.
+  useEffect(() => {
+    if (!focusFirstError.current) return;
+    focusFirstError.current = false;
+    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [fieldErrors]);
 
   useEffect(() => {
     if (!editing) return;
@@ -239,7 +337,7 @@ function CustomerEditor({
     };
   }, [repos, editing]);
 
-  function set<K extends keyof FormState>(key: K, value: string) {
+  function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((f) => ({ ...f, [key]: value }));
   }
 
@@ -248,6 +346,7 @@ function CustomerEditor({
     setError(null);
     const converted = convertForm(form, seqScope, editing);
     if ("errors" in converted) {
+      focusFirstError.current = true;
       setFieldErrors(converted.errors);
       return;
     }
@@ -274,6 +373,10 @@ function CustomerEditor({
         onSaved(`Customer added, but saving custom fields failed: ${message}`);
       } else if (/^customer code/.test(message)) {
         setFieldErrors({ externalId: message });
+      } else if (/late_fee_value/.test(message)) {
+        setFieldErrors({ lateValue: message });
+      } else if (/late_fee_after_days/.test(message)) {
+        setFieldErrors({ lateDays: message });
       } else {
         setError(message);
       }
@@ -305,12 +408,26 @@ function CustomerEditor({
         </>
       }
     >
-      <form id={formId} className="settings-stack" onSubmit={(e) => void submit(e)} noValidate>
+      <form
+        ref={formRef}
+        id={formId}
+        className="settings-stack"
+        onSubmit={(e) => void submit(e)}
+        noValidate
+      >
         <Field label="Name" required error={fieldErrors.name}>
-          <TextInput value={form.name} onChange={(e) => set("name", e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={form.name}
+            onChange={(e) => set("name", e.target.value)}
+          />
         </Field>
         <Field label="Company">
-          <TextInput value={form.company} onChange={(e) => set("company", e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={form.company}
+            onChange={(e) => set("company", e.target.value)}
+          />
         </Field>
         <Field
           label="Customer code"
@@ -330,6 +447,7 @@ function CustomerEditor({
           error={fieldErrors.rate}
         >
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={form.rate}
             onChange={(e) => set("rate", e.target.value)}
@@ -342,6 +460,7 @@ function CustomerEditor({
             error={fieldErrors.nextSeq}
           >
             <TextInput
+              autoComplete="off"
               inputMode="numeric"
               value={form.nextSeq}
               onChange={(e) => set("nextSeq", e.target.value)}
@@ -358,6 +477,7 @@ function CustomerEditor({
           error={fieldErrors.terms}
         >
           <TextInput
+            autoComplete="off"
             inputMode="numeric"
             value={form.terms}
             onChange={(e) => set("terms", e.target.value)}
@@ -370,6 +490,8 @@ function CustomerEditor({
         >
           <textarea
             rows={2}
+            spellCheck={false}
+            autoComplete="off"
             value={form.billingEmails}
             onChange={(e) => set("billingEmails", e.target.value)}
           />
@@ -382,20 +504,87 @@ function CustomerEditor({
           />
         </Field>
         <Field label="Phone">
-          <TextInput value={form.phone} onChange={(e) => set("phone", e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={form.phone}
+            inputMode="tel"
+            onChange={(e) => set("phone", e.target.value)}
+          />
         </Field>
         <Field label="Line prefix" hint="Prepended to this customer's invoice line descriptions.">
-          <TextInput value={form.linePrefix} onChange={(e) => set("linePrefix", e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={form.linePrefix}
+            onChange={(e) => set("linePrefix", e.target.value)}
+          />
         </Field>
         <Field
           label="Payer match text"
           hint="Text that appears in the deposit payee, memo or check number, e.g. ACME"
         >
-          <TextInput value={form.payerMatch} onChange={(e) => set("payerMatch", e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={form.payerMatch}
+            onChange={(e) => set("payerMatch", e.target.value)}
+          />
         </Field>
         <Field label="Notes">
           <textarea rows={2} value={form.notes} onChange={(e) => set("notes", e.target.value)} />
         </Field>
+        <fieldset className="settings-fieldset">
+          <legend>Late fee</legend>
+          <Checkbox
+            label="Use this customer's own late fee"
+            checked={form.lateOverride}
+            onChange={(e) => set("lateOverride", e.target.checked)}
+          />
+          {form.lateOverride ? (
+            <>
+              <Field label="Late fee rule">
+                <Select
+                  value={form.lateKind}
+                  onChange={(e) => set("lateKind", e.target.value as LateFeeKind)}
+                >
+                  <option value="none">No late fee</option>
+                  <option value="percent">Percent of balance</option>
+                  <option value="flat">Flat amount</option>
+                </Select>
+              </Field>
+              {form.lateKind !== "none" && (
+                <Field
+                  label="Late fee value"
+                  hint={form.lateKind === "percent" ? "Percent, e.g. 1.5" : "Dollars, e.g. 25.00"}
+                  error={fieldErrors.lateValue}
+                >
+                  <TextInput
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={form.lateValue}
+                    onChange={(e) => set("lateValue", e.target.value)}
+                  />
+                </Field>
+              )}
+              <Field
+                label="Late fee after (days)"
+                hint="Days after the due date."
+                error={fieldErrors.lateDays}
+              >
+                <TextInput
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={form.lateDays}
+                  onChange={(e) => set("lateDays", e.target.value)}
+                />
+              </Field>
+            </>
+          ) : (
+            <p className="customer-late-fee-hint">
+              {lateFeeDefault === null
+                ? "The business late fee applies."
+                : `The business late fee applies: ${describeLateFee(lateFeeDefault)}.`}
+            </p>
+          )}
+        </fieldset>
         <fieldset className="settings-fieldset">
           <legend>Custom fields</legend>
           <CustomFieldsEditor
@@ -712,7 +901,11 @@ export function CustomersPage({ repos, onOpenPage }: BusinessPageProps) {
       )}
       <div className="toolbar-row">
         <Field label="Filter customers">
-          <TextInput value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
         </Field>
         <Checkbox
           label="Show archived"
@@ -738,6 +931,15 @@ export function CustomersPage({ repos, onOpenPage }: BusinessPageProps) {
           repos={repos}
           businessId={businessId}
           defaultTermsDays={business?.payment_terms_days ?? null}
+          lateFeeDefault={
+            business
+              ? {
+                  kind: business.late_fee_kind,
+                  value: business.late_fee_value,
+                  afterDays: business.late_fee_after_days,
+                }
+              : null
+          }
           seqScope={business?.seq_scope ?? "business"}
           target={editor}
           onClose={() => setEditor(null)}

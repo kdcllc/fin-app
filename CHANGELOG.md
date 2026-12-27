@@ -3,6 +3,25 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.51.0] - 2026-12-27
+
+### What's new
+
+- **Every Dashboard card shows when the app opens.** Some cards (such as Bills to pay and the module cards) used to stay hidden until you opened **Customize** and closed it again. They now appear as soon as their figures load.
+- **Move cards left and right.** In **Customize**, drag a card's bar onto the left or right half of another card to place it before or after that card. Each card also has **Move left**, **Move right**, **Move up** and **Move down** buttons that work from the keyboard. A button that can't move a card says why. **Reset to default** now asks before it discards your layout.
+- **A customer's own late fee.** The customer form has a **Late fee** section: turn on **Use this customer's own late fee** to give one customer a different percentage or flat fee and grace days than the business default.
+- **Recurring invoices keep their day.** A monthly schedule that starts on the 31st now runs on the last day of shorter months and goes back to the 31st (Jan 31, Feb 28, Mar 31), instead of drifting to the 28th.
+- **Voiding pauses the schedule.** When you void an invoice that a recurring schedule copies, the schedule pauses and the invoice shows "Paused: source invoice … was voided". **Resume schedule** lets you pick a new source invoice and the next run date.
+- **Reminder emails name the invoice.** While you use the default subject, a customer reminder reads "Invoice INV-1 is 12 days overdue", or "Invoices INV-1 and INV-2 are overdue" for several.
+- **Smaller fixes.** The invoice and estimate editors keep an archived customer selectable when you switch away and back. The time log shows "Counting unbilled entries…" instead of the previous customer's count while it updates. A business logo that isn't a valid image gives one clear message on invoices and estimates. The data-broker import wizard keeps **Import** off, and says why, when there is nothing to import.
+- **Clearer screens.** The Metals page links to **Securities and prices** and labels products with **No own price**. Securities and prices explains why a metal product has no live price. A melt-value row names the missing spot price. The Replies page says when it is sorting with rules only because the local model can't be reached. "Not sent" letters have **Send to me**. A test send while another send is running says so, and an expired sign-in offers **Connect again**. A business test send goes to your send-as address when you have one.
+
+### Notes
+
+- The business tables of your book are upgraded the first time you open it (module version 4). Recurring schedules whose source invoice was already void are paused by the upgrade; open the voided invoice to resume or delete them. Another computer still on an older version opens the upgraded book read-only until it is updated.
+- On a read-only book, document **Delete** and the schedule's **Pause**, **Resume** and **Delete** are unavailable, with the reason shown.
+- Deleting an invoice or estimate file whose bytes another record also uses removes it from the list and keeps the file, and says so.
+
 ## [0.50.0] - 2026-12-26
 
 ### What's new

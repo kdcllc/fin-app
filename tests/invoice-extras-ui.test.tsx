@@ -23,6 +23,7 @@ import {
 } from "../src/core";
 import { milliToText } from "../src/modules/business/pages/invoice-format";
 import { openTestDb, type TestDb } from "./support/test-db";
+import { BookReadOnlyContext } from "../src/book-access";
 import { InvoicesPage } from "../src/modules/business/pages/InvoicesPage";
 
 const bridge = vi.hoisted(() => ({
@@ -97,9 +98,19 @@ function gatedRepos(gate: ReturnType<typeof makeGate>): Repositories {
   };
 }
 
-function renderPage(opts?: { focus?: number | null; repos?: Repositories; strict?: boolean }) {
-  const page = (
+function renderPage(opts?: {
+  focus?: number | null;
+  repos?: Repositories;
+  strict?: boolean;
+  readOnly?: boolean;
+}) {
+  const inner = (
     <InvoicesPage repos={opts?.repos ?? repos} onOpenPage={vi.fn()} focusInvoiceId={opts?.focus} />
+  );
+  const page = opts?.readOnly ? (
+    <BookReadOnlyContext.Provider value={true}>{inner}</BookReadOnlyContext.Provider>
+  ) : (
+    inner
   );
   return render(opts?.strict ? <React.StrictMode>{page}</React.StrictMode> : page);
 }
@@ -147,7 +158,7 @@ beforeEach(async () => {
   dialog.open.mockReset();
   opener.openUrl.mockReset();
   opener.openUrl.mockResolvedValue(undefined);
-  t = openTestDb();
+  t = openTestDb({ newBook: true, modules: ["business"] });
   repos = t.repos;
   biz = await createBusiness(repos, { name: "Acme Studio", payment_terms_days: 30 });
   alpha = await createCustomer(repos, {
@@ -330,6 +341,59 @@ describe("recurring", () => {
     await screen.findByRole("button", { name: "Pause schedule" });
     expect(await count("SELECT COUNT(*) AS n FROM recurring_schedules WHERE active = 1")).toBe(1);
     expect(await count("SELECT COUNT(*) AS n FROM recurring_schedules")).toBe(1);
+  });
+
+  it("recurring: voiding the source pauses the schedule, shows why, and resume needs a new source", async () => {
+    const user = userEvent.setup();
+    const { source, schedule } = await weeklySchedule();
+    const replacement = await issued(20000, "2026-12-02");
+    await voidInvoice(repos, source.id, "mistake");
+    await openDetail(source.id);
+    expect(
+      await screen.findByText(`Paused: source invoice ${source.number} was voided`),
+    ).toBeTruthy();
+    // No drafts were generated for the paused schedule by the page load.
+    expect(
+      await count("SELECT COUNT(*) AS n FROM invoices WHERE recurring_schedule_id IS NOT NULL"),
+    ).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Resume schedule" }));
+    const dlg = within(await screen.findByRole("dialog", { name: "Resume schedule" }));
+    // The default run date follows the schedule's frequency (weekly: today + 7 days).
+    expect((dlg.getByRole("textbox", { name: "Next run date" }) as HTMLInputElement).value).toBe(
+      "2026-12-22",
+    );
+    // Without a chosen invoice nothing resumes.
+    await user.click(dlg.getByRole("button", { name: "Resume schedule" }));
+    expect(await dlg.findByText("Choose the invoice to repeat.")).toBeTruthy();
+    await user.selectOptions(
+      dlg.getByLabelText("Invoice to repeat"),
+      await dlg.findByRole("option", { name: new RegExp(replacement.number as string) }),
+    );
+    await user.click(dlg.getByRole("button", { name: "Resume schedule" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const [row] = await t.db.select<{
+      active: number;
+      source_invoice_id: number;
+      paused_reason: string | null;
+    }>("SELECT active, source_invoice_id, paused_reason FROM recurring_schedules WHERE id = ?", [
+      schedule.id,
+    ]);
+    expect(row).toEqual({ active: 1, source_invoice_id: replacement.id, paused_reason: null });
+  });
+
+  it("recurring: Pause, Resume and Delete schedule are disabled with a reason on a read-only book", async () => {
+    const { source } = await weeklySchedule();
+    renderPage({ focus: source.id, readOnly: true });
+    await screen.findByRole("region", { name: "Invoice detail" });
+    const section = within(await screen.findByRole("region", { name: "Recurring schedule" }));
+    expect(
+      (section.getByRole("button", { name: "Pause schedule" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (section.getByRole("button", { name: "Delete schedule" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(section.getByText(/book is read-only/)).toBeTruthy();
   });
 
   it("recurring: the Make recurring notice waits for the gated reload", async () => {

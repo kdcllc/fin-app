@@ -206,9 +206,10 @@ describe("installing each module on a new book", () => {
 
       await installModule(t.repos, id);
       for (const name of MODULE_TABLES[id]) expect(await tableExists(name), name).toBe(true);
-      // data-brokers has a version 2 migration (letter templates and custom fields)
+      // data-brokers has a version 2 migration (letter templates and custom fields);
+      // business has a version 4 migration (recurring anchor day and pause reason)
       expect(await t.repos.moduleSchema.version(id)).toBe(
-        id === "business" ? 3 : id === "data-brokers" ? 2 : 1,
+        id === "business" ? 4 : id === "data-brokers" ? 2 : 1,
       );
       expect(await getModuleInstalled(settings, id, yes, t.repos.moduleSchema)).toBe(true);
 

@@ -57,6 +57,7 @@ vi.mock("../../src/ai-settings", async (importOriginal) => {
 });
 vi.mock("../../src/llm-bridge", () => ({
   createOllamaProvider: () => ({ chat: h.chat, cancel: vi.fn(async () => undefined) }),
+  llmStatus: async () => ({ reachable: true, version: null, baseUrl: "", error: null }),
 }));
 
 import {
@@ -403,7 +404,7 @@ describe("path 6: forged replies and replies that cannot be matched", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ category: "done", authenticated: false, letter_id: b.id });
     expect((await dueFollowups(t.repos, LATE())).map((d) => d.direct.id)).toContain(b.id);
-    await user.click(await screen.findByRole("button", { name: "Mark handled" }));
+    await user.click(await screen.findByRole("button", { name: /^Mark handled/ }));
     expect((await dueFollowups(t.repos, LATE())).map((d) => d.direct.id)).toContain(b.id);
   });
 

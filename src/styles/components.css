@@ -1185,3 +1185,19 @@ textarea {
     transform: translateY(0.5rem);
   }
 }
+
+/* "Send to me" test control (shared by the email review dialog, Letters and the template preview). */
+.test-send {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  max-width: 28rem;
+  min-width: 0;
+}
+
+.test-send__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

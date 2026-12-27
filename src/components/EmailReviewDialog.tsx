@@ -4,10 +4,10 @@
  * edited text. What gets marked (sent, reminded) is the caller's `record`, run only after a
  * success; a failure or an unknown outcome marks nothing.
  */
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { GENERIC_ERROR_TEXT, MAIL_PROGRAM_ERROR_TEXT, validationMessage } from "./error-text";
-import { OutlookError, outlookSend, toOutlookError } from "../outlook";
+import { OutlookError, outlookSend, sendAsFor, toOutlookError } from "../outlook";
 import { testMessage } from "../core";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -119,9 +119,22 @@ export function outlookErrorText(error: OutlookError): string {
   }
 }
 
+/** Shown when a test send is pressed while another send from the same dialog is running. */
+export const SEND_IN_PROGRESS_TEXT = "Another send is in progress — try again in a moment.";
+
+/** A test send that did not start because another action holds the dialog. */
+// eslint-disable-next-line react-refresh/only-export-components
+export class SendInProgressError extends Error {
+  constructor() {
+    super(SEND_IN_PROGRESS_TEXT);
+    this.name = "SendInProgressError";
+  }
+}
+
 /** The sentence for a failed test send (any Outlook failure, or a generic one). */
 // eslint-disable-next-line react-refresh/only-export-components
 export function testSendErrorText(e: unknown): string {
+  if (e instanceof SendInProgressError) return SEND_IN_PROGRESS_TEXT;
   return outlookErrorText(toOutlookError(e));
 }
 
@@ -139,8 +152,22 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const [unrecordedText, setUnrecordedText] = useState<string | null>(null);
+  const [alias, setAlias] = useState<string | null>(null);
   const lock = useRef(false);
   const formId = useId();
+  const connectionId = account?.connectionId ?? null;
+
+  // The test goes out from the alias when one is set, so it starts there (as on the Letters page).
+  useEffect(() => {
+    if (connectionId === null) return;
+    let live = true;
+    void sendAsFor(connectionId).then((a) => {
+      if (live) setAlias(a);
+    });
+    return () => {
+      live = false;
+    };
+  }, [connectionId]);
 
   const toList = splitAddresses(to);
   const ccList = splitAddresses(cc);
@@ -217,6 +244,8 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
    */
   function sendTest(to: string): Promise<void> {
     if (!connected) return Promise.resolve();
+    // Never resolve silently: the control would say "Test sent" for a send that did not happen.
+    if (lock.current) return Promise.reject(new SendInProgressError());
     return exclusive(async () => {
       await outlookSend(
         clientId,
@@ -254,6 +283,13 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
         setError(outlookErrorText(toOutlookError(e)));
       }
     });
+  }
+
+  /** "Connect again" next to a failed test send: signs in and swaps in the new account. */
+  async function testConnectAgain(): Promise<void> {
+    if (!props.onConnectAgain) return;
+    const next = await props.onConnectAgain();
+    if (next) setAccount(next);
   }
 
   function showFile() {
@@ -345,6 +381,10 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
           error={toError ?? undefined}
         >
           <TextInput
+            name="to"
+            inputMode="email"
+            spellCheck={false}
+            autoComplete="off"
             value={to}
             onChange={(e) => setTo(e.target.value)}
             disabled={locked}
@@ -356,7 +396,15 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
           hint="Optional. Separate addresses with commas."
           error={ccError ?? undefined}
         >
-          <TextInput value={cc} onChange={(e) => setCc(e.target.value)} disabled={locked} />
+          <TextInput
+            name="cc"
+            inputMode="email"
+            spellCheck={false}
+            autoComplete="off"
+            value={cc}
+            onChange={(e) => setCc(e.target.value)}
+            disabled={locked}
+          />
         </Field>
         <Field label="Subject">
           <TextInput
@@ -390,10 +438,11 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
         )}
         {connected && phase === "edit" && (
           <TestSendControl
-            defaultAddress={account.address}
+            defaultAddress={alias ?? account.address}
             send={sendTest}
             errorText={testSendErrorText}
             disabled={working}
+            onConnectAgain={props.onConnectAgain ? testConnectAgain : undefined}
           />
         )}
         {!connected && (

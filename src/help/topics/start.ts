@@ -39,6 +39,10 @@ export const START_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "note",
+        text: "To rearrange the Dashboard, click **Customize**. Drag a widget by its bar and drop it on the left half of another widget to place it before that widget, or on the right half to place it after. You can also use the **Move left**, **Move right**, **Move up** and **Move down** buttons on each widget bar, which work from the keyboard. **Wider**, **Hide** and **Reset to default** are there too. Click **Done** when you are finished.",
+      },
+      {
+        kind: "note",
         text: "To ask questions in plain words, set up a local model first. See Set up Ask.",
       },
     ],

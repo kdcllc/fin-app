@@ -32,7 +32,7 @@ let biz: Business;
 let cust: Customer;
 
 beforeEach(async () => {
-  t = openTestDb();
+  t = openTestDb({ newBook: true, modules: ["business"] });
   repos = t.repos;
   biz = await createBusiness(repos, { name: "Acme", next_seq: 1 });
   cust = await createCustomer(repos, {

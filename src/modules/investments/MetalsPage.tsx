@@ -589,6 +589,20 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
       })}
 
       <Card title="Products">
+        {products.length > 0 && (
+          <p className="investments-note">
+            To enter a product's own price, open it under{" "}
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Open Securities and prices"
+              onClick={() => onOpenPage("investments-securities")}
+            >
+              Securities and prices
+            </Button>
+            .
+          </p>
+        )}
         {products.length === 0 ? (
           <p className="investments-note">
             No metal products yet. Add one to start recording pieces.
@@ -654,7 +668,7 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                       </td>
                       <td className="investments-num">
                         {price === null ? (
-                          "—"
+                          <span className="investments-note">No own price</span>
                         ) : (
                           <>
                             {`$${formatScaled(price.price, commodity.price_scale, 2)}`}

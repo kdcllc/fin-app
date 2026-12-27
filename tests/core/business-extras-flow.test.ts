@@ -107,7 +107,7 @@ async function atClock<T>(iso: string, work: () => Promise<T>): Promise<T> {
 }
 
 beforeEach(async () => {
-  t = openTestDb();
+  t = openTestDb({ newBook: true, modules: ["business"] });
   repos = t.repos;
   biz = await createBusiness(repos, { name: "Acme Studio", payment_terms_days: 30 });
   alpha = await createCustomer(repos, {

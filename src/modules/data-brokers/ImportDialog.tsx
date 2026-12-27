@@ -4,7 +4,7 @@
  * folder is only read; every imported value is shown as plain text.
  */
 import { open } from "@tauri-apps/plugin-dialog";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button, Dialog, InlineAlert } from "../../components";
 import {
   activeCatalog,
@@ -89,6 +89,7 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
   const [choices, setChoices] = useState<Record<string, ConflictChoice>>({});
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const reasonId = useId();
 
   const reset = () => {
     setStep("pick");
@@ -162,6 +163,12 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
     lettersIn.length === 0 &&
     (plan?.settings.imported.length ?? 0) === 0 &&
     conflicts.every((p) => choices[p.source.id] === "keep");
+  // Why Import is off, said next to it so a disabled button never leaves the user guessing.
+  const importReason = !allChosen
+    ? "Choose what to do with each person who is already in the book."
+    : importsNothing
+      ? "There is nothing to import: no new people, letters or settings, and everyone already in the book is kept."
+      : null;
   const nameOf = (i: number) => plan?.people[i]?.source.full_name || "Unnamed person";
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -183,7 +190,7 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} onClick={() => void pick()}>
-          {busy ? "Reading..." : "Choose folder"}
+          {busy ? "Reading…" : "Choose folder"}
         </Button>
       </>
     );
@@ -193,6 +200,11 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
         {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
         {plan.message !== null && (
           <InlineAlert tone="warning">{`Nothing to import: ${plan.message}.`}</InlineAlert>
+        )}
+        {importReason !== null && (
+          <p id={reasonId} className="ui-field__hint">
+            {importReason}
+          </p>
         )}
         <h3>{`People to add (${toAdd.length})`}</h3>
         <ul>
@@ -287,7 +299,7 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
         {plan.settings.notImported.length > 0 && (
           <ul>
             {plan.settings.notImported.map((n, i) => (
-              <li key={`${n.item}-${i}`}>{`${n.item}: ${n.reason}`}</li>
+              <li key={`setting-note-${i}`}>{`${n.item}: ${n.reason}`}</li>
             ))}
           </ul>
         )}
@@ -320,7 +332,7 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
             <h3>Files and fields not imported</h3>
             <ul>
               {plan.notImported.map((n, i) => (
-                <li key={`${n.where}-${n.item}-${i}`}>
+                <li key={`not-imported-${i}`}>
                   {`${n.item}: ${n.reason}${n.count !== undefined ? ` (${n.count})` : ""}`}
                 </li>
               ))}
@@ -337,6 +349,7 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
         <Button
           variant="primary"
           disabled={!allChosen || importsNothing || busy}
+          aria-describedby={importReason === null ? undefined : reasonId}
           onClick={() => setStep("confirm")}
         >
           Import
@@ -363,7 +376,7 @@ export function ImportDialog({ repos, open: isOpen, onClose, onImported }: Impor
           Back
         </Button>
         <Button variant="primary" disabled={busy} onClick={() => void apply()}>
-          {busy ? "Importing..." : "Confirm import"}
+          {busy ? "Importing…" : "Confirm import"}
         </Button>
       </>
     );

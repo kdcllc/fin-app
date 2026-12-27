@@ -94,6 +94,40 @@ async function enabled(name: RegExp | string) {
 }
 
 describe("Letters page Send to me", () => {
+  it("TSD-13: a Not sent letter offers Send to me, which sends the rewritten letter as a test and leaves the row alone", async () => {
+    await setup(2, ["Sam Testperson"]);
+    const { letters } = await nextLetters(t.repos, new Date());
+    const q = letters[0];
+    await t.repos.privacyLetters.record({
+      member_id: q.member_id,
+      broker_id: q.broker_id,
+      recipient: q.recipient,
+      subject: q.subject,
+      legal_basis: q.legal_basis,
+      law_state: q.law_state,
+      state: "failed",
+      error_code: "offline",
+    });
+    const before = await t.repos.privacyLetters.list();
+    const user = userEvent.setup();
+    render(<LettersPage {...props()} />);
+    const notSent = (await screen.findByText("Not sent")).closest("section") ?? document.body;
+    const button = await within(notSent).findByRole("button", {
+      name: /^Send to me: letter from Sam Testperson to /,
+    });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    await user.click(button);
+    await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+    const m = sentMessage();
+    expect(m.to).toEqual(["pat@example.test"]);
+    expect(m.to).not.toContain(q.recipient);
+    expect(m.subject.startsWith("[Test] ")).toBe(true);
+    expect(m.body).toContain("Sam Testperson");
+    expect(m).not.toHaveProperty("trackingRef");
+    await screen.findByText(/Test sent to pat@example.test/);
+    expect(await t.repos.privacyLetters.list()).toEqual(before);
+  });
+
   it("a queued letter goes to the default address as [Test] with no ref and no tracking ref, and nothing is recorded", async () => {
     await setup(2, ["Sam Testperson"]);
     const { letters } = await nextLetters(t.repos, new Date());

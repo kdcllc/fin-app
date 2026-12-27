@@ -29,4 +29,5 @@
 .time-log-totals {
   margin-block: var(--space-3);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }

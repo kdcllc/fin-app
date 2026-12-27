@@ -30,7 +30,7 @@ let estNumber: string;
 let estId: number;
 
 beforeEach(async () => {
-  t = openTestDb();
+  t = openTestDb({ newBook: true, modules: ["business"] });
   const r = t.repos;
   const biz = await createBusiness(r, { name: "Acme Consulting" });
   bizId = biz.id;

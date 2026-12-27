@@ -133,6 +133,31 @@ describe("labels", () => {
   });
 });
 
+describe("Metals page: product prices link (MET-F11)", () => {
+  it("links to Securities and prices for entering a product's own price", async () => {
+    await createMetalProduct(t.repos, silver());
+    const props = pageProps();
+    const user = userEvent.setup();
+    render(<MetalsPage {...props} />);
+    await user.click(await screen.findByRole("button", { name: "Open Securities and prices" }));
+    expect(props.onOpenPage).toHaveBeenCalledWith("investments-securities");
+  });
+
+  it("hides the own-price note while there are no products", async () => {
+    render(<MetalsPage {...pageProps()} />);
+    await screen.findByText(/No metal products yet/);
+    expect(screen.queryByRole("button", { name: "Open Securities and prices" })).toBeNull();
+    expect(screen.queryByText(/To enter a product's own price/)).toBeNull();
+  });
+
+  it("labels a product with no own price instead of a dash", async () => {
+    await createMetalProduct(t.repos, silver());
+    render(<MetalsPage {...pageProps()} />);
+    const products = await screen.findByRole("table", { name: "Metal products" });
+    expect(within(products).getByText("No own price")).toBeTruthy();
+  });
+});
+
 describe("Metals page: locations", () => {
   it("shows the empty state and saves a quick-added location", async () => {
     const user = userEvent.setup();
