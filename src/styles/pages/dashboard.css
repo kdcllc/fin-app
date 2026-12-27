@@ -169,10 +169,18 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
-  align-items: start;
+  /* Frames stretch to the row height, so a half-width card has no gap beside a taller one. */
+  align-items: stretch;
 }
 
 .dash-widget {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dash-widget__body {
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -185,9 +193,30 @@
   display: none;
 }
 
+/* ...except while the dashboard loads: a small placeholder holds the place. */
+.dash-widget__loading {
+  display: none;
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.dash-widget[data-empty][data-loading]:not(.dash-widget--editing) {
+  display: flex;
+}
+
+.dash-widget[data-empty][data-loading]:not(.dash-widget--editing) .dash-widget__loading {
+  display: block;
+}
+
 .dash-widget__body > .ui-card,
 .dash-widget__body > .bills-to-pay {
   margin: 0;
+  /* Border-box: .bills-to-pay has padding and a border, so a content-box 100% spilled past the frame. */
+  box-sizing: border-box;
   block-size: 100%;
 }
 
@@ -201,9 +230,17 @@
   }
 }
 
+/* 44 px hit targets where the bar has room; 24 px (WCAG 2.5.8) at narrow widths. */
 .dash-widget__bar .ui-button {
-  min-inline-size: 1.5rem;
-  min-block-size: 1.5rem;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+}
+
+@media (max-width: 480px) {
+  .dash-widget__bar .ui-button {
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+  }
 }
 
 .dash-widget__bar [aria-disabled="true"] {

@@ -3,6 +3,32 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.52.0] - 2026-12-27
+
+### What's new
+
+- **Importing brokers from the registry list works again.** **Refresh catalog** on the **Brokers** page could fail with "Something went wrong" when you ticked only some of the changes: a newly listed broker could share a mailbox with a changed broker you left unticked, and the whole import stopped. Now each broker is checked on its own, a broker that clashes with another is skipped with the reason, the rest are saved, and the notice lists what was skipped.
+- **A review that handles hundreds of brokers.** The catalog review has a search box (name, site, mailbox or state), filter chips with a count for each kind of change, **Select all shown** and **Clear**, a running "N of M selected" count, groups you can fold, and the state each broker is registered in. The **Apply** bar stays in view while you scroll.
+- **Replies.** A reply that Outlook put in Junk is labelled **Found in Junk**. The local model sorts at most 20 replies per check, and the rest wait as **Needs review**, with a note saying how many. A reply the model judges done no longer stops its follow-up by itself: press **Confirm done** to close that letter. **Mark handled** alone keeps the follow-up.
+- **Buttons that explain themselves.** Unavailable buttons such as **Send to me** without an Outlook account, or a Dashboard move that can't go further, can still be reached with the keyboard and announce why they're unavailable.
+- **Dashboard.** Move buttons are larger. Cards show a short loading line while their figures load. Short cards fill their row. In the one-column layout you drop a card on its top or bottom half.
+- **Smaller fixes.**
+  - Metal prices finer than a cent show in full ($1.2345, not $1.23).
+  - Securities and prices hides Quote symbol for metal products.
+  - Customers hides the late-fee days when the rule is "No late fee".
+  - The paused-schedule buttons are spaced, and a voided invoice's own page reads "Paused: this invoice was voided".
+  - Dates read as dates on invoices, Replies, Letters, Sightings and the Dashboard.
+  - Placeholders end with "…".
+  - The Ask welcome no longer repeats "For example".
+  - The retirement catch-up hint no longer ends with a doubled parenthesis.
+  - **Send to me** on the Letters page offers **Connect again** when the sign-in has expired.
+
+### Notes
+
+- The book is not upgraded by this version.
+- CSV exports also neutralise cells that start with a tab or a carriage return. Business PDFs come out byte-for-byte the same for the same invoice or estimate.
+- Files you prepared with **Show file** for an email sent from your own mail program are marked emailed, so they can't be deleted by mistake.
+
 ## [0.51.0] - 2026-12-27
 
 ### What's new

@@ -56,13 +56,6 @@ function basename(path: string): string {
 
 // ---------------------------------------------------------------- documents
 
-/**
- * The repositories the document helpers below last worked with. A real send marks its attached
- * documents emailed through them, so every page that sends (and none of them has to pass its
- * repositories to the hook) gets the marking. `UseEmailReviewOptions.repos` wins when given.
- */
-let lastRepos: Repositories | null = null;
-
 /** A recording failure part-way through archiving; earlier documents stay recorded. */
 export class PartialArchiveError extends Error {
   constructor(
@@ -93,7 +86,6 @@ export async function generateInvoiceDocuments(
   invoiceId: number,
   today: string,
 ): Promise<GeneratedDocuments> {
-  lastRepos = repos;
   const d = await getInvoiceDetail(repos, invoiceId);
   if (!d) throw new Error(`Invoice ${invoiceId} does not exist.`);
   const spec = await buildRenderSpec(repos, d.id);
@@ -145,7 +137,6 @@ export async function generateEstimateDocuments(
   estimateId: number,
   today: string,
 ): Promise<GeneratedDocuments> {
-  lastRepos = repos;
   const d = await getEstimateDetail(repos, estimateId, today);
   if (!d) throw new Error(`Estimate ${estimateId} does not exist.`);
   const spec = await buildEstimateRenderSpec(repos, d.id);
@@ -197,7 +188,6 @@ export async function archiveCustomerStatement(
   customerName: string,
   today: string,
 ): Promise<ArchivedInvoiceFile> {
-  lastRepos = repos;
   const spec = await buildStatementSpec(repos, customerId, { asOf: today });
   return archiveStatementPdf({
     spec,
@@ -302,8 +292,8 @@ export interface UseEmailReviewOptions {
   onChanged?: () => void;
   onError: (message: string) => void;
   onOpenSettings?: () => void;
-  /** Where a real send marks its attached documents emailed; defaults to the repositories the document helpers last used. */
-  repos?: Repositories;
+  /** Where a real send marks its attached documents emailed. */
+  repos: Repositories;
   /** The page whose files are sent, named in the marking-failure warning; default "invoice". */
   documentPage?: "invoice" | "estimate";
 }
@@ -319,6 +309,8 @@ export function useEmailReview(options: UseEmailReviewOptions): {
   const [starting, setStarting] = useState(false);
   const startingRef = useRef(false);
   const goneRef = useRef(false);
+  /** Files prepared by Show file in mail-program mode; they are attached by hand, then marked emailed. */
+  const shownRef = useRef<string[]>([]);
   const latest = useRef(options);
   useEffect(() => {
     latest.current = options;
@@ -335,6 +327,7 @@ export function useEmailReview(options: UseEmailReviewOptions): {
   const start = useCallback(async (request: EmailReviewRequest) => {
     if (startingRef.current) return;
     startingRef.current = true;
+    shownRef.current = [];
     setStarting(true);
     try {
       const state = await resolveOutlook(request.businessId);
@@ -359,8 +352,8 @@ export function useEmailReview(options: UseEmailReviewOptions): {
       // The email went out (also when it could not be recorded, or the user confirmed it was sent):
       // its generated files are now "emailed" and can no longer be deleted. A test send never gets here.
       const warning = await markAttachmentsEmailed(
-        opts.repos ?? lastRepos,
-        attachments.map((a) => a.path),
+        opts.repos,
+        [...new Set([...attachments.map((a) => a.path), ...shownRef.current])],
         opts.documentPage ?? "invoice",
       );
       if (outcome === "unrecorded") {
@@ -403,6 +396,7 @@ export function useEmailReview(options: UseEmailReviewOptions): {
         onShowFile={async () => {
           const files = attachments.length > 0 ? attachments : await request.prepare();
           if (files.length === 0) throw new Error("There is no file to show.");
+          shownRef.current = files.map((f) => f.path);
           await revealItemInDir(files[0].path);
         }}
         onOpenSettings={options.onOpenSettings}

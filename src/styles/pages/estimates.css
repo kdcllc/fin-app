@@ -33,4 +33,5 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
+  font-variant-numeric: tabular-nums;
 }

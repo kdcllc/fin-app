@@ -886,6 +886,8 @@ pub struct InboxMessage {
     pub in_reply_to: Option<String>,
     /// The `References` header value (the thread's Message-IDs), when present.
     pub references: Option<String>,
+    /// The folder the message was read from: `inbox` or `junk`.
+    pub folder: String,
     /// True when the body or a header value was cut to its limit.
     pub truncated: bool,
 }
@@ -962,7 +964,7 @@ fn cut(s: String, limit: usize, truncated: &mut bool) -> String {
     }
 }
 
-fn to_inbox(m: GraphMessage) -> InboxMessage {
+fn to_inbox(m: GraphMessage, folder: &str) -> InboxMessage {
     let mut truncated = false;
     let (address, name) = m
         .from
@@ -1021,6 +1023,12 @@ fn to_inbox(m: GraphMessage) -> InboxMessage {
         headers,
         in_reply_to,
         references,
+        folder: if folder == "junkemail" {
+            "junk"
+        } else {
+            "inbox"
+        }
+        .to_string(),
         truncated,
     }
 }
@@ -1146,7 +1154,12 @@ async fn list_folder(
         if page.value.len() > room {
             more = true;
         }
-        messages.extend(page.value.into_iter().take(room).map(to_inbox));
+        messages.extend(
+            page.value
+                .into_iter()
+                .take(room)
+                .map(|m| to_inbox(m, folder)),
+        );
         if let Some(link) = page.next_link.filter(|l| !l.is_empty()) {
             if messages.len() >= max {
                 more = true;
@@ -2866,6 +2879,9 @@ mod tests {
             .unwrap();
         let ids: Vec<&str> = out.messages.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["i1", "j1", "shared"]);
+        // Each message carries its folder; a duplicate keeps the Inbox copy.
+        let folders: Vec<&str> = out.messages.iter().map(|m| m.folder.as_str()).collect();
+        assert_eq!(folders, ["inbox", "junk", "inbox"]);
         assert!(!out.more);
         assert_eq!(f.count("/v1.0/me/mailFolders/junkemail/messages"), 1);
         for r in f.reqs.lock().unwrap().iter().filter(|r| r.path != "/token") {

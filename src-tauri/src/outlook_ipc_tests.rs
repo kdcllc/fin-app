@@ -260,6 +260,7 @@ fn the_list_result_serializes_to_the_fixture_result() {
                 .collect(),
             in_reply_to: m["inReplyTo"].as_str().map(Into::into),
             references: m["references"].as_str().map(Into::into),
+            folder: m["folder"].as_str().unwrap().into(),
             truncated: m["truncated"].as_bool().unwrap(),
         }],
         more: fx["commands"]["outlook_list_messages"]["result"]["more"]

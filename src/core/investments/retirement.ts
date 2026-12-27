@@ -562,7 +562,7 @@ export async function contributionProgress(
     }
     if (catchUp.ifEligible !== null && def.catchUp !== null) {
       notes.push(
-        `Add ${fmt(catchUp.ifEligible)} if you are ${def.catchUp.minAge} or older (set your birth year in Investments settings (Retirement section)).`,
+        `Add ${fmt(catchUp.ifEligible)} if you are ${def.catchUp.minAge} or older (set your birth year in Investments settings, Retirement section).`,
       );
     }
     const limit = base + (catchUp.cents ?? 0);

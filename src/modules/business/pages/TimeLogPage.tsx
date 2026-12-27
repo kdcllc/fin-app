@@ -582,13 +582,15 @@ export function TimeLogPage({ repos, onOpenPage }: BusinessPageProps) {
               ))}
             </Select>
           </Field>
-          {billCustomer !== "" && billCount === null && billError === null && (
-            <p role="status">Counting unbilled entries…</p>
-          )}
-          {billCount === 0 && <p>Nothing unbilled for this customer.</p>}
-          {billCount !== null && billCount > 0 && (
-            <p>{billCount} unbilled entries will be billed.</p>
-          )}
+          <p role="status">
+            {billCustomer !== "" && billCount === null && billError === null
+              ? "Counting unbilled entries…"
+              : billCount === 0
+                ? "Nothing unbilled for this customer."
+                : billCount !== null && billCount > 0
+                  ? `${billCount} unbilled entries will be billed.`
+                  : ""}
+          </p>
           {billError !== null && <InlineAlert tone="error">{billError}</InlineAlert>}
         </div>
       </Dialog>

@@ -351,6 +351,8 @@ describe("retirement operations", () => {
       expect(g.catchUpIfEligibleCents).toBe(710_000);
       expect(g.limitCents).toBe(2_000_000);
       expect(g.message).toContain("if you are 50 or older");
+      expect(g.message).toContain("Investments settings, Retirement section)."); // N20: no nested brackets
+      expect(g.message).not.toContain("section))");
     });
 
     it("keeps 457(b), HSA, SEP and per-account additions in their own groups", async () => {

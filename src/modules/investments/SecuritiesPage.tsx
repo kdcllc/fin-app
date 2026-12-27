@@ -104,24 +104,26 @@ function QuoteFields({
           ))}
         </Select>
       </Field>
-      <Field label="Quote symbol" error={problem ?? undefined}>
-        {kind === "metal" ? (
-          <Select value={quote} onChange={(e) => onQuote(e.target.value)}>
-            {METAL_QUOTE_SYMBOLS.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </Select>
-        ) : (
-          <TextInput
-            autoComplete="off"
-            spellCheck={false}
-            value={quote}
-            onChange={(e) => onQuote(e.target.value)}
-          />
-        )}
-      </Field>
+      {!manualOnly && (
+        <Field label="Quote symbol" error={problem ?? undefined}>
+          {kind === "metal" ? (
+            <Select value={quote} onChange={(e) => onQuote(e.target.value)}>
+              {METAL_QUOTE_SYMBOLS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <TextInput
+              autoComplete="off"
+              spellCheck={false}
+              value={quote}
+              onChange={(e) => onQuote(e.target.value)}
+            />
+          )}
+        </Field>
+      )}
     </>
   );
 }
@@ -320,7 +322,9 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                   <th scope="col" className="investments-num">
                     Latest price
                   </th>
-                  <th scope="col">As of</th>
+                  <th scope="col" className="investments-asof">
+                    As of
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -344,7 +348,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
                         ? formatScaled(latest.get(c.id)!.price, c.price_scale, 2)
                         : "—"}
                     </td>
-                    <td>{asOfText(latest.get(c.id) ?? null)}</td>
+                    <td className="investments-asof">{asOfText(latest.get(c.id) ?? null)}</td>
                   </tr>
                 ))}
               </tbody>

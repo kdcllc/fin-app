@@ -201,7 +201,7 @@ describe("combined deposits from every entry point", () => {
 
     expect(await screen.findByText("Deposit linked.")).toBeTruthy();
     const payments = await screen.findByRole("list", { name: "Payments" });
-    expect(within(payments).getByText(/Deposit 2026-01-20/)).toBeTruthy();
+    expect(within(payments).getByText(/Deposit Tuesday, January 20, 2026/)).toBeTruthy();
     expect(await balanceOf(first.id)).toBe(0);
     expect(await balanceOf(second.id)).toBe(0);
   });

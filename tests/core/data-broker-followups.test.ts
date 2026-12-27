@@ -200,6 +200,27 @@ describe("follow-ups: closed and model-decided", () => {
       false,
     );
   });
+  it("Confirm done closes the letter: no follow-up is due, decided_by stays model", async () => {
+    await setUp(3);
+    const first = (await t.repos.privacyLetters.list())[0];
+    await replyBy(first.id, "model");
+    const [r] = await t.repos.privacyReplies.forLetter(first.id);
+    // Plain Mark handled does not cancel.
+    await t.repos.privacyReplies.markHandled(r.id, "2026-04-01T00:00:00Z");
+    expect((await dueFollowups(t.repos, LATER())).some((d) => d.direct.id === first.id)).toBe(true);
+    await t.repos.privacyLetters.close(first.id, "2026-04-02T00:00:00Z");
+    expect((await dueFollowups(t.repos, LATER())).some((d) => d.direct.id === first.id)).toBe(
+      false,
+    );
+    const after = (await t.repos.privacyLetters.list()).find((l) => l.id === first.id)!;
+    expect(after.closed_at).toBe("2026-04-02T00:00:00Z");
+    expect((await t.repos.privacyReplies.forLetter(first.id))[0].decided_by).toBe("model");
+    // Closing again keeps the first time.
+    await t.repos.privacyLetters.close(first.id, "2026-05-01T00:00:00Z");
+    expect((await t.repos.privacyLetters.list()).find((l) => l.id === first.id)!.closed_at).toBe(
+      "2026-04-02T00:00:00Z",
+    );
+  });
   it("skips a letter with closed_at set", async () => {
     await setUp(3);
     const first = (await t.repos.privacyLetters.list())[0];

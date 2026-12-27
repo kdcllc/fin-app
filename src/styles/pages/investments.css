@@ -49,6 +49,11 @@
 .investments-table .investments-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.investments-table .investments-asof {
+  white-space: nowrap;
 }
 
 .investments-row--selected {

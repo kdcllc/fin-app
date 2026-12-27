@@ -32,6 +32,8 @@ export interface InboxMessage {
   inReplyTo?: string | null;
   /** `References` header value: the thread's Message-IDs. */
   references?: string | null;
+  /** Which folder the mail was read from; absent counts as the Inbox. */
+  folder?: "inbox" | "junk";
   truncated: boolean;
 }
 
@@ -56,6 +58,8 @@ export const MODEL_TIMEOUT_MS = 30_000;
  * spent, the remaining replies are sorted by the rules only and the report says so.
  */
 export const MODEL_BUDGET_MS = 300_000;
+/** At most this many replies go to the model in one check; the rest stay "Needs review". */
+export const MAX_MODEL_REPLIES = 20;
 
 // --- text helpers -----------------------------------------------------------------------
 
@@ -1248,6 +1252,10 @@ export interface CheckReport {
   modelFailed: number;
   /** The per-check model time budget ran out: later replies were sorted by the rules only. */
   modelBudgetSpent: boolean;
+  /** Replies the rules could not sort that were not sent to the model because the count cap was reached. */
+  modelCapped: number;
+  /** Message keys of the replies stored by this check that were found in the Junk folder. */
+  foundInJunk: string[];
 }
 
 /** Test hooks for `checkReplies`. */
@@ -1300,6 +1308,8 @@ export async function checkReplies(
       modelCalls: 0,
       modelFailed: 0,
       modelBudgetSpent: false,
+      modelCapped: 0,
+      foundInJunk: [],
     };
     let newest: string | null = null;
     for (const m of messages) {
@@ -1329,13 +1339,16 @@ export async function checkReplies(
         category = byRules;
         decidedBy = "rules";
       } else {
+        const full = model !== null && report.modelCalls >= MAX_MODEL_REPLIES;
         const spent = model !== null && modelSpentMs >= budget;
-        if (spent) report.modelBudgetSpent = true;
+        if (full) report.modelCapped += 1;
+        else if (spent) report.modelBudgetSpent = true;
         const began = clock();
-        const verdict = await modelCategory(spent ? null : model, text, m.subject);
-        if (!spent) modelSpentMs += Math.max(0, clock() - began);
+        const skipModel = spent || full;
+        const verdict = await modelCategory(skipModel ? null : model, text, m.subject);
+        if (!skipModel) modelSpentMs += Math.max(0, clock() - began);
         ({ category, decided_by: decidedBy } = verdict);
-        if (model !== null && !spent) report.modelCalls += 1;
+        if (model !== null && !skipModel) report.modelCalls += 1;
         if (verdict.failed === true) report.modelFailed += 1;
       }
       const link =
@@ -1365,6 +1378,7 @@ export async function checkReplies(
         continue;
       }
       report.added += 1;
+      if (m.folder === "junk") report.foundInJunk.push(key);
       if (category === "needs_review") report.needsReview += 1;
     }
     if (newest !== null) await repos.privacySettings.setRepliesCheckedAt(newest);

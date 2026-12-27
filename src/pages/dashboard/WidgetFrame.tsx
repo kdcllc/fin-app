@@ -3,7 +3,7 @@
  * drop on the left half puts it before this widget, on the right half after it), or Move left /
  * right / up / down (keyboard and touch), Wider / Narrower and Hide.
  */
-import { Fragment, type DragEvent, type ReactNode, useLayoutEffect, useRef } from "react";
+import { type DragEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -24,9 +24,18 @@ const MOVES: Array<{ direction: MoveDirection; icon: ReactNode }> = [
   { direction: "down", icon: <ArrowDown size={16} /> },
 ];
 
-/** Which half of the widget a pointer is over: the left half is "before", the right "after". */
+/** The grid is one column wide (the same breakpoint as dashboard.css), so widgets stack. */
+function isSingleColumn(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(max-width: 960px)").matches;
+}
+
+/**
+ * Which half of the widget a pointer is over: the left half is "before", the right "after". In the
+ * single-column view widgets stack, so the top half is "before" and the bottom half "after".
+ */
 function sideOf(e: DragEvent): DropSide {
   const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  if (isSingleColumn()) return e.clientY < box.top + box.height / 2 ? "before" : "after";
   return e.clientX < box.left + box.width / 2 ? "before" : "after";
 }
 
@@ -37,6 +46,8 @@ export interface WidgetFrameProps {
   index: number;
   count: number;
   customizing: boolean;
+  /** The dashboard's data is still loading: an empty body shows a small placeholder. */
+  loading?: boolean;
   /** This widget is the current drop target, and on which side the dragged one would land. */
   dropSide: DropSide | null;
   /** Why each move is not possible (null = possible). */
@@ -57,6 +68,7 @@ export function WidgetFrame({
   index,
   count,
   customizing,
+  loading = false,
   dropSide,
   blocked,
   onMove,
@@ -96,6 +108,7 @@ export function WidgetFrame({
       ref={frameRef}
       className={customizing ? "dash-widget dash-widget--editing" : "dash-widget"}
       data-size={item.size}
+      data-loading={loading || undefined}
       data-widget={item.id}
       data-drop-side={(customizing && dropSide) || undefined}
       role={customizing ? "group" : undefined}
@@ -135,29 +148,19 @@ export function WidgetFrame({
           {MOVES.map(({ direction, icon }) => {
             const reason = blocked[direction];
             const name = `Move ${label} ${direction}`;
-            const reasonId = `dash-move-${item.id}-${direction}-why`.replace(/[^\w-]/g, "-");
             return (
-              <Fragment key={direction}>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="ui-icon-button"
-                  icon={icon}
-                  aria-label={name}
-                  title={reason === null ? name : `${name}: ${reason}`}
-                  data-move={direction}
-                  aria-disabled={reason !== null ? "true" : undefined}
-                  aria-describedby={reason !== null ? reasonId : undefined}
-                  onClick={() => {
-                    if (reason === null) onMove(direction);
-                  }}
-                />
-                {reason !== null ? (
-                  <span id={reasonId} className="ui-visually-hidden">
-                    {reason}
-                  </span>
-                ) : null}
-              </Fragment>
+              <Button
+                key={direction}
+                size="sm"
+                variant="ghost"
+                className="ui-icon-button"
+                icon={icon}
+                aria-label={name}
+                title={reason === null ? name : `${name}: ${reason}`}
+                data-move={direction}
+                disabledReason={reason}
+                onClick={() => onMove(direction)}
+              />
             );
           })}
           <IconButton
@@ -178,6 +181,10 @@ export function WidgetFrame({
       <div ref={bodyRef} className="dash-widget__body" inert={customizing || undefined}>
         {children}
       </div>
+      {/* Shown by CSS only while the body is empty and the data loads (never when it has nothing). */}
+      <p className="dash-widget__loading" aria-hidden="true">
+        Loading…
+      </p>
     </div>
   );
 }

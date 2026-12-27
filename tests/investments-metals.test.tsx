@@ -637,3 +637,38 @@ describe("Metals page: Products card actions (record purchase, check price)", ()
     );
   });
 });
+
+describe("Metals page: price precision", () => {
+  it("shows a whole-cent spot through Money and a sub-cent price exactly", async () => {
+    const { place } = await stocked();
+    const own = await createMetalProduct(
+      t.repos,
+      silver({ name: "Sample tiny token", form: "coin", valueBy: "price" }),
+    );
+    await recordMetalBuy(t.repos, {
+      date: "2025-01-12",
+      locationId: place.account.id,
+      commodityId: own.commodity.id,
+      quantity: 1,
+      costCents: 1,
+    });
+    await t.repos.prices.upsert({
+      commodity_id: own.commodity.id,
+      date: "2025-01-12",
+      price: 4_000,
+      source: "manual",
+    });
+    await setSpotPrice(t.repos, "gold", { date: "2025-01-10", price: 1_234_500 });
+    render(<MetalsPage {...pageProps()} />);
+    const spots = await screen.findByRole("table", { name: "Spot prices" });
+    // Whole cents: formatted by <Money> (its class marks the wiring).
+    const whole = await within(spots).findByText("$25.00");
+    expect(whole.className).toContain("ui-money");
+    // $1.2345 keeps its fraction of a cent.
+    expect(within(spots).getByText("$1.2345")).toBeTruthy();
+    const holdings = await screen.findByRole("table", { name: "Holdings at Sample Safe" });
+    const row = within(holdings).getByText("Sample tiny token").closest("tr")!;
+    const yourPrice = row.querySelectorAll("td")[4];
+    expect(yourPrice.textContent).toMatch(/^\$0\.004/);
+  });
+});

@@ -1,6 +1,7 @@
 /** What the Ask page shows before the first message: example questions, or what is missing. */
 import { Button } from "../../components";
 import { EXAMPLE_QUESTIONS } from "./chat-view";
+import { combineExampleHints } from "./example-hints";
 import { helpTopic, type HelpTopicId } from "../../help";
 import type { ModuleAssistant } from "../../modules/types";
 
@@ -26,6 +27,10 @@ export function ChatWelcome({
   /** The sentence that says the assistant needs setting up; shown once, here. */
   setupNotice: string;
 }) {
+  const hintText = combineExampleHints(
+    available.map((a) => a.exampleHint),
+    EXAMPLE_QUESTIONS,
+  );
   const topicButton = (id: HelpTopicId, label = helpTopic(id).title, quiet = false) => (
     <Button
       key={id}
@@ -77,9 +82,7 @@ export function ChatWelcome({
                   </Button>
                 ))}
               </div>
-              {available.length > 0 && (
-                <p className="chat-muted">{available.map((a) => a.exampleHint).join(" ")}</p>
-              )}
+              {hintText !== "" && <p className="chat-muted">{hintText}</p>}
             </>
           )}
         </>

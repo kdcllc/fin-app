@@ -52,6 +52,7 @@
             "headers": [{ "name": "Authentication-Results", "value": "spf=pass dkim=pass" }],
             "inReplyTo": null,
             "references": null,
+            "folder": "junk",
             "truncated": false
           }
         ],

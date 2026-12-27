@@ -60,6 +60,7 @@ export {
 export {
   authenticated as replyAuthenticated,
   checkReplies,
+  MAX_MODEL_REPLIES,
   collectLinks,
   confirmLink,
   identifyBroker,
@@ -119,6 +120,9 @@ export {
 } from "./data-broker-catalog";
 export {
   applyCatalogRefresh,
+  applyCatalogRefreshDetailed,
+  type CatalogApplyResult,
+  type CatalogApplySkip,
   CATALOG_SOURCE_URL,
   CatalogRefreshError,
   planCatalogRefresh,

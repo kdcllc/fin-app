@@ -1,21 +1,37 @@
 /**
- * Review of a broker catalog refresh: every proposed change with a checkbox, and everything the
- * upstream list held that was not imported. Upstream values are shown as plain text only (never
- * links, never HTML). Nothing is written until Apply.
+ * Review of a broker catalog refresh, built for hundreds of rows: a sticky header (counts per kind
+ * as filter chips, a search box, Select all shown / Clear, a live "N of M selected" count), rows
+ * grouped by kind and collapsible, and a footer that stays put while the list scrolls. Upstream
+ * values are shown as plain text only (never links, never HTML). Nothing is written until Apply.
+ *
+ * Skipped rows (upstream rows the catalog could not take) are listed with their reason and cannot
+ * be selected; "M" in "N of M selected" counts only rows that can be.
  */
-import { useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button, Checkbox, Dialog } from "../../components";
 import type { CatalogChange, CatalogContact, CatalogRefreshPlan } from "../../core";
 import { outcomeReasonText } from "./labels";
 
 type Kind = CatalogChange["kind"];
+type GroupKind = Kind | "skipped";
 
-const SECTIONS: readonly { kind: Kind; title: string; bulk: boolean }[] = [
-  { kind: "added", title: "Added", bulk: true },
-  { kind: "reactivated", title: "Registered again", bulk: true },
-  { kind: "removed", title: "No longer registered", bulk: true },
-  { kind: "changed", title: "Contact changed", bulk: false },
+const GROUPS: readonly { kind: GroupKind; title: string; chip: string }[] = [
+  { kind: "added", title: "Added", chip: "Added" },
+  { kind: "reactivated", title: "Registered again", chip: "Registered again" },
+  { kind: "removed", title: "No longer registered", chip: "Removed" },
+  { kind: "changed", title: "Contact changed", chip: "Changed" },
+  { kind: "skipped", title: "Skipped", chip: "Skipped" },
 ];
+
+/** How long typing pauses before the list is filtered. */
+const SEARCH_DELAY_MS = 200;
+
+/** Full state names, so the search finds "oregon" as well as "OR". */
+const STATE_NAMES: Record<NonNullable<CatalogChange["state"]>, string> = {
+  CA: "California",
+  OR: "Oregon",
+  TX: "Texas",
+};
 
 const val = (v: string | null): string => v ?? "none";
 
@@ -36,6 +52,89 @@ function contactLines(before: CatalogContact | null, after: CatalogContact | nul
   return out;
 }
 
+/** One row of the list, selectable or (skipped) informational. */
+interface Row {
+  readonly id: string;
+  readonly kind: GroupKind;
+  readonly name: string;
+  /** Where the broker lives (site, or the id when the site is not known), for the search. */
+  readonly where: string;
+  /** State registry code (CA/OR/TX) when known. */
+  readonly state: string | null;
+  readonly lines: readonly string[];
+  readonly offDomain: boolean;
+  readonly searchText: string;
+}
+
+function rowsOf(plan: CatalogRefreshPlan): Row[] {
+  const rows: Row[] = plan.changes.map((c) => {
+    const lines = contactLines(c.before, c.after);
+    const where = c.broker?.domain ?? c.broker_id;
+    return {
+      id: c.broker_id,
+      kind: c.kind,
+      name: c.name,
+      where,
+      state: c.state ?? null,
+      lines,
+      offDomain: c.mailbox_off_domain,
+      searchText: `${c.name} ${where} ${c.broker_id} ${
+        c.state ? `${c.state} ${STATE_NAMES[c.state]} ` : ""
+      }${lines.join(" ")}`.toLowerCase(),
+    };
+  });
+  for (const o of plan.outcomes) {
+    if (o.outcome !== "skipped") continue;
+    const reason = outcomeReasonText(o.reason);
+    rows.push({
+      id: `skipped:${o.upstream_id}`,
+      kind: "skipped",
+      name: o.name,
+      where: o.upstream_id,
+      state: null,
+      lines: reason === "" ? [] : [`Skipped: ${reason}`],
+      offDomain: false,
+      searchText: `${o.name} ${o.upstream_id} ${reason}`.toLowerCase(),
+    });
+  }
+  return rows;
+}
+
+const RowItem = memo(function RowItem({
+  row,
+  checked,
+  onToggle,
+}: {
+  row: Row;
+  checked: boolean;
+  onToggle: (id: string, on: boolean) => void;
+}) {
+  return (
+    <li className="catalog-refresh__row" data-kind={row.kind}>
+      {row.kind === "skipped" ? (
+        <div className="catalog-refresh__skipped-name">{row.name}</div>
+      ) : (
+        <Checkbox
+          label={row.name}
+          checked={checked}
+          onChange={(e) => onToggle(row.id, e.target.checked)}
+        />
+      )}
+      <div className="catalog-refresh__detail">
+        {row.kind !== "skipped" && (
+          <div className="catalog-refresh__where">
+            {row.state === null ? row.where : `${row.where} · ${row.state}`}
+          </div>
+        )}
+        {row.lines.map((line) => (
+          <div key={line}>{line}</div>
+        ))}
+        {row.offDomain && <div className="catalog-refresh__warn">Mailbox on another domain</div>}
+      </div>
+    </li>
+  );
+});
+
 export interface CatalogRefreshDialogProps {
   plan: CatalogRefreshPlan;
   busy: boolean;
@@ -44,32 +143,74 @@ export interface CatalogRefreshDialogProps {
 }
 
 export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRefreshDialogProps) {
+  const rows = useMemo(() => rowsOf(plan), [plan]);
+  const selectableTotal = plan.changes.length;
   const [selected, setSelected] = useState<ReadonlySet<string>>(
     () => new Set(plan.changes.filter((c) => c.default_selected).map((c) => c.broker_id)),
   );
-  const toggle = (id: string, on: boolean) =>
+  const [text, setText] = useState("");
+  const [query, setQuery] = useState("");
+  const [kinds, setKinds] = useState<ReadonlySet<GroupKind>>(new Set());
+  const [collapsed, setCollapsed] = useState<ReadonlySet<GroupKind>>(new Set());
+  const searchId = useId();
+  const groupId = useId();
+
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(text.trim().toLowerCase()), SEARCH_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [text]);
+
+  const toggle = useCallback((id: string, on: boolean) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (on) next.add(id);
       else next.delete(id);
       return next;
     });
-  const setKind = (kind: Kind, on: boolean) =>
+  }, []);
+
+  // Rows matching the search; the chips then narrow by kind.
+  const matching = useMemo(
+    () => (query === "" ? rows : rows.filter((r) => r.searchText.includes(query))),
+    [rows, query],
+  );
+  const countOf = (kind: GroupKind) => matching.filter((r) => r.kind === kind).length;
+  const shown = useMemo(
+    () => (kinds.size === 0 ? matching : matching.filter((r) => kinds.has(r.kind))),
+    [matching, kinds],
+  );
+  const shownSelectable = shown.filter((r) => r.kind !== "skipped");
+
+  const filtering = query !== "" || kinds.size > 0;
+  const clearFilter = () => {
+    setText("");
+    setQuery("");
+    setKinds(new Set());
+  };
+  const toggleKind = (kind: GroupKind) =>
+    setKinds((prev) => {
+      const next = new Set(prev);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+  const toggleCollapsed = (kind: GroupKind) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+  const selectShown = () =>
     setSelected((prev) => {
       const next = new Set(prev);
-      for (const c of plan.changes) {
-        if (c.kind !== kind) continue;
-        if (on) next.add(c.broker_id);
-        else next.delete(c.broker_id);
-      }
+      for (const r of shownSelectable) next.add(r.id);
       return next;
     });
 
   const n = selected.size;
-  const notImported = plan.outcomes.filter(
-    (o) => o.outcome === "merged" || o.outcome === "skipped",
-  );
-  const upToDate = plan.changes.length === 0;
+  const merged = plan.outcomes.filter((o) => o.outcome === "merged");
+  const upToDate = plan.changes.length === 0 && rows.length === 0;
 
   const footer = upToDate ? (
     <Button variant="primary" onClick={onClose}>
@@ -80,8 +221,13 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
       <Button variant="secondary" onClick={onClose} disabled={busy}>
         Cancel
       </Button>
-      <Button variant="primary" disabled={n === 0 || busy} onClick={() => onApply(selected)}>
-        {`Apply ${n} ${n === 1 ? "change" : "changes"}`}
+      <Button
+        variant="primary"
+        loading={busy}
+        disabledReason={n === 0 && !busy ? "Select at least one change to apply." : null}
+        onClick={() => onApply(selected)}
+      >
+        {busy ? "Applying…" : `Apply ${n} ${n === 1 ? "change" : "changes"}`}
       </Button>
     </>
   );
@@ -95,39 +241,106 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
       className="catalog-refresh-dialog"
     >
       {upToDate && <p>The catalog is up to date.</p>}
-      {SECTIONS.map(({ kind, title, bulk }) => {
-        const rows = plan.changes.filter((c) => c.kind === kind);
-        if (rows.length === 0) return null;
+      {!upToDate && (
+        <div className="catalog-refresh__header">
+          <div className="catalog-refresh__chips" role="group" aria-label="Show change kinds">
+            {GROUPS.map(({ kind, chip }) => {
+              const count = countOf(kind);
+              const total = rows.filter((r) => r.kind === kind).length;
+              if (total === 0) return null;
+              const on = kinds.has(kind);
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  className="catalog-refresh__chip"
+                  aria-pressed={on}
+                  onClick={() => toggleKind(kind)}
+                >
+                  {`${chip} `}
+                  <span className="catalog-refresh__chip-count">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="catalog-refresh__tools">
+            <div className="catalog-refresh__search">
+              <label htmlFor={searchId} className="ui-visually-hidden">
+                Search brokers by name, site or mailbox
+              </label>
+              <input
+                id={searchId}
+                type="search"
+                className="ui-input"
+                name="catalog-search"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Search by name, site or mailbox…"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+              />
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabledReason={
+                shownSelectable.length === 0 ? "No selectable brokers are shown." : null
+              }
+              onClick={selectShown}
+            >
+              Select all shown
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabledReason={n === 0 ? "Nothing is selected." : null}
+              onClick={() => setSelected(new Set())}
+            >
+              Clear selection
+            </Button>
+          </div>
+          <p className="catalog-refresh__count" role="status" aria-live="polite">
+            {`${n} of ${selectableTotal} selected`}
+          </p>
+        </div>
+      )}
+      {!upToDate && shown.length === 0 && (
+        <div className="catalog-refresh__empty">
+          <p>
+            {query !== ""
+              ? `No brokers match “${text.trim()}”.`
+              : "No brokers in the chosen kinds."}{" "}
+            Try a shorter name or another site.
+          </p>
+          {filtering && (
+            <Button variant="secondary" size="sm" onClick={clearFilter}>
+              Clear filter
+            </Button>
+          )}
+        </div>
+      )}
+      {GROUPS.map(({ kind, title }) => {
+        const inGroup = shown.filter((r) => r.kind === kind);
+        if (inGroup.length === 0) return null;
+        const open = !collapsed.has(kind);
+        const listId = `${groupId}-${kind}`;
         return (
           <section key={kind} className="catalog-refresh__section" aria-label={title}>
-            <h3>{`${title} (${rows.length})`}</h3>
-            {bulk && (
-              <div className="catalog-refresh__bulk">
-                <Button variant="secondary" onClick={() => setKind(kind, true)}>
-                  {`Select all: ${title}`}
-                </Button>
-                <Button variant="secondary" onClick={() => setKind(kind, false)}>
-                  {`Select none: ${title}`}
-                </Button>
-              </div>
-            )}
-            <ul className="catalog-refresh__list">
-              {rows.map((c) => (
-                <li key={c.broker_id} className="catalog-refresh__row">
-                  <Checkbox
-                    label={c.name}
-                    checked={selected.has(c.broker_id)}
-                    onChange={(e) => toggle(c.broker_id, e.target.checked)}
-                  />
-                  <div className="catalog-refresh__detail">
-                    {contactLines(c.before, c.after).map((line) => (
-                      <div key={line}>{line}</div>
-                    ))}
-                    {c.mailbox_off_domain && (
-                      <div className="catalog-refresh__warn">Mailbox on another domain</div>
-                    )}
-                  </div>
-                </li>
+            <h3>
+              <button
+                type="button"
+                className="catalog-refresh__group-toggle"
+                aria-expanded={open}
+                aria-controls={listId}
+                onClick={() => toggleCollapsed(kind)}
+              >
+                <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+                {`${title} (${inGroup.length})`}
+              </button>
+            </h3>
+            <ul id={listId} className="catalog-refresh__list" hidden={!open}>
+              {inGroup.map((r) => (
+                <RowItem key={r.id} row={r} checked={selected.has(r.id)} onToggle={toggle} />
               ))}
             </ul>
           </section>
@@ -140,14 +353,12 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
         {`${plan.counts.unchanged} unchanged, ${plan.counts.merged} merged into another row, ${plan.counts.skipped} skipped.`}
       </p>
       <details className="catalog-refresh__not-imported">
-        <summary>{`Not imported (${notImported.length + plan.counts.not_registry})`}</summary>
-        {notImported.length > 0 && (
+        <summary>{`Not imported (${merged.length + plan.counts.not_registry})`}</summary>
+        {merged.length > 0 && (
           <ul>
-            {notImported.map((o) => (
+            {merged.map((o) => (
               <li key={o.upstream_id}>
-                {`${o.name}: ${o.outcome === "merged" ? "merged" : "skipped"}${
-                  o.reason ? ` (${outcomeReasonText(o.reason)})` : ""
-                }`}
+                {`${o.name}: merged${o.reason ? ` (${outcomeReasonText(o.reason)})` : ""}`}
               </li>
             ))}
           </ul>

@@ -6,7 +6,8 @@
 # What it does, all inside one fresh temp dir it creates (mktemp -d):
 #   1. Starts a private Xvfb display and isolated HOME / XDG_* dirs.
 #   2. Launches the real app once so the app itself creates and migrates the book, then stops it.
-#   3. Seeds the book through the core layer (seed.ts: accounts, ~3 months of transactions,
+#   3. Installs the Business, Investments and Data brokers modules (a new book is core-only), then
+#      seeds the book through the core layer (seed.ts: accounts, ~3 months of transactions,
 #      a split, check numbers, a finished and an in-progress reconciliation, a CSV statement
 #      import, a business with purpose-sorted categories, customers and invoices in mixed
 #      states, and one saved Ask chat). Integer cents throughout.
@@ -45,7 +46,7 @@ while [ $# -gt 0 ]; do
     --book=*) BOOK_ARG="${1#--book=}"; shift ;;
     --rebuild) REBUILD=1; shift ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+    -h|--help) sed -n "2,34p" "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done

@@ -139,7 +139,7 @@ beforeEach(async () => {
     deduplicated: false,
     specSha256: null,
   });
-  t = openTestDb();
+  t = openTestDb({ newBook: true, modules: ["business"] });
   repos = t.repos;
   biz = await createBusiness(repos, { name: "Acme Studio", payment_terms_days: 30 });
   alpha = await createCustomer(repos, {
@@ -373,6 +373,34 @@ describe("review dialog, not connected", () => {
   });
 });
 
+describe("mail-program mode marks the files shown (TSD-1)", () => {
+  it("Show file then Open in mail program marks the generated PDF emailed", async () => {
+    const inv = await issued(10000);
+    await openDetail(inv.id);
+    const { user, dlg } = await review("Send");
+    await user.click(dlg.getByRole("button", { name: "Show file" }));
+    await waitFor(() => expect(h.opener.revealItemInDir).toHaveBeenCalledWith(PDF));
+    await user.click(dlg.getByRole("button", { name: "Open in mail program" }));
+    await screen.findByText(/Email opened/);
+    const docs = (await getInvoiceDetail(repos, inv.id))!.documents.filter(
+      (d) => d.archived_path === PDF,
+    );
+    expect(docs.length).toBeGreaterThan(0);
+    expect(docs.every((d) => d.emailed_at !== null)).toBe(true);
+    expect(screen.queryByText(/could not be marked/)).toBeNull();
+  });
+
+  it("without Show file nothing was prepared, so no file is marked", async () => {
+    const inv = await issued(10000);
+    await openDetail(inv.id);
+    const { user, dlg } = await review("Send");
+    await user.click(dlg.getByRole("button", { name: "Open in mail program" }));
+    await screen.findByText(/Email opened/);
+    const docs = (await getInvoiceDetail(repos, inv.id))!.documents;
+    expect(docs.every((d) => d.emailed_at === null)).toBe(true);
+  });
+});
+
 describe("review dialog on Customers", () => {
   it("emails the statement with its PDF and marks nothing", async () => {
     connect();
@@ -407,5 +435,10 @@ describe("review dialog on Customers", () => {
     const map = await lastReminderByInvoice(repos, [a.id, b.id]);
     expect([...map.keys()].sort()).toEqual([a.id, b.id].sort());
     expect(await listReminders(repos, a.id)).toHaveLength(1);
+    // TSD-7: this page passes its repositories, so the attached files are marked without a warning
+    const docs = (await getInvoiceDetail(repos, a.id))!.documents;
+    expect(docs.length).toBeGreaterThan(0);
+    expect(docs.every((d) => d.emailed_at !== null)).toBe(true);
+    expect(screen.queryByText(/could not be marked/)).toBeNull();
   });
 });

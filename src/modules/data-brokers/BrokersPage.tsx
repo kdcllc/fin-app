@@ -10,7 +10,7 @@ import {
   TextInput,
 } from "../../components";
 import {
-  applyCatalogRefresh,
+  applyCatalogRefreshDetailed,
   brokersOff,
   defaultOffIds,
   refreshCatalog,
@@ -22,7 +22,14 @@ import {
 import { fetchCatalog } from "./ipc";
 import type { ModulePageProps } from "../types";
 import { CatalogRefreshDialog } from "./CatalogRefreshDialog";
-import { errorText, refreshErrorText, reloadCatalog, useActiveCatalog } from "./labels";
+import {
+  dateText,
+  errorText,
+  outcomeReasonText,
+  refreshErrorText,
+  reloadCatalog,
+  useActiveCatalog,
+} from "./labels";
 
 const TIER_LABELS = {
   people_search: "People search",
@@ -115,12 +122,19 @@ export function BrokersPage({ repos }: ModulePageProps) {
     setApplying(true);
     setError(null);
     try {
-      const record = await applyCatalogRefresh(repos, plan, ids, new Date());
+      const { record, skipped } = await applyCatalogRefreshDetailed(repos, plan, ids, new Date());
       await reloadCatalog(repos);
       setLast(record);
       setPlan(null);
+      const left =
+        skipped.length === 0
+          ? ""
+          : ` Skipped ${skipped.length}: ${skipped
+              .slice(0, 5)
+              .map((x) => `${x.name} (${outcomeReasonText(x.reason)})`)
+              .join("; ")}${skipped.length > 5 ? "; …" : ""}.`;
       setNotice(
-        `Catalog updated: ${record.added} added, ${record.reactivated} registered again, ${record.removed} no longer registered, ${record.changed} changed.`,
+        `Catalog updated: ${record.added} added, ${record.reactivated} registered again, ${record.removed} no longer registered, ${record.changed} changed.${left}`,
       );
     } catch (e) {
       setError(errorText(e));
@@ -163,7 +177,7 @@ export function BrokersPage({ repos }: ModulePageProps) {
         <p className="data-brokers-catalog-line">
           {last === null
             ? "Catalog from the app (never refreshed)"
-            : `Catalog updated ${new Date(last.applied_at).toLocaleDateString()}`}
+            : `Catalog updated ${dateText(last.applied_at)}`}
         </p>
         <Button variant="secondary" disabled={checking || applying} onClick={() => void check()}>
           Refresh catalog

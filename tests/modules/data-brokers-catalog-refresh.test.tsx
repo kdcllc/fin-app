@@ -92,10 +92,6 @@ describe("Brokers page catalog refresh", () => {
     expect(box(CHANGED.name).checked).toBe(false);
     expect(within(dialog).getByRole("button", { name: "Apply 2 changes" })).toBeTruthy();
     expect(within(dialog).getByText(/new-contact@/)).toBeTruthy();
-    // Select all/none exists for every section except Contact changed.
-    expect(
-      within(dialog).queryByRole("button", { name: "Select all: Contact changed" }),
-    ).toBeNull();
     // Upstream text is never a link.
     expect(dialog.querySelectorAll("a").length).toBe(0);
     // Non-registry rows are counted, not imported.
@@ -115,7 +111,7 @@ describe("Brokers page catalog refresh", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByText(new RegExp(`of ${TOTAL + 1} brokers are on`))).toBeTruthy();
-    expect(screen.getByText(/^Catalog updated \d/)).toBeTruthy();
+    expect(screen.getByText(/^Catalog updated [A-Z][a-z]+day, /)).toBeTruthy();
     expect(activeCatalog().some((b) => b.id === "newbroker-test")).toBe(true);
     expect(unregisteredIds().has(REMOVED.id)).toBe(false);
     expect((await t.repos.privacyCatalog.lastRefresh())?.added).toBe(1);

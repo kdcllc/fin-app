@@ -90,6 +90,11 @@ export interface PrivacyLettersRepo {
     expectedState: PrivacyLetterState,
     input: PrivacyLetterInput,
   ): Promise<boolean>;
+  /**
+   * Close a letter at `at` (the owner confirmed the broker finished the request): no follow-up is
+   * proposed for it afterwards. Only sets `closed_at`; a letter already closed keeps its time.
+   */
+  close(id: number, at: string): Promise<void>;
 }
 
 const COLUMNS =
@@ -123,6 +128,15 @@ const toLetter = (r: LetterRow): PrivacyLetter => ({ ...r, imported: r.imported 
 
 export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
   return {
+    async close(id, at) {
+      if (!Number.isInteger(id) || id <= 0) throw new ValidationError("id: not a valid letter");
+      if (at.trim() === "") throw new ValidationError("at: must not be empty");
+      await db.execute(
+        "UPDATE privacy_letters SET closed_at = ? WHERE id = ? AND closed_at IS NULL",
+        [at, id],
+      );
+    },
+
     async list() {
       const rows = await db.select<LetterRow>(`SELECT ${COLUMNS} FROM privacy_letters ORDER BY id`);
       return rows.map(toLetter);
