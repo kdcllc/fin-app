@@ -20,6 +20,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
   - Dates read as dates on invoices, Replies, Letters, Sightings and the Dashboard.
   - Placeholders end with "…".
   - The Ask welcome no longer repeats "For example".
+  - The retirement catch-up hint no longer ends with a doubled parenthesis.
   - **Send to me** on the Letters page offers **Connect again** when the sign-in has expired.
 
 ### Notes

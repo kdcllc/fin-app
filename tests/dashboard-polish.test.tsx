@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Dashboard polish: focus after a move (N2), 44 px move buttons (N1), the loading placeholder and
- * single-column drop halves (N3), stretched frames (N16), dates and placeholders (N4, N6).
+ * single-column drop halves (N3), stretched frames (N16); N4/N6 are in dashboard-recurring-setup.test.tsx.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
