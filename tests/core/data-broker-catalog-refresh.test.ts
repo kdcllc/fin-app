@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   activeCatalog,
   applyCatalogRefresh,
+  applyCatalogRefreshDetailed,
   BROKER_CATALOG,
   CatalogRefreshError,
   loadActiveCatalog,
@@ -12,7 +13,11 @@ import {
   type CatalogOverlayRow,
 } from "../../src/core";
 import { identifyBroker } from "../../src/core/privacy/data-broker-replies";
-import { composeReminder, emailBrokersOn, nextLetters } from "../../src/core/privacy/data-broker-queue";
+import {
+  composeReminder,
+  emailBrokersOn,
+  nextLetters,
+} from "../../src/core/privacy/data-broker-queue";
 import type { Broker } from "../../src/core/privacy/data-broker-types";
 import { openTestDb, type TestDb } from "../support/test-db";
 
@@ -420,7 +425,7 @@ describe("applyCatalogRefresh", () => {
     ).toBe(true);
   });
 
-  it("refuses a plan whose merged catalog is invalid and writes nothing", async () => {
+  it("skips an invalid proposed row and writes nothing for it", async () => {
     t = openTestDb();
     const s = slice();
     const p = planCatalogRefresh(sliceBody(s), s.current, new Set(), NOW);
@@ -432,14 +437,16 @@ describe("applyCatalogRefresh", () => {
         c === added ? { ...c, broker: { ...c.broker!, privacy_email: s.chg.privacy_email } } : c,
       ),
     };
-    await expect(
-      applyCatalogRefresh(t.repos, bad, new Set([added.broker_id]), NOW),
-    ).rejects.toThrow(/mail_domain|mailboxes/);
+    const res = await applyCatalogRefreshDetailed(t.repos, bad, new Set([added.broker_id]), NOW);
+    expect(res.skipped).toHaveLength(1);
+    expect(res.skipped[0]).toMatchObject({
+      broker_id: added.broker_id,
+      reason: "invalid_broker",
+    });
     expect(await t.repos.privacyCatalog.list()).toEqual([]);
-    expect(await t.repos.privacyCatalog.lastRefresh()).toBeNull();
   });
 
-  it("refuses to touch a people-search broker even when a plan says so", async () => {
+  it("skips a people-search broker even when a plan says so", async () => {
     t = openTestDb();
     const s = slice();
     const p = planCatalogRefresh(sliceBody(s), s.current, new Set(), NOW);
@@ -458,9 +465,8 @@ describe("applyCatalogRefresh", () => {
         },
       ],
     };
-    await expect(applyCatalogRefresh(t.repos, evil, new Set([s.people.id]), NOW)).rejects.toThrow(
-      /people-search/,
-    );
+    const res = await applyCatalogRefreshDetailed(t.repos, evil, new Set([s.people.id]), NOW);
+    expect(res.skipped).toEqual([{ broker_id: s.people.id, name: "x", reason: "people_search" }]);
     expect(await t.repos.privacyCatalog.list()).toEqual([]);
   });
 

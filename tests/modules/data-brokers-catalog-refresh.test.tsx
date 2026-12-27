@@ -115,7 +115,7 @@ describe("Brokers page catalog refresh", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByText(new RegExp(`of ${TOTAL + 1} brokers are on`))).toBeTruthy();
-    expect(screen.getByText(/^Catalog updated \d/)).toBeTruthy();
+    expect(screen.getByText(/^Catalog updated [A-Z][a-z]+day, /)).toBeTruthy();
     expect(activeCatalog().some((b) => b.id === "newbroker-test")).toBe(true);
     expect(unregisteredIds().has(REMOVED.id)).toBe(false);
     expect((await t.repos.privacyCatalog.lastRefresh())?.added).toBe(1);

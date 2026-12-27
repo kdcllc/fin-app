@@ -106,6 +106,8 @@ export interface OutlookInboxMessage {
   inReplyTo: string | null;
   /** The `References` header value (the thread's Message-IDs), `null` when absent. */
   references: string | null;
+  /** The folder the message was read from. */
+  folder: "inbox" | "junk";
   /** True when the body or a header value was cut to its limit. */
   truncated: boolean;
 }

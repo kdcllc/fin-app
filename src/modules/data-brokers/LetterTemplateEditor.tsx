@@ -30,7 +30,7 @@ import {
   type Repositories,
 } from "../../core";
 import { outlookSend } from "../../outlook";
-import type { ModuleOutlookState } from "./DataBrokersOutlook";
+import type { ModuleOutlookState } from "./module-outlook";
 import { LETTER_PLACEHOLDER_HELP, errorText, useActiveCatalog } from "./labels";
 
 type Target = "subject" | "body";

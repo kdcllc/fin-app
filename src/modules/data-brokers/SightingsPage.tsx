@@ -23,6 +23,7 @@ import {
   CONSENT_LABELS,
   SIGHTING_LABEL_TEXT,
   SIGHTING_STATUS_TEXT,
+  dateText,
   errorText,
   searchErrorText,
   useActiveCatalog,
@@ -45,6 +46,19 @@ const brokerName = (id: string) =>
 const NOT_SEARCHED: Readonly<Record<string, string>> = {
   none: "Not searched: skipped, no consent.",
 };
+
+/** Stable keys for the report rows: the search itself, numbered when the same search repeats. */
+function sentRowKeys(
+  sent: readonly { member_id: number; text: string; domains: number }[],
+): string[] {
+  const seen = new Map<string, number>();
+  return sent.map((q) => {
+    const base = `${q.member_id}:${q.domains}:${q.text}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `${base}#${n}`;
+  });
+}
 
 export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
   useActiveCatalog(repos);
@@ -151,7 +165,7 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
         <p>
           {last === undefined
             ? "Not searched yet."
-            : `Last searched ${last.searched_at.slice(0, 10)}.`}
+            : `Last searched ${dateText(last.searched_at)}.`}
           {last?.error_code ? ` ${searchErrorText(last.error_code)}` : ""}
         </p>
         {brokers.length === 0 && last !== undefined && last.error_code === null && (
@@ -202,8 +216,7 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
               {marked.map((d) => (
                 <li key={d.url} className="data-brokers-row">
                   <div>
-                    {brokerName(d.broker_id)} · {hostOf(d.url)} · marked{" "}
-                    {d.dismissed_at.slice(0, 10)}
+                    {brokerName(d.broker_id)} · {hostOf(d.url)} · marked {dateText(d.dismissed_at)}
                   </div>
                   <Button
                     variant="ghost"
@@ -221,6 +234,7 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
     );
   };
 
+  const sentKeys = report === null ? [] : sentRowKeys(report.sent);
   return (
     <section className="page data-brokers-page">
       <PageHeader
@@ -293,7 +307,7 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
             </thead>
             <tbody>
               {report.sent.map((q, i) => (
-                <tr key={i}>
+                <tr key={sentKeys[i]}>
                   <td>{q.member_name}</td>
                   <td>
                     <code>{q.text}</code>

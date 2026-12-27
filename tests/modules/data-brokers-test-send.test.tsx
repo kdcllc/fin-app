@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   send: vi.fn<
     (clientId: string, connectionId: string, message: Record<string, unknown>) => Promise<void>
   >(),
+  connect: vi.fn(async () => undefined),
   connected: true,
   sendAs: null as string | null,
 }));
@@ -18,6 +19,7 @@ vi.mock("../../src/outlook", async (importOriginal) => {
   return {
     ...real,
     outlookSend: h.send,
+    connectOutlookAccount: h.connect,
     loadOutlookSettings: async () => ({
       clientId: "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
       connections: h.connected
@@ -50,6 +52,7 @@ beforeEach(async () => {
   h.sendAs = null;
   h.send.mockReset();
   h.send.mockResolvedValue(undefined);
+  h.connect.mockClear();
 });
 afterEach(() => {
   cleanup();
@@ -235,6 +238,56 @@ describe("Letters page Send to me", () => {
     expect(m.to).toEqual(["pat@example.test"]);
     expect(await t.repos.privacyLetters.list()).toEqual(rowsBefore);
     expect((await enabled("Send follow-ups")).disabled).toBe(false);
+  });
+
+  it("N8: a test send that fails with sign_in_expired offers Connect again, which signs in and clears the error", async () => {
+    await setup(2, ["Sam Testperson"]);
+    h.send.mockRejectedValueOnce({ code: "sign_in_expired", message: "x" });
+    const user = userEvent.setup();
+    render(<LettersPage {...props()} />);
+    const [btn] = await screen.findAllByRole("button", { name: /^Send to me: Sam Testperson to / });
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    await user.click(btn);
+    const again = await screen.findByRole("button", { name: "Connect again" });
+    await user.click(again);
+    await waitFor(() => expect(h.connect).toHaveBeenCalledTimes(1));
+    expect(h.connect.mock.calls[0][0]).toMatchObject({ readMail: true });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Connect again" })).toBeNull());
+  });
+
+  it("N9: a Not sent follow-up (reminder) row can be test-sent with the reminder text", async () => {
+    await setup(2, ["Sam Testperson"]);
+    await sendNextLetters(
+      t.repos,
+      async () => undefined,
+      () => new Date("2026-03-10T15:00:00Z"),
+    );
+    await t.repos.privacySettings.save({ ...(await t.repos.privacySettings.get()), daily_cap: 5 });
+    const direct = (await t.repos.privacyLetters.list())[0];
+    await t.repos.privacyLetters.record({
+      member_id: direct.member_id,
+      broker_id: direct.broker_id,
+      recipient: direct.recipient,
+      subject: `Re: ${direct.subject}`,
+      legal_basis: direct.legal_basis,
+      law_state: direct.law_state,
+      state: "failed",
+      error_code: "offline",
+      kind: "reminder",
+    });
+    const user = userEvent.setup();
+    render(<LettersPage {...props()} />);
+    const notSent = (await screen.findByText("Not sent")).closest("section") ?? document.body;
+    const button = await within(notSent).findByRole("button", {
+      name: /^Send to me: follow-up from Sam Testperson to /,
+    });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    await user.click(button);
+    await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+    const m = sentMessage();
+    expect(m.subject.startsWith("[Test] ")).toBe(true);
+    expect(m.subject).toContain("Re:");
+    expect(m.to).toEqual(["pat@example.test"]);
   });
 
   it("a failed test send shows the error and keeps the queue", async () => {

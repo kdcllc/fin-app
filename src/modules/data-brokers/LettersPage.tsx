@@ -42,8 +42,9 @@ import {
 import { outlookSend } from "../../outlook";
 import { loadSettings } from "../../settings";
 import type { ModulePageProps } from "../types";
-import { DataBrokersOutlook, type ModuleOutlookState } from "./DataBrokersOutlook";
-import { codeText, errorText, useActiveCatalog } from "./labels";
+import { DataBrokersOutlook } from "./DataBrokersOutlook";
+import { reconnectModuleOutlook, type ModuleOutlookState } from "./module-outlook";
+import { codeText, dateText, errorText, useActiveCatalog } from "./labels";
 
 const BASIS_LABELS = {
   ccpa: "California law (CCPA)",
@@ -90,6 +91,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
   const [sentRows, setSentRows] = useState<PrivacyLetter[]>([]);
   const [samples, setSamples] = useState<LetterPreview[]>([]);
   const [outlook, setOutlook] = useState<ModuleOutlookState>({ clientId: null, connection: null });
+  const [outlookRev, setOutlookRev] = useState(0);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -152,6 +154,13 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
     return (message) => outlookSend(clientId, connection.connectionId, message);
   };
 
+  /** "Connect again" for a test send whose sign-in expired; the page then uses the new account. */
+  const connectAgain = async () => {
+    setOutlook(await reconnectModuleOutlook());
+    // The account card reloads its own copy of the connection too.
+    setOutlookRev((n) => n + 1);
+  };
+
   /**
    * "Send to me" for a "Not sent" row: the letter is written again from the book when the button
    * is pressed (the row keeps no text), then sent as a test. The row and the queue stay as they are.
@@ -168,6 +177,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           await sendTestLetter(send, letter, to);
         }}
         errorText={(e) => (e instanceof LetterGoneError ? LETTER_GONE_TEXT : testSendErrorText(e))}
+        onConnectAgain={connectAgain}
         disabled={sending}
         disabledReason={send === null ? "Connect an Outlook account above to send a test." : null}
         context={context}
@@ -187,6 +197,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
             : sendTestLetter(send, letter, to)
         }
         errorText={testSendErrorText}
+        onConnectAgain={connectAgain}
         disabled={sending}
         disabledReason={send === null ? "Connect an Outlook account above to send a test." : null}
         context={context}
@@ -263,7 +274,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
       )}
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
       {notice !== null && <InlineAlert tone="success">{notice}</InlineAlert>}
-      <DataBrokersOutlook readOnly={readOnly} onState={setOutlook} />
+      <DataBrokersOutlook key={outlookRev} readOnly={readOnly} onState={setOutlook} />
       {queue?.needsResidenceState === true && (
         <InlineAlert tone="warning">
           Set your state of residence before letters can be written.{" "}
@@ -397,8 +408,8 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
             {sentRows.map((l) => (
               <li key={l.id}>
                 <strong>{l.kind === "reminder" ? "Follow-up" : "Letter"}</strong>:{" "}
-                {memberName(l.member_id)} to {brokerName(l.broker_id)}, sent{" "}
-                {l.sent_at?.slice(0, 10)}, answer due {l.due_at?.slice(0, 10)}
+                {memberName(l.member_id)} to {brokerName(l.broker_id)}, sent {dateText(l.sent_at)},
+                answer due {dateText(l.due_at)}
               </li>
             ))}
           </ul>

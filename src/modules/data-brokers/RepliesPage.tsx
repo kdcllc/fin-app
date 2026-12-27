@@ -6,6 +6,7 @@ import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from
 import {
   activeCatalog,
   checkReplies,
+  MAX_MODEL_REPLIES,
   type CheckReport,
   type PrivacyMember,
   type PrivacyReply,
@@ -14,8 +15,15 @@ import {
 import { createOllamaProvider, llmStatus } from "../../llm-bridge";
 import { outlookListMessages, toOutlookError } from "../../outlook";
 import type { ModulePageProps } from "../types";
-import { DataBrokersOutlook, type ModuleOutlookState } from "./DataBrokersOutlook";
-import { CATEGORY_LABELS, DECIDED_BY_LABELS, errorText, useActiveCatalog } from "./labels";
+import { DataBrokersOutlook } from "./DataBrokersOutlook";
+import type { ModuleOutlookState } from "./module-outlook";
+import {
+  CATEGORY_LABELS,
+  DECIDED_BY_LABELS,
+  dateText,
+  errorText,
+  useActiveCatalog,
+} from "./labels";
 
 /** Why replies are sorted without a model: none is set, or one is set but Ollama is not there. */
 type ModelState = "ready" | "none" | "unreachable";
@@ -64,6 +72,8 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
   const [outlook, setOutlook] = useState<ModuleOutlookState | null>(null);
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState<CheckReport | null>(null);
+  // Message keys found in Junk during this session (the folder is not stored with the reply).
+  const [junkKeys, setJunkKeys] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [needsReadSignIn, setNeedsReadSignIn] = useState(false);
   const [modelState, setModelState] = useState<ModelState>("ready");
@@ -109,6 +119,9 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
           new Date(),
         );
         setReport(r);
+        if (r.foundInJunk.length > 0) {
+          setJunkKeys((prev) => new Set([...prev, ...r.foundInJunk]));
+        }
         setNeedsReadSignIn(false);
       } catch (e) {
         if (e instanceof Error && e.message === "already_checking") {
@@ -151,6 +164,18 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
     await load();
   }
 
+  async function confirmDone(r: PrivacyReply) {
+    setError(null);
+    try {
+      const now = new Date().toISOString();
+      if (r.letter_id !== null) await repos.privacyLetters.close(r.letter_id, now);
+      await repos.privacyReplies.markHandled(r.id, now);
+    } catch (e) {
+      setError(errorText(e));
+    }
+    await load();
+  }
+
   async function openLink() {
     const url = linkToOpen;
     setLinkToOpen(null);
@@ -179,35 +204,49 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
   const matched = open.filter((r) => r.letter_id !== null);
   const unmatched = open.filter((r) => r.letter_id === null);
 
-  const row = (r: PrivacyReply, canHandle: boolean) => (
-    <li key={r.id} className="data-brokers-reply">
-      <div>
-        <strong>{CATEGORY_LABELS[r.category]}</strong> · {labelFor(r)} ·{" "}
-        {r.received_at.slice(0, 10)}
-      </div>
-      <div>
-        From {r.sender} · {DECIDED_BY_LABELS[r.decided_by]}
-      </div>
-      <div>{r.subject}</div>
-      {r.excerpt !== "" && <pre className="data-brokers-body">{r.excerpt}</pre>}
-      <div className="data-brokers-actions">
-        {r.link_url !== null && (
-          <Button variant="secondary" onClick={() => setLinkToOpen(r.link_url)}>
-            {`Open confirmation link (${hostOf(r.link_url)})`}
-          </Button>
-        )}
-        {canHandle && (
-          <Button
-            variant="secondary"
-            aria-label={`Mark handled: ${labelFor(r)}, ${r.received_at.slice(0, 10)}`}
-            onClick={() => void markHandled(r.id)}
-          >
-            Mark handled
-          </Button>
-        )}
-      </div>
-    </li>
-  );
+  const row = (r: PrivacyReply, canHandle: boolean) => {
+    const modelDone =
+      canHandle && r.decided_by === "model" && r.category === "done" && r.letter_id !== null;
+    return (
+      <li key={r.id} className="data-brokers-reply">
+        <div>
+          <strong>{CATEGORY_LABELS[r.category]}</strong> · {labelFor(r)} · {dateText(r.received_at)}
+        </div>
+        <div>
+          From {r.sender} · {DECIDED_BY_LABELS[r.decided_by]}
+          {junkKeys.has(r.message_key) ? " · Found in Junk" : ""}
+          {modelDone ? " · Model suggests done" : ""}
+        </div>
+        <div>{r.subject}</div>
+        {r.excerpt !== "" && <pre className="data-brokers-body">{r.excerpt}</pre>}
+        <div className="data-brokers-actions">
+          {r.link_url !== null && (
+            <Button variant="secondary" onClick={() => setLinkToOpen(r.link_url)}>
+              {`Open confirmation link (${hostOf(r.link_url)})`}
+            </Button>
+          )}
+          {modelDone && (
+            <Button
+              variant="secondary"
+              aria-label={`Confirm done: ${labelFor(r)}, ${dateText(r.received_at)}`}
+              onClick={() => void confirmDone(r)}
+            >
+              Confirm done
+            </Button>
+          )}
+          {canHandle && (
+            <Button
+              variant="secondary"
+              aria-label={`Mark handled: ${labelFor(r)}, ${dateText(r.received_at)}`}
+              onClick={() => void markHandled(r.id)}
+            >
+              Mark handled
+            </Button>
+          )}
+        </div>
+      </li>
+    );
+  };
 
   return (
     <section className="page data-brokers-page">
@@ -254,6 +293,13 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
         <InlineAlert tone="info">
           The local model&apos;s time ran out during this check, so the rest of the replies were
           sorted by rules only. Unsorted replies are marked “Needs review”.
+        </InlineAlert>
+      )}
+      {report !== null && report.modelCapped > 0 && (
+        <InlineAlert tone="info">
+          {`The local model sorted the first ${MAX_MODEL_REPLIES} replies. ${report.modelCapped} ${
+            report.modelCapped === 1 ? "was" : "were"
+          } left as “Needs review”.`}
         </InlineAlert>
       )}
       {report !== null && (

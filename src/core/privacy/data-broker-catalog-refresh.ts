@@ -3,6 +3,7 @@
  * signatures are frozen for the planner and the review dialog; the bodies come with the core
  * refresh task. Upstream content is untrusted data: validated, never followed.
  */
+import { ValidationError } from "../errors";
 import type { Repositories } from "../index";
 import {
   activeCatalog,
@@ -473,49 +474,127 @@ export function planCatalogRefresh(
   };
 }
 
+/** A selected change the apply left out, with the broker's name and a plain reason code. */
+export interface CatalogApplySkip {
+  readonly broker_id: string;
+  readonly name: string;
+  readonly reason: string;
+}
+
+export interface CatalogApplyResult {
+  readonly record: CatalogRefreshRecord;
+  readonly skipped: readonly CatalogApplySkip[];
+}
+
+/** Removed rows first (they free mailboxes), then changed/reactivated, then added. */
+const APPLY_ORDER: Record<CatalogChange["kind"], number> = {
+  removed: 0,
+  changed: 1,
+  reactivated: 1,
+  added: 2,
+};
+
 /**
  * Write the ticked changes and the refresh record in one transaction, then reload the active
- * catalog and return the stored record. Stored counts: `added`/`removed`/`changed`/`reactivated`
- * are what was actually applied (selected); `unchanged` is the plan's count; `skipped` is the
- * number of plan outcomes with outcome `skipped` (not applied rows). Owner settings are never read
+ * catalog. A selected change that cannot be applied (a people-search broker, a missing row, a row
+ * the checks reject, or a domain or mailbox another broker holds once the unticked changes are
+ * left out) is skipped with a reason and never fails the others. Stored counts: `added`/`removed`/
+ * `changed`/`reactivated` are what was actually applied; `unchanged` is the plan's count; `skipped`
+ * counts the plan's skipped outcomes plus the changes skipped here. Owner settings are never read
  * or written here.
  */
-export async function applyCatalogRefresh(
+export async function applyCatalogRefreshDetailed(
   repos: Repositories,
   plan: CatalogRefreshPlan,
   selectedBrokerIds: ReadonlySet<string>,
   now: Date,
-): Promise<CatalogRefreshRecord> {
+): Promise<CatalogApplyResult> {
   const current = await loadActiveCatalog(repos);
   const stamp = now.toISOString();
   const rows: CatalogOverlayRow[] = [];
+  const skipped: CatalogApplySkip[] = [];
   const applied = { added: 0, removed: 0, changed: 0, reactivated: 0 };
-  for (const c of plan.changes) {
-    if (!selectedBrokerIds.has(c.broker_id)) continue;
-    const existing = current.find((b) => b.id === c.broker_id);
+
+  // Running merged state: who holds each domain/alias and mailbox.
+  const merged = new Map<string, Broker>(current.map((b) => [b.id, b]));
+  const tokenOwner = new Map<string, string>();
+  const mailOwner = new Map<string, string>();
+  const index = (b: Broker): void => {
+    for (const t of [b.domain, ...b.aliases]) tokenOwner.set(t, b.id);
+    if (b.privacy_email) mailOwner.set(b.privacy_email.toLowerCase(), b.id);
+  };
+  const unindex = (b: Broker): void => {
+    for (const t of [b.domain, ...b.aliases]) if (tokenOwner.get(t) === b.id) tokenOwner.delete(t);
+    const m = b.privacy_email?.toLowerCase();
+    if (m !== undefined && mailOwner.get(m) === b.id) mailOwner.delete(m);
+  };
+  current.forEach(index);
+
+  const selected = plan.changes
+    .filter((c) => selectedBrokerIds.has(c.broker_id))
+    .sort((x, y) => APPLY_ORDER[x.kind] - APPLY_ORDER[y.kind]);
+  for (const c of selected) {
+    const skip = (reason: string): void => {
+      skipped.push({ broker_id: c.broker_id, name: c.name, reason });
+    };
+    const existing = merged.get(c.broker_id);
     if (existing?.kind === "people_search") {
-      throw new Error("catalog refresh: a people-search broker cannot be changed");
+      skip("people_search");
+      continue;
     }
     if (c.kind === "removed") {
-      if (existing === undefined)
-        throw new Error("catalog refresh: a removed broker is not in the catalog");
-      rows.push({ ...existing, status: "unregistered", updated_at: stamp });
-    } else {
-      if (c.broker === null) throw new Error("catalog refresh: a change has no proposed row");
-      const broker = parseBroker(c.broker);
-      if (broker.kind !== "registered_broker") {
-        throw new Error("catalog refresh: only registered brokers can be refreshed");
+      if (existing === undefined) {
+        skip("not_in_catalog");
+        continue;
       }
-      checkRefreshedBroker(broker);
-      rows.push({ ...broker, status: "active", updated_at: stamp });
+      unindex(existing);
+      rows.push({ ...existing, status: "unregistered", updated_at: stamp });
+      applied.removed += 1;
+      continue;
     }
+    if (c.broker === null) {
+      skip("invalid_broker");
+      continue;
+    }
+    let broker: Broker;
+    try {
+      broker = parseBroker(c.broker);
+      if (broker.kind !== "registered_broker") throw new Error("kind");
+      checkRefreshedBroker(broker);
+    } catch {
+      skip("invalid_broker");
+      continue;
+    }
+    if (c.kind === "added" && existing !== undefined) {
+      skip("id_collision");
+      continue;
+    }
+    if (existing !== undefined) unindex(existing);
+    const clash = [broker.domain, ...broker.aliases].some((t) => {
+      const o = tokenOwner.get(t);
+      return o !== undefined && o !== broker.id;
+    });
+    const mail = broker.privacy_email?.toLowerCase();
+    const mailClash =
+      mail !== undefined && mailOwner.has(mail) && mailOwner.get(mail) !== broker.id;
+    if (clash || mailClash) {
+      if (existing !== undefined) index(existing);
+      skip(clash ? "duplicate_domain" : "duplicate_mailbox");
+      continue;
+    }
+    merged.set(broker.id, broker);
+    index(broker);
+    rows.push({ ...broker, status: "active", updated_at: stamp });
     applied[c.kind] += 1;
   }
   // Defence in depth: the merged result must be a valid catalog before anything is written.
-  const merged = new Map<string, Broker>(current.map((b) => [b.id, b]));
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- drop the overlay-only fields
-  for (const { status: _s, updated_at: _u, ...b } of rows) merged.set(b.id, b);
-  validateCatalog({ brokers: [...merged.values()] });
+  try {
+    validateCatalog({ brokers: [...merged.values()] });
+  } catch {
+    throw new ValidationError(
+      "The selected changes would leave the broker list with a repeated site or mailbox. Nothing was changed.",
+    );
+  }
 
   await repos.privacyCatalog.applyRefresh(rows, {
     applied_at: stamp,
@@ -523,12 +602,22 @@ export async function applyCatalogRefresh(
     registry_dates: plan.registry_dates,
     ...applied,
     unchanged: plan.counts.unchanged,
-    skipped: plan.outcomes.filter((o) => o.outcome === "skipped").length,
+    skipped: plan.outcomes.filter((o) => o.outcome === "skipped").length + skipped.length,
   });
   await loadActiveCatalog(repos);
   const record = await repos.privacyCatalog.lastRefresh();
-  if (record === null) throw new Error("catalog refresh: the record was not stored");
-  return record;
+  if (record === null) throw new ValidationError("The catalog update was not saved.");
+  return { record, skipped };
+}
+
+/** As `applyCatalogRefreshDetailed`, returning only the stored record. */
+export async function applyCatalogRefresh(
+  repos: Repositories,
+  plan: CatalogRefreshPlan,
+  selectedBrokerIds: ReadonlySet<string>,
+  now: Date,
+): Promise<CatalogRefreshRecord> {
+  return (await applyCatalogRefreshDetailed(repos, plan, selectedBrokerIds, now)).record;
 }
 
 /** Fetch the upstream body and plan the refresh (nothing is written). */

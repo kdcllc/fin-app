@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BROKER_CATALOG,
   checkReplies,
+  MAX_MODEL_REPLIES,
   confirmLink,
   identifyBroker,
   matchLetter,
@@ -342,6 +343,20 @@ describe("matchLetter", () => {
       matchLetter({ subject: "Hello", inReplyTo: "<rem-b@outlook.test>" }, [a2, b2, rem], B)?.id,
     ).toBe(6);
   });
+  it("tries In-Reply-To before References, then the ref (DBR-2 order, no conversationId)", () => {
+    const a2 = letter(5, 1, "aaaaaaaaaa", { message_id: "<sent-a@outlook.test>" });
+    const b2 = letter(6, 2, "bbbbbbbbbb", { message_id: "<sent-b@outlook.test>" });
+    const both = {
+      subject: "Re: x [ref bbbbbbbbbb]",
+      inReplyTo: "<sent-a@outlook.test>",
+      references: "<sent-b@outlook.test>",
+    };
+    expect(matchLetter(both, [a2, b2], B)?.id).toBe(5);
+    expect(matchLetter({ ...both, inReplyTo: "<nobody@x.test>" }, [a2, b2], B)?.id).toBe(6);
+    expect(
+      matchLetter({ ...both, inReplyTo: null, references: "<nobody@x.test>" }, [a2, b2], B)?.id,
+    ).toBe(6);
+  });
   it("falls back to the ref, then the single sent letter, when no id matches", () => {
     const old = letter(8, 1, "aaaaaaaaaa", { message_id: null });
     const unknown = { subject: "Re: x [ref aaaaaaaaaa]", inReplyTo: "<nobody@x.test>" };
@@ -491,6 +506,8 @@ describe("checkReplies", () => {
       modelCalls: 0,
       modelFailed: 0,
       modelBudgetSpent: false,
+      modelCapped: 0,
+      foundInJunk: [],
     });
     const rows = await t.repos.privacyReplies.list();
     expect(rows.map((x) => x.category).sort()).toEqual(["done", "needs_info", "needs_review"]);
@@ -753,6 +770,37 @@ describe("checkReplies model counts", () => {
     );
     const r = await checkReplies(t.repos, mailbox(msgs).list, { provider, model: "m" }, NOW);
     expect(r).toMatchObject({ added: 3, modelCalls: 3, modelFailed: 1 });
+  });
+});
+
+describe("checkReplies model count cap and Junk", () => {
+  const chatProvider = () => {
+    const chat = vi.fn(async () => ({
+      message: { role: "assistant" as const, content: '{"category":"needs_info"}' },
+      cancelled: false,
+    }));
+    return { chat, provider: { cancel: async () => undefined, chat } as unknown as LlmProvider };
+  };
+  it("sorts at most MAX_MODEL_REPLIES with the model; the rest stay Needs review", async () => {
+    t = openTestDb();
+    const { chat, provider } = chatProvider();
+    const msgs = Array.from({ length: 25 }, (_, i) =>
+      mail(i + 1, { body: `Our offices close early today number ${i + 1}.` }),
+    );
+    const r = await checkReplies(t.repos, mailbox(msgs).list, { provider, model: "m" }, NOW);
+    expect(chat).toHaveBeenCalledTimes(MAX_MODEL_REPLIES);
+    expect(MAX_MODEL_REPLIES).toBe(20);
+    expect(r).toMatchObject({ added: 25, modelCalls: 20, modelCapped: 5, needsReview: 5 });
+    expect(r.modelBudgetSpent).toBe(false);
+    const rows = await t.repos.privacyReplies.list();
+    expect(rows.filter((x) => x.decided_by === "model")).toHaveLength(20);
+    expect(rows.filter((x) => x.category === "needs_review")).toHaveLength(5);
+  });
+  it("lists the keys of new replies found in Junk", async () => {
+    t = openTestDb();
+    const msgs = [mail(1, { folder: "junk" }), mail(2, { folder: "inbox" }), mail(3)];
+    const r = await checkReplies(t.repos, mailbox(msgs).list, null, NOW);
+    expect(r.foundInJunk).toEqual(["<m1@x.test>"]);
   });
 });
 

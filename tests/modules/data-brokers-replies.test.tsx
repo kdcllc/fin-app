@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   model: null as string | null,
   reachable: true,
   budgetSpent: false,
+  capped: 0,
 }));
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: h.openUrl }));
@@ -55,7 +56,7 @@ vi.mock("../../src/core", async (importOriginal) => {
     // The model budget is a real-time limit; this flag reports it as spent on an ordinary check.
     checkReplies: async (...args: Parameters<typeof real.checkReplies>) => {
       const report = await real.checkReplies(...args);
-      return h.budgetSpent ? { ...report, modelBudgetSpent: true } : report;
+      return { ...report, modelBudgetSpent: h.budgetSpent, modelCapped: h.capped };
     },
   };
 });
@@ -82,6 +83,7 @@ beforeEach(async () => {
   h.model = null;
   h.reachable = true;
   h.budgetSpent = false;
+  h.capped = 0;
   h.list.mockReset();
   h.list.mockResolvedValue({ messages: [], more: false });
   h.send.mockReset();
@@ -373,6 +375,80 @@ describe("Replies list", () => {
   });
 });
 
+describe("Replies page: Junk, model cap and Confirm done", () => {
+  const mailAt = (n: number, over: Record<string, unknown> = {}) => ({
+    id: `m${n}`,
+    internetMessageId: `<m${n}@mail.test>`,
+    subject: "Hello",
+    fromAddress: SENDER,
+    fromName: null,
+    receivedAt: `2026-12-02T10:00:0${n}Z`,
+    bodyType: "text",
+    body: "zzz qqq xxx",
+    headers: [],
+    truncated: false,
+    ...over,
+  });
+
+  it("labels a reply found in Junk, and not one from the Inbox", async () => {
+    h.list.mockResolvedValue({
+      messages: [mailAt(1, { folder: "junk" }), mailAt(2, { folder: "inbox" })],
+      more: false,
+    });
+    render(<RepliesPage {...props()} />);
+    expect(await screen.findByText(/2 new/)).toBeTruthy();
+    expect(screen.getAllByText(/Found in Junk/)).toHaveLength(1);
+  });
+
+  it("notes how many replies were left for review when the model count cap is reached", async () => {
+    const real = await import("../../src/core");
+    h.list.mockResolvedValue({
+      messages: [mailAt(1), mailAt(2)],
+      more: false,
+    });
+    h.capped = 2;
+    render(<RepliesPage {...props()} />);
+    expect(
+      await screen.findByText(new RegExp(`first ${real.MAX_MODEL_REPLIES} replies. 2 were left`)),
+    ).toBeTruthy();
+  });
+
+  it("Confirm done closes the letter and marks the reply handled; Mark handled alone does not", async () => {
+    const user = userEvent.setup();
+    await sendNextLetters(
+      t.repos,
+      async () => undefined,
+      () => new Date("2026-03-10T15:00:00Z"),
+    );
+    const letter = (await t.repos.privacyLetters.list())[0];
+    await seed({
+      letter_id: letter.id,
+      category: "done",
+      decided_by: "model",
+      excerpt: "Record removed.",
+    });
+    await seed({
+      letter_id: letter.id,
+      category: "done",
+      decided_by: "rules",
+      message_key: "rules-done",
+    });
+    render(<RepliesPage {...props()} />);
+    await screen.findByText(/Model suggests done/);
+    // Only the model-decided reply offers Confirm done.
+    expect(screen.getAllByRole("button", { name: /^Confirm done/ })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: /^Confirm done/ }));
+    await waitFor(async () =>
+      expect(
+        (await t.repos.privacyLetters.list()).find((l) => l.id === letter.id)?.closed_at,
+      ).not.toBeNull(),
+    );
+    const modelReply = (await t.repos.privacyReplies.list()).find((r) => r.decided_by === "model");
+    expect(modelReply?.handled_at).not.toBeNull();
+    expect(modelReply?.decided_by).toBe("model");
+  });
+});
+
 describe("Follow-ups on the Letters page", () => {
   it("sends due follow-ups only after confirming, and stops at the daily cap", async () => {
     const user = userEvent.setup();
@@ -393,9 +469,11 @@ describe("Follow-ups on the Letters page", () => {
     expect(h.send).not.toHaveBeenCalled();
 
     await user.click(send);
-    await user.click(
-      within(await screen.findByRole("dialog")).getByRole("button", { name: "Send follow-ups" }),
-    );
+    const confirmDialog = await screen.findByRole("dialog");
+    // The confirmation names the recipients (DBR-14), taken from the catalog.
+    const shown = within(confirmDialog).getByText(/follow-ups? from/).textContent ?? "";
+    expect(shown).toMatch(/to: .+@.+/);
+    await user.click(within(confirmDialog).getByRole("button", { name: "Send follow-ups" }));
     await waitFor(() => expect(h.send).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/Sent 2 follow-ups/)).toBeTruthy();
     const reminders = (await t.repos.privacyLetters.list()).filter((r) => r.kind === "reminder");

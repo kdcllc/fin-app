@@ -64,7 +64,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "Open **Replies**. fin-app checks your Outlook inbox when the page opens and each time you click **Check replies**; it never checks by itself in between.",
-          "The Inbox and the Junk Email folder are both read, so a broker's answer that landed in Junk is found too. Other folders are not read.",
+          "The Inbox and the Junk Email folder are both read, so a broker's answer that landed in Junk is found too and is marked **Found in Junk** after the check that found it. Other folders are not read.",
           "If **Replies** asks you to **Sign in again**, do so once: this sign-in also lets fin-app read mail. A work or school Microsoft account may need Mail.Read added to the app registration first.",
           "Replies from brokers appear under **Replies**, with the person and broker they belong to. A reply that could not be tied to one letter appears under **Not matched to a letter**; click **Mark handled** when you have dealt with a reply.",
         ],
@@ -94,7 +94,11 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "Each reply says whether rules or a local model sorted it. A model, when one is set in **Settings → AI assistant → Ask model**, only picks one of these labels; it cannot send anything or open anything. Without a model, or when the model cannot be reached (Ollama is not running), replies the rules cannot read are marked **Needs review** and **Replies** says it is sorting with rules only.",
+        text: "Each reply says whether rules or a local model sorted it. A model, when one is set in **Settings → AI assistant → Ask model**, only picks one of these labels; it cannot send anything or open anything. Without a model, or when the model cannot be reached (Ollama is not running), replies the rules cannot read are marked **Needs review** and **Replies** says it is sorting with rules only. The model sorts at most 20 replies in one check (and at most 5 minutes of its time); the rest stay **Needs review** and **Replies** says how many were left.",
+      },
+      {
+        kind: "text",
+        text: "Only the rules can end a follow-up: when the rules read an authenticated reply as done, no follow-up goes out for that letter. A reply the model calls done shows **Model suggests done**; the follow-up still goes out unless you click **Confirm done**, which closes that letter and marks the reply handled. **Mark handled** alone never cancels a follow-up.",
       },
       { kind: "heading", text: "Confirmation links" },
       {

@@ -1,6 +1,7 @@
 /** Plain labels and helpers for the data-brokers pages. */
 import { useEffect, useSyncExternalStore } from "react";
 import { outlookErrorText } from "../../components";
+import { formatLongDate, parseIso } from "../../components/date-utils";
 import { validationMessage } from "../../components/error-text";
 import {
   activeCatalog,
@@ -315,6 +316,8 @@ const OUTCOME_REASON_TEXT: Readonly<Record<string, string>> = {
   id_collision: "name clashes with another broker",
   id_too_long: "site name too long",
   invalid_broker: "not a valid broker row",
+  people_search: "hand-checked people-search site",
+  not_in_catalog: "not in the catalog",
 };
 
 /** Plain text for an upstream outcome reason (codes from the planner; `same_as` rows say so). */
@@ -350,4 +353,18 @@ export function customKeyFromLabel(label: string): string {
     .replace(/^[^a-z]+/, "")
     .slice(0, 31)
     .replace(/_+$/, "");
+}
+
+/**
+ * A stored date or timestamp as a long local calendar date ("Tuesday, December 1, 2026"). An ISO
+ * timestamp is converted to the local day first; a plain date is used as it is. Stored values are
+ * never changed. Text that is not a date is returned as it is.
+ */
+export function dateText(value: string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "";
+  const plain = /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseIso(value) : null;
+  if (plain !== null) return formatLongDate(plain);
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return formatLongDate({ y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() });
 }

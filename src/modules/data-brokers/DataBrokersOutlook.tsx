@@ -3,22 +3,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, InlineAlert, OutlookAccountTools } from "../../components";
 import {
   connectOutlookAccount,
-  loadOutlookSettings,
   outlookDisconnect,
-  outlookModuleKey,
   saveOutlookConnection,
   setOutlookSendAs,
   toOutlookError,
 } from "../../outlook";
-import { loadSettings } from "../../settings";
 import { errorText } from "./labels";
-
-export const MODULE_ID = "data-brokers";
-
-export interface ModuleOutlookState {
-  clientId: string | null;
-  connection: { address: string; connectionId: string; sendAs: string | null } | null;
-}
+import { loadModuleOutlook, type ModuleOutlookState } from "./module-outlook";
 
 export function DataBrokersOutlook({
   readOnly,
@@ -41,27 +32,7 @@ export function DataBrokersOutlook({
   }, [onState]);
 
   const reload = useCallback(async () => {
-    let next: ModuleOutlookState = { clientId: null, connection: null };
-    let nextKey: string | null = null;
-    try {
-      const bookPath = (await loadSettings()).bookPath;
-      const outlook = await loadOutlookSettings();
-      nextKey = bookPath ? outlookModuleKey(bookPath, MODULE_ID) : null;
-      const stored = nextKey === null ? undefined : outlook.connections[nextKey];
-      next = {
-        clientId: outlook.clientId,
-        connection:
-          stored && outlook.clientId
-            ? {
-                address: stored.address,
-                connectionId: stored.connectionId,
-                sendAs: stored.sendAs ?? null,
-              }
-            : null,
-      };
-    } catch {
-      // A failed read means "not connected".
-    }
+    const { state: next, key: nextKey } = await loadModuleOutlook();
     if (goneRef.current) return;
     setKey(nextKey);
     setState(next);
