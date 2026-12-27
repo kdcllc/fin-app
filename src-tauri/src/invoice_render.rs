@@ -1952,6 +1952,15 @@ mod tests {
     }
 
     #[test]
+    fn estimate_pdf_is_byte_deterministic() {
+        let spec = estimate_spec();
+        assert_eq!(
+            render_invoice_pdf(&spec).unwrap(),
+            render_invoice_pdf(&spec).unwrap()
+        );
+    }
+
+    #[test]
     fn pdf_shows_amount_due_and_estimate_shows_total() {
         let inv = render_invoice_pdf(&fixture_spec()).unwrap();
         assert!(contains(&inv, "Amount due"));

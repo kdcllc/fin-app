@@ -30,6 +30,7 @@ import {
   buildReminderEmail,
   canDeleteInvoice,
   createCreditNote,
+  activeLateFeeOf,
   createLateFeeInvoice,
   createRecurringSchedule,
   daysPastDue,
@@ -94,6 +95,7 @@ import { DonateInvoiceDialog } from "./DonateInvoiceDialog";
 import { DonationExpensesDialog } from "./DonationExpensesDialog";
 import { centsToDollarText, milliToText } from "./invoice-format";
 import { LinkDepositDialog } from "./LinkDepositDialog";
+import { displayDate } from "../display-date";
 import { generateInvoiceDocuments, PartialArchiveError, useEmailReview } from "./use-email-review";
 
 function errorMessage(e: unknown): string {
@@ -145,7 +147,7 @@ async function loadLateFeeState(
     suggestLateFees(repos, inv.business_id, today),
     listInvoices(repos, { business_id: inv.business_id, customer_id: inv.customer_id }),
   ]);
-  const existing = all.find((i) => i.late_fee_for_invoice_id === inv.id && i.status !== "void");
+  const existing = activeLateFeeOf(all, inv.id);
   return {
     suggestion: suggestions.find((s) => s.invoice_id === inv.id) ?? null,
     existingFee: existing ? { id: existing.id, number: existing.number } : null,
@@ -751,6 +753,14 @@ export function InvoiceDetail({
   const hasPayments = payments.length > 0;
   const isOpen = isOpenInvoice(detail);
   const isOverdue = isOpen && daysPastDue(detail, today) > 0;
+  // On the voided source invoice's own page the notice speaks of "this invoice".
+  let schedulePauseNotice: string | null = null;
+  if (schedule !== null) {
+    schedulePauseNotice = recurringPauseNotice(schedule, detail.number);
+    if (schedulePauseNotice !== null && schedule.source_invoice_id === detail.id) {
+      schedulePauseNotice = "Paused: this invoice was voided";
+    }
+  }
   let lateFeeReason: string | null = null;
   if (isOverdue && detail.late_fee_for_invoice_id === null) {
     if (lateFee.existingFee !== null) lateFeeReason = "A late fee already exists for this invoice.";
@@ -1153,9 +1163,9 @@ export function InvoiceDetail({
           <ul aria-label="Payments" className="invoice-detail__list">
             {payments.map((p) => (
               <li key={p.id}>
-                <Money cents={p.amount_cents} tone="none" /> on {p.paid_date} —{" "}
+                <Money cents={p.amount_cents} tone="none" /> on {displayDate(p.paid_date)} —{" "}
                 {p.transaction_id !== null && p.deposit_date !== null
-                  ? `Deposit ${p.deposit_date}${p.deposit_account_name ? ` · ${p.deposit_account_name}` : ""}`
+                  ? `Deposit ${displayDate(p.deposit_date)}${p.deposit_account_name ? ` · ${p.deposit_account_name}` : ""}`
                   : "Not linked to a deposit"}{" "}
                 {p.transaction_id !== null && (
                   <Button
@@ -1234,15 +1244,13 @@ export function InvoiceDetail({
         <Card title="Recurring schedule">
           <section className="invoice-extras__section" aria-label="Recurring schedule">
             <p>
-              {FREQUENCY_LABEL[schedule.frequency]} · next run {schedule.next_run_date} ·{" "}
-              {schedule.active ? "Active" : "Paused"}
+              {FREQUENCY_LABEL[schedule.frequency]} · next run {displayDate(schedule.next_run_date)}{" "}
+              · {schedule.active ? "Active" : "Paused"}
             </p>
-            {recurringPauseNotice(schedule, detail.number) !== null && (
-              <InlineAlert tone="warning">
-                {recurringPauseNotice(schedule, detail.number)}
-              </InlineAlert>
+            {schedulePauseNotice !== null && (
+              <InlineAlert tone="warning">{schedulePauseNotice}</InlineAlert>
             )}
-            <div className="toolbar-row">
+            <div className="toolbar-row invoice-detail__schedule-actions">
               <Button
                 size="sm"
                 disabled={busy || readOnly}

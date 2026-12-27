@@ -96,6 +96,7 @@ export function ReceivablesPage({ repos, onOpenPage }: BusinessPageProps) {
   const pendingNotice = useRef<PageNotice | null>(null);
 
   const emailReview = useEmailReview({
+    repos,
     onDone: (text) => {
       setError(null);
       setNotice(null);

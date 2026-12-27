@@ -272,6 +272,12 @@ export function reconciledAccountIds(transaction: Pick<Transaction, "splits">): 
   return ids;
 }
 
+/** "A", "A and B", "A, B and C" (the one list-joining rule; collections reuses it). */
+export function joinNatural(items: readonly string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
 /**
  * Why a reconciled transaction cannot be deleted or replaced, naming the accounts it is
  * reconciled in: a split reconciled in another account locks the row in this register too.
@@ -285,10 +291,7 @@ export function reconciledLockMessage(
   if (accountNames.length === 0) {
     return `Transaction on ${transaction.date}${memo} is reconciled and cannot be ${verb}. Un-reconcile it in the Register first.`;
   }
-  const where =
-    accountNames.length === 1
-      ? accountNames[0]
-      : `${accountNames.slice(0, -1).join(", ")} and ${accountNames[accountNames.length - 1]}`;
+  const where = joinNatural(accountNames);
   const registers =
     accountNames.length === 1 ? `the ${accountNames[0]} register` : "each of those registers";
   return `Transaction on ${transaction.date}${memo} is reconciled in ${where} and cannot be ${verb}. Un-reconcile it in ${registers} first.`;

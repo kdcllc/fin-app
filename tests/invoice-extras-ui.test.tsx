@@ -282,7 +282,13 @@ describe("recurring", () => {
 
     const section = await screen.findByRole("region", { name: "Recurring schedule" });
     expect(section.textContent).toContain("Biweekly");
-    expect(section.textContent).toContain("2027-01-05");
+    // N4: the stored ISO date is shown in the long form
+    expect(section.textContent).toContain("Tuesday, January 5, 2027");
+    expect(section.textContent).not.toContain("2027-01-05");
+    // N19: the schedule buttons sit in their own spaced row
+    expect(
+      within(section).getByRole("button", { name: "Pause schedule" }).parentElement?.className,
+    ).toContain("invoice-detail__schedule-actions");
     const row = (
       await t.db.select<{ frequency: string; active: number }>(
         "SELECT frequency, active FROM recurring_schedules",
@@ -349,9 +355,9 @@ describe("recurring", () => {
     const replacement = await issued(20000, "2026-12-02");
     await voidInvoice(repos, source.id, "mistake");
     await openDetail(source.id);
-    expect(
-      await screen.findByText(`Paused: source invoice ${source.number} was voided`),
-    ).toBeTruthy();
+    // N19: on the voided invoice's own page the notice says "this invoice"
+    expect(await screen.findByText("Paused: this invoice was voided")).toBeTruthy();
+    expect(screen.queryByText(/source invoice/)).toBeNull();
     // No drafts were generated for the paused schedule by the page load.
     expect(
       await count("SELECT COUNT(*) AS n FROM invoices WHERE recurring_schedule_id IS NOT NULL"),

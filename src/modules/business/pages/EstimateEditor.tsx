@@ -361,7 +361,7 @@ export function EstimateEditor({
                 autoComplete="off"
                 aria-label={`Line ${n} unit price`}
                 inputMode="decimal"
-                placeholder="0.00"
+                placeholder="0.00…"
                 value={row.price}
                 onChange={(e) => updateRow(row.key, { price: e.target.value })}
               />

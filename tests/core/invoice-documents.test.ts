@@ -191,6 +191,33 @@ describe("deleteInvoiceDocument", () => {
     expect(await rowCount("invoice_documents", id)).toBe(0);
   });
 
+  it("reads, checks and deletes inside one transaction, with the file removed in it (TSD-6)", async () => {
+    const { inv } = await setup();
+    const id = await invDoc(inv, "pdf", `${ARCHIVE}tx.pdf`, "sha-tx");
+    const spy = vi.spyOn(t.repos, "withTransaction");
+    const order: string[] = [];
+    const fs = io({
+      removeFile: vi.fn(async () => {
+        order.push("file");
+        return "deleted" as const;
+      }),
+    });
+    await deleteInvoiceDocument(t.repos, inv, id, fs);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["file"]);
+    expect(await rowCount("invoice_documents", id)).toBe(0);
+  });
+
+  it("an estimate document delete also runs in one transaction (TSD-6)", async () => {
+    t = openTestDb({ newBook: true, modules: ["business"] });
+    const est = await estimate(await seed(), "draft", null);
+    const id = await estDoc(est, "pdf", `${ARCHIVE}e.pdf`, "sha-e");
+    const spy = vi.spyOn(t.repos, "withTransaction");
+    await deleteEstimateDocument(t.repos, est, id, io());
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(await rowCount("estimate_documents", id)).toBe(0);
+  });
+
   it("keeps the row when the remover throws and propagates the failure", async () => {
     const { inv } = await setup();
     const id = await invDoc(inv, "pdf", `${ARCHIVE}x.pdf`, "sha-x");

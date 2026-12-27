@@ -235,8 +235,11 @@ function convertForm(
         errors.lateValue = "Enter a dollar amount of 0 or more, e.g. 25.00";
       }
     }
+    // "No late fee" hides the days field, so it is not checked; a valid typed value is kept.
     const days = form.lateDays.trim();
-    if (!/^\d+$/.test(days) || Number(days) > 365) {
+    if (form.lateKind === "none") {
+      lateDays = /^\d+$/.test(days) && Number(days) <= 365 ? Number(days) : null;
+    } else if (!/^\d+$/.test(days) || Number(days) > 365) {
       errors.lateDays = "Enter whole days from 0 to 365.";
     } else {
       lateDays = Number(days);
@@ -564,18 +567,20 @@ function CustomerEditor({
                   />
                 </Field>
               )}
-              <Field
-                label="Late fee after (days)"
-                hint="Days after the due date."
-                error={fieldErrors.lateDays}
-              >
-                <TextInput
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={form.lateDays}
-                  onChange={(e) => set("lateDays", e.target.value)}
-                />
-              </Field>
+              {form.lateKind !== "none" && (
+                <Field
+                  label="Late fee after (days)"
+                  hint="Days after the due date."
+                  error={fieldErrors.lateDays}
+                >
+                  <TextInput
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={form.lateDays}
+                    onChange={(e) => set("lateDays", e.target.value)}
+                  />
+                </Field>
+              )}
             </>
           ) : (
             <p className="customer-late-fee-hint">
@@ -621,6 +626,7 @@ export function CustomersPage({ repos, onOpenPage }: BusinessPageProps) {
   const reload = useCallback(() => setReloadTick((n) => n + 1), []);
 
   const emailReview = useEmailReview({
+    repos,
     onDone: (text) => {
       setPageError(null);
       setNotice(null);

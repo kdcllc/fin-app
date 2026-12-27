@@ -397,7 +397,7 @@ function csvField(cell: BusinessReportCell): string {
     case "integer":
       return String(cell.value);
     case "text":
-      return /^[=+\-@]/.test(cell.value) ? `'${cell.value}` : cell.value;
+      return /^[=+\-@\t\r]/.test(cell.value) ? `'${cell.value}` : cell.value;
   }
 }
 

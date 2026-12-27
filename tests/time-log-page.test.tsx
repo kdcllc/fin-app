@@ -365,4 +365,18 @@ describe("BIE-9 switching customers in the bill dialog", () => {
     await dlg.findByText("1 unbilled entries will be billed.");
     expect(dlg.queryByText("Counting unbilled entries…")).toBeNull();
   });
+
+  it("keeps one live status region mounted from the dialog opening, before any count (N5)", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Bill unbilled time" }));
+    const dlg = within(await screen.findByRole("dialog", { name: "Bill unbilled time" }));
+    const region = dlg.getByRole("status");
+    expect(region.textContent).toBe("");
+    const customer = dlg.getByLabelText("Bill customer") as HTMLSelectElement;
+    await user.selectOptions(customer, customer.options[1].value);
+    await waitFor(() => expect(region.textContent).not.toBe(""));
+    expect(dlg.getAllByRole("status")).toHaveLength(1);
+    expect(dlg.getByRole("status")).toBe(region);
+  });
 });

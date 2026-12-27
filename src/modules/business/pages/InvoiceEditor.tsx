@@ -543,7 +543,7 @@ export function InvoiceEditor({
               <TextInput
                 aria-label={`Line ${n} unit price`}
                 inputMode="decimal"
-                placeholder="0.00"
+                placeholder="0.00…"
                 className="invoice-editor__num"
                 autoComplete="off"
                 spellCheck={false}

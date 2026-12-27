@@ -19,6 +19,7 @@ import {
   type PlaceholderField,
 } from "./email";
 import { ValidationError } from "../errors";
+import { joinNatural } from "../ledger";
 import type { Repositories } from "../index";
 import { addDaysIso } from "./invoice-math";
 import {
@@ -50,10 +51,27 @@ function plural(n: number, unit: string): string {
   return `${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 
-/** "A", "A and B", "A, B and C". */
-function joinNatural(items: string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+/** The invoice rows that can be a late fee of another invoice. */
+interface LateFeeCandidate {
+  id: number;
+  number: string | null;
+  status: string;
+  late_fee_for_invoice_id: number | null;
+}
+
+/** The live (non-void) late-fee invoice charged on `parentId`, if any. One rule for core and UI. */
+export function activeLateFeeOf<T extends LateFeeCandidate>(
+  invoices: readonly T[],
+  parentId: number,
+): T | null {
+  return (
+    invoices.find((i) => i.late_fee_for_invoice_id === parentId && i.status !== "void") ?? null
+  );
+}
+
+/** True when a non-void late-fee invoice already exists for `parentId` in `invoices`. */
+export function hasActiveLateFee(invoices: readonly LateFeeCandidate[], parentId: number): boolean {
+  return activeLateFeeOf(invoices, parentId) !== null;
 }
 
 /** Default subject of the customer reminder: one invoice or several, read naturally. */

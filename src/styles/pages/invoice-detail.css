@@ -244,3 +244,10 @@
     transition: color 120ms ease;
   }
 }
+
+/* Pause/Resume and Delete schedule sit apart, and wrap on a narrow window. */
+.invoice-detail__schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

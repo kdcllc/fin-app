@@ -456,6 +456,27 @@ describe("CustomersPage late fee override (BIE-1)", () => {
     });
   });
 
+  it("hides Late fee after (days) while the rule is No late fee, and still saves it (N18)", async () => {
+    const user = userEvent.setup();
+    await openAdd(user, "None Co");
+    await user.click(screen.getByLabelText("Use this customer's own late fee"));
+    // a fresh override starts on No late fee: no days field, no value field
+    expect((screen.getByLabelText("Late fee rule") as HTMLSelectElement).value).toBe("none");
+    expect(screen.queryByLabelText("Late fee after (days)")).toBeNull();
+    expect(screen.queryByLabelText("Late fee value")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "flat");
+    expect(screen.getByLabelText("Late fee after (days)")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "none");
+    expect(screen.queryByLabelText("Late fee after (days)")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    await screen.findByText("Customer added.");
+    expect((await allCustomers())[0]).toMatchObject({
+      late_fee_override: true,
+      late_fee_kind: "none",
+      late_fee_value: 0,
+    });
+  });
+
   it("rejects invalid values inline without saving", async () => {
     const user = userEvent.setup();
     await openAdd(user, "Bad Co");

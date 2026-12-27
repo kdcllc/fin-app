@@ -46,17 +46,27 @@ export interface DocumentDeleteResult {
 
 interface DeleteTarget {
   table: "invoice_documents" | "estimate_documents";
-  get(): Promise<InvoiceDocument | EstimateDocument | null>;
-  remove(docId: number): Promise<void>;
+  get(tx: Repositories): Promise<InvoiceDocument | EstimateDocument | null>;
+  remove(tx: Repositories, docId: number): Promise<void>;
 }
 
-async function deleteDocument(
+/** Reads, checks and deletes the row in one transaction; the file removal stays before the row delete. */
+function deleteDocument(
   repos: Repositories,
   target: DeleteTarget,
   docId: number,
   io: DocumentFileIo,
 ): Promise<DocumentDeleteResult> {
-  const doc = await target.get();
+  return repos.withTransaction((tx) => deleteDocumentIn(tx, target, docId, io));
+}
+
+async function deleteDocumentIn(
+  repos: Repositories,
+  target: DeleteTarget,
+  docId: number,
+  io: DocumentFileIo,
+): Promise<DocumentDeleteResult> {
+  const doc = await target.get(repos);
   if (!doc) throw new DocumentDeleteError("not_found", "That file no longer exists.");
   if (doc.kind !== "pdf" && doc.kind !== "xlsx") {
     throw new DocumentDeleteError(
@@ -74,7 +84,7 @@ async function deleteDocument(
     doc.sha256,
   );
   if (used) {
-    await target.remove(docId);
+    await target.remove(repos, docId);
     return { fileRemoved: false, sharedFileKept: true };
   }
   const outcome = await io.removeFile(doc.archived_path);
@@ -84,7 +94,7 @@ async function deleteDocument(
       "The file was saved from another computer, so it was not deleted.",
     );
   }
-  await target.remove(docId);
+  await target.remove(repos, docId);
   return { fileRemoved: outcome === "deleted", sharedFileKept: false };
 }
 
@@ -99,8 +109,8 @@ export function deleteInvoiceDocument(
     repos,
     {
       table: "invoice_documents",
-      get: () => repos.invoices.getDocument(invoiceId, docId),
-      remove: (id) => repos.invoices.deleteDocument(id),
+      get: (tx) => tx.invoices.getDocument(invoiceId, docId),
+      remove: (tx, id) => tx.invoices.deleteDocument(id),
     },
     docId,
     io,
@@ -118,8 +128,8 @@ export function deleteEstimateDocument(
     repos,
     {
       table: "estimate_documents",
-      get: () => repos.estimates.getDocument(estimateId, docId),
-      remove: (id) => repos.estimates.deleteDocument(id),
+      get: (tx) => tx.estimates.getDocument(estimateId, docId),
+      remove: (tx, id) => tx.estimates.deleteDocument(id),
     },
     docId,
     io,
