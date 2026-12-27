@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import type { Broker, CatalogChange, CatalogRefreshPlan } from "../../src/core";
 import { CatalogRefreshDialog } from "../../src/modules/data-brokers/CatalogRefreshDialog";
 
+const STATES = ["CA", "OR", "TX"] as const;
 const pad = (i: number) => String(i).padStart(3, "0");
 
 function broker(i: number): Broker {
@@ -30,6 +31,8 @@ function broker(i: number): Broker {
 function change(i: number, kind: CatalogChange["kind"], selected: boolean): CatalogChange {
   const b = broker(i);
   return {
+    // Every tenth row carries a state, to cover the registry label and the state search.
+    ...(i % 10 === 0 && kind !== "removed" ? { state: STATES[(i / 10) % 3] } : {}),
     kind,
     mailbox_off_domain: false,
     broker_id: b.id,
@@ -120,6 +123,23 @@ describe("CatalogRefreshDialog with 330 brokers", () => {
     expect(chips.getByRole("button", { name: "Skipped 3" })).toBeTruthy();
     expect(dlg.getByRole("status").textContent).toBe("310 of 330 selected");
     expect(dlg.getByRole("button", { name: "Apply 310 changes" })).toBeTruthy();
+  });
+
+  it("shows each broker's state next to its site, and searches by code and by name", async () => {
+    const { dlg, user } = setup();
+    // Row 0 is CA, row 10 is OR, row 20 is TX; row 1 has no state.
+    expect(dlg.getByText("sample000.test · CA")).toBeTruthy();
+    expect(dlg.getByText("sample010.test · OR")).toBeTruthy();
+    expect(dlg.getByText("sample001.test")).toBeTruthy();
+    await user.type(dlg.getByRole("searchbox"), "oregon");
+    await waitFor(() => expect(dlg.queryByText("Sample Data 000")).toBeNull());
+    expect(dlg.getByText("Sample Data 010")).toBeTruthy();
+    expect(dlg.getByText("Sample Data 040")).toBeTruthy();
+    expect(dlg.queryByText("Sample Data 020")).toBeNull();
+    await user.clear(dlg.getByRole("searchbox"));
+    await user.type(dlg.getByRole("searchbox"), "tx");
+    await waitFor(() => expect(dlg.queryByText("Sample Data 010")).toBeNull());
+    expect(dlg.getByText("Sample Data 020")).toBeTruthy();
   });
 
   it("filters by search text and by kind chip", async () => {

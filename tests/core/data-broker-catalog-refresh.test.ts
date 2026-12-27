@@ -187,6 +187,37 @@ describe("planCatalogRefresh outcomes", () => {
     );
   });
 
+  it("carries the registry's state on changes that come from an upstream row", () => {
+    const body = rowsBody({
+      "ca-new": reg({
+        name: "Ca New",
+        source: "california registry",
+        website: "ca-new.test",
+        email: "privacy@ca-new.test",
+      }),
+      "or-new": reg({
+        name: "Or New",
+        source: "oregon registry",
+        website: "or-new.test",
+        email: "privacy@or-new.test",
+      }),
+      "tx-chg": reg({ website: "chg-co.test", email: "new@chg-co.test" }),
+    });
+    const p = planCatalogRefresh(
+      body,
+      [mk("chg-co", { privacy_email: "old@chg-co.test" }), mk("gone-co")],
+      new Set(),
+      NOW,
+    );
+    const byId = (id: string) => p.changes.find((c) => c.broker_id === id)!;
+    expect(byId("ca-new-test").state).toBe("CA");
+    expect(byId("or-new-test").state).toBe("OR");
+    expect(byId("chg-co").state).toBe("TX");
+    // A removal has no upstream row, so no state.
+    expect(byId("gone-co").kind).toBe("removed");
+    expect(byId("gone-co").state).toBeUndefined();
+  });
+
   it("flags a mailbox on another domain", () => {
     const g = plan().changes.find((c) => c.broker_id === "gamma-co-test")!;
     expect(g.mailbox_off_domain).toBe(true);

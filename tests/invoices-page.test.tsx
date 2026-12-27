@@ -637,7 +637,7 @@ describe("InvoicesPage review fixes", () => {
     renderPage(inv.id);
     await screen.findByRole("region", { name: "Invoice detail" });
     const list = await screen.findByRole("list", { name: "Payments" });
-    expect(list.textContent).toContain("Deposit 2026-02-14");
+    expect(list.textContent).toContain("Deposit Saturday, February 14, 2026");
     expect(list.textContent).toContain("Biz Checking");
   });
 

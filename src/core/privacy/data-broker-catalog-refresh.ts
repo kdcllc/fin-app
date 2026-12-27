@@ -74,7 +74,12 @@ export interface CatalogContact {
   readonly opt_out_url: string | null;
 }
 
+/** The state registry an upstream row came from. */
+export type CatalogState = "CA" | "OR" | "TX";
+
 export interface CatalogChange {
+  /** The registry (CA/OR/TX) of the upstream row; absent for `removed` (no row) and old plans. */
+  readonly state?: CatalogState;
   readonly kind: "added" | "removed" | "changed" | "reactivated";
   /** The new mailbox is on a host other than the broker's domain. */
   readonly mailbox_off_domain: boolean;
@@ -259,6 +264,7 @@ export function planCatalogRefresh(
       notRegistry.set(source, (notRegistry.get(source) ?? 0) + 1);
       continue;
     }
+    const state = REGISTRY_SOURCES[row.source as string]?.toUpperCase() as CatalogState;
     const upstream_id = clean(key, 100);
     const name = clean(row.name, 300) || upstream_id;
     const out = (
@@ -362,6 +368,7 @@ export function planCatalogRefresh(
       index(broker);
       acceptedDomains.add(domain);
       changes.push({
+        state,
         kind: "added",
         mailbox_off_domain: mail_domain !== null,
         broker_id: id,
@@ -411,6 +418,7 @@ export function planCatalogRefresh(
     working.set(broker.id, broker);
     index(broker);
     changes.push({
+      state,
       kind: reactivating ? "reactivated" : "changed",
       mailbox_off_domain: mail_domain !== null,
       broker_id: match.id,

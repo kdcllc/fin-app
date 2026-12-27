@@ -381,7 +381,9 @@ describe("invoice detail: Link a deposit", () => {
     expect(await screen.findByText("Deposit linked.")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Link deposit to invoices" })).toBeNull();
     const payments = await screen.findByRole("list", { name: "Payments" });
-    expect(within(payments).getByText(/Deposit 2026-01-20 · Business Checking/)).toBeTruthy();
+    expect(
+      within(payments).getByText(/Deposit Tuesday, January 20, 2026 · Business Checking/),
+    ).toBeTruthy();
     expect(await paidOf(first.id)).toBe(10000);
     expect(await paidOf(second.id)).toBe(15000);
   });

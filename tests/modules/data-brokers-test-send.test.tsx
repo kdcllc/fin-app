@@ -308,7 +308,7 @@ describe("Letters page Send to me", () => {
     const user = userEvent.setup();
     render(<LettersPage {...props()} />);
     const [btn] = await screen.findAllByRole("button", { name: /^Send to me: Sam Testperson to / });
-    expect((btn as HTMLButtonElement).disabled).toBe(true);
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
     expect(addressOf(btn).disabled).toBe(true);
     expect(
       screen.getAllByText("Connect an Outlook account above to send a test.").length,
@@ -383,8 +383,10 @@ describe("Letter template editor preview Send to me", () => {
     const btn = (await screen.findByRole("button", {
       name: /^Send to me: letter preview/,
     })) as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
-    expect(screen.getByText(/Connect an Outlook account on the Letters page/)).toBeTruthy();
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      screen.getAllByText(/Connect an Outlook account on the Letters page/).length,
+    ).toBeGreaterThan(0);
     await user.click(btn);
     expect(h.send).not.toHaveBeenCalled();
   });

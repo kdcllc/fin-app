@@ -26,6 +26,13 @@ const GROUPS: readonly { kind: GroupKind; title: string; chip: string }[] = [
 /** How long typing pauses before the list is filtered. */
 const SEARCH_DELAY_MS = 200;
 
+/** Full state names, so the search finds "oregon" as well as "OR". */
+const STATE_NAMES: Record<NonNullable<CatalogChange["state"]>, string> = {
+  CA: "California",
+  OR: "Oregon",
+  TX: "Texas",
+};
+
 const val = (v: string | null): string => v ?? "none";
 
 function contactLines(before: CatalogContact | null, after: CatalogContact | null): string[] {
@@ -52,6 +59,8 @@ interface Row {
   readonly name: string;
   /** Where the broker lives (site, or the id when the site is not known), for the search. */
   readonly where: string;
+  /** State registry code (CA/OR/TX) when known. */
+  readonly state: string | null;
   readonly lines: readonly string[];
   readonly offDomain: boolean;
   readonly searchText: string;
@@ -66,9 +75,12 @@ function rowsOf(plan: CatalogRefreshPlan): Row[] {
       kind: c.kind,
       name: c.name,
       where,
+      state: c.state ?? null,
       lines,
       offDomain: c.mailbox_off_domain,
-      searchText: `${c.name} ${where} ${c.broker_id} ${lines.join(" ")}`.toLowerCase(),
+      searchText: `${c.name} ${where} ${c.broker_id} ${
+        c.state ? `${c.state} ${STATE_NAMES[c.state]} ` : ""
+      }${lines.join(" ")}`.toLowerCase(),
     };
   });
   for (const o of plan.outcomes) {
@@ -79,6 +91,7 @@ function rowsOf(plan: CatalogRefreshPlan): Row[] {
       kind: "skipped",
       name: o.name,
       where: o.upstream_id,
+      state: null,
       lines: reason === "" ? [] : [`Skipped: ${reason}`],
       offDomain: false,
       searchText: `${o.name} ${o.upstream_id} ${reason}`.toLowerCase(),
@@ -108,7 +121,11 @@ const RowItem = memo(function RowItem({
         />
       )}
       <div className="catalog-refresh__detail">
-        {row.kind !== "skipped" && <div className="catalog-refresh__where">{row.where}</div>}
+        {row.kind !== "skipped" && (
+          <div className="catalog-refresh__where">
+            {row.state === null ? row.where : `${row.where} · ${row.state}`}
+          </div>
+        )}
         {row.lines.map((line) => (
           <div key={line}>{line}</div>
         ))}
