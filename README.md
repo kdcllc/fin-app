@@ -624,7 +624,7 @@ The rest of this section describes every page in detail.
   children get no letters and a book's former guardian members become none). A letter gives
   the person's name, places (city and state) and email addresses, never a birthday, phone
   number, street or ID; the letters follow [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers). **Brokers** has **Include every
-  registered broker** (on by default) and turns single brokers off; **Refresh catalog** (from 0.44.0) fetches the California, Oregon and Texas registry list only when you click it and opens a review of added, registered-again, no-longer-registered and changed brokers (a changed mailbox or opt-out page is never pre-ticked); only ticked items are saved, in the book, and a broker no longer registered stays, tagged **No longer registered**, with no new letters. **Privacy settings** (in the Privacy group)
+  registered broker** (on by default) and turns single brokers off; **Refresh catalog** (from 0.44.0) fetches the California, Oregon and Texas registry list only when you click it and opens a review of added, registered-again, no-longer-registered and changed brokers (a changed mailbox or opt-out page is never pre-ticked); only ticked items are saved, in the book (from 0.52.0 a ticked broker whose site or mailbox clashes with another broker is skipped with the reason, and the rest are saved; the review lists each broker's state and can be searched and filtered by kind), and a broker no longer registered stays, tagged **No longer registered**, with no new letters. **Privacy settings** (in the Privacy group)
   sets the state of residence, an optional letter intro and closing, and letters per day (1 to
   50, default 10); from 0.49.0 it also has a letter template editor (subject and body with
   placeholders such as `{name}`, `{broker}` and `{date}`; the body keeps one `{request}` block and
@@ -644,7 +644,7 @@ The rest of this section describes every page in detail.
   replies** (read-only; the module's sign-in asks once more for Mail.Read), sorts each broker
   reply (rules first, then the local Ask model, else **Needs review**), shows a confirmation
   link only when the mail is authenticated and the link is on the broker's own domain, and opens it only when you
-  confirm, and lets you mark a reply handled. **Letters** lists **Follow-ups due** (one per
+  confirm, and lets you mark a reply handled. From 0.52.0 a reply found in Junk is labelled **Found in Junk**, the local model sorts at most 20 replies per check (the rest wait as Needs review), and a reply the model judges done does not cancel the follow-up until you press **Confirm done**. **Letters** lists **Follow-ups due** (one per
   letter past its deadline with no closing reply) and sends them after you confirm, within the
   daily limit. **Sightings** (from 0.40.0, optional) searches Tavily for which brokers list a
   consenting adult (only name, city and state are sent, only when you press **Search now**,
