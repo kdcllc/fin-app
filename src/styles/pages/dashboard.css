@@ -215,6 +215,8 @@
 .dash-widget__body > .ui-card,
 .dash-widget__body > .bills-to-pay {
   margin: 0;
+  /* Border-box: .bills-to-pay has padding and a border, so a content-box 100% spilled past the frame. */
+  box-sizing: border-box;
   block-size: 100%;
 }
 

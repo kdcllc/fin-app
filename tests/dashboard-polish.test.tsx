@@ -160,4 +160,11 @@ describe("drop halves", () => {
     dropAt(frame("b"), 10, 90);
     expect(frame("b").getAttribute("data-drop-side")).toBe("after");
   });
+
+  it("keeps a full-height card inside its frame (border-box, so padding and border do not spill)", () => {
+    const text = css("pages/dashboard.css");
+    expect(text).toMatch(
+      /\.dash-widget__body > \.bills-to-pay \{[^}]*box-sizing: border-box;[^}]*block-size: 100%;/,
+    );
+  });
 });
