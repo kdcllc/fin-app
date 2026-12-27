@@ -1,5 +1,5 @@
--- Core schema baseline: a new book starts here (user_version 47). Module tables live in modules/<id>/.
--- generated from migrations 0001-0047; do not edit; new changes go in a new numbered file.
+-- Core schema baseline: a new book starts here (user_version 48). Module tables live in modules/<id>/.
+-- generated from migrations 0001-0048; do not edit; new changes go in a new numbered file.
 
 CREATE TABLE recurring_bills (
     id INTEGER PRIMARY KEY,
@@ -547,6 +547,13 @@ CREATE TABLE module_schema (
     version INTEGER NOT NULL CHECK (version >= 1)
 );
 
+CREATE TABLE recurring_bill_payment_links (
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+    recurring_bill_id INTEGER NOT NULL REFERENCES recurring_bills(id) ON DELETE CASCADE,
+    period TEXT NOT NULL CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX idx_recurring_bills_payee_id ON recurring_bills (payee_id);
 
 CREATE INDEX idx_import_log_content_hash ON import_log (content_hash);
@@ -634,6 +641,9 @@ CREATE UNIQUE INDEX idx_commodities_kind_symbol
     ON commodities (kind, symbol) WHERE symbol IS NOT NULL;
 
 CREATE INDEX idx_prices_commodity_date ON prices (commodity_id, date);
+
+CREATE INDEX idx_recurring_bill_payment_links_bill_period
+    ON recurring_bill_payment_links (recurring_bill_id, period);
 
 CREATE TRIGGER document_pages_ai AFTER INSERT ON document_pages BEGIN
     INSERT INTO document_pages_fts (rowid, text) VALUES (new.id, new.text);

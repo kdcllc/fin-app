@@ -139,6 +139,10 @@ describe("Metals page: product prices link (MET-F11)", () => {
     const props = pageProps();
     const user = userEvent.setup();
     render(<MetalsPage {...props} />);
+    // The own-price note appears exactly once on the page, with one link inside it.
+    const notes = await screen.findAllByText(/To enter a product's own price/);
+    expect(notes).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Open Securities and prices" })).toHaveLength(1);
     await user.click(await screen.findByRole("button", { name: "Open Securities and prices" }));
     expect(props.onOpenPage).toHaveBeenCalledWith("investments-securities");
   });

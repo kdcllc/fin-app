@@ -16,11 +16,11 @@ type Kind = CatalogChange["kind"];
 type GroupKind = Kind | "skipped";
 
 const GROUPS: readonly { kind: GroupKind; title: string; chip: string }[] = [
-  { kind: "added", title: "Added", chip: "Added" },
-  { kind: "reactivated", title: "Registered again", chip: "Registered again" },
-  { kind: "removed", title: "No longer registered", chip: "Removed" },
-  { kind: "changed", title: "Contact changed", chip: "Changed" },
-  { kind: "skipped", title: "Skipped", chip: "Skipped" },
+  { kind: "added", title: "Added", chip: "New brokers" },
+  { kind: "reactivated", title: "Registered again", chip: "Brokers registered again" },
+  { kind: "removed", title: "No longer registered", chip: "Removed brokers" },
+  { kind: "changed", title: "Contact changed", chip: "Changed contacts" },
+  { kind: "skipped", title: "Skipped", chip: "Skipped rows" },
 ];
 
 /** How long typing pauses before the list is filtered. */
@@ -64,6 +64,10 @@ interface Row {
   readonly lines: readonly string[];
   readonly offDomain: boolean;
   readonly searchText: string;
+  /** Lower-cased domain and aliases of the proposed row (what apply checks for a clash). */
+  readonly tokens: readonly string[];
+  /** Lower-cased proposed mailbox, or null. */
+  readonly mail: string | null;
 }
 
 function rowsOf(plan: CatalogRefreshPlan): Row[] {
@@ -81,6 +85,14 @@ function rowsOf(plan: CatalogRefreshPlan): Row[] {
       searchText: `${c.name} ${where} ${c.broker_id} ${
         c.state ? `${c.state} ${STATE_NAMES[c.state]} ` : ""
       }${lines.join(" ")}`.toLowerCase(),
+      tokens:
+        c.kind === "removed" || c.broker === null
+          ? []
+          : [c.broker.domain, ...c.broker.aliases].map((t) => t.toLowerCase()),
+      mail:
+        c.kind === "removed" || c.broker === null
+          ? null
+          : (c.broker.privacy_email?.toLowerCase() ?? null),
     };
   });
   for (const o of plan.outcomes) {
@@ -95,6 +107,8 @@ function rowsOf(plan: CatalogRefreshPlan): Row[] {
       lines: reason === "" ? [] : [`Skipped: ${reason}`],
       offDomain: false,
       searchText: `${o.name} ${o.upstream_id} ${reason}`.toLowerCase(),
+      tokens: [],
+      mail: null,
     });
   }
   return rows;
@@ -103,10 +117,13 @@ function rowsOf(plan: CatalogRefreshPlan): Row[] {
 const RowItem = memo(function RowItem({
   row,
   checked,
+  clash,
   onToggle,
 }: {
   row: Row;
   checked: boolean;
+  /** Name of another selected row this one would clash with on Apply, else null. */
+  clash: string | null;
   onToggle: (id: string, on: boolean) => void;
 }) {
   return (
@@ -130,6 +147,9 @@ const RowItem = memo(function RowItem({
           <div key={line}>{line}</div>
         ))}
         {row.offDomain && <div className="catalog-refresh__warn">Mailbox on another domain</div>}
+        {clash !== null && (
+          <div className="catalog-refresh__warn">{`Would clash with ${clash}: one of the two is skipped on Apply`}</div>
+        )}
       </div>
     </li>
   );
@@ -179,7 +199,28 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
     () => (kinds.size === 0 ? matching : matching.filter((r) => kinds.has(r.kind))),
     [matching, kinds],
   );
-  const shownSelectable = shown.filter((r) => r.kind !== "skipped");
+  // Rows in a folded group are not "shown": Select all shown leaves them alone.
+  const shownSelectable = shown.filter((r) => r.kind !== "skipped" && !collapsed.has(r.kind));
+
+  // Selected rows that share a domain, alias or mailbox: Apply would skip one of each pair.
+  const clashes = useMemo(() => {
+    const owners = new Map<string, Row[]>();
+    for (const r of rows) {
+      if (!selected.has(r.id)) continue;
+      for (const key of [...r.tokens.map((t) => `d:${t}`), ...(r.mail ? [`m:${r.mail}`] : [])]) {
+        owners.set(key, [...(owners.get(key) ?? []), r]);
+      }
+    }
+    const out = new Map<string, string>();
+    for (const list of owners.values()) {
+      if (list.length < 2) continue;
+      for (const r of list) {
+        const other = list.find((o) => o.id !== r.id);
+        if (other !== undefined && !out.has(r.id)) out.set(r.id, other.name);
+      }
+    }
+    return out;
+  }, [rows, selected]);
 
   const filtering = query !== "" || kinds.size > 0;
   const clearFilter = () => {
@@ -266,7 +307,7 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
           <div className="catalog-refresh__tools">
             <div className="catalog-refresh__search">
               <label htmlFor={searchId} className="ui-visually-hidden">
-                Search brokers by name, site or mailbox
+                Search brokers by name, site, mailbox or state
               </label>
               <input
                 id={searchId}
@@ -275,7 +316,7 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
                 name="catalog-search"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Search by name, site or mailbox…"
+                placeholder="Search by name, site, mailbox or state…"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
               />
@@ -302,15 +343,17 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
           <p className="catalog-refresh__count" role="status" aria-live="polite">
             {`${n} of ${selectableTotal} selected`}
           </p>
+          <p className="catalog-refresh__note">
+            Select all shown skips groups that are folded; unfold a group to include it.
+          </p>
         </div>
       )}
       {!upToDate && shown.length === 0 && (
         <div className="catalog-refresh__empty">
           <p>
             {query !== ""
-              ? `No brokers match “${text.trim()}”.`
-              : "No brokers in the chosen kinds."}{" "}
-            Try a shorter name or another site.
+              ? `No brokers match “${text.trim()}”${kinds.size > 0 ? " in the chosen kinds" : ""}. Try a shorter name or another site.`
+              : "No brokers in the chosen kinds."}
           </p>
           {filtering && (
             <Button variant="secondary" size="sm" onClick={clearFilter}>
@@ -340,7 +383,13 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
             </h3>
             <ul id={listId} className="catalog-refresh__list" hidden={!open}>
               {inGroup.map((r) => (
-                <RowItem key={r.id} row={r} checked={selected.has(r.id)} onToggle={toggle} />
+                <RowItem
+                  key={r.id}
+                  row={r}
+                  checked={selected.has(r.id)}
+                  clash={clashes.get(r.id) ?? null}
+                  onToggle={toggle}
+                />
               ))}
             </ul>
           </section>

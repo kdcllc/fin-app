@@ -26,6 +26,7 @@ import {
   type Repositories,
   type TransactionSearchRow,
 } from "../../../core";
+import { displayDate } from "../display-date";
 
 export interface DonationExpensesDialogProps {
   repos: Repositories;
@@ -130,7 +131,7 @@ export function DonationExpensesDialog({
           <ul aria-label="Linked costs" className="invoice-detail__list">
             {linked.map((x) => (
               <li key={x.transaction_id}>
-                {x.date} — {x.payee_name ?? x.memo ?? "No payee"} —{" "}
+                {displayDate(x.date)} — {x.payee_name ?? x.memo ?? "No payee"} —{" "}
                 <Money cents={x.amount_cents} tone="none" />{" "}
                 <Button
                   size="sm"
@@ -181,8 +182,8 @@ export function DonationExpensesDialog({
             <ul aria-label="Transactions found" className="invoice-detail__list">
               {results.map((r) => (
                 <li key={r.transaction_id}>
-                  {r.date} — {r.payee_name ?? (r.memo || "No payee")} — {r.account_name} —{" "}
-                  <Money cents={r.amount_cents} tone="none" />{" "}
+                  {displayDate(r.date)} — {r.payee_name ?? (r.memo || "No payee")} —{" "}
+                  {r.account_name} — <Money cents={r.amount_cents} tone="none" />{" "}
                   {linkedIds.has(r.transaction_id) ? (
                     "Linked"
                   ) : (

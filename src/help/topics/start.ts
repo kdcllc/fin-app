@@ -43,6 +43,10 @@ export const START_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "note",
+        text: "**Bills to pay** lists overdue bills and those due in the next 14 days, including recurring bills due early next month. Click **Record payment** to add the payment: it is linked to that bill and month, so the bill clears even if you pay a few days early or late. Any other payment to the bill's payee in the bill's month also pays it, whatever the amount. When the amount differs from the usual one, **Recurring bills** shows the amount paid next to the usual amount.",
+      },
+      {
+        kind: "note",
         text: "To ask questions in plain words, set up a local model first. See Set up Ask.",
       },
     ],

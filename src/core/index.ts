@@ -64,6 +64,8 @@ import {
   dismissRecurringBillSuggestion,
   getRecurringBillSuggestions,
   getRecurringDashboardMonth,
+  linkRecurringPayment,
+  type RecurringPaymentTarget,
   type RecurringBillSuggestion,
   type RecurringBillStatus,
   type RecurringDashboardItem,
@@ -286,6 +288,7 @@ export type {
   PaymentSource,
   RecurringBill,
   RecurringBillPatch,
+  RecurringBillPaymentLink,
   XlsxBusinessKey,
 } from "./entities";
 export type {
@@ -450,6 +453,8 @@ export type {
 export * from "./statement-archive-names";
 export * from "./bank-details";
 export * from "./agent-bill-tools";
+export * from "./agent-ledger-actions";
+export * from "./ledger-action-types";
 export * from "./bill-action-types";
 export * from "./bill-actions";
 export * from "./agent-receipt-tools";
@@ -611,6 +616,7 @@ export {
   validateReportFilter,
   yoyWindowForCalendarYear,
   getRecurringDashboardMonth,
+  linkRecurringPayment,
   getRecurringBillSuggestions,
   dismissRecurringBillSuggestion,
 };
@@ -631,6 +637,7 @@ export type {
   RecurringDashboardItem,
   RecurringDashboardMonth,
   RecurringDashboardOptions,
+  RecurringPaymentTarget,
   RecurringBillSuggestion,
   ReviewedImportCommitInput,
   ReviewedImportCommitResult,

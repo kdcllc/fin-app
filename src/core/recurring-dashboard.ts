@@ -22,6 +22,8 @@ export interface RecurringDashboardItem {
   matched_payment_id: number | null;
   matched_amount_cents: number | null;
   amount_delta_cents: number | null;
+  /** True when the paid amount differs from the expected one by more than the tolerance. */
+  amount_differs: boolean;
   status: RecurringBillStatus;
 }
 
@@ -194,29 +196,91 @@ function inferSuggestionAnchors(
   return { anchor_month: 1, anchor_phase: 1 };
 }
 
-function pickMatchingPayment(
-  bill: RecurringBill,
-  toleranceCents: number,
-  paymentsForPayee: Array<{ id: number; amount_cents: number; date: string }>,
-): { id: number; amount_cents: number } | null {
-  if (paymentsForPayee.length === 0) return null;
+interface PaymentLite {
+  id: number;
+  amount_cents: number;
+  date: string;
+}
 
-  if (bill.expected_amount_cents === null) {
-    return { id: paymentsForPayee[0].id, amount_cents: paymentsForPayee[0].amount_cents };
+interface Match {
+  id: number;
+  amount_cents: number;
+}
+
+function byDateThenId(left: PaymentLite, right: PaymentLite): number {
+  const dateOrder = left.date.localeCompare(right.date);
+  return dateOrder !== 0 ? dateOrder : left.id - right.id;
+}
+
+/**
+ * Month rule: every bill that is not paid by a link takes at most one unlinked payment of its
+ * payee dated in the month, whatever the amount. Candidate pairs are taken greedily, closest to
+ * the expected amount first (a bill with no expected amount last), then by payment date, bill
+ * id and payment id; each payment and each bill is used once.
+ */
+function assignByMonthRule(
+  bills: RecurringBill[],
+  unlinkedByPayee: Map<number, PaymentLite[]>,
+): Map<number, Match> {
+  const pairs: Array<{ bill: RecurringBill; payment: PaymentLite; delta: number | null }> = [];
+  for (const bill of bills) {
+    for (const payment of unlinkedByPayee.get(bill.payee_id) ?? []) {
+      pairs.push({
+        bill,
+        payment,
+        delta:
+          bill.expected_amount_cents === null
+            ? null
+            : Math.abs(payment.amount_cents - bill.expected_amount_cents),
+      });
+    }
   }
-
-  const sortedByDelta = [...paymentsForPayee].sort((left, right) => {
-    const leftDelta = Math.abs(left.amount_cents - bill.expected_amount_cents!);
-    const rightDelta = Math.abs(right.amount_cents - bill.expected_amount_cents!);
-    if (leftDelta !== rightDelta) return leftDelta - rightDelta;
-    const dateOrder = left.date.localeCompare(right.date);
-    return dateOrder !== 0 ? dateOrder : left.id - right.id;
+  pairs.sort((left, right) => {
+    if (left.delta !== right.delta) {
+      if (left.delta === null) return 1;
+      if (right.delta === null) return -1;
+      return left.delta - right.delta;
+    }
+    const dateOrder = left.payment.date.localeCompare(right.payment.date);
+    if (dateOrder !== 0) return dateOrder;
+    if (left.bill.id !== right.bill.id) return left.bill.id - right.bill.id;
+    return left.payment.id - right.payment.id;
   });
+  const usedPayments = new Set<number>();
+  const result = new Map<number, Match>();
+  for (const pair of pairs) {
+    if (result.has(pair.bill.id) || usedPayments.has(pair.payment.id)) continue;
+    result.set(pair.bill.id, { id: pair.payment.id, amount_cents: pair.payment.amount_cents });
+    usedPayments.add(pair.payment.id);
+  }
+  return result;
+}
 
-  const best = sortedByDelta[0];
-  const delta = Math.abs(best.amount_cents - bill.expected_amount_cents);
-  if (delta > toleranceCents) return null;
-  return { id: best.id, amount_cents: best.amount_cents };
+/** What a recorded payment pays: the recurring bill, its payee and the month (`YYYY-MM`). */
+export interface RecurringPaymentTarget {
+  recurringBillId: number;
+  payeeId: number;
+  period: string;
+}
+
+/**
+ * Remember that a saved payment pays a recurring bill's month. Nothing is linked when the saved
+ * payment's payee is no longer the bill's payee. Resolves true when a link was stored, false when
+ * it was skipped; rejects when storing fails (the payment itself stays saved).
+ */
+export async function linkRecurringPayment(
+  repos: Repositories,
+  transactionId: number,
+  target: RecurringPaymentTarget,
+): Promise<boolean> {
+  const payment = await repos.payments.get(transactionId);
+  if (!payment || payment.payee_id !== target.payeeId) return false;
+  await repos.recurringBills.linkPayment({
+    transaction_id: transactionId,
+    recurring_bill_id: target.recurringBillId,
+    period: target.period,
+  });
+  return true;
 }
 
 export async function getRecurringDashboardMonth(
@@ -234,30 +298,68 @@ export async function getRecurringDashboardMonth(
   const asOfDate = options.asOfDate ?? getDefaultAsOfDate(options.year, options.month);
   const window = monthWindow(options.year, options.month);
 
-  const [payees, recurringBills, payments] = await Promise.all([
+  const period = `${options.year}-${pad2(options.month)}`;
+  const [payees, recurringBills, payments, periodLinks] = await Promise.all([
     repos.payees.list({ includeArchived: true }),
     repos.recurringBills.list({ activeOnly: true }),
     repos.payments.list(window),
+    repos.recurringBills.listPaymentLinks({ period }),
   ]);
+  const billById = new Map(recurringBills.map((bill) => [bill.id, bill] as const));
+
+  // A link counts only while its payment exists and still has the linked bill's payee.
+  const windowLinks = await repos.recurringBills.listPaymentLinks({
+    transaction_ids: payments.map((payment) => payment.id),
+  });
+  const paymentCache = new Map(payments.map((payment) => [payment.id, payment] as const));
+  const linkedPayments = new Map<number, PaymentLite[]>();
+  const validlyLinked = new Set<number>();
+  for (const link of [...windowLinks, ...periodLinks]) {
+    let linkedBill = billById.get(link.recurring_bill_id);
+    if (!linkedBill) {
+      linkedBill = (await repos.recurringBills.get(link.recurring_bill_id)) ?? undefined;
+      if (linkedBill) billById.set(linkedBill.id, linkedBill);
+    }
+    let payment = paymentCache.get(link.transaction_id);
+    if (!payment) {
+      const loaded = await repos.payments.get(link.transaction_id);
+      if (!loaded) continue;
+      payment = loaded;
+      paymentCache.set(loaded.id, loaded);
+    }
+    if (!linkedBill || payment.payee_id !== linkedBill.payee_id) continue;
+    validlyLinked.add(payment.id);
+    if (link.period === period) {
+      const bucket = linkedPayments.get(link.recurring_bill_id) ?? [];
+      if (!bucket.some((entry) => entry.id === payment!.id)) {
+        bucket.push({ id: payment.id, amount_cents: payment.amount_cents, date: payment.date });
+      }
+      linkedPayments.set(link.recurring_bill_id, bucket);
+    }
+  }
 
   const payeeById = new Map(payees.map((payee) => [payee.id, payee] as const));
-  const paymentsByPayee = new Map<
-    number,
-    Array<{ id: number; amount_cents: number; date: string }>
-  >();
+  const unlinkedByPayee = new Map<number, PaymentLite[]>();
   let monthToDateSpentCents = 0;
 
   for (const payment of payments) {
     monthToDateSpentCents += payment.amount_cents;
-    const bucket = paymentsByPayee.get(payment.payee_id) ?? [];
+    if (validlyLinked.has(payment.id)) continue;
+    const bucket = unlinkedByPayee.get(payment.payee_id) ?? [];
     bucket.push({ id: payment.id, amount_cents: payment.amount_cents, date: payment.date });
-    paymentsByPayee.set(payment.payee_id, bucket);
+    unlinkedByPayee.set(payment.payee_id, bucket);
   }
 
   const warnings: string[] = [];
   const due: RecurringDashboardItem[] = [];
   const paid: RecurringDashboardItem[] = [];
   const overdue: RecurringDashboardItem[] = [];
+
+  const dueBills = recurringBills.filter(
+    (bill) => billIsDueThisMonth(bill, options.month) && payeeById.has(bill.payee_id),
+  );
+  const unlinkedBills = dueBills.filter((bill) => !linkedPayments.has(bill.id));
+  const monthRule = assignByMonthRule(unlinkedBills, unlinkedByPayee);
 
   for (const bill of recurringBills) {
     if (!billIsDueThisMonth(bill, options.month)) continue;
@@ -270,11 +372,18 @@ export async function getRecurringDashboardMonth(
 
     const dueDay = clampDueDay(options.year, options.month, bill.due_day);
     const dueDate = `${options.year}-${pad2(options.month)}-${pad2(dueDay)}`;
-    const matched = pickMatchingPayment(
-      bill,
-      options.toleranceCents,
-      paymentsByPayee.get(bill.payee_id) ?? [],
-    );
+    const linked = [...(linkedPayments.get(bill.id) ?? [])].sort(byDateThenId);
+    const matched: Match | null =
+      linked.length > 0
+        ? {
+            id: linked[0].id,
+            amount_cents: linked.reduce((sum, entry) => sum + entry.amount_cents, 0),
+          }
+        : (monthRule.get(bill.id) ?? null);
+    const amountDelta =
+      matched && bill.expected_amount_cents !== null
+        ? matched.amount_cents - bill.expected_amount_cents
+        : null;
 
     const item: RecurringDashboardItem = {
       recurring_bill_id: bill.id,
@@ -285,10 +394,8 @@ export async function getRecurringDashboardMonth(
       expected_amount_cents: bill.expected_amount_cents,
       matched_payment_id: matched?.id ?? null,
       matched_amount_cents: matched?.amount_cents ?? null,
-      amount_delta_cents:
-        matched && bill.expected_amount_cents !== null
-          ? matched.amount_cents - bill.expected_amount_cents
-          : null,
+      amount_delta_cents: amountDelta,
+      amount_differs: amountDelta !== null && Math.abs(amountDelta) > options.toleranceCents,
       status: "due",
     };
 

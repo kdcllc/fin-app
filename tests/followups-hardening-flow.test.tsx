@@ -110,6 +110,7 @@ const modelSays = (category: string) =>
 
 describe("goal B flows", () => {
   it("flow 1: inbox and Junk mail are both stored, Junk is labelled, and a repeated message key is stored once", async () => {
+    await t.repos.moduleSchema.apply("data-brokers");
     // Core: the same message_key listed twice (Inbox and Junk) is stored once; Junk is reported.
     const core = await checkReplies(
       t.repos,
@@ -125,14 +126,15 @@ describe("goal B flows", () => {
     expect(core.foundInJunk).toEqual(["<m1@mail.test>"]);
     expect(await t.repos.privacyReplies.list()).toHaveLength(2);
 
-    // Page: a fresh Junk message and a fresh Inbox message; only the Junk one is labelled.
+    // Page: a fresh Junk message and a fresh Inbox message; only Junk rows are labelled.
     h.list.mockResolvedValue({
       messages: [mailAt(5, { folder: "junk" }), mailAt(6, { folder: "inbox" })],
       more: false,
     });
     render(<RepliesPage {...props()} />);
     expect(await screen.findByText(/2 new/)).toBeTruthy();
-    expect(screen.getAllByText(/Found in Junk/)).toHaveLength(1);
+    // The stored folder keeps the label: the core run's Junk row (m1) and the fresh one (m5).
+    expect(screen.getAllByText(/Found in Junk/)).toHaveLength(2);
     expect(await t.repos.privacyReplies.list()).toHaveLength(4);
   });
 
@@ -144,8 +146,12 @@ describe("goal B flows", () => {
       async () => undefined,
       () => SENT_AT,
     );
+    // Authenticated mail (aligned dkim pass), so only the decided_by rule keeps the follow-up.
+    const proof = [
+      { name: "Authentication-Results", value: `dkim=pass header.d=${broker.domain}` },
+    ];
     h.list.mockResolvedValue({
-      messages: Array.from({ length: 25 }, (_, i) => mailAt(i + 1)),
+      messages: Array.from({ length: 25 }, (_, i) => mailAt(i + 1, { headers: proof })),
       more: false,
     });
     render(<RepliesPage {...props()} />);
@@ -156,6 +162,7 @@ describe("goal B flows", () => {
     const rows = await t.repos.privacyReplies.list();
     expect(rows).toHaveLength(25);
     expect(rows.filter((r) => r.decided_by === "model" && r.category === "done")).toHaveLength(20);
+    expect(rows.every((r) => r.authenticated)).toBe(true);
     expect(rows.filter((r) => r.category === "needs_review")).toHaveLength(5);
     // A model-decided done never cancels the follow-up of the letter it matched.
     const matched = rows.find((r) => r.decided_by === "model" && r.letter_id !== null);
@@ -164,7 +171,7 @@ describe("goal B flows", () => {
     expect(due.map((d) => d.direct.id)).toContain(matched?.letter_id);
   });
 
-  it("flow 3: Confirm done on a model-decided reply closes the letter through close() and no follow-up is due", async () => {
+  it("flow 3: Confirm done on a model-decided reply closes the letter (closed_at set) and no follow-up is due", async () => {
     const user = userEvent.setup();
     await sendNextLetters(
       t.repos,
@@ -186,11 +193,8 @@ describe("goal B flows", () => {
       excerpt: "Record removed.",
     });
     expect((await dueFollowups(t.repos, LATE)).map((d) => d.direct.id)).toContain(letter.id);
-    const close = vi.spyOn(t.repos.privacyLetters, "close");
     render(<RepliesPage {...props()} />);
     await user.click(await screen.findByRole("button", { name: /^Confirm done/ }));
-    await waitFor(() => expect(close).toHaveBeenCalled());
-    expect(close.mock.calls[0][0]).toBe(letter.id);
     await waitFor(async () =>
       expect(
         (await t.repos.privacyLetters.list()).find((l) => l.id === letter.id)?.closed_at,

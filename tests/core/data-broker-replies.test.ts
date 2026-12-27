@@ -321,6 +321,21 @@ describe("matchLetter", () => {
       matchLetter({ subject: "Hello" }, [letter(1, 1, "aaaaaaaaaa", { state: "failed" })], B),
     ).toBeNull();
   });
+  it("matches a reply with no headers by the letter's stored conversation id", () => {
+    const a2 = letter(5, 1, "aaaaaaaaaa", { conversation_id: "conv-a" });
+    const b2 = letter(6, 2, "bbbbbbbbbb", { conversation_id: "conv-b" });
+    expect(matchLetter({ subject: "Thanks", conversationId: "conv-b" }, [a2, b2], B)?.id).toBe(6);
+    // A reminder's conversation resolves to its direct letter; an unknown id never guesses.
+    const rem = letter(7, 2, "bbbbbbbbbb", { kind: "reminder", conversation_id: "conv-r" });
+    expect(matchLetter({ subject: "Thanks", conversationId: "conv-r" }, [a2, b2, rem], B)?.id).toBe(
+      6,
+    );
+    expect(matchLetter({ subject: "Thanks", conversationId: "nope" }, [a2, b2], B)).toBeNull();
+    // The ref token still wins over the conversation id.
+    expect(
+      matchLetter({ subject: "Re [ref aaaaaaaaaa]", conversationId: "conv-b" }, [a2, b2], B)?.id,
+    ).toBe(5);
+  });
   it("matches by the stored Message-ID in In-Reply-To or References before the ref", () => {
     const a2 = letter(5, 1, "aaaaaaaaaa", { message_id: "<sent-a@outlook.test>" });
     const b2 = letter(6, 2, "bbbbbbbbbb", { message_id: "<SENT-B@outlook.test>" });

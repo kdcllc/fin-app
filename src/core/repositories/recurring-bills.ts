@@ -4,6 +4,7 @@ import type {
   NewRecurringBill,
   RecurringBill,
   RecurringBillPatch,
+  RecurringBillPaymentLink,
 } from "../entities";
 import { buildUpdate, toFlag } from "./helpers";
 
@@ -61,6 +62,18 @@ export interface RecurringBillsRepo {
   update(id: number, patch: RecurringBillPatch): Promise<RecurringBill | null>;
   /** Hard delete; returns false when `id` is unknown. */
   delete(id: number): Promise<boolean>;
+  /** Link a payment (transaction) to the bill and month (`YYYY-MM`) it pays; upsert by transaction. */
+  linkPayment(input: {
+    transaction_id: number;
+    recurring_bill_id: number;
+    period: string;
+  }): Promise<void>;
+  /** Payment links, optionally narrowed by month, bill or payment ids. */
+  listPaymentLinks(filter?: {
+    period?: string;
+    recurring_bill_id?: number;
+    transaction_ids?: number[];
+  }): Promise<RecurringBillPaymentLink[]>;
   /** Persist dismissal for a generated recurring-bill suggestion signature. */
   dismissSuggestion(input: {
     payee_id: number;
@@ -140,6 +153,41 @@ export function createRecurringBillsRepo(db: Database): RecurringBillsRepo {
     async delete(id) {
       const result = await db.execute("DELETE FROM recurring_bills WHERE id = ?", [id]);
       return result.rowsAffected > 0;
+    },
+
+    async linkPayment(input) {
+      await db.execute(
+        `INSERT INTO recurring_bill_payment_links (transaction_id, recurring_bill_id, period, created_at)
+         VALUES (?, ?, ?, datetime('now'))
+         ON CONFLICT(transaction_id) DO UPDATE SET
+           recurring_bill_id = excluded.recurring_bill_id,
+           period = excluded.period`,
+        [input.transaction_id, input.recurring_bill_id, input.period],
+      );
+    },
+
+    async listPaymentLinks(filter = {}) {
+      const clauses: string[] = [];
+      const params: Array<string | number> = [];
+      if (filter.period !== undefined) {
+        clauses.push("period = ?");
+        params.push(filter.period);
+      }
+      if (filter.recurring_bill_id !== undefined) {
+        clauses.push("recurring_bill_id = ?");
+        params.push(filter.recurring_bill_id);
+      }
+      if (filter.transaction_ids !== undefined) {
+        if (filter.transaction_ids.length === 0) return [];
+        clauses.push(`transaction_id IN (${filter.transaction_ids.map(() => "?").join(", ")})`);
+        params.push(...filter.transaction_ids);
+      }
+      const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+      return db.select<RecurringBillPaymentLink>(
+        `SELECT transaction_id, recurring_bill_id, period, created_at
+         FROM recurring_bill_payment_links${where} ORDER BY transaction_id`,
+        params,
+      );
     },
 
     async dismissSuggestion(input) {

@@ -28,6 +28,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     className,
     children,
     onClick,
+    type = "button",
     ...rest
   },
   ref,
@@ -40,14 +41,21 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <Fragment>
       <button
-        type="button"
         {...rest}
+        type={type}
         ref={ref}
         className={cx("ui-button", `ui-button--${variant}`, `ui-button--${size}`, className)}
         disabled={(reasoned ? false : disabled) || loading}
         aria-disabled={reasoned ? "true" : rest["aria-disabled"]}
         aria-describedby={describedBy}
-        onClick={reasoned ? undefined : onClick}
+        onClick={
+          reasoned
+            ? (e) => {
+                // Stays a submit button in the DOM (Enter and click both route here), but never submits.
+                e.preventDefault();
+              }
+            : onClick
+        }
         aria-busy={loading || undefined}
       >
         {icon ? (

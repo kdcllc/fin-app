@@ -1,7 +1,7 @@
 /**
  * What "Bills to pay" lists: statement bills (Bills Grid files) that are overdue or due in the
- * next 14 days, plus this month's recurring bills with no matching payment yet (the same ones
- * the Dashboard counts). Data comes through core functions only; money is integer cents.
+ * next 14 days, plus this month's recurring bills with no payment yet (the same ones
+ * the Dashboard counts), and next month's recurring bills due inside the window. Data comes through core functions only; money is integer cents.
  */
 import { useEffect, useState } from "react";
 import {
@@ -69,7 +69,7 @@ function statementItem(bill: DueBill): StatementToPay {
 function recurringItem(item: RecurringDashboardItem): RecurringToPay {
   return {
     kind: "recurring",
-    key: `r-${item.recurring_bill_id}`,
+    key: `r-${item.recurring_bill_id}-${item.due_date.slice(0, 7)}`,
     payee_id: item.payee_id,
     payee_name: item.payee_name,
     period: item.due_date.slice(0, 7),
@@ -91,16 +91,26 @@ export async function loadBillsToPay(repos: Repositories, today: string): Promis
   const billsRepo = (repos as { bills?: Repositories["bills"] }).bills;
   const hasRecurring = Boolean((repos as { recurringBills?: unknown }).recurringBills);
 
-  const [statementOverdue, statementSoon, month] = await Promise.all([
+  // Next month's bills due inside the window, so an early payer can record them from the tile.
+  const next = new Date(y, m, 1);
+  const monthOptions = (year: number, monthNo: number) => ({
+    year,
+    month: monthNo,
+    toleranceCents: RECURRING_TOLERANCE_CENTS,
+    asOfDate: today,
+  });
+
+  const [statementOverdue, statementSoon, month, nextMonth] = await Promise.all([
     billsRepo ? billsRepo.listOverdue(today).catch(() => []) : Promise.resolve([]),
     billsRepo ? billsRepo.listDue(today, until).catch(() => []) : Promise.resolve([]),
     hasRecurring
-      ? getRecurringDashboardMonth(repos, {
-          year: y,
-          month: m,
-          toleranceCents: RECURRING_TOLERANCE_CENTS,
-          asOfDate: today,
-        }).catch(() => null)
+      ? getRecurringDashboardMonth(repos, monthOptions(y, m)).catch(() => null)
+      : Promise.resolve(null),
+    hasRecurring
+      ? getRecurringDashboardMonth(
+          repos,
+          monthOptions(next.getFullYear(), next.getMonth() + 1),
+        ).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -112,7 +122,7 @@ export async function loadBillsToPay(repos: Repositories, today: string): Promis
     const r = recurringItem(item);
     if (!hasStatement.has(`${r.payee_id}|${r.period}`)) overdue.push(r);
   }
-  for (const item of month?.due ?? []) {
+  for (const item of [...(month?.due ?? []), ...(nextMonth?.due ?? [])]) {
     const r = recurringItem(item);
     if (r.due_date <= until && !hasStatement.has(`${r.payee_id}|${r.period}`)) soon.push(r);
   }

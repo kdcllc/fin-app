@@ -148,6 +148,10 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0046_metal_premium_and_dealer.sql"),
     ),
     (47, include_str!("../migrations/0047_module_schema.sql")),
+    (
+        48,
+        include_str!("../migrations/0048_recurring_payment_links.sql"),
+    ),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1587,7 +1591,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0047), a legacy-path book.
+    /// Tables after all shipped migrations (0001–0048), a legacy-path book.
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1668,6 +1672,7 @@ mod tests {
         "quickbooks_imports",
         "receipts",
         "reconciliations",
+        "recurring_bill_payment_links",
         "recurring_bill_suggestion_dismissals",
         "recurring_bills",
         "recurring_schedules",
@@ -1776,7 +1781,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 47, "latest migration should be version 47");
+        assert_eq!(LATEST_VERSION, 48, "latest migration should be version 48");
         assert_eq!(
             table_names(&conn),
             crate::module_schema::tests::core_tables(),

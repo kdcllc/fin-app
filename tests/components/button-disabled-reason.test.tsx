@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -79,5 +80,39 @@ describe("Button disabledReason (N7)", () => {
     const button = screen.getByRole("button", { name: "Busy" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(button.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("a submit button with a reason never submits its form (click and Enter)", async () => {
+    const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
+    const user = userEvent.setup();
+    render(
+      <form onSubmit={onSubmit}>
+        <input aria-label="Name" />
+        <Button type="submit" disabledReason="Fill in the name.">
+          Send
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(button.type).toBe("submit");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await user.click(button);
+    button.focus();
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByLabelText("Name"));
+    await user.keyboard("{Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("a submit button without a reason still submits", async () => {
+    const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
+    const user = userEvent.setup();
+    render(
+      <form onSubmit={onSubmit}>
+        <Button type="submit">Send</Button>
+      </form>,
+    );
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 });

@@ -37,6 +37,7 @@ import {
   type TimeEntryFilter,
   type TimeEntryWithNames,
 } from "../../../core";
+import { displayDate } from "../display-date";
 import type { BusinessPageProps } from "../page-props";
 import { BusinessPicker } from "./BusinessPicker";
 
@@ -577,7 +578,7 @@ export function TimeLogPage({ repos, onOpenPage }: BusinessPageProps) {
               {billDrafts.map((d) => (
                 <option key={d.id} value={String(d.id)}>
                   Draft #{d.id}
-                  {d.issue_date ? ` (${d.issue_date})` : ""}
+                  {d.issue_date ? ` (${displayDate(d.issue_date)})` : ""}
                 </option>
               ))}
             </Select>

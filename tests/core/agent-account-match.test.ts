@@ -260,3 +260,59 @@ describe("investments-polish: account matching follow-ups", () => {
     expect(data.action.payment).toMatchObject({ create: { accountId: main.id } });
   });
 });
+
+describe("bills-chat-actions: account matching edge cases", () => {
+  it("resolves a leaf name shared with an archived account to the open one", async () => {
+    const { reserve, main } = await seed();
+    const old = await child("Main Checking", reserve.id);
+    await t.repos.ledger.archiveAccount(old.id);
+    expect((await resolveFundingAccount(ctx(), "Main Checking", null)).id).toBe(main.id);
+  });
+
+  it("matches a full path written in mixed case with spaces around the colons", async () => {
+    const { main } = await seed();
+    const got = await resolveFundingAccount(ctx(), "  ASSETS : bank :  main checking ", null);
+    expect(got.id).toBe(main.id);
+  });
+
+  it("lets the path pick the right account when the same leaf name has two parents", async () => {
+    const { reserve, main } = await seed();
+    const other = await child("Main Checking", reserve.id);
+    expect((await resolveFundingAccount(ctx(), "reserve:main checking", null)).id).toBe(other.id);
+    expect((await resolveFundingAccount(ctx(), "BANK:MAIN CHECKING", null)).id).toBe(main.id);
+  });
+
+  it("does not take an archived payee default when several open accounts remain", async () => {
+    const { spare } = await seed();
+    const payee = await t.repos.payees.insert({
+      name: "Tailspin Water",
+      default_account_id: spare.id,
+    });
+    await t.repos.ledger.archiveAccount(spare.id);
+    await child("Extra Checking", (await seed2Bank()).id);
+    const msg = await rejection(resolveFundingAccount(ctx(), undefined, payee));
+    expect(msg).toContain("ask which account paid it");
+    expect(msg).not.toContain("Spare Savings");
+  });
+
+  it("asks (and names no account) when the text is only whitespace and nothing is the default", async () => {
+    await seed();
+    await expect(resolveFundingAccount(ctx(), "   ", null)).rejects.toThrow();
+  });
+
+  it("asks when a leaf name matches an archived account only, naming no archived path", async () => {
+    const { reserve } = await seed();
+    const old = await child("Old Vault", reserve.id);
+    await t.repos.ledger.archiveAccount(old.id);
+    const msg = await rejection(resolveFundingAccount(ctx(), "old vault", null));
+    expect(msg).toContain("no account matches");
+    expect(msg).not.toContain("Reserve:Old Vault");
+  });
+});
+
+async function seed2Bank() {
+  const all = await t.repos.ledger.listAccounts();
+  const bank = all.find((a) => a.name === "Bank");
+  if (bank === undefined) throw new Error("no Bank");
+  return bank;
+}

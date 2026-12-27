@@ -41,6 +41,7 @@ import {
 import type { BusinessPageProps } from "../page-props";
 import { BusinessPicker } from "./BusinessPicker";
 import { LinkDepositDialog } from "./LinkDepositDialog";
+import { displayDate } from "../display-date";
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -53,7 +54,7 @@ function centsToDollarText(cents: number): string {
 }
 
 function depositLabel(d: DepositCandidate): string {
-  return `${d.date} ${d.account_name} ${d.payee_name ?? ""}`.trim();
+  return `${displayDate(d.date)} ${d.account_name} ${d.payee_name ?? ""}`.trim();
 }
 
 /**

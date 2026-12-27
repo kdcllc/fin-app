@@ -107,6 +107,7 @@ fn the_tracked_send_message_and_result_match_the_fixture() {
     assert_eq!(plain.tracking_ref, None);
     let found = SendOutcome {
         internet_message_id: Some("<sent-0001@outlook.test>".into()),
+        conversation_id: None,
     };
     assert_eq!(
         serde_json::to_value(found).unwrap(),
@@ -243,6 +244,7 @@ fn the_list_result_serializes_to_the_fixture_result() {
         messages: vec![InboxMessage {
             id: m["id"].as_str().unwrap().into(),
             internet_message_id: Some(m["internetMessageId"].as_str().unwrap().into()),
+            conversation_id: None,
             subject: m["subject"].as_str().unwrap().into(),
             from_address: m["fromAddress"].as_str().unwrap().into(),
             from_name: Some(m["fromName"].as_str().unwrap().into()),

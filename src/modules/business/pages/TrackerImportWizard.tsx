@@ -26,6 +26,7 @@ import {
   type TrackerSheetScore,
   type TrackerWorkbook,
 } from "../../../core";
+import { displayDate } from "../display-date";
 import { HelpLink } from "../../../help";
 import { readTrackerWorkbook } from "../invoice-files";
 import { WizardSteps, type WizardStepItem } from "../../../pages/statements/WizardSteps";
@@ -630,7 +631,7 @@ function WizardBody({
                         return (
                           <option key={id} value={String(id)}>
                             {c
-                              ? `${c.date} — ${c.payee_name ?? c.account_name} (#${id})`
+                              ? `${displayDate(c.date)} — ${c.payee_name ?? c.account_name} (#${id})`
                               : `Transaction #${id}`}
                             {id === group.proposed_transaction_id ? " (proposed)" : ""}
                           </option>

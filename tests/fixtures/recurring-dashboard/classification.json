@@ -55,8 +55,8 @@
   ],
   "expected": {
     "month_to_date_spent_cents": 20060,
-    "paid": ["Power Co"],
+    "paid": ["Water Co", "Power Co"],
     "due": ["Domain Renewal"],
-    "overdue": ["Water Co", "Estimated Taxes"]
+    "overdue": ["Estimated Taxes"]
   }
 }

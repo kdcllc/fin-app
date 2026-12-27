@@ -394,16 +394,16 @@ describe("registry contributions follow the installed state of the real book", (
     expect(contributions("investments").editors).toEqual(["investments"]);
   });
 
-  it("with all three removed only the always-installed Bills and Receipts contribute", async () => {
+  it("with all three removed only the always-installed Bills, Receipts and ledger assistant contribute", async () => {
     const ids = await installedIds(ALL_OFF);
-    expect([...ids].sort()).toEqual(["bills", "receipts"]);
+    expect([...ids].sort()).toEqual(["bills", "ledger-assistant", "receipts"]);
     const v = visible(ids);
     expect(v.actions).toEqual([]);
     expect(v.categories).toEqual([]);
     expect(v.editors).toEqual([]);
     expect(v.cards).toEqual(["bills-due"]);
     expect(v.prefixes.sort()).toEqual(
-      ["bills", "receipts"].map((id) => contributions(id).prefix).sort(),
+      ["bills", "ledger-assistant", "receipts"].map((id) => contributions(id).prefix).sort(),
     );
   });
 });

@@ -69,6 +69,11 @@ export interface NewPaymentPrefill {
   amountText?: string;
   /** ISO date; default today. */
   date?: string;
+  /** The exact payee to use, even when archived (so no second payee is created). */
+  payeeId?: number;
+  /** The recurring bill this payment pays and its month (`YYYY-MM`); the page links the saved payment. */
+  recurringBillId?: number;
+  period?: string;
 }
 
 const STALE_MESSAGE = "This transaction was changed somewhere else.";
@@ -569,7 +574,10 @@ function NewPaymentDialog({
         const prefillName = prefill.current?.payeeName;
         if (prefillName !== undefined && prefillName !== "") {
           // The prefilled payee brings its usual account and category, as if typed.
-          const match = payees.find((p) => !p.archived && norm(p.name) === norm(prefillName));
+          const prefillId = prefill.current?.payeeId;
+          const match =
+            payees.find((p) => p.id === prefillId && norm(p.name) === norm(prefillName)) ??
+            payees.find((p) => !p.archived && norm(p.name) === norm(prefillName));
           const account = openAccounts.find((a) => a.id === match?.default_account_id);
           const category = openCategories.find((c) => c.id === match?.default_category_id);
           setForm((f) => {
@@ -639,7 +647,12 @@ function NewPaymentDialog({
     setBusy(true);
     try {
       const matches = data.payees.filter((p) => norm(p.name) === norm(payeeText));
-      let payee = matches.find((p) => !p.archived) ?? matches[0] ?? done.current.payee;
+      const preferredId = prefill.current?.payeeId;
+      let payee =
+        matches.find((p) => p.id === preferredId) ??
+        matches.find((p) => !p.archived) ??
+        matches[0] ??
+        done.current.payee;
       if (payee === undefined || norm(payee.name) !== norm(payeeText)) {
         payee = await repos.payees.insert({ name: payeeText });
         done.current.payee = payee;

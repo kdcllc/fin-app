@@ -49,6 +49,7 @@ export type {
   PrivacyLetterState,
   PrivacyLettersRepo,
 } from "./repositories/privacy-letters";
+export { PrivacyLetterNotFoundError } from "./repositories/privacy-letters";
 export {
   REPLY_CATEGORIES,
   type PrivacyReply,
