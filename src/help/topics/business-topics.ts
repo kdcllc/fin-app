@@ -87,7 +87,7 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "On an invoice or estimate, **Documents** lists every generated PDF and Excel version. Click **Delete** beside a version that was never emailed to remove it, after confirming; the file is removed from the archive folder and from the list, and you can generate it again. A version that was emailed shows **Emailed** instead and is kept, and so are the files of an invoice that was already sent before this feature existed and files you attached yourself. A file saved from another computer can be deleted only on that computer.",
+        text: "On an invoice or estimate, **Documents** lists every generated PDF and Excel version. Click **Delete** beside a version that was never emailed to remove it, after confirming; the file is removed from the archive folder and from the list, and you can generate it again. A version that was emailed shows **Emailed** instead and is kept, and so are the files of an invoice that was already sent before this feature existed and files you attached yourself. If the file was saved from another computer and isn't found on this one, the version stays listed; delete it on the computer that saved it.",
       },
       {
         kind: "text",
