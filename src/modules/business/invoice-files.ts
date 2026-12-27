@@ -1,12 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import type {
-  ArchivedInvoiceFile,
+import {
+  DocumentDeleteError,
+  type ArchivedInvoiceFile,
+  type DocumentFileIo,
   ExistingInvoiceDocument,
   InvoiceFileFormat,
   InvoiceRenderSpec,
   StatementRenderSpec,
   TrackerWorkbook,
 } from "../../core";
+import { loadSettings } from "../../settings";
 import { readWorkbook } from "../../workbook-reader";
 
 export interface ArchiveInvoiceDocumentsInput {
@@ -92,6 +95,49 @@ export interface DeleteInvoiceFileResult {
 /** Delete archived invoice files (confined to `<book dir>/invoices/`; files only). */
 export async function deleteInvoiceFiles(paths: string[]): Promise<DeleteInvoiceFileResult[]> {
   return invoke<DeleteInvoiceFileResult[]>("delete_invoice_files", { paths });
+}
+
+function normalizePath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+/**
+ * True when `path` lies inside `<book folder>/invoices/`, the folder the backend archives into
+ * (the folder of the open book file, as in `resolve_book_dir`). Separators are compared
+ * normalized; a Windows-style path is compared without case.
+ */
+export function pathInBookArchive(path: string, bookPath: string | null): boolean {
+  if (!bookPath) return false;
+  const book = normalizePath(bookPath);
+  const slash = book.lastIndexOf("/");
+  if (slash < 0) return false;
+  const archive = `${book.slice(0, slash)}/invoices/`;
+  const file = normalizePath(path);
+  const windows = /^[a-z]:\//i.test(book) || bookPath.includes("\\");
+  return windows ? file.toLowerCase().startsWith(archive.toLowerCase()) : file.startsWith(archive);
+}
+
+/** The file operations of a document delete: the backend removes the file; the book folder says where the archive is. */
+export async function documentFileIo(): Promise<DocumentFileIo> {
+  const bookPath = (await loadSettings()).bookPath;
+  return {
+    async removeFile(path) {
+      const [result] = await deleteInvoiceFiles([path]);
+      if (!result || result.status === "error") {
+        throw new Error(result?.message ?? "The file could not be deleted.");
+      }
+      return result.status === "deleted" ? "deleted" : "missing";
+    },
+    inBookArchive: (path) => pathInBookArchive(path, bookPath),
+  };
+}
+
+/** The sentence for a failed document delete. */
+export function documentDeleteErrorText(e: unknown): string {
+  if (e instanceof DocumentDeleteError && e.code === "elsewhere") {
+    return "This file was saved from another computer. Open the book there to delete it.";
+  }
+  return e instanceof Error ? e.message : String(e);
 }
 
 /** Read a PNG logo file and return it as base64. */

@@ -26,8 +26,13 @@ import {
   type EstimateDetail as EstimateDetailData,
   type EstimateDisplayStatus,
   type Repositories,
+  deleteEstimateDocument,
+  documentDeletable,
+  type EstimateDocument,
 } from "../../../core";
 import type { BusinessPageId } from "../page-props";
+import { documentDeleteErrorText, documentFileIo } from "../invoice-files";
+import { DeleteDocumentDialog } from "./DeleteDocumentDialog";
 import { milliToText } from "./invoice-format";
 import { generateEstimateDocuments, PartialArchiveError, useEmailReview } from "./use-email-review";
 
@@ -96,6 +101,7 @@ export function EstimateDetail({
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [tick, setTick] = useState(0);
+  const [docToDelete, setDocToDelete] = useState<EstimateDocument | null>(null);
 
   // Success message waits for the reload so message and data are always consistent.
   const pendingNotice = useRef<string | null>(initialNotice);
@@ -103,6 +109,7 @@ export function EstimateDetail({
   const reload = useCallback(() => setTick((n) => n + 1), []);
 
   const emailReview = useEmailReview({
+    repos,
     onDone: (message) => {
       pendingNotice.current = message;
       setError(null);
@@ -175,6 +182,28 @@ export function EstimateDetail({
       onChanged?.();
     } catch (e) {
       setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Deletes one unsent generated file: the file and its row, then the list reloads. */
+  async function confirmDeleteDocument() {
+    const doc = docToDelete;
+    if (!doc) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    pendingNotice.current = null;
+    try {
+      await deleteEstimateDocument(repos, d.id, doc.id, await documentFileIo());
+      setDocToDelete(null);
+      pendingNotice.current = `${doc.kind.toUpperCase()} v${doc.version} deleted.`;
+      reload();
+      onChanged?.();
+    } catch (e) {
+      setDocToDelete(null);
+      setError(documentDeleteErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -404,12 +433,39 @@ export function EstimateDetail({
                 onClick={() => void reveal(doc.archived_path)}
               >
                 Reveal in folder
-              </Button>
+              </Button>{" "}
+              {documentDeletable(doc) ? (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  data-testid="document-delete"
+                  aria-label={`Delete ${basename(doc.archived_path)}`}
+                  disabled={busy}
+                  onClick={() => setDocToDelete(doc)}
+                >
+                  Delete
+                </Button>
+              ) : (
+                doc.emailed_at !== null && (
+                  <span className="invoice-detail__emailed" data-testid="document-emailed">
+                    Emailed
+                  </span>
+                )
+              )}
             </li>
           ))}
         </ul>
       )}
 
+      <DeleteDocumentDialog
+        open={docToDelete !== null}
+        fileName={docToDelete ? basename(docToDelete.archived_path) : ""}
+        kind={docToDelete ? docToDelete.kind.toUpperCase() : ""}
+        version={docToDelete?.version ?? 0}
+        busy={busy}
+        onConfirm={() => void confirmDeleteDocument()}
+        onCancel={() => setDocToDelete(null)}
+      />
       <ConfirmDialog
         open={confirmDelete}
         title="Delete estimate"

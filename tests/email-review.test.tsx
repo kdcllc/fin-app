@@ -209,6 +209,40 @@ describe("review dialog, connected", () => {
     expect(sendCalls()).toHaveLength(1);
   });
 
+  it("closes the dialog before the files are marked emailed, so nothing can be sent twice", async () => {
+    connect();
+    const inv = await issued(10000);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const real = repos.withTransaction.bind(repos);
+    const marking = vi.fn();
+    const spy = vi.spyOn(repos, "withTransaction").mockImplementation((fn) =>
+      real((tx) =>
+        fn({
+          ...tx,
+          invoices: {
+            ...tx.invoices,
+            markDocumentsEmailed: async (paths: string[], at: string) => {
+              marking();
+              await gate;
+              return tx.invoices.markDocumentsEmailed(paths, at);
+            },
+          },
+        } as typeof tx),
+      ),
+    );
+    await openDetail(inv.id, repos);
+    const { user, dlg } = await review("Send");
+    await user.click(dlg.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(marking).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sendCalls()).toHaveLength(1);
+    release();
+    await screen.findByText(/sent with Outlook to ap@alpha.example.com/);
+    expect(sendCalls()).toHaveLength(1);
+    spy.mockRestore();
+  });
+
   it("a failed send marks nothing, keeps the edited text and allows another try", async () => {
     connect();
     const inv = await issued(10000);

@@ -7,7 +7,10 @@ import { useBookReadOnly } from "../../book-access";
 import { PageHeader } from "../../components";
 import type { ModulePageProps } from "../types";
 import { useSectionScroll } from "../use-section-scroll";
+import { loadOutlookSettings, outlookModuleKey } from "../../outlook";
+import { loadSettings } from "../../settings";
 import { CustomFieldsCard } from "./CustomFieldsCard";
+import { MODULE_ID, type ModuleOutlookState } from "./DataBrokersOutlook";
 import { LetterTemplateEditor } from "./LetterTemplateEditor";
 import { ModuleControls } from "./ModuleControls";
 import { DataBrokersSettingsCard, SightingsSettings } from "./SettingsCard";
@@ -42,6 +45,36 @@ export function DataBrokersSettingsPage({
       live = false;
     };
   }, [repos]);
+  // The Data brokers Outlook connection, for the template preview's "Send to me".
+  const [outlook, setOutlook] = useState<ModuleOutlookState>({ clientId: null, connection: null });
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const bookPath = (await loadSettings()).bookPath;
+        const saved = await loadOutlookSettings();
+        const key = bookPath ? outlookModuleKey(bookPath, MODULE_ID) : null;
+        const stored = key === null ? undefined : saved.connections[key];
+        if (!live) return;
+        setOutlook({
+          clientId: saved.clientId,
+          connection:
+            stored && saved.clientId
+              ? {
+                  address: stored.address,
+                  connectionId: stored.connectionId,
+                  sendAs: stored.sendAs ?? null,
+                }
+              : null,
+        });
+      } catch {
+        // A failed read means "not connected".
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
     <section className="page data-brokers-settings-page">
       <PageHeader
@@ -63,6 +96,7 @@ export function DataBrokersSettingsPage({
                 repos={repos}
                 fieldsVersion={fieldsVersion}
                 readOnly={readOnly}
+                outlook={outlook}
               />
               <CustomFieldsCard
                 repos={repos}

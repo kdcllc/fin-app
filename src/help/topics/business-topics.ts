@@ -83,6 +83,14 @@ export const BUSINESS_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
+        text: "To see exactly what the customer will get, use **Send to me** in the review window (shown when an Outlook account is connected). **Send test to** starts with your sending address; type any other address you like. It sends the subject, message and PDF/Excel files as they are on screen, with **[Test]** in front of the subject, to that address only. A test is never recorded: the invoice is not marked sent, and the files stay deletable. The address is not saved.",
+      },
+      {
+        kind: "text",
+        text: "On an invoice or estimate, **Documents** lists every generated PDF and Excel version. Click **Delete** beside a version that was never emailed to remove it, after confirming; the file is removed from the archive folder and from the list, and you can generate it again. A version that was emailed shows **Emailed** instead and is kept, and so are the files of an invoice that was already sent before this feature existed and files you attached yourself. A file saved from another computer can be deleted only on that computer.",
+      },
+      {
+        kind: "text",
         text: "Clicking an invoice in the list opens it in its own tab, like an account register, so the list keeps its filters. Each invoice gets one tab; **Back to invoices** or the tab's close button closes it. The **Lines** table ends with the total quantity and amount.",
       },
       { kind: "heading", text: "Get paid" },

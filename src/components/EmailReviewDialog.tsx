@@ -8,10 +8,12 @@ import { useId, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { GENERIC_ERROR_TEXT, MAIL_PROGRAM_ERROR_TEXT, validationMessage } from "./error-text";
 import { OutlookError, outlookSend, toOutlookError } from "../outlook";
+import { testMessage } from "../core";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { Field, TextInput } from "./Field";
 import { InlineAlert } from "./Feedback";
+import { TestSendControl } from "./TestSendControl";
 
 export interface EmailAttachment {
   name: string;
@@ -117,6 +119,12 @@ export function outlookErrorText(error: OutlookError): string {
   }
 }
 
+/** The sentence for a failed test send (any Outlook failure, or a generic one). */
+// eslint-disable-next-line react-refresh/only-export-components
+export function testSendErrorText(e: unknown): string {
+  return outlookErrorText(toOutlookError(e));
+}
+
 type Phase = "edit" | "unknown" | "unrecorded";
 
 export function EmailReviewDialog(props: EmailReviewDialogProps) {
@@ -200,6 +208,21 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
         return;
       }
       await runRecord("sent");
+    });
+  }
+
+  /**
+   * The test send: the current subject, message and files to one address, with `testMessage`.
+   * It never runs `record`, never closes the dialog and marks nothing.
+   */
+  function sendTest(to: string): Promise<void> {
+    if (!connected) return Promise.resolve();
+    return exclusive(async () => {
+      await outlookSend(
+        clientId,
+        account.connectionId,
+        testMessage({ subject, body: message, attachments: attachments.map((a) => a.path) }, to),
+      );
     });
   }
 
@@ -364,6 +387,14 @@ export function EmailReviewDialog(props: EmailReviewDialogProps) {
               </ul>
             )}
           </div>
+        )}
+        {connected && phase === "edit" && (
+          <TestSendControl
+            defaultAddress={account.address}
+            send={sendTest}
+            errorText={testSendErrorText}
+            disabled={working}
+          />
         )}
         {!connected && (
           <div className="email-review__hint">
