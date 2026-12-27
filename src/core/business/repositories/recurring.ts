@@ -2,6 +2,7 @@
 import type { Database, SqlValue } from "../../db";
 import type {
   RecurringFrequency,
+  RecurringPausedReason,
   RecurringSchedule,
   RecurringScheduleWithNames,
 } from "../business-types";
@@ -23,6 +24,7 @@ export interface NewScheduleRow {
   source_invoice_id: number;
   frequency: RecurringFrequency;
   next_run_date: string;
+  anchor_day: number;
 }
 
 export interface ScheduleUpdate {
@@ -30,6 +32,9 @@ export interface ScheduleUpdate {
   next_run_date?: string;
   active?: boolean;
   last_generated_invoice_id?: number | null;
+  anchor_day?: number | null;
+  paused_reason?: RecurringPausedReason | null;
+  source_invoice_id?: number;
 }
 
 export interface RecurringSchedulesRepo {
@@ -59,9 +64,16 @@ export function createRecurringSchedulesRepo(db: Database): RecurringSchedulesRe
     async insert(row) {
       const result = await db.execute(
         `INSERT INTO recurring_schedules
-           (business_id, customer_id, source_invoice_id, frequency, next_run_date, active)
-         VALUES (?, ?, ?, ?, ?, 1)`,
-        [row.business_id, row.customer_id, row.source_invoice_id, row.frequency, row.next_run_date],
+           (business_id, customer_id, source_invoice_id, frequency, next_run_date, anchor_day, active)
+         VALUES (?, ?, ?, ?, ?, ?, 1)`,
+        [
+          row.business_id,
+          row.customer_id,
+          row.source_invoice_id,
+          row.frequency,
+          row.next_run_date,
+          row.anchor_day,
+        ],
       );
       return result.lastInsertId;
     },
@@ -91,6 +103,18 @@ export function createRecurringSchedulesRepo(db: Database): RecurringSchedulesRe
       if (fields.last_generated_invoice_id !== undefined) {
         sets.push("last_generated_invoice_id = ?");
         params.push(fields.last_generated_invoice_id);
+      }
+      if (fields.anchor_day !== undefined) {
+        sets.push("anchor_day = ?");
+        params.push(fields.anchor_day);
+      }
+      if (fields.paused_reason !== undefined) {
+        sets.push("paused_reason = ?");
+        params.push(fields.paused_reason);
+      }
+      if (fields.source_invoice_id !== undefined) {
+        sets.push("source_invoice_id = ?");
+        params.push(fields.source_invoice_id);
       }
       if (sets.length === 0) return;
       await db.execute(`UPDATE recurring_schedules SET ${sets.join(", ")} WHERE id = ?`, [

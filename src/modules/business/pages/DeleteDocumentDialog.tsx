@@ -1,5 +1,9 @@
 import { Button, Dialog } from "../../../components";
 
+/** Why Delete is disabled while the book cannot be written. */
+export const DELETE_READ_ONLY_REASON =
+  "This book is read-only, so files cannot be deleted. Reopen it for writing first.";
+
 export interface DeleteDocumentDialogProps {
   open: boolean;
   /** The file's name in the archive folder. */

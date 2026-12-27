@@ -143,7 +143,7 @@ describe("schema v2 backfill (end state after v3)", () => {
     const draftEstX = await estDoc(draftEst, "xlsx", `${ARCHIVE}de.xlsx`, "sha-de");
 
     await t.repos.moduleSchema.apply("business");
-    expect(await t.repos.moduleSchema.version("business")).toBe(3);
+    expect(await t.repos.moduleSchema.version("business")).toBe(4);
 
     const emailed = async (table: string, id: number) =>
       (
@@ -183,7 +183,10 @@ describe("deleteInvoiceDocument", () => {
     const { inv } = await setup();
     const id = await invDoc(inv, "pdf", `${ARCHIVE}x.pdf`, "sha-x");
     const fs = io();
-    expect(await deleteInvoiceDocument(t.repos, inv, id, fs)).toEqual({ fileRemoved: true });
+    expect(await deleteInvoiceDocument(t.repos, inv, id, fs)).toEqual({
+      fileRemoved: true,
+      sharedFileKept: false,
+    });
     expect(fs.removeFile).toHaveBeenCalledWith(`${ARCHIVE}x.pdf`);
     expect(await rowCount("invoice_documents", id)).toBe(0);
   });
@@ -223,7 +226,10 @@ describe("deleteInvoiceDocument", () => {
     const a = await invDoc(inv, "pdf", `${ARCHIVE}same.pdf`, "sha-1");
     await estDoc(est, "pdf", `${ARCHIVE}same.pdf`, "sha-1b");
     const fs = io();
-    expect(await deleteInvoiceDocument(t.repos, inv, a, fs)).toEqual({ fileRemoved: false });
+    expect(await deleteInvoiceDocument(t.repos, inv, a, fs)).toEqual({
+      fileRemoved: false,
+      sharedFileKept: true,
+    });
     expect(fs.removeFile).not.toHaveBeenCalled();
     expect(await rowCount("invoice_documents", a)).toBe(0);
   });
@@ -233,7 +239,10 @@ describe("deleteInvoiceDocument", () => {
     const a = await invDoc(inv, "pdf", `${ARCHIVE}v1.pdf`, "sha-same");
     await invDoc(inv, "pdf", `${ARCHIVE}v2.pdf`, "sha-same");
     const fs = io();
-    expect(await deleteInvoiceDocument(t.repos, inv, a, fs)).toEqual({ fileRemoved: false });
+    expect(await deleteInvoiceDocument(t.repos, inv, a, fs)).toEqual({
+      fileRemoved: false,
+      sharedFileKept: true,
+    });
     expect(fs.removeFile).not.toHaveBeenCalled();
     expect(await rowCount("invoice_documents", a)).toBe(0);
   });
@@ -243,7 +252,10 @@ describe("deleteInvoiceDocument", () => {
     const inside = await invDoc(inv, "pdf", `${ARCHIVE}gone.pdf`, "sha-g");
     const outside = await invDoc(inv, "pdf", "/other-pc/invoices/gone.pdf", "sha-h");
     const fs = io({ removeFile: vi.fn(async () => "missing" as const) });
-    expect(await deleteInvoiceDocument(t.repos, inv, inside, fs)).toEqual({ fileRemoved: false });
+    expect(await deleteInvoiceDocument(t.repos, inv, inside, fs)).toEqual({
+      fileRemoved: false,
+      sharedFileKept: false,
+    });
     expect(await rowCount("invoice_documents", inside)).toBe(0);
     expect(await codeOf(deleteInvoiceDocument(t.repos, inv, outside, fs))).toBe("elsewhere");
     expect(await rowCount("invoice_documents", outside)).toBe(1);
@@ -258,7 +270,10 @@ describe("deleteEstimateDocument", () => {
     const free = await estDoc(est, "xlsx", `${ARCHIVE}q.xlsx`, "sha-q");
     const sent = await estDoc(est, "pdf", `${ARCHIVE}r.pdf`, "sha-r", "2026-01-01T00:00:00Z");
     const fs = io();
-    expect(await deleteEstimateDocument(t.repos, est, free, fs)).toEqual({ fileRemoved: true });
+    expect(await deleteEstimateDocument(t.repos, est, free, fs)).toEqual({
+      fileRemoved: true,
+      sharedFileKept: false,
+    });
     expect(await rowCount("estimate_documents", free)).toBe(0);
     expect(await codeOf(deleteEstimateDocument(t.repos, est, sent, fs))).toBe("emailed");
     expect(await codeOf(deleteEstimateDocument(t.repos, est + 1, sent, fs))).toBe("not_found");

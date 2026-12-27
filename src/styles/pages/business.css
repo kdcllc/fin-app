@@ -111,3 +111,9 @@
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
+
+.customer-late-fee-hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

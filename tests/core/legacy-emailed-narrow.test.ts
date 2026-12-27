@@ -58,7 +58,7 @@ async function marked(table: "invoice" | "estimate", id: number): Promise<boolea
 
 async function upgrade(): Promise<void> {
   await t.repos.moduleSchema.apply("business");
-  expect(await t.repos.moduleSchema.version("business")).toBe(3);
+  expect(await t.repos.moduleSchema.version("business")).toBe(4);
 }
 
 describe("business schema v3 narrows the legacy emailed marks", () => {

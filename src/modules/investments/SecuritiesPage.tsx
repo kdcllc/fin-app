@@ -65,6 +65,10 @@ function storedQuoteSymbol(source: QuoteSource, text: string): string | null {
   return t === "" ? null : t;
 }
 
+/** Why a metal product offers no live price source. */
+export const METAL_PRODUCT_PRICE_NOTE =
+  "Metal products are valued from the spot price; set it on the Metals page.";
+
 interface QuoteFieldsProps {
   kind: CommodityKind;
   /** A metal product is priced by hand only (D3): no live source is offered. */
@@ -91,7 +95,7 @@ function QuoteFields({
   const options = choices.includes(source) ? choices : [...choices, source];
   return (
     <>
-      <Field label="Live price">
+      <Field label="Live price" hint={manualOnly ? METAL_PRODUCT_PRICE_NOTE : undefined}>
         <Select value={source} onChange={(e) => onSource(e.target.value as QuoteSource)}>
           {options.map((q) => (
             <option key={q} value={q}>
@@ -110,7 +114,7 @@ function QuoteFields({
             ))}
           </Select>
         ) : (
-          <TextInput value={quote} onChange={(e) => onQuote(e.target.value)} />
+          <TextInput autoComplete="off" value={quote} onChange={(e) => onQuote(e.target.value)} />
         )}
       </Field>
     </>
@@ -360,10 +364,18 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
               </Select>
             </Field>
             <Field label="Symbol">
-              <TextInput value={symbol} onChange={(e) => setSymbol(e.target.value)} />
+              <TextInput
+                autoComplete="off"
+                value={symbol}
+                onChange={(e) => setSymbol(e.target.value)}
+              />
             </Field>
             <Field label="Name" required>
-              <TextInput value={name} onChange={(e) => setName(e.target.value)} />
+              <TextInput
+                autoComplete="off"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
             </Field>
             <Field label="Quantity decimals">
               <Select value={qDigits} onChange={(e) => setQDigits(Number(e.target.value))}>
@@ -410,10 +422,18 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
             )}
             <div className="investments-form">
               <Field label="Edit name">
-                <TextInput value={editName} onChange={(e) => setEditName(e.target.value)} />
+                <TextInput
+                  autoComplete="off"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                />
               </Field>
               <Field label="Edit symbol">
-                <TextInput value={editSymbol} onChange={(e) => setEditSymbol(e.target.value)} />
+                <TextInput
+                  autoComplete="off"
+                  value={editSymbol}
+                  onChange={(e) => setEditSymbol(e.target.value)}
+                />
               </Field>
               <QuoteFields
                 kind={selected.kind}
@@ -451,6 +471,7 @@ export function SecuritiesPage({ repos }: ModulePageProps) {
               </Field>
               <Field label="Price" required>
                 <TextInput
+                  autoComplete="off"
                   inputMode="decimal"
                   value={priceText}
                   onChange={(e) => setPriceText(e.target.value)}

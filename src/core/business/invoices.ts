@@ -504,6 +504,14 @@ export function voidInvoice(
       voided_at: new Date().toISOString(),
       void_reason: reason.trim(),
     });
+    // A schedule cannot keep copying a void invoice: pause it and record why.
+    const schedule = await tx.recurringSchedules.getActiveForSource(id);
+    if (schedule) {
+      await tx.recurringSchedules.update(schedule.id, {
+        active: false,
+        paused_reason: "source_voided",
+      });
+    }
     return requireDetail(tx, id);
   });
 }

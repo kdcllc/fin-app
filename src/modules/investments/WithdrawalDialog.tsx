@@ -239,6 +239,7 @@ export function WithdrawalDialog({
             {rollKind === "cash" ? (
               <Field label="Amount" required>
                 <TextInput
+                  autoComplete="off"
                   inputMode="decimal"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
@@ -260,6 +261,7 @@ export function WithdrawalDialog({
                 </Field>
                 <Field label="Shares" required>
                   <TextInput
+                    autoComplete="off"
                     inputMode="decimal"
                     value={shares}
                     onChange={(e) => setShares(e.target.value)}
@@ -295,6 +297,7 @@ export function WithdrawalDialog({
                 </Field>
                 <Field label="Gross amount" required>
                   <TextInput
+                    autoComplete="off"
                     inputMode="decimal"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
@@ -312,6 +315,7 @@ export function WithdrawalDialog({
                 </Field>
                 <Field label="Tax withheld">
                   <TextInput
+                    autoComplete="off"
                     inputMode="decimal"
                     value={withheld}
                     onChange={(e) => setWithheld(e.target.value)}
@@ -328,7 +332,11 @@ export function WithdrawalDialog({
                   </Select>
                 </Field>
                 <Field label="Memo">
-                  <TextInput value={memo} onChange={(e) => setMemo(e.target.value)} />
+                  <TextInput
+                    autoComplete="off"
+                    value={memo}
+                    onChange={(e) => setMemo(e.target.value)}
+                  />
                 </Field>
               </>
             )}

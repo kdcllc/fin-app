@@ -68,7 +68,7 @@ export function AddBrokerageDialog({
     >
       <div className="investments-form">
         <Field label="Account name" required>
-          <TextInput value={name} onChange={(e) => setName(e.target.value)} />
+          <TextInput autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Kind">
           <Select value={kind} onChange={(e) => setKind(e.target.value as InvestmentAccountKind)}>
@@ -99,7 +99,11 @@ export function AddBrokerageDialog({
           {kind === "hsa" ? " An HSA is tracked here with its own contribution limits." : ""}
         </p>
         <Field label="Institution">
-          <TextInput value={institution} onChange={(e) => setInstitution(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            value={institution}
+            onChange={(e) => setInstitution(e.target.value)}
+          />
         </Field>
         {error !== null && (
           <p className="investments-error" role="alert">

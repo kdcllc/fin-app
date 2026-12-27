@@ -181,7 +181,7 @@
 }
 
 /* A module card with nothing to show leaves no empty slot (outside Customize). */
-.dash-widget:not(.dash-widget--editing):has(> .dash-widget__body:empty) {
+.dash-widget[data-empty]:not(.dash-widget--editing) {
   display: none;
 }
 
@@ -195,6 +195,20 @@
   .dash-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .dash-widget__bar {
+    flex-wrap: wrap;
+  }
+}
+
+.dash-widget__bar .ui-button {
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+}
+
+.dash-widget__bar [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Key figures */
@@ -422,10 +436,37 @@
   background-color: var(--color-surface);
   outline: 2px solid transparent;
   outline-offset: 2px;
+  position: relative;
 }
 
-.dash-widget--editing[data-drop-target] {
+/* The drop side: a thick bar on the edge where the dragged widget will land (a shape, not colour alone). */
+.dash-widget--editing[data-drop-side]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inline-size: var(--space-1);
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent);
+  pointer-events: none;
+}
+
+.dash-widget--editing[data-drop-side="before"]::after {
+  inset-inline-start: calc(var(--space-2) * -1);
+}
+
+.dash-widget--editing[data-drop-side="after"]::after {
+  inset-inline-end: calc(var(--space-2) * -1);
+}
+
+.dash-widget--editing[data-drop-side] {
   outline-color: var(--color-accent);
+  outline-style: dashed;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dash-widget--editing {
+    transition: outline-color var(--duration-fast);
+  }
 }
 
 .dash-widget__bar {

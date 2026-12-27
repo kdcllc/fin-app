@@ -212,6 +212,7 @@ export function ContributionDialog({
             </Field>
             <Field label="Amount" required>
               <TextInput
+                autoComplete="off"
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -252,7 +253,7 @@ export function ContributionDialog({
         </Field>
         {target.mode === "record" && (
           <Field label="Memo">
-            <TextInput value={memo} onChange={(e) => setMemo(e.target.value)} />
+            <TextInput autoComplete="off" value={memo} onChange={(e) => setMemo(e.target.value)} />
           </Field>
         )}
         {error !== null && (

@@ -374,3 +374,111 @@ describe("CustomersPage customer code and sequence (task 08)", () => {
     expect(await allCustomers()).toHaveLength(0);
   });
 });
+
+describe("CustomersPage late fee override (BIE-1)", () => {
+  async function openAdd(user: ReturnType<typeof userEvent.setup>, name: string) {
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add customer" }));
+    await user.type(await screen.findByLabelText(/^Name/), name);
+  }
+
+  it("shows the business default as a read-only hint while the toggle is off", async () => {
+    biz = await updateBusiness(repos, biz.id, {
+      late_fee_kind: "percent",
+      late_fee_value: 150,
+      late_fee_after_days: 30,
+    });
+    const user = userEvent.setup();
+    await openAdd(user, "Hint Co");
+    expect(
+      screen.getByText(
+        "The business late fee applies: 1.5% of the balance, added 30 days after the due date.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Late fee value")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    await screen.findByText("Customer added.");
+    const saved = (await allCustomers())[0];
+    expect(saved.late_fee_override).toBe(false);
+    expect(saved.late_fee_kind).toBeNull();
+  });
+
+  it("saves a percent override in basis points and reloads it into the form", async () => {
+    const user = userEvent.setup();
+    await openAdd(user, "Pct Co");
+    await user.click(screen.getByLabelText("Use this customer's own late fee"));
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "percent");
+    await user.type(screen.getByLabelText("Late fee value"), "2.25");
+    const days = screen.getByLabelText("Late fee after (days)");
+    await user.clear(days);
+    await user.type(days, "15");
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    await screen.findByText("Customer added.");
+    const saved = (await allCustomers())[0];
+    expect(saved).toMatchObject({
+      late_fee_override: true,
+      late_fee_kind: "percent",
+      late_fee_value: 225,
+      late_fee_after_days: 15,
+    });
+
+    const row = await rowFor("Pct Co");
+    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    expect((screen.getByLabelText("Late fee value") as HTMLInputElement).value).toBe("2.25");
+    expect((screen.getByLabelText("Late fee after (days)") as HTMLInputElement).value).toBe("15");
+  });
+
+  it("saves a flat override in integer cents, and turning the toggle off clears it", async () => {
+    const user = userEvent.setup();
+    await openAdd(user, "Flat Co");
+    await user.click(screen.getByLabelText("Use this customer's own late fee"));
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "flat");
+    await user.type(screen.getByLabelText("Late fee value"), "25.50");
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    await screen.findByText("Customer added.");
+    expect((await allCustomers())[0]).toMatchObject({
+      late_fee_override: true,
+      late_fee_kind: "flat",
+      late_fee_value: 2550,
+    });
+
+    const row = await rowFor("Flat Co");
+    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    expect((screen.getByLabelText("Late fee value") as HTMLInputElement).value).toBe("25.50");
+    await user.click(screen.getByLabelText("Use this customer's own late fee"));
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    await waitFor(async () => {
+      expect((await allCustomers())[0]).toMatchObject({
+        late_fee_override: false,
+        late_fee_kind: null,
+        late_fee_value: null,
+      });
+    });
+  });
+
+  it("rejects invalid values inline without saving", async () => {
+    const user = userEvent.setup();
+    await openAdd(user, "Bad Co");
+    await user.click(screen.getByLabelText("Use this customer's own late fee"));
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "percent");
+    await user.type(screen.getByLabelText("Late fee value"), "150");
+    const days = screen.getByLabelText("Late fee after (days)");
+    await user.clear(days);
+    await user.type(days, "-3");
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    expect(await screen.findByText(/Enter a percentage from 0 to 100/)).toBeTruthy();
+    // Focus moves to the first invalid field.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByLabelText("Late fee value")),
+    );
+    expect(screen.getByText("Enter whole days from 0 to 365.")).toBeTruthy();
+    expect(await allCustomers()).toHaveLength(0);
+
+    await user.selectOptions(screen.getByLabelText("Late fee rule"), "flat");
+    await user.clear(screen.getByLabelText("Late fee value"));
+    await user.type(screen.getByLabelText("Late fee value"), "abc");
+    await user.click(screen.getByRole("button", { name: "Save customer" }));
+    expect(await screen.findByText(/Enter a dollar amount of 0 or more/)).toBeTruthy();
+    expect(await allCustomers()).toHaveLength(0);
+  });
+});

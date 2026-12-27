@@ -43,6 +43,7 @@ import {
   type Repositories,
 } from "../../../core";
 import { CustomFieldsEditor } from "./CustomFieldsEditor";
+import { INVALID_LOGO_MESSAGE } from "../invoice-files";
 import { centsToDollarText, milliToText } from "./invoice-format";
 
 function errorMessage(e: unknown): string {
@@ -50,6 +51,7 @@ function errorMessage(e: unknown): string {
   if (typeof e === "object" && e !== null) {
     const obj = e as { kind?: unknown; message?: unknown };
     if (obj.kind === "no_book_open") return "Open a book before archiving invoice documents.";
+    if (obj.kind === "invalid_logo") return INVALID_LOGO_MESSAGE;
     if (typeof obj.message === "string") return obj.message;
     if (typeof obj.kind === "string") return obj.kind;
   }
@@ -432,7 +434,9 @@ export function InvoiceEditor({
         <Select value={customerId} onChange={(e) => onCustomerChange(e.target.value)}>
           <option value="">Choose a customer…</option>
           {customers
-            .filter((c) => !c.archived || String(c.id) === customerId)
+            .filter(
+              (c) => !c.archived || String(c.id) === customerId || c.id === detail?.customer_id,
+            )
             .map((c) => (
               <option key={c.id} value={String(c.id)}>
                 {c.archived ? `${c.name} (archived)` : c.name}
@@ -469,10 +473,16 @@ export function InvoiceEditor({
           )}
         </Field>
         <Field label="Hourly rate ($)">
-          <TextInput inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            inputMode="decimal"
+            value={rate}
+            onChange={(e) => setRate(e.target.value)}
+          />
         </Field>
         <Field label="Hours per day">
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={hoursPerDay}
             onChange={(e) => setHoursPerDay(e.target.value)}
@@ -602,6 +612,7 @@ export function InvoiceEditor({
       <div className="toolbar-row">
         <Field label="Tax (%)">
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={taxText}
             onChange={(e) => setTaxText(e.target.value)}
@@ -620,6 +631,7 @@ export function InvoiceEditor({
         {discountKind !== "none" && (
           <Field label={discountKind === "percent" ? "Discount (%)" : "Discount ($)"}>
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={discountText}
               onChange={(e) => setDiscountText(e.target.value)}

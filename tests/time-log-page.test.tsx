@@ -317,3 +317,52 @@ describe("TimeLogPage table", () => {
     expect(await allEntries()).toHaveLength(1);
   });
 });
+
+describe("BIE-9 switching customers in the bill dialog", () => {
+  it("never shows the previous customer's count; shows a loading state until the new one lands", async () => {
+    const beta = await createCustomer(repos, {
+      business_id: biz.id,
+      name: "Beta Co",
+      default_rate_cents: 9000,
+    });
+    await entry("2026-03-02", 1000, "alpha one");
+    await entry("2026-03-03", 1000, "alpha two");
+    await createTimeEntry(repos, {
+      business_id: biz.id,
+      customer_id: beta.id,
+      work_date: "2026-03-04",
+      hours_milli: 1000,
+      description: "beta one",
+      rate_cents: null,
+    });
+    const real = repos.timeLog.list.bind(repos.timeLog);
+    let release: (() => void) | null = null;
+    let holdBeta = false;
+    vi.spyOn(repos.timeLog, "list").mockImplementation(async (filter) => {
+      const rows = await real(filter);
+      if (holdBeta && filter.customer_id === beta.id) {
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      return rows;
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("alpha one");
+    await user.click(screen.getByRole("button", { name: "Bill unbilled time" }));
+    const dlg = within(await screen.findByRole("dialog", { name: "Bill unbilled time" }));
+    await user.selectOptions(dlg.getByLabelText("Bill customer"), String(alpha.id));
+    await dlg.findByText("2 unbilled entries will be billed.");
+
+    holdBeta = true;
+    await user.selectOptions(dlg.getByLabelText("Bill customer"), String(beta.id));
+    expect(dlg.queryByText(/unbilled entries will be billed/)).toBeNull();
+    expect(dlg.getByText("Counting unbilled entries…")).toBeTruthy();
+    expect(
+      (dlg.getByRole("button", { name: "Confirm billing" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await waitFor(() => expect(release).not.toBeNull());
+    (release as unknown as () => void)();
+    await dlg.findByText("1 unbilled entries will be billed.");
+    expect(dlg.queryByText("Counting unbilled entries…")).toBeNull();
+  });
+});

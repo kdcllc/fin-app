@@ -210,6 +210,7 @@ export function BuyDialog({ repos, editing, holdingAccountId, onClose, onSaved }
         </Field>
         <Field label="Shares" required>
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={shares}
             onChange={(e) => setShares(e.target.value)}
@@ -219,13 +220,19 @@ export function BuyDialog({ repos, editing, holdingAccountId, onClose, onSaved }
           <>
             <Field label="Price per share" required>
               <TextInput
+                autoComplete="off"
                 inputMode="decimal"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
               />
             </Field>
             <Field label="Fee">
-              <TextInput inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} />
+              <TextInput
+                autoComplete="off"
+                inputMode="decimal"
+                value={fee}
+                onChange={(e) => setFee(e.target.value)}
+              />
             </Field>
             <p className="investments-total">
               Total cost: {preview === null ? "—" : <Money cents={preview} tone="none" />}
@@ -234,6 +241,7 @@ export function BuyDialog({ repos, editing, holdingAccountId, onClose, onSaved }
         ) : (
           <Field label="Total cost (fee included)" required>
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={total}
               onChange={(e) => setTotal(e.target.value)}
@@ -241,7 +249,7 @@ export function BuyDialog({ repos, editing, holdingAccountId, onClose, onSaved }
           </Field>
         )}
         <Field label="Memo">
-          <TextInput value={memo} onChange={(e) => setMemo(e.target.value)} />
+          <TextInput autoComplete="off" value={memo} onChange={(e) => setMemo(e.target.value)} />
         </Field>
         {error !== null && (
           <p className="investments-error" role="alert">

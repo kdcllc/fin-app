@@ -87,10 +87,18 @@ export function MetalLocationDialog({ repos, mode, onClose, onSaved }: MetalLoca
         ) : (
           <>
             <Field label="Name" required>
-              <TextInput value={name} onChange={(e) => setName(e.target.value)} />
+              <TextInput
+                autoComplete="off"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
             </Field>
             <Field label="Institution">
-              <TextInput value={institution} onChange={(e) => setInstitution(e.target.value)} />
+              <TextInput
+                autoComplete="off"
+                value={institution}
+                onChange={(e) => setInstitution(e.target.value)}
+              />
             </Field>
           </>
         )}

@@ -2,19 +2,24 @@
  * The Dashboard's widget grid and its Customize mode: show, hide, reorder (drag or arrows) and
  * resize widgets. The layout is saved on this computer (see dashboard-layout.ts).
  */
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "../../components";
 import { WidgetFrame } from "./WidgetFrame";
 import {
   clearLayout,
-  defaultLayout,
-  moveWidget,
-  moveWidgetBefore,
-  readLayout,
+  gridPositions,
+  mergeSavedLayout,
+  moveBlockedReason,
+  moveWidgetDirection,
+  moveWidgetRelative,
+  normalizeLayout,
+  readSavedLayout,
   updateWidget,
   writeLayout,
+  type DropSide,
   type LayoutItem,
+  type MoveDirection,
   type WidgetInfo,
 } from "./dashboard-layout";
 
@@ -25,48 +30,75 @@ export interface DashboardWidgetsProps {
   onDone: () => void;
 }
 
+const DIRECTIONS: MoveDirection[] = ["left", "right", "up", "down"];
+
 export function DashboardWidgets({
   widgets,
   renderWidget,
   customizing,
   onDone,
 }: DashboardWidgetsProps) {
-  const [layout, setLayout] = useState<LayoutItem[]>(() => readLayout(widgets));
+  // The saved layout as stored; the layout shown is derived from it and the widgets that exist
+  // now, so a widget that joins later (a module card once its install state is known) shows up
+  // at its default place without touching storage, and one that leaves keeps its saved entry.
+  const [saved, setSaved] = useState<unknown>(() => readSavedLayout());
+  const layout = normalizeLayout(saved, widgets);
   const [dragId, setDragId] = useState<string | null>(null);
-  const [dropId, setDropId] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ id: string; side: DropSide } | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const gridRef = useRef<HTMLDivElement>(null);
+  const keepFocus = useRef<{ id: string; direction: MoveDirection } | null>(null);
 
   const labelOf = (id: string) => widgets.find((w) => w.id === id)?.label ?? id;
   const shown = layout.filter((item) => !item.hidden);
   const hidden = layout.filter((item) => item.hidden);
 
+  // A moved widget's DOM node may be re-inserted, which drops focus: put it back on the same
+  // button (or, when that one is now disabled at an edge, the first enabled move button).
+  useLayoutEffect(() => {
+    const target = keepFocus.current;
+    if (target === null) return;
+    keepFocus.current = null;
+    const frame = Array.from(
+      gridRef.current?.querySelectorAll<HTMLElement>("[data-widget]") ?? [],
+    ).find((el) => el.dataset.widget === target.id);
+    const buttons = Array.from(frame?.querySelectorAll<HTMLButtonElement>("[data-move]") ?? []);
+    const same = buttons.find((b) => b.dataset.move === target.direction && !b.disabled);
+    (same ?? buttons.find((b) => !b.disabled))?.focus();
+  });
+
   function change(next: LayoutItem[], message: string) {
-    setLayout(next);
-    writeLayout(next);
+    const merged = mergeSavedLayout(next, saved, widgets);
+    setSaved(merged);
+    writeLayout(merged);
     setAnnouncement(message);
   }
 
   function positionText(next: LayoutItem[], id: string): string {
     const visible = next.filter((i) => !i.hidden);
-    return `${labelOf(id)} moved to position ${visible.findIndex((i) => i.id === id) + 1} of ${visible.length}.`;
+    const at = gridPositions(visible).get(id);
+    return `${labelOf(id)} moved to position ${visible.findIndex((i) => i.id === id) + 1} of ${visible.length}, row ${(at?.row ?? 0) + 1}, column ${(at?.col ?? 0) + 1}.`;
   }
 
-  function moveBy(id: string, delta: -1 | 1) {
-    const next = moveWidget(layout, id, delta);
+  function moveBy(id: string, direction: MoveDirection) {
+    const next = moveWidgetDirection(layout, id, direction);
+    keepFocus.current = { id, direction };
     change(next, positionText(next, id));
   }
 
-  function dropOn(targetId: string) {
+  function dropOn(targetId: string, side: DropSide) {
     const dragged = dragId;
     setDragId(null);
-    setDropId(null);
+    setDrop(null);
     if (dragged === null || dragged === targetId) return;
-    const from = shown.findIndex((i) => i.id === dragged);
-    const to = shown.findIndex((i) => i.id === targetId);
-    // Dropping lower puts the widget after the target, dropping higher puts it before.
-    const beforeId = from < to ? (shown[to + 1]?.id ?? null) : targetId;
-    const next = moveWidgetBefore(layout, dragged, beforeId);
+    const next = moveWidgetRelative(layout, dragged, targetId, side);
     change(next, positionText(next, dragged));
+  }
+
+  function blockedFor(id: string): Record<MoveDirection, string | null> {
+    const out = {} as Record<MoveDirection, string | null>;
+    for (const direction of DIRECTIONS) out[direction] = moveBlockedReason(layout, id, direction);
+    return out;
   }
 
   return (
@@ -74,7 +106,9 @@ export function DashboardWidgets({
       {customizing && (
         <section className="dash-customize" aria-label="Customize dashboard">
           <p className="dash-customize__help">
-            Drag a widget by its bar, or use its arrows. Changes are saved on this computer.
+            Drag a widget by its bar and drop it on the left half (it goes before) or the right half
+            (it goes after) of another widget, or use its Move left, right, up and down buttons.
+            Changes are saved on this computer.
           </p>
           {hidden.length > 0 && (
             <div className="dash-customize__hidden" role="group" aria-label="Hidden widgets">
@@ -101,7 +135,7 @@ export function DashboardWidgets({
             <Button
               onClick={() => {
                 clearLayout();
-                setLayout(defaultLayout(widgets));
+                setSaved(null);
                 setAnnouncement("Dashboard reset to the default layout.");
               }}
             >
@@ -116,7 +150,7 @@ export function DashboardWidgets({
       <p role="status" className="ui-visually-hidden">
         {announcement}
       </p>
-      <div className="dash-grid" data-customizing={customizing || undefined}>
+      <div className="dash-grid" ref={gridRef} data-customizing={customizing || undefined}>
         {shown.map((item, index) => (
           <WidgetFrame
             key={item.id}
@@ -125,8 +159,9 @@ export function DashboardWidgets({
             index={index}
             count={shown.length}
             customizing={customizing}
-            dropTarget={dropId === item.id && dragId !== item.id}
-            onMove={(delta) => moveBy(item.id, delta)}
+            dropSide={drop?.id === item.id && dragId !== item.id ? drop.side : null}
+            blocked={blockedFor(item.id)}
+            onMove={(direction) => moveBy(item.id, direction)}
             onResize={() =>
               change(
                 updateWidget(layout, item.id, { size: item.size === "full" ? "half" : "full" }),
@@ -137,11 +172,11 @@ export function DashboardWidgets({
               change(updateWidget(layout, item.id, { hidden: true }), `${labelOf(item.id)} hidden.`)
             }
             onDragStart={() => setDragId(item.id)}
-            onDragOver={() => setDropId(item.id)}
-            onDrop={() => dropOn(item.id)}
+            onDragOver={(side) => setDrop({ id: item.id, side })}
+            onDrop={(side) => dropOn(item.id, side)}
             onDragEnd={() => {
               setDragId(null);
-              setDropId(null);
+              setDrop(null);
             }}
           >
             {renderWidget(item.id)}

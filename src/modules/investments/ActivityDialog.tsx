@@ -387,6 +387,7 @@ export function ActivityDialog({
           <>
             <Field label="Short-term amount">
               <TextInput
+                autoComplete="off"
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -394,6 +395,7 @@ export function ActivityDialog({
             </Field>
             <Field label="Long-term amount">
               <TextInput
+                autoComplete="off"
                 inputMode="decimal"
                 value={longAmount}
                 onChange={(e) => setLongAmount(e.target.value)}
@@ -404,6 +406,7 @@ export function ActivityDialog({
           <div className="investments-ratio">
             <Field label="New shares" required>
               <TextInput
+                autoComplete="off"
                 inputMode="numeric"
                 value={ratioNew}
                 onChange={(e) => setRatioNew(e.target.value)}
@@ -412,6 +415,7 @@ export function ActivityDialog({
             <span className="investments-ratio-for">for</span>
             <Field label="Old shares" required>
               <TextInput
+                autoComplete="off"
                 inputMode="numeric"
                 value={ratioOld}
                 onChange={(e) => setRatioOld(e.target.value)}
@@ -421,6 +425,7 @@ export function ActivityDialog({
         ) : kind === "transfer_in_kind" ? null : (
           <Field label="Amount" required>
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -430,6 +435,7 @@ export function ActivityDialog({
         {(kind === "reinvested_dividend" || kind === "transfer_in_kind") && (
           <Field label="Shares" required>
             <TextInput
+              autoComplete="off"
               inputMode="decimal"
               value={shares}
               onChange={(e) => setShares(e.target.value)}
@@ -448,7 +454,7 @@ export function ActivityDialog({
           </p>
         )}
         <Field label="Memo">
-          <TextInput value={memo} onChange={(e) => setMemo(e.target.value)} />
+          <TextInput autoComplete="off" value={memo} onChange={(e) => setMemo(e.target.value)} />
         </Field>
         {error !== null && (
           <p className="investments-error" role="alert">

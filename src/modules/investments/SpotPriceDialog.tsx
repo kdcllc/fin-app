@@ -72,7 +72,12 @@ export function SpotPriceDialog({
           <DateInput value={date} onChange={setDate} />
         </Field>
         <Field label="Price per troy oz" required>
-          <TextInput inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            inputMode="decimal"
+            value={price}
+            onChange={(e) => setPrice(e.target.value)}
+          />
         </Field>
         <p className="investments-note">Manual prices win over live prices for the same date.</p>
         {error !== null && (

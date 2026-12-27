@@ -299,16 +299,27 @@ export function MetalBuyDialog({
         </Field>
         <Field label="Pieces" required>
           <TextInput
+            autoComplete="off"
             inputMode="decimal"
             value={pieces}
             onChange={(e) => setPieces(e.target.value)}
           />
         </Field>
         <Field label="Total price" required>
-          <TextInput inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            inputMode="decimal"
+            value={total}
+            onChange={(e) => setTotal(e.target.value)}
+          />
         </Field>
         <Field label="Fee">
-          <TextInput inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} />
+          <TextInput
+            autoComplete="off"
+            inputMode="decimal"
+            value={fee}
+            onChange={(e) => setFee(e.target.value)}
+          />
         </Field>
         <Field label="Paid from">
           <Select value={paidFrom} onChange={(e) => setPaidFrom(e.target.value)}>
@@ -332,6 +343,7 @@ export function MetalBuyDialog({
               hint="Optional; per troy oz. Needed to work out the premium."
             >
               <TextInput
+                autoComplete="off"
                 inputMode="decimal"
                 value={spotText}
                 onChange={(e) => setSpotText(e.target.value)}

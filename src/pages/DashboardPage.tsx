@@ -379,8 +379,6 @@ export function DashboardPage({
       )}
 
       <DashboardWidgets
-        // The layout is read once per mount; a changed widget set (a module installed or removed) re-reads it.
-        key={widgets.map((w) => w.id).join("|")}
         widgets={widgets}
         renderWidget={renderWidget}
         customizing={customizing}

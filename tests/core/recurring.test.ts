@@ -30,7 +30,7 @@ let biz: Business;
 let cust: Customer;
 
 beforeEach(async () => {
-  t = openTestDb();
+  t = openTestDb({ newBook: true, modules: ["business"] });
   repos = t.repos;
   biz = await createBusiness(repos, { name: "Acme Consulting" });
   cust = await createCustomer(repos, { business_id: biz.id, name: "Globex" });
@@ -81,11 +81,36 @@ describe("nextRunDate", () => {
     expect(nextRunDate("2026-01-05", "biweekly")).toBe("2026-01-19");
   });
 
-  it("clamps monthly to the target month and drifts from the current run date", () => {
+  it("without an anchor day, monthly clamps to the target month and uses the current day", () => {
     expect(nextRunDate("2026-01-31", "monthly")).toBe("2026-02-28");
-    expect(nextRunDate("2026-02-28", "monthly")).toBe("2026-03-28"); // documented drift
+    expect(nextRunDate("2026-02-28", "monthly")).toBe("2026-03-28"); // no anchor: drifts
     expect(nextRunDate("2028-01-31", "monthly")).toBe("2028-02-29"); // leap year
     expect(nextRunDate("2026-12-15", "monthly")).toBe("2027-01-15");
+  });
+
+  it("with an anchor day, monthly keeps the day without drifting", () => {
+    const run = (start: string, anchor: number, n: number) => {
+      const out = [start];
+      for (let i = 0; i < n; i++) out.push(nextRunDate(out[i], "monthly", anchor));
+      return out;
+    };
+    expect(run("2026-01-31", 31, 4)).toEqual([
+      "2026-01-31",
+      "2026-02-28",
+      "2026-03-31",
+      "2026-04-30",
+      "2026-05-31",
+    ]);
+    // Feb 29 anchor: Feb 29 in a leap year, Feb 28 otherwise, and back to the 29th after
+    expect(run("2028-01-29", 29, 2)).toEqual(["2028-01-29", "2028-02-29", "2028-03-29"]);
+    expect(run("2027-01-29", 29, 2)).toEqual(["2027-01-29", "2027-02-28", "2027-03-29"]);
+    expect(nextRunDate("2026-12-31", "monthly", 31)).toBe("2027-01-31");
+    expect(() => nextRunDate("2026-01-31", "monthly", 32)).toThrow(ValidationError);
+  });
+
+  it("weekly and biweekly ignore the anchor day", () => {
+    expect(nextRunDate("2026-01-05", "weekly", 31)).toBe("2026-01-12");
+    expect(nextRunDate("2026-01-05", "biweekly", 31)).toBe("2026-01-19");
   });
 
   it("rejects impossible dates", () => {
@@ -457,7 +482,7 @@ describe("generateDueRecurringDrafts", () => {
     expect((await listRecurringSchedules(repos, biz.id))[0].next_run_date).toBe("2026-01-05");
   });
 
-  it("a void source keeps generating (duplicateInvoice only rejects credit notes)", async () => {
+  it("a void source pauses its schedule, which then generates nothing", async () => {
     const src = await source();
     const s = await createRecurringSchedule(repos, {
       source_invoice_id: src.id,
@@ -465,10 +490,27 @@ describe("generateDueRecurringDrafts", () => {
       next_run_date: "2026-01-05",
     });
     await voidInvoice(repos, src.id, "oops");
+    const paused = (await listRecurringSchedules(repos, biz.id))[0];
+    expect(paused.active).toBe(false);
+    expect(paused.paused_reason).toBe("source_voided");
     const result = await generateDueRecurringDrafts(repos, "2026-01-05");
-    expect(result.skipped).toEqual([]);
-    expect(result.created).toHaveLength(1);
-    expect(await draftsOf(s.id)).toHaveLength(1);
+    expect(result).toEqual({ created: [], skipped: [] });
+    expect(await draftsOf(s.id)).toHaveLength(0);
+  });
+
+  it("generates monthly drafts on the anchor day across a short month", async () => {
+    const src = await source();
+    const s = await createRecurringSchedule(repos, {
+      source_invoice_id: src.id,
+      frequency: "monthly",
+      next_run_date: "2026-01-31",
+    });
+    expect(s.anchor_day).toBe(31);
+    const result = await generateDueRecurringDrafts(repos, "2026-03-31");
+    expect(result.created).toHaveLength(3);
+    const dates = (await draftsOf(s.id)).map((d) => d.issue_date).sort();
+    expect(dates).toEqual(["2026-01-31", "2026-02-28", "2026-03-31"]);
+    expect((await listRecurringSchedules(repos, biz.id))[0].next_run_date).toBe("2026-04-30");
   });
 
   it("reports a failing schedule in skipped while a healthy one still generates", async () => {

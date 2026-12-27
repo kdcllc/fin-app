@@ -80,8 +80,12 @@ fn io_err(message: impl Into<String>) -> InvoiceArchiveError {
 
 impl From<RenderError> for InvoiceArchiveError {
     fn from(e: RenderError) -> Self {
-        InvoiceArchiveError::Render {
-            message: e.to_string(),
+        match e {
+            // One code for a bad logo on the invoice, estimate and statement paths.
+            RenderError::InvalidLogo => InvoiceArchiveError::InvalidLogo,
+            other => InvoiceArchiveError::Render {
+                message: other.to_string(),
+            },
         }
     }
 }
@@ -380,10 +384,7 @@ fn archive_statement_in(
         sanitize_component(customer_label),
         sanitize_component(&spec.as_of)
     );
-    let bytes = render_statement_pdf(spec).map_err(|e| match e {
-        RenderError::InvalidLogo => InvoiceArchiveError::InvalidLogo,
-        other => other.into(),
-    })?;
+    let bytes = render_statement_pdf(spec)?;
     archive_bytes(
         dir,
         &base,
@@ -705,9 +706,36 @@ mod tests {
         let mut spec = fixture_spec();
         spec.business.logo_png_base64 = Some("!!!notbase64".into());
         let err = archive_documents_in(&dir, &spec, &BOTH, "C", &[]).unwrap_err();
-        assert!(matches!(err, InvoiceArchiveError::Render { .. }));
+        assert_eq!(err, InvoiceArchiveError::InvalidLogo);
         assert!(!dir.exists());
         fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn invalid_logo_maps_to_one_code_on_invoice_estimate_and_statement_paths() {
+        assert_eq!(
+            InvoiceArchiveError::from(RenderError::InvalidLogo),
+            InvoiceArchiveError::InvalidLogo
+        );
+        assert!(matches!(
+            InvoiceArchiveError::from(RenderError::Pdf("x".into())),
+            InvoiceArchiveError::Render { .. }
+        ));
+        let tmp = temp_dir("badlogo-all");
+        let dir = tmp.join("out");
+        let mut spec = fixture_spec();
+        spec.business.logo_png_base64 = Some("!!!notbase64".into());
+        assert_eq!(
+            archive_invoice_in(&dir, &spec, &BOTH, "C", &[]).unwrap_err(),
+            InvoiceArchiveError::InvalidLogo
+        );
+        let mut est = estimate_spec();
+        est.business.logo_png_base64 = Some("!!!notbase64".into());
+        assert_eq!(
+            archive_estimate_in(&dir, &est, &BOTH, "C", &[]).unwrap_err(),
+            InvoiceArchiveError::InvalidLogo
+        );
+        fs::remove_dir_all(&tmp).ok();
     }
 
     fn estimate_spec() -> InvoiceRenderSpec {

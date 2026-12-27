@@ -12,6 +12,7 @@ import { getBusiness, getCustomer, listCustomers } from "./businesses";
 import {
   buildMailto,
   customPlaceholderValues,
+  DEFAULT_EMAIL_TEMPLATES,
   fillTemplate,
   parseEmailList,
   resolveEmailTemplate,
@@ -47,6 +48,21 @@ function formatMoney(cents: number, currency: string): string {
 
 function plural(n: number, unit: string): string {
   return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** "A", "A and B", "A, B and C". */
+function joinNatural(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** Default subject of the customer reminder: one invoice or several, read naturally. */
+function customerReminderSubject(overdue: { number: string | null; days_overdue: number }[]) {
+  const numbers = overdue.map((inv) => inv.number ?? "?");
+  if (overdue.length === 1) {
+    return `Invoice ${numbers[0]} is ${plural(overdue[0].days_overdue, "day")} overdue`;
+  }
+  return `Invoices ${joinNatural(numbers)} are overdue`;
 }
 
 // ---------------------------------------------------------------- late fee rules
@@ -216,7 +232,11 @@ export async function buildCustomerReminderEmail(
     `${fillTemplate(template.body, values, custom)}\n\nOverdue invoices:\n${lines.join("\n")}\n\n` +
     `Total overdue: ${formatMoney(totalCents, currency)}`;
   const to = parseEmailList(customer.billing_emails);
-  const subject = fillTemplate(template.subject, values, custom);
+  // Only the built-in subject is rewritten; a subject the owner customised is filled as written.
+  const subject =
+    template.subject === DEFAULT_EMAIL_TEMPLATES.reminder.subject
+      ? customerReminderSubject(overdue)
+      : fillTemplate(template.subject, values, custom);
   return { ...draftOf(to, subject, body), invoice_ids: overdue.map((inv) => inv.id) };
 }
 

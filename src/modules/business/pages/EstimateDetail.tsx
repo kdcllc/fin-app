@@ -30,9 +30,15 @@ import {
   documentDeletable,
   type EstimateDocument,
 } from "../../../core";
+import { useBookReadOnly } from "../../../book-access";
 import type { BusinessPageId } from "../page-props";
-import { documentDeleteErrorText, documentFileIo } from "../invoice-files";
-import { DeleteDocumentDialog } from "./DeleteDocumentDialog";
+import {
+  documentDeleteErrorText,
+  documentDeletedNotice,
+  documentFileIo,
+  INVALID_LOGO_MESSAGE,
+} from "../invoice-files";
+import { DELETE_READ_ONLY_REASON, DeleteDocumentDialog } from "./DeleteDocumentDialog";
 import { milliToText } from "./invoice-format";
 import { generateEstimateDocuments, PartialArchiveError, useEmailReview } from "./use-email-review";
 
@@ -41,6 +47,7 @@ function errorMessage(e: unknown): string {
   if (typeof e === "object" && e !== null) {
     const obj = e as { kind?: unknown; message?: unknown };
     if (obj.kind === "no_book_open") return "Open a book before archiving estimate documents.";
+    if (obj.kind === "invalid_logo") return INVALID_LOGO_MESSAGE;
     if (typeof obj.message === "string") return obj.message;
     if (typeof obj.kind === "string") return obj.kind;
   }
@@ -95,6 +102,7 @@ export function EstimateDetail({
   onOpenPage,
   initialNotice = null,
 }: EstimateDetailProps) {
+  const readOnly = useBookReadOnly();
   const [detail, setDetail] = useState<EstimateDetailData | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +118,7 @@ export function EstimateDetail({
 
   const emailReview = useEmailReview({
     repos,
+    documentPage: "estimate",
     onDone: (message) => {
       pendingNotice.current = message;
       setError(null);
@@ -190,15 +199,16 @@ export function EstimateDetail({
   /** Deletes one unsent generated file: the file and its row, then the list reloads. */
   async function confirmDeleteDocument() {
     const doc = docToDelete;
+    if (readOnly) return; // never remove a file the book cannot record
     if (!doc) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     pendingNotice.current = null;
     try {
-      await deleteEstimateDocument(repos, d.id, doc.id, await documentFileIo());
+      const result = await deleteEstimateDocument(repos, d.id, doc.id, await documentFileIo());
       setDocToDelete(null);
-      pendingNotice.current = `${doc.kind.toUpperCase()} v${doc.version} deleted.`;
+      pendingNotice.current = documentDeletedNotice(doc, result);
       reload();
       onChanged?.();
     } catch (e) {
@@ -435,16 +445,28 @@ export function EstimateDetail({
                 Reveal in folder
               </Button>{" "}
               {documentDeletable(doc) ? (
-                <Button
-                  size="sm"
-                  variant="danger"
-                  data-testid="document-delete"
-                  aria-label={`Delete ${basename(doc.archived_path)}`}
-                  disabled={busy}
-                  onClick={() => setDocToDelete(doc)}
-                >
-                  Delete
-                </Button>
+                <>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    data-testid="document-delete"
+                    aria-label={`Delete ${basename(doc.archived_path)}`}
+                    disabled={busy}
+                    aria-disabled={readOnly || undefined}
+                    aria-describedby={readOnly ? `doc-delete-reason-${doc.id}` : undefined}
+                    title={readOnly ? DELETE_READ_ONLY_REASON : undefined}
+                    onClick={() => {
+                      if (!readOnly) setDocToDelete(doc);
+                    }}
+                  >
+                    Delete
+                  </Button>
+                  {readOnly && (
+                    <span id={`doc-delete-reason-${doc.id}`} className="ui-visually-hidden">
+                      {DELETE_READ_ONLY_REASON}
+                    </span>
+                  )}
+                </>
               ) : (
                 doc.emailed_at !== null && (
                   <span className="invoice-detail__emailed" data-testid="document-emailed">

@@ -18,6 +18,8 @@ import {
   type Repositories,
 } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
+import { BookReadOnlyContext } from "../src/book-access";
+import { markAttachmentsEmailed } from "../src/modules/business/pages/use-email-review";
 import { InvoiceDetail } from "../src/modules/business/pages/InvoiceDetail";
 import { EstimateDetail } from "../src/modules/business/pages/EstimateDetail";
 
@@ -46,6 +48,7 @@ let t: TestDb;
 let repos: Repositories;
 let biz: Business;
 let alpha: Customer;
+let readOnlyBook = false;
 
 function deleteCalls() {
   return h.invoke.mock.calls.filter(([cmd]) => cmd === "delete_invoice_files");
@@ -101,13 +104,15 @@ async function invoiceWithDocs() {
 
 async function openInvoice(id: number) {
   render(
-    <InvoiceDetail
-      repos={repos}
-      invoiceId={id}
-      onBack={vi.fn()}
-      onEditDraft={vi.fn()}
-      onChanged={vi.fn()}
-    />,
+    <BookReadOnlyContext.Provider value={readOnlyBook}>
+      <InvoiceDetail
+        repos={repos}
+        invoiceId={id}
+        onBack={vi.fn()}
+        onEditDraft={vi.fn()}
+        onChanged={vi.fn()}
+      />
+    </BookReadOnlyContext.Provider>,
   );
   await screen.findByRole("region", { name: "Invoice detail" });
   await screen.findByText("Activity");
@@ -135,15 +140,17 @@ async function estimateWithDocs() {
 
 async function openEstimate(id: number) {
   render(
-    <EstimateDetail
-      repos={repos}
-      estimateId={id}
-      onBack={vi.fn()}
-      onEdit={vi.fn()}
-      onDeleted={vi.fn()}
-      onChanged={vi.fn()}
-      onOpenPage={vi.fn()}
-    />,
+    <BookReadOnlyContext.Provider value={readOnlyBook}>
+      <EstimateDetail
+        repos={repos}
+        estimateId={id}
+        onBack={vi.fn()}
+        onEdit={vi.fn()}
+        onDeleted={vi.fn()}
+        onChanged={vi.fn()}
+        onOpenPage={vi.fn()}
+      />
+    </BookReadOnlyContext.Provider>,
   );
   await screen.findByRole("list", { name: "Documents" });
 }
@@ -156,6 +163,7 @@ function rowWith(name: string) {
 }
 
 beforeEach(async () => {
+  readOnlyBook = false;
   h.invoke.mockReset();
   h.invoke.mockImplementation(async (cmd, args) => {
     if (cmd === "delete_invoice_files") {
@@ -281,5 +289,104 @@ describe("a file saved from another computer", () => {
       "This file was saved from another computer. Open the book there to delete it.",
     );
     expect(screen.getByText(/DOC-0001-v3\.pdf/)).toBeTruthy();
+  });
+});
+
+describe("TSD-8 read-only book", () => {
+  it.each([
+    ["invoice", async () => (await invoiceWithDocs()).id, openInvoice],
+    ["estimate", async () => (await estimateWithDocs()).id, openEstimate],
+  ] as const)(
+    "%s: Delete is disabled with a reason and no file is removed",
+    async (_k, make, open) => {
+      const id = await make();
+      readOnlyBook = true;
+      await open(id);
+      const buttons = screen.getAllByTestId("document-delete") as HTMLButtonElement[];
+      expect(buttons.length).toBeGreaterThan(0);
+      for (const b of buttons) {
+        // Focusable (aria-disabled) so keyboard and screen-reader users reach the reason.
+        expect(b.getAttribute("aria-disabled")).toBe("true");
+        expect(b.getAttribute("title")).toMatch(/read-only/);
+        const reason = document.getElementById(b.getAttribute("aria-describedby") ?? "");
+        expect(reason?.textContent).toMatch(/read-only/);
+      }
+      const user = userEvent.setup();
+      await user.click(buttons[0]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(deleteCalls()).toHaveLength(0);
+    },
+  );
+});
+
+describe("TSD-11 shared file", () => {
+  it("removes the row, keeps the file and says why", async () => {
+    const d = await createDraft(repos, {
+      business_id: biz.id,
+      customer_id: alpha.id,
+      lines: [{ kind: "item", description: "Work", quantity_milli: 1000, unit_price_cents: 10000 }],
+    });
+    const inv = await issueInvoice(repos, d.id, { issueDate: "2026-12-01" });
+    const same = distinctSha("f");
+    await recordInvoiceDocument(repos, inv.id, {
+      ...doc("pdf", PDF, 1),
+      sha256: same,
+      original_name: null,
+    });
+    await recordInvoiceDocument(repos, inv.id, {
+      ...doc("pdf", `${DIR}/DOC-0001-copy.pdf`, 2),
+      sha256: same,
+      original_name: null,
+    });
+    await openInvoice(inv.id);
+    const user = userEvent.setup();
+    await user.click(within(rowWith("DOC-0001-v1.pdf")).getByTestId("document-delete"));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
+    );
+    expect(await screen.findByText(/kept because another record uses it/)).toBeTruthy();
+    expect(deleteCalls()).toHaveLength(0);
+    expect((await getInvoiceDetail(repos, inv.id))!.documents.map((x) => x.archived_path)).toEqual([
+      `${DIR}/DOC-0001-copy.pdf`,
+    ]);
+  });
+});
+
+describe("TSD-9 marking-failure warning", () => {
+  it("names the estimate page for estimates and the invoice page for invoices", async () => {
+    const paths = ["/books/invoices/Alpha Co/2026/DOC-0001-v1.pdf"];
+    expect(await markAttachmentsEmailed(null, paths, "estimate")).toMatch(
+      /from the estimate page\./,
+    );
+    expect(await markAttachmentsEmailed(null, paths, "invoice")).toMatch(/from the invoice page\./);
+    expect(await markAttachmentsEmailed(null, [], "estimate")).toBeNull();
+  });
+});
+
+describe("BIE-12 invalid logo text", () => {
+  const LOGO_TEXT = /business logo is not a valid PNG image/;
+  function failWithInvalidLogo() {
+    h.invoke.mockImplementation(async (cmd) => {
+      if (cmd === "archive_invoice_documents" || cmd === "archive_estimate_documents") {
+        throw { kind: "invalid_logo" };
+      }
+      return undefined;
+    });
+  }
+
+  it("invoice generation shows one clear message for invalid_logo", async () => {
+    const inv = await invoiceWithDocs();
+    await openInvoice(inv.id);
+    failWithInvalidLogo();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Generate PDF + XLSX" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(LOGO_TEXT);
+  });
+
+  it("estimate generation shows the same message", async () => {
+    const est = await estimateWithDocs();
+    await openEstimate(est.id);
+    failWithInvalidLogo();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Generate documents" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(LOGO_TEXT);
   });
 });

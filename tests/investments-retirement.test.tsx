@@ -20,6 +20,8 @@ import { RetirementPage } from "../src/modules/investments/RetirementPage";
 import { RetirementSettingsCard } from "../src/modules/investments/RetirementSettingsCard";
 import { WithdrawalDialog } from "../src/modules/investments/WithdrawalDialog";
 import { barWidth, wholePercent } from "../src/modules/investments/retirement-labels";
+import { blockText } from "../src/help/search";
+import { INVESTMENTS_TOPICS } from "../src/help/topics/investments-topics";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const rolloverStub = vi.hoisted(() => ({ result: null as unknown }));
@@ -624,5 +626,16 @@ describe("Retirement accounts table (maintenance F14)", () => {
     const table = await screen.findByRole("table", { name: "Retirement accounts" });
     expect(within(table).getByRole("columnheader", { name: "Value (incl. cash)" })).toBeTruthy();
     expect(within(table).queryByRole("columnheader", { name: "Value" })).toBeNull();
+  });
+});
+
+describe("Retirement help text (RET-F14)", () => {
+  it("scopes the year default and deadline warning to personal contributions and names Over limit a status", () => {
+    const text = INVESTMENTS_TOPICS.flatMap((topic) => topic.body.map(blockText)).join("\n");
+    expect(text).toContain("For personal contributions only");
+    expect(text).toContain(
+      "An employer contribution may also choose the year before, but it gets no default and no deadline warning",
+    );
+    expect(text).toContain("shows Over limit as its status");
   });
 });
