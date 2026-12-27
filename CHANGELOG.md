@@ -7,7 +7,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 
 ### What's new
 
-- **Send a test to yourself.** Every privacy letter on the **Letters** page (letters ready to send, sample letters and follow-ups) and the letter preview in the template editor have a **Send to me** button. It sends that exact letter to your own Outlook address, or to an address you type. The subject starts with "[Test]" and nothing is recorded: the letter isn't marked sent, the daily limit isn't used and no broker reply is expected.
+- **Send a test to yourself.** Every letter ready to send on the **Letters** page, every sample letter and follow-up, and the letter preview in the template editor have a **Send to me** button. It sends that exact letter to your own Outlook address, or to an address you type. The subject starts with "[Test]" and nothing is recorded: the letter isn't marked sent, the daily limit isn't used and no broker reply is expected.
 - **Test a business email before the customer gets it.** The email review window has **Send to me** too. It sends the subject, message and PDF and Excel files as you've edited them, without marking the invoice or estimate sent or logging a reminder.
 - **Delete invoice and estimate files you never sent.** The files list of an invoice or estimate has a **Delete** button on PDF and Excel versions that were never emailed. It removes the file from your archive folder and from the book, after you confirm. Files that went out by email show **Emailed** and can't be deleted.
 
