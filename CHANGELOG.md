@@ -21,7 +21,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 - **Data broker replies.**
   - Each letter remembers its Outlook conversation, so a broker's reply is matched to its letter even when the reply drops the usual email headers.
   - **Found in Junk** stays after you leave the page.
-  - **Confirm done** is offered for any reply matched to an open letter, and it closes the letter and the reply together.
+  - **Confirm done** is offered for any reply matched to a letter, and it closes the letter and the reply together.
 - **Catalog review.**
   - **Select all shown** skips groups you folded.
   - The search mentions state.
