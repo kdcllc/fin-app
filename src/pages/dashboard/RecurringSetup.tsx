@@ -17,6 +17,7 @@ import {
   TextInput,
   type DataTableColumn,
 } from "../../components";
+import { formatLongDate, parseIso } from "../../components/date-utils";
 import { parseCurrencyToCents } from "../../ui-format";
 import {
   DatabaseLockedError,
@@ -28,6 +29,12 @@ import {
   type RecurringBillSuggestion,
   type Repositories,
 } from "../../core";
+
+/** A long, locale date for an ISO day; anything else is shown as given. */
+function longDate(iso: string): string {
+  const ymd = parseIso(iso);
+  return ymd === null ? iso : formatLongDate(ymd);
+}
 
 export interface RecurringSetupProps {
   repos: Repositories;
@@ -420,7 +427,7 @@ export function RecurringSetup({
             <Field label="Expected amount (optional)">
               <TextInput
                 aria-label="Recurring expected amount"
-                placeholder="120.00"
+                placeholder="For example 120.00…"
                 value={recurringForm.expectedAmountText}
                 inputMode="decimal"
                 autoComplete="off"
@@ -485,7 +492,7 @@ export function RecurringSetup({
                     <div id={summaryId}>
                       <strong>{suggestion.payee_name}</strong> {suggestion.frequency} suggestion
                       based on {suggestion.sample_payment_count} payments (last{" "}
-                      {suggestion.last_payment_date}).
+                      {longDate(suggestion.last_payment_date)}).
                     </div>
                     {isEditing ? (
                       <div className="entity-inline-controls">

@@ -5,7 +5,7 @@
  * address, shows progress and says what happened. Pressing Enter in the field sends the test and
  * never submits an enclosing form.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "./Button";
 import { Field, TextInput } from "./Field";
 import { InlineAlert } from "./Feedback";
@@ -41,6 +41,7 @@ export function TestSendControl(props: TestSendControlProps) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
+  const hintId = useId();
   const goneRef = useRef(false);
   const lock = useRef(false);
 
@@ -54,6 +55,7 @@ export function TestSendControl(props: TestSendControlProps) {
   const address = (typed ?? defaultAddress).trim();
   const valid = validTestAddress(address);
   const off = disabled === true || (disabledReason ?? null) !== null;
+  const reason = disabledReason ?? null;
   const blocked = off || busy || !valid;
   const invalidText =
     address !== "" && !valid ? "Enter one email address, like someone@example.com." : undefined;
@@ -105,8 +107,10 @@ export function TestSendControl(props: TestSendControlProps) {
         label="Send test to"
         error={invalidText}
         hint={
-          disabledReason ??
-          "Sends this message to one address as a test, marked [Test]. It is not saved or recorded."
+          <span id={hintId}>
+            {reason ??
+              "Sends this message to one address as a test, marked [Test]. It is not saved or recorded."}
+          </span>
         }
       >
         <TextInput
@@ -131,7 +135,11 @@ export function TestSendControl(props: TestSendControlProps) {
           size="sm"
           data-testid="test-send-button"
           aria-label={context ? `Send to me: ${context}` : undefined}
+          // A reason keeps the button focusable (aria-disabled); a busy send or a bad address
+          // still disables it natively, since the field already says what is wrong.
+          disabledReason={reason}
           disabled={blocked}
+          aria-describedby={reason === null ? hintId : undefined}
           onClick={() => void run()}
         >
           {busy ? "Sending test…" : "Send to me"}

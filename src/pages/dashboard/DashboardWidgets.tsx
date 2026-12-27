@@ -27,6 +27,8 @@ export interface DashboardWidgetsProps {
   widgets: readonly WidgetInfo[];
   renderWidget: (id: string) => ReactNode;
   customizing: boolean;
+  /** The dashboard's data is still loading (empty widgets show a placeholder meanwhile). */
+  loading?: boolean;
   onDone: () => void;
 }
 
@@ -36,6 +38,7 @@ export function DashboardWidgets({
   widgets,
   renderWidget,
   customizing,
+  loading = false,
   onDone,
 }: DashboardWidgetsProps) {
   // The saved layout as stored; the layout shown is derived from it and the widgets that exist
@@ -64,8 +67,10 @@ export function DashboardWidgets({
       gridRef.current?.querySelectorAll<HTMLElement>("[data-widget]") ?? [],
     ).find((el) => el.dataset.widget === target.id);
     const buttons = Array.from(frame?.querySelectorAll<HTMLButtonElement>("[data-move]") ?? []);
-    const same = buttons.find((b) => b.dataset.move === target.direction && !b.disabled);
-    (same ?? buttons.find((b) => !b.disabled))?.focus();
+    const same = buttons.find(
+      (b) => b.dataset.move === target.direction && b.getAttribute("aria-disabled") !== "true",
+    );
+    (same ?? buttons.find((b) => b.getAttribute("aria-disabled") !== "true"))?.focus();
   });
 
   function change(next: LayoutItem[], message: string) {
@@ -166,6 +171,7 @@ export function DashboardWidgets({
             index={index}
             count={shown.length}
             customizing={customizing}
+            loading={loading}
             dropSide={drop?.id === item.id && dragId !== item.id ? drop.side : null}
             blocked={blockedFor(item.id)}
             onMove={(direction) => moveBy(item.id, direction)}

@@ -730,7 +730,9 @@ describe("components.css contract", () => {
   }));
 
   it("has a danger hover rule setting border, background and text colour", () => {
-    const rule = rules.find((r) => r.selectors.includes(".ui-button--danger:hover:not(:disabled)"));
+    const rule = rules.find((r) =>
+      r.selectors.includes('.ui-button--danger:hover:not(:disabled):not([aria-disabled="true"])'),
+    );
     expect(rule).toBeDefined();
     expect(rule?.body).toMatch(/(^|[;\s])background(-color)?\s*:/);
     expect(rule?.body).toMatch(/(^|[;\s])border(-color)?\s*:/);

@@ -382,6 +382,7 @@ export function DashboardPage({
         widgets={widgets}
         renderWidget={renderWidget}
         customizing={customizing}
+        loading={loadState === "loading"}
         onDone={() => setCustomizing(false)}
       />
     </section>

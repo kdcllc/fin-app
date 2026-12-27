@@ -15,6 +15,8 @@
  * Business Reports profit and loss, and one saved Ask chat (stored messages only; no model).
  */
 import BetterSqlite3 from "better-sqlite3";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import {
   addHolding,
   BROKER_CATALOG,
@@ -30,6 +32,7 @@ import {
   createMetalLocation,
   createMetalProduct,
   finish,
+  installModule,
   issueInvoice,
   listCandidates,
   mapSqliteError,
@@ -114,6 +117,52 @@ function openFileDb(path: string): { db: Database; close(): void; userVersion():
     },
     transaction: (work) => work(txHandle),
   };
+
+  /**
+   * Apply a module's migration files (src-tauri/migrations/modules/<id>/NNNN_*.sql, found from the
+   * repo root, which capture.sh makes the working directory) above the recorded version, then
+   * record the version: the same steps as the app's own installer.
+   */
+  function applyModule(moduleId: string): void {
+    const dir = resolve(process.cwd(), "src-tauri/migrations/modules", moduleId);
+    const files = existsSync(dir)
+      ? readdirSync(dir)
+          .filter((n) => /^\d{4}_.*\.sql$/.test(n))
+          .sort()
+      : [];
+    if (files.length === 0) throw new Error(`unknown module: ${moduleId}`);
+    const latest = Number.parseInt(files[files.length - 1].slice(0, 4), 10);
+    const row = raw
+      .prepare("SELECT version FROM module_schema WHERE module_id = ?")
+      .get(moduleId) as { version: number } | undefined;
+    const current = row?.version ?? 0;
+    if (current >= latest) return;
+    raw.pragma("foreign_keys = OFF");
+    try {
+      raw.exec("BEGIN");
+      try {
+        for (const n of files.filter((f) => Number.parseInt(f.slice(0, 4), 10) > current)) {
+          raw.exec(readFileSync(join(dir, n), "utf8"));
+        }
+        if ((raw.pragma("foreign_key_check") as unknown[]).length > 0) {
+          throw new Error(`module ${moduleId} left foreign key violations`);
+        }
+        raw
+          .prepare(
+            `INSERT INTO module_schema (module_id, version) VALUES (?, ?)
+             ON CONFLICT(module_id) DO UPDATE SET version = excluded.version`,
+          )
+          .run(moduleId, latest);
+        raw.exec("COMMIT");
+      } catch (error) {
+        raw.exec("ROLLBACK");
+        throw error;
+      }
+    } finally {
+      raw.pragma("foreign_keys = ON");
+    }
+  }
+
   const db: Database = {
     execute,
     select,
@@ -138,6 +187,9 @@ function openFileDb(path: string): { db: Database; close(): void; userVersion():
         raw.exec("ROLLBACK");
         throw error;
       }
+    },
+    async applyModuleSchema(moduleId: string): Promise<void> {
+      applyModule(moduleId);
     },
   };
   return {
@@ -186,6 +238,13 @@ async function main(): Promise<void> {
   }
   const repos: Repositories = createRepositories(file.db);
   const ledger = repos.ledger;
+
+  // A new book is core-only (since 0.47.0): the Business, Investments and Data brokers tables
+  // exist only once their modules are installed, so install them before seeding their data. This
+  // is what the Modules section's Install button does (schema first, then the stored choice).
+  for (const moduleId of ["business", "investments", "data-brokers"]) {
+    await installModule(repos, moduleId);
+  }
 
   const existing = await file.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM transactions");
   if (existing[0].n !== 0) throw new Error("book is not empty; refusing to seed twice");

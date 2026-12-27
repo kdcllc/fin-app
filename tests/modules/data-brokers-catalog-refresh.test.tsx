@@ -92,10 +92,6 @@ describe("Brokers page catalog refresh", () => {
     expect(box(CHANGED.name).checked).toBe(false);
     expect(within(dialog).getByRole("button", { name: "Apply 2 changes" })).toBeTruthy();
     expect(within(dialog).getByText(/new-contact@/)).toBeTruthy();
-    // Select all/none exists for every section except Contact changed.
-    expect(
-      within(dialog).queryByRole("button", { name: "Select all: Contact changed" }),
-    ).toBeNull();
     // Upstream text is never a link.
     expect(dialog.querySelectorAll("a").length).toBe(0);
     // Non-registry rows are counted, not imported.
