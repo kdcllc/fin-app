@@ -203,6 +203,8 @@ export interface InvoiceDocument {
   version: number;
   original_name: string | null;
   spec_sha256: string | null;
+  /** When the file went out in a real email (or the parent was already sent before tracking); null when never. */
+  emailed_at: string | null;
   created_at: string;
 }
 
@@ -264,6 +266,8 @@ export interface EstimateDocument {
   sha256: string;
   version: number;
   spec_sha256: string | null;
+  /** When the file went out in a real email (or the parent was already sent before tracking); null when never. */
+  emailed_at: string | null;
   created_at: string;
 }
 

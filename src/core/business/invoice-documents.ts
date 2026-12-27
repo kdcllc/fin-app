@@ -1,0 +1,134 @@
+/**
+ * Generated invoice/estimate documents: which versions may be deleted and the delete itself.
+ * A PDF or Excel version that was never emailed can go (row + archived file); an emailed version,
+ * a legacy one of an already-sent parent (backfilled as emailed), and a user-added attachment stay.
+ * The archived file is shared when another row of either table has the same path or the same
+ * sha256 (memory fd03578f), and then it is not removed from disk.
+ */
+import type { Repositories } from "../index";
+import type { EstimateDocument, InvoiceDocument } from "./business-types";
+
+export type DocumentDeleteCode = "not_found" | "emailed" | "not_generated" | "elsewhere";
+
+/** A refused document delete; `code` says why. */
+export class DocumentDeleteError extends Error {
+  readonly code: DocumentDeleteCode;
+  constructor(code: DocumentDeleteCode, message: string) {
+    super(message);
+    this.name = "DocumentDeleteError";
+    this.code = code;
+  }
+}
+
+/** The file operations the delete needs, injected so core never touches the disk. */
+export interface DocumentFileIo {
+  /** Removes the archived file; `"missing"` when there was nothing at the path. A failure throws. */
+  removeFile(path: string): Promise<"deleted" | "missing">;
+  /** Whether `path` lies inside the current book's invoice archive folder. */
+  inBookArchive(path: string): boolean;
+}
+
+type AnyDocument = Pick<InvoiceDocument | EstimateDocument, "kind" | "emailed_at">;
+
+/** True for a generated PDF/Excel version that was never emailed. */
+export function documentDeletable(doc: AnyDocument): boolean {
+  return (doc.kind === "pdf" || doc.kind === "xlsx") && doc.emailed_at === null;
+}
+
+interface DeleteTarget {
+  table: "invoice_documents" | "estimate_documents";
+  get(): Promise<InvoiceDocument | EstimateDocument | null>;
+  remove(docId: number): Promise<void>;
+}
+
+async function deleteDocument(
+  repos: Repositories,
+  target: DeleteTarget,
+  docId: number,
+  io: DocumentFileIo,
+): Promise<{ fileRemoved: boolean }> {
+  const doc = await target.get();
+  if (!doc) throw new DocumentDeleteError("not_found", "That file no longer exists.");
+  if (doc.kind !== "pdf" && doc.kind !== "xlsx") {
+    throw new DocumentDeleteError(
+      "not_generated",
+      "Only generated PDF and Excel files can be deleted.",
+    );
+  }
+  if (doc.emailed_at !== null) {
+    throw new DocumentDeleteError("emailed", "This file was emailed, so it is kept.");
+  }
+  const used = await repos.invoices.isArchivedFileUsedElsewhere(
+    target.table,
+    doc.id,
+    doc.archived_path,
+    doc.sha256,
+  );
+  if (used) {
+    await target.remove(docId);
+    return { fileRemoved: false };
+  }
+  const outcome = await io.removeFile(doc.archived_path);
+  if (outcome === "missing" && !io.inBookArchive(doc.archived_path)) {
+    throw new DocumentDeleteError(
+      "elsewhere",
+      "The file was saved from another computer, so it was not deleted.",
+    );
+  }
+  await target.remove(docId);
+  return { fileRemoved: outcome === "deleted" };
+}
+
+/** Deletes an unsent generated document of an invoice: the file first, the row only after it. */
+export function deleteInvoiceDocument(
+  repos: Repositories,
+  invoiceId: number,
+  docId: number,
+  io: DocumentFileIo,
+): Promise<{ fileRemoved: boolean }> {
+  return deleteDocument(
+    repos,
+    {
+      table: "invoice_documents",
+      get: () => repos.invoices.getDocument(invoiceId, docId),
+      remove: (id) => repos.invoices.deleteDocument(id),
+    },
+    docId,
+    io,
+  );
+}
+
+/** Deletes an unsent generated document of an estimate. */
+export function deleteEstimateDocument(
+  repos: Repositories,
+  estimateId: number,
+  docId: number,
+  io: DocumentFileIo,
+): Promise<{ fileRemoved: boolean }> {
+  return deleteDocument(
+    repos,
+    {
+      table: "estimate_documents",
+      get: () => repos.estimates.getDocument(estimateId, docId),
+      remove: (id) => repos.estimates.deleteDocument(id),
+    },
+    docId,
+    io,
+  );
+}
+
+/**
+ * Marks the generated documents (pdf/xlsx) whose archived path is in `paths` as emailed in both
+ * tables; returns the rows changed.
+ */
+export function markDocumentsEmailed(
+  repos: Repositories,
+  paths: string[],
+  at: string,
+): Promise<number> {
+  return repos.withTransaction(async (tx) => {
+    const invoices = await tx.invoices.markDocumentsEmailed(paths, at);
+    const estimates = await tx.estimates.markDocumentsEmailed(paths, at);
+    return invoices + estimates;
+  });
+}
