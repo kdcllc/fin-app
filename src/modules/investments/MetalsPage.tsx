@@ -25,7 +25,7 @@ import { useBookReadOnly } from "../../book-access";
 import type { ModulePageProps } from "../types";
 import { CurrentPricesStrip } from "./CurrentPricesStrip";
 import { errorText } from "./data";
-import { formatScaled } from "./decimal";
+import { formatScaled, scaledToCents } from "./decimal";
 import {
   READ_ONLY_NOTE,
   freshnessById,
@@ -271,7 +271,10 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                   ) : (
                     <>
                       <td className="investments-num">
-                        ${formatScaled(s.price.price, s.commodity.price_scale, 2)}
+                        <Money
+                          cents={scaledToCents(s.price.price, s.commodity.price_scale)}
+                          tone="none"
+                        />
                       </td>
                       <td>{s.price.date}</td>
                       <td>
@@ -454,7 +457,10 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                               "—"
                             ) : (
                               <>
-                                {`$${formatScaled(p.ownPrice.price, p.commodity.price_scale, 2)}`}
+                                <Money
+                                  cents={scaledToCents(p.ownPrice.price, p.commodity.price_scale)}
+                                  tone="none"
+                                />
                                 <span className="investments-note metals-price-age">
                                   {ownPriceNote(p.ownPrice, today)}
                                 </span>
@@ -671,7 +677,10 @@ export function MetalsPage({ repos, onOpenPage }: ModulePageProps) {
                           <span className="investments-note">No own price</span>
                         ) : (
                           <>
-                            {`$${formatScaled(price.price, commodity.price_scale, 2)}`}
+                            <Money
+                              cents={scaledToCents(price.price, commodity.price_scale)}
+                              tone="none"
+                            />
                             <span className="investments-note metals-price-age">
                               {ownPriceNote(price, today)}
                             </span>

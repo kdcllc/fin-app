@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatScaled, parseScaled, scaleDigits } from "../src/modules/investments/decimal";
+import {
+  formatScaled,
+  parseScaled,
+  scaleDigits,
+  scaledToCents,
+} from "../src/modules/investments/decimal";
 
 // Invented quantities and prices only (CLAUDE.md rule 6).
 describe("investments decimal inputs", () => {
@@ -37,5 +42,13 @@ describe("investments decimal inputs", () => {
     expect(formatScaled(12_500_000, 1_000_000, 2)).toBe("12.50");
     expect(formatScaled(123_456_700, 100)).toBe("1,234,567");
     expect(formatScaled(-310, 100, 2)).toBe("-3.10");
+  });
+
+  it("N4: scaledToCents rounds a scaled price to cents half away from zero, without floats", () => {
+    expect(scaledToCents(2_500, 100)).toBe(2_500);
+    expect(scaledToCents(251_234, 10_000)).toBe(2_512);
+    expect(scaledToCents(251_250, 10_000)).toBe(2_513);
+    expect(scaledToCents(-251_250, 10_000)).toBe(-2_513);
+    expect(scaledToCents(9_007_199_254_740_991n, 1_000_000)).toBe(900_719_925_474);
   });
 });

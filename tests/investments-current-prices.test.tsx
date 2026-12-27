@@ -335,6 +335,16 @@ describe("Securities and prices", () => {
     expect(made.commodity.symbol).toBeNull();
   });
 
+  it("N17: a metal product has no Quote symbol field (the first one is the add form)", async () => {
+    h.store.set("livePrices", { enabled: true });
+    await product();
+    const user = userEvent.setup();
+    renderRo(<SecuritiesPage {...pageProps()} />);
+    await user.click(await screen.findByRole("button", { name: "Sample silver round" }));
+    await screen.findByLabelText("Edit name");
+    expect(screen.getAllByLabelText(/^Quote symbol/)).toHaveLength(1);
+  });
+
   it("MET-F10: explains why a metal product has no live price", async () => {
     h.store.set("livePrices", { enabled: true });
     await product();

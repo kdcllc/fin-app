@@ -56,3 +56,16 @@ export function formatScaled(value: number | bigint, scale: number, minDigits = 
   while (frac.length > minDigits && frac.endsWith("0")) frac = frac.slice(0, -1);
   return `${negative ? "-" : ""}${whole}${frac === "" ? "" : `.${frac}`}`;
 }
+
+/**
+ * A scaled price as whole cents, rounded half away from zero, in BigInt arithmetic only (no
+ * floats). `scaled` is a price in 1/`scale` dollars, so the cents are `scaled * 100 / scale`.
+ * Prices finer than a cent (a scale above 100) are rounded to the cent for display.
+ */
+export function scaledToCents(scaled: number | bigint, scale: number): number {
+  const num = BigInt(scaled) * 100n;
+  const den = BigInt(scale);
+  const abs = num < 0n ? -num : num;
+  const q = (abs * 2n + den) / (den * 2n);
+  return Number(num < 0n ? -q : q);
+}

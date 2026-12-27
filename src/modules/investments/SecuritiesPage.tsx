@@ -104,24 +104,26 @@ function QuoteFields({
           ))}
         </Select>
       </Field>
-      <Field label="Quote symbol" error={problem ?? undefined}>
-        {kind === "metal" ? (
-          <Select value={quote} onChange={(e) => onQuote(e.target.value)}>
-            {METAL_QUOTE_SYMBOLS.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </Select>
-        ) : (
-          <TextInput
-            autoComplete="off"
-            spellCheck={false}
-            value={quote}
-            onChange={(e) => onQuote(e.target.value)}
-          />
-        )}
-      </Field>
+      {!manualOnly && (
+        <Field label="Quote symbol" error={problem ?? undefined}>
+          {kind === "metal" ? (
+            <Select value={quote} onChange={(e) => onQuote(e.target.value)}>
+              {METAL_QUOTE_SYMBOLS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <TextInput
+              autoComplete="off"
+              spellCheck={false}
+              value={quote}
+              onChange={(e) => onQuote(e.target.value)}
+            />
+          )}
+        </Field>
+      )}
     </>
   );
 }
