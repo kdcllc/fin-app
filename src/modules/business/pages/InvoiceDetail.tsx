@@ -74,8 +74,17 @@ import {
   type Repositories,
   effectiveLateFeeRule,
   lateFeeNotice,
+  deleteInvoiceDocument,
+  documentDeletable,
+  type InvoiceDocument,
 } from "../../../core";
-import { attachInvoiceFile, deleteInvoiceFiles } from "../invoice-files";
+import {
+  attachInvoiceFile,
+  deleteInvoiceFiles,
+  documentDeleteErrorText,
+  documentFileIo,
+} from "../invoice-files";
+import { DeleteDocumentDialog } from "./DeleteDocumentDialog";
 import { DeleteInvoiceDialog } from "./DeleteInvoiceDialog";
 import { DonateInvoiceDialog } from "./DonateInvoiceDialog";
 import { DonationExpensesDialog } from "./DonationExpensesDialog";
@@ -217,6 +226,7 @@ export function InvoiceDetail({
   );
   const [businessNames, setBusinessNames] = useState<ReadonlyMap<number, string>>(new Map());
   const [tick, setTick] = useState(0);
+  const [docToDelete, setDocToDelete] = useState<InvoiceDocument | null>(null);
 
   // modal form state
   const [issueDate, setIssueDate] = useState("");
@@ -235,6 +245,7 @@ export function InvoiceDetail({
   const reload = useCallback(() => setTick((n) => n + 1), []);
 
   const emailReview = useEmailReview({
+    repos,
     onOpenSettings:
       onOpenEmailSettings === undefined || detail === null
         ? undefined
@@ -386,6 +397,28 @@ export function InvoiceDetail({
       );
     } catch {
       return null;
+    }
+  }
+
+  /** Deletes one unsent generated file: the file and its row, then the list reloads. */
+  async function confirmDeleteDocument() {
+    const doc = docToDelete;
+    if (!doc || !detail) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    pendingNotice.current = null;
+    try {
+      await deleteInvoiceDocument(repos, detail.id, doc.id, await documentFileIo());
+      setDocToDelete(null);
+      pendingNotice.current = `${doc.kind.toUpperCase()} v${doc.version} deleted.`;
+      reload();
+      onChanged?.();
+    } catch (e) {
+      setDocToDelete(null);
+      setError(documentDeleteErrorText(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1178,7 +1211,25 @@ export function InvoiceDetail({
                   onClick={() => void reveal(doc.archived_path)}
                 >
                   Reveal in folder
-                </Button>
+                </Button>{" "}
+                {documentDeletable(doc) ? (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    data-testid="document-delete"
+                    aria-label={`Delete ${basename(doc.archived_path)}`}
+                    disabled={busy}
+                    onClick={() => setDocToDelete(doc)}
+                  >
+                    Delete
+                  </Button>
+                ) : (
+                  doc.emailed_at !== null && (
+                    <span className="invoice-detail__emailed" data-testid="document-emailed">
+                      Emailed
+                    </span>
+                  )
+                )}
               </li>
             ))}
           </ul>
@@ -1208,6 +1259,15 @@ export function InvoiceDetail({
         )}
       </Card>
 
+      <DeleteDocumentDialog
+        open={docToDelete !== null}
+        fileName={docToDelete ? basename(docToDelete.archived_path) : ""}
+        kind={docToDelete ? docToDelete.kind.toUpperCase() : ""}
+        version={docToDelete?.version ?? 0}
+        busy={busy}
+        onConfirm={() => void confirmDeleteDocument()}
+        onCancel={() => setDocToDelete(null)}
+      />
       <DeleteInvoiceDialog
         open={deleteOpen}
         invoiceNumber={detail.number}

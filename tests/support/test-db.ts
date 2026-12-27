@@ -72,6 +72,8 @@ export interface OpenTestDbOptions {
    */
   newBook?: boolean;
   modules?: string[];
+  /** With `newBook`: cap a listed module at this schema version (to test its upgrade later). */
+  moduleVersions?: Record<string, number>;
   /** Test override for the `newBook` core baseline SQL (to prove the foreign key gate). */
   coreBaselineSql?: string;
   /**
@@ -141,8 +143,8 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
    * gate, then the `module_schema` row is upserted. Applies every migration above the
    * recorded version; a no-op when the module is already at (or above) the latest.
    */
-  function applyModule(moduleId: string): void {
-    const files = moduleMigrationFiles(moduleId);
+  function applyModule(moduleId: string, cap = Number.POSITIVE_INFINITY): void {
+    const files = moduleMigrationFiles(moduleId).filter((m) => m.version <= cap);
     if (files.length === 0) throw new Error(`unknown module: ${moduleId}`);
     const latest = files[files.length - 1].version;
     const done = raw
@@ -203,7 +205,9 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
       raw.pragma("foreign_keys = ON");
     }
     raw.pragma(`user_version = ${NEW_BOOK_VERSION}`);
-    for (const moduleId of options.modules ?? []) applyModule(moduleId);
+    for (const moduleId of options.modules ?? []) {
+      applyModule(moduleId, options.moduleVersions?.[moduleId]);
+    }
   } else {
     applyMigrations(upTo);
   }

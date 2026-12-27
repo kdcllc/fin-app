@@ -102,6 +102,8 @@ export {
   sendErrorCode,
   sendLetterAgain,
   sendNextLetters,
+  sendTestLetter,
+  testLetterMessage,
   type LetterMessage,
   type SendAgainResult,
   type SendLetter,

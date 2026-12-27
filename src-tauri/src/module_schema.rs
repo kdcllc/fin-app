@@ -22,10 +22,20 @@ pub(crate) type ModuleMigrations = &'static [(i64, &'static str)];
 /// `book_settings` keys.
 pub(crate) type Registry = &'static [(&'static str, ModuleMigrations)];
 
-const BUSINESS: ModuleMigrations = &[(
-    1,
-    include_str!("../migrations/modules/business/0001_baseline.sql"),
-)];
+const BUSINESS: ModuleMigrations = &[
+    (
+        1,
+        include_str!("../migrations/modules/business/0001_baseline.sql"),
+    ),
+    (
+        2,
+        include_str!("../migrations/modules/business/0002_document_emailed.sql"),
+    ),
+    (
+        3,
+        include_str!("../migrations/modules/business/0003_narrow_legacy_emailed.sql"),
+    ),
+];
 const INVESTMENTS: ModuleMigrations = &[(
     1,
     include_str!("../migrations/modules/investments/0001_baseline.sql"),
@@ -481,7 +491,9 @@ pub(crate) mod tests {
     #[test]
     fn legacy_and_new_paths_produce_the_same_schema_and_rows() {
         let mut legacy = legacy_conn();
-        // The legacy chain records every module at version 1; catch data-brokers up like an open.
+        // The legacy chain records every module at version 1; catch business and data-brokers up
+        // like an open.
+        assert!(apply_module(&mut legacy, "business", REGISTRY).unwrap());
         assert!(apply_module(&mut legacy, "data-brokers", REGISTRY).unwrap());
         let fresh = new_style_conn(&["business", "investments", "data-brokers"]);
         assert_eq!(master(&legacy), master(&fresh));
@@ -542,7 +554,7 @@ pub(crate) mod tests {
             assert_eq!(
                 module_rows(conn),
                 vec![
-                    ("business".to_string(), 1),
+                    ("business".to_string(), 3),
                     ("data-brokers".to_string(), 2),
                     ("investments".to_string(), 1)
                 ]
@@ -654,7 +666,15 @@ pub(crate) mod tests {
             1,
             include_str!("../migrations/modules/business/0001_baseline.sql"),
         ),
-        (2, "CREATE TABLE test_business_v2 (id INTEGER PRIMARY KEY);"),
+        (
+            2,
+            include_str!("../migrations/modules/business/0002_document_emailed.sql"),
+        ),
+        (
+            3,
+            include_str!("../migrations/modules/business/0003_narrow_legacy_emailed.sql"),
+        ),
+        (4, "CREATE TABLE test_business_v4 (id INTEGER PRIMARY KEY);"),
     ];
     const V2_INVESTMENTS: ModuleMigrations = &[
         (
@@ -786,10 +806,10 @@ pub(crate) mod tests {
         open_book_impl(&state, &book.path_str()).unwrap();
 
         assert!(
-            has_table(&state, "test_business_v2"),
+            has_table(&state, "test_business_v4"),
             "installed module caught up"
         );
-        assert_eq!(version_of(&state, "business"), 2);
+        assert_eq!(version_of(&state, "business"), 4);
         assert!(
             !has_table(&state, "test_investments_v2"),
             "removed module skipped"
@@ -806,8 +826,8 @@ pub(crate) mod tests {
             .iter()
             .filter(|p| {
                 let c = Connection::open(p).unwrap();
-                recorded_version(&c, "business").unwrap() == 1
-                    && !table_names(&c).contains(&"test_business_v2".to_string())
+                recorded_version(&c, "business").unwrap() == 3
+                    && !table_names(&c).contains(&"test_business_v4".to_string())
             })
             .count();
         assert!(newest >= 1, "a backup predates the module migration");
@@ -837,7 +857,7 @@ pub(crate) mod tests {
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         assert!(has_table(&state, "invoices"));
-        assert_eq!(version_of(&state, "business"), 1);
+        assert_eq!(version_of(&state, "business"), 3);
         assert!(!has_table(&state, "lots"));
     }
 
@@ -906,8 +926,8 @@ pub(crate) mod tests {
 
     #[test]
     fn newer_module_version_opens_read_only_without_migrating() {
-        // business at version 9 is above this build's latest (2 in the injected registry);
-        // the injected v2 migration must not run.
+        // business at version 9 is above this build's latest (4 in the injected registry);
+        // the injected v4 migration must not run.
         newer_module_row_opens_read_only("newer-mod", "business", 9);
     }
 
@@ -924,7 +944,7 @@ pub(crate) mod tests {
         let status = with_conn(&state, |c| module_status(c, registry())).unwrap();
         let applied: Vec<Option<i64>> = status.iter().map(|m| m.applied).collect();
         assert_eq!(applied, [None, Some(1), None]);
-        assert_eq!(status[0].latest, 1);
+        assert_eq!(status[0].latest, 3);
         assert_eq!(status[2].latest, 2);
         assert_eq!(
             serde_json::to_value(&status[1]).unwrap(),
@@ -932,7 +952,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             serde_json::to_value(&status[0]).unwrap(),
-            json!({ "moduleId": "business", "applied": null, "latest": 1 })
+            json!({ "moduleId": "business", "applied": null, "latest": 3 })
         );
     }
 }

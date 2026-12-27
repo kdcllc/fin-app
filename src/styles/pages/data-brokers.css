@@ -232,3 +232,17 @@
   font-style: italic;
   color: var(--color-text-muted, inherit);
 }
+
+/* "Send to me" test control (shared by the email review dialog, Letters and the template preview). */
+.test-send {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  max-width: 28rem;
+}
+
+.test-send__row {
+  display: flex;
+  gap: var(--space-2);
+}

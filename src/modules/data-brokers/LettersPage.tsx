@@ -4,7 +4,16 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { useBookReadOnly } from "../../book-access";
-import { Button, Card, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from "../../components";
+import {
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  InlineAlert,
+  PageHeader,
+  TestSendControl,
+  testSendErrorText,
+} from "../../components";
 import {
   activeCatalog,
   dueFollowups,
@@ -18,6 +27,7 @@ import {
   sendFollowups,
   sendLetterAgain,
   sendNextLetters,
+  sendTestLetter,
   type DueFollowup,
   type LetterPreview,
   type NextLetters,
@@ -112,6 +122,25 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
     if (connection === null || outlook.clientId === null) return null;
     const clientId = outlook.clientId;
     return (message) => outlookSend(clientId, connection.connectionId, message);
+  };
+
+  /** "Send to me" for one letter: a test copy to the chosen address; the queue and the counts stay as they are. */
+  const testControl = (letter: { subject: string; body: string }, context: string) => {
+    const send = mailer();
+    return (
+      <TestSendControl
+        defaultAddress={connection === null ? "" : (connection.sendAs ?? connection.address)}
+        send={(to) =>
+          send === null
+            ? Promise.reject(new Error("No Outlook account is connected."))
+            : sendTestLetter(send, letter, to)
+        }
+        errorText={testSendErrorText}
+        disabled={sending}
+        disabledReason={send === null ? "Connect an Outlook account above to send a test." : null}
+        context={context}
+      />
+    );
   };
 
   async function doConfirmed() {
@@ -215,6 +244,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
                         <dd>{l.subject}</dd>
                       </dl>
                       <pre className="data-brokers-body">{l.body}</pre>
+                      {testControl(l, `${m.full_name} to ${brokerName(l.broker_id)}`)}
                     </div>
                   ))}
                   {mine.length === 0 && (
@@ -236,6 +266,12 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
                       {sample?.body != null && (
                         <pre className="data-brokers-body">{sample.body}</pre>
                       )}
+                      {sample?.subject != null &&
+                        sample.body != null &&
+                        testControl(
+                          { subject: sample.subject, body: sample.body },
+                          `sample letter for ${m.full_name}`,
+                        )}
                     </div>
                   )}
                 </section>
@@ -269,6 +305,10 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
                 <dd>{d.reminder.subject}</dd>
               </dl>
               <pre className="data-brokers-body">{d.reminder.body}</pre>
+              {testControl(
+                d.reminder,
+                `follow-up from ${memberName(d.reminder.member_id)} to ${brokerName(d.reminder.broker_id)}`,
+              )}
             </div>
           ))}
         </Card>

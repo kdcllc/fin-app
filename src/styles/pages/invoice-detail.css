@@ -145,6 +145,11 @@
   padding-inline-start: var(--space-5);
 }
 
+.invoice-detail__emailed {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 .delete-invoice__files {
   margin: 0;
   padding-inline-start: var(--space-5);

@@ -93,6 +93,14 @@ export interface EstimatesRepo {
   /** Newest first. */
   listDocuments(estimateId: number): Promise<EstimateDocument[]>;
   insertDocument(estimateId: number, doc: NewEstimateDocument): Promise<void>;
+  /** One document of the estimate, or null when the id is missing or belongs to another estimate. */
+  getDocument(estimateId: number, docId: number): Promise<EstimateDocument | null>;
+  deleteDocument(docId: number): Promise<void>;
+  /**
+   * Sets `emailed_at` on every unemailed pdf/xlsx row whose `archived_path` is in `paths`;
+   * returns the rows changed.
+   */
+  markDocumentsEmailed(paths: string[], at: string): Promise<number>;
   /** Whether the business already uses `number` for an estimate. */
   numberExists(businessId: number, number: string): Promise<boolean>;
   /**
@@ -218,6 +226,31 @@ export function createEstimatesRepo(db: Database): EstimatesRepo {
         "SELECT * FROM estimate_documents WHERE estimate_id = ? ORDER BY created_at DESC, id DESC",
         [estimateId],
       );
+    },
+
+    async getDocument(estimateId, docId) {
+      const rows = await db.select<EstimateDocument>(
+        "SELECT * FROM estimate_documents WHERE id = ? AND estimate_id = ?",
+        [docId, estimateId],
+      );
+      return rows[0] ?? null;
+    },
+
+    async deleteDocument(docId) {
+      await db.execute("DELETE FROM estimate_documents WHERE id = ?", [docId]);
+    },
+
+    async markDocumentsEmailed(paths, at) {
+      let changed = 0;
+      for (const path of new Set(paths)) {
+        const result = await db.execute(
+          `UPDATE estimate_documents SET emailed_at = ?
+            WHERE archived_path = ? AND kind IN ('pdf', 'xlsx') AND emailed_at IS NULL`,
+          [at, path],
+        );
+        changed += result.rowsAffected;
+      }
+      return changed;
     },
 
     async insertDocument(estimateId, doc) {

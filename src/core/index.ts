@@ -883,5 +883,21 @@ export {
   type ModuleSchemaRepo,
 } from "./module-schema";
 export * from "./business";
+export {
+  DocumentDeleteError,
+  deleteEstimateDocument,
+  deleteInvoiceDocument,
+  documentDeletable,
+  markDocumentsEmailed,
+  type DocumentDeleteCode,
+  type DocumentFileIo,
+} from "./business/invoice-documents";
+export {
+  testMessage,
+  testSubject,
+  validTestAddress,
+  type TestMessage,
+  type TestMessageInput,
+} from "./test-send";
 export * from "./privacy";
 export * from "./investments";

@@ -5,7 +5,16 @@
  * template uses the default; Reset to default clears both.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Card, Field, InlineAlert, Select, TextInput } from "../../components";
+import {
+  Button,
+  Card,
+  Field,
+  InlineAlert,
+  Select,
+  TestSendControl,
+  TextInput,
+  testSendErrorText,
+} from "../../components";
 import {
   BUILTIN_PLACEHOLDERS,
   DEFAULT_LETTER_BODY,
@@ -13,12 +22,15 @@ import {
   checkTemplate,
   emailBrokersOn,
   previewLetters,
+  sendTestLetter,
   type LetterPreview,
   type PrivacyCustomField,
   type PrivacyMember,
   type PrivacySettings,
   type Repositories,
 } from "../../core";
+import { outlookSend } from "../../outlook";
+import type { ModuleOutlookState } from "./DataBrokersOutlook";
 import { LETTER_PLACEHOLDER_HELP, errorText, useActiveCatalog } from "./labels";
 
 type Target = "subject" | "body";
@@ -28,12 +40,15 @@ export interface LetterTemplateEditorProps {
   /** Bumped when custom fields change, so the chips and the preview follow. */
   fieldsVersion?: number;
   readOnly?: boolean;
+  /** The Data brokers Outlook connection; without it the preview's "Send to me" is off. */
+  outlook?: ModuleOutlookState;
 }
 
 export function LetterTemplateEditor({
   repos,
   fieldsVersion = 0,
   readOnly = false,
+  outlook,
 }: LetterTemplateEditorProps) {
   useActiveCatalog(repos);
   const [settings, setSettings] = useState<PrivacySettings | null>(null);
@@ -159,6 +174,8 @@ export function LetterTemplateEditor({
     }
   }
 
+  const connection = outlook?.connection ?? null;
+  const clientId = outlook?.clientId ?? null;
   const chosen = members.find((m) => m.id === memberId) ?? null;
   // A preview left over from a person or broker no longer chosen is not shown.
   const shown =
@@ -305,6 +322,27 @@ export function LetterTemplateEditor({
             <pre className="data-brokers-body" data-testid="letter-preview-body">
               {shown.body}
             </pre>
+          )}
+          {shown?.subject != null && shown.body != null && (
+            <TestSendControl
+              defaultAddress={connection === null ? "" : (connection.sendAs ?? connection.address)}
+              send={(to) =>
+                clientId === null || connection === null
+                  ? Promise.reject(new Error("No Outlook account is connected."))
+                  : sendTestLetter(
+                      (message) => outlookSend(clientId, connection.connectionId, message),
+                      { subject: shown.subject as string, body: shown.body as string },
+                      to,
+                    )
+              }
+              errorText={testSendErrorText}
+              disabledReason={
+                connection === null
+                  ? "Connect an Outlook account on the Letters page to send a test."
+                  : null
+              }
+              context="letter preview"
+            />
           )}
         </section>
       </div>

@@ -21,6 +21,7 @@ import {
   buildStatementSpec,
   getEstimateDetail,
   getInvoiceDetail,
+  markDocumentsEmailed,
   recordEstimateDocument,
   recordInvoiceDocument,
   type ArchivedInvoiceFile,
@@ -53,6 +54,13 @@ function basename(path: string): string {
 
 // ---------------------------------------------------------------- documents
 
+/**
+ * The repositories the document helpers below last worked with. A real send marks its attached
+ * documents emailed through them, so every page that sends (and none of them has to pass its
+ * repositories to the hook) gets the marking. `UseEmailReviewOptions.repos` wins when given.
+ */
+let lastRepos: Repositories | null = null;
+
 /** A recording failure part-way through archiving; earlier documents stay recorded. */
 export class PartialArchiveError extends Error {
   constructor(
@@ -83,6 +91,7 @@ export async function generateInvoiceDocuments(
   invoiceId: number,
   today: string,
 ): Promise<GeneratedDocuments> {
+  lastRepos = repos;
   const d = await getInvoiceDetail(repos, invoiceId);
   if (!d) throw new Error(`Invoice ${invoiceId} does not exist.`);
   const spec = await buildRenderSpec(repos, d.id);
@@ -134,6 +143,7 @@ export async function generateEstimateDocuments(
   estimateId: number,
   today: string,
 ): Promise<GeneratedDocuments> {
+  lastRepos = repos;
   const d = await getEstimateDetail(repos, estimateId, today);
   if (!d) throw new Error(`Estimate ${estimateId} does not exist.`);
   const spec = await buildEstimateRenderSpec(repos, d.id);
@@ -185,6 +195,7 @@ export async function archiveCustomerStatement(
   customerName: string,
   today: string,
 ): Promise<ArchivedInvoiceFile> {
+  lastRepos = repos;
   const spec = await buildStatementSpec(repos, customerId, { asOf: today });
   return archiveStatementPdf({
     spec,
@@ -241,6 +252,22 @@ export async function resolveOutlook(businessId: number): Promise<OutlookState> 
 
 // ---------------------------------------------------------------- the hook
 
+/** Marks the attached files emailed; a failure is returned as a warning and never undoes the send. */
+async function markAttachmentsEmailed(
+  repos: Repositories | null,
+  paths: string[],
+): Promise<string | null> {
+  if (paths.length === 0) return null;
+  const warning = `The files could not be marked as emailed, so they can still be deleted from the invoice page.`;
+  if (repos === null) return warning;
+  try {
+    await markDocumentsEmailed(repos, paths, new Date().toISOString());
+    return null;
+  } catch {
+    return warning;
+  }
+}
+
 export interface EmailReviewRequest {
   businessId: number;
   title: string;
@@ -272,6 +299,8 @@ export interface UseEmailReviewOptions {
   onChanged?: () => void;
   onError: (message: string) => void;
   onOpenSettings?: () => void;
+  /** Where a real send marks its attached documents emailed; defaults to the repositories the document helpers last used. */
+  repos?: Repositories;
 }
 
 export function useEmailReview(options: UseEmailReviewOptions): {
@@ -318,14 +347,23 @@ export function useEmailReview(options: UseEmailReviewOptions): {
   let dialog: ReactNode = null;
   if (view !== null) {
     const { request, draft, state, attachments } = view;
-    const settle = (outcome: EmailReviewOutcome, to: string) => {
+    const settle = async (outcome: EmailReviewOutcome, to: string) => {
       const opts = latest.current;
+      // Close first so Send / Mark as sent cannot be used again while the files are being marked.
+      if (outcome !== "unrecorded") setView(null);
+      // The email went out (also when it could not be recorded, or the user confirmed it was sent):
+      // its generated files are now "emailed" and can no longer be deleted. A test send never gets here.
+      const warning = await markAttachmentsEmailed(
+        opts.repos ?? lastRepos,
+        attachments.map((a) => a.path),
+      );
       if (outcome === "unrecorded") {
         opts.onChanged?.();
+        if (warning !== null) opts.onError(warning);
         return;
       }
-      setView(null);
-      opts.onDone(outcome === "mail" ? request.notices.mail() : request.notices.sent(to));
+      const done = outcome === "mail" ? request.notices.mail() : request.notices.sent(to);
+      opts.onDone(warning === null ? done : `${done} ${warning}`);
     };
     dialog = (
       <EmailReviewDialog
@@ -339,7 +377,7 @@ export function useEmailReview(options: UseEmailReviewOptions): {
         readOnly={readOnly}
         toMailto={buildMailto}
         record={request.record}
-        onSettled={settle}
+        onSettled={(outcome, to) => void settle(outcome, to)}
         onClose={() => setView(null)}
         onConnectAgain={
           state.clientId !== null && state.key !== null

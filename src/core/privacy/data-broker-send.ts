@@ -18,6 +18,7 @@ import {
   templateFor,
   type QueuedLetter,
 } from "./data-broker-queue";
+import { testMessage } from "../test-send";
 import type { Repositories } from "../index";
 import type { PrivacyLetter, PrivacyLetterInput } from "./repositories/privacy-letters";
 
@@ -317,4 +318,24 @@ export function sendLetterAgain(
     if (r.status === "skipped") return { outcome: "unavailable" };
     return r.status === "sent" ? { outcome: "sent" } : { outcome: "failed", code: r.code };
   });
+}
+
+/** A privacy letter as a test message to `to`: "[Test] " subject, no ref token, no trackingRef. */
+export function testLetterMessage(
+  letter: { subject: string; body: string },
+  to: string,
+): LetterMessage {
+  return testMessage({ subject: letter.subject, body: letter.body }, to);
+}
+
+/**
+ * Sends one letter to `to` as a test. Calls `send` once and touches no repository: no letter row,
+ * no daily-cap use, no lock or status change.
+ */
+export async function sendTestLetter(
+  send: SendLetter,
+  letter: { subject: string; body: string },
+  to: string,
+): Promise<void> {
+  await send(testLetterMessage(letter, to));
 }

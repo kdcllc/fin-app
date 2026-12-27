@@ -171,6 +171,24 @@ export interface InvoicesRepo {
   /** Newest first. */
   listDocuments(invoiceId: number): Promise<InvoiceDocument[]>;
   insertDocument(invoiceId: number, doc: NewInvoiceDocument): Promise<void>;
+  /** One document of the invoice, or null when the id is missing or belongs to another invoice. */
+  getDocument(invoiceId: number, docId: number): Promise<InvoiceDocument | null>;
+  deleteDocument(docId: number): Promise<void>;
+  /**
+   * Sets `emailed_at` on every unemailed pdf/xlsx row whose `archived_path` is in `paths`;
+   * returns the rows changed.
+   */
+  markDocumentsEmailed(paths: string[], at: string): Promise<number>;
+  /**
+   * Whether any OTHER document row (of either table, other versions of the same parent included)
+   * has the same `archived_path` or the same `sha256`. `table` and `docId` name the row itself.
+   */
+  isArchivedFileUsedElsewhere(
+    table: "invoice_documents" | "estimate_documents",
+    docId: number,
+    path: string,
+    sha256: string,
+  ): Promise<boolean>;
   /** Whether the business already uses `number`, optionally ignoring one invoice. */
   numberExists(businessId: number, number: string, excludeId?: number): Promise<boolean>;
   /** The subset of `numbers` already used by the business. */
@@ -346,6 +364,44 @@ export function createInvoicesRepo(db: Database): InvoicesRepo {
         "SELECT * FROM invoice_documents WHERE invoice_id = ? ORDER BY created_at DESC, id DESC",
         [invoiceId],
       );
+    },
+
+    async getDocument(invoiceId, docId) {
+      const rows = await db.select<InvoiceDocument>(
+        "SELECT * FROM invoice_documents WHERE id = ? AND invoice_id = ?",
+        [docId, invoiceId],
+      );
+      return rows[0] ?? null;
+    },
+
+    async deleteDocument(docId) {
+      await db.execute("DELETE FROM invoice_documents WHERE id = ?", [docId]);
+    },
+
+    async markDocumentsEmailed(paths, at) {
+      let changed = 0;
+      for (const path of new Set(paths)) {
+        const result = await db.execute(
+          `UPDATE invoice_documents SET emailed_at = ?
+            WHERE archived_path = ? AND kind IN ('pdf', 'xlsx') AND emailed_at IS NULL`,
+          [at, path],
+        );
+        changed += result.rowsAffected;
+      }
+      return changed;
+    },
+
+    async isArchivedFileUsedElsewhere(table, docId, path, sha256) {
+      const invoiceSkip = table === "invoice_documents" ? docId : -1;
+      const estimateSkip = table === "estimate_documents" ? docId : -1;
+      const rows = await db.select<{ n: number }>(
+        `SELECT (SELECT COUNT(*) FROM invoice_documents
+                  WHERE id != ? AND (archived_path = ? OR sha256 = ?))
+              + (SELECT COUNT(*) FROM estimate_documents
+                  WHERE id != ? AND (archived_path = ? OR sha256 = ?)) AS n`,
+        [invoiceSkip, path, sha256, estimateSkip, path, sha256],
+      );
+      return (rows[0]?.n ?? 0) > 0;
     },
 
     async insertDocument(invoiceId, doc) {
