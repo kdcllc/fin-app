@@ -232,7 +232,7 @@ export function SightingsPage({ repos, onOpenPage }: ModulePageProps) {
             disabled={running || !canSearch}
             onClick={() => void searchNow()}
           >
-            {running ? "Searching..." : "Search now"}
+            {running ? "Searching…" : "Search now"}
           </Button>
         }
       />

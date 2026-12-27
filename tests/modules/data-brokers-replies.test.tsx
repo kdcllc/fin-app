@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   openUrl: vi.fn(),
   connected: true,
   model: null as string | null,
+  reachable: true,
   budgetSpent: false,
 }));
 
@@ -25,6 +26,7 @@ vi.mock("../../src/ai-settings", async (importOriginal) => {
 });
 vi.mock("../../src/llm-bridge", () => ({
   createOllamaProvider: () => ({ chat: vi.fn(), cancel: vi.fn() }),
+  llmStatus: async () => ({ reachable: h.reachable, version: null, baseUrl: "", error: null }),
 }));
 vi.mock("../../src/outlook", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/outlook")>();
@@ -78,6 +80,7 @@ beforeEach(async () => {
   t = openTestDb();
   h.connected = true;
   h.model = null;
+  h.reachable = true;
   h.budgetSpent = false;
   h.list.mockReset();
   h.list.mockResolvedValue({ messages: [], more: false });
@@ -142,7 +145,7 @@ describe("Replies page checking", () => {
     let release: (v: { messages: never[]; more: boolean }) => void = () => undefined;
     h.list.mockReturnValueOnce(new Promise((r) => (release = r)));
     render(<RepliesPage {...props()} />);
-    const busy = (await screen.findByRole("button", { name: "Checking..." })) as HTMLButtonElement;
+    const busy = (await screen.findByRole("button", { name: "Checking…" })) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     release({ messages: [], more: false });
     await waitFor(() =>
@@ -215,6 +218,40 @@ describe("Replies page checking", () => {
     render(<RepliesPage {...props()} />);
     const note = await screen.findByText(/sorted by rules only/);
     expect(note.textContent).toMatch(/Settings → AI assistant → Ask model/);
+  });
+
+  it("DBR-13: with a model set but Ollama not reachable, says it is sorting with rules only and keeps the rows' statuses", async () => {
+    h.model = "test-model";
+    h.reachable = false;
+    h.list.mockResolvedValue({
+      messages: [
+        {
+          id: "m10",
+          internetMessageId: "<m10@mail.test>",
+          subject: "Hello",
+          fromAddress: SENDER,
+          fromName: null,
+          receivedAt: "2026-12-02T10:00:00Z",
+          bodyType: "text",
+          body: "zzz qqq xxx",
+          headers: [],
+          truncated: false,
+        },
+      ],
+      more: false,
+    });
+    render(<RepliesPage {...props()} />);
+    expect(
+      await screen.findByText(/Sorting with rules only — the local model is not reachable\./),
+    ).toBeTruthy();
+    expect(screen.queryByText(/No local model is set/)).toBeNull();
+    expect(screen.getAllByText("Needs review").length).toBeGreaterThan(0);
+    // Reachable again: the note is gone.
+    cleanup();
+    h.reachable = true;
+    render(<RepliesPage {...props()} />);
+    await screen.findByText(/\d+ new, \d+ need review/);
+    expect(screen.queryByText(/is not reachable/)).toBeNull();
   });
 
   it("says so and links to settings when no account is connected, still listing stored replies", async () => {
@@ -329,9 +366,9 @@ describe("Replies list", () => {
     await seed({ excerpt: "Please keep this." });
     render(<RepliesPage {...props()} />);
     await screen.findByText("Not matched to a letter");
-    await user.click(await screen.findByRole("button", { name: "Mark handled" }));
+    await user.click(await screen.findByRole("button", { name: /^Mark handled/ }));
     await waitFor(() => expect(screen.getByText(/^Handled \(1\)/)).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "Mark handled" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Mark handled/ })).toBeNull();
     expect((await t.repos.privacyReplies.list())[0].handled_at).not.toBeNull();
   });
 });

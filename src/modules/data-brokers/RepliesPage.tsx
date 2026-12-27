@@ -11,21 +11,39 @@ import {
   type PrivacyReply,
   type ReplyModel,
 } from "../../core";
-import { createOllamaProvider } from "../../llm-bridge";
+import { createOllamaProvider, llmStatus } from "../../llm-bridge";
 import { outlookListMessages, toOutlookError } from "../../outlook";
 import type { ModulePageProps } from "../types";
 import { DataBrokersOutlook, type ModuleOutlookState } from "./DataBrokersOutlook";
 import { CATEGORY_LABELS, DECIDED_BY_LABELS, errorText, useActiveCatalog } from "./labels";
 
-/** The sorting model from AI settings; null (rules only) when none is set. */
-async function replyModel(): Promise<ReplyModel> {
+/** Why replies are sorted without a model: none is set, or one is set but Ollama is not there. */
+type ModelState = "ready" | "none" | "unreachable";
+
+/**
+ * The sorting model from AI settings; null (rules only) when none is set or Ollama cannot be
+ * reached. The reachability check keeps a dead server from costing a 30 s timeout per reply.
+ */
+async function replyModel(): Promise<{ model: ReplyModel; state: ModelState }> {
+  let settings;
+  let name;
   try {
-    const settings = await loadAiSettings();
-    const model = resolveAskModel(settings);
-    return model === null ? null : { provider: createOllamaProvider(settings.baseUrl), model };
+    settings = await loadAiSettings();
+    name = resolveAskModel(settings);
   } catch {
-    return null;
+    return { model: null, state: "none" };
   }
+  if (name === null) return { model: null, state: "none" };
+  try {
+    if (!(await llmStatus(settings.baseUrl)).reachable)
+      return { model: null, state: "unreachable" };
+  } catch {
+    return { model: null, state: "unreachable" };
+  }
+  return {
+    model: { provider: createOllamaProvider(settings.baseUrl), model: name },
+    state: "ready",
+  };
 }
 
 function hostOf(url: string): string {
@@ -48,7 +66,7 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
   const [report, setReport] = useState<CheckReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsReadSignIn, setNeedsReadSignIn] = useState(false);
-  const [noModel, setNoModel] = useState(false);
+  const [modelState, setModelState] = useState<ModelState>("ready");
   const [linkToOpen, setLinkToOpen] = useState<string | null>(null);
   const startedRef = useRef(false);
   const connectionRef = useRef<string | null>(null);
@@ -82,8 +100,8 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
       setChecking(true);
       setError(null);
       try {
-        const model = await replyModel();
-        setNoModel(model === null);
+        const { model, state } = await replyModel();
+        setModelState(state);
         const r = await checkReplies(
           repos,
           (opts) => outlookListMessages(id, conn, opts),
@@ -179,7 +197,11 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
           </Button>
         )}
         {canHandle && (
-          <Button variant="secondary" onClick={() => void markHandled(r.id)}>
+          <Button
+            variant="secondary"
+            aria-label={`Mark handled: ${labelFor(r)}, ${r.received_at.slice(0, 10)}`}
+            onClick={() => void markHandled(r.id)}
+          >
             Mark handled
           </Button>
         )}
@@ -201,7 +223,7 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
             }}
             disabled={checking || clientId === null || connection === null}
           >
-            {checking ? "Checking..." : "Check replies"}
+            {checking ? "Checking…" : "Check replies"}
           </Button>
         }
       />
@@ -212,13 +234,20 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
           <Button onClick={() => onOpenPage("data-brokers-settings")}>Open Privacy settings</Button>
         </InlineAlert>
       )}
-      {(noModel || modelFailed) && (
+      {modelState === "unreachable" && (
         <InlineAlert tone="info">
-          {noModel
+          Sorting with rules only — the local model is not reachable. Unsorted replies are marked
+          “Needs review”. Check that Ollama is running, or choose another model in Settings → AI
+          assistant → Ask model.
+        </InlineAlert>
+      )}
+      {(modelState === "none" || (modelState === "ready" && modelFailed)) && (
+        <InlineAlert tone="info">
+          {modelState === "none"
             ? "No local model is set, so replies are sorted by rules only."
             : "The local model did not answer, so replies are sorted by rules only."}{" "}
-          Unsorted replies are marked &quot;Needs review&quot;. Choose a model in Settings → AI
-          assistant → Ask model.
+          Unsorted replies are marked “Needs review”. Choose a model in Settings → AI assistant →
+          Ask model.
         </InlineAlert>
       )}
       {report !== null && report.modelBudgetSpent && (

@@ -233,16 +233,16 @@
   color: var(--color-text-muted, inherit);
 }
 
-/* "Send to me" test control (shared by the email review dialog, Letters and the template preview). */
-.test-send {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  max-width: 28rem;
+.data-brokers-notsent {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
 }
 
-.test-send__row {
-  display: flex;
-  gap: var(--space-2);
+/* Long sender names, subjects and hosts wrap instead of pushing the row wider. */
+.data-brokers-reply,
+.data-brokers-row > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

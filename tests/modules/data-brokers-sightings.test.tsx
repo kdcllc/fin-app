@@ -208,7 +208,7 @@ describe("Sightings page", () => {
     const button = (await screen.findByRole("button", { name: "Search now" })) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
     await user.click(button);
-    const busy = (await screen.findByRole("button", { name: "Searching..." })) as HTMLButtonElement;
+    const busy = (await screen.findByRole("button", { name: "Searching…" })) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     release({ results: [], dropped: 0, truncated: false });
     await screen.findByRole("button", { name: "Search now" });

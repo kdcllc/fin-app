@@ -113,7 +113,20 @@ export function codeText(code: string | null | undefined): string {
 
 const LOOKS_LIKE_CODE = /^[a-z][a-z0-9]*(_[a-z0-9]+)+$|^[a-z]+$/;
 
-/** Plain-language text for anything thrown by the module: never a raw code. */
+/**
+ * Details for the console only: the kind of error and its code, never its message (which can hold
+ * database text, paths or names).
+ */
+function logDetails(e: unknown): void {
+  const code = (e as { code?: unknown } | null)?.code;
+  console.warn(
+    "[data-brokers] error",
+    e instanceof Error ? e.name : typeof e,
+    typeof code === "string" ? code : "",
+  );
+}
+
+/** Plain-language text for anything thrown by the module: never a raw code or raw message. */
 export function errorText(e: unknown): string {
   if (e instanceof OutlookError) {
     const text = outlookErrorText(e);
@@ -122,8 +135,11 @@ export function errorText(e: unknown): string {
   if (e instanceof Error) {
     const own = validationMessage(e);
     if (own !== null) return own;
-    return codeText(e.message.trim());
+    const code = e.message.trim();
+    if (!(code in CODE_TEXT)) logDetails(e);
+    return codeText(code);
   }
+  logDetails(e);
   return GENERIC_ERROR;
 }
 

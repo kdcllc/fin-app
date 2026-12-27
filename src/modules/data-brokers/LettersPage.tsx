@@ -16,6 +16,7 @@ import {
 } from "../../components";
 import {
   activeCatalog,
+  composeReminder,
   dueFollowups,
   emailBrokersOn,
   isLikelyCloudSyncedPath,
@@ -35,6 +36,7 @@ import {
   type PrivacyMember,
   type RetryableLetter,
   type RetryableLetters,
+  type Repositories,
   type SendLetter,
 } from "../../core";
 import { outlookSend } from "../../outlook";
@@ -48,6 +50,32 @@ const BASIS_LABELS = {
   state_privacy_law: "State privacy law",
   voluntary: "Voluntary request",
 } as const;
+
+/** The subject and body of a "Not sent" row as they would be written now; null when it cannot be. */
+async function rewrite(
+  repos: Repositories,
+  row: PrivacyLetter,
+): Promise<{ subject: string; body: string } | null> {
+  if (row.kind === "reminder") {
+    const direct = (await repos.privacyLetters.list()).find(
+      (r) => r.kind === "direct" && r.member_id === row.member_id && r.broker_id === row.broker_id,
+    );
+    return direct === undefined ? null : composeReminder(repos, direct, new Date());
+  }
+  const [preview] = await previewLetters(repos, {
+    memberId: row.member_id,
+    brokerId: row.broker_id,
+    now: new Date(),
+  });
+  return preview?.subject != null && preview.body != null
+    ? { subject: preview.subject, body: preview.body }
+    : null;
+}
+
+const LETTER_GONE_TEXT = "That letter can no longer be written from the book.";
+
+/** A "Not sent" row whose letter cannot be written again (the person or broker is off or gone). */
+class LetterGoneError extends Error {}
 
 type Confirm = { kind: "batch" } | { kind: "followups" } | { kind: "again"; row: RetryableLetter };
 
@@ -122,6 +150,29 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
     if (connection === null || outlook.clientId === null) return null;
     const clientId = outlook.clientId;
     return (message) => outlookSend(clientId, connection.connectionId, message);
+  };
+
+  /**
+   * "Send to me" for a "Not sent" row: the letter is written again from the book when the button
+   * is pressed (the row keeps no text), then sent as a test. The row and the queue stay as they are.
+   */
+  const notSentTestControl = (row: RetryableLetter, context: string) => {
+    const send = mailer();
+    return (
+      <TestSendControl
+        defaultAddress={connection === null ? "" : (connection.sendAs ?? connection.address)}
+        send={async (to) => {
+          if (send === null) throw new Error("No Outlook account is connected.");
+          const letter = await rewrite(repos, row.letter);
+          if (letter === null) throw new LetterGoneError();
+          await sendTestLetter(send, letter, to);
+        }}
+        errorText={(e) => (e instanceof LetterGoneError ? LETTER_GONE_TEXT : testSendErrorText(e))}
+        disabled={sending}
+        disabledReason={send === null ? "Connect an Outlook account above to send a test." : null}
+        context={context}
+      />
+    );
   };
 
   /** "Send to me" for one letter: a test copy to the chosen address; the queue and the counts stay as they are. */
@@ -199,7 +250,7 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
             onClick={() => setConfirm({ kind: "batch" })}
             disabled={!canSend || (queue?.letters.length ?? 0) === 0}
           >
-            {sending ? "Sending..." : "Send"}
+            {sending ? "Sending…" : "Send"}
           </Button>
         }
       />
@@ -318,9 +369,9 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
           <p>
             These letters were not sent by Send. Each one is sent again only when you choose it.
           </p>
-          <ul>
+          <ul className="data-brokers-list">
             {[...retry.failed, ...retry.staleQueued].map((r) => (
-              <li key={r.letter.id}>
+              <li key={`${r.kind}-${r.letter.id}`} className="data-brokers-notsent">
                 <strong>{r.kind === "reminder" ? "Follow-up" : "Letter"}</strong>:{" "}
                 {memberName(r.letter.member_id)} to {brokerName(r.letter.broker_id)}:{" "}
                 {r.letter.state === "queued" ? "interrupted" : `failed. ${codeText(r.error_code)}`}{" "}
@@ -331,6 +382,10 @@ export function LettersPage({ repos, onOpenPage }: ModulePageProps) {
                 >
                   {`Send again: ${memberName(r.letter.member_id)} to ${brokerName(r.letter.broker_id)}`}
                 </Button>
+                {notSentTestControl(
+                  r,
+                  `${r.kind === "reminder" ? "follow-up" : "letter"} from ${memberName(r.letter.member_id)} to ${brokerName(r.letter.broker_id)}`,
+                )}
               </li>
             ))}
           </ul>
