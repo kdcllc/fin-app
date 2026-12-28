@@ -411,7 +411,7 @@ const IMPORTER_RE =
 
 describe("guard scan", () => {
   it("derives the module repository keys from core/index.ts", () => {
-    expect(MODULE_REPO_KEYS).toHaveLength(26);
+    expect(MODULE_REPO_KEYS).toHaveLength(27);
     expect(MODULE_REPO_KEYS).toEqual(
       expect.arrayContaining(["invoices", "lots", "privacyData", "investmentExportSkips"]),
     );

@@ -342,3 +342,31 @@ export {
   INVESTMENT_ACCOUNT_SKIP_REASON,
   type InvestmentExportSkipsRepo,
 } from "./export-skips";
+export { allocation } from "./reports/allocation";
+export { capitalGains, capitalGainsCsv } from "./reports/capital-gains";
+export { netWorth } from "./reports/net-worth";
+export { performance, xirr } from "./reports/performance";
+export { assetTypeOf, valueHoldingsAt } from "./reports/valuation";
+export { reportCsv } from "./reports/types";
+export type {
+  AllocationReport,
+  AssetType,
+  CapitalGainRow,
+  CapitalGainsReport,
+  CsvColumn,
+  NetWorthPoint,
+  NetWorthReport,
+  PerformancePeriod,
+  PerformanceReport,
+  PerformanceRow,
+  ReportFlag,
+  Slice,
+  ValuationFlag,
+  ValuedHolding,
+} from "./reports/types";
+export type {
+  AccountBalanceAtRow,
+  BrokerageCashFlowRow,
+  GainAssignmentRow,
+  InvestmentReportsRepo,
+} from "./repositories/report-queries";
