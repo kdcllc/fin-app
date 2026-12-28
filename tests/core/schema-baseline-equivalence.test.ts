@@ -94,7 +94,7 @@ describe("schema baseline equivalence", () => {
       for (const table of moduleTables("investments")) expect(names).toContain(table);
       for (const table of moduleTables("business")) expect(names).not.toContain(table);
       expect(await t.db.select("SELECT module_id, version FROM module_schema")).toEqual([
-        { module_id: "investments", version: 1 },
+        { module_id: "investments", version: 2 },
       ]);
       await expect(t.db.applyModuleSchema?.("no-such-module")).rejects.toThrow(/unknown module/);
     } finally {

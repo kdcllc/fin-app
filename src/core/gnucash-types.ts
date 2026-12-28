@@ -105,6 +105,10 @@ export interface GnucashBookAccount {
   commodity_fraction: number;
   /** Colon-joined path, excluding ROOT. */
   full_path: string;
+  /** CUSIP / exchange code of a security commodity; null for currencies or when unset. Always sent by the reader. */
+  commodity_cusip?: string | null;
+  /** Full name of a security commodity; "" for currencies. Always sent by the reader. */
+  commodity_fullname?: string;
 }
 
 /** One split of a whole-book transaction. */
@@ -117,6 +121,21 @@ export interface GnucashBookSplit {
   value_cents: number;
   /** Raw GnuCash reconcile state (`n|c|y|f|v`). */
   reconcile_state: string;
+  /** Split quantity numerator, in the account commodity's units (shares for a stock). Always sent by the reader. */
+  quantity_num?: number;
+  /** Split quantity denominator (the commodity fraction). Always sent by the reader. */
+  quantity_denom?: number;
+}
+
+/** One row of the price database: `commodity` priced in `currency` (mnemonics). */
+export interface GnucashPrice {
+  commodity: string;
+  currency: string;
+  /** ISO date `YYYY-MM-DD`. */
+  date: string;
+  value_num: number;
+  value_denom: number;
+  source: string;
 }
 
 /** One transaction of the whole-book read (at least two splits). */
@@ -155,4 +174,6 @@ export interface GnucashBook {
   transactions: GnucashBookTransaction[];
   skipped: GnucashSkippedItem[];
   counts: GnucashBookCounts;
+  /** The price database; `counts.prices` still counts every row. Always sent by the reader. */
+  prices?: GnucashPrice[];
 }

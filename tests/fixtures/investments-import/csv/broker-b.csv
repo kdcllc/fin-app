@@ -1,0 +1,4 @@
+Date;Activity;Ticker;Security;Shares;Unit Price;Total
+15/04/24;Bought;exb;Example Beta Fund;"1,250";"10,00";"(12,50)"
+16/04/24;Withdrawal;;ATM;;;"(40,00)"
+17/04/24;Fee;;Account fee;;;"2,00"

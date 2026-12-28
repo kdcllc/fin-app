@@ -15,11 +15,11 @@ use quick_xml::Reader;
 
 use crate::gnucash_book::{
     GnucashBook, GnucashBookAccount, GnucashBookCounts, GnucashBookSplit, GnucashBookTransaction,
-    GnucashSkippedItem,
+    GnucashPrice, GnucashSkippedItem,
 };
 use crate::gnucash_reader::{
-    compute_full_path, normalize_post_date, value_to_cents, SKIP_REASON_BUDGET, SKIP_REASON_PRICES,
-    SKIP_REASON_SCHEDULED, SKIP_REASON_TEMPLATE,
+    compute_full_path, is_currency_namespace, normalize_post_date, sort_prices, value_to_cents,
+    SKIP_REASON_BUDGET, SKIP_REASON_PRICE_MALFORMED, SKIP_REASON_SCHEDULED, SKIP_REASON_TEMPLATE,
 };
 
 /// Largest accepted plain / decompressed document.
@@ -99,6 +99,29 @@ struct RawSplit {
     action: String,
     reconcile_state: Option<String>,
     value: String,
+    /// `split:quantity` as written; the value when absent.
+    quantity: Option<String>,
+}
+
+/// A `price` element of the `gnc:pricedb`.
+#[derive(Default)]
+struct RawPrice {
+    id: String,
+    commodity_space: String,
+    commodity: String,
+    currency: String,
+    time: String,
+    source: String,
+    value: String,
+}
+
+/// A top-level `gnc:commodity` definition (name and CUSIP).
+#[derive(Default)]
+struct RawCommodity {
+    space: String,
+    id: String,
+    name: String,
+    xcode: String,
 }
 
 #[derive(Default)]
@@ -225,6 +248,10 @@ fn build_splits(
         }
         let (num, denom) = parse_rational(&split.value)?;
         let value_cents = value_to_cents(num, denom, 100)?;
+        let (quantity_num, quantity_denom) = match &split.quantity {
+            Some(q) => parse_rational(q)?,
+            None => (num, denom),
+        };
         splits.push(GnucashBookSplit {
             split_guid: split.guid,
             account_guid: split.account_guid,
@@ -232,6 +259,8 @@ fn build_splits(
             action: split.action,
             value_cents,
             reconcile_state: split.reconcile_state.unwrap_or_else(|| "n".to_string()),
+            quantity_num,
+            quantity_denom,
         });
     }
     Ok(splits)
@@ -253,6 +282,8 @@ struct Collected {
     scheduled: Vec<(String, String)>,
     budgets: Vec<(String, String)>,
     prices: u64,
+    price_rows: Vec<RawPrice>,
+    commodities: Vec<RawCommodity>,
 }
 
 struct Parser {
@@ -264,6 +295,8 @@ struct Parser {
     split: Option<RawSplit>,
     sx: Option<(String, String)>,
     budget: Option<(String, String)>,
+    price: Option<RawPrice>,
+    commodity: Option<RawCommodity>,
     slot_key: String,
     slot_value: String,
 }
@@ -279,6 +312,8 @@ impl Parser {
             split: None,
             sx: None,
             budget: None,
+            price: None,
+            commodity: None,
             slot_key: String::new(),
             slot_value: String::new(),
         }
@@ -308,7 +343,13 @@ impl Parser {
             "trn:split" => self.split = Some(RawSplit::default()),
             "gnc:schedxaction" => self.sx = Some((String::new(), String::new())),
             "gnc:budget" => self.budget = Some((String::new(), String::new())),
-            "price" if parent_is(self, "gnc:pricedb") => self.out.prices += 1,
+            "price" if parent_is(self, "gnc:pricedb") => {
+                self.out.prices += 1;
+                self.price = Some(RawPrice::default());
+            }
+            "gnc:commodity" if parent_is(self, "gnc:book") => {
+                self.commodity = Some(RawCommodity::default());
+            }
             "slot" if ends_with(&self.path, &["act:slots", "slot"]) => {
                 self.slot_key.clear();
                 self.slot_value.clear();
@@ -365,6 +406,8 @@ impl Parser {
                     split.reconcile_state = Some(text.clone());
                 } else if ends_with(p, &["trn:split", "split:value"]) {
                     split.value = text.clone();
+                } else if ends_with(p, &["trn:split", "split:quantity"]) {
+                    split.quantity = Some(text.clone());
                 } else if ends_with(p, &["trn:split", "split:account"]) {
                     split.account_guid = text.clone();
                 }
@@ -378,6 +421,34 @@ impl Parser {
                 txn.description = text.clone();
             } else if ends_with(p, &["trn:date-posted", "ts:date"]) {
                 txn.date_posted = text.clone();
+            }
+        }
+        if let Some(price) = self.price.as_mut() {
+            if ends_with(p, &["price", "price:id"]) {
+                price.id = text.clone();
+            } else if ends_with(p, &["price:commodity", "cmdty:space"]) {
+                price.commodity_space = text.clone();
+            } else if ends_with(p, &["price:commodity", "cmdty:id"]) {
+                price.commodity = text.clone();
+            } else if ends_with(p, &["price:currency", "cmdty:id"]) {
+                price.currency = text.clone();
+            } else if ends_with(p, &["price:time", "ts:date"]) {
+                price.time = text.clone();
+            } else if ends_with(p, &["price", "price:source"]) {
+                price.source = text.clone();
+            } else if ends_with(p, &["price", "price:value"]) {
+                price.value = text.clone();
+            }
+        }
+        if let Some(c) = self.commodity.as_mut() {
+            if ends_with(p, &["gnc:commodity", "cmdty:space"]) {
+                c.space = text.clone();
+            } else if ends_with(p, &["gnc:commodity", "cmdty:id"]) {
+                c.id = text.clone();
+            } else if ends_with(p, &["gnc:commodity", "cmdty:name"]) {
+                c.name = text.clone();
+            } else if ends_with(p, &["gnc:commodity", "cmdty:xcode"]) {
+                c.xcode = text.clone();
             }
         }
         if let Some(sx) = self.sx.as_mut() {
@@ -409,6 +480,16 @@ impl Parser {
                     self.out.txns.push(t);
                 }
             }
+            "price" if self.price.is_some() && self.path.len() >= 2 => {
+                if let Some(pr) = self.price.take() {
+                    self.out.price_rows.push(pr);
+                }
+            }
+            "gnc:commodity" => {
+                if let Some(c) = self.commodity.take() {
+                    self.out.commodities.push(c);
+                }
+            }
             "gnc:schedxaction" => {
                 if let Some(s) = self.sx.take() {
                     self.out.scheduled.push(s);
@@ -422,6 +503,15 @@ impl Parser {
             _ => {}
         }
         self.path.pop();
+    }
+}
+
+/// `ISO4217` is reported as `CURRENCY`, like the account namespace.
+fn normalize_namespace(space: &str) -> String {
+    if space == "ISO4217" {
+        "CURRENCY".to_string()
+    } else {
+        space.to_string()
     }
 }
 
@@ -517,21 +607,40 @@ fn assemble(c: Collected, format: &str) -> Result<GnucashBook, String> {
         .map(|a| (a.guid.clone(), a.account_type.clone()))
         .collect();
     let known_accounts: HashSet<String> = real.iter().map(|a| a.guid.clone()).collect();
+    let commodity_info: HashMap<(String, String), &RawCommodity> = c
+        .commodities
+        .iter()
+        .map(|d| (normalize_namespace(&d.space), d.id.clone()))
+        .zip(c.commodities.iter())
+        .collect();
 
     let mut accounts: Vec<GnucashBookAccount> = real
         .iter()
-        .map(|a| GnucashBookAccount {
-            guid: a.guid.clone(),
-            name: a.name.clone(),
-            account_type: a.account_type.clone(),
-            parent_guid: a.parent_guid.clone(),
-            placeholder: a.placeholder,
-            hidden: a.hidden,
-            description: a.description.clone(),
-            commodity_namespace: a.namespace.clone(),
-            commodity_mnemonic: a.mnemonic.clone(),
-            commodity_fraction: a.scu,
-            full_path: compute_full_path(&a.guid, &names, &parents, &types),
+        .map(|a| {
+            let info = commodity_info.get(&(a.namespace.clone(), a.mnemonic.clone()));
+            let security = !a.namespace.is_empty() && !is_currency_namespace(&a.namespace);
+            let (cusip, fullname) = match info {
+                Some(d) if security => (
+                    Some(d.xcode.clone()).filter(|x| !x.trim().is_empty()),
+                    d.name.clone(),
+                ),
+                _ => (None, String::new()),
+            };
+            GnucashBookAccount {
+                guid: a.guid.clone(),
+                name: a.name.clone(),
+                account_type: a.account_type.clone(),
+                parent_guid: a.parent_guid.clone(),
+                placeholder: a.placeholder,
+                hidden: a.hidden,
+                description: a.description.clone(),
+                commodity_namespace: a.namespace.clone(),
+                commodity_mnemonic: a.mnemonic.clone(),
+                commodity_fraction: a.scu,
+                full_path: compute_full_path(&a.guid, &names, &parents, &types),
+                commodity_cusip: cusip,
+                commodity_fullname: fullname,
+            }
         })
         .collect();
     accounts.sort_by(|a, b| a.full_path.cmp(&b.full_path).then(a.guid.cmp(&b.guid)));
@@ -613,14 +722,37 @@ fn assemble(c: Collected, format: &str) -> Result<GnucashBook, String> {
             reason: SKIP_REASON_BUDGET.to_string(),
         });
     }
-    if c.prices > 0 {
-        skipped.push(GnucashSkippedItem {
-            kind: "price".to_string(),
-            guid: None,
-            description: format!("{} price(s)", c.prices),
-            reason: SKIP_REASON_PRICES.to_string(),
-        });
+    // Prices are returned in `prices`; only unreadable rows are reported as skipped.
+    let mut prices: Vec<GnucashPrice> = Vec::new();
+    let mut malformed_prices: Vec<GnucashSkippedItem> = Vec::new();
+    for row in c.price_rows {
+        let converted = ts_to_stored_utc(&row.time)
+            .and_then(|stored| normalize_post_date(&stored))
+            .and_then(|date| parse_rational(&row.value).map(|(n, d)| (date, n, d)));
+        match converted {
+            Ok((date, value_num, value_denom))
+                if value_denom != 0 && !row.commodity.is_empty() && !row.currency.is_empty() =>
+            {
+                prices.push(GnucashPrice {
+                    commodity: row.commodity,
+                    currency: row.currency,
+                    date,
+                    value_num,
+                    value_denom,
+                    source: row.source,
+                });
+            }
+            _ => malformed_prices.push(GnucashSkippedItem {
+                kind: "price".to_string(),
+                guid: Some(row.id),
+                description: format!("{}/{} {}", row.commodity, row.currency, row.time),
+                reason: SKIP_REASON_PRICE_MALFORMED.to_string(),
+            }),
+        }
     }
+    sort_prices(&mut prices);
+    malformed_prices.sort_by(|a, b| a.guid.cmp(&b.guid));
+    skipped.extend(malformed_prices);
 
     let counts = GnucashBookCounts {
         accounts: accounts.len() as u64,
@@ -637,6 +769,7 @@ fn assemble(c: Collected, format: &str) -> Result<GnucashBook, String> {
         transactions,
         skipped,
         counts,
+        prices,
     })
 }
 

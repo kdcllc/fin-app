@@ -4,6 +4,7 @@ import type { AppModule } from "../types";
 import { deleteInvestmentTransaction } from "../../core";
 import { investmentsExporter } from "./export";
 import { hasInvestmentsData, isInvestmentTransaction } from "./data";
+import { investmentsImporter } from "./importer";
 import { InvestmentEditDialog } from "./InvestmentEditDialog";
 import { InvestmentsSettingsPage } from "./InvestmentsSettingsPage";
 import { MarketPricesCard } from "./MarketPricesCard";
@@ -50,6 +51,7 @@ export const investmentsModule: AppModule = {
     { id: "market-prices", label: "Market prices", component: MarketPricesCard },
   ],
   exporter: investmentsExporter,
+  importer: investmentsImporter,
   transactionEditors: [
     {
       id: "investments",

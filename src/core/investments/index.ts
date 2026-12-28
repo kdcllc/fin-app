@@ -54,9 +54,11 @@ export {
   rebuildLots,
   recordBuy,
   recordCapitalGainDistribution,
+  recordCashTransfer,
   recordDividend,
   recordInterest,
   recordInvestmentFee,
+  recordOpeningPosition,
   recordReinvestedDividend,
   recordReturnOfCapital,
   recordSell,
@@ -73,6 +75,8 @@ export type {
   BuyInput,
   ClosedBrokerage,
   CapitalGainDistributionInput,
+  CashTransferInput,
+  OpeningPositionInput,
   HoldingPosition,
   InvestmentCashInput,
   InvestmentEntry,
@@ -115,6 +119,67 @@ export type {
   UsageWindow,
 } from "./price-refresh";
 export type { InvestmentAccountsRepo } from "./repositories/investment-accounts";
+// Staged imports (module version 2): contract, engine, repository and the parser scaffolds.
+export { createInvestmentImportsRepo } from "./repositories/investment-imports";
+export type {
+  InvestmentImport,
+  InvestmentImportsRepo,
+  NewInvestmentImport,
+  NewInvestmentImportLine,
+} from "./repositories/investment-imports";
+export {
+  IMPORT_PRICE_SCALE,
+  IMPORT_QUANTITY_SCALE,
+  contentHash,
+  fitidLineKey,
+  hashedLineKey,
+  makeStagedLine,
+  parseScaledDecimal,
+  securityKey,
+} from "./import-types";
+export type {
+  InvestmentImportSource,
+  ParsedInvestmentFile,
+  StagedInvestmentLine,
+  StagedLineKind,
+  StagedPosition,
+  StagedPrice,
+  StagedSecurity,
+  StagedSecurityKind,
+  UnparsedItem,
+} from "./import-types";
+export { ImportUnresolvedError, buildReview, commitReview, unresolvedLines } from "./import-engine";
+export type {
+  BasisResolution,
+  ImportCommitResult,
+  ImportResolutions,
+  ImportReview,
+  ReviewLine,
+  ReviewSecurity,
+  ReviewStatus,
+} from "./import-engine";
+export { isInvestmentOfx, parseInvestmentOfx } from "./import-ofx";
+export {
+  INVESTMENT_CSV_ACTIONS,
+  INVESTMENT_CSV_COLUMN_FIELDS,
+  INVESTMENT_CSV_DATE_FORMATS,
+  guessInvestmentAction,
+  guessInvestmentCsvMapping,
+  investmentCsvHeaderSignature,
+  loadInvestmentCsvMapping,
+  normalizeActionWord,
+  parseInvestmentCsv,
+  parseInvestmentRows,
+  saveInvestmentCsvMapping,
+} from "./import-csv";
+export type {
+  InvestmentCsvAction,
+  InvestmentCsvColumns,
+  InvestmentCsvDateFormat,
+  InvestmentCsvMapping,
+  InvestmentCsvNumberStyle,
+} from "./import-csv";
+export { gnucashInvestmentFiles } from "./import-gnucash";
 export type { LotsRepo } from "./repositories/lots";
 // Retirement (migration 0037): limits, tags, settings.
 export { createContributionLimitsRepo } from "./repositories/contribution-limits";

@@ -3,6 +3,28 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.54.0] - 2026-12-28
+
+### What's new
+
+- **Import your brokerage trades.**
+  - **Import** now recognises a brokerage OFX or QFX file and a brokerage CSV file when the Investments module is installed, and shows one review before anything is saved.
+  - Pick the brokerage account for the lines, or add one on the spot.
+  - A CSV file asks you to confirm its columns and what each action word means (buy, sell, dividend and more). **Save mapping** remembers it for the next file with the same columns.
+  - **Securities** shows which ones are already in your book and which are new. A new security is created when you import, and you can fix its name and kind first.
+  - Deposits, withdrawals and lines that name an account outside the brokerage get an **Accounts for cash** choice. fin-app picks the account with the same full path when it finds one.
+  - Importing the same file again, or a CSV that repeats trades from an OFX file, marks those lines **Already in your book** and adds nothing twice.
+  - A sale with no known purchase is marked **Basis unknown**. Type the shares you held, what you paid and the date, or skip the line. **Import** stays off until each one is settled.
+  - Everything in the file that is not turned into a line is listed under **Not imported** with where it was and what it said, and an OFX file with statements for a second account asks you to tick **Import all lines into this account**.
+  - After **Import**, **Open Portfolio** shows the new holdings and lots.
+- **GnuCash investments.** Choose a GnuCash book, click **Not right?** and pick **Investments** to bring in its stock and fund accounts: buys, sales, dividends, reinvested dividends, splits and prices. If the book has more than one brokerage, you pick which one. The GnuCash **Full import** still skips these accounts and now points you to this review.
+- **Help.** The Investments help has a new section, Import trades from your brokerage, and the Import overview mentions investment files.
+
+### Notes
+
+- **Book upgrade.** The investments module upgrades to schema 2 the first time you open a book with it installed (a new table that remembers what each import added). It is automatic. Saved CSV column mappings live in the book's settings, so nothing else changes in the book.
+- GnuCash books are read the same read-only way as before; prices and share quantities are now read from them too.
+
 ## [0.53.1] - 2026-12-28
 
 ### What's new

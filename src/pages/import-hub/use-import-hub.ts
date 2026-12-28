@@ -10,6 +10,7 @@ import {
   IMPORT_PICKER_EXTENSIONS,
   detectImportBatch,
   type ImportBatchDetection,
+  type ImportDetector,
   type ImportFileSniff,
   type ImportKind,
   type ImportStage,
@@ -21,6 +22,8 @@ export interface ImportHubDeps {
   pickPaths?: () => Promise<string[] | null>;
   /** Injectable file reader for detection (tests); default is `sniffImportFile`. */
   sniff?: (path: string) => Promise<ImportFileSniff>;
+  /** Installed modules' importers; they take part in detection (none: core detection only). */
+  detectors?: readonly ImportDetector[];
 }
 
 /** Opens the Tauri file dialog with one filter listing every extension the Import page reads. */
@@ -51,8 +54,9 @@ export function detectionLine(
   kind: ImportKind,
   paths: string[],
   detection: ImportBatchDetection,
+  moduleLabel: string | null = null,
 ): string {
-  const label = IMPORT_KIND_LABELS[kind];
+  const label = kind === "module" && moduleLabel !== null ? moduleLabel : IMPORT_KIND_LABELS[kind];
   if (paths.length > 1) return `${label} · ${paths.length} files`;
   let format = detection.files[0]?.formatLabel ?? "";
   // "GnuCash book (SQLite)" under the label "GnuCash book" reads as "SQLite".
@@ -64,13 +68,44 @@ export function detectionLine(
   return [label, format, baseName(paths[0] ?? "")].filter((part) => part !== "").join(" · ");
 }
 
-/** The kinds offered under **Not right?**: every valid kind for a single file except the one in use. */
-export function otherKinds(detection: ImportBatchDetection, kind: ImportKind | null): ImportKind[] {
+/** An importer the user can run on the chosen file: a core kind, or one installed module's importer. */
+export interface ImportChoice {
+  kind: ImportKind;
+  /** The module importer id when `kind` is "module"; null otherwise. */
+  moduleId: string | null;
+  label: string;
+}
+
+/**
+ * The importers offered under **Not right?**: every valid choice for a single file except the one
+ * in use. A module choice is named by its importer's label.
+ */
+export function otherKinds(
+  detection: ImportBatchDetection,
+  kind: ImportKind | null,
+  moduleId: string | null = null,
+): ImportChoice[] {
   if (detection.files.length !== 1 || detection.problem !== null || detection.kind === null) {
     return [];
   }
-  const valid = [detection.kind, ...detection.files[0].alternatives];
-  return valid.filter((k) => k !== kind);
+  const file = detection.files[0];
+  const all: ImportChoice[] = [];
+  const primaryModule = file.moduleImporterId;
+  const named = (id: string): string =>
+    file.moduleAlternatives?.find((m) => m.id === id)?.label ?? id;
+  if (detection.kind === "module" && primaryModule !== null) {
+    all.push({ kind: "module", moduleId: primaryModule, label: named(primaryModule) });
+  } else {
+    all.push({ kind: detection.kind, moduleId: null, label: IMPORT_KIND_LABELS[detection.kind] });
+  }
+  for (const k of file.alternatives) {
+    if (k === "module") {
+      for (const m of file.moduleAlternatives ?? []) {
+        all.push({ kind: "module", moduleId: m.id, label: m.label });
+      }
+    } else all.push({ kind: k, moduleId: null, label: IMPORT_KIND_LABELS[k] });
+  }
+  return all.filter((c) => !(c.kind === kind && c.moduleId === moduleId));
 }
 
 export interface ImportHubState {
@@ -79,15 +114,18 @@ export interface ImportHubState {
   detection: ImportBatchDetection | null;
   /** The importer in use; null when nothing can be imported. */
   kind: ImportKind | null;
+  /** The module importer in use when `kind` is "module"; null otherwise. */
+  moduleId: string | null;
   /** Grows with every new choice, so the importer re-mounts. */
   round: number;
 }
 
-const EMPTY: ImportHubState = { paths: [], detection: null, kind: null, round: 0 };
+const EMPTY: ImportHubState = { paths: [], detection: null, kind: null, moduleId: null, round: 0 };
 
 export function useImportHub({
   pickPaths = defaultPickPaths,
   sniff = defaultSniff,
+  detectors,
 }: ImportHubDeps) {
   const [state, setState] = useState<ImportHubState>(EMPTY);
   const [stage, setStage] = useState<ImportStage>("choose");
@@ -113,12 +151,13 @@ export function useImportHub({
     try {
       const sniffs = await Promise.all(paths.map((path) => sniff(path)));
       if (seq !== chooseSeq.current) return;
-      const detection = detectImportBatch(sniffs);
+      const detection = detectImportBatch(sniffs, detectors);
       const chosen = paths;
       setState((prev) => ({
         paths: chosen,
         detection,
         kind: detection.problem === null ? detection.kind : null,
+        moduleId: detection.problem === null ? detection.moduleImporterId : null,
         round: prev.round + 1,
       }));
       setImporterBusy(false);
@@ -128,11 +167,11 @@ export function useImportHub({
     } finally {
       if (seq === chooseSeq.current) setReading(false);
     }
-  }, [pickPaths, sniff]);
+  }, [pickPaths, sniff, detectors]);
 
   /** Runs the importer of another kind on the same files (from **Not right?**). */
-  const chooseKind = useCallback((kind: ImportKind) => {
-    setState((prev) => ({ ...prev, kind, round: prev.round + 1 }));
+  const chooseKind = useCallback((kind: ImportKind, moduleId: string | null = null) => {
+    setState((prev) => ({ ...prev, kind, moduleId, round: prev.round + 1 }));
     setImporterBusy(false);
     setStage("check");
   }, []);

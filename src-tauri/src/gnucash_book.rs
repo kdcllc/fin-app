@@ -22,6 +22,12 @@ pub struct GnucashBookAccount {
     pub commodity_mnemonic: String,
     pub commodity_fraction: i64,
     pub full_path: String,
+    /// CUSIP / exchange code (`cusip` column, `cmdty:xcode`); `None` for currencies or unset.
+    #[serde(default)]
+    pub commodity_cusip: Option<String>,
+    /// Commodity full name (`fullname`, `cmdty:name`); empty for currencies or unset.
+    #[serde(default)]
+    pub commodity_fullname: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,6 +38,11 @@ pub struct GnucashBookSplit {
     pub action: String,
     pub value_cents: i64,
     pub reconcile_state: String,
+    /// Split quantity as stored: a rational in the account commodity's units.
+    #[serde(default)]
+    pub quantity_num: i64,
+    #[serde(default)]
+    pub quantity_denom: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,6 +63,18 @@ pub struct GnucashSkippedItem {
     pub reason: String,
 }
 
+/// One price-database row: `value` is `commodity` priced in `currency` (mnemonics).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GnucashPrice {
+    pub commodity: String,
+    pub currency: String,
+    /// ISO date `YYYY-MM-DD` (UTC date part).
+    pub date: String,
+    pub value_num: i64,
+    pub value_denom: i64,
+    pub source: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GnucashBookCounts {
     pub accounts: u64,
@@ -70,6 +93,9 @@ pub struct GnucashBook {
     pub transactions: Vec<GnucashBookTransaction>,
     pub skipped: Vec<GnucashSkippedItem>,
     pub counts: GnucashBookCounts,
+    /// The price database (read-only); `counts.prices` still counts every row.
+    #[serde(default)]
+    pub prices: Vec<GnucashPrice>,
 }
 
 /// Read a whole GnuCash book (SQLite, gzip XML or plain XML) read-only.
@@ -187,6 +213,8 @@ mod tests {
                 commodity_mnemonic: "USD".to_string(),
                 commodity_fraction: 100,
                 full_path: "Checking".to_string(),
+                commodity_cusip: None,
+                commodity_fullname: String::new(),
             }],
             transactions: vec![GnucashBookTransaction {
                 txn_guid: "t1".to_string(),
@@ -201,6 +229,8 @@ mod tests {
                     action: String::new(),
                     value_cents: -500,
                     reconcile_state: "n".to_string(),
+                    quantity_num: -500,
+                    quantity_denom: 100,
                 }],
             }],
             skipped: vec![GnucashSkippedItem {
@@ -216,6 +246,14 @@ mod tests {
                 scheduled_transactions: 0,
                 budgets: 0,
             },
+            prices: vec![GnucashPrice {
+                commodity: "EXMP".to_string(),
+                currency: "USD".to_string(),
+                date: "2026-01-22".to_string(),
+                value_num: 10000,
+                value_denom: 100,
+                source: "user:price-editor".to_string(),
+            }],
         };
         let json = serde_json::to_value(&book).unwrap();
         let keys = |v: &serde_json::Value| {
@@ -229,6 +267,7 @@ mod tests {
                 "accounts",
                 "counts",
                 "format",
+                "prices",
                 "root_guid",
                 "skipped",
                 "transactions"
@@ -238,7 +277,9 @@ mod tests {
             keys(&json["accounts"][0]),
             [
                 "account_type",
+                "commodity_cusip",
                 "commodity_fraction",
+                "commodity_fullname",
                 "commodity_mnemonic",
                 "commodity_namespace",
                 "description",
@@ -267,6 +308,8 @@ mod tests {
                 "account_guid",
                 "action",
                 "memo",
+                "quantity_denom",
+                "quantity_num",
                 "reconcile_state",
                 "split_guid",
                 "value_cents"

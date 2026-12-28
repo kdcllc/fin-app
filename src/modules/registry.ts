@@ -6,6 +6,7 @@ import type {
   ModuleCategorySetting,
   ModuleCategoryTab,
   ModuleExporter,
+  ModuleImporter,
   ModulePage,
   ModuleRegisterAction,
   ModuleTransactionEditor,
@@ -43,6 +44,11 @@ export function transactionEditors(modules: readonly AppModule[]): ModuleTransac
 /** The export hooks of the given modules (pass installed modules only). */
 export function exporters(modules: readonly AppModule[]): ModuleExporter[] {
   return modules.flatMap((m) => (m.exporter ? [m.exporter] : []));
+}
+
+/** The import hooks of the given modules (pass installed modules only). */
+export function importers(modules: readonly AppModule[]): ModuleImporter[] {
+  return modules.flatMap((m) => (m.importer ? [m.importer] : []));
 }
 
 export function assistants(modules: readonly AppModule[]): ModuleAssistant[] {

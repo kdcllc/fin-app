@@ -11,6 +11,14 @@ import { readStatementFile } from "./statement-file";
 /** At most this many leading bytes are kept in `headBytes`. */
 const HEAD_BYTES = 64;
 
+/** At most this many leading bytes are decoded into `textHead`. */
+const TEXT_HEAD_BYTES = 256 * 1024;
+
+/** Extensions whose content is text: decoded into `textHead`. */
+const TEXT_EXTENSIONS: ReadonlySet<string> = new Set(["ofx", "qfx", "csv", "xml"]);
+/** Extensions that may hold an uncompressed GnuCash XML book. */
+const GNUCASH_XML_CANDIDATES: ReadonlySet<string> = new Set(["gnucash", "sql"]);
+
 /** Extensions the QuickBooks parser is asked about. */
 const QUICKBOOKS_CANDIDATES: ReadonlySet<string> = new Set(["csv", "xlsx", "iif"]);
 
@@ -26,15 +34,27 @@ function extensionOf(path: string): string {
   return dot < 0 ? "" : base.slice(dot + 1).toLowerCase();
 }
 
+function startsWithXml(bytes: Uint8Array): boolean {
+  const prefix = "<?xml";
+  return prefix.split("").every((ch, i) => bytes[i] === ch.charCodeAt(0));
+}
+
+/** The first bytes and, for text files, their decoded head; both null when unreadable. */
 async function readHead(
   path: string,
   readBytes: (path: string) => Promise<Uint8Array>,
-): Promise<Uint8Array | null> {
+): Promise<{ headBytes: Uint8Array | null; textHead: string | null }> {
   try {
     const bytes = await readBytes(path);
-    return bytes.slice(0, HEAD_BYTES);
+    const ext = extensionOf(path);
+    const isText =
+      TEXT_EXTENSIONS.has(ext) || (GNUCASH_XML_CANDIDATES.has(ext) && startsWithXml(bytes));
+    return {
+      headBytes: bytes.slice(0, HEAD_BYTES),
+      textHead: isText ? new TextDecoder("utf-8").decode(bytes.slice(0, TEXT_HEAD_BYTES)) : null,
+    };
   } catch {
-    return null;
+    return { headBytes: null, textHead: null };
   }
 }
 
@@ -65,11 +85,11 @@ export async function sniffImportFile(
 ): Promise<ImportFileSniff> {
   const readBytes = deps.readBytes ?? readStatementFile;
   const readQuickbooks = deps.readQuickbooks ?? readQuickbooksFile;
-  const [headBytes, quickbooksDetected] = await Promise.all([
+  const [{ headBytes, textHead }, quickbooksDetected] = await Promise.all([
     readHead(path, readBytes),
     QUICKBOOKS_CANDIDATES.has(extensionOf(path))
       ? detectQuickbooks(path, readQuickbooks)
       : Promise.resolve(null),
   ]);
-  return { name: path, headBytes, quickbooksDetected };
+  return { name: path, headBytes, quickbooksDetected, textHead };
 }

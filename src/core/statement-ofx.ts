@@ -7,7 +7,7 @@ import {
   type UnparsedLine,
 } from "./statement-types";
 
-interface OfxNode {
+export interface OfxNode {
   name: string;
   children: OfxNode[];
   value: string | null; // non-null for leaf elements
@@ -15,7 +15,7 @@ interface OfxNode {
   end: number;
 }
 
-const OFX_START = /<OFX[\s>]/i;
+export const OFX_START = /<OFX[\s>]/i;
 
 /** True when the text looks like an OFX document. */
 export function isOfx(text: string): boolean {
@@ -55,7 +55,7 @@ interface Tok {
   selfClose: boolean;
 }
 
-function buildTree(text: string): OfxNode {
+export function buildTree(text: string): OfxNode {
   const re = /<(\/?)([A-Za-z][\w.]*)([^>]*)>/g;
   const toks: Tok[] = [];
   for (let m = re.exec(text); m; m = re.exec(text)) {
@@ -110,7 +110,7 @@ function buildTree(text: string): OfxNode {
   return root;
 }
 
-function descendants(node: OfxNode, name: string, out: OfxNode[] = []): OfxNode[] {
+export function descendants(node: OfxNode, name: string, out: OfxNode[] = []): OfxNode[] {
   for (const c of node.children) {
     if (c.name === name) out.push(c);
     descendants(c, name, out);
@@ -118,11 +118,11 @@ function descendants(node: OfxNode, name: string, out: OfxNode[] = []): OfxNode[
   return out;
 }
 
-function first(node: OfxNode | null | undefined, name: string): OfxNode | null {
+export function first(node: OfxNode | null | undefined, name: string): OfxNode | null {
   return node ? (descendants(node, name)[0] ?? null) : null;
 }
 
-function leaf(node: OfxNode | null | undefined, name: string): string | null {
+export function leaf(node: OfxNode | null | undefined, name: string): string | null {
   const v = first(node, name)?.value;
   return v === undefined || v === null || v === "" ? null : v;
 }

@@ -187,12 +187,47 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
           "A metal commodity added before this release shows under **Needs details** until you click **Add details** on its row.",
         ],
       },
+      { kind: "heading", text: "Import trades from your brokerage" },
+      {
+        kind: "text",
+        text: "When Investments is installed, **Import** recognises a brokerage OFX or QFX file (one with an investment statement) and a brokerage CSV file (with symbol, quantity and action columns). It shows a review of everything before anything is saved. A GnuCash book is offered under **Not right?** as **Investments**.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Open **Import**, click **Choose file** and pick the file. Files are read on this computer.",
+          "Choose the **Brokerage account** the lines belong to, or click **Add brokerage account**.",
+          "For a CSV file, check the **Column mapping**: the date, action, symbol and quantity columns, and what each action word means. Click **Save mapping** to reuse it for files with the same columns.",
+          "For a GnuCash book, click **Not right?** and choose **Investments**. If the book has more than one brokerage, pick it under **GnuCash brokerage**.",
+          "Check the **Securities**. One already in your book is matched by its CUSIP or ticker. A new one is created when you import; you can fix its name and kind first.",
+          "Choose an account under **Accounts for cash** for each deposit, withdrawal or other line whose cash comes from outside the brokerage. fin-app picks the account with the same full path when it finds one.",
+          "Settle every line marked **Basis unknown**, then click **Import**.",
+        ],
+      },
+      { kind: "heading", text: "Lines you already have" },
+      {
+        kind: "text",
+        text: "A line that is already in your book is marked **Already in your book** and is not added again. This also works across sources: the same trade in an OFX file and in a CSV file is recognised by its date, security, quantity and amount.",
+      },
+      { kind: "heading", text: "Basis unknown" },
+      {
+        kind: "text",
+        text: "A sale, or a reverse split, of more shares than the book and the file show buying has no cost basis. Type the shares you held, the total you paid and the date you opened the position, and fin-app records that opening position first. Or click **Skip this line** and nothing is written for it. **Import** stays off until every such line is settled.",
+      },
+      { kind: "heading", text: "What is not imported" },
+      {
+        kind: "list",
+        items: [
+          "Every part of the file that fin-app does not turn into a line is listed under **Not imported**, with where it was and what it said. Examples are capital gain records, transfers between accounts, options and rows whose action is not mapped.",
+          "A file with statements for more than one account is imported into the one account you choose, after you tick **Import all lines into this account**. Splitting by account is not available yet.",
+          "Nothing is saved until you click **Import**. After it, **Open Portfolio** shows the holdings and lots.",
+        ],
+      },
       { kind: "heading", text: "Not in this release" },
       {
         kind: "list",
         items: [
           "Required minimum distribution amounts and Roth conversions.",
-          "Importing trades from your brokerage.",
           "Investment reports.",
         ],
       },
@@ -201,7 +236,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         text: "Gains in the app are for your own records. They are not tax advice; check your brokerage's tax forms.",
       },
     ],
-    related: ["register", "reports", "accounts-and-categories"],
+    related: ["import-overview", "register", "reports", "accounts-and-categories"],
     page: { id: "settings", label: "Settings" },
   },
 ];

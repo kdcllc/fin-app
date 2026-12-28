@@ -162,6 +162,12 @@ export class FullImportConflictError extends Error {
 
 const DEFAULT_DATE_WINDOW_DAYS = 3;
 
+/** Stock and mutual-fund accounts are never part of the ledger import; transactions touching them stay listed as not imported. */
+const INVESTMENT_ACCOUNT_TYPES: ReadonlySet<string> = new Set(["STOCK", "MUTUAL"]);
+/** Core text only: the Investments module is not imported here. */
+const INVESTMENT_SKIP_REASON =
+  "investment account — import it from the Import page with Investments (needs the Investments module)";
+
 /** GnuCash account type -> ledger type/subtype (R1). */
 const LEDGER_TYPE_MAP: Record<string, { type: AccountType; subtype: AccountSubtype | null }> = {
   BANK: { type: "ASSET", subtype: "bank" },
@@ -362,6 +368,11 @@ export async function planFullGnucashImport(
   for (const account of bookAccounts) {
     const plan = newAccountPlan(account);
     plans.set(account.guid, plan);
+    if (INVESTMENT_ACCOUNT_TYPES.has(account.account_type)) {
+      plan.action = "skip";
+      plan.reason = INVESTMENT_SKIP_REASON;
+      continue;
+    }
     const mapped = LEDGER_TYPE_MAP[account.account_type];
     if (mapped === undefined) {
       plan.action = "skip";
@@ -683,6 +694,16 @@ export async function planFullGnucashImport(
       guid: item.guid,
       label: item.description,
       reason: item.reason,
+    });
+  }
+  const priceCount = book.prices?.length ?? 0;
+  if (priceCount > 0 && !book.skipped.some((item) => item.kind === "price")) {
+    notImported.push({
+      kind: "price",
+      guid: null,
+      label: `${priceCount} price(s)`,
+      reason:
+        "prices are not imported by the full import — investment prices come with the Investments import",
     });
   }
 

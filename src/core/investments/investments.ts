@@ -1404,6 +1404,83 @@ export async function recordInvestmentFee(
   });
 }
 
+export interface CashTransferInput extends EntryBase {
+  /** The brokerage, or one of its holding accounts. */
+  investmentAccountId: number;
+  /** The other side of the transfer: an ordinary ledger account outside the brokerage. */
+  counterAccountId: number;
+  /** Signed cents (not 0): positive moves money into the brokerage cash, negative out of it. */
+  amount_cents: number;
+}
+
+/** Cash transfer: a two-split move between the brokerage's Cash and another account. */
+export async function recordCashTransfer(
+  repos: Repositories,
+  input: CashTransferInput,
+): Promise<Transaction> {
+  if (!Number.isSafeInteger(input.amount_cents) || input.amount_cents === 0) {
+    throw new ValidationError("A cash transfer must be a whole number of cents other than zero.");
+  }
+  return repos.withTransaction(async (tx) => {
+    const b = await brokerageContext(tx, input.investmentAccountId);
+    const counter = await requireAccount(tx, input.counterAccountId);
+    if (counter.placeholder) {
+      throw new ValidationError(
+        `Account "${counter.name}" is a placeholder and cannot hold money.`,
+      );
+    }
+    if (counter.id === b.cash.id) {
+      throw new ValidationError("Choose an account other than the brokerage's own cash.");
+    }
+    if (counter.commodity_id !== undefined && counter.commodity_id !== null) {
+      throw new ValidationError(`Account "${counter.name}" is a holding account.`);
+    }
+    return postTransaction(tx.ledger, {
+      ...header(input, input.amount_cents > 0 ? "Cash in" : "Cash out"),
+      splits: [
+        { account_id: b.cash.id, amount_cents: input.amount_cents },
+        { account_id: counter.id, amount_cents: -input.amount_cents },
+      ],
+    });
+  });
+}
+
+export interface OpeningPositionInput extends EntryBase {
+  investmentAccountId: number;
+  commodityId: number;
+  /** Scaled units held on `date` (> 0), in the commodity's own scale. */
+  quantity: number;
+  /** Total cost basis in cents (> 0). */
+  cost_cents: number;
+}
+
+/**
+ * Opening position: units already held when the history starts. The holding is funded from
+ * the book's Opening Balances equity account (the same account `setOpeningBalance` uses), and
+ * opens a lot at `cost_cents`.
+ */
+export async function recordOpeningPosition(
+  repos: Repositories,
+  input: OpeningPositionInput,
+): Promise<Transaction> {
+  requirePositive(input.quantity, "Quantity");
+  requirePositive(input.cost_cents, "Cost");
+  return repos.withTransaction(async (tx) => {
+    const b = await brokerageContext(tx, input.investmentAccountId);
+    const commodity = await requireCommodity(tx, input.commodityId);
+    const opening = await tx.ledger.getSystemAccount("opening_balances");
+    if (opening === null) throw new ValidationError("The Opening Balances account is missing.");
+    const holding = await addHolding(tx, b.brokerage.id, commodity.id);
+    return postAndRebuild(tx, [holding.id], {
+      ...header(input, `Opening position ${label(commodity)}`),
+      splits: [
+        { account_id: holding.id, amount_cents: input.cost_cents, quantity: input.quantity },
+        { account_id: opening.id, amount_cents: -input.cost_cents },
+      ],
+    });
+  });
+}
+
 /**
  * Transfer in kind: units move to another brokerage's holding at cost; their lots keep
  * their open dates and basis.

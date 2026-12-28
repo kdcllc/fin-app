@@ -5,6 +5,8 @@ import type {
   ExportAccountSkip,
   ExportRequest,
   IifExtraBlocks,
+  ImportFileSniff,
+  ImportStage,
   Repositories,
   Transaction,
 } from "../core";
@@ -286,6 +288,26 @@ export interface ModuleExporter {
   iifLists?(repos: Repositories, request: ExportRequest): Promise<IifExtraBlocks>;
 }
 
+/** What a module adds to the Import page: a detected file kind and its embedded review. */
+export interface ModuleImporter {
+  /** e.g. "investments". */
+  id: string;
+  /** Shown on the Import page. */
+  label: string;
+  /** Pure. "primary" makes this importer the detected kind; "alternative" offers it under Not right?. */
+  detect(sniff: ImportFileSniff): "primary" | "alternative" | null;
+  /** Embedded in the Import page for the chosen files. */
+  Review: ComponentType<ModuleImporterReviewProps>;
+}
+
+export interface ModuleImporterReviewProps {
+  repos: Repositories;
+  paths: string[];
+  onStage(stage: ImportStage): void;
+  onDone(summary: string): void;
+  onOpenPage(id: string): void;
+}
+
 export interface AppModule {
   /** Unique module id. */
   id: string;
@@ -310,4 +332,6 @@ export interface AppModule {
   transactionEditors?: readonly ModuleTransactionEditor[];
   /** Export hooks; none when absent. */
   exporter?: ModuleExporter;
+  /** Import page hook; none when absent. */
+  importer?: ModuleImporter;
 }
