@@ -128,6 +128,34 @@ async function takeScreenshot() {
   );
 }
 
+/**
+ * The sidebar list scrolls above its footer (correct app behaviour), so with every group open the
+ * window cut the last item in half. Before a site screenshot, fold the groups that do not hold the
+ * active page, last first, until the whole list fits, and scroll it to the top.
+ */
+async function fitSidebar() {
+  const foldOne = `const nav = document.querySelector('nav[aria-label="Main"] .sidebar__nav');
+     if (!nav) return false;
+     if (nav.scrollHeight <= nav.clientHeight + 1) return false;
+     const toggles = [...nav.querySelectorAll('.nav-group__toggle[aria-expanded="true"]')]
+       .filter((t) => !t.closest(".nav-group").querySelector("[data-active]"));
+     const last = toggles[toggles.length - 1];
+     if (!last) return false;
+     last.click(); return true;`;
+  for (let i = 0; i < 12; i += 1) {
+    if (!(await js(foldOne))) break;
+    await sleep(100);
+  }
+  await js(
+    `const nav = document.querySelector('nav[aria-label="Main"] .sidebar__nav'); if (nav) nav.scrollTop = 0; return true;`,
+  );
+  const fits = await js(
+    `const nav = document.querySelector('nav[aria-label="Main"] .sidebar__nav');
+     return !nav || nav.scrollHeight <= nav.clientHeight + 1;`,
+  );
+  if (!fits) throw new Error("the sidebar list still overflows after folding groups");
+}
+
 async function shot(name, dir = outDir) {
   console.log(`capturing ${name}...`);
   // Settle: no spinner or loading text, fonts loaded, two animation frames, then a pause for
@@ -138,6 +166,7 @@ async function shot(name, dir = outDir) {
        !document.querySelector('[role="progressbar"], .spinner, [aria-busy="true"]');`,
     15_000,
   ).catch(() => {});
+  if (dir === outDir) await fitSidebar();
   await sleep(1200);
   const png = await takeScreenshot();
   const width = png.readUInt32BE(16);
