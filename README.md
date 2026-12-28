@@ -459,7 +459,10 @@ The rest of this section describes every page in detail.
   a receipt split by category (`receipts_prepare_record`: the items must add up to the total; an
   imported transaction of the same total within 5 days is re-split with its bank or card side kept,
   otherwise a new split transaction is added; `receipts_list` lists the Receipts page's receipts so
-  one can be recorded and linked by id). The outcome
+  one can be recorded and linked by id). Confirm cards also create an account or add a payment,
+  deposit or transfer between your own accounts; these tools are offered only when your message looks like a request to
+  record something, so a plain question keeps the room for attached files, and a payment added in chat is
+  not linked to a specific bill (it counts toward the payee's recurring bill in its own month). The outcome
   is kept with the chat and the assistant remembers it. The chat, and any request in flight, survive switching
   to other pages; reopening restores the last conversation, and an "interrupted" notice
   appears if a request could not finish. Searching payments in Ask also matches check numbers. Ask also answers how-to questions
