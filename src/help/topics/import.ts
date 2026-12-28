@@ -253,6 +253,31 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
         kind: "text",
         text: "Running the full import again adds only what is new. **Import a date range** is another way: it brings in only the transactions between two dates, from a SQLite book and not an XML one. It needs your accounts matched first: in Settings, on the **GnuCash** tab, link the book on **Link book** and match accounts on **Account mapping**. It does not back up your book, so click **Back up now** in Settings first.",
       },
+      { kind: "heading", text: "Push to GnuCash" },
+      {
+        kind: "text",
+        text: "**Push** is the other direction: it adds transactions you entered in fin-app to your GnuCash book. Use it when GnuCash is where you keep your books and you also record things in fin-app. It only adds new transactions. It never changes or deletes what is already in GnuCash.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Close GnuCash first. If it has the book open, fin-app stops and tells you.",
+          "In Settings, on the **GnuCash** tab, open **Push**. Set **Push from** and click **Check**.",
+          "Read the list. Ticked rows are ready. Tick a row marked **May already be in GnuCash** only if you are sure it is not there yet.",
+          "Click **Push** and confirm. fin-app backs up the book, writes the transactions and checks them.",
+        ],
+      },
+      {
+        kind: "list",
+        items: [
+          "Push works with a SQLite book only. For an XML book, open it in GnuCash and choose File, Save As, sqlite3.",
+          "The backup is saved next to your book, with `.fin-app-backup` in its name. The result shows its exact path.",
+          "Skipped rows show the reason: an account that is not matched to a GnuCash account, a transaction that came from GnuCash, or one that was already pushed.",
+          "Changes you make in fin-app after a push are not sent. The row shows **Changed since push**, and GnuCash keeps the version it has.",
+          "If fin-app stops right after the book was replaced, those transactions show as **May already be in GnuCash** the next time you check.",
+          "Do not open GnuCash while a push is running. There is a short moment, when fin-app swaps in the new book, that GnuCash must not be opened.",
+        ],
+      },
       {
         kind: "note",
         text: "There is no Undo for a GnuCash import. The backup that **Full import** makes first is your way back. See Backups and shared books.",

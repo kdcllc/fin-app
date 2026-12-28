@@ -27,6 +27,10 @@ All three use **placeholder data only** (names, last-4s, GUIDs) - never real bil
 
 - `investments-book.sql` / `investments-book.gnucash.xml` - the same invented book in SQLite and XML form: Assets:Brokerage (placeholder) with Cash (BANK), ACME and BOLT (STOCK), FAKEX (MUTUAL) and EURX (STOCK, traded in EUR); Checking, Dividends, Brokerage Fees, Opening Balances. Scenarios: buys (one from Checking, one with a commission), a sell, a dividend to brokerage cash, a dividend to Checking, a reinvested dividend, a 2-for-1 split, a EUR purchase (listed as unparsed), and 3 USD prices. Fake CUSIPs (`ZZ0000…`), names and GUIDs only; the Rust tests prove both files read to the same book.
 
+## Writer tests (`gnucash_writer.rs`)
+
+The copy-and-swap writer tests build a temp SQLite book from `full-book.sql` and push two invented transactions into it (a 2-split one with $10,673.91 and a 3-split one with a $0.01 split, on the invented Checking, Groceries and Electric accounts). They check the written book through `gnucash_read_book`, compare a row-dump hash of every other table before and after, and cover each refusal (locked, unknown schema, XML/gzip, invalid payload, changed during push, verify failure, rename failure) by hashing the original. Never point them at a real book.
+
 ## Schema-version pin
 
 The reader accepts a book only when the `versions` table has:

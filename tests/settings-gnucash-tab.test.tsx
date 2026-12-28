@@ -157,7 +157,7 @@ describe("Settings GnuCash tab", () => {
       within(setup)
         .getAllByRole("tab")
         .map((item) => item.textContent),
-    ).toEqual(["Link book", "Account mapping"]);
+    ).toEqual(["Link book", "Account mapping", "Push"]);
     expect(await screen.findByRole("button", { name: "Choose / re-link book" })).toBeTruthy();
   });
 

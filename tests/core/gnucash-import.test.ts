@@ -976,3 +976,43 @@ describe("re-import after migration 25 (version 24 book)", () => {
     },
   );
 });
+
+describe("planGnucashImport link dedupe", () => {
+  it("plans a GUID with a gnucash_import_links row unchanged, before any merge candidate", async () => {
+    const t = openTestDb();
+    try {
+      const accountId = (
+        await t.repos.accounts.insert({
+          name: "Checking",
+          kind: "checking",
+          gnucash_guid: FUNDING_GUID,
+        })
+      ).id;
+      await t.repos.categories.insert({ name: "Utilities", gnucash_guid: EXPENSE_GUID });
+      const payeeId = (await t.repos.payees.insert({ name: "Power Co" })).id;
+      void accountId;
+      const payment = await t.repos.payments.insert({
+        date: "2026-03-15",
+        amount_cents: 4858,
+        account_id: accountId,
+        category_id: (await t.repos.categories.list())[0].id,
+        payee_id: payeeId,
+      } as never);
+      const txn = makeTxn({ txn_guid: "txn-linked", post_date: "2026-03-15" });
+      const list = { transactions: [txn], errors: [] };
+      // without a link the same-date same-amount payment is a merge candidate
+      const before = await planGnucashImport(t.repos, list, defaultOptions());
+      expect(before.mergeCandidates).toHaveLength(1);
+      await t.db.execute(
+        "INSERT INTO gnucash_import_links (txn_guid, transaction_id) VALUES (?, ?)",
+        ["txn-linked", payment.id],
+      );
+      const after = await planGnucashImport(t.repos, list, defaultOptions());
+      expect(after.mergeCandidates).toHaveLength(0);
+      expect(after.new).toHaveLength(0);
+      expect(after.unchanged).toEqual([{ txnGuid: "txn-linked", paymentId: payment.id }]);
+    } finally {
+      t.close();
+    }
+  });
+});

@@ -3,6 +3,22 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.56.0] - 2026-12-28
+
+### What's new
+
+- **Push to GnuCash.** Settings, on the **GnuCash** tab, has a new **Push** tab that adds transactions you entered in fin-app to your linked GnuCash book.
+  - Set **Push from**, click **Check**, review the list and tick what to push. Rows that may already be in GnuCash start unticked.
+  - fin-app backs up the book first, writes the new transactions, then reads the book again to check them. The result shows the backup path.
+  - It only adds transactions; nothing already in GnuCash is changed. Close GnuCash first, and use a SQLite book.
+  - Transactions imported from GnuCash are never pushed back, and a pushed transaction is never offered twice.
+- **Help.** The Use a GnuCash book topic has a new section, Push to GnuCash.
+
+### Notes
+
+- This release upgrades your book once (core schema 49) to remember what was pushed. Back up before you update; an older version cannot open the upgraded book.
+- Edits made in fin-app after a push are not sent to GnuCash.
+
 ## [0.55.0] - 2026-12-28
 
 ### What's new

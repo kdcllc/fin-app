@@ -1,22 +1,26 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Repositories } from "../../core";
 import { Card, ConfirmDialog, TabPanel, Tabs } from "../../components";
 import { HelpLink } from "../../help";
 import { LinkTab } from "./LinkTab";
 import { MappingTab } from "./MappingTab";
+import { PushTab } from "./PushTab";
 import { BOOK_CHANGE_WARNING, TABS, isTabBlocked, tabBlockingReason } from "./model";
 import { useLinkBook } from "./use-link-book";
 import { useMapping } from "./use-mapping";
+import { usePush } from "./use-push";
 
 export interface GnuCashSetupSectionProps {
   repos: Repositories;
   pickBookPath?: () => Promise<string | null>;
 }
 
-type SetupTab = "link" | "mapping";
+type SetupTab = "link" | "mapping" | "push";
 
 const ID_PREFIX = "gnucash-setup";
-const SETUP_TABS = TABS.filter((tab) => tab.id === "link" || tab.id === "mapping");
+const ALL_SETUP_TABS = TABS.filter(
+  (tab) => tab.id === "link" || tab.id === "mapping" || tab.id === "push",
+);
 
 /** Mapping loads payees for the import review; the setup section has no review to hand them to. */
 function ignorePayees(): void {}
@@ -38,6 +42,17 @@ export function GnuCashSetupSection({ repos, pickBookPath }: GnuCashSetupSection
     setPayees: ignorePayees,
   });
 
+  const { linkBook, clearLinkNotice } = link;
+  const refreshAfterPush = useCallback(async () => {
+    if (bookPath === null) return;
+    await linkBook(bookPath);
+    clearLinkNotice();
+  }, [bookPath, linkBook, clearLinkNotice]);
+  const push = usePush({ repos, bookPath, onPushed: refreshAfterPush });
+
+  /** Push is offered once a book is linked. */
+  const setupTabs =
+    bookPath === null ? ALL_SETUP_TABS.filter((t) => t.id !== "push") : ALL_SETUP_TABS;
   const blocked = isTabBlocked(tab, bookPath, probe, probing);
   const blockingReason = tabBlockingReason(bookPath, probe, probing);
 
@@ -82,7 +97,7 @@ export function GnuCashSetupSection({ repos, pickBookPath }: GnuCashSetupSection
       <Tabs
         aria-label="GnuCash setup"
         idPrefix={ID_PREFIX}
-        tabs={SETUP_TABS}
+        tabs={setupTabs}
         selectedId={tab}
         onSelect={(id) => switchTab(id as SetupTab)}
       />
@@ -96,6 +111,15 @@ export function GnuCashSetupSection({ repos, pickBookPath }: GnuCashSetupSection
           blocked={blocked}
           blockingReason={blockingReason}
           onRelink={handleRelink}
+        />
+      </TabPanel>
+      <TabPanel idPrefix={ID_PREFIX} id="push" selected={tab === "push"}>
+        <PushTab
+          push={push}
+          bookLinked={bookPath !== null}
+          isXml={probe?.status === "xml"}
+          probe={probe}
+          bookOk={probe?.status === "ok" && !probing}
         />
       </TabPanel>
       <ConfirmDialog

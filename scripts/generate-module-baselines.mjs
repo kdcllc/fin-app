@@ -4,7 +4,7 @@
 //   node scripts/generate-module-baselines.mjs            write the baseline files
 //   node scripts/generate-module-baselines.mjs --check    exit 1 when a committed file differs
 //
-// The generator applies migrations 0001-0048 to an in-memory database, then writes the schema
+// The generator applies migrations 0001-0049 to an in-memory database, then writes the schema
 // (tables, then indexes, triggers and views, in creation order) and the seed rows that the
 // migrations leave behind. A table listed in MODULE_TABLES goes to its module's baseline with its
 // indexes and rows; every other table is core. `module_schema` rows are not part of the core
@@ -70,11 +70,11 @@ export const MODULE_TABLES = {
 };
 
 const footerNote = (moduleId) =>
-  `-- generated from migrations 0001-${moduleId === null ? "0048" : "0047"}; do not edit; new changes go in a new numbered file.`;
+  `-- generated from migrations 0001-${moduleId === null ? "0049" : "0047"}; do not edit; new changes go in a new numbered file.`;
 
 function headerOf(moduleId) {
   return moduleId === null
-    ? "-- Core schema baseline: a new book starts here (user_version 48). Module tables live in modules/<id>/."
+    ? "-- Core schema baseline: a new book starts here (user_version 49). Module tables live in modules/<id>/."
     : `-- Module baseline (version 1): ${moduleId}.`;
 }
 
