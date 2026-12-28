@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::gnucash_book::{
     GnucashBook, GnucashBookAccount, GnucashBookCounts, GnucashBookSplit, GnucashBookTransaction,
-    GnucashSkippedItem,
+    GnucashPrice, GnucashSkippedItem,
 };
 
 /// GnuCash 2.6–5.x SQL books carry this `versions` table value for `Gnucash-Resave`.
@@ -626,7 +626,35 @@ pub(crate) const SKIP_REASON_TEMPLATE: &str =
 pub(crate) const SKIP_REASON_ORPHAN: &str = "orphan splits: no transaction row";
 pub(crate) const SKIP_REASON_SCHEDULED: &str = "scheduled transactions are not imported";
 pub(crate) const SKIP_REASON_BUDGET: &str = "budgets are not imported";
-pub(crate) const SKIP_REASON_PRICES: &str = "prices are not imported";
+/// Reason for a price-database row that cannot be represented (the rest are returned).
+pub(crate) const SKIP_REASON_PRICE_MALFORMED: &str = "price row cannot be read";
+
+/// Whether the commodity namespace is a currency (`CURRENCY`, or the legacy `ISO4217`).
+pub(crate) fn is_currency_namespace(namespace: &str) -> bool {
+    namespace == "CURRENCY" || namespace == "ISO4217"
+}
+
+/// Stable order of the price list, identical for both backends.
+pub(crate) fn sort_prices(prices: &mut [GnucashPrice]) {
+    prices.sort_by(|a, b| {
+        (
+            &a.date,
+            &a.commodity,
+            &a.currency,
+            &a.source,
+            a.value_num,
+            a.value_denom,
+        )
+            .cmp(&(
+                &b.date,
+                &b.commodity,
+                &b.currency,
+                &b.source,
+                b.value_num,
+                b.value_denom,
+            ))
+    });
+}
 
 /// One non-template GnuCash transaction row before its splits are validated.
 struct RawTxn {
@@ -646,6 +674,8 @@ struct RawSplit {
     reconcile_state: String,
     value_num: i64,
     value_denom: i64,
+    quantity_num: i64,
+    quantity_denom: i64,
 }
 
 fn table_exists(conn: &Connection, name: &str) -> Result<bool, String> {
@@ -722,6 +752,8 @@ fn build_book_splits(
             action: split.action,
             value_cents,
             reconcile_state: split.reconcile_state,
+            quantity_num: split.quantity_num,
+            quantity_denom: split.quantity_denom,
         });
     }
     splits.sort_by(|a, b| a.split_guid.cmp(&b.split_guid));
@@ -753,6 +785,8 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
         namespace: String,
         mnemonic: String,
         scu: i64,
+        cusip: Option<String>,
+        fullname: String,
     }
     let mut stmt = conn
         .prepare(
@@ -760,7 +794,7 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
                     COALESCE(a.placeholder, 0), COALESCE(a.hidden, 0),
                     COALESCE(a.description, ''),
                     COALESCE(c.namespace, ''), COALESCE(c.mnemonic, ''),
-                    COALESCE(a.commodity_scu, 0)
+                    COALESCE(a.commodity_scu, 0), c.cusip, COALESCE(c.fullname, '')
              FROM accounts a
              LEFT JOIN commodities c ON c.guid = a.commodity_guid",
         )
@@ -778,6 +812,8 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
                 namespace: row.get(7)?,
                 mnemonic: row.get(8)?,
                 scu: row.get(9)?,
+                cusip: row.get(10)?,
+                fullname: row.get(11)?,
             })
         })
         .map_err(|e| format!("account query failed: {e}"))?;
@@ -813,10 +849,17 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
         }
         known_accounts.insert(a.guid.clone());
         let full_path = compute_full_path(&a.guid, &names, &parents, &types);
+        let currency = is_currency_namespace(&a.namespace);
         let namespace = if a.namespace == "ISO4217" {
             "CURRENCY".to_string()
         } else {
             a.namespace
+        };
+        // Names and codes are only meaningful for securities (parity with the XML reader).
+        let (cusip, fullname) = if currency {
+            (None, String::new())
+        } else {
+            (a.cusip.filter(|c| !c.trim().is_empty()), a.fullname)
         };
         accounts.push(GnucashBookAccount {
             guid: a.guid,
@@ -830,6 +873,8 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
             commodity_mnemonic: a.mnemonic,
             commodity_fraction: a.scu,
             full_path,
+            commodity_cusip: cusip,
+            commodity_fullname: fullname,
         });
     }
     accounts.sort_by(|a, b| a.full_path.cmp(&b.full_path).then(a.guid.cmp(&b.guid)));
@@ -838,7 +883,8 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
     let mut stmt = conn
         .prepare(
             "SELECT guid, tx_guid, account_guid, COALESCE(memo, ''), COALESCE(action, ''),
-                    COALESCE(reconcile_state, 'n'), value_num, value_denom
+                    COALESCE(reconcile_state, 'n'), value_num, value_denom,
+                    quantity_num, quantity_denom
              FROM splits ORDER BY guid",
         )
         .map_err(|e| format!("split query failed: {e}"))?;
@@ -854,6 +900,8 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
                     reconcile_state: row.get(5)?,
                     value_num: row.get(6)?,
                     value_denom: row.get(7)?,
+                    quantity_num: row.get(8)?,
+                    quantity_denom: row.get(9)?,
                 },
             ))
         })
@@ -963,6 +1011,7 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
     let scheduled = optional_guid_name_rows(&conn, "schedxactions")?;
     let budgets = optional_guid_name_rows(&conn, "budgets")?;
     let price_count = count_rows(&conn, "prices")?;
+    let (prices, malformed_prices) = read_prices_sqlite(&conn)?;
 
     let mut skipped: Vec<GnucashSkippedItem> =
         skipped_txns.into_iter().map(|(_, item)| item).collect();
@@ -984,14 +1033,8 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
             reason: SKIP_REASON_BUDGET.to_string(),
         });
     }
-    if price_count > 0 {
-        skipped.push(GnucashSkippedItem {
-            kind: "price".to_string(),
-            guid: None,
-            description: format!("{price_count} price(s)"),
-            reason: SKIP_REASON_PRICES.to_string(),
-        });
-    }
+    // Prices are returned in `prices`; only unreadable rows are reported as skipped.
+    skipped.extend(malformed_prices);
 
     let counts = GnucashBookCounts {
         accounts: accounts.len() as u64,
@@ -1008,7 +1051,66 @@ pub(crate) fn read_book_sqlite(path: &Path) -> Result<GnucashBook, String> {
         transactions,
         skipped,
         counts,
+        prices,
     })
+}
+
+/// The `prices` table (read-only), as returned prices plus skip items for unreadable rows.
+fn read_prices_sqlite(
+    conn: &Connection,
+) -> Result<(Vec<GnucashPrice>, Vec<GnucashSkippedItem>), String> {
+    if !table_exists(conn, "prices")? {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.guid, COALESCE(c.mnemonic, ''), COALESCE(cur.mnemonic, ''), p.date,
+                    COALESCE(p.source, ''), p.value_num, p.value_denom
+             FROM prices p
+             LEFT JOIN commodities c ON c.guid = p.commodity_guid
+             LEFT JOIN commodities cur ON cur.guid = p.currency_guid",
+        )
+        .map_err(|e| format!("price query failed: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                read_post_date_column(row, 3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, i64>(6)?,
+            ))
+        })
+        .map_err(|e| format!("price query failed: {e}"))?;
+    let mut prices = Vec::new();
+    let mut malformed = Vec::new();
+    for row in rows {
+        let (guid, commodity, currency, raw_date, source, value_num, value_denom) =
+            row.map_err(|e| format!("price row failed: {e}"))?;
+        match normalize_post_date(&raw_date) {
+            Ok(date) if value_denom != 0 && !commodity.is_empty() && !currency.is_empty() => {
+                prices.push(GnucashPrice {
+                    commodity,
+                    currency,
+                    date,
+                    value_num,
+                    value_denom,
+                    source,
+                });
+            }
+            _ => malformed.push(GnucashSkippedItem {
+                kind: "price".to_string(),
+                guid: Some(guid),
+                description: format!("{commodity}/{currency} {raw_date}"),
+                reason: SKIP_REASON_PRICE_MALFORMED.to_string(),
+            }),
+        }
+    }
+    sort_prices(&mut prices);
+    malformed.sort_by(|a, b| a.guid.cmp(&b.guid));
+    Ok((prices, malformed))
 }
 
 // ---------------------------------------------------------------------------
@@ -1503,6 +1605,10 @@ mod tests {
         book_path
     }
 
+    fn book_json(book: GnucashBook) -> Value {
+        serde_json::to_value(book).expect("book json")
+    }
+
     fn golden() -> Value {
         let text = fs::read_to_string(golden_path()).expect("golden output must exist");
         serde_json::from_str(&text).expect("golden is JSON")
@@ -1512,13 +1618,10 @@ mod tests {
     fn full_book_matches_golden() {
         let book = build_full_book();
         let result = read_book_sqlite(&book).expect("read full book");
-        let actual = serde_json::to_value(&result).expect("book json");
+        let actual = book_json(result);
         if std::env::var("UPDATE_GOLDEN").is_ok() {
-            fs::write(
-                golden_path(),
-                serde_json::to_string_pretty(&actual).unwrap() + "\n",
-            )
-            .unwrap();
+            let text = serde_json::to_string_pretty(&actual).expect("golden json");
+            fs::write(golden_path(), format!("{text}\n")).expect("write golden");
         }
         assert_eq!(actual, golden());
         let _ = fs::remove_file(book);
@@ -1577,7 +1680,6 @@ mod tests {
             "template_transaction",
             "scheduled_transaction",
             "budget",
-            "price",
         ] {
             let item = b
                 .skipped
@@ -1586,9 +1688,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing skip kind {kind}"));
             assert!(!item.reason.is_empty(), "empty reason for {kind}");
         }
-        let price = b.skipped.iter().find(|i| i.kind == "price").unwrap();
-        assert_eq!(price.guid, None);
-        assert_eq!(price.description, "1 price(s)");
+        // Prices are returned, not skipped.
+        assert!(b.skipped.iter().all(|i| i.kind != "price"));
+        assert_eq!(b.prices.len(), 1);
         let skipped_txns = b.skipped.iter().filter(|i| i.kind == "transaction").count();
         assert_eq!(
             b.counts.transactions as usize,
@@ -1623,7 +1725,7 @@ mod tests {
         let book = build_full_book();
         let result = crate::gnucash_book::gnucash_read_book(book.display().to_string())
             .expect("read via command");
-        assert_eq!(serde_json::to_value(&result).unwrap(), golden());
+        assert_eq!(book_json(result), golden());
         let _ = fs::remove_file(book);
     }
 
@@ -1795,6 +1897,98 @@ mod tests {
         );
     }
 
+    // --- investments fixture (SQLite and XML describe the same invented book) ---
+
+    fn fixture_path(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("tests")
+            .join("fixtures")
+            .join("gnucash")
+            .join(name)
+    }
+
+    fn build_investments_book() -> PathBuf {
+        let book_path = unique_temp_path("investments-book.db");
+        let sql = fs::read_to_string(fixture_path("investments-book.sql"))
+            .expect("investments SQL must exist");
+        {
+            let conn = Connection::open(&book_path).expect("create temp book");
+            conn.execute_batch(&sql).expect("apply investments SQL");
+        }
+        book_path
+    }
+
+    #[test]
+    fn investments_fixture_sqlite_and_xml_return_the_same_book() {
+        let db = build_investments_book();
+        let sqlite = read_book_sqlite(&db).expect("sqlite reads");
+        let _ = fs::remove_file(db);
+        let mut xml =
+            crate::gnucash_xml::read_book_xml(&fixture_path("investments-book.gnucash.xml"))
+                .expect("xml reads");
+        assert_eq!(xml.format, "xml");
+        xml.format = "sqlite".to_string();
+        assert_eq!(sqlite.accounts, xml.accounts);
+        assert_eq!(sqlite.transactions, xml.transactions);
+        assert_eq!(sqlite.prices, xml.prices);
+        assert_eq!(sqlite.skipped, xml.skipped);
+        assert_eq!(sqlite.counts, xml.counts);
+        assert_eq!(sqlite, xml);
+    }
+
+    #[test]
+    fn investments_fixture_returns_commodity_details_quantities_and_prices() {
+        let db = build_investments_book();
+        let b = read_book_sqlite(&db).expect("read");
+        let _ = fs::remove_file(db);
+        let acct = |name: &str| b.accounts.iter().find(|a| a.name == name).expect(name);
+        let acme = acct("ACME");
+        assert_eq!(acme.commodity_namespace, "NASDAQ");
+        assert_eq!(acme.commodity_cusip.as_deref(), Some("ZZ0000ACME1"));
+        assert_eq!(acme.commodity_fullname, "Acme Widgets Inc");
+        assert_eq!(acme.full_path, "Assets:Brokerage:ACME");
+        assert_eq!(acct("FAKEX").commodity_namespace, "FUND");
+        let checking = acct("Checking");
+        assert_eq!(checking.commodity_cusip, None);
+        assert_eq!(checking.commodity_fullname, "");
+        // Quantity is read with its denominator (40.025 shares at fraction 100000).
+        let buy = b
+            .transactions
+            .iter()
+            .flat_map(|t| t.splits.iter())
+            .find(|s| s.split_guid == format!("f{:0>31}", "9"))
+            .expect("fund buy split");
+        assert_eq!((buy.quantity_num, buy.quantity_denom), (4_002_500, 100_000));
+        assert_eq!(buy.value_cents, 100_000);
+        assert_eq!(b.prices.len(), 3);
+        assert_eq!(b.counts.prices, 3);
+        assert_eq!(
+            (
+                b.prices[0].commodity.as_str(),
+                b.prices[0].currency.as_str()
+            ),
+            ("ACME", "USD")
+        );
+        assert_eq!(b.prices[0].date, "2026-03-02");
+        assert_eq!(
+            (b.prices[0].value_num, b.prices[0].value_denom),
+            (1500, 100)
+        );
+        assert!(b.skipped.iter().all(|i| i.kind != "price"));
+    }
+
+    #[test]
+    fn investments_fixture_is_opened_read_only() {
+        let db = build_investments_book();
+        let before = file_sha256(&db);
+        read_book_sqlite(&db).expect("read");
+        assert_eq!(before, file_sha256(&db));
+        let conn = open_gnucash_readonly(&db).expect("open");
+        assert!(conn.execute("DELETE FROM prices", []).is_err());
+        let _ = fs::remove_file(db);
+    }
+
     #[test]
     fn build_book_splits_reports_unknown_account_and_overflow() {
         // R6e
@@ -1807,6 +2001,8 @@ mod tests {
             reconcile_state: "n".to_string(),
             value_num: num,
             value_denom: denom,
+            quantity_num: num,
+            quantity_denom: denom,
         };
         let err = build_book_splits(
             "t",

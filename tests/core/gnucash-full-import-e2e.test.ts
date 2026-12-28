@@ -245,6 +245,20 @@ describe("R2 plan accounting over the golden book", () => {
     }
   });
 
+  it("points the STOCK account at the Investments import and keeps its transaction not imported", async () => {
+    await seed();
+    const plan = await planFullGnucashImport(t.repos, golden());
+    const account = plan.not_imported.find((n) => n.kind === "account" && n.guid === BROKERAGE);
+    expect(account?.reason).toBe(
+      "investment account — import it from the Import page with Investments (needs the Investments module)",
+    );
+    // The brokerage purchase touches the skipped account, so neither leg is half-imported.
+    const txn = plan.not_imported.find((n) => n.kind === "transaction" && n.guid === E("7"));
+    expect(txn?.reason).toBe("split on not-imported account Assets:Brokerage");
+    const imported = [...plan.new, ...plan.overlaps.map((o) => o.txn)].map((n) => n.txn_guid);
+    expect(imported).not.toContain(E("7"));
+  });
+
   it("re-parents Refunds, archives Savings, creates Misc as a non-placeholder", async () => {
     await seed();
     const plan = await planFullGnucashImport(t.repos, golden());

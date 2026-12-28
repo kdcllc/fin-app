@@ -113,7 +113,7 @@ INSERT INTO versions (table_name, table_version) VALUES ('Gnucash-Resave', 19920
 INSERT INTO commodities (guid, namespace, mnemonic, fullname, cusip, fraction, quote_flag, quote_source, quote_tz) VALUES
 ('11111111111111111111111111111111', 'CURRENCY', 'USD', 'US Dollar', NULL, 100, 0, NULL, NULL),
 ('11111111111111111111111111111112', 'CURRENCY', 'EUR', 'Euro', NULL, 100, 0, NULL, NULL),
-('11111111111111111111111111111113', 'NASDAQ', 'EXMP', 'Example Corp', 'EX0000000001', 10000, 1, 'yahoo', NULL);
+('11111111111111111111111111111113', 'NASDAQ', 'EXMP', 'Example & Corp', 'EX0000000001', 10000, 1, 'yahoo', NULL);
 
 INSERT INTO books (guid, root_account_guid, root_template_guid) VALUES ('22222222222222222222222222222222', 'a0000000000000000000000000000000', 'b0000000000000000000000000000000');
 

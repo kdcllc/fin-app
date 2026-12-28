@@ -18,10 +18,14 @@ The script is applied to an empty SQLite database at test time (see `gnucash_rea
 Three files describe the **same** placeholder book (22 accounts incl. the root, 15 non-template transactions, 1 price, 1 scheduled transaction, 1 budget):
 
 - `full-book.sql` - GnuCash 5.x-shaped SQLite book (`YYYY-MM-DD HH:MM:SS` dates, `Root Account` / `Template Root` without a commodity, namespace `CURRENCY`, nullable `hidden`/`placeholder`). Scenarios: multi-split transactions, memos/actions, reconcile states `n y c f v`, a EUR transaction, a stock account (scu 10000), a non-standard-scu account with a cross-scale quantity, an inexact `1/3` rational (skipped), a template account/transaction, a scheduled transaction, a budget and a price.
-- `full-book-output.json` - the golden `GnucashBook` the SQLite reader produces for `full-book.sql` (`format` `sqlite`).
+- `full-book-output.json` - the full golden `GnucashBook` (including the additive investment fields and the `prices` list) the SQLite reader produces for `full-book.sql` (`format` `sqlite`). Regenerate with `UPDATE_GOLDEN=1 cargo test full_book_matches_golden`.
 - `full-book.gnucash.xml` - the same book in GnuCash XML form (uncompressed in the repo; tests gzip a temp copy), modelled on what GnuCash 4.8 writes: `gnc:count-data`, `gnc:commodity` definitions incl. the `template` space, `gnc:pricedb`, `gnc:template-transactions`, `trn:date-entered`, a `trn:slots` frame with a nested `gdate`, `split:quantity` on every split, an `act:slots` frame (`import-map-bayes`) whose nested keys deliberately repeat `placeholder`/`hidden`, `&amp;` entities (budget description, commodity name), omitted empty memo/action/num elements. The XML reader must produce the golden JSON with `format` `xml` / `xml-gzip`. It opens in GnuCash 4.8 read-only (checked with the Python bindings on a scratch copy).
 
 All three use **placeholder data only** (names, last-4s, GUIDs) - never real bill or account data.
+
+## Investment import fixtures (task 04)
+
+- `investments-book.sql` / `investments-book.gnucash.xml` - the same invented book in SQLite and XML form: Assets:Brokerage (placeholder) with Cash (BANK), ACME and BOLT (STOCK), FAKEX (MUTUAL) and EURX (STOCK, traded in EUR); Checking, Dividends, Brokerage Fees, Opening Balances. Scenarios: buys (one from Checking, one with a commission), a sell, a dividend to brokerage cash, a dividend to Checking, a reinvested dividend, a 2-for-1 split, a EUR purchase (listed as unparsed), and 3 USD prices. Fake CUSIPs (`ZZ0000…`), names and GUIDs only; the Rust tests prove both files read to the same book.
 
 ## Schema-version pin
 

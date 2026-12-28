@@ -230,19 +230,21 @@ describe("R1 account type map", () => {
       const entry = accountPlan(plan, path);
       expect([entry.action, entry.ledger_type, entry.subtype]).toEqual(["create", type, subtype]);
     }
-    for (const [path, type] of [
-      ["Shares", "STOCK"],
-      ["Fund", "MUTUAL"],
-      ["Trade", "TRADING"],
+    const investmentReason =
+      "investment account — import it from the Import page with Investments (needs the Investments module)";
+    for (const [path, reason] of [
+      ["Shares", investmentReason],
+      ["Fund", investmentReason],
+      ["Trade", "unsupported account type TRADING"],
     ]) {
       const entry = accountPlan(plan, path);
       expect(entry.action).toBe("skip");
-      expect(entry.reason).toBe(`unsupported account type ${type}`);
+      expect(entry.reason).toBe(reason);
       expect(plan.not_imported).toContainEqual({
         kind: "account",
         guid: g(path),
         label: path,
-        reason: `unsupported account type ${type}`,
+        reason,
       });
     }
     // ROOT is not planned at all.
@@ -937,6 +939,21 @@ describe("R7 not imported", () => {
       guid: null,
       label: "Plan",
       reason: "budgets are not imported",
+    });
+  });
+
+  it("lists the price database as not imported when the reader returns prices", async () => {
+    const b = {
+      ...book(accounts(), []),
+      prices: [{}, {}] as unknown as GnucashBook["prices"],
+    };
+    const plan = await planFullGnucashImport(t.repos, b);
+    expect(plan.not_imported).toContainEqual({
+      kind: "price",
+      guid: null,
+      label: "2 price(s)",
+      reason:
+        "prices are not imported by the full import — investment prices come with the Investments import",
     });
   });
 

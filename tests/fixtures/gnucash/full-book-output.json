@@ -2,7 +2,9 @@
   "accounts": [
     {
       "account_type": "ROOT",
+      "commodity_cusip": null,
       "commodity_fraction": 0,
+      "commodity_fullname": "",
       "commodity_mnemonic": "",
       "commodity_namespace": "",
       "description": "",
@@ -15,7 +17,9 @@
     },
     {
       "account_type": "ASSET",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "Placeholder for assets",
@@ -28,7 +32,9 @@
     },
     {
       "account_type": "STOCK",
+      "commodity_cusip": "EX0000000001",
       "commodity_fraction": 10000,
+      "commodity_fullname": "Example & Corp",
       "commodity_mnemonic": "EXMP",
       "commodity_namespace": "NASDAQ",
       "description": "",
@@ -41,7 +47,9 @@
     },
     {
       "account_type": "CASH",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -54,7 +62,9 @@
     },
     {
       "account_type": "BANK",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "Main checking",
@@ -67,7 +77,9 @@
     },
     {
       "account_type": "CASH",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "EUR",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -80,7 +92,9 @@
     },
     {
       "account_type": "BANK",
+      "commodity_cusip": null,
       "commodity_fraction": 1000,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -93,7 +107,9 @@
     },
     {
       "account_type": "ASSET",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -106,7 +122,9 @@
     },
     {
       "account_type": "EQUITY",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -119,7 +137,9 @@
     },
     {
       "account_type": "EQUITY",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -132,7 +152,9 @@
     },
     {
       "account_type": "EXPENSE",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -145,7 +167,9 @@
     },
     {
       "account_type": "EXPENSE",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -158,7 +182,9 @@
     },
     {
       "account_type": "EXPENSE",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -171,7 +197,9 @@
     },
     {
       "account_type": "EXPENSE",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -184,7 +212,9 @@
     },
     {
       "account_type": "INCOME",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -197,7 +227,9 @@
     },
     {
       "account_type": "EXPENSE",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -210,7 +242,9 @@
     },
     {
       "account_type": "EXPENSE",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -223,7 +257,9 @@
     },
     {
       "account_type": "INCOME",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -236,7 +272,9 @@
     },
     {
       "account_type": "INCOME",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -249,7 +287,9 @@
     },
     {
       "account_type": "LIABILITY",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -262,7 +302,9 @@
     },
     {
       "account_type": "LIABILITY",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -275,7 +317,9 @@
     },
     {
       "account_type": "CREDIT",
+      "commodity_cusip": null,
       "commodity_fraction": 100,
+      "commodity_fullname": "",
       "commodity_mnemonic": "USD",
       "commodity_namespace": "CURRENCY",
       "description": "",
@@ -295,6 +339,16 @@
     "transactions": 15
   },
   "format": "sqlite",
+  "prices": [
+    {
+      "commodity": "EXMP",
+      "currency": "USD",
+      "date": "2026-01-22",
+      "source": "user:price-editor",
+      "value_denom": 100,
+      "value_num": 10000
+    }
+  ],
   "root_guid": "a0000000000000000000000000000000",
   "skipped": [
     {
@@ -320,12 +374,6 @@
       "guid": "c0000000000000000000000000000003",
       "kind": "budget",
       "reason": "budgets are not imported"
-    },
-    {
-      "description": "1 price(s)",
-      "guid": null,
-      "kind": "price",
-      "reason": "prices are not imported"
     }
   ],
   "transactions": [
@@ -339,6 +387,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 100000,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000001",
           "value_cents": 100000
@@ -347,6 +397,8 @@
           "account_guid": "a0000000000000000000000000000013",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -100000,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000002",
           "value_cents": -100000
@@ -364,6 +416,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -4858,
           "reconcile_state": "y",
           "split_guid": "f0000000000000000000000000000003",
           "value_cents": -4858
@@ -372,6 +426,8 @@
           "account_guid": "a000000000000000000000000000000d",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 4858,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000004",
           "value_cents": 4858
@@ -389,6 +445,8 @@
           "account_guid": "a0000000000000000000000000000007",
           "action": "Charge",
           "memo": "Card charge",
+          "quantity_denom": 100,
+          "quantity_num": -15000,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000005",
           "value_cents": -15000
@@ -397,6 +455,8 @@
           "account_guid": "a000000000000000000000000000000e",
           "action": "",
           "memo": "Food",
+          "quantity_denom": 100,
+          "quantity_num": 12000,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000006",
           "value_cents": 12000
@@ -405,6 +465,8 @@
           "account_guid": "a000000000000000000000000000000d",
           "action": "Fee",
           "memo": "Late fee",
+          "quantity_denom": 100,
+          "quantity_num": 3000,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000007",
           "value_cents": 3000
@@ -422,6 +484,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -20000,
           "reconcile_state": "c",
           "split_guid": "f0000000000000000000000000000008",
           "value_cents": -20000
@@ -430,6 +494,8 @@
           "account_guid": "a0000000000000000000000000000004",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 20000,
           "reconcile_state": "c",
           "split_guid": "f0000000000000000000000000000009",
           "value_cents": 20000
@@ -447,6 +513,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 500000,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000000a",
           "value_cents": 500000
@@ -455,6 +523,8 @@
           "account_guid": "a000000000000000000000000000000a",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -500000,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000000b",
           "value_cents": -500000
@@ -472,6 +542,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -30000,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000000c",
           "value_cents": -30000
@@ -480,6 +552,8 @@
           "account_guid": "a0000000000000000000000000000008",
           "action": "",
           "memo": "Principal",
+          "quantity_denom": 100,
+          "quantity_num": 25000,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000000d",
           "value_cents": 25000
@@ -488,6 +562,8 @@
           "account_guid": "a000000000000000000000000000000f",
           "action": "",
           "memo": "Interest",
+          "quantity_denom": 100,
+          "quantity_num": 5000,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000000e",
           "value_cents": 5000
@@ -505,6 +581,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -50000,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000000f",
           "value_cents": -50000
@@ -513,6 +591,8 @@
           "account_guid": "a0000000000000000000000000000005",
           "action": "Buy",
           "memo": "Buy 5 units",
+          "quantity_denom": 10000,
+          "quantity_num": 50000,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000010",
           "value_cents": 50000
@@ -530,6 +610,8 @@
           "account_guid": "a0000000000000000000000000000014",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 2500,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000011",
           "value_cents": 2500
@@ -538,6 +620,8 @@
           "account_guid": "a0000000000000000000000000000013",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -2500,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000012",
           "value_cents": -2500
@@ -555,6 +639,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -1500,
           "reconcile_state": "f",
           "split_guid": "f0000000000000000000000000000015",
           "value_cents": -1500
@@ -563,6 +649,8 @@
           "account_guid": "a000000000000000000000000000000e",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 1500,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000016",
           "value_cents": 1500
@@ -580,6 +668,8 @@
           "account_guid": "a0000000000000000000000000000003",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -800,
           "reconcile_state": "v",
           "split_guid": "f0000000000000000000000000000017",
           "value_cents": -800
@@ -588,6 +678,8 @@
           "account_guid": "a000000000000000000000000000000e",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 800,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000018",
           "value_cents": 800
@@ -605,6 +697,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -999,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000019",
           "value_cents": -999
@@ -613,6 +707,8 @@
           "account_guid": "a0000000000000000000000000000010",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 999,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000001a",
           "value_cents": 999
@@ -630,6 +726,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -1067391,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000021",
           "value_cents": -1067391
@@ -638,6 +736,8 @@
           "account_guid": "a0000000000000000000000000000015",
           "action": "",
           "memo": "",
+          "quantity_denom": 1000,
+          "quantity_num": 10673910,
           "reconcile_state": "n",
           "split_guid": "f0000000000000000000000000000022",
           "value_cents": 1067391
@@ -655,6 +755,8 @@
           "account_guid": "a0000000000000000000000000000002",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -4567,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000001b",
           "value_cents": -4567
@@ -663,6 +765,8 @@
           "account_guid": "a000000000000000000000000000000d",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 4567,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000001c",
           "value_cents": 4567
@@ -680,6 +784,8 @@
           "account_guid": "a0000000000000000000000000000007",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -2345,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000001d",
           "value_cents": -2345
@@ -688,6 +794,8 @@
           "account_guid": "a000000000000000000000000000000e",
           "action": "",
           "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 2345,
           "reconcile_state": "n",
           "split_guid": "f000000000000000000000000000001e",
           "value_cents": 2345
