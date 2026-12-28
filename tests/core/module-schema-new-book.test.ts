@@ -375,7 +375,7 @@ describe("the baseline generator", () => {
     return dir;
   }
 
-  it("reproduces every committed baseline byte for byte from migrations 0001-0048", async () => {
+  it("reproduces every committed baseline byte for byte from migrations 0001-0049", async () => {
     const g = await load();
     expect(g.checkBaselines()).toEqual([]);
     const generated = g.generate();

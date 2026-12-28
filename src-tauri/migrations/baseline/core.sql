@@ -1,5 +1,5 @@
--- Core schema baseline: a new book starts here (user_version 48). Module tables live in modules/<id>/.
--- generated from migrations 0001-0048; do not edit; new changes go in a new numbered file.
+-- Core schema baseline: a new book starts here (user_version 49). Module tables live in modules/<id>/.
+-- generated from migrations 0001-0049; do not edit; new changes go in a new numbered file.
 
 CREATE TABLE recurring_bills (
     id INTEGER PRIMARY KEY,
@@ -552,6 +552,22 @@ CREATE TABLE recurring_bill_payment_links (
     recurring_bill_id INTEGER NOT NULL REFERENCES recurring_bills(id) ON DELETE CASCADE,
     period TEXT NOT NULL CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE gnucash_pushes (
+    id INTEGER PRIMARY KEY,
+    book_path_hash TEXT NOT NULL,
+    pushed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    backup_path TEXT NOT NULL,
+    transaction_count INTEGER NOT NULL
+);
+
+CREATE TABLE gnucash_push_links (
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+    push_id INTEGER NOT NULL REFERENCES gnucash_pushes(id) ON DELETE CASCADE,
+    txn_guid TEXT NOT NULL UNIQUE CHECK (length(txn_guid) = 32),
+    -- Hash of date, splits and amounts at push time (detects "changed since push").
+    content_hash TEXT NOT NULL
 );
 
 CREATE INDEX idx_recurring_bills_payee_id ON recurring_bills (payee_id);

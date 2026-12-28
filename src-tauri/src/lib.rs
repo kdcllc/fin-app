@@ -13,6 +13,7 @@ mod db;
 mod export_file;
 mod gnucash_book;
 mod gnucash_reader;
+mod gnucash_writer;
 mod gnucash_xml;
 mod hardware;
 mod import_archive;
@@ -277,6 +278,7 @@ pub fn run() {
             gnucash_reader::gnucash_list_accounts,
             gnucash_reader::gnucash_list_transactions,
             gnucash_book::gnucash_read_book,
+            gnucash_writer::gnucash_push_transactions,
             statement_file::read_statement_file,
             pdf::pdf_extract_text,
             pdf::pdf_render_page,
