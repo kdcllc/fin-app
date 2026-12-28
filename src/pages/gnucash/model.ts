@@ -10,7 +10,7 @@ import {
 } from "../../core";
 import { formatCents } from "../../ui-format";
 
-export type GnuCashTab = "link" | "mapping" | "import" | "full-import";
+export type GnuCashTab = "link" | "mapping" | "push" | "import" | "full-import";
 export type ImportStep = "setup" | "review" | "done";
 export type OverlapChoice = "link" | "import";
 export type FullPlanAccount = FullImportPlan["accounts"][number];
@@ -18,6 +18,7 @@ export type FullPlanAccount = FullImportPlan["accounts"][number];
 export const TABS: { id: GnuCashTab; label: string }[] = [
   { id: "link", label: "Link book" },
   { id: "mapping", label: "Account mapping" },
+  { id: "push", label: "Push" },
   { id: "import", label: "Import" },
   { id: "full-import", label: "Full import" },
 ];

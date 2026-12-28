@@ -201,12 +201,13 @@ describe("GnuCash setup section and import panel", () => {
     expect(await screen.findByRole("button", { name: "Plan import" })).toBeTruthy();
   });
 
-  it("setup has exactly the Link book and Account mapping tabs; the panel offers two imports", async () => {
+  it("setup has exactly the Link book, Account mapping and Push tabs; the panel offers two imports", async () => {
     await renderPage();
 
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Link book",
       "Account mapping",
+      "Push",
     ]);
     expect(screen.queryByRole("tab", { name: "Export" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Reconcile" })).toBeNull();

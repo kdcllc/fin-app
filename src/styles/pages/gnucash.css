@@ -87,3 +87,18 @@
 .gnucash-import-panel .ui-empty-state__description {
   max-inline-size: 70ch;
 }
+
+.gnucash-push-from {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gnucash-push-chip {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--color-border);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
