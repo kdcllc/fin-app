@@ -1,0 +1,8 @@
+Trade Date,Action,Symbol,Description,Quantity,Price,Fees,Amount,Transaction ID,Note
+2024-03-01,YOU BOUGHT,EXA,Example Alpha Corp,10,25.50,1.00,"$256.00",A-1001,first
+2024-03-05,Sold,EXA,Example Alpha Corp,4,27.00,0.50,"107.50",A-1002,
+2024-03-10,Dividend,EXA,Example Alpha Corp,,,,"$3.20",A-1003,
+2024-03-12,Reinvestment,EXA,Example Alpha Corp,0.1234,26.00,,"3.20",A-1004,
+2024-03-15,Deposit,,Cash transfer,,,,"500.00",A-1005,
+2024-03-20,Margin Interest Adj,,Odd item,,,,"1.00",A-1006,
+Total,,,,,,,"868.40",,

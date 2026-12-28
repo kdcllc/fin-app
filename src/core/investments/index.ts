@@ -160,13 +160,25 @@ export type {
 } from "./import-engine";
 export { isInvestmentOfx, parseInvestmentOfx } from "./import-ofx";
 export {
+  INVESTMENT_CSV_ACTIONS,
+  INVESTMENT_CSV_COLUMN_FIELDS,
+  INVESTMENT_CSV_DATE_FORMATS,
+  guessInvestmentAction,
   guessInvestmentCsvMapping,
   investmentCsvHeaderSignature,
   loadInvestmentCsvMapping,
+  normalizeActionWord,
   parseInvestmentCsv,
+  parseInvestmentRows,
   saveInvestmentCsvMapping,
 } from "./import-csv";
-export type { InvestmentCsvMapping } from "./import-csv";
+export type {
+  InvestmentCsvAction,
+  InvestmentCsvColumns,
+  InvestmentCsvDateFormat,
+  InvestmentCsvMapping,
+  InvestmentCsvNumberStyle,
+} from "./import-csv";
 export { gnucashInvestmentFiles } from "./import-gnucash";
 export type { LotsRepo } from "./repositories/lots";
 // Retirement (migration 0037): limits, tags, settings.
