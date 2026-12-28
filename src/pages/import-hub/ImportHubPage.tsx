@@ -3,8 +3,16 @@
  * **Not right?**, one step bar, the matching importer running embedded, and the statement import
  * history with Undo at the bottom. The importers keep their own review and checks.
  */
-import { useCallback, useEffect, useId, useRef, useState, type ComponentProps } from "react";
-import { IMPORT_KIND_LABELS, type Database, type ImportKind, type Repositories } from "../../core";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
+import { type Database, type ImportKind, type Repositories } from "../../core";
 import {
   ActionReason,
   Button,
@@ -15,7 +23,10 @@ import {
   Spinner,
 } from "../../components";
 import { HelpLink } from "../../help";
-import type { OpenPage } from "../../modules/types";
+import { BUILT_IN_MODULES } from "../../modules/built-in";
+import { importers as moduleImportersOf, installedOnly } from "../../modules/registry";
+import type { ModuleImporter, OpenPage } from "../../modules/types";
+import { useInstalledModules } from "../../modules/use-installed-modules";
 import { ImportPage } from "../ImportPage";
 import { QuickBooksPage } from "../QuickBooksPage";
 import { StatementsPage } from "../StatementsPage";
@@ -36,6 +47,8 @@ export interface ImportHubPageProps extends ImportHubDeps {
   onOpenPage?: OpenPage;
   /** False while the page is kept mounted but hidden. */
   active?: boolean;
+  /** Importers of the installed modules; default: the built-in modules installed in this book. */
+  moduleImporters?: readonly ModuleImporter[];
   /** Extra props for the embedded statement importer (tests). */
   statementsProps?: PassThrough<ComponentProps<typeof StatementsPage>>;
   /** Extra props for the embedded Excel workbook importer (tests). */
@@ -58,11 +71,17 @@ export function ImportHubPage({
   active = true,
   pickPaths,
   sniff,
+  moduleImporters,
   statementsProps,
   workbookProps,
   quickbooksProps,
 }: ImportHubPageProps) {
-  const hub = useImportHub({ pickPaths, sniff });
+  const { installedIds } = useInstalledModules(repos);
+  const importers = useMemo(
+    () => moduleImporters ?? moduleImportersOf(installedOnly(BUILT_IN_MODULES, installedIds)),
+    [moduleImporters, installedIds],
+  );
+  const hub = useImportHub({ pickPaths, sniff, detectors: importers });
   const { setImporterBusy, refreshHistory } = hub;
   const reasonId = useId();
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -92,7 +111,8 @@ export function ImportHubPage({
   const describedBy = lockReason !== null ? reasonId : undefined;
   const detection = hub.detection;
   const problem = detection?.problem ?? null;
-  const alternatives = detection === null ? [] : otherKinds(detection, hub.kind);
+  const moduleLabel = importers.find((m) => m.id === hub.moduleId)?.label ?? null;
+  const alternatives = detection === null ? [] : otherKinds(detection, hub.kind, hub.moduleId);
 
   const embedded: EmbeddedImporterProps = {
     paths: hub.paths,
@@ -103,6 +123,20 @@ export function ImportHubPage({
 
   function renderImporter(kind: ImportKind) {
     switch (kind) {
+      case "module": {
+        const importer = importers.find((m) => m.id === hub.moduleId);
+        if (importer === undefined) return null;
+        const Review = importer.Review;
+        return (
+          <Review
+            repos={repos}
+            paths={hub.paths}
+            onStage={hub.handleStage}
+            onDone={() => hub.handleStage("done")}
+            onOpenPage={(id) => onOpenPage?.(id)}
+          />
+        );
+      }
       case "statement":
         return (
           <StatementsPage
@@ -142,9 +176,9 @@ export function ImportHubPage({
       <OverflowMenu
         label="Not right?"
         className="import-hub__not-right"
-        items={alternatives.map((kind) => ({
-          label: IMPORT_KIND_LABELS[kind],
-          onSelect: () => hub.chooseKind(kind),
+        items={alternatives.map((choice) => ({
+          label: choice.label,
+          onSelect: () => hub.chooseKind(choice.kind, choice.moduleId),
         }))}
       />
     );
@@ -170,7 +204,9 @@ export function ImportHubPage({
         ) : (
           <div className="import-hub__found">
             {hub.kind !== null && detection !== null && problem === null && (
-              <p className="import-hub__line">{detectionLine(hub.kind, hub.paths, detection)}</p>
+              <p className="import-hub__line">
+                {detectionLine(hub.kind, hub.paths, detection, moduleLabel)}
+              </p>
             )}
             <div className="import-hub__actions">
               {notRight}

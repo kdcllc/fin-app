@@ -4,6 +4,7 @@ import {
   detectImportKind,
   IMPORT_KIND_LABELS,
   IMPORT_PICKER_EXTENSIONS,
+  type ImportDetector,
   type ImportFileSniff,
 } from "../../src/core/import-detect";
 
@@ -18,7 +19,7 @@ function sniff(
   quickbooksDetected: ImportFileSniff["quickbooksDetected"] = null,
   headBytes: Uint8Array | null = ascii("sample-bytes"),
 ): ImportFileSniff {
-  return { name, headBytes, quickbooksDetected };
+  return { name, headBytes, quickbooksDetected, textHead: null };
 }
 
 const UNSUPPORTED_TAIL =
@@ -47,6 +48,7 @@ describe("import-detect constants", () => {
       bills_workbook: "Excel bills workbook",
       quickbooks: "QuickBooks export",
       gnucash_book: "GnuCash book",
+      module: "Module import",
     });
   });
 });
@@ -62,6 +64,7 @@ describe("detectImportKind", () => {
       alternatives: [],
       formatLabel,
       reason: null,
+      moduleImporterId: null,
     });
   });
 
@@ -71,6 +74,7 @@ describe("detectImportKind", () => {
       alternatives: [],
       formatLabel: "IIF",
       reason: null,
+      moduleImporterId: null,
     });
   });
 
@@ -82,6 +86,7 @@ describe("detectImportKind", () => {
         alternatives: ["statement"],
         formatLabel: "CSV",
         reason: null,
+        moduleImporterId: null,
       });
     },
   );
@@ -94,6 +99,7 @@ describe("detectImportKind", () => {
         alternatives: ["quickbooks"],
         formatLabel: "CSV",
         reason: null,
+        moduleImporterId: null,
       });
     },
   );
@@ -106,6 +112,7 @@ describe("detectImportKind", () => {
         alternatives: ["bills_workbook"],
         formatLabel: "Excel workbook",
         reason: null,
+        moduleImporterId: null,
       });
     },
   );
@@ -118,6 +125,7 @@ describe("detectImportKind", () => {
         alternatives: ["quickbooks"],
         formatLabel: "Excel workbook",
         reason: null,
+        moduleImporterId: null,
       });
     },
   );
@@ -130,6 +138,7 @@ describe("detectImportKind", () => {
         alternatives: [],
         formatLabel: "GnuCash book (SQLite)",
         reason: null,
+        moduleImporterId: null,
       });
     },
   );
@@ -162,6 +171,7 @@ describe("detectImportKind", () => {
         alternatives: [],
         formatLabel: "GnuCash book",
         reason: null,
+        moduleImporterId: null,
       });
     }
   });
@@ -189,6 +199,7 @@ describe("detectImportKind", () => {
       alternatives: [],
       formatLabel: "TXT",
       reason: `fin-app can't import .txt files. ${UNSUPPORTED_TAIL}`,
+      moduleImporterId: null,
     });
   });
 
@@ -240,7 +251,16 @@ describe("detectImportBatch", () => {
     const batch = detectImportBatch([sniff("sample-statement.pdf")]);
     expect(batch).toEqual({
       kind: "statement",
-      files: [{ kind: "statement", alternatives: [], formatLabel: "PDF", reason: null }],
+      moduleImporterId: null,
+      files: [
+        {
+          kind: "statement",
+          alternatives: [],
+          formatLabel: "PDF",
+          reason: null,
+          moduleImporterId: null,
+        },
+      ],
       problem: null,
     });
   });
@@ -286,5 +306,66 @@ describe("detectImportBatch", () => {
     const batch = detectImportBatch([sniff("sample-one.pdf"), sniff("sample-two.pdf")]);
     expect(batch.kind).toBeNull();
     expect(batch.problem).toBe(MIXED);
+  });
+});
+
+describe("module detectors", () => {
+  const primary: ImportDetector = {
+    id: "sample-mod",
+    label: "Sample module",
+    detect: (s) => (s.textHead?.includes("<SAMPLETAG>") ? "primary" : null),
+  };
+  const alt: ImportDetector = {
+    id: "alt-mod",
+    label: "Alt module",
+    detect: (s) => (s.name.endsWith(".gnucash") ? "alternative" : null),
+  };
+  const withText = (name: string, textHead: string | null): ImportFileSniff => ({
+    ...sniff(name),
+    textHead,
+  });
+
+  it("is exactly the core answer with no detectors (regression)", () => {
+    const s = withText("a.ofx", "<SAMPLETAG>");
+    expect(detectImportKind(s)).toEqual(detectImportKind(s, []));
+    expect(detectImportKind(s).kind).toBe("statement");
+    expect(detectImportKind(s).moduleImporterId).toBeNull();
+  });
+
+  it("a primary answer wins and the core kind becomes an alternative", () => {
+    const d = detectImportKind(withText("a.ofx", "<SAMPLETAG>"), [primary]);
+    expect(d.kind).toBe("module");
+    expect(d.moduleImporterId).toBe("sample-mod");
+    expect(d.alternatives).toEqual(["statement"]);
+    expect(d.reason).toBeNull();
+  });
+
+  it("no answer leaves the core detection", () => {
+    expect(detectImportKind(withText("a.ofx", "plain"), [primary]).kind).toBe("statement");
+  });
+
+  it("an alternative answer is offered, with its label, and the core kind stays", () => {
+    const d = detectImportKind(sniff("a.gnucash", null, SQLITE_HEAD), [alt]);
+    expect(d.kind).toBe("gnucash_book");
+    expect(d.alternatives).toEqual(["module"]);
+    expect(d.moduleAlternatives).toEqual([{ id: "alt-mod", label: "Alt module" }]);
+    expect(d.moduleImporterId).toBeNull();
+  });
+
+  it("a single-file batch carries the module importer id", () => {
+    const b = detectImportBatch([withText("a.ofx", "<SAMPLETAG>")], [primary]);
+    expect(b.kind).toBe("module");
+    expect(b.moduleImporterId).toBe("sample-mod");
+  });
+
+  it("a throwing detector is ignored", () => {
+    const bad: ImportDetector = {
+      id: "bad",
+      label: "Bad",
+      detect: () => {
+        throw new Error("sample failure");
+      },
+    };
+    expect(detectImportKind(withText("a.ofx", null), [bad]).kind).toBe("statement");
   });
 });

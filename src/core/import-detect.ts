@@ -5,7 +5,13 @@
  */
 
 /** The importers the Import page can run. */
-export type ImportKind = "statement" | "bills_workbook" | "quickbooks" | "gnucash_book";
+export type ImportKind =
+  | "statement"
+  | "bills_workbook"
+  | "quickbooks"
+  | "gnucash_book"
+  /** A file an installed module's importer claims; see `ImportDetection.moduleImporterId`. */
+  | "module";
 
 /** The stage an embedded importer reports to the Import page's step bar. */
 export type ImportStage = "choose" | "check" | "review" | "done";
@@ -31,6 +37,7 @@ export const IMPORT_KIND_LABELS: Record<ImportKind, string> = {
   bills_workbook: "Excel bills workbook",
   quickbooks: "QuickBooks export",
   gnucash_book: "GnuCash book",
+  module: "Module import",
 };
 
 /** What the caller read from one chosen file. */
@@ -41,6 +48,28 @@ export interface ImportFileSniff {
   headBytes: Uint8Array | null;
   /** QuickBooks parser result for csv/xlsx/iif files; null for other kinds or a failed read. */
   quickbooksDetected: "iif" | "account_list" | "journal" | "unrecognized" | null;
+  /**
+   * The first 256 KB decoded as text for ofx, qfx, csv, xml and GnuCash XML files; null for
+   * binary and SQLite files, or when the file could not be read.
+   */
+  textHead: string | null;
+}
+
+/**
+ * An installed module's import detector. Pure. A "primary" answer wins over the core kind
+ * (which becomes an alternative under **Not right?**); an "alternative" answer is offered there.
+ */
+export interface ImportDetector {
+  id: string;
+  /** Plain-English name shown for this importer. */
+  label: string;
+  detect(sniff: ImportFileSniff): "primary" | "alternative" | null;
+}
+
+/** A module importer offered for a file. */
+export interface ImportModuleChoice {
+  id: string;
+  label: string;
 }
 
 /** Which importer fits one file. */
@@ -53,11 +82,17 @@ export interface ImportDetection {
   formatLabel: string;
   /** One plain sentence explaining a null `kind`; null otherwise. */
   reason: string | null;
+  /** The module importer in use when `kind` is "module"; null otherwise. */
+  moduleImporterId: string | null;
+  /** Module importers offered under **Not right?** (`alternatives` then includes "module"). */
+  moduleAlternatives?: ImportModuleChoice[];
 }
 
 /** Which importer fits a set of files picked together. */
 export interface ImportBatchDetection {
   kind: ImportKind | null;
+  /** The module importer in use when `kind` is "module"; null otherwise. */
+  moduleImporterId: string | null;
   files: ImportDetection[];
   /** One plain sentence when the set cannot be imported as picked; null otherwise. */
   problem: string | null;
@@ -103,11 +138,10 @@ function supported(
   formatLabel: string,
   alternatives: ImportKind[] = [],
 ): ImportDetection {
-  return { kind, alternatives, formatLabel, reason: null };
+  return { kind, alternatives, formatLabel, reason: null, moduleImporterId: null };
 }
 
-/** Decide which importer fits one file, by lower-cased extension and then content. */
-export function detectImportKind(sniff: ImportFileSniff): ImportDetection {
+function coreDetection(sniff: ImportFileSniff): ImportDetection {
   const ext = extensionOf(sniff.name);
   switch (ext) {
     case "pdf":
@@ -129,6 +163,7 @@ export function detectImportKind(sniff: ImportFileSniff): ImportDetection {
   return {
     kind: null,
     alternatives: [],
+    moduleImporterId: null,
     formatLabel: ext === "" ? "Unknown" : ext.toUpperCase(),
     reason:
       ext === ""
@@ -137,19 +172,71 @@ export function detectImportKind(sniff: ImportFileSniff): ImportDetection {
   };
 }
 
+function answerOf(
+  detector: ImportDetector,
+  sniff: ImportFileSniff,
+): "primary" | "alternative" | null {
+  try {
+    return detector.detect(sniff);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Decide which importer fits one file, by lower-cased extension and then content. `detectors` are
+ * the installed modules' importers; with none, the answer is the core one.
+ */
+export function detectImportKind(
+  sniff: ImportFileSniff,
+  detectors: readonly ImportDetector[] = [],
+): ImportDetection {
+  const core = coreDetection(sniff);
+  if (detectors.length === 0) return core;
+  const answers = detectors.map((d) => ({ d, answer: answerOf(d, sniff) }));
+  const primary = answers.find((a) => a.answer === "primary")?.d ?? null;
+  const offered: ImportModuleChoice[] = answers
+    .filter((a) => a.answer !== null && a.d !== primary)
+    .map((a) => ({ id: a.d.id, label: a.d.label }));
+  if (primary === null && offered.length === 0) return core;
+  const alternatives: ImportKind[] = [
+    ...(primary !== null && core.kind !== null ? [core.kind] : []),
+    ...core.alternatives,
+    ...(offered.length > 0 ? (["module"] as const) : []),
+  ];
+  return {
+    kind: primary !== null ? "module" : core.kind,
+    alternatives,
+    formatLabel: core.formatLabel,
+    reason: primary !== null ? null : core.reason,
+    moduleImporterId: primary?.id ?? null,
+    ...(offered.length > 0 ? { moduleAlternatives: offered } : {}),
+  };
+}
+
 /**
  * Decide which importer fits a set of files picked together. One file: that file's
  * detection. Several files: QuickBooks when every file is, or could be, a QuickBooks
  * export; any other mix asks the user to choose one file at a time.
  */
-export function detectImportBatch(sniffs: ImportFileSniff[]): ImportBatchDetection {
-  const files = sniffs.map(detectImportKind);
-  if (files.length === 0) return { kind: null, files, problem: NO_FILES };
-  if (files.length === 1) return { kind: files[0].kind, files, problem: files[0].reason };
+export function detectImportBatch(
+  sniffs: ImportFileSniff[],
+  detectors: readonly ImportDetector[] = [],
+): ImportBatchDetection {
+  const files = sniffs.map((sniff) => detectImportKind(sniff, detectors));
+  if (files.length === 0) return { kind: null, moduleImporterId: null, files, problem: NO_FILES };
+  if (files.length === 1) {
+    return {
+      kind: files[0].kind,
+      moduleImporterId: files[0].moduleImporterId,
+      files,
+      problem: files[0].reason,
+    };
+  }
   const allQuickbooks = files.every(
     (f) => f.kind === "quickbooks" || f.alternatives.includes("quickbooks"),
   );
   return allQuickbooks
-    ? { kind: "quickbooks", files, problem: null }
-    : { kind: null, files, problem: MIXED_FILES };
+    ? { kind: "quickbooks", moduleImporterId: null, files, problem: null }
+    : { kind: null, moduleImporterId: null, files, problem: MIXED_FILES };
 }

@@ -19,6 +19,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
           "An Excel workbook of bills, one sheet per year: use **Import**.",
           "Files exported from QuickBooks: use **Import**. Pick all of them together.",
           "A GnuCash book: use **Import**. Linking the book and matching its accounts are in Settings, on the **GnuCash** tab.",
+          "A brokerage OFX or CSV file, or the investments of a GnuCash book: use **Import**. Investment files are detected when the Investments module is installed (see Investments).",
           "Past invoices or an invoice tracker workbook: use **Invoices**, then **Import past invoices (xlsx)** or **Import tracker…**. This needs the Business module.",
         ],
       },
@@ -89,7 +90,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       { kind: "heading", text: "Limits" },
       {
         kind: "text",
-        text: "Only statements in US dollars are imported. OFX, QFX and CSV files can be up to 10 MB. A PDF can be up to 25 MB and 60 pages. Investment statements are not imported.",
+        text: "Only statements in US dollars are imported. OFX, QFX and CSV files can be up to 10 MB. A PDF can be up to 25 MB and 60 pages. An investment statement is imported with Investments, when that module is installed.",
       },
       { kind: "heading", text: "After the import" },
       {

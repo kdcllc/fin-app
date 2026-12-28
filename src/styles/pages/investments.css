@@ -295,3 +295,43 @@
   align-items: center;
   gap: var(--space-3);
 }
+
+/* Investment import review (Import page). */
+.investment-import {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.investment-import__basis-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.investment-import__chip {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 4px);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+.investment-import__chip--attention {
+  border-color: var(--color-warning, currentColor);
+  font-weight: 600;
+}
+
+.investment-import__chip--unsupported {
+  border-style: dashed;
+}
+
+.investment-import__chip--duplicate,
+.investment-import__chip--skipped {
+  opacity: 0.75;
+}

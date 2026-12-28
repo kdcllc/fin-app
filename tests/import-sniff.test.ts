@@ -154,6 +154,7 @@ describe("sniffImportFile", () => {
       name: "/samples/sample.csv",
       headBytes: null,
       quickbooksDetected: null,
+      textHead: null,
     });
   });
 
@@ -175,5 +176,35 @@ describe("sniffImportFile", () => {
     const result = await sniffImportFile("/samples/sample.xlsx", deps);
     expect(result.headBytes).toEqual(bytesOf(8));
     expect(result.quickbooksDetected).toBeNull();
+  });
+
+  it("decodes the head of text files into textHead and leaves binary files null", async () => {
+    const text = new TextEncoder().encode("<OFX><INVSTMTRS>sample</INVSTMTRS></OFX>");
+    const read = (bytes: Uint8Array) => ({
+      readBytes: vi.fn(() => Promise.resolve(bytes)),
+      readQuickbooks: vi.fn(() => Promise.reject(new Error("unused"))),
+    });
+    const ofx = await sniffImportFile("/samples/sample.ofx", read(text));
+    expect(ofx.textHead).toBe("<OFX><INVSTMTRS>sample</INVSTMTRS></OFX>");
+    const csv = await sniffImportFile("/samples/sample.csv", read(text));
+    expect(csv.textHead).toContain("INVSTMTRS");
+    const sqlite = new TextEncoder().encode("SQLite format 3\0sample");
+    expect((await sniffImportFile("/samples/sample.sqlite", read(sqlite))).textHead).toBeNull();
+    expect((await sniffImportFile("/samples/sample.gnucash", read(sqlite))).textHead).toBeNull();
+    const xml = new TextEncoder().encode("<?xml version='1.0'?><gnc-v2/>");
+    expect((await sniffImportFile("/samples/sample.gnucash", read(xml))).textHead).toContain(
+      "gnc-v2",
+    );
+    expect((await sniffImportFile("/samples/sample.pdf", read(text))).textHead).toBeNull();
+  });
+
+  it("keeps only the first 256 KB in textHead", async () => {
+    const big = new TextEncoder().encode("a".repeat(300 * 1024));
+    const deps = {
+      readBytes: vi.fn(() => Promise.resolve(big)),
+      readQuickbooks: vi.fn(() => Promise.reject(new Error("unused"))),
+    };
+    const result = await sniffImportFile("/samples/sample.ofx", deps);
+    expect(result.textHead?.length).toBe(256 * 1024);
   });
 });

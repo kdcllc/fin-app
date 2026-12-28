@@ -15,6 +15,7 @@ import {
   type ImportFileSniff,
   type Repositories,
 } from "../src/core";
+import type { ModuleImporter } from "../src/modules/types";
 import type { EmbeddedImporterProps } from "../src/pages/import-hub/embedded";
 
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
@@ -78,12 +79,12 @@ const SQLITE_HEAD = new TextEncoder().encode("SQLite format 3\0invented");
 /** Invented sniff results by file name. */
 async function fakeSniff(path: string): Promise<ImportFileSniff> {
   if (path.endsWith(".gnucash")) {
-    return { name: path, headBytes: SQLITE_HEAD, quickbooksDetected: null };
+    return { name: path, headBytes: SQLITE_HEAD, quickbooksDetected: null, textHead: null };
   }
   if (path.endsWith("journal.csv")) {
-    return { name: path, headBytes: null, quickbooksDetected: "journal" };
+    return { name: path, headBytes: null, quickbooksDetected: "journal", textHead: null };
   }
-  return { name: path, headBytes: null, quickbooksDetected: null };
+  return { name: path, headBytes: null, quickbooksDetected: null, textHead: null };
 }
 
 beforeEach(() => {
@@ -326,6 +327,71 @@ describe("Import page", () => {
     await user.click(screen.getByRole("button", { name: "Choose file" }));
     await screen.findByText("Bank statement · PDF · march.pdf");
     expect(seen.props.Statement.readFile).toBe(readFile);
+  });
+});
+
+describe("module importers on the Import page", () => {
+  const sample: ModuleImporter = {
+    id: "sample-mod",
+    label: "Sample module",
+    detect: (s) =>
+      s.name.endsWith("sample.ofx")
+        ? "primary"
+        : s.name.endsWith(".gnucash")
+          ? "alternative"
+          : null,
+    Review: (props) => (
+      <section aria-label="Sample review">
+        <p>{`reads ${props.paths.join(", ")}`}</p>
+        <button type="button" onClick={() => props.onStage("review")}>
+          Module to review
+        </button>
+        <button type="button" onClick={() => props.onDone("done")}>
+          Module done
+        </button>
+        <button type="button" onClick={() => props.onOpenPage("sample-page")}>
+          Module open page
+        </button>
+      </section>
+    ),
+  };
+
+  it("a primary module importer is the detected kind and the core kind moves under Not right?", async () => {
+    const onOpenPage = vi.fn();
+    const { user } = renderHub([["/samples/sample.ofx"]], {
+      moduleImporters: [sample],
+      onOpenPage,
+    });
+    await user.click(screen.getByRole("button", { name: "Choose file" }));
+    await screen.findByText("Sample module · OFX · sample.ofx");
+    expect(screen.getByRole("region", { name: "Sample review" })).toBeTruthy();
+    expect(currentStep()).toBe("2Check");
+    await user.click(screen.getByRole("button", { name: "Module to review" }));
+    expect(currentStep()).toBe("3Review");
+    await user.click(screen.getByRole("button", { name: "Module open page" }));
+    expect(onOpenPage).toHaveBeenCalledWith("sample-page");
+    await user.click(screen.getByRole("button", { name: "Module done" }));
+    expect(currentStep()).toBe("4Done");
+    await user.click(screen.getByRole("button", { name: "Not right?" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Bank statement" }));
+    expect(await screen.findByRole("region", { name: "Statement importer" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Sample review" })).toBeNull();
+  });
+
+  it("an alternative module importer is offered under Not right? by its own label", async () => {
+    const { user } = renderHub([["/samples/book.gnucash"]], { moduleImporters: [sample] });
+    await user.click(screen.getByRole("button", { name: "Choose file" }));
+    await screen.findByRole("region", { name: "GnuCash importer" });
+    await user.click(screen.getByRole("button", { name: "Not right?" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sample module" }));
+    expect(await screen.findByRole("region", { name: "Sample review" })).toBeTruthy();
+  });
+
+  it("with no module importers a file the module would claim is a plain statement", async () => {
+    const { user } = renderHub([["/samples/sample.ofx"]], { moduleImporters: [] });
+    await user.click(screen.getByRole("button", { name: "Choose file" }));
+    await screen.findByText("Bank statement · OFX · sample.ofx");
+    expect(screen.queryByRole("region", { name: "Sample review" })).toBeNull();
   });
 });
 
