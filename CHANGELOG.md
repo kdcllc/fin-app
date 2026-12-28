@@ -12,7 +12,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
   - **Net worth** shows assets, liabilities and net worth for each month over 12, 24 or 60 months.
   - **Allocation** splits the value on a date by asset type and by tax treatment, with percents.
   - **Performance** shows the annualized return (XIRR) for each brokerage and for all of them, for the year to date, 12 months, 3 years or since the first deposit. A period under 30 days from the first flow shows a reason instead of a rate.
-  - A holding with no price on the date is valued at its last older price and listed as **price from <date>**, or at cost and listed as **no price, at cost**.
+  - A holding with no price on the date is valued at its last older price and listed as `price from <date>`, or at cost and listed as **no price, at cost**.
 - **Help.** The Investments help has a new section, Investment reports.
 
 ### Notes

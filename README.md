@@ -625,7 +625,12 @@ The rest of this section describes every page in detail.
   mapping is saved for the next file with the same columns) or the investment accounts of a GnuCash book open in one
   review on the Import page. Securities are matched by CUSIP or ticker and new ones are created
   only when you click **Import**; trades already in the book are skipped, also when the same
-  trade comes from another file type; a sale with no purchase history waits for an opening position (or is skipped); cash moves and bank-side cash ask for an account; anything not imported is listed. fin-app keeps records and does not give
+  trade comes from another file type; a sale with no purchase history waits for an opening position (or is skipped); cash moves and bank-side cash ask for an account; anything not imported is listed. **Investment reports** (from 0.55.0): capital gains
+  by tax year (lot by lot, short and long term, retirement apart, CSV in Form 8949 column
+  order), net worth by month (investments at market value), allocation at a date by asset type
+  and tax treatment, and each brokerage's money-weighted annual return (XIRR); a holding with no
+  price on the date uses its latest earlier price ("`price from <date>`") or its cost ("`no price, at
+cost`"); each report exports to CSV. fin-app keeps records and does not give
   tax or investment advice.
 - **Data brokers** — an optional module (from 0.38.0): a **Privacy** sidebar group (Family,
   Brokers, Letters, Replies, Sightings) shown while the module is installed on **Settings → Modules**; add the first member from **Privacy settings** → **Open Family**. **Family** adds, edits and archives each person with a consent
