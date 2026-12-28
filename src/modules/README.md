@@ -7,7 +7,7 @@ shell. Business (invoices, estimates, customers), Investments and Data brokers (
 asking data brokers to remove a household's listings, their replies and follow-ups,
 optional sightings and an import from data-broker-removal) are installable. Bills (the
 Insurance page, the Bills due card and the bill and policy chat tools) and Receipts have
-no `install` block: they are always installed and not listed on the Modules screen.
+no `install` block: they are always installed and not listed on the Modules screen. The ledger assistant (`ledger-assistant`) has no `install` block either: it has no pages and only adds the chat actions that create accounts and add transactions.
 
 ## What a module is, and is not
 

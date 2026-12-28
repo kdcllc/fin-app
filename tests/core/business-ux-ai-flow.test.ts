@@ -23,7 +23,10 @@ import {
   createBusinessToolCatalog,
 } from "../../src/core/business/agent-business-tools";
 import { runAgentTurn, type AgentEvent, type AgentLoopDeps } from "../../src/core/agent-loop";
-import type { BusinessAction, BusinessActionOutcome } from "../../src/core/business/business-action-types";
+import type {
+  BusinessAction,
+  BusinessActionOutcome,
+} from "../../src/core/business/business-action-types";
 import { executeBusinessAction } from "../../src/core/business/business-actions";
 import type {
   LlmChatRequest,

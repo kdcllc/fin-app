@@ -494,6 +494,10 @@ pub struct OutlookMessage {
 #[serde(rename_all = "camelCase")]
 pub struct SendOutcome {
     pub internet_message_id: Option<String>,
+    /// The Outlook conversation id of the Sent Items copy, when Graph reported one. Left out of
+    /// the JSON when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
 }
 
 fn valid_address(a: &str) -> bool {
@@ -722,9 +726,11 @@ struct SentCopy {
     subject: Option<String>,
     #[serde(default)]
     sent_date_time: Option<String>,
+    #[serde(default)]
+    conversation_id: Option<String>,
 }
 
-/// The Message-ID of the newest Sent Items copy whose subject carries `[ref <token>]` and that
+/// The Message-ID and conversation id of the newest Sent Items copy whose subject carries `[ref <token>]` and that
 /// was sent at or after `started` (`YYYY-MM-DDTHH:MM:SS`, UTC). Graph does not return
 /// `internetMessageHeaders` for Sent Items, so the subject token is the key. Any failure, token,
 /// consent or transport, means `None`: the send already succeeded and nothing is prompted.
@@ -734,18 +740,24 @@ async fn find_sent_copy(
     connection_id: &str,
     token: &str,
     started: &str,
-) -> Option<String> {
+) -> SendOutcome {
+    let none = SendOutcome::default();
     let needle = format!("[ref {}]", token.to_ascii_lowercase());
-    let access = access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true)
-        .await
-        .ok()?;
-    let mut url = url::Url::parse(&format!(
+    let Ok(access) = access_token_for(env, client_id, connection_id, auth::READ_SCOPES, true).await
+    else {
+        return none;
+    };
+    let Ok(mut url) = url::Url::parse(&format!(
         "{}/me/mailFolders/sentitems/messages",
         env.endpoints.graph
-    ))
-    .ok()?;
+    )) else {
+        return none;
+    };
     url.query_pairs_mut()
-        .append_pair("$select", "internetMessageId,subject,sentDateTime")
+        .append_pair(
+            "$select",
+            "internetMessageId,subject,sentDateTime,conversationId",
+        )
         .append_pair("$orderby", "sentDateTime desc")
         .append_pair("$top", "10");
     for attempt in 0..SENT_LOOKUP_ATTEMPTS {
@@ -775,14 +787,18 @@ async fn find_sent_copy(
                     .as_deref()
                     .is_some_and(|t| t.len() >= 19 && t.is_char_boundary(19) && &t[..19] >= started)
         });
-        if let Some(id) = hit
-            .and_then(|c| c.internet_message_id)
-            .filter(|i| !i.is_empty())
-        {
-            return Some(id);
+        if let Some(c) = hit {
+            let id = c.internet_message_id.filter(|i| !i.is_empty());
+            let conversation = c.conversation_id.filter(|i| !i.is_empty());
+            if id.is_some() || conversation.is_some() {
+                return SendOutcome {
+                    internet_message_id: id,
+                    conversation_id: conversation,
+                };
+            }
         }
     }
-    None
+    none
 }
 
 /// Send, then (when the message has a `tracking_ref`) look the sent copy up for its Message-ID.
@@ -821,14 +837,11 @@ pub async fn send_tracked(
         let status = resp.status().as_u16();
         match status {
             202 => {
-                let id = match msg.tracking_ref.as_deref().map(str::trim) {
+                return Ok(match msg.tracking_ref.as_deref().map(str::trim) {
                     Some(t) if !t.is_empty() => {
                         find_sent_copy(env, client_id, connection_id, t, &started).await
                     }
-                    _ => None,
-                };
-                return Ok(SendOutcome {
-                    internet_message_id: id,
+                    _ => SendOutcome::default(),
                 });
             }
             // Only a 401 is tried again, once, after a fresh access token.
@@ -875,6 +888,9 @@ pub struct InboxHeader {
 pub struct InboxMessage {
     pub id: String,
     pub internet_message_id: Option<String>,
+    /// The Outlook conversation id, when Graph returned one; left out of the JSON when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
     pub subject: String,
     pub from_address: String,
     pub from_name: Option<String>,
@@ -913,6 +929,8 @@ struct GraphMessage {
     id: String,
     #[serde(default)]
     internet_message_id: Option<String>,
+    #[serde(default)]
+    conversation_id: Option<String>,
     #[serde(default)]
     subject: Option<String>,
     #[serde(default)]
@@ -1014,6 +1032,7 @@ fn to_inbox(m: GraphMessage, folder: &str) -> InboxMessage {
     InboxMessage {
         id: m.id,
         internet_message_id: m.internet_message_id.filter(|i| !i.is_empty()),
+        conversation_id: m.conversation_id.filter(|i| !i.is_empty()),
         subject: m.subject.unwrap_or_default(),
         from_address: address,
         from_name: name,
@@ -1111,7 +1130,7 @@ async fn list_folder(
         let mut q = first.query_pairs_mut();
         q.append_pair(
             "$select",
-            "id,internetMessageId,subject,from,receivedDateTime,body,internetMessageHeaders",
+            "id,internetMessageId,conversationId,subject,from,receivedDateTime,body,internetMessageHeaders",
         )
         .append_pair("$orderby", "receivedDateTime asc")
         .append_pair("$top", &MAX_PAGE.min(max as u32).to_string());
@@ -2707,7 +2726,10 @@ mod tests {
             .into_owned()
             .collect();
         assert_eq!(q["$orderby"], "sentDateTime desc");
-        assert_eq!(q["$select"], "internetMessageId,subject,sentDateTime");
+        assert_eq!(
+            q["$select"],
+            "internetMessageId,subject,sentDateTime,conversationId"
+        );
         assert_eq!(q["$top"], "10");
         // The send used the send scopes; only the lookup used the (existing) read scopes.
         let scopes: Vec<String> = f
@@ -2717,6 +2739,57 @@ mod tests {
             .collect();
         assert_eq!(scopes, [auth::SCOPES, auth::READ_SCOPES]);
         assert_eq!(f.count("/v1.0/me/sendMail"), 1);
+    }
+
+    #[tokio::test]
+    async fn the_sent_copys_conversation_id_is_returned_and_only_gets_are_made() {
+        let fresh = iso_seconds(now_secs() + 60);
+        let with = format!(
+            r#"{{"internetMessageId":"<c1@outlook.test>","subject":"Request [ref 0a1b2c3d4e]","sentDateTime":"{fresh}Z","conversationId":"AAQkConv-1"}}"#
+        );
+        let page = format!(r#"{{"value":[{with}]}}"#);
+        let f = ms_sent(move |_, _| json(200, &page)).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = send_tracked(&env(&f, &store), CLIENT, CONN, &tracked(), None)
+            .await
+            .unwrap();
+        assert_eq!(out.conversation_id.as_deref(), Some("AAQkConv-1"));
+        assert_eq!(
+            out.internet_message_id.as_deref(),
+            Some("<c1@outlook.test>")
+        );
+        let non_get: Vec<_> = f
+            .all("/v1.0/me/mailFolders/sentitems/messages")
+            .into_iter()
+            .filter(|r| r.method != "GET")
+            .collect();
+        assert!(non_get.is_empty(), "the lookup only reads");
+        assert_eq!(f.count("/v1.0/me/sendMail"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_missing_conversation_id_is_none_and_the_send_succeeds() {
+        let fresh = iso_seconds(now_secs() + 60);
+        let page = format!(
+            r#"{{"value":[{}]}}"#,
+            sent_copy(
+                "Request [ref 0a1b2c3d4e]",
+                "<c2@outlook.test>",
+                &format!("{fresh}Z")
+            ),
+        );
+        let f = ms_sent(move |_, _| json(200, &page)).await;
+        let store = Arc::new(MemoryStore::default());
+        signed_in(&store);
+        let out = send_tracked(&env(&f, &store), CLIENT, CONN, &tracked(), None)
+            .await
+            .unwrap();
+        assert_eq!(out.conversation_id, None);
+        assert_eq!(
+            out.internet_message_id.as_deref(),
+            Some("<c2@outlook.test>")
+        );
     }
 
     #[tokio::test]

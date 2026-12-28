@@ -36,6 +36,7 @@ import {
   type PaymentStatus,
   type DueBill,
   type Repositories,
+  linkRecurringPayment,
 } from "../core";
 import { useAccountChangeSync } from "../account-changes";
 import { useBookReadOnly } from "../book-access";
@@ -68,6 +69,9 @@ function prefillFromParams(params: PaymentsPageProps["params"]): NewPaymentPrefi
     payeeName: o.payeeName,
     amountText: typeof o.amountText === "string" ? o.amountText : undefined,
     date: typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : undefined,
+    payeeId: typeof o.payeeId === "number" ? o.payeeId : undefined,
+    recurringBillId: typeof o.recurringBillId === "number" ? o.recurringBillId : undefined,
+    period: typeof o.period === "string" && /^\d{4}-\d{2}$/.test(o.period) ? o.period : undefined,
   };
 }
 
@@ -345,14 +349,36 @@ export function PaymentsPage({ repos, onOpenPage, params = null }: PaymentsPageP
     setDialogFor(payment.id);
   }
 
-  function handleDialogSaved() {
+  function handleDialogSaved(transactionId: number) {
     const wasNew = dialogFor === null;
+    const target = wasNew ? prefill : undefined;
     setDialogFor(undefined);
     notifyAccountChange();
     setStatus(wasNew ? "Payment saved." : "Payment updated.");
     setPrefill(undefined);
     setToPayVersion((v) => v + 1);
     void reloadAll();
+    if (
+      target?.recurringBillId !== undefined &&
+      target.payeeId !== undefined &&
+      target.period !== undefined
+    ) {
+      // The payment is already saved; a link that fails only leaves the bill showing as due.
+      void linkRecurringPayment(repos, transactionId, {
+        recurringBillId: target.recurringBillId,
+        payeeId: target.payeeId,
+        period: target.period,
+      })
+        .catch(() => {
+          setStatus(
+            "Payment saved, but it could not be linked to the recurring bill, so the bill may still show as due.",
+          );
+        })
+        .finally(() => {
+          setToPayVersion((v) => v + 1);
+          notifyAccountChange();
+        });
+    }
   }
 
   async function handleDelete(payment: Payment) {
@@ -500,6 +526,10 @@ export function PaymentsPage({ repos, onOpenPage, params = null }: PaymentsPageP
             payeeName: item.payee_name,
             amountText: centsToInputText(item.left_cents),
             date: today.slice(0, 7) === item.period ? today : item.due_date,
+            payeeId: item.payee_id,
+            recurringBillId:
+              item.kind === "recurring" ? item.recurring.recurring_bill_id : undefined,
+            period: item.period,
           });
           setDialogFor(null);
         }}

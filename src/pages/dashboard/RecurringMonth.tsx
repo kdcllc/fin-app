@@ -12,6 +12,21 @@ type Status = "overdue" | "due" | "paid";
 const LABEL: Record<Status, string> = { overdue: "Overdue", due: "Due", paid: "Paid" };
 
 function amountOf(item: RecurringDashboardItem, status: Status) {
+  if (
+    status === "paid" &&
+    item.amount_differs &&
+    item.matched_amount_cents !== null &&
+    item.expected_amount_cents !== null
+  ) {
+    return (
+      <span>
+        {"Paid "}
+        <Money cents={item.matched_amount_cents} tone="none" />
+        <span className="muted">{" · usually about "}</span>
+        <Money cents={item.expected_amount_cents} tone="none" />
+      </span>
+    );
+  }
   const cents = status === "paid" ? item.matched_amount_cents : item.expected_amount_cents;
   return cents === null ? (
     <span className="muted">Variable</span>

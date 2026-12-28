@@ -73,7 +73,6 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState<CheckReport | null>(null);
   // Message keys found in Junk during this session (the folder is not stored with the reply).
-  const [junkKeys, setJunkKeys] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [needsReadSignIn, setNeedsReadSignIn] = useState(false);
   const [modelState, setModelState] = useState<ModelState>("ready");
@@ -119,9 +118,6 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
           new Date(),
         );
         setReport(r);
-        if (r.foundInJunk.length > 0) {
-          setJunkKeys((prev) => new Set([...prev, ...r.foundInJunk]));
-        }
         setNeedsReadSignIn(false);
       } catch (e) {
         if (e instanceof Error && e.message === "already_checking") {
@@ -168,8 +164,11 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
     setError(null);
     try {
       const now = new Date().toISOString();
-      if (r.letter_id !== null) await repos.privacyLetters.close(r.letter_id, now);
-      await repos.privacyReplies.markHandled(r.id, now);
+      // One transaction: the letter closes and the reply is handled together, or neither.
+      await repos.withTransaction(async (tx) => {
+        if (r.letter_id !== null) await tx.privacyLetters.close(r.letter_id, now);
+        await tx.privacyReplies.markHandled(r.id, now);
+      });
     } catch (e) {
       setError(errorText(e));
     }
@@ -205,8 +204,10 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
   const unmatched = open.filter((r) => r.letter_id === null);
 
   const row = (r: PrivacyReply, canHandle: boolean) => {
-    const modelDone =
-      canHandle && r.decided_by === "model" && r.category === "done" && r.letter_id !== null;
+    // Any open reply matched to a letter can be confirmed by the owner. Only the rules close a
+    // letter by themselves; a model verdict is just a hint.
+    const canConfirm = canHandle && r.letter_id !== null;
+    const modelDone = r.decided_by === "model" && r.category === "done" && canConfirm;
     return (
       <li key={r.id} className="data-brokers-reply">
         <div>
@@ -214,7 +215,7 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
         </div>
         <div>
           From {r.sender} · {DECIDED_BY_LABELS[r.decided_by]}
-          {junkKeys.has(r.message_key) ? " · Found in Junk" : ""}
+          {r.folder === "junk" ? " · Found in Junk" : ""}
           {modelDone ? " · Model suggests done" : ""}
         </div>
         <div>{r.subject}</div>
@@ -225,7 +226,7 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
               {`Open confirmation link (${hostOf(r.link_url)})`}
             </Button>
           )}
-          {modelDone && (
+          {canConfirm && (
             <Button
               variant="secondary"
               aria-label={`Confirm done: ${labelFor(r)}, ${dateText(r.received_at)}`}

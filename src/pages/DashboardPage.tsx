@@ -253,6 +253,9 @@ export function DashboardPage({
                   payeeName: item.payee_name,
                   amountText: centsToInputText(item.left_cents),
                   date: today.slice(0, 7) === item.period ? today : item.due_date,
+                  payeeId: item.payee_id,
+                  recurringBillId: item.recurring.recurring_bill_id,
+                  period: item.period,
                 },
               });
             }}

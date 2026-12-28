@@ -44,6 +44,8 @@ export interface PrivacyReply {
   excerpt: string;
   handled_at: string | null;
   checked_at: string;
+  /** The mail folder the reply was found in; null for a reply stored before this was kept. */
+  folder: "inbox" | "junk" | null;
 }
 
 export interface PrivacyReplyInput {
@@ -58,6 +60,8 @@ export interface PrivacyReplyInput {
   authenticated: boolean;
   link_url: string | null;
   excerpt: string;
+  /** Defaults to null (unknown). */
+  folder?: "inbox" | "junk" | null;
 }
 
 export interface PrivacyRepliesRepo {
@@ -69,16 +73,39 @@ export interface PrivacyRepliesRepo {
   markHandled(id: number, at: string): Promise<void>;
 }
 
-interface Row extends Omit<PrivacyReply, "authenticated"> {
+interface Row extends Omit<PrivacyReply, "authenticated" | "folder"> {
   authenticated: number;
+  folder?: "inbox" | "junk" | null;
 }
 
-const COLUMNS =
+const BASE_COLUMNS =
   "id, message_key, letter_id, broker_id, received_at, sender, subject, category, decided_by, authenticated, link_url, excerpt, handled_at, checked_at";
 
-const fromRow = (r: Row): PrivacyReply => ({ ...r, authenticated: r.authenticated === 1 });
+const fromRow = (r: Row): PrivacyReply => ({
+  ...r,
+  authenticated: r.authenticated === 1,
+  folder: r.folder === "inbox" || r.folder === "junk" ? r.folder : null,
+});
+
+const isMissingSchema = (e: unknown): boolean =>
+  /no such (column|table)/i.test(e instanceof Error ? e.message : String(e));
 
 export function createPrivacyRepliesRepo(db: Database): PrivacyRepliesRepo {
+  // A book whose data-brokers schema is below version 3 has no `folder` column: reads give null
+  // and writes leave it out. A positive answer is kept; a negative one is asked again.
+  let v3 = false;
+  async function hasFolder(): Promise<boolean> {
+    if (v3) return true;
+    try {
+      await db.select("SELECT folder FROM privacy_replies LIMIT 0");
+      v3 = true;
+    } catch (e) {
+      if (!isMissingSchema(e)) throw e;
+    }
+    return v3;
+  }
+  const columns = async (): Promise<string> =>
+    (await hasFolder()) ? `${BASE_COLUMNS}, folder` : BASE_COLUMNS;
   return {
     async insertIfNew(i) {
       if (i.message_key.length === 0) throw new ValidationError("message_key: must not be empty");
@@ -86,11 +113,12 @@ export function createPrivacyRepliesRepo(db: Database): PrivacyRepliesRepo {
         throw new ValidationError("category: not an allowed value");
       }
       if (i.excerpt.length > 2000) throw new ValidationError("excerpt: at most 2000 characters");
+      const withFolder = await hasFolder();
       const r = await db.execute(
         `INSERT INTO privacy_replies
            (message_key, letter_id, broker_id, received_at, sender, subject, category,
-            decided_by, authenticated, link_url, excerpt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            decided_by, authenticated, link_url, excerpt${withFolder ? ", folder" : ""})
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withFolder ? ", ?" : ""})
          ON CONFLICT(message_key) DO NOTHING`,
         [
           i.message_key,
@@ -104,6 +132,7 @@ export function createPrivacyRepliesRepo(db: Database): PrivacyRepliesRepo {
           i.authenticated ? 1 : 0,
           i.link_url,
           i.excerpt,
+          ...(withFolder ? [i.folder ?? null] : []),
         ],
       );
       return r.rowsAffected === 1;
@@ -111,14 +140,14 @@ export function createPrivacyRepliesRepo(db: Database): PrivacyRepliesRepo {
 
     async list() {
       const rows = await db.select<Row>(
-        `SELECT ${COLUMNS} FROM privacy_replies ORDER BY received_at DESC, id DESC`,
+        `SELECT ${await columns()} FROM privacy_replies ORDER BY received_at DESC, id DESC`,
       );
       return rows.map(fromRow);
     },
 
     async forLetter(letterId) {
       const rows = await db.select<Row>(
-        `SELECT ${COLUMNS} FROM privacy_replies WHERE letter_id = ?
+        `SELECT ${await columns()} FROM privacy_replies WHERE letter_id = ?
           ORDER BY received_at DESC, id DESC`,
         [letterId],
       );

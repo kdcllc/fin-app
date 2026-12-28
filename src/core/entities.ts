@@ -152,6 +152,14 @@ export interface NewRecurringBill {
   anchor_phase?: number;
 }
 
+/** Remembers which recurring bill and month (`YYYY-MM`) a recorded payment pays. */
+export interface RecurringBillPaymentLink {
+  transaction_id: number;
+  recurring_bill_id: number;
+  period: string;
+  created_at: string;
+}
+
 export type RecurringBillPatch = Partial<NewRecurringBill> & { active?: boolean };
 
 export interface ImportLogEntry {

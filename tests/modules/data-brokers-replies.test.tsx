@@ -79,6 +79,7 @@ const SENDER = `privacy@${broker.domain}`;
 let t: TestDb;
 beforeEach(async () => {
   t = openTestDb();
+  await t.repos.moduleSchema.apply("data-brokers");
   h.connected = true;
   h.model = null;
   h.reachable = true;
@@ -400,6 +401,24 @@ describe("Replies page: Junk, model cap and Confirm done", () => {
     expect(screen.getAllByText(/Found in Junk/)).toHaveLength(1);
   });
 
+  it("keeps Found in Junk after the page is unmounted and mounted again", async () => {
+    h.list.mockResolvedValue({
+      messages: [mailAt(1, { folder: "junk" }), mailAt(2, { folder: "inbox" })],
+      more: false,
+    });
+    const first = render(<RepliesPage {...props()} />);
+    expect(await screen.findByText(/2 new/)).toBeTruthy();
+    first.unmount();
+    // Second mount reads nothing new: the label comes from the stored folder.
+    h.list.mockResolvedValue({ messages: [], more: false });
+    render(<RepliesPage {...props()} />);
+    await waitFor(() => expect(screen.getAllByText(/Found in Junk/)).toHaveLength(1));
+    expect((await t.repos.privacyReplies.list()).map((r) => r.folder).sort()).toEqual([
+      "inbox",
+      "junk",
+    ]);
+  });
+
   it("notes how many replies were left for review when the model count cap is reached", async () => {
     const real = await import("../../src/core");
     h.list.mockResolvedValue({
@@ -435,9 +454,11 @@ describe("Replies page: Junk, model cap and Confirm done", () => {
     });
     render(<RepliesPage {...props()} />);
     await screen.findByText(/Model suggests done/);
-    // Only the model-decided reply offers Confirm done.
-    expect(screen.getAllByRole("button", { name: /^Confirm done/ })).toHaveLength(1);
-    await user.click(screen.getByRole("button", { name: /^Confirm done/ }));
+    // Any open reply matched to a letter offers Confirm done; the model one is only flagged.
+    expect(screen.getAllByRole("button", { name: /^Confirm done/ })).toHaveLength(2);
+    expect(screen.getAllByText(/Model suggests done/)).toHaveLength(1);
+    const modelRow = screen.getByText(/Model suggests done/).closest("li") as HTMLElement;
+    await user.click(within(modelRow).getByRole("button", { name: /^Confirm done/ }));
     await waitFor(async () =>
       expect(
         (await t.repos.privacyLetters.list()).find((l) => l.id === letter.id)?.closed_at,
@@ -446,6 +467,47 @@ describe("Replies page: Junk, model cap and Confirm done", () => {
     const modelReply = (await t.repos.privacyReplies.list()).find((r) => r.decided_by === "model");
     expect(modelReply?.handled_at).not.toBeNull();
     expect(modelReply?.decided_by).toBe("model");
+  });
+});
+
+describe("Replies page: Confirm done is all or nothing", () => {
+  it("a failing markHandled inside the transaction leaves the letter open and the reply unhandled", async () => {
+    const user = userEvent.setup();
+    await sendNextLetters(
+      t.repos,
+      async () => undefined,
+      () => new Date("2026-03-10T15:00:00Z"),
+    );
+    const letter = (await t.repos.privacyLetters.list())[0];
+    await seed({
+      letter_id: letter.id,
+      category: "done",
+      decided_by: "model",
+      message_key: "k-tx",
+    });
+    // Same real transaction (so a failure rolls back), but the reply write inside it fails.
+    const failing = {
+      ...t.repos,
+      withTransaction: <T,>(fn: (tx: typeof t.repos) => Promise<T>) =>
+        t.repos.withTransaction((tx) =>
+          fn({
+            ...tx,
+            privacyReplies: {
+              ...tx.privacyReplies,
+              markHandled: async () => {
+                throw new Error("invented write failure");
+              },
+            },
+          }),
+        ),
+    } as typeof t.repos;
+    render(<RepliesPage {...props()} repos={failing} />);
+    await user.click(await screen.findByRole("button", { name: /^Confirm done/ }));
+    await waitFor(() => expect(document.querySelector(".ui-alert--error")).not.toBeNull());
+    const after = (await t.repos.privacyLetters.list()).find((l) => l.id === letter.id);
+    expect(after?.closed_at ?? null).toBeNull();
+    const reply = (await t.repos.privacyReplies.list()).find((r) => r.message_key === "k-tx");
+    expect(reply?.handled_at ?? null).toBeNull();
   });
 });
 

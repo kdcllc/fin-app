@@ -21,6 +21,7 @@ import {
   ForeignKeyViolationError,
   ValidationError,
   createManualPayment,
+  linkRecurringPayment,
   deletePayment,
   getBillPayGridForYear,
   updateManualPayment,
@@ -410,7 +411,7 @@ export function BillsGridPage({ repos, initialYear, params = null }: BillsGridPa
         return;
       }
 
-      await createManualPayment(repos, {
+      const saved = await createManualPayment(repos, {
         payee_id: defaults.payee_id,
         account_id: defaults.account_id,
         category_id: defaults.category_id,
@@ -422,6 +423,25 @@ export function BillsGridPage({ repos, initialYear, params = null }: BillsGridPa
       notifyAccountChange();
       setStatus("Payment saved.");
       setNewPaymentState(makeNewPaymentState(year, selectedCell.month));
+      // A payment added in the cell of a recurring bill's month pays that bill's month.
+      const recurring = recurringByCell.get(
+        `${selectedCell.payeeId}|${periodOf(year, selectedCell.month)}`,
+      );
+      if (recurring) {
+        try {
+          await linkRecurringPayment(repos, saved.id, {
+            recurringBillId: recurring.recurring.recurring_bill_id,
+            payeeId: recurring.payee_id,
+            period: recurring.period,
+          });
+        } catch {
+          setStatus(
+            "Payment saved, but it could not be linked to the recurring bill, so the bill may still show as due.",
+          );
+        }
+      }
+      if (recurring) notifyAccountChange();
+      setToPayVersion((v) => v + 1);
       await refreshGrid();
     } catch (e) {
       setError(toUiErrorMessage(e));

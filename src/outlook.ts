@@ -94,6 +94,8 @@ export interface OutlookAccount {
 export interface OutlookInboxMessage {
   id: string;
   internetMessageId: string | null;
+  /** The Outlook conversation id, when Graph reported one. */
+  conversationId?: string | null;
   subject: string;
   fromAddress: string;
   fromName: string | null;
@@ -132,6 +134,8 @@ export interface OutlookMessage {
 /** What `outlookSend` resolves with; `internetMessageId` only for a tracked send whose copy was found. */
 export interface OutlookSendResult {
   internetMessageId?: string;
+  /** The Outlook conversation id of the sent copy, when it was found and Graph reported one. */
+  conversationId?: string;
 }
 
 /** Same rule as the backend's address check: one plain address. */
@@ -179,14 +183,19 @@ export async function outlookSend(
   const sendAs = message.sendAs ?? (await sendAsFor(connectionId));
   const full = sendAs ? { ...message, sendAs } : message;
   const send = async (): Promise<OutlookSendResult> => {
-    const r = await call<{ internetMessageId?: string | null } | null | undefined>("outlook_send", {
+    const r = await call<
+      { internetMessageId?: string | null; conversationId?: string | null } | null | undefined
+    >("outlook_send", {
       clientId,
       connectionId,
       message: full,
     });
-    return typeof r?.internetMessageId === "string"
-      ? { internetMessageId: r.internetMessageId }
-      : {};
+    return {
+      ...(typeof r?.internetMessageId === "string"
+        ? { internetMessageId: r.internetMessageId }
+        : {}),
+      ...(typeof r?.conversationId === "string" ? { conversationId: r.conversationId } : {}),
+    };
   };
   const repo = bookRepo;
   if (repo === null) return send();

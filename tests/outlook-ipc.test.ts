@@ -96,6 +96,24 @@ describe("outlook commands against the shared fixture", () => {
     expect(C.outlook_cancel_connect.args).toBeNull();
   });
 
+  it("outlook_send passes the sent copy's conversation id through, and omits it when absent", async () => {
+    invokeMock.mockResolvedValue({
+      internetMessageId: "<s@outlook.test>",
+      conversationId: "conv-1",
+    });
+    const msg = { to: ["a@example.org"], cc: [], subject: "S", body: "B", attachments: [] };
+    expect(
+      await outlookSend(C.outlook_send.args.clientId, C.outlook_send.args.connectionId, msg),
+    ).toEqual({
+      internetMessageId: "<s@outlook.test>",
+      conversationId: "conv-1",
+    });
+    invokeMock.mockResolvedValue({ internetMessageId: null });
+    expect(
+      await outlookSend(C.outlook_send.args.clientId, C.outlook_send.args.connectionId, msg),
+    ).toEqual({});
+  });
+
   it("outlook_send with a tracking ref sends it and resolves with the Message-ID", async () => {
     const fx = (await import("./fixtures/outlook-ipc.json")).default as unknown as {
       sendTracked: { message: OutlookMessage; result: { internetMessageId: string } };

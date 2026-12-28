@@ -4,7 +4,7 @@
 //! A new book starts from `migrations/baseline/core.sql` (core tables only);
 //! each module's schema is applied on request ([`apply_module`]) and kept up to
 //! date on every open ([`modules_to_apply_on_open`]). Books upgraded through the
-//! legacy migrations 0001-0047 already hold every module's tables, so migration
+//! legacy migrations 0001-0048 already hold every module's tables, so migration
 //! 0047 records every module as applied.
 
 use rusqlite::Connection;
@@ -52,6 +52,10 @@ const DATA_BROKERS: ModuleMigrations = &[
     (
         2,
         include_str!("../migrations/modules/data-brokers/0002_letter_templates.sql"),
+    ),
+    (
+        3,
+        include_str!("../migrations/modules/data-brokers/0003_reply_folder_conversation.sql"),
     ),
 ];
 
@@ -410,7 +414,7 @@ pub(crate) mod tests {
         conn
     }
 
-    /// Every table of a legacy (1-47) book except the module-owned ones, sorted.
+    /// Every table of a legacy (1-48) book except the module-owned ones, sorted.
     /// FTS shadow tables and `module_schema` are core.
     pub(crate) fn core_tables() -> Vec<String> {
         let owned = module_tables();
@@ -508,7 +512,7 @@ pub(crate) mod tests {
                 .any(|(t, rows)| t == "contribution_limits" && rows.len() == 38),
             "the investments seed rows travel with the module baseline"
         );
-        assert_eq!(user_version(&fresh).unwrap(), 47);
+        assert_eq!(user_version(&fresh).unwrap(), 48);
     }
 
     #[test]
@@ -528,7 +532,7 @@ pub(crate) mod tests {
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         with_conn(&state, |conn| {
-            assert_eq!(user_version(conn).unwrap(), 47);
+            assert_eq!(user_version(conn).unwrap(), 48);
             let tables = table_names(conn);
             for owned in module_tables() {
                 assert!(!tables.contains(&owned), "{owned} must not exist");
@@ -554,12 +558,12 @@ pub(crate) mod tests {
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         with_conn(&state, |conn| {
-            assert_eq!(user_version(conn).unwrap(), 47);
+            assert_eq!(user_version(conn).unwrap(), 48);
             assert_eq!(
                 module_rows(conn),
                 vec![
                     ("business".to_string(), 4),
-                    ("data-brokers".to_string(), 2),
+                    ("data-brokers".to_string(), 3),
                     ("investments".to_string(), 1)
                 ]
             );
@@ -720,7 +724,11 @@ pub(crate) mod tests {
             2,
             include_str!("../migrations/modules/data-brokers/0002_letter_templates.sql"),
         ),
-        (3, "CREATE TABLE test_brokers_v2 (id INTEGER PRIMARY KEY);"),
+        (
+            3,
+            include_str!("../migrations/modules/data-brokers/0003_reply_folder_conversation.sql"),
+        ),
+        (4, "CREATE TABLE test_brokers_v2 (id INTEGER PRIMARY KEY);"),
     ];
     const V2_BROKERS_REGISTRY: Registry = &[
         ("business", BUSINESS),
@@ -758,7 +766,7 @@ pub(crate) mod tests {
             .iter()
             .filter(|p| {
                 let c = Connection::open(p).unwrap();
-                recorded_version(&c, "data-brokers").unwrap() == 2
+                recorded_version(&c, "data-brokers").unwrap() == 3
                     && !table_names(&c).contains(&"test_brokers_v2".to_string())
             })
             .count();
@@ -780,7 +788,7 @@ pub(crate) mod tests {
             backups.iter().any(|p| {
                 let c = Connection::open(p).unwrap();
                 !table_names(&c).contains(&"test_brokers_v2".to_string())
-                    && recorded_version(&c, "data-brokers").unwrap() == 2
+                    && recorded_version(&c, "data-brokers").unwrap() == 3
             }),
             "a backup predates the apply"
         );
@@ -953,7 +961,7 @@ pub(crate) mod tests {
         let applied: Vec<Option<i64>> = status.iter().map(|m| m.applied).collect();
         assert_eq!(applied, [None, Some(1), None]);
         assert_eq!(status[0].latest, 4);
-        assert_eq!(status[2].latest, 2);
+        assert_eq!(status[2].latest, 3);
         assert_eq!(
             serde_json::to_value(&status[1]).unwrap(),
             json!({ "moduleId": "investments", "applied": 1, "latest": 1 })

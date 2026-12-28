@@ -30,6 +30,8 @@ export interface InboxMessage {
   headers: { name: string; value: string }[];
   /** `In-Reply-To` header value: the Message-ID of the mail this one answers. */
   inReplyTo?: string | null;
+  /** The Outlook conversation id, when Graph reported one. */
+  conversationId?: string | null;
   /** `References` header value: the thread's Message-IDs. */
   references?: string | null;
   /** Which folder the mail was read from; absent counts as the Inbox. */
@@ -1200,13 +1202,14 @@ function repliedIds(message: Pick<InboxMessage, "inReplyTo" | "references">): Se
 /**
  * The direct letter a reply answers, first match wins: (1) the letter whose stored Message-ID the
  * reply's `In-Reply-To` or `References` names; (2) the `[ref ...]` token in its subject; (3) the
- * only `sent` direct letter to that broker. A reminder (found by 1 or 2) shares its thread's
+ * letter whose stored Outlook conversation id the reply shares; (4) the only `sent` direct letter to that broker. A reminder (found by 1 or 2) shares its thread's
  * direct letter. Letters without a stored Message-ID (sent before it was kept, or the lookup
  * missed) use (2) and (3) as before. Two candidates or none give null: it never guesses between
  * two people.
  */
 export function matchLetter(
-  message: Pick<InboxMessage, "subject"> & Partial<Pick<InboxMessage, "inReplyTo" | "references">>,
+  message: Pick<InboxMessage, "subject"> &
+    Partial<Pick<InboxMessage, "inReplyTo" | "references" | "conversationId">>,
   letters: readonly PrivacyLetter[],
   broker: Broker,
 ): PrivacyLetter | null {
@@ -1230,6 +1233,14 @@ export function matchLetter(
   if (ref !== null) {
     const hit = ofBroker.find((l) => refOf(l.subject) === ref);
     if (hit !== undefined) return directOf(hit);
+  }
+  const conversation = message.conversationId?.trim() ?? "";
+  if (conversation !== "") {
+    const hit = ofBroker.find((l) => l.conversation_id === conversation);
+    if (hit !== undefined) {
+      const direct = directOf(hit);
+      if (direct !== null) return direct;
+    }
   }
   const sent = ofBroker.filter((l) => l.kind === "direct" && l.state === "sent");
   return sent.length === 1 ? sent[0] : null;
@@ -1367,6 +1378,7 @@ export async function checkReplies(
         decided_by: decidedBy,
         authenticated: proved,
         link_url: link,
+        folder: m.folder === "junk" ? "junk" : "inbox",
         excerpt: text
           .replace(/\p{Cc}/gu, (c) => (c === "\n" ? "\n" : " "))
           .trim()

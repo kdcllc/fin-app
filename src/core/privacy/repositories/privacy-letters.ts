@@ -29,6 +29,16 @@ export interface PrivacyLetter {
   closed_at: string | null;
   /** True for a letter that came from an import: never sent by this app. */
   imported: boolean;
+  /** The Outlook conversation id of the sent letter; null when unknown. */
+  conversation_id: string | null;
+}
+
+/** Thrown by `close` when no letter has the id. */
+export class PrivacyLetterNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PrivacyLetterNotFoundError";
+  }
 }
 
 export interface PrivacyLetterInput {
@@ -47,6 +57,7 @@ export interface PrivacyLetterInput {
   sent_at?: string | null;
   due_at?: string | null;
   message_id?: string | null;
+  conversation_id?: string | null;
 }
 
 export interface PrivacyLetterImport {
@@ -97,7 +108,7 @@ export interface PrivacyLettersRepo {
   close(id: number, at: string): Promise<void>;
 }
 
-const COLUMNS =
+const BASE_COLUMNS =
   "id, member_id, broker_id, kind, recipient, subject, legal_basis, law_state, state, error_code, queued_at, sent_at, due_at, message_id, closed_at, imported";
 
 const KINDS: readonly string[] = ["direct", "reminder"];
@@ -120,25 +131,58 @@ function check(i: PrivacyLetterInput): void {
   }
 }
 
-interface LetterRow extends Omit<PrivacyLetter, "imported"> {
+interface LetterRow extends Omit<PrivacyLetter, "imported" | "conversation_id"> {
   imported: number;
+  conversation_id?: string | null;
 }
 
-const toLetter = (r: LetterRow): PrivacyLetter => ({ ...r, imported: r.imported === 1 });
+const toLetter = (r: LetterRow): PrivacyLetter => ({
+  ...r,
+  imported: r.imported === 1,
+  conversation_id: r.conversation_id ?? null,
+});
+
+const isMissingSchema = (e: unknown): boolean =>
+  /no such (column|table)/i.test(e instanceof Error ? e.message : String(e));
 
 export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
+  // A book whose data-brokers schema is below version 3 has no `conversation_id` column; reads
+  // then give null and writes leave it out. A positive answer is kept, a negative one is asked
+  // again (the module may be upgraded while the app runs).
+  let v3 = false;
+  async function hasConversation(): Promise<boolean> {
+    if (v3) return true;
+    try {
+      await db.select("SELECT conversation_id FROM privacy_letters LIMIT 0");
+      v3 = true;
+    } catch (e) {
+      if (!isMissingSchema(e)) throw e;
+    }
+    return v3;
+  }
+  const columns = async (): Promise<string> =>
+    (await hasConversation()) ? `${BASE_COLUMNS}, conversation_id` : BASE_COLUMNS;
   return {
     async close(id, at) {
       if (!Number.isInteger(id) || id <= 0) throw new ValidationError("id: not a valid letter");
       if (at.trim() === "") throw new ValidationError("at: must not be empty");
-      await db.execute(
+      const r = await db.execute(
         "UPDATE privacy_letters SET closed_at = ? WHERE id = ? AND closed_at IS NULL",
         [at, id],
       );
+      if (r.rowsAffected === 0) {
+        const rows = await db.select<{ id: number }>(
+          "SELECT id FROM privacy_letters WHERE id = ?",
+          [id],
+        );
+        if (rows.length === 0) throw new PrivacyLetterNotFoundError("id: no such letter");
+      }
     },
 
     async list() {
-      const rows = await db.select<LetterRow>(`SELECT ${COLUMNS} FROM privacy_letters ORDER BY id`);
+      const rows = await db.select<LetterRow>(
+        `SELECT ${await columns()} FROM privacy_letters ORDER BY id`,
+      );
       return rows.map(toLetter);
     },
 
@@ -175,11 +219,12 @@ export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
     async record(i) {
       check(i);
       const kind = i.kind ?? "direct";
+      const withConv = await hasConversation();
       await db.execute(
         `INSERT INTO privacy_letters
            (member_id, broker_id, kind, recipient, subject, legal_basis, law_state, state,
-            error_code, sent_at, due_at, message_id, queued_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, ${NOW_SQL}))
+            error_code, sent_at, due_at, message_id, ${withConv ? "conversation_id, " : ""}queued_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${withConv ? "?, " : ""}COALESCE(?, ${NOW_SQL}))
          ON CONFLICT(member_id, broker_id, kind) DO UPDATE SET
            recipient = excluded.recipient,
            subject = excluded.subject,
@@ -190,6 +235,7 @@ export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
            sent_at = excluded.sent_at,
            due_at = excluded.due_at,
            message_id = excluded.message_id,
+           ${withConv ? "conversation_id = excluded.conversation_id," : ""}
            queued_at = excluded.queued_at`,
         [
           i.member_id,
@@ -204,11 +250,12 @@ export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
           i.sent_at ?? null,
           i.due_at ?? null,
           i.message_id ?? null,
+          ...(withConv ? [i.conversation_id ?? null] : []),
           i.queued_at ?? null,
         ],
       );
       const rows = await db.select<LetterRow>(
-        `SELECT ${COLUMNS} FROM privacy_letters
+        `SELECT ${await columns()} FROM privacy_letters
           WHERE member_id = ? AND broker_id = ? AND kind = ?`,
         [i.member_id, i.broker_id, kind],
       );
@@ -242,7 +289,7 @@ export function createPrivacyLettersRepo(db: Database): PrivacyLettersRepo {
       const r = await db.execute(
         `UPDATE privacy_letters
             SET recipient = ?, subject = ?, legal_basis = ?, law_state = ?, state = 'queued',
-                error_code = NULL, sent_at = NULL, due_at = NULL, message_id = NULL,
+                error_code = NULL, sent_at = NULL, due_at = NULL, message_id = NULL,${(await hasConversation()) ? " conversation_id = NULL," : ""}
                 queued_at = COALESCE(?, ${NOW_SQL})
           WHERE id = ? AND state = ? AND state <> 'sent'`,
         [

@@ -42,6 +42,7 @@ export const ASK_TOPICS: readonly HelpTopic[] = [
           "**Bill payments.** Attach a payment confirmation and say Record this bill payment. The card shows the payee, the bill month and whether it links a transaction already in your books or adds a new payment.",
           "**Receipts.** Attach a receipt and say Record this receipt. Items are grouped by category, with tax and tips included so they add up to the total. The matching imported transaction is split, or a new one is added. Receipts kept on the **Receipts** page can be recorded too, and are linked to the transaction.",
           "**Donations.** Name an invoice to donate to a nonprofit, say whether you give it personally or a business does, and name any out-of-pocket costs to link.",
+          "**Accounts and transactions.** Ask the assistant to create an account (name, parent such as Liabilities, kind, and an optional opening balance) or to add a payment, a deposit or a transfer between your own accounts. The card shows exactly what will be created; nothing is saved until you click **Confirm**.",
           "If the payee, category or paying account is not clear, the assistant asks you first instead of guessing.",
         ],
       },

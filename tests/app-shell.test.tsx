@@ -41,6 +41,7 @@ const reposStub: Repositories = {
   recurringBills: {
     list: vi.fn(async () => []),
     listSuggestionDismissals: vi.fn(async () => []),
+    listPaymentLinks: vi.fn(async () => []),
   } as Repositories["recurringBills"],
   statements: {
     latestStatementBalance: vi.fn(async () => null),

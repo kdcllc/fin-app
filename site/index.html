@@ -173,9 +173,11 @@
                   <p>
                     A Bills Grid of every payee by month, with bill files kept in your book folder,
                     the payment that paid each bill linked to it, and overdue bills on the
-                    Dashboard. A payee can have several bills in one month, and you can upload
-                    several bill files at once. Insurance policy packages are kept per insurer and
-                    term, marked personal or business, and their text can be searched.
+                    Dashboard. Recurring bills clear as soon as you record their payment, whatever
+                    the amount, and show what you paid next to the usual amount. A payee can have
+                    several bills in one month, and you can upload several bill files at once.
+                    Insurance policy packages are kept per insurer and term, marked personal or
+                    business, and their text can be searched.
                   </p>
                 </li>
                 <li>
@@ -308,8 +310,10 @@
                 Chat with a local <a href="https://ollama.com">Ollama</a> model about your book.
                 Start from an example question or attach PDF, Excel, CSV and other files, which are
                 read on your computer. Attach a receipt or payment confirmation and it records it,
-                split by category or linked to its bill. Cloud models are refused, and every change
-                waits for you to click Confirm or approve it on Proposals.
+                split by category or linked to its bill. Ask it to create an account or add a
+                payment, deposit or transfer, and it shows a card with every detail first. Cloud
+                models are refused, and every change waits for you to click Confirm or approve it on
+                Proposals.
               </p>
             </article>
             <article class="card">
@@ -338,6 +342,30 @@
         <div class="wrap">
           <h2 id="screenshots-title" class="section__title">A look inside</h2>
           <div class="gallery">
+            <figure class="shot">
+              <img
+                src="screenshots/dashboard.png"
+                alt="The Dashboard: Bills to pay with a recurring bill still due, and Recurring bills with a paid bill shown next to its usual amount"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>
+                Dashboard: bills to pay, and recurring bills paid with their usual amount.
+              </figcaption>
+            </figure>
+            <figure class="shot">
+              <img
+                src="screenshots/bills-grid.png"
+                alt="The Bills Grid: payees by month, with paid months and a recurring bill marked Due"
+                width="1600"
+                height="1000"
+                loading="lazy"
+              />
+              <figcaption>
+                Bills Grid: payees by month, with what is paid and what is due.
+              </figcaption>
+            </figure>
             <figure class="shot">
               <img
                 src="screenshots/register.png"

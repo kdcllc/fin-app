@@ -15,7 +15,9 @@ vi.mock("../src/core", async (importOriginal) => {
       repos: Parameters<typeof actual.getRecurringDashboardMonth>[0],
       opts: Parameters<typeof actual.getRecurringDashboardMonth>[1],
     ) => {
-      dashboardSpy.calls.push({ year: opts.year, month: opts.month });
+      // Only the page's own read; Bills to pay passes asOfDate and may look at next month.
+      if (opts.asOfDate === undefined)
+        dashboardSpy.calls.push({ year: opts.year, month: opts.month });
       return actual.getRecurringDashboardMonth(repos, opts);
     },
   };

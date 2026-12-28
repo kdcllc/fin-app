@@ -3,6 +3,40 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.53.0] - 2026-12-27
+
+### What's new
+
+- **Recording a recurring bill's payment clears it.**
+  - A recurring bill used to stay in **Bills to pay**, in **Recurring bills** for the month and on the **Bills Grid** until a payment within $5.00 of the expected amount turned up.
+  - Now any payment to the bill's payee in the bill's month pays it, whatever the amount.
+  - A payment you record from **Bills to pay**, the Dashboard or a Bills Grid marker remembers which bill and month it pays. It clears that bill even if you pay a few days early or late.
+  - The Dashboard updates as soon as you save.
+- **"Paid · usually about".** When a bill's payment differs from its usual amount, **Recurring bills** shows both, for example "Paid $87.12 · usually about $80.00". The old match tolerance setting now only decides when that note shows.
+- **Pay next month's bill early.** **Bills to pay** also lists recurring bills due early next month (within 14 days), so you can record a payment before the month turns.
+- **Ask can create accounts and add transactions.**
+  - Ask the chat to create an account, for example a credit card under Liabilities with an opening balance.
+  - Or ask it to add a payment, a deposit or a transfer between your own accounts.
+  - It shows a card with every detail, warns about a possible duplicate, and saves nothing until you press **Confirm**.
+- **Data broker replies.**
+  - Each letter remembers its Outlook conversation, so a broker's reply is matched to its letter even when the reply drops the usual email headers.
+  - **Found in Junk** stays after you leave the page.
+  - **Confirm done** is offered for any reply matched to a letter, and it closes the letter and the reply together.
+- **Catalog review.**
+  - **Select all shown** skips groups you folded.
+  - The search mentions state.
+  - Two ticked brokers that would clash are marked before you press **Apply**.
+  - The filter chips read "New brokers", "Changed contacts" and so on.
+- **Smaller fixes.**
+  - Dates read as dates in Time log, Donation expenses, the tracker import and Deposit matching.
+  - An unavailable submit button can't submit its form.
+  - The Dashboard's loading line is announced to screen readers.
+
+### Notes
+
+- **This version upgrades your book.** A new table links recurring-bill payments to their month. Installed Data brokers modules also gain two columns. As with every upgrade, the app backs up the book first.
+- Payments recorded before this version are matched by month: any payment in the bill's month pays it.
+
 ## [0.52.0] - 2026-12-27
 
 ### What's new

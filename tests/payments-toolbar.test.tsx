@@ -202,7 +202,9 @@ describe("Payments load race", () => {
     const user = userEvent.setup();
     const pending = new Map<string, (rows: Payment[]) => void>();
     const raced = vi.fn((filter: { from: string; to: string }) => {
-      if (filter.from === "2026-12-01") return t.repos.payments.list(filter);
+      if (filter.from === "2026-12-01" || filter.from === "2027-01-01") {
+        return t.repos.payments.list(filter);
+      }
       return new Promise<Payment[]>((resolve) => {
         pending.set(filter.from, (rows) => resolve(rows));
       });

@@ -40,7 +40,9 @@ export interface LetterMessage {
  * Sends one letter. It may resolve with the sent copy's Message-ID (`outlookSend` does for a
  * tracked message); the id is stored on the letter and later matches a broker's reply.
  */
-export type SendLetter = (message: LetterMessage) => Promise<void | { internetMessageId?: string }>;
+export type SendLetter = (
+  message: LetterMessage,
+) => Promise<void | { internetMessageId?: string; conversationId?: string }>;
 
 export interface SendReport {
   sent: number;
@@ -165,10 +167,13 @@ export async function sendClaimed(
     return { status: "skipped" };
   }
   let messageId: string | null = null;
+  let conversationId: string | null = null;
   try {
     const sent = await send(messageOf(l));
     const id = sent === undefined || sent === null ? undefined : sent.internetMessageId;
     if (typeof id === "string" && id.trim() !== "") messageId = id.trim().slice(0, 998);
+    const conv = sent === undefined || sent === null ? undefined : sent.conversationId;
+    if (typeof conv === "string" && conv.trim() !== "") conversationId = conv.trim().slice(0, 998);
   } catch (e) {
     const code = sendErrorCode(e);
     await repos.privacyLetters.record({
@@ -188,6 +193,7 @@ export async function sendClaimed(
       due_at: dueAtFor(sentAt, l.law_state),
       queued_at: sentAt,
       message_id: messageId,
+      conversation_id: conversationId,
     });
   } catch {
     // The row stays `queued`, so it shows up for review instead of being sent again.

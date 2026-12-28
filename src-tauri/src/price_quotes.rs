@@ -1367,9 +1367,12 @@ pub fn clear_retired_keys(store: &dyn SecretStore) {
 
 /// `clear_retired_keys` on the system password store, off the start-up path.
 pub fn clear_retired_keys_in_background() {
-    let _ = std::thread::Builder::new()
+    if let Err(e) = std::thread::Builder::new()
         .name("price-keys-cleanup".into())
-        .spawn(|| clear_retired_keys(&KeyringStore));
+        .spawn(|| clear_retired_keys(&KeyringStore))
+    {
+        eprintln!("price keys: could not start the cleanup thread: {e}");
+    }
 }
 
 fn store_error(e: StoreError) -> QuoteError {

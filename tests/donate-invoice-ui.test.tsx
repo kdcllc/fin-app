@@ -5,6 +5,7 @@
  * Every name, date and amount here is invented.
  */
 import React from "react";
+import { displayDate } from "../src/modules/business/display-date";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -226,7 +227,7 @@ describe("Out-of-pocket costs", () => {
     await user.click(await within(box).findByRole("button", { name: `Link transaction ${txnId}` }));
 
     const linked = await within(box).findByRole("list", { name: "Linked costs" });
-    expect(linked.textContent).toContain("2026-05-03");
+    expect(linked.textContent).toContain(displayDate("2026-05-03"));
     expect(linked.textContent).toContain("$64.20");
     const noteId = (
       await t.db.select<{ id: number }>("SELECT credit_note_id AS id FROM invoice_donations")

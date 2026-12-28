@@ -53,8 +53,6 @@ function plural(n: number, unit: string): string {
 
 /** The invoice rows that can be a late fee of another invoice. */
 interface LateFeeCandidate {
-  id: number;
-  number: string | null;
   status: string;
   late_fee_for_invoice_id: number | null;
 }
@@ -332,13 +330,10 @@ export async function suggestLateFees(
   ]);
   const customerById = new Map(customers.map((c) => [c.id, c]));
   const feeInvoiceIds = new Set(links.map((l) => l.invoice_id));
-  const covered = new Set(
-    links.filter((l) => l.status !== "void").map((l) => l.late_fee_for_invoice_id),
-  );
   const out: LateFeeSuggestion[] = [];
   for (const inv of overdue) {
     const customer = customerById.get(inv.customer_id);
-    if (!customer || feeInvoiceIds.has(inv.id) || covered.has(inv.id)) continue;
+    if (!customer || feeInvoiceIds.has(inv.id) || hasActiveLateFee(links, inv.id)) continue;
     const rule = effectiveLateFeeRule(business, customer);
     if (rule.kind === "none" || inv.days_overdue < rule.after_days) continue;
     const fee = lateFeeAmountCents(rule, inv.balance_cents);

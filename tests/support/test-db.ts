@@ -24,7 +24,7 @@ const MIGRATIONS_DIR = resolve(
 );
 const CORE_BASELINE_FILE = join(MIGRATIONS_DIR, "baseline", "core.sql");
 /** `user_version` of a new-style book (the latest legacy migration). */
-const NEW_BOOK_VERSION = 47;
+const NEW_BOOK_VERSION = 48;
 
 /**
  * A module's ordered migration files (`0001_baseline.sql`, `0002_*.sql`, ...) in
@@ -66,7 +66,7 @@ export interface OpenTestDbOptions {
    */
   upToVersion?: number;
   /**
-   * Start a new-style book: `baseline/core.sql` at `user_version` 47 and no
+   * Start a new-style book: `baseline/core.sql` at `user_version` 48 and no
    * module tables, plus the listed modules' baselines (recorded in
    * `module_schema`). Mutually exclusive with `upToVersion`.
    */

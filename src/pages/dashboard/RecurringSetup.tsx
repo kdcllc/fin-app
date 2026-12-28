@@ -359,8 +359,8 @@ export function RecurringSetup({
       </div>
       <div id="dash-setup-body" className="dash-setup__body" hidden={!open}>
         <Field
-          label="Payment match tolerance (cents)"
-          hint="How far a payment may differ from the expected amount and still count as paid."
+          label="Note a paid amount that differs by more than (cents)"
+          hint="Any payment pays a bill; a paid bill shows its usual amount when the payment differs by more than this."
         >
           <TextInput
             aria-label="Amount tolerance"

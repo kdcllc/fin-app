@@ -1,10 +1,67 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ChatPage } from "../src/pages/ChatPage";
+import { forgetChat } from "../src/pages/chat-session";
+import { openTestDb } from "./support/test-db";
 import { ChatWelcome, type WelcomeState } from "../src/pages/chat/ChatWelcome";
 import { EXAMPLE_QUESTIONS } from "../src/pages/chat/chat-view";
 import type { ModuleAssistant } from "../src/modules/types";
+
+vi.mock("../src/llm-bridge", () => ({
+  llmStatus: async () => ({
+    reachable: true,
+    version: "0.9.1",
+    baseUrl: "http://127.0.0.1:11434",
+    localOnly: "on",
+    error: null,
+  }),
+  llmListModels: async () => [
+    {
+      name: "qwen3.5:9b",
+      digest: "d",
+      sizeBytes: 6e9,
+      capabilities: ["completion", "tools"],
+      contextLength: null,
+      parameterSize: "9B",
+      quantization: "Q4_K_M",
+      family: null,
+      license: null,
+      remote: false,
+    },
+  ],
+  hardwareProfile: async () => ({
+    os: "linux",
+    arch: "x86_64",
+    cpuModel: "Test CPU",
+    physicalCores: 8,
+    logicalCores: 16,
+    totalRamBytes: 62 * 2 ** 30,
+    cpuFeatures: [],
+    gpus: [],
+    primaryGpu: null,
+  }),
+  createOllamaProvider: () => ({
+    chat: async () => {
+      throw new Error("no model call expected");
+    },
+    cancel: async () => {},
+  }),
+  createReadonlySqlPort: () => ({ query: async () => [] }),
+}));
+vi.mock("../src/ai-settings", async () => {
+  const actual = await vi.importActual<typeof import("../src/ai-settings")>("../src/ai-settings");
+  return {
+    ...actual,
+    loadAiSettings: async () => ({
+      baseUrl: "http://127.0.0.1:11434",
+      primaryModel: "qwen3.5:9b",
+      numCtx: 16384,
+      sqlToolEnabled: false,
+    }),
+  };
+});
 
 afterEach(cleanup);
 
@@ -71,5 +128,29 @@ describe("ChatWelcome", () => {
     expect(screen.queryByRole("button", { name: EXAMPLE_QUESTIONS[0] })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Importing your data" }));
     expect(onHelpTopic).toHaveBeenCalled();
+  });
+});
+
+describe("ChatWelcome wiring in ChatPage", () => {
+  it("clicking an example question fills the composer, focuses it and sends nothing", async () => {
+    forgetChat();
+    const t = openTestDb();
+    try {
+      const user = userEvent.setup();
+      render(<ChatPage repos={t.repos} />);
+      const input = (await screen.findByRole("textbox", {
+        name: "Your question",
+      })) as HTMLTextAreaElement;
+      await waitFor(() => expect(input.disabled).toBe(false));
+      expect(input.value).toBe("");
+      await user.click(await screen.findByRole("button", { name: EXAMPLE_QUESTIONS[1] }));
+      expect(input.value).toBe(EXAMPLE_QUESTIONS[1]);
+      await waitFor(() => expect(document.activeElement).toBe(input));
+      // Filling is not sending: the welcome (and its examples) is still on screen.
+      expect(screen.getByRole("button", { name: EXAMPLE_QUESTIONS[2] })).toBeTruthy();
+    } finally {
+      cleanup();
+      t.close();
+    }
   });
 });

@@ -206,10 +206,10 @@ describe("installing each module on a new book", () => {
 
       await installModule(t.repos, id);
       for (const name of MODULE_TABLES[id]) expect(await tableExists(name), name).toBe(true);
-      // data-brokers has a version 2 migration (letter templates and custom fields);
+      // data-brokers has a version 3 migration (letter templates and custom fields, then conversation id and reply folder);
       // business has a version 4 migration (recurring anchor day and pause reason)
       expect(await t.repos.moduleSchema.version(id)).toBe(
-        id === "business" ? 4 : id === "data-brokers" ? 2 : 1,
+        id === "business" ? 4 : id === "data-brokers" ? 3 : 1,
       );
       expect(await getModuleInstalled(settings, id, yes, t.repos.moduleSchema)).toBe(true);
 
@@ -365,7 +365,7 @@ describe("the baseline generator", () => {
     return dir;
   }
 
-  it("reproduces every committed baseline byte for byte from migrations 0001-0047", async () => {
+  it("reproduces every committed baseline byte for byte from migrations 0001-0048", async () => {
     const g = await load();
     expect(g.checkBaselines()).toEqual([]);
     const generated = g.generate();

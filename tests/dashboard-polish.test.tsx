@@ -55,6 +55,19 @@ describe("move buttons", () => {
     expect(document.activeElement).toBe(moveBtn("a", "right"));
   });
 
+  it("puts focus back on the same button even when the click itself did not focus it", () => {
+    renderGrid();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    // fireEvent does not move focus, so only the widget's own restore can focus the button.
+    fireEvent.click(moveBtn("a", "right"));
+    const order = Array.from(
+      document.querySelectorAll<HTMLElement>(".dash-grid > .dash-widget"),
+    ).map((el) => el.dataset.widget);
+    expect(order).toEqual(["b", "a", "c"]);
+    expect(document.activeElement).toBe(moveBtn("a", "right"));
+  });
+
   it("move to an edge lands focus on the first button that still works", async () => {
     const user = userEvent.setup();
     renderGrid();
@@ -96,6 +109,10 @@ describe("loading placeholder and layout", () => {
     expect(frame("a").hasAttribute("data-empty")).toBe(true);
     expect(frame("a").getAttribute("data-loading")).toBe("true");
     expect(frame("a").querySelector(".dash-widget__loading")?.textContent).toBe("Loading…");
+    const loadingNote = frame("a").querySelector(".dash-widget__loading");
+    expect(loadingNote?.getAttribute("role")).toBe("status");
+    expect(loadingNote?.hasAttribute("aria-hidden")).toBe(false);
+    expect(frame("a").querySelectorAll(".dash-widget__loading")).toHaveLength(1);
     rerender(
       <DashboardWidgets
         widgets={WIDGETS}
