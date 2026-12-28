@@ -40,10 +40,16 @@ const BUSINESS: ModuleMigrations = &[
         include_str!("../migrations/modules/business/0004_recurring_anchor_pause.sql"),
     ),
 ];
-const INVESTMENTS: ModuleMigrations = &[(
-    1,
-    include_str!("../migrations/modules/investments/0001_baseline.sql"),
-)];
+const INVESTMENTS: ModuleMigrations = &[
+    (
+        1,
+        include_str!("../migrations/modules/investments/0001_baseline.sql"),
+    ),
+    (
+        2,
+        include_str!("../migrations/modules/investments/0002_investment_imports.sql"),
+    ),
+];
 const DATA_BROKERS: ModuleMigrations = &[
     (
         1,
@@ -499,10 +505,11 @@ pub(crate) mod tests {
     #[test]
     fn legacy_and_new_paths_produce_the_same_schema_and_rows() {
         let mut legacy = legacy_conn();
-        // The legacy chain records every module at version 1; catch business and data-brokers up
+        // The legacy chain records every module at version 1; catch the modules up
         // like an open.
         assert!(apply_module(&mut legacy, "business", REGISTRY).unwrap());
         assert!(apply_module(&mut legacy, "data-brokers", REGISTRY).unwrap());
+        assert!(apply_module(&mut legacy, "investments", REGISTRY).unwrap());
         let fresh = new_style_conn(&["business", "investments", "data-brokers"]);
         assert_eq!(master(&legacy), master(&fresh));
         assert_eq!(contents(&legacy), contents(&fresh));
@@ -564,7 +571,7 @@ pub(crate) mod tests {
                 vec![
                     ("business".to_string(), 4),
                     ("data-brokers".to_string(), 3),
-                    ("investments".to_string(), 1)
+                    ("investments".to_string(), 2)
                 ]
             );
             let payees: i64 = conn
@@ -655,12 +662,13 @@ pub(crate) mod tests {
         let expected = {
             let mut t: Vec<String> = core_tables();
             t.extend(tables_of(INVESTMENTS[0].1));
+            t.extend(tables_of(INVESTMENTS[1].1));
             t.sort();
             t
         };
         with_conn(&state, |conn| {
             assert_eq!(table_names(conn), expected);
-            assert_eq!(module_rows(conn), vec![("investments".to_string(), 1)]);
+            assert_eq!(module_rows(conn), vec![("investments".to_string(), 2)]);
             assert_clean(conn);
             Ok(())
         })
@@ -749,6 +757,10 @@ pub(crate) mod tests {
         ),
         (
             2,
+            include_str!("../migrations/modules/investments/0002_investment_imports.sql"),
+        ),
+        (
+            3,
             "CREATE TABLE test_investments_v2 (id INTEGER PRIMARY KEY);",
         ),
     ];
@@ -884,7 +896,7 @@ pub(crate) mod tests {
             !has_table(&state, "test_investments_v2"),
             "removed module skipped"
         );
-        assert_eq!(version_of(&state, "investments"), 1);
+        assert_eq!(version_of(&state, "investments"), 2);
 
         let backups = backups_of(&book);
         assert_eq!(
@@ -907,7 +919,7 @@ pub(crate) mod tests {
             has_table(&state, "test_investments_v2"),
             "reinstall catches up"
         );
-        assert_eq!(version_of(&state, "investments"), 2);
+        assert_eq!(version_of(&state, "investments"), 3);
     }
 
     #[test]
@@ -1013,12 +1025,12 @@ pub(crate) mod tests {
         apply_module_schema_impl(&state, "investments").unwrap();
         let status = with_conn(&state, |c| module_status(c, registry())).unwrap();
         let applied: Vec<Option<i64>> = status.iter().map(|m| m.applied).collect();
-        assert_eq!(applied, [None, Some(1), None]);
+        assert_eq!(applied, [None, Some(2), None]);
         assert_eq!(status[0].latest, 4);
         assert_eq!(status[2].latest, 3);
         assert_eq!(
             serde_json::to_value(&status[1]).unwrap(),
-            json!({ "moduleId": "investments", "applied": 1, "latest": 1 })
+            json!({ "moduleId": "investments", "applied": 2, "latest": 2 })
         );
         assert_eq!(
             serde_json::to_value(&status[0]).unwrap(),

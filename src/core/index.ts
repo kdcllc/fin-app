@@ -145,6 +145,10 @@ import {
   createInvestmentAccountsRepo,
   type InvestmentAccountsRepo,
 } from "./investments/repositories/investment-accounts";
+import {
+  createInvestmentImportsRepo,
+  type InvestmentImportsRepo,
+} from "./investments/repositories/investment-imports";
 import { createPricesRepo, type PricesRepo } from "./repositories/prices";
 import { createLotsRepo, type LotsRepo } from "./investments/repositories/lots";
 import {
@@ -746,6 +750,7 @@ export interface Repositories {
   donations: DonationsRepo;
   commodities: CommoditiesRepo;
   investmentAccounts: InvestmentAccountsRepo;
+  investmentImports: InvestmentImportsRepo;
   prices: PricesRepo;
   lots: LotsRepo;
   contributionLimits: ContributionLimitsRepo;
@@ -819,6 +824,7 @@ export function createRepositories(db: Database): Repositories {
       donations: createDonationsRepo(database),
       commodities: createCommoditiesRepo(database),
       investmentAccounts: createInvestmentAccountsRepo(database),
+      investmentImports: createInvestmentImportsRepo(database),
       prices: createPricesRepo(database),
       lots: createLotsRepo(database),
       contributionLimits: createContributionLimitsRepo(database),

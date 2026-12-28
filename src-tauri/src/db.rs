@@ -1637,6 +1637,8 @@ mod tests {
         "insurance_documents",
         "insurance_policies",
         "investment_accounts",
+        "investment_import_lines",
+        "investment_imports",
         "invoice_deposit_ignores",
         "invoice_documents",
         "invoice_donations",
