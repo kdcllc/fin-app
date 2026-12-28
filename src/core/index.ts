@@ -152,6 +152,10 @@ import {
 import { createPricesRepo, type PricesRepo } from "./repositories/prices";
 import { createLotsRepo, type LotsRepo } from "./investments/repositories/lots";
 import {
+  createInvestmentReportsRepo,
+  type InvestmentReportsRepo,
+} from "./investments/repositories/report-queries";
+import {
   createContributionLimitsRepo,
   type ContributionLimitsRepo,
 } from "./investments/repositories/contribution-limits";
@@ -753,6 +757,7 @@ export interface Repositories {
   investmentImports: InvestmentImportsRepo;
   prices: PricesRepo;
   lots: LotsRepo;
+  investmentReports: InvestmentReportsRepo;
   contributionLimits: ContributionLimitsRepo;
   retirementTags: RetirementTagsRepo;
   metalProducts: MetalProductsRepo;
@@ -827,6 +832,7 @@ export function createRepositories(db: Database): Repositories {
       investmentImports: createInvestmentImportsRepo(database),
       prices: createPricesRepo(database),
       lots: createLotsRepo(database),
+      investmentReports: createInvestmentReportsRepo(database),
       contributionLimits: createContributionLimitsRepo(database),
       retirementTags: createRetirementTagsRepo(database),
       metalProducts: createMetalProductsRepo(database),

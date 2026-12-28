@@ -106,6 +106,7 @@ describe("page registry", () => {
       "investments-securities",
       "investments-retirement",
       "investments-metals",
+      "investments-reports",
       "investments-settings",
     ]);
   });
@@ -140,6 +141,7 @@ describe("page registry", () => {
       "investments-securities",
       "investments-retirement",
       "investments-metals",
+      "investments-reports",
       "investments-settings",
       "reports",
       "ask",
