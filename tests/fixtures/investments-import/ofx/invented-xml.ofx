@@ -503,7 +503,7 @@
             <UNIQUEIDTYPE>CUSIP</UNIQUEIDTYPE>
           </SECID>
           <SECNAME>Invented Bond Note</SECNAME>
-          <TICKER>IBND</TICKER>
+          <TICKER>IBNX</TICKER>
         </SECINFO>
       </OTHERINFO>
     </SECLIST>

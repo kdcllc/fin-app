@@ -511,7 +511,7 @@ NEWFILEUID:NONE
             <UNIQUEIDTYPE>CUSIP
           </SECID>
           <SECNAME>Invented Bond Note
-          <TICKER>IBND
+          <TICKER>IBNX
         </SECINFO>
       </OTHERINFO>
     </SECLIST>

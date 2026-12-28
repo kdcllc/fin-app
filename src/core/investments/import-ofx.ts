@@ -155,6 +155,15 @@ export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
   const raw = (n: OfxNode): string => body.slice(n.start, n.end).trim();
   const securities = buildSecurityList(root, unparsed, raw);
 
+  for (const name of ["STMTRS", "CCSTMTRS"]) {
+    descendants(root, name).forEach((n, i) => {
+      unparsed.push({
+        location: `${name} #${i + 1}`,
+        content: `bank/card statement is not imported by the investments import: ${raw(n)}`,
+      });
+    });
+  }
+
   const statements = descendants(root, "INVSTMTRS");
   statements.forEach((stmt, si) => {
     const stmtLabel = `INVSTMTRS #${si + 1}`;

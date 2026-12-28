@@ -159,6 +159,20 @@ describe("parseInvestmentOfx", () => {
     expect(() => parseInvestmentOfx("hello")).toThrow();
   });
 
+  it("lists bank and card statements of a combined file as not imported", () => {
+    const mixed =
+      "<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><ACCTID>000111</BANKACCTFROM></STMTRS></STMTTRNRS></BANKMSGSRSV1>" +
+      "<CREDITCARDMSGSRSV1><CCSTMTTRNRS><CCSTMTRS><CURDEF>USD<CCACCTFROM><ACCTID>000222</CCACCTFROM></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1>" +
+      "<INVSTMTMSGSRSV1><INVSTMTTRNRS><INVSTMTRS><INVTRANLIST></INVTRANLIST></INVSTMTRS></INVSTMTTRNRS></INVSTMTMSGSRSV1></OFX>";
+    const p = parseInvestmentOfx(mixed);
+    const locs = p.unparsed.map((u) => u.location);
+    expect(locs).toContain("STMTRS #1");
+    expect(locs).toContain("CCSTMTRS #1");
+    expect(p.unparsed.find((u) => u.location === "STMTRS #1")?.content).toMatch(
+      /^bank\/card statement is not imported by the investments import: /,
+    );
+  });
+
   it("leaves the bank statement importer untouched", () => {
     expect(() => parseOfx(sgml)).toThrow(/No bank or credit-card/);
   });

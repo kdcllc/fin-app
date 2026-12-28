@@ -83,7 +83,7 @@ describe("schema access and install", () => {
     expect(await tableExists("lots")).toBe(true);
     expect(await t.repos.bookSettings.get("modules.investments.installed")).toBe(true);
     await installModule(t.repos, "investments");
-    expect(await t.repos.moduleSchema.version("investments")).toBe(1);
+    expect(await t.repos.moduleSchema.version("investments")).toBe(2);
   });
 
   it("stores nothing when apply fails and propagates the error", async () => {
@@ -311,6 +311,8 @@ const MODULE_TABLES = [
   "investment_accounts",
   "lots",
   "lot_assignments",
+  "investment_imports",
+  "investment_import_lines",
   "contribution_limits",
   "retirement_contributions",
   "retirement_distributions",
@@ -409,7 +411,7 @@ const IMPORTER_RE =
 
 describe("guard scan", () => {
   it("derives the module repository keys from core/index.ts", () => {
-    expect(MODULE_REPO_KEYS).toHaveLength(25);
+    expect(MODULE_REPO_KEYS).toHaveLength(26);
     expect(MODULE_REPO_KEYS).toEqual(
       expect.arrayContaining(["invoices", "lots", "privacyData", "investmentExportSkips"]),
     );

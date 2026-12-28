@@ -30,7 +30,14 @@ afterEach(() => t?.close());
 
 const MODULE_TABLES: Record<string, string[]> = {
   business: ["customers", "invoices", "estimates", "invoice_lines", "time_entries"],
-  investments: ["investment_accounts", "lots", "lot_assignments", "metal_products"],
+  investments: [
+    "investment_accounts",
+    "lots",
+    "lot_assignments",
+    "metal_products",
+    "investment_imports",
+    "investment_import_lines",
+  ],
   "data-brokers": [
     "privacy_searches",
     "privacy_replies",
@@ -209,7 +216,7 @@ describe("installing each module on a new book", () => {
       // data-brokers has a version 3 migration (letter templates and custom fields, then conversation id and reply folder);
       // business has a version 4 migration (recurring anchor day and pause reason)
       expect(await t.repos.moduleSchema.version(id)).toBe(
-        id === "business" ? 4 : id === "data-brokers" ? 3 : 1,
+        id === "business" ? 4 : id === "data-brokers" ? 3 : id === "investments" ? 2 : 1,
       );
       expect(await getModuleInstalled(settings, id, yes, t.repos.moduleSchema)).toBe(true);
 
@@ -267,11 +274,14 @@ describe("hasData probes on a new book", () => {
 });
 
 describe("a legacy book", () => {
-  it("reports every module schema applied at version 1", async () => {
+  it("reports every module schema applied at its baseline version", async () => {
     t = openTestDb();
     // Tables of a later module version (privacy_custom_fields) arrive when the module is caught up.
     for (const tables of Object.values(MODULE_TABLES)) {
-      for (const name of tables.filter((n) => n !== "privacy_custom_fields")) {
+      for (const name of tables.filter(
+        (n) =>
+          !["privacy_custom_fields", "investment_imports", "investment_import_lines"].includes(n),
+      )) {
         expect(await tableExists(name), name).toBe(true);
       }
     }
