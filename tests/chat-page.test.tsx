@@ -874,4 +874,26 @@ describe("Ask redesign", () => {
     await screen.findByText("Hi.");
     await waitFor(() => expect(document.activeElement).toBe(ctx.input));
   });
+
+  describe("ledger write tools per turn", () => {
+    const ledgerNames = (i: number) =>
+      (provider.requests[i].tools ?? [])
+        .map((x) => x.name)
+        .filter((n) => n.startsWith("ledger_prepare_"));
+
+    it("offers none for a read-only question and both for a write request", async () => {
+      provider.steps = [{ content: "Here." }, { content: "Ok." }];
+      const ctx = await renderPage();
+      await ask(ctx, "What did I spend on groceries last year?");
+      await screen.findByText("Here.");
+      expect(ledgerNames(0)).toEqual([]);
+      expect((provider.requests[0].tools ?? []).length).toBeGreaterThan(5);
+      await ask(ctx, "Please add a $20 payment to Corner Store");
+      await screen.findByText("Ok.");
+      expect(ledgerNames(1)).toEqual([
+        "ledger_prepare_create_account",
+        "ledger_prepare_add_transaction",
+      ]);
+    });
+  });
 });

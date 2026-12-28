@@ -181,8 +181,9 @@ export function WidgetFrame({
       <div ref={bodyRef} className="dash-widget__body" inert={customizing || undefined}>
         {children}
       </div>
-      {/* Shown by CSS only while the body is empty and the data loads (never when it has nothing). */}
-      <p className="dash-widget__loading" role="status">
+      {/* Shown by CSS only while the body is empty and the data loads (never when it has nothing).
+          Visual only: the Dashboard page owns the one polite live region for loading. */}
+      <p className="dash-widget__loading" aria-hidden="true">
         Loading…
       </p>
     </div>

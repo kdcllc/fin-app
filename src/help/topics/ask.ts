@@ -44,6 +44,7 @@ export const ASK_TOPICS: readonly HelpTopic[] = [
           "**Donations.** Name an invoice to donate to a nonprofit, say whether you give it personally or a business does, and name any out-of-pocket costs to link.",
           "**Accounts and transactions.** Ask the assistant to create an account (name, parent such as Liabilities, kind, and an optional opening balance) or to add a payment, a deposit or a transfer between your own accounts. The card shows exactly what will be created; nothing is saved until you click **Confirm**.",
           "If the payee, category or paying account is not clear, the assistant asks you first instead of guessing.",
+          "A payment added in chat is not linked to a specific bill. It counts toward the payee's recurring bill in its own month, at any amount.",
         ],
       },
       {

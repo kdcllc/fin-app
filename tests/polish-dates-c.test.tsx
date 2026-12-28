@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { displayDate } from "../src/modules/business/display-date";
 import { DepositMatchingPage } from "../src/modules/business/pages/DepositMatchingPage";
+import * as core from "../src/core";
 import {
   createBusiness,
   createCustomer,
@@ -23,44 +24,10 @@ const bridge = vi.hoisted(() => ({ readTrackerWorkbook: vi.fn() }));
 const dialogMock = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("../src/modules/business/invoice-files", () => bridge);
 vi.mock("@tauri-apps/plugin-dialog", () => dialogMock);
-// The donation dialog's two reads are replaced so the lists can hold an invented 2031 date.
-vi.mock("../src/core", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../src/core")>();
-  return {
-    ...real,
-    listDonationExpenses: vi.fn(async () => [
-      {
-        transaction_id: 7,
-        date: "2031-04-09",
-        payee_name: "Invented Hardware",
-        memo: null,
-        amount_cents: 1234,
-      },
-    ]),
-    searchTransactions: vi.fn(async () => ({
-      truncated: false,
-      rows: [
-        {
-          transaction_id: 8,
-          date: "2031-04-09",
-          payee_id: null,
-          payee_name: "Invented Lumber",
-          account_id: 1,
-          account_name: "Invented Checking",
-          category_name: "",
-          memo: "",
-          check_number: null,
-          amount_cents: 4321,
-          reconcile_state: "n",
-        },
-      ],
-    })),
-  };
-});
-
 let t: TestDb;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   t.close();
 });
@@ -149,6 +116,34 @@ describe("F6 per-location dates (2031-04-09 shows formatted, never raw)", () => 
 
   it("the donation costs dialog shows linked and found transactions by formatted date", async () => {
     const user = userEvent.setup();
+    // Only this test replaces the dialog's two reads, so the lists can hold an invented 2031 date.
+    vi.spyOn(core, "listDonationExpenses").mockResolvedValue([
+      {
+        transaction_id: 7,
+        date: "2031-04-09",
+        payee_name: "Invented Hardware",
+        memo: null,
+        amount_cents: 1234,
+      },
+    ]);
+    vi.spyOn(core, "searchTransactions").mockResolvedValue({
+      truncated: false,
+      rows: [
+        {
+          transaction_id: 8,
+          date: "2031-04-09",
+          payee_id: null,
+          payee_name: "Invented Lumber",
+          account_id: 1,
+          account_name: "Invented Checking",
+          category_name: "",
+          memo: "",
+          check_number: null,
+          amount_cents: 4321,
+          reconcile_state: "n",
+        },
+      ],
+    });
     render(
       <DonationExpensesDialog
         repos={t.repos}

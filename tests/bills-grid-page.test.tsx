@@ -248,6 +248,53 @@ describe("BillsGridPage", () => {
     expect(screen.getAllByText("$12.00").length >= 1).toBe(true);
   });
 
+  it("links a second payment recorded into an already-paid recurring month", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const utilities = await fixtureDb.repos.categories.insert({ name: "Utilities" });
+    const power = await fixtureDb.repos.payees.insert({
+      name: "Sample Power Co",
+      default_account_id: checking.id,
+      default_category_id: utilities.id,
+    });
+    const bill = await fixtureDb.repos.recurringBills.insert({
+      payee_id: power.id,
+      frequency: "monthly",
+      due_day: 10,
+      expected_amount_cents: 1000,
+    });
+    // January is already paid (an unlinked payment pays its own month), so it is not "to pay".
+    await fixtureDb.repos.payments.insert({
+      payee_id: power.id,
+      account_id: checking.id,
+      category_id: utilities.id,
+      date: "2026-01-10",
+      amount_cents: 1000,
+      source: "manual",
+    });
+    expect(await fixtureDb.repos.recurringBills.listPaymentLinks({ period: "2026-01" })).toEqual(
+      [],
+    );
+
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Open Sample Power Co January 2026" }),
+    );
+    await screen.findByRole("heading", { level: 2, name: "Sample Power Co - January 2026" });
+    await user.clear(screen.getByLabelText("Date"));
+    await user.type(screen.getByLabelText("Date"), "2026-01-20");
+    await user.type(screen.getByLabelText("Amount"), "7.25");
+    await user.click(screen.getByRole("button", { name: "Add payment" }));
+    await screen.findByText("Payment saved.");
+
+    await waitFor(async () => {
+      const links = await fixtureDb!.repos.recurringBills.listPaymentLinks({ period: "2026-01" });
+      expect(links).toHaveLength(1);
+      expect(links[0].recurring_bill_id).toBe(bill.id);
+    });
+  });
+
   it("renders 2026 fixture data after switching years from a different initial year", async () => {
     if (!fixtureDb) throw new Error("fixture db not available");
     const fixture = loadFixture("goal-03-grid-2026.json");

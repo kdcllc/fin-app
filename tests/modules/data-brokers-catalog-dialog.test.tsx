@@ -253,7 +253,14 @@ describe("CatalogRefreshDialog with 330 brokers", () => {
     const [a, b] = plan.changes;
     const clashing: CatalogChange = {
       ...b,
-      broker: b.broker === null ? null : { ...b.broker, domain: a.broker?.domain ?? "x.test" },
+      broker:
+        b.broker === null
+          ? null
+          : {
+              ...b.broker,
+              domain: a.broker?.domain ?? "x.test",
+              privacy_email: `other@${a.broker?.domain ?? "x.test"}`,
+            },
     };
     const onApply = vi.fn();
     render(
@@ -267,6 +274,25 @@ describe("CatalogRefreshDialog with 330 brokers", () => {
     const dlg = within(screen.getByRole("dialog"));
     expect(dlg.getAllByText(/Would clash with/).length).toBe(2);
     expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it("marks a row that clashes with an unselected existing catalog entry", () => {
+    const plan = bigPlan();
+    const a = plan.changes[0];
+    const existing: Broker = { ...broker(900), domain: a.broker?.domain ?? "x.test" };
+    render(
+      <CatalogRefreshDialog
+        plan={plan}
+        catalog={[existing]}
+        busy={false}
+        onApply={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const dlg = within(screen.getByRole("dialog"));
+    expect(
+      dlg.getAllByText(/Would clash with Sample Data 900: this one is skipped on Apply/).length,
+    ).toBe(1);
   });
 
   it("F9: chip names include a noun", () => {

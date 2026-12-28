@@ -270,3 +270,13 @@ describe("Ask help", () => {
     await screen.findByText("ok");
   });
 });
+
+describe("help text on chat-added payments", () => {
+  it("says a payment added in chat is not linked to a specific bill", async () => {
+    const { ASK_TOPICS } = await import("../src/help/topics/ask");
+    const { START_TOPICS } = await import("../src/help/topics/start");
+    const text = JSON.stringify([ASK_TOPICS, START_TOPICS]);
+    expect(text.match(/A payment added in chat is not linked to a specific bill/g)).toHaveLength(2);
+    expect(text).not.toContain("Ask Ask");
+  });
+});

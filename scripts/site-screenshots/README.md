@@ -91,7 +91,7 @@ everything in it:
    `demo-model:latest`. `/api/chat`, `/api/generate` and every other path get 404, so it never
    produces an answer. The stub is stopped with the other process groups.
 5. **Capture** (`capture.mjs`) — `tauri-driver` + `WebKitWebDriver` drive the real app window
-   at 1600×1000 and takes the seventeen screenshots in the table above. Each step waits for content
+   at 1600×1000 and takes the seventeen screenshots in the table above. The sidebar list scrolls above its footer, so before each screenshot the script folds the nav groups that do not hold the open page (last first) until the whole list fits, then scrolls it to the top; this is a capture-only fix, the app layout is unchanged. Each step waits for content
    from its own page (pages left open in tabs stay mounted but hidden, so it checks that the
    element is visible). Ask only opens the saved chat and waits for the ready badge with the
    demo model; nothing is typed or sent.

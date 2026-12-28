@@ -600,4 +600,42 @@ describe("Try again", () => {
     await user.click(button("New chat"));
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
+
+  describe("ledger write tools and the attachment budget", () => {
+    const WINDOW_CHARS = Math.floor(16384 * 0.75 * 4); // default numCtx; same window as the loop
+    const requestChars = (i: number) =>
+      JSON.stringify(provider.requests[i].messages).length +
+      JSON.stringify(provider.requests[i].tools ?? []).length;
+    const ledgerTools = (i: number) =>
+      (provider.requests[i].tools ?? []).filter((x) => x.name.startsWith("ledger_prepare_"));
+
+    it("leaves clear headroom for a read-only question and still offers the tools to a write request", async () => {
+      expect(settings.numCtx).toBe(16384);
+      const file = { "/x/eight.txt": textFile("/x/eight.txt", "word ".repeat(1600)) }; // 8000 chars
+      const turn = async (question: string, request: number) => {
+        forgetChat();
+        const { user } = await renderPage();
+        await attach(user, file);
+        await screen.findByText("eight.txt");
+        provider.steps = ["Done."];
+        await ask(user, question);
+        await screen.findByText("Done.");
+        expect(provider.requests).toHaveLength(request + 1);
+        expect(JSON.stringify(provider.requests[request].messages)).not.toContain("file cut here");
+        cleanup();
+      };
+      await turn("what is in this file?", 0);
+      await turn("please add a $20 payment to Corner Store", 1);
+      expect(ledgerTools(0)).toEqual([]);
+      expect(ledgerTools(1).map((x) => x.name)).toEqual([
+        "ledger_prepare_create_account",
+        "ledger_prepare_add_transaction",
+      ]);
+      const readOnlyRoom = WINDOW_CHARS - requestChars(0);
+      const writeRoom = WINDOW_CHARS - requestChars(1);
+      // Measured at numCtx 16384: about 18000 chars of room left, 1500 more than with the tools.
+      expect(readOnlyRoom).toBeGreaterThan(17000);
+      expect(readOnlyRoom - writeRoom).toBeGreaterThan(1000);
+    });
+  });
 });

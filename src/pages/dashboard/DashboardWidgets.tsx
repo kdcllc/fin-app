@@ -159,8 +159,10 @@ export function DashboardWidgets({
           setAnnouncement("Dashboard reset to the default layout.");
         }}
       />
+      {/* The Dashboard's one polite live region, mounted from the first render: it says the data is
+          loading, and later what a layout change did. The tiles' placeholders are visual only. */}
       <p role="status" className="ui-visually-hidden">
-        {announcement}
+        {loading ? "Loading dashboard…" : announcement}
       </p>
       <div className="dash-grid" ref={gridRef} data-customizing={customizing || undefined}>
         {shown.map((item, index) => (

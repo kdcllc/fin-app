@@ -126,7 +126,7 @@ export const DATA_BROKERS_TOPICS: readonly HelpTopic[] = [
           "Broker sites often block page reading, so fin-app judges results by the title and snippet the search engine returns. A result on a site that is not on fin-app's broker list is shown as **Unlisted site (possible data broker)** when its title and snippet name the person, read like a people-search listing (phone, address, age, relatives, public records…) and show one more detail such as the city or age.",
           "If a listing is someone else, click **Not this person**. It moves to **Marked not this person** under the person, and later searches skip it. **Undo** in the message, or **Restore** in that list, puts it back.",
           "A listing is **Seen** when found. After a letter was sent to that broker, a listing that two searches in a row no longer find is marked **Gone** (only a label; nothing else changes), and **Back** if a later search finds it again. A Possible listing is never marked Gone.",
-          "A search that ends with a Tavily problem, such as no searches left or a key that was not accepted, says so in a sentence and stops.",
+          "A search that ends with a Tavily problem, such as no searches left or a key that was not accepted, says so in a sentence and stops. A Tavily answer of 403 is treated as an invalid key: you see “Tavily did not accept the key”; paste a new key in Privacy settings and click **Save key**.",
         ],
       },
       { kind: "heading", text: "Importing from data-broker-removal" },

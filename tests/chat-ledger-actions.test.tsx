@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useState } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createLedgerToolCatalog } from "../src/core";
 import { ledgerAssistant } from "../src/modules/ledger-assistant/assistant";
@@ -17,12 +17,12 @@ afterEach(() => {
   t.close();
 });
 
-async function pendingCall(withId = true): Promise<ModuleActionCall> {
-  const tool = createLedgerToolCatalog()[0];
-  const result = await tool.run(
-    { name: "Travel Card", parent: "Liabilities", subtype: "credit card", opening_balance: 250 },
-    { repos: t.repos, today: "2026-03-15", sqlTool: null },
-  );
+async function pendingCall(withId = true, payment = false): Promise<ModuleActionCall> {
+  const tool = createLedgerToolCatalog()[payment ? 1 : 0];
+  const args = payment
+    ? { kind: "payment", payee: "Corner Store", amount: 12.5, account: "Main Checking" }
+    : { name: "Travel Card", parent: "Liabilities", subtype: "credit card", opening_balance: 250 };
+  const result = await tool.run(args, { repos: t.repos, today: "2026-03-15", sqlTool: null });
   const conv = await t.repos.chat.createConversation("Invented chat", null);
   const msg = await t.repos.chat.appendMessage({
     conversationId: conv.id,
@@ -101,6 +101,24 @@ describe("ledger assistant card", () => {
     await userEvent.click(screen.getByRole("button", { name: /Confirm/ }));
     await new Promise((r) => setTimeout(r, 50));
     expect(await accountCount()).toBe(before);
+  });
+
+  it("a double Confirm on an add_transaction card writes one transaction", async () => {
+    await t.repos.accounts.insert({ name: "Main Checking", kind: "checking" });
+    await t.repos.payees.insert({ name: "Corner Store" });
+    const call = await pendingCall(true, true);
+    const txCount = async () =>
+      (await t.db.select<{ n: number }>("SELECT COUNT(*) AS n FROM transactions"))[0].n;
+    view(call);
+    const confirm = screen.getByRole("button", { name: /Confirm/ });
+    // Two synchronous clicks in one tick: the second lands before the first has re-rendered.
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
+    expect(await screen.findByText(/Added a \$12\.50 payment/)).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await txCount()).toBe(1);
   });
 
   it("has no Confirm when the chat was not saved (read-only book), with a reason", async () => {

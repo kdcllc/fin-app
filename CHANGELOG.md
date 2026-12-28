@@ -3,6 +3,32 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.53.1] - 2026-12-28
+
+### What's new
+
+- **Ask is safer when it records money.**
+  - Ask only offers its create-and-record tools when your message looks like a request to record something, so a plain question about your spending keeps nearly all of the room for your attached files.
+  - A payment or deposit to a closed or holding account is refused with a reason instead of being prepared.
+  - A deposit with no income account named is prefilled with the account you usually use for that payer, and the card says so. With no history, Ask asks which account.
+  - An account name with a colon in it, or a type that doesn't fit the kind of account (for example a checking account under Liabilities), is refused with the reason.
+  - Pressing **Confirm** twice saves once.
+- **Dashboard and Bills.**
+  - Dashboard cards no longer each announce a loading line to screen readers; the Dashboard announces loading once.
+  - A second payment you record from a Bills Grid cell for a month that is already paid is now linked to that recurring bill.
+  - On a half-width Dashboard card, payee names wrap on two lines and the due date stays on one line.
+  - Fewer database reads when the Dashboard lists the payments behind your recurring bills.
+- **Data brokers.**
+  - In the catalog review, a row that would clash with a broker already in your catalog is marked before **Apply**, not only a clash between two ticked rows.
+  - When no Outlook account is connected, the Replies notice opens Business settings when the app's client ID is missing, and otherwise points to the Outlook account card on the same page.
+  - The help explains that a Tavily answer of 403 is treated as an invalid key.
+- **Help.** Ask's help and Getting started explain that a payment added in chat is not linked to a specific bill: it counts toward the payee's recurring bill in its own month, at any amount.
+
+### Notes
+
+- **Tests.** More tests cover the Ask recording tools, late fees, recurring-bill matching and the Dashboard, and the book upgrade steps are tested from an older book. Three tests that sometimes failed when the whole suite ran under load now wait correctly; one more retries while its cause is looked into.
+- The website screenshots are re-captured with the whole sidebar list visible.
+
 ## [0.53.0] - 2026-12-27
 
 ### What's new

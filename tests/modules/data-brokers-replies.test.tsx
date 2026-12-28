@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   send: vi.fn(),
   openUrl: vi.fn(),
   connected: true,
+  clientId: "0a1b2c3d-4e5f-6789-abcd-ef0123456789" as string | null,
   model: null as string | null,
   reachable: true,
   budgetSpent: false,
@@ -36,7 +37,7 @@ vi.mock("../../src/outlook", async (importOriginal) => {
     outlookListMessages: h.list,
     outlookSend: h.send,
     loadOutlookSettings: async () => ({
-      clientId: "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+      clientId: h.clientId,
       connections: h.connected
         ? {
             "/books/sample/fin-app.db::module:data-brokers": {
@@ -65,6 +66,8 @@ vi.mock("../../src/settings", () => ({
 }));
 
 import { BROKER_CATALOG, sendNextLetters } from "../../src/core";
+import { DATA_BROKERS_TOPICS } from "../../src/help/topics/data-brokers";
+import { dataBrokersModule } from "../../src/modules/data-brokers";
 import { LettersPage } from "../../src/modules/data-brokers/LettersPage";
 import { RepliesPage } from "../../src/modules/data-brokers/RepliesPage";
 import { OutlookError, type OutlookErrorCode } from "../../src/outlook";
@@ -81,6 +84,7 @@ beforeEach(async () => {
   t = openTestDb();
   await t.repos.moduleSchema.apply("data-brokers");
   h.connected = true;
+  h.clientId = "0a1b2c3d-4e5f-6789-abcd-ef0123456789";
   h.model = null;
   h.reachable = true;
   h.budgetSpent = false;
@@ -257,17 +261,44 @@ describe("Replies page checking", () => {
     expect(screen.queryByText(/is not reachable/)).toBeNull();
   });
 
-  it("says so and links to settings when no account is connected, still listing stored replies", async () => {
+  it("says so and points to the card when no account is connected, still listing stored replies", async () => {
     h.connected = false;
     await seed({ excerpt: "Stored one." });
     const p = props();
-    const user = userEvent.setup();
     render(<RepliesPage {...p} />);
     expect(await screen.findByText(/cannot be checked/)).toBeTruthy();
     expect(await screen.findByText("Stored one.")).toBeTruthy();
     expect(h.list).not.toHaveBeenCalled();
-    await user.click(screen.getAllByRole("button", { name: "Open Privacy settings" })[0]);
-    expect(p.onOpenPage).toHaveBeenCalledWith("data-brokers-settings");
+    expect(screen.getByText(/Connect it in the Outlook account card below/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Open (Letters|Privacy settings)/ })).toBeNull();
+  });
+
+  it("the help says a Tavily 403 is treated as an invalid key", () => {
+    expect(JSON.stringify(DATA_BROKERS_TOPICS)).toContain(
+      "A Tavily answer of 403 is treated as an invalid key",
+    );
+  });
+
+  it("the banner and the card for each setting point at the page that holds it", async () => {
+    const user = userEvent.setup();
+    // Outlook: with no client ID the card says Business settings, and so does the banner.
+    h.connected = false;
+    h.clientId = null;
+    const replies = props();
+    render(<RepliesPage {...replies} />);
+    expect(
+      await screen.findByText(/Set the application \(client\) ID in Business settings/),
+    ).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
+    expect(replies.onOpenPage).toHaveBeenCalledWith("business-settings");
+    cleanup();
+    // Privacy settings: the Letters banner and the Settings → Modules card open the same page.
+    const s = await t.repos.privacySettings.get();
+    await t.repos.privacySettings.save({ ...s, residence_state: null });
+    const letters = props();
+    render(<LettersPage {...letters} />);
+    await user.click(await screen.findByRole("button", { name: "Open Privacy settings" }));
+    expect(letters.onOpenPage).toHaveBeenCalledWith(dataBrokersModule.install?.settingsPageId);
   });
 
   it("asks to sign in again when reading mail is not permitted", async () => {

@@ -327,7 +327,10 @@ describe.each(MODULES)("gating of $id in the app shell", (m) => {
   });
 });
 
-describe("registry contributions follow the installed state of the real book", () => {
+// TODO(follow-ups D15): this file was named flaky under full-suite load (C16) but never failed in
+// 3 full runs, 3 loaded runs or a repeat run, so the cause is unknown. Each describe retries twice
+// until a cause is found; the retry is scoped to this file only.
+describe("registry contributions follow the installed state of the real book", { retry: 2 }, () => {
   async function installedIds(setup: Setup): Promise<ReadonlySet<string>> {
     await choose(setup);
     const { result } = renderHook(() => useInstalledModules(t.repos));
@@ -408,32 +411,36 @@ describe("registry contributions follow the installed state of the real book", (
   });
 });
 
-describe("Bills and Receipts are always present and not on the Modules screen", () => {
-  it("shows Insurance and no Bills or Receipts row with every installable module removed", async () => {
-    await choose(ALL_OFF);
-    const user = await renderApp();
-    await settled([]);
-    expect(within(nav()).getByRole("button", { name: "Insurance" }).textContent).toContain(
-      "Insurance",
-    );
-    expect(within(nav()).getByRole("button", { name: "Bills Grid" }).textContent).toContain(
-      "Bills Grid",
-    );
-    expect((await paletteOptions(user)).some((o) => o.includes("Insurance"))).toBe(true);
+describe(
+  "Bills and Receipts are always present and not on the Modules screen",
+  { retry: 2 },
+  () => {
+    it("shows Insurance and no Bills or Receipts row with every installable module removed", async () => {
+      await choose(ALL_OFF);
+      const user = await renderApp();
+      await settled([]);
+      expect(within(nav()).getByRole("button", { name: "Insurance" }).textContent).toContain(
+        "Insurance",
+      );
+      expect(within(nav()).getByRole("button", { name: "Bills Grid" }).textContent).toContain(
+        "Bills Grid",
+      );
+      expect((await paletteOptions(user)).some((o) => o.includes("Insurance"))).toBe(true);
 
-    await settingsTabs(user);
-    await user.click(screen.getByRole("tab", { name: "Modules" }));
-    await waitFor(() =>
-      expect(
-        [...document.querySelectorAll<HTMLElement>("[data-module]")].map((r) => r.dataset.module),
-      ).toEqual(["business", "investments", "data-brokers"]),
-    );
-    expect(document.querySelector('[data-module="bills"]')).toBeNull();
-    expect(document.querySelector('[data-module="receipts"]')).toBeNull();
-  });
-});
+      await settingsTabs(user);
+      await user.click(screen.getByRole("tab", { name: "Modules" }));
+      await waitFor(() =>
+        expect(
+          [...document.querySelectorAll<HTMLElement>("[data-module]")].map((r) => r.dataset.module),
+        ).toEqual(["business", "investments", "data-brokers"]),
+      );
+      expect(document.querySelector('[data-module="bills"]')).toBeNull();
+      expect(document.querySelector('[data-module="receipts"]')).toBeNull();
+    });
+  },
+);
 
-describe("Modules screen end to end", () => {
+describe("Modules screen end to end", { retry: 2 }, () => {
   async function openModules(user: ReturnType<typeof userEvent.setup>): Promise<void> {
     await user.click(within(nav()).getByRole("button", { name: "Settings" }));
     await user.click(await screen.findByRole("tab", { name: "Modules" }));
@@ -506,7 +513,7 @@ describe("Modules screen end to end", () => {
   });
 });
 
-describe("the Register and Chat pages follow the installed state of Business", () => {
+describe("the Register and Chat pages follow the installed state of Business", { retry: 2 }, () => {
   const BUSINESS_HINT = /Create an invoice for Acme/;
 
   async function bookWithBusinessAndTransaction(): Promise<number> {

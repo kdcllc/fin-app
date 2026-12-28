@@ -143,8 +143,9 @@ describe("settings stored in the book", () => {
 
     await user.click(screen.getByRole("tab", { name: "Shared book" }));
     const year = screen.getByLabelText("Default year") as HTMLInputElement;
-    await user.clear(year);
-    await user.type(year, "2031");
+    // One change event, like the interval below: typing "2031" key by key drops a keystroke
+    // ("231") when the book write re-renders the controlled input mid-typing on a loaded machine.
+    fireEvent.change(year, { target: { value: "2031" } });
 
     await user.click(screen.getByRole("tab", { name: "Backups" }));
     const interval = screen.getByLabelText("Backup interval (days)") as HTMLInputElement;

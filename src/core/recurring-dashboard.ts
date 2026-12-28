@@ -312,6 +312,13 @@ export async function getRecurringDashboardMonth(
     transaction_ids: payments.map((payment) => payment.id),
   });
   const paymentCache = new Map(payments.map((payment) => [payment.id, payment] as const));
+  // Linked payments outside the window are read in one batch, not one read per link.
+  const missingIds = [...windowLinks, ...periodLinks]
+    .map((link) => link.transaction_id)
+    .filter((id) => !paymentCache.has(id));
+  for (const loaded of missingIds.length === 0 ? [] : await repos.payments.getMany(missingIds)) {
+    paymentCache.set(loaded.id, loaded);
+  }
   const linkedPayments = new Map<number, PaymentLite[]>();
   const validlyLinked = new Set<number>();
   for (const link of [...windowLinks, ...periodLinks]) {
@@ -320,18 +327,13 @@ export async function getRecurringDashboardMonth(
       linkedBill = (await repos.recurringBills.get(link.recurring_bill_id)) ?? undefined;
       if (linkedBill) billById.set(linkedBill.id, linkedBill);
     }
-    let payment = paymentCache.get(link.transaction_id);
-    if (!payment) {
-      const loaded = await repos.payments.get(link.transaction_id);
-      if (!loaded) continue;
-      payment = loaded;
-      paymentCache.set(loaded.id, loaded);
-    }
+    const payment = paymentCache.get(link.transaction_id);
+    if (!payment) continue;
     if (!linkedBill || payment.payee_id !== linkedBill.payee_id) continue;
     validlyLinked.add(payment.id);
     if (link.period === period) {
       const bucket = linkedPayments.get(link.recurring_bill_id) ?? [];
-      if (!bucket.some((entry) => entry.id === payment!.id)) {
+      if (!bucket.some((entry) => entry.id === payment.id)) {
         bucket.push({ id: payment.id, amount_cents: payment.amount_cents, date: payment.date });
       }
       linkedPayments.set(link.recurring_bill_id, bucket);

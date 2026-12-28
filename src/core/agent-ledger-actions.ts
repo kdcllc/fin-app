@@ -36,6 +36,7 @@ import type { Account, AccountSubtype } from "./entities";
 import { EntityInUseError, ForeignKeyViolationError, ValidationError } from "./errors";
 import type { Repositories } from "./index";
 import { createIncome, createTransfer, setOpeningBalance } from "./ledger";
+import { ALLOWED_SUBTYPES } from "./ledger-action-types";
 import type {
   AddTransactionAction,
   CreateAccountAction,
@@ -112,6 +113,12 @@ const createAccount = defineTool(
   async (args: Args, ctx): Promise<ToolResult> => {
     const name = clean(get<string>(args, "name") ?? "");
     if (name === "") bad("name is required");
+    if (name.includes(":")) {
+      throw new AgentToolError(
+        "needs_input",
+        `a ":" separates account levels, so it cannot be part of the name "${name}"; ask the user for a name without ":" and which existing account it belongs under (parent)`,
+      );
+    }
     const parentText = (get<string>(args, "parent") ?? "").trim();
     if (parentText === "") bad("parent is required");
     const subtypeText = get<string>(args, "subtype");
@@ -167,6 +174,15 @@ const createAccount = defineTool(
     const type = parent.type;
     if (subtype !== null && type !== "ASSET" && type !== "LIABILITY") {
       bad("a subtype applies to asset and liability accounts only");
+    }
+    const allowedSubtypes = ALLOWED_SUBTYPES[type] ?? [];
+    if (subtype !== null && !allowedSubtypes.includes(subtype)) {
+      throw new AgentToolError(
+        "needs_input",
+        `${SUBTYPE_LABEL[subtype]} does not fit a ${KIND_LABEL[type]} account; ask the user to choose one of: ${allowedSubtypes
+          .map((s) => SUBTYPE_LABEL[s])
+          .join(", ")}`,
+      );
     }
     if (openingCents !== null && type === "EQUITY") {
       throw new AgentToolError(
@@ -251,6 +267,11 @@ async function ownAccount(
     }
     throw e;
   }
+  return vetAccount(repos, account, what);
+}
+
+/** Closed and holding checks every funding account passes, named or fallback. */
+async function vetAccount(repos: Repositories, account: Account, what: string): Promise<Account> {
   if (account.archived) {
     throw new AgentToolError("closed_account", `${what} "${clean(account.name)}" is closed`);
   }
@@ -262,6 +283,31 @@ async function ownAccount(
     );
   }
   return account;
+}
+
+/** The open income account the payee's past deposits used most, or null without history. */
+async function usualIncomeAccount(
+  ctx: Parameters<typeof resolveFundingAccount>[0],
+  payeeId: number,
+  open: readonly { id: number; name: string }[],
+): Promise<{ id: number; name: string } | null> {
+  const { rows } = await ctx.repos.agentQueries.listSplits(
+    { payeeIds: [payeeId], accountTypes: ["INCOME"] },
+    500,
+    0,
+  );
+  const uses = new Map<number, number>();
+  for (const r of rows) uses.set(r.accountId, (uses.get(r.accountId) ?? 0) + 1);
+  let best: { id: number; name: string } | null = null;
+  let bestCount = 0;
+  for (const n of open) {
+    const c = uses.get(n.id) ?? 0;
+    if (c > bestCount) {
+      best = n;
+      bestCount = c;
+    }
+  }
+  return best;
 }
 
 const addTransaction = defineTool(
@@ -300,6 +346,7 @@ const addTransaction = defineTool(
     let payeeAction: AddTransactionAction["payee"] = null;
     let categoryId: number | null = null;
     let categoryName: string | null = null;
+    let usualIncome = false;
     let toAccountId: number | null = null;
     let account: Account;
 
@@ -323,15 +370,24 @@ const addTransaction = defineTool(
       payee = await resolveActionPayee(ctx, payeeText, get<boolean>(args, "new_payee") === true);
       payeeAction = payee === null ? { newName: clean(payeeText) } : { id: payee.id };
       if (payee === null) warnings.push(`New payee “${clean(payeeText)}” will be created.`);
-      account = await ownAccount(repos, ctx, accountText ?? undefined, "the account").catch(
-        async (e) => {
-          if (accountText === undefined && payee !== null) {
-            // Fall back to the payee's usual account, or the only account.
-            return resolveFundingAccount(ctx, undefined, payee);
-          }
-          throw e;
-        },
-      );
+      if (accountText !== undefined) {
+        account = await ownAccount(repos, ctx, accountText, "the account");
+      } else {
+        // Fall back to the payee's usual account, or the only account; it gets the same checks.
+        const defaultId = payee?.default_account_id ?? null;
+        const usual =
+          (defaultId === null ? null : await repos.accounts.get(defaultId)) ??
+          (await resolveFundingAccount(ctx, undefined, payee));
+        try {
+          account = await vetAccount(repos, usual, "the usual account");
+        } catch (e) {
+          if (!(e instanceof AgentToolError)) throw e;
+          throw new AgentToolError(
+            "needs_input",
+            `${e.message}; ask the user which account paid it, and do not use that one`,
+          );
+        }
+      }
       const categoryArg = get<string>(args, "category");
       if (txKind === "payment") {
         if (categoryArg !== undefined) {
@@ -349,7 +405,15 @@ const addTransaction = defineTool(
         if (income.length === 0) {
           throw new AgentToolError("not_found", "the book has no income account for a deposit");
         }
-        if (categoryArg === undefined) {
+        if (categoryArg === undefined && payee !== null) {
+          const usual = await usualIncomeAccount(ctx, payee.id, income);
+          if (usual !== null) {
+            categoryId = usual.id;
+            categoryName = usual.name;
+            usualIncome = true;
+          }
+        }
+        if (categoryArg === undefined && categoryId === null) {
           throw new AgentToolError(
             "needs_input",
             `which income account is this deposit for? ask the user which of: ${candidateList(
@@ -359,13 +423,15 @@ const addTransaction = defineTool(
             )}`,
           );
         }
-        const picked = pickByName(
-          income.map((n) => ({ ...n, name: n.name })),
-          categoryArg.split(":").pop() ?? categoryArg,
-          "income account",
-        );
-        categoryId = picked.id;
-        categoryName = picked.name;
+        if (categoryArg !== undefined) {
+          const picked = pickByName(
+            income.map((n) => ({ ...n, name: n.name })),
+            categoryArg.split(":").pop() ?? categoryArg,
+            "income account",
+          );
+          categoryId = picked.id;
+          categoryName = picked.name;
+        }
       }
       rows.push({
         label: "Payee",
@@ -378,7 +444,10 @@ const addTransaction = defineTool(
       });
       rows.push({
         label: txKind === "payment" ? "Category" : "Income account",
-        value: categoryName === null ? "Uncategorized" : clean(categoryName),
+        value:
+          categoryName === null
+            ? "Uncategorized"
+            : `${clean(categoryName)}${usualIncome ? ", usual for this payee" : ""}`,
       });
     }
     rows.push({ label: "Amount", value: display(cents) }, { label: "Date", value: date });
@@ -559,8 +628,35 @@ async function performAddTransaction(
   });
 }
 
-/** Runs the confirmed action; validation problems come back as `{ ok: false }`. */
-export async function executeLedgerAction(
+const claimed = new WeakMap<Repositories, Map<string, Promise<LedgerActionOutcome>>>();
+
+/**
+ * Runs the confirmed action; validation problems come back as `{ ok: false }`. With a
+ * `claimKey` (the stored proposal's id) the same proposal runs once: a second call returns the
+ * first call's outcome and writes nothing. A failed first run is forgotten so a retry can run.
+ */
+export function executeLedgerAction(
+  repos: Repositories,
+  action: LedgerAction,
+  claimKey?: string,
+): Promise<LedgerActionOutcome> {
+  if (claimKey === undefined) return runLedgerAction(repos, action);
+  let byKey = claimed.get(repos);
+  if (byKey === undefined) {
+    byKey = new Map();
+    claimed.set(repos, byKey);
+  }
+  const first = byKey.get(claimKey);
+  if (first !== undefined) return first;
+  const run = runLedgerAction(repos, action).then((outcome) => {
+    if (!outcome.ok) byKey.delete(claimKey);
+    return outcome;
+  });
+  byKey.set(claimKey, run);
+  return run;
+}
+
+async function runLedgerAction(
   repos: Repositories,
   action: LedgerAction,
 ): Promise<LedgerActionOutcome> {
@@ -574,4 +670,37 @@ export async function executeLedgerAction(
     const detail = err instanceof Error ? err.message : String(err);
     return { ok: false, message: `unexpected error: ${detail}` };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Write intent: the ledger write tools are offered only when the turn may need them
+
+const WRITE_VERBS =
+  /\b(add(ed|ing)?|creat(e|ed|ing)|record(ed|ing)?|pa(y|id|ying)|deposit(ed|ing)?|buy|bought|buying|purchas(e|ed|ing)|transfer(red|ring)?|mak(e|ing)|made|log(ged|ging)?|enter(ed|ing)?|mov(e|ed|ing)|book(ed|ing)?|charg(e|ed|ing)|receiv(e|ed|ing)|open(ed|ing)? (an? |the |my )?(new )?(\w+ ){0,2}account|set(ting)? up|new (\w+ ){0,2}account)\b/i;
+const WRITE_NOUNS = /\b(payments?|deposits?|transfers?|purchases?)\b/i;
+const READ_START = /^\s*(what|how|show|list|which|when|why|compare)\b/i;
+const MONEY_AMOUNT = /\$\s?\d|\b\d+\.\d{2}\b|\b\d[\d,]*(\.\d+)?\s+dollars?\b/i;
+
+/** The slice of an earlier chat message the intent check reads. */
+export interface IntentMessage {
+  role: string;
+  toolCalls?: readonly { name: string }[];
+}
+
+/**
+ * Whether the user's question looks like a request to write to the ledger (add, create, record,
+ * pay, deposit, buy, transfer, open an account, set up; any tense) or answers a ledger tool's
+ * question or card from the turn before. Unsure means yes: a missed request costs more than
+ * the tool specs' share of the context window.
+ */
+export function isLedgerWriteRequest(question: string, earlier: readonly IntentMessage[]): boolean {
+  if (WRITE_VERBS.test(question)) return true;
+  // A plain read question never offers the tools; the nouns and amounts below only count otherwise.
+  if (!READ_START.test(question)) {
+    if (WRITE_NOUNS.test(question)) return true;
+    // Unsure means yes: a message with a money amount offers the tools.
+    if (MONEY_AMOUNT.test(question)) return true;
+  }
+  const last = [...earlier].reverse().find((m) => m.role === "assistant");
+  return last?.toolCalls?.some((c) => c.name.startsWith(LEDGER_TOOL_PREFIX)) ?? false;
 }

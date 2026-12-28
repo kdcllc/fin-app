@@ -22,6 +22,7 @@ import {
   ValidationError,
   createManualPayment,
   linkRecurringPayment,
+  getRecurringDashboardMonth,
   deletePayment,
   getBillPayGridForYear,
   updateManualPayment,
@@ -42,7 +43,12 @@ import { BillsToPay } from "./bills/BillsToPay";
 import { MatchAllView } from "./bills/BillMatching";
 import { NewFilesNotice } from "./bills/NewFilesNotice";
 import { STATUS_LABEL, centsToInputText, periodOf, todayIso } from "./bills/bill-ui-helpers";
-import { loadBillsToPay, useBillsToPay, type RecurringToPay } from "./bills/bills-to-pay-data";
+import {
+  RECURRING_TOLERANCE_CENTS,
+  loadBillsToPay,
+  useBillsToPay,
+  type RecurringToPay,
+} from "./bills/bills-to-pay-data";
 
 /** A bill to open when the page is opened from elsewhere (Payments "Bills to pay"). */
 export interface OpenBillParams {
@@ -424,16 +430,39 @@ export function BillsGridPage({ repos, initialYear, params = null }: BillsGridPa
       setStatus("Payment saved.");
       setNewPaymentState(makeNewPaymentState(year, selectedCell.month));
       // A payment added in the cell of a recurring bill's month pays that bill's month.
-      const recurring = recurringByCell.get(
-        `${selectedCell.payeeId}|${periodOf(year, selectedCell.month)}`,
-      );
+      const cellPeriod = periodOf(year, selectedCell.month);
+      const unpaid = recurringByCell.get(`${selectedCell.payeeId}|${cellPeriod}`);
+      let recurring: { recurringBillId: number; payeeId: number; period: string } | null = unpaid
+        ? {
+            recurringBillId: unpaid.recurring.recurring_bill_id,
+            payeeId: unpaid.payee_id,
+            period: unpaid.period,
+          }
+        : null;
+      if (!recurring && (repos as { recurringBills?: unknown }).recurringBills) {
+        // The month may already be paid, so the bill is no longer in the to-pay list: a further
+        // payment recorded in its cell still pays that bill's month (the stored link decides).
+        try {
+          const month = await getRecurringDashboardMonth(repos, {
+            year,
+            month: selectedCell.month,
+            toleranceCents: RECURRING_TOLERANCE_CENTS,
+          });
+          const paid = month.paid.find((item) => item.payee_id === selectedCell.payeeId);
+          if (paid) {
+            recurring = {
+              recurringBillId: paid.recurring_bill_id,
+              payeeId: paid.payee_id,
+              period: cellPeriod,
+            };
+          }
+        } catch {
+          recurring = null;
+        }
+      }
       if (recurring) {
         try {
-          await linkRecurringPayment(repos, saved.id, {
-            recurringBillId: recurring.recurring.recurring_bill_id,
-            payeeId: recurring.payee_id,
-            period: recurring.period,
-          });
+          await linkRecurringPayment(repos, saved.id, recurring);
         } catch {
           setStatus(
             "Payment saved, but it could not be linked to the recurring bill, so the bill may still show as due.",

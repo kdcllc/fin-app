@@ -9,6 +9,7 @@
  */
 import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button, Checkbox, Dialog } from "../../components";
+import { activeCatalog, catalogClashes } from "../../core";
 import type { CatalogChange, CatalogContact, CatalogRefreshPlan } from "../../core";
 import { outcomeReasonText } from "./labels";
 
@@ -52,6 +53,12 @@ function contactLines(before: CatalogContact | null, after: CatalogContact | nul
   return out;
 }
 
+/** A clash marker: who it clashes with, and whether that is another selected row (one of two skipped). */
+interface ClashNote {
+  readonly name: string;
+  readonly bothSkipped: boolean;
+}
+
 /** One row of the list, selectable or (skipped) informational. */
 interface Row {
   readonly id: string;
@@ -64,10 +71,6 @@ interface Row {
   readonly lines: readonly string[];
   readonly offDomain: boolean;
   readonly searchText: string;
-  /** Lower-cased domain and aliases of the proposed row (what apply checks for a clash). */
-  readonly tokens: readonly string[];
-  /** Lower-cased proposed mailbox, or null. */
-  readonly mail: string | null;
 }
 
 function rowsOf(plan: CatalogRefreshPlan): Row[] {
@@ -85,14 +88,6 @@ function rowsOf(plan: CatalogRefreshPlan): Row[] {
       searchText: `${c.name} ${where} ${c.broker_id} ${
         c.state ? `${c.state} ${STATE_NAMES[c.state]} ` : ""
       }${lines.join(" ")}`.toLowerCase(),
-      tokens:
-        c.kind === "removed" || c.broker === null
-          ? []
-          : [c.broker.domain, ...c.broker.aliases].map((t) => t.toLowerCase()),
-      mail:
-        c.kind === "removed" || c.broker === null
-          ? null
-          : (c.broker.privacy_email?.toLowerCase() ?? null),
     };
   });
   for (const o of plan.outcomes) {
@@ -107,8 +102,6 @@ function rowsOf(plan: CatalogRefreshPlan): Row[] {
       lines: reason === "" ? [] : [`Skipped: ${reason}`],
       offDomain: false,
       searchText: `${o.name} ${o.upstream_id} ${reason}`.toLowerCase(),
-      tokens: [],
-      mail: null,
     });
   }
   return rows;
@@ -122,8 +115,8 @@ const RowItem = memo(function RowItem({
 }: {
   row: Row;
   checked: boolean;
-  /** Name of another selected row this one would clash with on Apply, else null. */
-  clash: string | null;
+  /** The row this one would clash with on Apply, else null. */
+  clash: ClashNote | null;
   onToggle: (id: string, on: boolean) => void;
 }) {
   return (
@@ -148,7 +141,11 @@ const RowItem = memo(function RowItem({
         ))}
         {row.offDomain && <div className="catalog-refresh__warn">Mailbox on another domain</div>}
         {clash !== null && (
-          <div className="catalog-refresh__warn">{`Would clash with ${clash}: one of the two is skipped on Apply`}</div>
+          <div className="catalog-refresh__warn">
+            {clash.bothSkipped
+              ? `Would clash with ${clash.name}: one of the two is skipped on Apply`
+              : `Would clash with ${clash.name}: this one is skipped on Apply`}
+          </div>
         )}
       </div>
     </li>
@@ -158,11 +155,19 @@ const RowItem = memo(function RowItem({
 export interface CatalogRefreshDialogProps {
   plan: CatalogRefreshPlan;
   busy: boolean;
+  /** The current catalog Apply checks against; defaults to the loaded active catalog. */
+  catalog?: ReturnType<typeof activeCatalog>;
   onApply: (brokerIds: ReadonlySet<string>) => void;
   onClose: () => void;
 }
 
-export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRefreshDialogProps) {
+export function CatalogRefreshDialog({
+  plan,
+  busy,
+  catalog,
+  onApply,
+  onClose,
+}: CatalogRefreshDialogProps) {
   const rows = useMemo(() => rowsOf(plan), [plan]);
   const selectableTotal = plan.changes.length;
   const [selected, setSelected] = useState<ReadonlySet<string>>(
@@ -202,25 +207,21 @@ export function CatalogRefreshDialog({ plan, busy, onApply, onClose }: CatalogRe
   // Rows in a folded group are not "shown": Select all shown leaves them alone.
   const shownSelectable = shown.filter((r) => r.kind !== "skipped" && !collapsed.has(r.kind));
 
-  // Selected rows that share a domain, alias or mailbox: Apply would skip one of each pair.
+  // What Apply would refuse: the same check Apply runs, against the current catalog and the other
+  // selected rows. A refused row is marked; so is the selected row it clashes with.
   const clashes = useMemo(() => {
-    const owners = new Map<string, Row[]>();
-    for (const r of rows) {
-      if (!selected.has(r.id)) continue;
-      for (const key of [...r.tokens.map((t) => `d:${t}`), ...(r.mail ? [`m:${r.mail}`] : [])]) {
-        owners.set(key, [...(owners.get(key) ?? []), r]);
-      }
-    }
-    const out = new Map<string, string>();
-    for (const list of owners.values()) {
-      if (list.length < 2) continue;
-      for (const r of list) {
-        const other = list.find((o) => o.id !== r.id);
-        if (other !== undefined && !out.has(r.id)) out.set(r.id, other.name);
+    const found = catalogClashes(catalog ?? activeCatalog(), plan.changes, selected);
+    const out = new Map<string, ClashNote>();
+    const byId = new Map(rows.map((r) => [r.id, r.name]));
+    for (const [id, c] of found) {
+      const other = selected.has(c.otherId) && byId.has(c.otherId);
+      out.set(id, { name: c.otherName, bothSkipped: other });
+      if (other && !out.has(c.otherId)) {
+        out.set(c.otherId, { name: byId.get(id) ?? id, bothSkipped: true });
       }
     }
     return out;
-  }, [rows, selected]);
+  }, [catalog, plan.changes, rows, selected]);
 
   const filtering = query !== "" || kinds.size > 0;
   const clearFilter = () => {

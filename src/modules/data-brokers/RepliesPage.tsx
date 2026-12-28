@@ -72,7 +72,6 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
   const [outlook, setOutlook] = useState<ModuleOutlookState | null>(null);
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState<CheckReport | null>(null);
-  // Message keys found in Junk during this session (the folder is not stored with the reply).
   const [error, setError] = useState<string | null>(null);
   const [needsReadSignIn, setNeedsReadSignIn] = useState(false);
   const [modelState, setModelState] = useState<ModelState>("ready");
@@ -271,7 +270,12 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
       {outlook !== null && (clientId === null || connection === null) && (
         <InlineAlert tone="warning">
           No Outlook account is connected, so replies cannot be checked.{" "}
-          <Button onClick={() => onOpenPage("data-brokers-settings")}>Open Privacy settings</Button>
+          {/* The client ID is set in Business settings; connecting happens in the card below. */}
+          {clientId === null ? (
+            <Button onClick={() => onOpenPage("business-settings")}>Open Business settings</Button>
+          ) : (
+            "Connect it in the Outlook account card below."
+          )}
         </InlineAlert>
       )}
       {modelState === "unreachable" && (
