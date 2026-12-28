@@ -43,7 +43,7 @@ export const START_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "note",
-        text: "**Bills to pay** lists overdue bills and those due in the next 14 days, including recurring bills due early next month. Click **Record payment** to add the payment: it is linked to that bill and month, so the bill clears even if you pay a few days early or late. Any other payment to the bill's payee in the bill's month also pays it, whatever the amount. When the amount differs from the usual one, **Recurring bills** shows the amount paid next to the usual amount.",
+        text: "**Bills to pay** lists overdue bills and those due in the next 14 days, including recurring bills due early next month. Click **Record payment** to add the payment: it is linked to that bill and month, so the bill clears even if you pay a few days early or late. Any other payment to the bill's payee in the bill's month also pays it, whatever the amount. When the amount differs from the usual one, **Recurring bills** shows the amount paid next to the usual amount. A payment added in chat is not linked to a specific bill; it counts toward the payee's recurring bill in its own month, at any amount.",
       },
       {
         kind: "note",

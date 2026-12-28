@@ -46,6 +46,29 @@ describe("payments repository", () => {
     });
   }
 
+  it("getMany reads several payments in one query, skips unknown ids, and runs none for an empty list", async () => {
+    const a = await pay("2026-01-05", 1500);
+    const b = await pay("2026-02-05", 2500);
+    const c = await pay("2026-03-05", 3500);
+    let selects = 0;
+    const realSelect = t.db.select.bind(t.db);
+    t.db.select = ((sql: string, params?: unknown[]) => {
+      selects += 1;
+      return realSelect(sql, params as never);
+    }) as typeof t.db.select;
+    try {
+      expect(await t.repos.payments.getMany([])).toEqual([]);
+      expect(selects).toBe(0);
+      const found = await t.repos.payments.getMany([c.id, a.id, a.id, 987654]);
+      expect(found.map((p) => p.id)).toEqual([a.id, c.id]);
+      expect(found[0]).toEqual(await t.repos.payments.get(a.id));
+      expect(selects).toBe(2); // one getMany read + the verifying get above
+      expect(found.some((p) => p.id === b.id)).toBe(false);
+    } finally {
+      t.db.select = realSelect as typeof t.db.select;
+    }
+  });
+
   it("round-trips insert with exact integer cents", async () => {
     // 4005 cents = $40.05 — a value that would wobble as a float (40.05 * 100 = 4004.99…).
     const payment = await pay("2026-02-15", 4005, { memo: "Feb bill" });

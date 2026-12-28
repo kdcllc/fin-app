@@ -527,7 +527,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn new_book_is_core_only_at_version_47() {
+    fn new_book_is_core_only_at_version_48() {
         let book = TempBook::new("new");
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
@@ -575,6 +575,60 @@ pub(crate) mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    /// A v47 core book whose data-brokers module sits at schema v2 upgrades on open to core 48 and
+    /// data-brokers v3, keeping its rows and taking exactly one safety backup first.
+    #[test]
+    fn upgrade_from_v47_with_data_brokers_v2_reaches_48_and_v3_with_one_backup() {
+        let book = TempBook::new("up47brokers");
+        std::fs::create_dir_all(&book.root).unwrap();
+        {
+            let mut conn = Connection::open(&book.path).unwrap();
+            conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+            apply_migrations(&mut conn, &MIGRATIONS[..47]).unwrap();
+            assert_eq!(user_version(&conn).unwrap(), 47);
+            // The legacy chain records data-brokers at v1; bring it to v2 like an installed book.
+            conn.execute_batch(include_str!(
+                "../migrations/modules/data-brokers/0002_letter_templates.sql"
+            ))
+            .unwrap();
+            conn.execute(
+                "UPDATE module_schema SET version = 2 WHERE module_id = 'data-brokers'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO privacy_members (full_name, consent) VALUES ('Sample Member', 'self')",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(backups_of(&book).is_empty());
+
+        let state = OpenBookState::new();
+        open_book_impl(&state, &book.path_str()).unwrap();
+        with_conn(&state, |conn| {
+            assert_eq!(user_version(conn).unwrap(), 48);
+            assert_eq!(recorded_version(conn, "data-brokers").unwrap(), 3);
+            let members: i64 = conn
+                .query_row("SELECT COUNT(*) FROM privacy_members", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(members, 1, "rows are preserved");
+            assert_clean(conn);
+            Ok(())
+        })
+        .unwrap();
+
+        let backups = backups_of(&book);
+        assert_eq!(backups.len(), 1, "exactly one safety backup");
+        let copy = Connection::open(&backups[0]).unwrap();
+        assert_eq!(
+            user_version(&copy).unwrap(),
+            47,
+            "the backup predates the upgrade"
+        );
+        assert_eq!(recorded_version(&copy, "data-brokers").unwrap(), 2);
     }
 
     #[test]

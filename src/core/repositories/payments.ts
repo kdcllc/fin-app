@@ -39,6 +39,9 @@ const PAYMENT_SELECT = `
   WHERE t.payee_id IS NOT NULL
     AND (SELECT COUNT(*) FROM splits c WHERE c.transaction_id = t.id) = 2`;
 
+/** Ids per `IN (...)` read; far below SQLite's variable limit. */
+const ID_CHUNK_SIZE = 500;
+
 /** 4 bound params per key; 100 keys stays far below SQLite's variable limit. */
 const BUSINESS_KEY_CHUNK_SIZE = 100;
 
@@ -68,6 +71,11 @@ export interface PaymentsRepo {
    */
   listXlsxByBusinessKeys(keys: XlsxBusinessKey[]): Promise<Payment[]>;
   get(id: number): Promise<Payment | null>;
+  /**
+   * The payments with the given transaction ids, ordered by id, in one query per chunk of ids.
+   * Unknown ids and transactions that are not payments are left out; an empty list runs no query.
+   */
+  getMany(ids: number[]): Promise<Payment[]>;
   insert(payment: NewPayment): Promise<Payment>;
   /** Apply a partial patch; returns the updated row, or null if `id` is unknown. */
   update(id: number, patch: PaymentPatch): Promise<Payment | null>;
@@ -222,6 +230,22 @@ export function createPaymentsRepo(
     },
 
     get,
+
+    async getMany(ids) {
+      const unique = [...new Set(ids)];
+      const found: Payment[] = [];
+      for (let offset = 0; offset < unique.length; offset += ID_CHUNK_SIZE) {
+        const chunk = unique.slice(offset, offset + ID_CHUNK_SIZE);
+        const marks = chunk.map(() => "?").join(", ");
+        found.push(
+          ...(await db.select<Payment>(
+            `${PAYMENT_SELECT} AND t.id IN (${marks}) ORDER BY t.id`,
+            chunk,
+          )),
+        );
+      }
+      return found.sort((a, b) => a.id - b.id);
+    },
 
     async insert(payment) {
       assertXlsxIdentity({

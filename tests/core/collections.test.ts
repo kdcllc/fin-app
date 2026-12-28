@@ -360,6 +360,23 @@ describe("suggestLateFees", () => {
     await issuedDue(100, addDaysIso(today, -40));
     expect(await suggestLateFees(repos, biz.id, today)).toEqual([]);
   });
+
+  it("suggests an overdue invoice once, skips a not-yet-due one, and ignores a voided late fee (C11)", async () => {
+    await setBusinessRule("flat", 2500, 1);
+    const overdue = await issuedDue(80000, addDaysIso(today, -10));
+    await issuedDue(90000, addDaysIso(today, 5)); // due in the future: never suggested
+    const first = await suggestLateFees(repos, biz.id, today);
+    expect(first.map((s) => s.invoice_id)).toEqual([overdue.id]);
+    expect(first[0]).toMatchObject({ days_overdue: 10, fee_cents: 2500 });
+
+    // A live late fee blocks the suggestion; voiding it brings back exactly one suggestion.
+    const fee = await createLateFeeInvoice(repos, overdue.id, today);
+    expect(await suggestLateFees(repos, biz.id, today)).toEqual([]);
+    await voidInvoice(repos, fee.id, "waived");
+    const afterVoid = await suggestLateFees(repos, biz.id, today);
+    expect(afterVoid.map((s) => s.invoice_id)).toEqual([overdue.id]);
+    expect(afterVoid[0].fee_cents).toBe(2500);
+  });
 });
 
 describe("createLateFeeInvoice", () => {

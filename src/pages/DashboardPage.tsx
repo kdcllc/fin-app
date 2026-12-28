@@ -365,8 +365,9 @@ export function DashboardPage({
           <Button onClick={() => void refreshData()}>Retry</Button>
         </div>
       )}
+      {/* Visual only: DashboardWidgets owns the one live region that announces the loading. */}
       {loadState === "loading" && (
-        <div role="status" className="dashboard-loading">
+        <div className="dashboard-loading" aria-hidden="true">
           <Skeleton size="full" />
           <span>Loading dashboard…</span>
         </div>

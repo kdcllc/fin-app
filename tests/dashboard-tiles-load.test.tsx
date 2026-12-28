@@ -49,6 +49,25 @@ describe("dashboard tiles that join after the first render", () => {
     window.localStorage.clear();
   });
 
+  it("announces loading once for several loading tiles", () => {
+    render(
+      <DashboardWidgets
+        widgets={[...CORE, { id: "three", label: "Three", defaultSize: "half" }]}
+        renderWidget={() => null}
+        customizing={false}
+        loading={true}
+        onDone={() => {}}
+      />,
+    );
+    expect(document.querySelectorAll(".dash-widget__loading")).toHaveLength(3);
+    // One live region for the whole grid, from the first render, carrying the loading text.
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(screen.getByRole("status").textContent).toBe("Loading dashboard…");
+    for (const note of document.querySelectorAll(".dash-widget__loading")) {
+      expect(note.getAttribute("role")).toBeNull();
+    }
+  });
+
   it("shows a widget that joins later without opening Customize", async () => {
     const user = userEvent.setup();
     render(<Harness initial={CORE} extra={[LATE, HIDDEN_LATE]} />);

@@ -20,6 +20,8 @@ import {
   isToolCapableLocalModel,
   recommendModel,
   runAgentTurn,
+  isLedgerWriteRequest,
+  LEDGER_TOOL_PREFIX,
   type AgentEvent,
   type AgentLoopDeps,
   type AskAttachment,
@@ -643,12 +645,19 @@ export function ChatPage({
     const turn = turnRef.current;
     setPending((p) => (p ? { ...p, clarifying: false, interpretation } : p));
 
+    // The ledger write tools use much of the context window: offer them only to a write request.
+    const offerLedgerTools = isLedgerWriteRequest(question.text, before);
     const deps: AgentLoopDeps = {
       provider: createOllamaProvider(settings.baseUrl),
       tools: createAgentToolCatalog({
         sqlToolEnabled: settings.sqlToolEnabled,
         proposalsEnabled: true,
-        moduleTools: [...available.flatMap((a) => a.createTools()), ...createHelpTools()],
+        moduleTools: [
+          ...available
+            .filter((a) => offerLedgerTools || a.toolPrefix !== LEDGER_TOOL_PREFIX)
+            .flatMap((a) => a.createTools()),
+          ...createHelpTools(),
+        ],
       }),
       toolContext: {
         repos,

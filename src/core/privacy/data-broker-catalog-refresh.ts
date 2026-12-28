@@ -502,6 +502,94 @@ const APPLY_ORDER: Record<CatalogChange["kind"], number> = {
   added: 2,
 };
 
+/** Selected changes in the order Apply handles them. */
+function selectedInApplyOrder(
+  changes: readonly CatalogChange[],
+  selectedBrokerIds: ReadonlySet<string>,
+): CatalogChange[] {
+  return changes
+    .filter((c) => selectedBrokerIds.has(c.broker_id))
+    .sort((x, y) => APPLY_ORDER[x.kind] - APPLY_ORDER[y.kind]);
+}
+
+/** Who holds each site/alias and mailbox in a running merged catalog, and whether a row clashes. */
+function mergeIndex(current: readonly Broker[]) {
+  const tokenOwner = new Map<string, string>();
+  const mailOwner = new Map<string, string>();
+  const index = (b: Broker): void => {
+    for (const t of [b.domain, ...b.aliases]) tokenOwner.set(t, b.id);
+    if (b.privacy_email) mailOwner.set(b.privacy_email.toLowerCase(), b.id);
+  };
+  const unindex = (b: Broker): void => {
+    for (const t of [b.domain, ...b.aliases]) if (tokenOwner.get(t) === b.id) tokenOwner.delete(t);
+    const m = b.privacy_email?.toLowerCase();
+    if (m !== undefined && mailOwner.get(m) === b.id) mailOwner.delete(m);
+  };
+  current.forEach(index);
+  /** The other broker holding this row's site, alias or mailbox, and which of them it is. */
+  const clashOf = (
+    broker: Broker,
+  ): { reason: "duplicate_domain" | "duplicate_mailbox"; otherId: string } | null => {
+    for (const t of [broker.domain, ...broker.aliases]) {
+      const o = tokenOwner.get(t);
+      if (o !== undefined && o !== broker.id) return { reason: "duplicate_domain", otherId: o };
+    }
+    const mail = broker.privacy_email?.toLowerCase();
+    const mo = mail === undefined ? undefined : mailOwner.get(mail);
+    if (mo !== undefined && mo !== broker.id) return { reason: "duplicate_mailbox", otherId: mo };
+    return null;
+  };
+  return { index, unindex, clashOf };
+}
+
+/** A selected change Apply would refuse for a shared site, alias or mailbox, and who it clashes with. */
+export interface CatalogClash {
+  readonly reason: "duplicate_domain" | "duplicate_mailbox";
+  readonly otherId: string;
+  readonly otherName: string;
+}
+
+/**
+ * The selected changes Apply would skip as duplicates, keyed by broker id: the same check, in the
+ * same order, against the current catalog and the other selected rows (an unselected catalog
+ * entry counts). Apply and the review dialog both use it.
+ */
+export function catalogClashes(
+  current: readonly Broker[],
+  changes: readonly CatalogChange[],
+  selectedBrokerIds: ReadonlySet<string>,
+): Map<string, CatalogClash> {
+  const out = new Map<string, CatalogClash>();
+  const merged = new Map<string, Broker>(current.map((b) => [b.id, b]));
+  const { index, unindex, clashOf } = mergeIndex(current);
+  for (const c of selectedInApplyOrder(changes, selectedBrokerIds)) {
+    const existing = merged.get(c.broker_id);
+    if (existing?.kind === "people_search" || c.kind === "removed" || c.broker === null) continue;
+    let broker: Broker;
+    try {
+      broker = parseBroker(c.broker);
+      if (broker.kind !== "registered_broker") throw new Error("kind");
+      checkRefreshedBroker(broker);
+    } catch {
+      continue;
+    }
+    if (c.kind === "added" && existing !== undefined) continue;
+    if (existing !== undefined) unindex(existing);
+    const found = clashOf(broker);
+    if (found !== null) {
+      if (existing !== undefined) index(existing);
+      out.set(c.broker_id, {
+        ...found,
+        otherName: merged.get(found.otherId)?.name ?? found.otherId,
+      });
+      continue;
+    }
+    merged.set(broker.id, broker);
+    index(broker);
+  }
+  return out;
+}
+
 /**
  * Write the ticked changes and the refresh record in one transaction, then reload the active
  * catalog. A selected change that cannot be applied (a people-search broker, a missing row, a row
@@ -525,22 +613,9 @@ export async function applyCatalogRefreshDetailed(
 
   // Running merged state: who holds each domain/alias and mailbox.
   const merged = new Map<string, Broker>(current.map((b) => [b.id, b]));
-  const tokenOwner = new Map<string, string>();
-  const mailOwner = new Map<string, string>();
-  const index = (b: Broker): void => {
-    for (const t of [b.domain, ...b.aliases]) tokenOwner.set(t, b.id);
-    if (b.privacy_email) mailOwner.set(b.privacy_email.toLowerCase(), b.id);
-  };
-  const unindex = (b: Broker): void => {
-    for (const t of [b.domain, ...b.aliases]) if (tokenOwner.get(t) === b.id) tokenOwner.delete(t);
-    const m = b.privacy_email?.toLowerCase();
-    if (m !== undefined && mailOwner.get(m) === b.id) mailOwner.delete(m);
-  };
-  current.forEach(index);
+  const { index, unindex, clashOf } = mergeIndex(current);
 
-  const selected = plan.changes
-    .filter((c) => selectedBrokerIds.has(c.broker_id))
-    .sort((x, y) => APPLY_ORDER[x.kind] - APPLY_ORDER[y.kind]);
+  const selected = selectedInApplyOrder(plan.changes, selectedBrokerIds);
   for (const c of selected) {
     const skip = (reason: string): void => {
       skipped.push({ broker_id: c.broker_id, name: c.name, reason });
@@ -577,16 +652,10 @@ export async function applyCatalogRefreshDetailed(
       continue;
     }
     if (existing !== undefined) unindex(existing);
-    const clash = [broker.domain, ...broker.aliases].some((t) => {
-      const o = tokenOwner.get(t);
-      return o !== undefined && o !== broker.id;
-    });
-    const mail = broker.privacy_email?.toLowerCase();
-    const mailClash =
-      mail !== undefined && mailOwner.has(mail) && mailOwner.get(mail) !== broker.id;
-    if (clash || mailClash) {
+    const found = clashOf(broker);
+    if (found !== null) {
       if (existing !== undefined) index(existing);
-      skip(clash ? "duplicate_domain" : "duplicate_mailbox");
+      skip(found.reason);
       continue;
     }
     merged.set(broker.id, broker);

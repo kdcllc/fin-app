@@ -69,8 +69,10 @@ describe("recurring dashboard: any payment pays, links pick the month", () => {
     const b = await bill(p, 100000, 1);
     const dates = ["2026-02-28", "2026-03-28", "2026-04-28"];
     const periods = ["2026-03", "2026-04", "2026-05"];
+    const paymentIds: number[] = [];
     for (let i = 0; i < 3; i += 1) {
       const id = await pay(p, dates[i], 100000);
+      paymentIds.push(id);
       await t.repos.recurringBills.linkPayment({
         transaction_id: id,
         recurring_bill_id: b.id,
@@ -80,8 +82,8 @@ describe("recurring dashboard: any payment pays, links pick the month", () => {
     for (const [i, period] of periods.entries()) {
       const r = await month(2026, Number(period.slice(5)), `${period}-28`);
       expect(r.paid, period).toHaveLength(1);
-      expect(r.paid[0].matched_payment_id).not.toBeNull();
-      expect(i).toBeGreaterThanOrEqual(0);
+      expect(r.paid[0].matched_payment_id, period).toBe(paymentIds[i]);
+      expect(r.paid[0].matched_amount_cents, period).toBe(100000);
     }
     // Feb 28 payment counts for March only, so February has no payment for this bill.
     const feb = await month(2026, 2, "2026-02-28");
@@ -101,6 +103,25 @@ describe("recurring dashboard: any payment pays, links pick the month", () => {
     const apr = await month(2026, 4, "2026-04-01");
     expect(apr.paid).toHaveLength(0);
     expect(apr.due).toHaveLength(1);
+  });
+
+  it("two payments linked to one bill month add up to the paid total", async () => {
+    const p = await payee("Insurance Invented");
+    const b = await bill(p, 10000, 5);
+    const first = await pay(p, "2026-03-04", 6000);
+    const second = await pay(p, "2026-03-20", 4150);
+    for (const id of [first, second]) {
+      await t.repos.recurringBills.linkPayment({
+        transaction_id: id,
+        recurring_bill_id: b.id,
+        period: "2026-03",
+      });
+    }
+    const r = await month(2026, 3);
+    expect(r.paid).toHaveLength(1);
+    expect(r.paid[0].matched_payment_id).toBe(first);
+    expect(r.paid[0].matched_amount_cents).toBe(10150);
+    expect(r.paid[0].amount_delta_cents).toBe(150);
   });
 
   it("an unlinked late payment pays its own month by the month rule", async () => {

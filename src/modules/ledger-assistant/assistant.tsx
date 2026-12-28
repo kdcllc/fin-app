@@ -42,7 +42,13 @@ export const ledgerAssistant: ModuleAssistant = {
         summary={prepared.summary}
         call={call}
         streaming={streaming}
-        execute={() => executeLedgerAction(repos, prepared.action)}
+        execute={() =>
+          executeLedgerAction(
+            repos,
+            prepared.action,
+            call.id === null ? undefined : `call-${call.id}`,
+          )
+        }
         openLabel={creates ? "Open Accounts" : "Open in Register"}
         onOpen={
           onOpenPage

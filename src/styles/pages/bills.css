@@ -550,6 +550,7 @@
 
 /* Bills to pay: overdue (any year) and due-soon bills above the grid and on Payments. */
 .bills-to-pay {
+  container: bills-to-pay / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -612,11 +613,20 @@
   color: var(--color-status-overdue);
 }
 
+/* The payee wraps (up to two lines) instead of cutting the name mid-word; the full name is in title. */
 .bills-to-pay__payee {
+  display: -webkit-box;
   min-width: 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
   font-weight: var(--font-weight-semibold);
-  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* The due chip and its date stay on one line. */
+.bills-to-pay__when {
   white-space: nowrap;
 }
 
@@ -651,6 +661,19 @@
 }
 
 @media (max-width: 720px) {
+  .bills-to-pay__row {
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .bills-to-pay__when,
+  .bills-to-pay__amount {
+    grid-column: 2;
+    text-align: left;
+  }
+}
+
+/* The same stacked layout when the card itself is narrow (a half-width Dashboard widget). */
+@container bills-to-pay (max-width: 48rem) {
   .bills-to-pay__row {
     grid-template-columns: auto 1fr auto;
   }

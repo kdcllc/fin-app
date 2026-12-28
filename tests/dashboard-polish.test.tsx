@@ -110,8 +110,8 @@ describe("loading placeholder and layout", () => {
     expect(frame("a").getAttribute("data-loading")).toBe("true");
     expect(frame("a").querySelector(".dash-widget__loading")?.textContent).toBe("Loading…");
     const loadingNote = frame("a").querySelector(".dash-widget__loading");
-    expect(loadingNote?.getAttribute("role")).toBe("status");
-    expect(loadingNote?.hasAttribute("aria-hidden")).toBe(false);
+    expect(loadingNote?.getAttribute("role")).toBeNull();
+    expect(loadingNote?.getAttribute("aria-hidden")).toBe("true");
     expect(frame("a").querySelectorAll(".dash-widget__loading")).toHaveLength(1);
     rerender(
       <DashboardWidgets

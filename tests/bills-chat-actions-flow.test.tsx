@@ -134,6 +134,12 @@ describe("chat creates a card, pays a recurring bill from it, and the Dashboard 
     await screen.findByText(/Created account Liabilities:Sample Card/);
     const card = (await t.repos.accounts.list()).find((a) => a.name === "Sample Card");
     expect(card).toBeDefined();
+    // The invented opening balance of 250 is stored as 25000 cents owed on the new account.
+    const opening = await t.db.select<{ amount_cents: number }>(
+      "SELECT amount_cents FROM splits WHERE account_id = ?",
+      [card?.id ?? -1],
+    );
+    expect(opening.map((r) => r.amount_cents)).toEqual([-25000]);
 
     await turn(user, "I paid the power bill", {
       id: "c2",

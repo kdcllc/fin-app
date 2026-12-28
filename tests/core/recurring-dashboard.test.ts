@@ -74,6 +74,58 @@ describe("recurring dashboard services", () => {
 
   afterEach(() => t.close());
 
+  it("reads linked payments outside the month in one batch, not one read per payment", async () => {
+    const payee = await t.repos.payees.insert({ name: "Sample Water Co" });
+    const bill = await t.repos.recurringBills.insert({
+      payee_id: payee.id,
+      frequency: "monthly",
+      due_day: 20,
+      expected_amount_cents: 4000,
+    });
+    const earlyDates = ["2025-11-03", "2025-11-10", "2025-12-02", "2025-12-09"];
+    for (const [i, date] of earlyDates.entries()) {
+      const payment = await t.repos.payments.insert({
+        payee_id: payee.id,
+        account_id: checkingId,
+        date,
+        amount_cents: 4000 + i,
+        source: "manual",
+      });
+      await t.repos.recurringBills.linkPayment({
+        transaction_id: payment.id,
+        recurring_bill_id: bill.id,
+        period: "2026-01",
+      });
+    }
+    const calls = { get: 0, getMany: 0 };
+    const realGet = t.repos.payments.get;
+    const realGetMany = t.repos.payments.getMany;
+    t.repos.payments.get = (id) => {
+      calls.get += 1;
+      return realGet(id);
+    };
+    t.repos.payments.getMany = (ids) => {
+      calls.getMany += 1;
+      return realGetMany(ids);
+    };
+    try {
+      const month = await getRecurringDashboardMonth(t.repos, {
+        year: 2026,
+        month: 1,
+        toleranceCents: 500,
+        asOfDate: "2026-01-25",
+      });
+      // The linked out-of-month payments pay January, whatever their dates.
+      expect(month.paid.map((item) => item.payee_name)).toEqual(["Sample Water Co"]);
+      expect(month.due).toHaveLength(0);
+      expect(month.overdue).toHaveLength(0);
+      expect(calls).toEqual({ get: 0, getMany: 1 });
+    } finally {
+      t.repos.payments.get = realGet;
+      t.repos.payments.getMany = realGetMany;
+    }
+  });
+
   it("classifies due/paid/overdue with tolerance from deterministic fixtures", async () => {
     const fixture = loadFixture<ClassificationFixture>("classification.json");
     const payeeIds = new Map<string, number>();

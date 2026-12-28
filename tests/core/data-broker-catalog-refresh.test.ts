@@ -12,6 +12,8 @@ import {
   unregisteredIds,
   type CatalogOverlayRow,
 } from "../../src/core";
+import { catalogClashes } from "../../src/core/privacy/data-broker-catalog-refresh";
+import type { CatalogChange, CatalogRefreshPlan } from "../../src/core";
 import { identifyBroker } from "../../src/core/privacy/data-broker-replies";
 import {
   composeReminder,
@@ -633,5 +635,79 @@ describe("active catalog", () => {
     await loadActiveCatalog(t.repos);
     expect(activeCatalog().find((b) => b.id === people.id)).toEqual(people);
     expect(unregisteredIds().size).toBe(0);
+  });
+});
+
+describe("catalogClashes", () => {
+  const mk = (id: string, domain: string, mail: string): Broker => ({
+    id,
+    name: `Name ${id}`,
+    domain,
+    kind: "registered_broker",
+    privacy_email: mail,
+    opt_out_url: null,
+    hurdles: [],
+    tier: "other",
+    default_off: false,
+    mail_domain: null,
+    aliases: [],
+  });
+  const chg = (b: Broker, kind: CatalogChange["kind"] = "added"): CatalogChange => ({
+    kind,
+    mailbox_off_domain: false,
+    broker_id: b.id,
+    name: b.name,
+    before: null,
+    after: { privacy_email: b.privacy_email, mail_domain: null, opt_out_url: null },
+    broker: b,
+    default_selected: true,
+  });
+
+  it("marks a row that clashes with an unselected catalog entry, and Apply skips the same row", async () => {
+    t = openTestDb();
+    await loadActiveCatalog(t.repos);
+    const held = BROKER_CATALOG.find((b) => b.kind === "registered_broker")!;
+    const fresh: Broker = {
+      ...mk("fresh-test", held.domain, `optout@${held.domain}`),
+      aliases: [],
+    };
+    const row = chg(fresh);
+    const clashes = catalogClashes(activeCatalog(), [row], new Set([fresh.id]));
+    expect(clashes.get(fresh.id)).toMatchObject({ reason: "duplicate_domain", otherId: held.id });
+    const plan = {
+      source_url: "https://catalog.test/list.json",
+      registry_dates: { ca: "2026-01-01", or: "2026-01-01", tx: "2026-01-01" },
+      changes: [row],
+      outcomes: [],
+      not_registry: [],
+      counts: {
+        added: 1,
+        removed: 0,
+        changed: 0,
+        reactivated: 0,
+        unchanged: 0,
+        merged: 0,
+        skipped: 0,
+        not_registry: 0,
+      },
+    } as unknown as CatalogRefreshPlan;
+    const res = await applyCatalogRefreshDetailed(t.repos, plan, new Set([fresh.id]), NOW);
+    expect(res.skipped).toEqual([
+      { broker_id: fresh.id, name: fresh.name, reason: "duplicate_domain" },
+    ]);
+  });
+
+  it("marks a shared mailbox, ignores a row that does not clash, and ignores unselected rows", () => {
+    const held = mk("held-test", "held.test", "Privacy@held.test");
+    const same: Broker = {
+      ...mk("mail-test", "other.test", "privacy@held.test"),
+      mail_domain: "held.test",
+    };
+    const fine = mk("fine-test", "fine.test", "privacy@fine.test");
+    const all = [chg(same), chg(fine)];
+    const got = catalogClashes([held], all, new Set([same.id, fine.id]));
+    expect([...got.keys()]).toEqual(["mail-test"]);
+    expect(got.get("mail-test")?.reason).toBe("duplicate_mailbox");
+    expect(catalogClashes([held], all, new Set([fine.id])).size).toBe(0);
   });
 });

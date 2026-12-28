@@ -194,6 +194,11 @@ function mail(over: Partial<Msg> & Pick<Msg, "fromAddress" | "subject" | "body">
 const list = (opts: { since?: string; max: number }) =>
   outlookListMessages(CLIENT_ID, "cmodule0123456789", opts);
 
+// These findBy* calls wait for the page's own mail sync (fetch, classify, store, re-render). The
+// 1 s default is too short when the whole suite loads the machine (seen on path 1), so they wait up
+// to 10 s; a pass still returns as soon as the element appears.
+const SYNC_WAIT = { timeout: 10_000 };
+
 describe("path 1: signed confirmation link and an unsigned claim", () => {
   it("offers only the on-domain link of the proved mail and opens it once, after confirming", async () => {
     const { a, b, brokerA, brokerB } = await twoSentLetters();
@@ -216,7 +221,7 @@ describe("path 1: signed confirmation link and an unsigned claim", () => {
     ];
     const user = userEvent.setup();
     render(<RepliesPage {...props()} />);
-    const button = await screen.findByRole("button", { name: /Open confirmation link/ });
+    const button = await screen.findByRole("button", { name: /Open confirmation link/ }, SYNC_WAIT);
     expect(button.textContent).toContain(brokerA.domain);
     expect(screen.getAllByRole("button", { name: /Open confirmation link/ })).toHaveLength(1);
 
@@ -256,7 +261,7 @@ describe("path 2: the model only picks a label", () => {
       }),
     ];
     render(<RepliesPage {...props()} />);
-    expect(await screen.findByText(/2 new, 1 need review/)).toBeTruthy();
+    expect(await screen.findByText(/2 new, 1 need review/, undefined, SYNC_WAIT)).toBeTruthy();
     const rows = await t.repos.privacyReplies.list();
     expect(rows.find((r) => r.subject === "First odd mail")).toMatchObject({
       category: "acknowledged",
@@ -293,7 +298,7 @@ describe("path 3: follow-ups for letters without a closing reply", () => {
 
     const user = userEvent.setup();
     render(<LettersPage {...props()} />);
-    const send = await screen.findByRole("button", { name: "Send follow-ups" });
+    const send = await screen.findByRole("button", { name: "Send follow-ups" }, SYNC_WAIT);
     await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
     await user.click(send);
     const dialog = await screen.findByRole("dialog");
@@ -399,12 +404,12 @@ describe("path 6: forged replies and replies that cannot be matched", () => {
     ];
     const user = userEvent.setup();
     render(<RepliesPage {...props()} />);
-    expect(await screen.findByText("Done")).toBeTruthy();
+    expect(await screen.findByText("Done", undefined, SYNC_WAIT)).toBeTruthy();
     const stored = await t.repos.privacyReplies.list();
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ category: "done", authenticated: false, letter_id: b.id });
     expect((await dueFollowups(t.repos, LATE())).map((d) => d.direct.id)).toContain(b.id);
-    await user.click(await screen.findByRole("button", { name: /^Mark handled/ }));
+    await user.click(await screen.findByRole("button", { name: /^Mark handled/ }, SYNC_WAIT));
     expect((await dueFollowups(t.repos, LATE())).map((d) => d.direct.id)).toContain(b.id);
   });
 
@@ -445,7 +450,7 @@ describe("path 6: forged replies and replies that cannot be matched", () => {
       }),
     ];
     render(<RepliesPage {...props()} />);
-    expect(await screen.findByText("Not matched to a letter")).toBeTruthy();
+    expect(await screen.findByText("Not matched to a letter", undefined, SYNC_WAIT)).toBeTruthy();
     const stored = await t.repos.privacyReplies.list();
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ category: "acknowledged", letter_id: null });

@@ -87,14 +87,33 @@ describe("DashboardPage", () => {
     return fixtureDb;
   }
 
+  it("announces loading once in one polite live region that is there from the first render", async () => {
+    const { container } = render(
+      <DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />,
+    );
+    // Right away: exactly one status region, reachable by role, with the loading text.
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(screen.getByRole("status").textContent).toBe("Loading dashboard…");
+    expect(container.querySelectorAll('[role="status"][style*="display: none"]')).toHaveLength(0);
+    // The tiles' own placeholders are visual only.
+    for (const note of container.querySelectorAll(".dash-widget__loading")) {
+      expect(note.getAttribute("role")).toBeNull();
+      expect(note.getAttribute("aria-hidden")).toBe("true");
+    }
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""));
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+  });
+
   it("shows a loading state, then explicit empty states with no recurring definitions", async () => {
     render(<DashboardPage repos={db().repos} initialYear={2026} initialMonth={1} />);
 
-    expect(screen.getByText("Loading dashboard…")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Loading dashboard…");
 
     await screen.findByRole("heading", { level: 1, name: "Dashboard" });
     await screen.findByText(NO_DEFINITIONS);
     expect(screen.queryByText("Loading dashboard…")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
     expect(screen.getByRole("region", { name: "Key figures" })).toBeTruthy();
     expect(screen.getByText("No recurring bills fall in this month.")).toBeTruthy();
     expect(screen.getByText("Nothing is overdue or due in the next 14 days.")).toBeTruthy();

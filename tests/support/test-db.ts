@@ -18,10 +18,11 @@ import type {
   SqlValue,
 } from "../../src/core";
 
-const MIGRATIONS_DIR = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../src-tauri/migrations",
-);
+// Next to this file under Vitest; the site-screenshot seed bundles this module to CommonJS (where
+// `import.meta.url` is empty) and runs from the repo root, so fall back to the working directory.
+const MIGRATIONS_DIR = import.meta.url
+  ? resolve(dirname(fileURLToPath(import.meta.url)), "../../src-tauri/migrations")
+  : resolve(process.cwd(), "src-tauri/migrations");
 const CORE_BASELINE_FILE = join(MIGRATIONS_DIR, "baseline", "core.sql");
 /** `user_version` of a new-style book (the latest legacy migration). */
 const NEW_BOOK_VERSION = 48;
@@ -37,6 +38,54 @@ function moduleMigrationFiles(moduleId: string): { version: number; file: string
     .filter((n) => /^\d{4}_.*\.sql$/.test(n))
     .sort()
     .map((n) => ({ version: Number.parseInt(n.slice(0, 4), 10), file: join(dir, n) }));
+}
+
+/**
+ * Mirrors Rust `apply_module_schema`: FKs off, one transaction, `foreign_key_check`
+ * gate, then the `module_schema` row is upserted. Applies every migration above the
+ * recorded version; a no-op when the module is already at (or above) the latest.
+ * Shared with the site-screenshot seed script, so the logic exists once.
+ */
+export function applyModuleMigrations(
+  raw: BetterSqlite3.Database,
+  moduleId: string,
+  cap = Number.POSITIVE_INFINITY,
+): void {
+  const files = moduleMigrationFiles(moduleId).filter((m) => m.version <= cap);
+  if (files.length === 0) throw new Error(`unknown module: ${moduleId}`);
+  const latest = files[files.length - 1].version;
+  const done = raw
+    .prepare("SELECT version FROM module_schema WHERE module_id = ?")
+    .get(moduleId) as { version: number } | undefined;
+  const current = done?.version ?? 0;
+  if (current >= latest) return;
+  raw.pragma("foreign_keys = OFF");
+  try {
+    raw.exec("BEGIN");
+    try {
+      for (const f of files.filter((m) => m.version > current)) {
+        raw.exec(readFileSync(f.file, "utf8"));
+      }
+      const violations = raw.pragma("foreign_key_check") as unknown[];
+      if (violations.length > 0) {
+        throw new Error(
+          `module ${moduleId} left foreign key violations: ${JSON.stringify(violations)}`,
+        );
+      }
+      raw
+        .prepare(
+          `INSERT INTO module_schema (module_id, version) VALUES (?, ?)
+           ON CONFLICT(module_id) DO UPDATE SET version = excluded.version`,
+        )
+        .run(moduleId, latest);
+      raw.exec("COMMIT");
+    } catch (error) {
+      raw.exec("ROLLBACK");
+      throw error;
+    }
+  } finally {
+    raw.pragma("foreign_keys = ON");
+  }
 }
 
 /** One recorded call against the adapter, for call-count assertions. */
@@ -138,48 +187,8 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
     }
   }
 
-  /**
-   * Mirrors Rust `apply_module_schema`: FKs off, one transaction, `foreign_key_check`
-   * gate, then the `module_schema` row is upserted. Applies every migration above the
-   * recorded version; a no-op when the module is already at (or above) the latest.
-   */
-  function applyModule(moduleId: string, cap = Number.POSITIVE_INFINITY): void {
-    const files = moduleMigrationFiles(moduleId).filter((m) => m.version <= cap);
-    if (files.length === 0) throw new Error(`unknown module: ${moduleId}`);
-    const latest = files[files.length - 1].version;
-    const done = raw
-      .prepare("SELECT version FROM module_schema WHERE module_id = ?")
-      .get(moduleId) as { version: number } | undefined;
-    const current = done?.version ?? 0;
-    if (current >= latest) return;
-    raw.pragma("foreign_keys = OFF");
-    try {
-      raw.exec("BEGIN");
-      try {
-        for (const f of files.filter((m) => m.version > current)) {
-          raw.exec(readFileSync(f.file, "utf8"));
-        }
-        const violations = raw.pragma("foreign_key_check") as unknown[];
-        if (violations.length > 0) {
-          throw new Error(
-            `module ${moduleId} left foreign key violations: ${JSON.stringify(violations)}`,
-          );
-        }
-        raw
-          .prepare(
-            `INSERT INTO module_schema (module_id, version) VALUES (?, ?)
-           ON CONFLICT(module_id) DO UPDATE SET version = excluded.version`,
-          )
-          .run(moduleId, latest);
-        raw.exec("COMMIT");
-      } catch (error) {
-        raw.exec("ROLLBACK");
-        throw error;
-      }
-    } finally {
-      raw.pragma("foreign_keys = ON");
-    }
-  }
+  const applyModule = (moduleId: string, cap?: number): void =>
+    applyModuleMigrations(raw, moduleId, cap);
 
   if (options.newBook) {
     if (options.upToVersion !== undefined) {

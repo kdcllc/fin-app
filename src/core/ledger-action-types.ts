@@ -33,6 +33,15 @@ export interface AddTransactionAction {
   memo: string | null;
 }
 
+/**
+ * The one place that says which account subtypes fit which kind of account (Assets hold
+ * bank/cash/savings, Liabilities hold credit cards and loans). Other kinds take no subtype.
+ */
+export const ALLOWED_SUBTYPES: Partial<Record<AccountType, readonly AccountSubtype[]>> = {
+  ASSET: ["bank", "cash", "savings"],
+  LIABILITY: ["credit_card", "loan"],
+};
+
 export type LedgerAction = CreateAccountAction | AddTransactionAction;
 
 /** Card content; `value` strings are pre-formatted. */

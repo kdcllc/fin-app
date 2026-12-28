@@ -105,7 +105,9 @@ async function loadApp() {
   return (await import("../src/App")).default;
 }
 
-describe("newer local book banner", () => {
+// Each test loads the whole app with a cold dynamic import (vi.resetModules); under full-suite
+// load that alone can pass the 5 s default, so this file gets 30 s (the global timeout is unchanged).
+describe("newer local book banner", { timeout: 30_000 }, () => {
   beforeEach(() => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
