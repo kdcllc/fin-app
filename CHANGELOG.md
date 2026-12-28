@@ -3,6 +3,22 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.55.0] - 2026-12-28
+
+### What's new
+
+- **Investment reports.** A new **Investment reports** page in the Investments group, with four tabs and an **Export CSV** button on each.
+  - **Capital gains** lists the sales of a tax year you pick, in short-term, long-term and retirement sections with totals. The CSV follows the Form 8949 column order.
+  - **Net worth** shows assets, liabilities and net worth for each month over 12, 24 or 60 months.
+  - **Allocation** splits the value on a date by asset type and by tax treatment, with percents.
+  - **Performance** shows the annualized return (XIRR) for each brokerage and for all of them, for the year to date, 12 months, 3 years or since the first deposit. A period under 30 days from the first flow shows a reason instead of a rate.
+  - A holding with no price on the date is valued at its last older price and listed as **price from <date>**, or at cost and listed as **no price, at cost**.
+- **Help.** The Investments help has a new section, Investment reports.
+
+### Notes
+
+- Gains are for your own records, not tax advice. There is no book upgrade in this release.
+
 ## [0.54.0] - 2026-12-28
 
 ### What's new

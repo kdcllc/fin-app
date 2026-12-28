@@ -41,6 +41,11 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
       "melt",
       "spot",
       "premium",
+      "investment reports",
+      "xirr",
+      "net worth",
+      "allocation",
+      "form 8949",
     ],
     body: [
       {
@@ -223,13 +228,28 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
           "Nothing is saved until you click **Import**. After it, **Open Portfolio** shows the holdings and lots.",
         ],
       },
-      { kind: "heading", text: "Not in this release" },
+      { kind: "heading", text: "Investment reports" },
+      {
+        kind: "text",
+        text: "Open **Investment reports** in the Investments group. It has four tabs, and each has **Export CSV**.",
+      },
       {
         kind: "list",
         items: [
-          "Required minimum distribution amounts and Roth conversions.",
-          "Investment reports.",
+          "**Capital gains:** pick a tax year to see sales split into short-term, long-term and retirement (tax-sheltered) sections, each with its total. **Export CSV** writes the rows in Form 8949 column order.",
+          "**Net worth:** assets, liabilities and net worth for each month over the last 12, 24 or 60 months. Investments are valued at the latest price on or before each date.",
+          "**Allocation:** pick a date to see the value split by asset type and by tax treatment, with percents.",
+          "**Performance:** the annualized money-weighted return (XIRR) for each brokerage and for all of them, for the period you pick. Deposits and withdrawals count as flows; dividends and trades inside the account do not. A period shorter than 30 days from the first flow shows a reason instead of a rate.",
         ],
+      },
+      {
+        kind: "text",
+        text: "When a holding has no price on the report date, the report uses the last older price and lists it as **price from <date>**. With no price at all it counts the holding at cost and lists it as **no price, at cost**.",
+      },
+      { kind: "heading", text: "Not in this release" },
+      {
+        kind: "list",
+        items: ["Required minimum distribution amounts and Roth conversions."],
       },
       {
         kind: "note",
