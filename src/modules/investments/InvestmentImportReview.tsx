@@ -88,6 +88,10 @@ interface GnucashParent {
 }
 
 /** State that starts over (back to `initial`) whenever `tag` changes, without an effect. */
+/** Stable "nothing yet" values: `useTagged` hands back its initial value until the tag matches, so a fresh literal each render would change identity every render. */
+const NO_RESOLUTIONS: ImportResolutions = {};
+const NO_EDITS: Record<string, { name?: string; kind?: StagedSecurityKind }> = {};
+
 function useTagged<T>(initial: T, tag: unknown): [T, (update: (prev: T) => T) => void] {
   const [held, setHeld] = useState<{ tag: unknown; value: T }>({ tag, value: initial });
   const value = Object.is(held.tag, tag) ? held.value : initial;
@@ -100,7 +104,11 @@ async function readText(path: string): Promise<string> {
   return new TextDecoder("utf-8").decode(await readStatementFile(path));
 }
 
-function chipOf(rl: ReviewLine, resolutions: ImportResolutions): { text: string; tone: string } {
+function chipOf(
+  rl: ReviewLine,
+  resolutions: ImportResolutions,
+  unresolvedKeys: ReadonlySet<string>,
+): { text: string; tone: string } {
   const basis = resolutions.basis?.[rl.line.line_key];
   if (rl.status === "basis_unknown" && basis !== undefined) {
     return basis.kind === "skip"
@@ -115,7 +123,9 @@ function chipOf(rl: ReviewLine, resolutions: ImportResolutions): { text: string;
     case "basis_unknown":
       return { text: "Basis unknown", tone: "attention" };
     case "needs_account":
-      return { text: "Needs account", tone: "attention" };
+      return unresolvedKeys.has(rl.line.line_key)
+        ? { text: "Needs account", tone: "attention" }
+        : { text: "Account set", tone: "ready" };
     case "not_supported":
       return { text: "Not supported", tone: "unsupported" };
   }
@@ -374,11 +384,14 @@ export function InvestmentImportReview({
       : null;
   const baseReview = current?.review ?? null;
   const reviewError = current?.error ?? null;
-  const [resolutions, setResolutionsState] = useTagged<ImportResolutions>({}, baseReview);
+  const [resolutions, setResolutionsState] = useTagged<ImportResolutions>(
+    NO_RESOLUTIONS,
+    baseReview,
+  );
   const [acknowledged, setAckState] = useTagged(false, baseReview);
   const [commitError, setCommitErrorState] = useTagged<string | null>(null, baseReview);
   const [edits, setEdits] = useTagged<Record<string, { name?: string; kind?: StagedSecurityKind }>>(
-    {},
+    NO_EDITS,
     baseReview,
   );
   const review = useMemo<ImportReview | null>(
@@ -394,14 +407,15 @@ export function InvestmentImportReview({
     [baseReview, edits],
   );
 
+  const reviewing = review !== null;
   const onStageRef = useRef(onStage);
   useEffect(() => {
     onStageRef.current = onStage;
   });
   useEffect(() => {
     if (result !== null) onStageRef.current("done");
-    else onStageRef.current(review !== null ? "review" : "check");
-  }, [review, result]);
+    else onStageRef.current(reviewing ? "review" : "check");
+  }, [reviewing, result]);
 
   const choices = useMemo(
     () => accountChoices(ledgerAccounts, accountId),
@@ -411,6 +425,7 @@ export function InvestmentImportReview({
     () => (review === null ? [] : unresolvedLines(review, resolutions)),
     [review, resolutions],
   );
+  const unresolvedKeys = useMemo(() => new Set(unresolved.map((u) => u.line_key)), [unresolved]);
   const otherAccounts = useMemo(
     () => (review === null ? [] : otherAccountNotes(review.unparsed)),
     [review],
@@ -421,11 +436,13 @@ export function InvestmentImportReview({
       if (rl.status === "ready") c.ready++;
       else if (rl.status === "duplicate") c.duplicate++;
       else if (rl.status === "basis_unknown") c.basis++;
-      else if (rl.status === "needs_account") c.account++;
-      else c.unsupported++;
+      else if (rl.status === "needs_account") {
+        if (unresolvedKeys.has(rl.line.line_key)) c.account++;
+        else c.ready++;
+      } else c.unsupported++;
     }
     return c;
-  }, [review]);
+  }, [review, unresolvedKeys]);
 
   const securityNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -546,7 +563,7 @@ export function InvestmentImportReview({
       id: "status",
       header: "Status",
       cell: ({ rl }) => {
-        const chip = chipOf(rl, resolutions);
+        const chip = chipOf(rl, resolutions, unresolvedKeys);
         return (
           <span className={`investment-import__chip investment-import__chip--${chip.tone}`}>
             {chip.text}

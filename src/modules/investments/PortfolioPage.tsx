@@ -13,6 +13,7 @@ import {
   Money,
   OverflowMenu,
   PageHeader,
+  Spinner,
 } from "../../components";
 import {
   brokerageRemovals,
@@ -422,6 +423,7 @@ export function PortfolioPage({ repos, params, onModuleChanged, onOpenPage }: Mo
           description="Add a brokerage account, then add securities and record buys."
         />
       )}
+      {brokerages === null && error === null && <Spinner label="Loading the portfolio…" />}
       {brokerages !== null && brokerages.length > 0 && (
         <TotalsLine label="Portfolio totals" totals={totalsOf(positions)} />
       )}

@@ -518,6 +518,49 @@ describe("investments import flows", () => {
     await user.selectOptions(picker, within(picker).getByRole("option", { name: /Checking/ }));
     await waitFor(() => expect(importButton().disabled).toBe(false));
     expect(screen.queryByText("Choose an account for every line that needs one.")).toBeNull();
+    // The line's chip and the summary follow the pick.
+    expect(screen.getByText("Account set")).toBeTruthy();
+    expect(screen.queryByText("Needs account")).toBeNull();
+    expect(screen.getByText(/1 ready/)).toBeTruthy();
+    expect(screen.getByText(/0 need an account/)).toBeTruthy();
+  });
+
+  it("the Portfolio shows a loading state until the brokerages arrive", async () => {
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    render(
+      <PortfolioPage
+        repos={t.repos}
+        onOpenPage={vi.fn()}
+        params={null}
+        onModuleChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Loading the portfolio…")).toBeTruthy();
+    expect((await screen.findAllByText("Sample Brokerage")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Loading the portfolio…")).toBeNull();
+  });
+
+  it("(i) once the import is done the review settles: no render loop (Maximum update depth) and the history reloads a bounded number of times", async () => {
+    put("/samples/statement.ofx", OFX_TWO_ROWS);
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const selects = vi.spyOn(t.db, "select");
+    try {
+      const { user } = await openHub("/samples/statement.ofx", { moduleImporters: undefined });
+      await chooseAccount(user, "Sample Brokerage");
+      await screen.findByDisplayValue("Invented Widgets Inc");
+      await importAndFinish(user);
+      await new Promise((r) => setTimeout(r, 300));
+      const loops = errors.mock.calls.filter((c) => String(c[0]).includes("Maximum update depth"));
+      expect(loops).toHaveLength(0);
+      const historyLoads = selects.mock.calls.filter((c) =>
+        String(c[0]).includes("i.format AS format"),
+      );
+      expect(historyLoads.length).toBeLessThanOrEqual(4);
+    } finally {
+      errors.mockRestore();
+      selects.mockRestore();
+    }
   });
 
   it("(h) a failed commit shows an inline error and leaves transactions and lots unchanged", async () => {
