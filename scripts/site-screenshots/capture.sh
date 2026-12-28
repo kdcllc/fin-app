@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate the fifteen site screenshots (site/screenshots/*.png) from a FICTITIOUS demo book.
+# Regenerate the seventeen site screenshots (site/screenshots/*.png) from a FICTITIOUS demo book.
 #
 #   scripts/site-screenshots/capture.sh [--book <path>] [--rebuild] [--keep]
 #
@@ -16,7 +16,7 @@
 #      real Ollama on 11434 is never used.
 #   5. Relaunches the app under tauri-driver + WebKitWebDriver at 1600x1000, light theme,
 #      visits each page and saves the PNGs, then copies them to site/screenshots/ only when
-#      all fifteen were captured (a failure leaves site/screenshots/ untouched).
+#      all seventeen were captured (a failure leaves site/screenshots/ untouched).
 #
 # Options:
 #   --book <path>  Book file to create. Relative paths are taken inside the temp dir; any
@@ -35,7 +35,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$REPO/scripts/site-screenshots"
 APP_BIN="$REPO/src-tauri/target/debug/fin-app"
 OUT_DIR="$REPO/site/screenshots"
-SHOTS=(accounts register reconcile search reports import invoices business-reports manage-entities data-brokers data-brokers-sightings ask portfolio metals retirement)
+SHOTS=(accounts register reconcile search reports import invoices business-reports manage-entities data-brokers data-brokers-sightings ask portfolio metals retirement dashboard bills-grid)
 
 BOOK_ARG=""
 REBUILD=0

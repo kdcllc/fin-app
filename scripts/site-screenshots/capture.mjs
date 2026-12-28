@@ -415,6 +415,59 @@ async function main() {
     document.head.appendChild(st); return true;`);
   await shot("ask");
 
+  // Dashboard: Bills to pay (the unpaid water bill) and Recurring bills (the power bill paid at a
+  // different amount than usual).
+  await sidebar("Dashboard");
+  await waitFor(
+    "the Dashboard with Bills to pay and Recurring bills",
+    `${VISIBLE}
+     const page = [...document.querySelectorAll("section.page")].find(shown);
+     return !!page && page.innerText.includes("Bills to pay") && page.innerText.includes("Lakeside Water Co") &&
+       page.innerText.includes("Recurring bills in") && page.innerText.includes("usually about");`,
+  );
+  await js(`document.activeElement && document.activeElement.blur(); return true;`);
+  await shot("dashboard");
+
+  // Bills Grid: the current year with the recurring Due/Overdue marker and paid months.
+  await sidebar("Bills Grid");
+  await waitFor(
+    "the Bills Grid",
+    `${VISIBLE}
+     const grid = [...document.querySelectorAll('table.bills-grid-table')].find((g) => g.getClientRects().length > 0);
+     return !!grid;`,
+  );
+  // The page starts filtered to open bills; clear the status chips so paid months show too.
+  await js(`for (const c of document.querySelectorAll(".bills-status-chip")) {
+      if (c.offsetParent !== null && c.getAttribute("aria-pressed") === "true") c.click();
+    }
+    return true;`);
+  await waitFor(
+    "the Bills Grid with recurring bills",
+    `${VISIBLE}
+     const grid = [...document.querySelectorAll('table.bills-grid-table')].find((g) => g.getClientRects().length > 0);
+     return !!grid && grid.textContent.includes("City Power & Light") && grid.textContent.includes("Lakeside Water Co");`,
+  );
+  await js(`document.activeElement && document.activeElement.blur(); return true;`);
+  // Start the frame at the Bills to pay panel (so the page title is not cut in half), then make
+  // sure the unpaid recurring bill's row (the Due marker) is fully inside the frame.
+  const framed = await js(`const card = [...document.querySelectorAll(".bills-to-pay")]
+      .find((e) => e.offsetParent !== null);
+    const row = [...document.querySelectorAll("table.bills-grid-table tbody tr")]
+      .find((r) => r.textContent.includes("Lakeside Water Co"));
+    if (card) {
+      card.scrollIntoView({ block: "start" });
+      let p = card.parentElement;
+      while (p && p.scrollHeight <= p.clientHeight) p = p.parentElement;
+      if (p) p.scrollTop -= 12;
+    }
+    if (row && row.getBoundingClientRect().bottom > window.innerHeight - 16) {
+      row.scrollIntoView({ block: "center" });
+    }
+    return !!row && row.getBoundingClientRect().bottom <= window.innerHeight - 16;`);
+  if (!framed) throw new Error("the Lakeside Water Co row does not fit in the Bills Grid frame");
+  await sleep(300);
+  await shot("bills-grid");
+
   if (evidenceDir) await verifyLayout();
 
   await wd("DELETE", s("")).catch(() => {});
