@@ -14,7 +14,7 @@ import {
   PageHeader,
   Select,
   Spinner,
-  TextInput,
+  DateInput,
   Tabs,
   type TabItem,
 } from "../../components";
@@ -398,7 +398,7 @@ function AllocationTab({
     <>
       <div className="investments-actions">
         <Field label="As of">
-          <TextInput type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          {(props) => <DateInput {...props} value={date} onChange={setDate} />}
         </Field>
         <Button
           variant="secondary"

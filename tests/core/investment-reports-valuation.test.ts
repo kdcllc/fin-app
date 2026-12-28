@@ -59,7 +59,7 @@ describe("valueHoldingsAt", () => {
     });
     const a = await stock(b.account.id, "AAA", "stock");
     const s = await stock(b.account.id, "BBB", "etf");
-    const n = await stock(b.account.id, "CCC", "mutual_fund");
+    await stock(b.account.id, "CCC", "mutual_fund");
     await stock(b.account.id, "DDD", "bond");
     // 10 sh at 150.00 on the report date; 10 sh at 120.00 a month earlier; none for CCC/DDD.
     await t.repos.prices.upsert({
