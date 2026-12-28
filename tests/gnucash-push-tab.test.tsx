@@ -194,6 +194,31 @@ describe("Push tab", () => {
     await waitFor(async () => expect((await t.repos.gnucashPushes.linksFor([id])).length).toBe(1));
   });
 
+  it("after a successful push, a recording failure clears the list, blocks Push and shows the backup path", async () => {
+    const user = userEvent.setup();
+    await addTxn(localToday(), 4858);
+    pushMock.mockImplementation(async (_p: string, payload: PushPayload) => pushPayloadOk(payload));
+    vi.spyOn(t.repos.gnucashPushes, "recordPush").mockRejectedValue(new Error("disk full"));
+    await openPush(user);
+    await check(user);
+    await user.click(await screen.findByRole("button", { name: "Push 1 transaction" }));
+    await user.click(screen.getByRole("button", { name: "Push" }));
+    await screen.findByText(/The book was updated/);
+    expect(screen.getByText(/\/tmp\/invented\.fin-app-backup\. Run Check/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Push \d+ transaction/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Push Invented/ })).toBeNull();
+    expect(pushMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows why an unknown-schema book cannot push instead of waiting forever", async () => {
+    const user = userEvent.setup();
+    probeMock.mockResolvedValue({ status: "unknown-schema", detail: "99" });
+    render(<GnuCashSetupSection repos={t.repos} />);
+    await user.click(await screen.findByRole("tab", { name: "Push" }));
+    await screen.findByText(/unsupported schema \(99\)/);
+    expect(screen.queryByText("Checking linked GnuCash book…")).toBeNull();
+  });
+
   it("shows the XML message and no push controls for an XML book", async () => {
     const user = userEvent.setup();
     probeMock.mockResolvedValue({ status: "xml" });

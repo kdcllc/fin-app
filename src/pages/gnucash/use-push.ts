@@ -142,10 +142,12 @@ export function usePush({ repos, bookPath, onPushed }: UsePushArgs) {
     setError(null);
     setBackupNote(null);
     let payload: PushPayload | null = null;
+    let written: PushResult | null = null;
     try {
       const book = await gnucashReadBook(bookPath);
       payload = await buildPayload(repos, book, [...ticked]);
       const result = await gnucashPushTransactions(bookPath, payload);
+      written = result;
       await recordPushResult(
         repos,
         result,
@@ -157,7 +159,15 @@ export function usePush({ repos, bookPath, onPushed }: UsePushArgs) {
       setTicked(new Set());
       await onPushed();
     } catch (e) {
-      if (isRefusal(e)) {
+      if (written !== null) {
+        // The book was already updated: never allow a second push without a new Check.
+        setCandidates(null);
+        setTicked(new Set());
+        setBackupNote(written.backupPath);
+        setError(
+          `The book was updated, but fin-app could not finish recording it (${toUiErrorMessage(e)}). The backup is at ${written.backupPath}. Run Check before pushing again.`,
+        );
+      } else if (isRefusal(e)) {
         setError(refusalMessage(e));
         if (e.code === "verify_failed" && payload !== null && (e.written ?? []).length > 0) {
           // The book was replaced: record what was written so it is never offered again.

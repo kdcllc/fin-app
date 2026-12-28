@@ -118,6 +118,7 @@ export function GnuCashSetupSection({ repos, pickBookPath }: GnuCashSetupSection
           push={push}
           bookLinked={bookPath !== null}
           isXml={probe?.status === "xml"}
+          probe={probe}
           bookOk={probe?.status === "ok" && !probing}
         />
       </TabPanel>

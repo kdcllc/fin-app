@@ -12,6 +12,8 @@ mod data_brokers_ipc_tests;
 mod db;
 mod export_file;
 mod gnucash_book;
+#[cfg(test)]
+mod gnucash_push_e2e_tests;
 mod gnucash_reader;
 mod gnucash_writer;
 mod gnucash_xml;

@@ -9,8 +9,9 @@ import {
   Spinner,
 } from "../../components";
 import type { DataTableColumn } from "../../components";
-import type { PushCandidate, PushCandidateStatus } from "../../core";
+import type { GnucashBookProbe, PushCandidate, PushCandidateStatus } from "../../core";
 import { formatCents } from "../../ui-format";
+import { probeBlockingMessage } from "./model";
 import { isTickable, type PushState } from "./use-push";
 
 const STATUS_LABEL: Record<PushCandidateStatus, string> = {
@@ -27,10 +28,12 @@ interface PushTabProps {
   /** True when the linked book is a probed SQLite book. */
   bookOk: boolean;
   isXml: boolean;
+  /** The probe result, so an unusable book shows why instead of a waiting message. */
+  probe?: GnucashBookProbe | null;
   bookLinked: boolean;
 }
 
-export function PushTab({ push, bookOk, isXml, bookLinked }: PushTabProps) {
+export function PushTab({ push, bookOk, isXml, probe, bookLinked }: PushTabProps) {
   if (!bookLinked) {
     return (
       <InlineAlert tone="warning">Link a GnuCash book before pushing transactions.</InlineAlert>
@@ -40,6 +43,14 @@ export function PushTab({ push, bookOk, isXml, bookLinked }: PushTabProps) {
     return <InlineAlert tone="warning">{XML_PUSH_MESSAGE}</InlineAlert>;
   }
   if (!bookOk) {
+    if (
+      probe &&
+      (probe.status === "unknown-schema" ||
+        probe.status === "unreadable" ||
+        probe.status === "missing")
+    ) {
+      return <InlineAlert tone="warning">{probeBlockingMessage(probe)}</InlineAlert>;
+    }
     return <InlineAlert tone="warning">Checking linked GnuCash book…</InlineAlert>;
   }
   const busy = push.checking || push.pushing;

@@ -1,0 +1,93 @@
+{
+  "transactions": [
+    {
+      "localId": 1,
+      "txnGuid": "c0000000000000000000000000000e01",
+      "currencyMnemonic": "USD",
+      "postDate": "2026-03-10 10:59:00",
+      "enterDate": "2026-03-10 12:00:00",
+      "description": "Invented groceries",
+      "num": "1001",
+      "splits": [
+        {
+          "accountGuid": "a000000000000000000000000000000e",
+          "valueNum": 4858,
+          "valueDenom": 100,
+          "quantityNum": 4858,
+          "quantityDenom": 100,
+          "memo": ""
+        },
+        {
+          "accountGuid": "a0000000000000000000000000000002",
+          "valueNum": -4858,
+          "valueDenom": 100,
+          "quantityNum": -4858,
+          "quantityDenom": 100,
+          "memo": ""
+        }
+      ]
+    },
+    {
+      "localId": 2,
+      "txnGuid": "c0000000000000000000000000000e02",
+      "currencyMnemonic": "USD",
+      "postDate": "2026-03-11 10:59:00",
+      "enterDate": "2026-03-10 12:00:00",
+      "description": "Invented split bill",
+      "num": "",
+      "splits": [
+        {
+          "accountGuid": "a000000000000000000000000000000e",
+          "valueNum": 99,
+          "valueDenom": 100,
+          "quantityNum": 99,
+          "quantityDenom": 100,
+          "memo": ""
+        },
+        {
+          "accountGuid": "a000000000000000000000000000000d",
+          "valueNum": 1,
+          "valueDenom": 100,
+          "quantityNum": 1,
+          "quantityDenom": 100,
+          "memo": ""
+        },
+        {
+          "accountGuid": "a0000000000000000000000000000002",
+          "valueNum": -100,
+          "valueDenom": 100,
+          "quantityNum": -100,
+          "quantityDenom": 100,
+          "memo": ""
+        }
+      ]
+    },
+    {
+      "localId": 3,
+      "txnGuid": "c0000000000000000000000000000e03",
+      "currencyMnemonic": "USD",
+      "postDate": "2026-03-12 10:59:00",
+      "enterDate": "2026-03-10 12:00:00",
+      "description": "Invented transfer to money market",
+      "num": "",
+      "splits": [
+        {
+          "accountGuid": "a0000000000000000000000000000015",
+          "valueNum": 250000,
+          "valueDenom": 100,
+          "quantityNum": 2500000,
+          "quantityDenom": 1000,
+          "memo": ""
+        },
+        {
+          "accountGuid": "a0000000000000000000000000000002",
+          "valueNum": -250000,
+          "valueDenom": 100,
+          "quantityNum": -250000,
+          "quantityDenom": 100,
+          "memo": ""
+        }
+      ]
+    }
+  ]
+}
