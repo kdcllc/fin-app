@@ -332,6 +332,15 @@ export async function planGnucashImport(
     ),
   );
 
+  // A GUID recorded in gnucash_import_links (full import, or a transaction pushed from
+  // fin-app) is already known: checked before findMergeCandidate so a pushed xlsx row can
+  // never be merged and flipped to source = 'gnucash'.
+  const linkByGuid = new Map(
+    (await repos.ledger.listGnucashImportLinks(list.transactions.map((txn) => txn.txn_guid))).map(
+      (link) => [link.txn_guid, link.transaction_id] as const,
+    ),
+  );
+
   for (const txn of list.transactions) {
     const unmappableReason = classifyUnmappable(txn, entities, accountGuids);
     if (unmappableReason) {
@@ -359,6 +368,12 @@ export async function planGnucashImport(
       } else {
         plan.updated.push({ txnGuid: txn.txn_guid, paymentId: existing.id, diffs });
       }
+      continue;
+    }
+
+    const linkedId = linkByGuid.get(txn.txn_guid);
+    if (linkedId !== undefined) {
+      plan.unchanged.push({ txnGuid: txn.txn_guid, paymentId: linkedId });
       continue;
     }
 

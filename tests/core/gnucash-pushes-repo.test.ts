@@ -84,4 +84,51 @@ describe("gnucashPushes repo", () => {
     await t.db.execute("DELETE FROM transactions WHERE id = ?", [a]);
     expect(await t.repos.gnucashPushes.pushedIds()).toEqual([]);
   });
+
+  it("fails loudly (rolls back) when a GUID already has an import link", async () => {
+    t = openTestDb();
+    const a = await txn("Sample one");
+    const b = await txn("Sample two");
+    await t.db.execute(
+      "INSERT INTO gnucash_import_links (txn_guid, transaction_id) VALUES (?, ?)",
+      [GUID_A, b],
+    );
+    await expect(
+      t.repos.gnucashPushes.recordPush(
+        { book_path_hash: "h", backup_path: "p", transaction_count: 1 },
+        [{ transaction_id: a, txn_guid: GUID_A, content_hash: "c" }],
+      ),
+    ).rejects.toThrow();
+    expect(await t.repos.gnucashPushes.listPushes()).toEqual([]);
+    expect(await t.repos.gnucashPushes.pushedIds()).toEqual([]);
+  });
+
+  it("newestImportedDate counts source gnucash and link-only rows, never pushed ones", async () => {
+    t = openTestDb();
+    expect(await t.repos.gnucashPushes.newestImportedDate()).toBeNull();
+    const a = await txn("Sample one"); // 2026-01-05
+    await t.repos.gnucashPushes.recordPush(
+      { book_path_hash: "h", backup_path: "p", transaction_count: 1 },
+      [{ transaction_id: a, txn_guid: GUID_A, content_hash: "c" }],
+    );
+    expect(await t.repos.gnucashPushes.newestImportedDate()).toBeNull();
+    await t.db.execute(
+      "UPDATE transactions SET source = 'gnucash', external_ref = 'x', source_sheet = NULL, source_row = NULL, source_col = NULL, occurrence_index = NULL, import_account_id = NULL, import_amount_cents = NULL WHERE id = ?",
+      [a],
+    );
+    // still has a push link -> not imported
+    expect(await t.repos.gnucashPushes.newestImportedDate()).toBeNull();
+    const b = await txn("Sample two");
+    await t.db.execute(
+      "INSERT INTO gnucash_import_links (txn_guid, transaction_id) VALUES (?, ?)",
+      [GUID_B, b],
+    );
+    expect(await t.repos.gnucashPushes.newestImportedDate()).toBe("2026-01-05");
+    const rows = await t.repos.gnucashPushes.listSince("2026-01-01");
+    expect(rows.map((r) => [r.id, r.imported])).toEqual([
+      [a, false],
+      [b, true],
+    ]);
+    expect(await t.repos.gnucashPushes.listByIds([b, 9999])).toHaveLength(1);
+  });
 });

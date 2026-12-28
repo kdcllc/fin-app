@@ -6,7 +6,10 @@
  * the planner derives them from integer cents.
  */
 
-/** One split of a pushed transaction. */
+/**
+ * One split of a pushed transaction. `valueDenom` is the transaction currency's fraction
+ * (100 for USD; value is integer cents); `quantityDenom` is the account commodity's SCU.
+ */
 export interface PushSplit {
   accountGuid: string;
   valueNum: number;
