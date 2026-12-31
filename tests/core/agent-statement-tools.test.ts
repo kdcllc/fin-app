@@ -136,3 +136,44 @@ describe("search_statements", () => {
     expect(STATEMENT_SEARCH_PROMPT).toMatch(/DATA/);
   });
 });
+
+describe("search_statements embed failure", () => {
+  it("returns a typed embed_failed when the query embedding throws", async () => {
+    t = openTestDb();
+    const root = await t.repos.ledger.getSystemAccount("root_asset");
+    const acct = (
+      await t.repos.ledger.insertAccount({
+        name: "Gamma Checking",
+        type: "ASSET",
+        subtype: "bank",
+        parent_id: root.id,
+      })
+    ).id;
+    const id = (
+      await t.repos.statementLibrary.add({
+        accountId: acct,
+        periodMonth: "2025-02",
+        archivedPath: "/book/statements/g.pdf",
+        sha256: "g".repeat(64),
+        originalName: "g.pdf",
+        source: "upload",
+      })
+    ).file.id;
+    await t.repos.statementLibrary.replaceChunks(
+      id,
+      "embed-x",
+      [{ page: 1, ordinal: 0, text: "some text", embedding: Float32Array.from([1, 0]) }],
+      1,
+    );
+    const failing: EmbedPort = {
+      embed: async () => {
+        throw new Error("connection refused");
+      },
+    };
+    const result = await tool("embed-x", failing).run({ query: "rent" }, ctx());
+    expect(result).toMatchObject({ ok: false, error: { code: "embed_failed" } });
+    expect(JSON.stringify(result)).toContain(
+      "The embed model could not be reached: connection refused",
+    );
+  });
+});

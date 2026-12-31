@@ -543,3 +543,23 @@
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
+
+.dash-statements {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.dash-statements__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+.dash-statements__latest {
+  color: var(--text-muted, inherit);
+}
+.dash-statements__missing--some {
+  font-weight: 600;
+}

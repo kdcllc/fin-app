@@ -24,6 +24,7 @@ import { isBookLockedError, onLocked, setIdleMinutes } from "./book-security";
 import { runScheduledBackupIfDue } from "./backup";
 import { checkForUpdate } from "./updater";
 import { FirstRun } from "./FirstRun";
+import { StatementHostContext } from "./pages/import-hub/statement-host-context";
 import { ImportHubPage } from "./pages/import-hub/ImportHubPage";
 import { ExportPage } from "./pages/ExportPage";
 import { HelpPage } from "./pages/HelpPage";
@@ -913,7 +914,12 @@ function CorePinnedPage({
       );
     case "accounts":
       return (
-        <AccountsPage repos={repos} onOpenRegister={onOpenRegister} onReconcile={onReconcile} />
+        <AccountsPage
+          repos={repos}
+          onOpenRegister={onOpenRegister}
+          onReconcile={onReconcile}
+          onImportStatement={(accountId) => onOpenPage("import", { statementAccountId: accountId })}
+        />
       );
     case "entities":
       return <EntityManagementPage repos={repos} onOpenPage={onOpenPage} />;
@@ -938,6 +944,7 @@ function CorePinnedPage({
           onReconcile={onReconcile}
           onOpenPage={onOpenPage}
           active={active}
+          params={params}
         />
       );
     case "export":
@@ -1442,66 +1449,71 @@ function ReadyShell({
           />
           <BookReadOnlyContext.Provider value={bookReadOnly}>
             <AccountChangesContext.Provider value={accountChanges}>
-              {tabState.tabs.map((tab) => (
-                <div
-                  key={tab.id}
-                  role="tabpanel"
-                  id={tabPanelId(TAB_ID_PREFIX, tab.id)}
-                  aria-labelledby={tabId(TAB_ID_PREFIX, tab.id)}
-                  hidden={tab.id !== tabState.activeId}
-                  className="content shell-panel"
-                >
-                  {tab.kind === "page" ? (
-                    <KeepAlivePinnedPages
-                      pageId={tab.pageId ?? "dashboard"}
-                      repos={repos}
-                      db={db}
-                      settings={settings}
-                      openPath={openPath}
-                      appBusy={appBusy}
-                      onBusyChange={onBusyChange}
-                      onSettingsUpdate={handleSettingsUpdate}
-                      onSwitchBook={onSwitchBook}
-                      onBookMovedToShared={() => setLiveSharedState("read_only")}
-                      onOpenRegister={handleOpenRegister}
-                      onOpenRegisterAt={handleOpenRegisterAt}
-                      searchFocusRequest={searchFocusRequest}
-                      onReconcile={handleReconcile}
-                      onOpenProposals={handleOpenProposals}
-                      focusChangeSetId={focusChangeSetId}
-                      onOpenPage={openPage}
-                      params={pageParams}
-                      onModuleChanged={refreshModules}
-                    />
-                  ) : tab.kind === "pageTab" ? (
-                    <ModuleTabPage
-                      pageId={tab.pageId ?? "dashboard"}
-                      repos={repos}
-                      params={tab.params ?? null}
-                      onOpenPage={openPage}
-                      onModuleChanged={refreshModules}
-                      onCloseTab={() => requestClose(tab.id)}
-                    />
-                  ) : tab.kind === "register" ? (
-                    <RegisterPage
-                      repos={repos}
-                      initialAccountId={tab.accountId}
-                      onReconcile={handleReconcile}
-                      onOpenRegister={handleOpenRegister}
-                      onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
-                      findRequest={findRequests[tab.id]}
-                      focusRequest={tab.focus}
-                    />
-                  ) : (
-                    <ReconcilePage
-                      repos={repos}
-                      accountId={tab.accountId ?? 0}
-                      onClose={handleReconcileClose}
-                      onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
-                    />
-                  )}
-                </div>
-              ))}
+              <StatementHostContext.Provider value={repos}>
+                {tabState.tabs.map((tab) => (
+                  <div
+                    key={tab.id}
+                    role="tabpanel"
+                    id={tabPanelId(TAB_ID_PREFIX, tab.id)}
+                    aria-labelledby={tabId(TAB_ID_PREFIX, tab.id)}
+                    hidden={tab.id !== tabState.activeId}
+                    className="content shell-panel"
+                  >
+                    {tab.kind === "page" ? (
+                      <KeepAlivePinnedPages
+                        pageId={tab.pageId ?? "dashboard"}
+                        repos={repos}
+                        db={db}
+                        settings={settings}
+                        openPath={openPath}
+                        appBusy={appBusy}
+                        onBusyChange={onBusyChange}
+                        onSettingsUpdate={handleSettingsUpdate}
+                        onSwitchBook={onSwitchBook}
+                        onBookMovedToShared={() => setLiveSharedState("read_only")}
+                        onOpenRegister={handleOpenRegister}
+                        onOpenRegisterAt={handleOpenRegisterAt}
+                        searchFocusRequest={searchFocusRequest}
+                        onReconcile={handleReconcile}
+                        onOpenProposals={handleOpenProposals}
+                        focusChangeSetId={focusChangeSetId}
+                        onOpenPage={openPage}
+                        params={pageParams}
+                        onModuleChanged={refreshModules}
+                      />
+                    ) : tab.kind === "pageTab" ? (
+                      <ModuleTabPage
+                        pageId={tab.pageId ?? "dashboard"}
+                        repos={repos}
+                        params={tab.params ?? null}
+                        onOpenPage={openPage}
+                        onModuleChanged={refreshModules}
+                        onCloseTab={() => requestClose(tab.id)}
+                      />
+                    ) : tab.kind === "register" ? (
+                      <RegisterPage
+                        repos={repos}
+                        initialAccountId={tab.accountId}
+                        onReconcile={handleReconcile}
+                        onImportStatement={(accountId) =>
+                          openPage("import", { statementAccountId: accountId })
+                        }
+                        onOpenRegister={handleOpenRegister}
+                        onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+                        findRequest={findRequests[tab.id]}
+                        focusRequest={tab.focus}
+                      />
+                    ) : (
+                      <ReconcilePage
+                        repos={repos}
+                        accountId={tab.accountId ?? 0}
+                        onClose={handleReconcileClose}
+                        onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+                      />
+                    )}
+                  </div>
+                ))}
+              </StatementHostContext.Provider>
             </AccountChangesContext.Provider>
           </BookReadOnlyContext.Provider>
         </main>

@@ -136,38 +136,57 @@ export function useImportHub({
   const chooseSeq = useRef(0);
 
   /** Opens the picker, reads what detection needs from each file and decides the importer. */
-  const choose = useCallback(async () => {
-    const seq = ++chooseSeq.current;
-    setPickError(null);
-    let paths: string[] | null;
-    try {
-      paths = await pickPaths();
-    } catch (error) {
-      if (seq === chooseSeq.current) setPickError(errorText(error));
-      return;
-    }
-    if (seq !== chooseSeq.current || paths === null || paths.length === 0) return;
-    setReading(true);
-    try {
-      const sniffs = await Promise.all(paths.map((path) => sniff(path)));
-      if (seq !== chooseSeq.current) return;
-      const detection = detectImportBatch(sniffs, detectors);
-      const chosen = paths;
-      setState((prev) => ({
-        paths: chosen,
-        detection,
-        kind: detection.problem === null ? detection.kind : null,
-        moduleId: detection.problem === null ? detection.moduleImporterId : null,
-        round: prev.round + 1,
-      }));
-      setImporterBusy(false);
-      setStage(detection.problem === null && detection.kind !== null ? "check" : "choose");
-    } catch (error) {
-      if (seq === chooseSeq.current) setPickError(errorText(error));
-    } finally {
-      if (seq === chooseSeq.current) setReading(false);
-    }
-  }, [pickPaths, sniff, detectors]);
+  const choose = useCallback(
+    async (options: { preferStatement?: boolean } = {}) => {
+      const seq = ++chooseSeq.current;
+      setPickError(null);
+      let paths: string[] | null;
+      try {
+        paths = await pickPaths();
+      } catch (error) {
+        if (seq === chooseSeq.current) setPickError(errorText(error));
+        return;
+      }
+      if (seq !== chooseSeq.current || paths === null || paths.length === 0) return;
+      setReading(true);
+      try {
+        const sniffs = await Promise.all(paths.map((path) => sniff(path)));
+        if (seq !== chooseSeq.current) return;
+        const detection = detectImportBatch(sniffs, detectors);
+        const chosen = paths;
+        // The bank statement card asks for the statement importer when the sniff agrees with it.
+        const forceStatement =
+          options.preferStatement === true &&
+          detection.problem === null &&
+          detection.files.length > 0 &&
+          detection.files.every((f) => f.alternatives.includes("statement")) &&
+          detection.kind !== "statement";
+        const useStatement = options.preferStatement === true && detection.kind === "statement";
+        setState((prev) => ({
+          paths: chosen,
+          detection,
+          kind:
+            detection.problem !== null
+              ? null
+              : forceStatement || useStatement
+                ? "statement"
+                : detection.kind,
+          moduleId:
+            detection.problem !== null || forceStatement || useStatement
+              ? null
+              : detection.moduleImporterId,
+          round: prev.round + 1,
+        }));
+        setImporterBusy(false);
+        setStage(detection.problem === null && detection.kind !== null ? "check" : "choose");
+      } catch (error) {
+        if (seq === chooseSeq.current) setPickError(errorText(error));
+      } finally {
+        if (seq === chooseSeq.current) setReading(false);
+      }
+    },
+    [pickPaths, sniff, detectors],
+  );
 
   /** Runs the importer of another kind on the same files (from **Not right?**). */
   const chooseKind = useCallback((kind: ImportKind, moduleId: string | null = null) => {

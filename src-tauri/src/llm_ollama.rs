@@ -111,6 +111,13 @@ fn metadata_client() -> Result<reqwest::Client, LlmError> {
     build(base_builder().timeout(METADATA_TIMEOUT))
 }
 
+/// Total timeout for one embed request: large batches on a cold model take far longer than metadata calls.
+const EMBED_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn embed_client() -> Result<reqwest::Client, LlmError> {
+    build(base_builder().timeout(EMBED_TIMEOUT))
+}
+
 fn chat_client() -> Result<reqwest::Client, LlmError> {
     build(base_builder().read_timeout(CHAT_IDLE_TIMEOUT))
 }
@@ -689,7 +696,7 @@ pub(crate) async fn embed_with_base(
     if is_remote(model, Some(&shown)) {
         return Err(refused(model));
     }
-    let client = metadata_client()?;
+    let client = embed_client()?;
     let mut all: Vec<Vec<f32>> = Vec::with_capacity(inputs.len());
     for batch in inputs.chunks(EMBED_BATCH) {
         let part = embed_batch(&client, &base, model, batch).await?;
@@ -1568,6 +1575,12 @@ mod tests {
             .unwrap()
             .expect("a token arrived before completion");
         assert!(at.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn embed_timeout_is_at_least_two_minutes() {
+        assert!(EMBED_TIMEOUT >= Duration::from_secs(120));
+        assert!(EMBED_TIMEOUT > METADATA_TIMEOUT);
     }
 
     #[test]

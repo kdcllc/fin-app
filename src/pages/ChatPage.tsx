@@ -22,6 +22,8 @@ import {
   runAgentTurn,
   isLedgerWriteRequest,
   LEDGER_TOOL_PREFIX,
+  STATEMENT_SEARCH_PROMPT,
+  createStatementSearchTools,
   type AgentEvent,
   type AgentLoopDeps,
   type AskAttachment,
@@ -35,14 +37,17 @@ import {
   hardwareProfile,
   llmListModels,
   llmStatus,
+  createOllamaEmbedPort,
 } from "../llm-bridge";
 import {
   DEFAULT_AI_SETTINGS,
   loadAiSettings,
   resolveAskModel,
   resolveClarifyModel,
+  resolveEmbedModel,
   type AiSettings,
 } from "../ai-settings";
+import { StatementCitationContext } from "./import-hub/statement-citation-context";
 import { ASK_MAX_FILES, askFileName, pickAskFiles, readAskFile } from "../ask-files";
 import { Button, ConfirmDialog, InlineAlert, PageHeader } from "../components";
 import {
@@ -193,6 +198,10 @@ export function ChatPage({
   // Tools, prompts and live cards come from installed modules only. Saved history of a module
   // that is not installed still renders: its text stays and its action card becomes a note.
   const { installedIds } = useInstalledModules(repos, modules);
+  const citationLookup = useMemo(
+    () => ({ get: (id: number) => repos.statementLibrary.get(id) }),
+    [repos],
+  );
   const installedModules = useMemo(
     () => installedOnly(modules, installedIds),
     [modules, installedIds],
@@ -646,6 +655,7 @@ export function ChatPage({
     setPending((p) => (p ? { ...p, clarifying: false, interpretation } : p));
 
     // The ledger write tools use much of the context window: offer them only to a write request.
+    const embedModel = resolveEmbedModel(settings);
     const offerLedgerTools = isLedgerWriteRequest(question.text, before);
     const deps: AgentLoopDeps = {
       provider: createOllamaProvider(settings.baseUrl),
@@ -657,6 +667,12 @@ export function ChatPage({
             .filter((a) => offerLedgerTools || a.toolPrefix !== LEDGER_TOOL_PREFIX)
             .flatMap((a) => a.createTools()),
           ...createHelpTools(),
+          ...(embedModel !== null
+            ? createStatementSearchTools({
+                embed: createOllamaEmbedPort(settings.baseUrl),
+                model: embedModel,
+              })
+            : []),
         ],
       }),
       toolContext: {
@@ -667,7 +683,12 @@ export function ChatPage({
       },
       chat: repos.chat,
       actionTools: available.map((a) => ({ prefix: a.toolPrefix, prompt: a.prompt })),
-      toolPrompts: [{ tool: HELP_TOOL_NAME, prompt: HELP_PROMPT }],
+      toolPrompts: [
+        { tool: HELP_TOOL_NAME, prompt: HELP_PROMPT },
+        ...(embedModel !== null
+          ? [{ tool: "search_statements", prompt: STATEMENT_SEARCH_PROMPT }]
+          : []),
+      ],
       newRequestId: () => {
         const id = crypto.randomUUID();
         activeRequestRef.current = id;
@@ -907,185 +928,187 @@ export function ChatPage({
   );
 
   return (
-    <section className="page chat-page">
-      <PageHeader
-        title="Ask"
-        actions={
-          <>
-            <span className="chat-badge" title="Questions are answered on this computer only">
-              Local · {badgeModel} · {badgeHost}
-            </span>
-            <Button
-              ref={chatsButtonRef}
-              className="chat-chats-toggle"
-              aria-expanded={listOpen}
-              aria-controls={listId}
-              onClick={() => setListOpen((o) => !o)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && listOpen) setListOpen(false);
-              }}
-            >
-              Chats
-            </Button>
-            <HelpLink
-              topic="ask"
-              onOpenPage={onOpenPage ? (id) => onOpenPage(id) : undefined}
-              isPageAvailable={isPageAvailable}
-            />
-          </>
-        }
-      />
-      <div className="chat-layout">
-        <aside
-          id={listId}
-          ref={sidebarRef}
-          className={listOpen ? "chat-sidebar chat-sidebar-open" : "chat-sidebar"}
-          aria-label="Conversations"
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && listOpen) {
-              e.preventDefault();
-              setListOpen(false);
-              requestFocus("chats");
-            }
-          }}
-        >
-          <ConversationList
-            conversations={conversations}
-            activeId={activeId}
-            busy={busy}
-            notice={listNotice}
-            newChatRef={newChatRef}
-            onNew={newChat}
-            onOpen={(id) => void openConversation(id)}
-            onRename={renameChat}
-            onDelete={setConfirmDeleteId}
-          />
-        </aside>
-        <div className="chat-main">
-          <div className="chat-notices">
-            <div className="chat-inner">
-              {readiness.kind === "needs-setup" && !showWelcome && (
-                <InlineAlert tone="info">{SETUP_NOTICE}</InlineAlert>
-              )}
-              {warning !== null && (
-                <InlineAlert tone="warning">
-                  {warning}{" "}
-                  <Button size="sm" onClick={() => setWarning(null)}>
-                    Dismiss
-                  </Button>
-                </InlineAlert>
-              )}
-              {error !== null && (
-                <InlineAlert tone="error" onDismiss={() => setError(null)}>
-                  {error}
-                </InlineAlert>
-              )}
-              {notice !== null && <InlineAlert tone="info">{notice}</InlineAlert>}
-              <p className="ui-visually-hidden" role="status" aria-live="polite">
-                {busy
-                  ? pending?.clarifying
-                    ? "The assistant is reading your question…"
-                    : "The assistant is answering…"
-                  : cardOpen
-                    ? "The assistant has a question for you."
-                    : ""}
-              </p>
-              {stopped && (
-                <p className="chat-muted" role="status">
-                  Stopped.
-                </p>
-              )}
-            </div>
-          </div>
-          <ChatMessages
-            repos={repos}
-            modules={displayModules}
-            messages={messages}
-            pending={pending}
-            welcome={showWelcome ? welcome : null}
-            chatKey={String(viewKey)}
-            resumeKey={sendTick}
-            handlers={handlers}
-            onOpenProposals={onOpenProposals}
-            onOpenHelp={openHelpTopic}
-            logRef={logRef}
-            footer={
-              canRetry && (
-                <div>
-                  <Button
-                    icon={<RotateCcw size={16} />}
-                    aria-describedby={retryHeld ? sendReasonId : undefined}
-                    disabled={!ready || retryHeld}
-                    onClick={() => void tryAgain(retry)}
-                  >
-                    Try again
-                  </Button>
-                </div>
-              )
-            }
-          />
-          <div className="chat-dock">
-            <div className="chat-inner">
-              {asking !== null && (
-                <ClarifyCard
-                  prompt={asking.prompt}
-                  choices={asking.choices}
-                  active={active}
-                  disabled={!ready || held}
-                  reasonId={sendReasonId}
-                  onChoose={(choice) => void answerCard(choice)}
-                  onAsWritten={() => void answerCard(null)}
-                />
-              )}
-              <ChatComposer
-                value={input}
-                onChange={setInput}
-                inputRef={inputRef}
-                ready={ready}
-                busy={busy}
-                held={held}
-                heldReason={heldReason}
-                reasonId={sendReasonId}
-                cardOpen={cardOpen}
-                files={files}
-                unreadable={unreadable}
-                fileNotice={fileNotice}
-                onAttach={() => {
-                  if (readiness.kind === "ready") {
-                    void attachFiles(readiness.capabilities.includes("vision"));
-                  }
+    <StatementCitationContext.Provider value={citationLookup}>
+      <section className="page chat-page">
+        <PageHeader
+          title="Ask"
+          actions={
+            <>
+              <span className="chat-badge" title="Questions are answered on this computer only">
+                Local · {badgeModel} · {badgeHost}
+              </span>
+              <Button
+                ref={chatsButtonRef}
+                className="chat-chats-toggle"
+                aria-expanded={listOpen}
+                aria-controls={listId}
+                onClick={() => setListOpen((o) => !o)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && listOpen) setListOpen(false);
                 }}
-                onRemoveFile={(id) => updateFiles((list) => list.filter((f) => f.id !== id))}
-                onSend={(e) => void send(e)}
-                onStop={stop}
+              >
+                Chats
+              </Button>
+              <HelpLink
+                topic="ask"
+                onOpenPage={onOpenPage ? (id) => onOpenPage(id) : undefined}
+                isPageAvailable={isPageAvailable}
               />
+            </>
+          }
+        />
+        <div className="chat-layout">
+          <aside
+            id={listId}
+            ref={sidebarRef}
+            className={listOpen ? "chat-sidebar chat-sidebar-open" : "chat-sidebar"}
+            aria-label="Conversations"
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && listOpen) {
+                e.preventDefault();
+                setListOpen(false);
+                requestFocus("chats");
+              }
+            }}
+          >
+            <ConversationList
+              conversations={conversations}
+              activeId={activeId}
+              busy={busy}
+              notice={listNotice}
+              newChatRef={newChatRef}
+              onNew={newChat}
+              onOpen={(id) => void openConversation(id)}
+              onRename={renameChat}
+              onDelete={setConfirmDeleteId}
+            />
+          </aside>
+          <div className="chat-main">
+            <div className="chat-notices">
+              <div className="chat-inner">
+                {readiness.kind === "needs-setup" && !showWelcome && (
+                  <InlineAlert tone="info">{SETUP_NOTICE}</InlineAlert>
+                )}
+                {warning !== null && (
+                  <InlineAlert tone="warning">
+                    {warning}{" "}
+                    <Button size="sm" onClick={() => setWarning(null)}>
+                      Dismiss
+                    </Button>
+                  </InlineAlert>
+                )}
+                {error !== null && (
+                  <InlineAlert tone="error" onDismiss={() => setError(null)}>
+                    {error}
+                  </InlineAlert>
+                )}
+                {notice !== null && <InlineAlert tone="info">{notice}</InlineAlert>}
+                <p className="ui-visually-hidden" role="status" aria-live="polite">
+                  {busy
+                    ? pending?.clarifying
+                      ? "The assistant is reading your question…"
+                      : "The assistant is answering…"
+                    : cardOpen
+                      ? "The assistant has a question for you."
+                      : ""}
+                </p>
+                {stopped && (
+                  <p className="chat-muted" role="status">
+                    Stopped.
+                  </p>
+                )}
+              </div>
+            </div>
+            <ChatMessages
+              repos={repos}
+              modules={displayModules}
+              messages={messages}
+              pending={pending}
+              welcome={showWelcome ? welcome : null}
+              chatKey={String(viewKey)}
+              resumeKey={sendTick}
+              handlers={handlers}
+              onOpenProposals={onOpenProposals}
+              onOpenHelp={openHelpTopic}
+              logRef={logRef}
+              footer={
+                canRetry && (
+                  <div>
+                    <Button
+                      icon={<RotateCcw size={16} />}
+                      aria-describedby={retryHeld ? sendReasonId : undefined}
+                      disabled={!ready || retryHeld}
+                      onClick={() => void tryAgain(retry)}
+                    >
+                      Try again
+                    </Button>
+                  </div>
+                )
+              }
+            />
+            <div className="chat-dock">
+              <div className="chat-inner">
+                {asking !== null && (
+                  <ClarifyCard
+                    prompt={asking.prompt}
+                    choices={asking.choices}
+                    active={active}
+                    disabled={!ready || held}
+                    reasonId={sendReasonId}
+                    onChoose={(choice) => void answerCard(choice)}
+                    onAsWritten={() => void answerCard(null)}
+                  />
+                )}
+                <ChatComposer
+                  value={input}
+                  onChange={setInput}
+                  inputRef={inputRef}
+                  ready={ready}
+                  busy={busy}
+                  held={held}
+                  heldReason={heldReason}
+                  reasonId={sendReasonId}
+                  cardOpen={cardOpen}
+                  files={files}
+                  unreadable={unreadable}
+                  fileNotice={fileNotice}
+                  onAttach={() => {
+                    if (readiness.kind === "ready") {
+                      void attachFiles(readiness.capabilities.includes("vision"));
+                    }
+                  }}
+                  onRemoveFile={(id) => updateFiles((list) => list.filter((f) => f.id !== id))}
+                  onSend={(e) => void send(e)}
+                  onStop={stop}
+                />
+              </div>
             </div>
           </div>
         </div>
-      </div>
-      {helpTopicId !== null && (
-        <HelpTopicDialog
-          topic={helpTopicId}
-          onClose={closeHelp}
-          onOpenPage={onOpenPage ? (id) => onOpenPage(id) : undefined}
-          isPageAvailable={isPageAvailable}
+        {helpTopicId !== null && (
+          <HelpTopicDialog
+            topic={helpTopicId}
+            onClose={closeHelp}
+            onOpenPage={onOpenPage ? (id) => onOpenPage(id) : undefined}
+            isPageAvailable={isPageAvailable}
+          />
+        )}
+        <ConfirmDialog
+          open={deleteTarget !== null}
+          title="Delete this chat?"
+          message={deleteTarget !== null ? `“${deleteTarget.title}” will be removed.` : ""}
+          confirmLabel="Confirm delete"
+          cancelLabel="Keep"
+          tone="danger"
+          onConfirm={() => {
+            if (deleteTarget !== null) void confirmDelete(deleteTarget.id);
+          }}
+          onCancel={() => {
+            if (deleteTarget !== null) requestFocus(`menu:${deleteTarget.id}`);
+            setConfirmDeleteId(null);
+          }}
         />
-      )}
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete this chat?"
-        message={deleteTarget !== null ? `“${deleteTarget.title}” will be removed.` : ""}
-        confirmLabel="Confirm delete"
-        cancelLabel="Keep"
-        tone="danger"
-        onConfirm={() => {
-          if (deleteTarget !== null) void confirmDelete(deleteTarget.id);
-        }}
-        onCancel={() => {
-          if (deleteTarget !== null) requestFocus(`menu:${deleteTarget.id}`);
-          setConfirmDeleteId(null);
-        }}
-      />
-    </section>
+      </section>
+    </StatementCitationContext.Provider>
   );
 }

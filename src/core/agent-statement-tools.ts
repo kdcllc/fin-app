@@ -99,7 +99,13 @@ export function createStatementSearchTools(opts: { embed: EmbedPort; model: stri
           "No indexed statement text matches; index the statements first.",
         );
       }
-      const vectors = await opts.embed.embed(opts.model, [query]);
+      let vectors: number[][];
+      try {
+        vectors = await opts.embed.embed(opts.model, [query]);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        return fail("embed_failed", `The embed model could not be reached: ${message}`);
+      }
       if (vectors.length !== 1) return fail("query_failed", "The query could not be embedded.");
       const limit = get<number>(args, "limit") ?? DEFAULT_LIMIT;
       const hits = rankChunks(Float32Array.from(vectors[0]), chunks, limit).map(

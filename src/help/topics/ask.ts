@@ -52,7 +52,7 @@ export const ASK_TOPICS: readonly HelpTopic[] = [
         text: "The assistant cannot change your records on its own. A payment, receipt, donation or other business action is written only when you click **Confirm**, and other changes only when you click **Commit accepted** on Proposals. It never sees the bank details you saved for an account.",
       },
     ],
-    related: ["ask-setup", "proposals", "receipts", "reports"],
+    related: ["ask-setup", "proposals", "receipts", "statements"],
     page: { id: "ask", label: "Ask" },
   },
   {
