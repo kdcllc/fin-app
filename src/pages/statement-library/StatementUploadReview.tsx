@@ -20,7 +20,7 @@ const BASIS_TEXT: Record<UploadRow["basis"], string> = {
   text: "from statement text",
   filename: "from file name",
   none: "not found",
-  chosen: "chosen in the grid",
+  chosen: "set by you",
 };
 
 export interface StatementUploadReviewProps {
@@ -129,9 +129,15 @@ export function StatementUploadReview({
         <Button variant="secondary" onClick={onCancel} disabled={busy}>
           Close review
         </Button>
-        <Button variant="primary" onClick={onStore} disabled={blocked || busy} loading={busy}>
-          {`Store ${pending.length} ${pending.length === 1 ? "statement" : "statements"}`}
-        </Button>
+        {pending.length === 0 && rows.length > 0 ? (
+          <Button variant="primary" onClick={onCancel} disabled={busy}>
+            Done
+          </Button>
+        ) : (
+          <Button variant="primary" onClick={onStore} disabled={blocked || busy} loading={busy}>
+            {`Store ${pending.length} ${pending.length === 1 ? "statement" : "statements"}`}
+          </Button>
+        )}
       </div>
     </section>
   );

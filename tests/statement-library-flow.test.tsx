@@ -12,6 +12,7 @@ const lib = vi.hoisted(() => ({
   guessMonthForFile: vi.fn(),
   revealStatementFile: vi.fn(),
   registerImportedStatement: vi.fn(),
+  syncAccountStatements: vi.fn(),
 }));
 const openMock = vi.hoisted(() => vi.fn());
 vi.mock("../src/statement-library", () => lib);
@@ -32,6 +33,12 @@ beforeEach(async () => {
   window.localStorage.clear();
   Object.values(lib).forEach((f) => f.mockReset());
   openMock.mockReset();
+  lib.syncAccountStatements.mockResolvedValue({
+    fromImports: 0,
+    fromFolder: 0,
+    monthsFilled: 0,
+    failed: 0,
+  });
   t = openTestDb();
   const root = await t.repos.ledger.getSystemAccount("root_asset");
   checking = await t.repos.ledger.insertAccount({
