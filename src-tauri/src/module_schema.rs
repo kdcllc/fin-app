@@ -4,7 +4,7 @@
 //! A new book starts from `migrations/baseline/core.sql` (core tables only);
 //! each module's schema is applied on request ([`apply_module`]) and kept up to
 //! date on every open ([`modules_to_apply_on_open`]). Books upgraded through the
-//! legacy migrations 0001-0049 already hold every module's tables, so migration
+//! legacy migrations 0001-0050 already hold every module's tables, so migration
 //! 0047 records every module as applied.
 
 use rusqlite::Connection;
@@ -420,7 +420,7 @@ pub(crate) mod tests {
         conn
     }
 
-    /// Every table of a legacy (1-49) book except the module-owned ones, sorted.
+    /// Every table of a legacy (1-50) book except the module-owned ones, sorted.
     /// FTS shadow tables and `module_schema` are core.
     pub(crate) fn core_tables() -> Vec<String> {
         let owned = module_tables();
@@ -519,7 +519,7 @@ pub(crate) mod tests {
                 .any(|(t, rows)| t == "contribution_limits" && rows.len() == 38),
             "the investments seed rows travel with the module baseline"
         );
-        assert_eq!(user_version(&fresh).unwrap(), 49);
+        assert_eq!(user_version(&fresh).unwrap(), 50);
     }
 
     #[test]
@@ -534,12 +534,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn new_book_is_core_only_at_version_49() {
+    fn new_book_is_core_only_at_version_50() {
         let book = TempBook::new("new");
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         with_conn(&state, |conn| {
-            assert_eq!(user_version(conn).unwrap(), 49);
+            assert_eq!(user_version(conn).unwrap(), 50);
             let tables = table_names(conn);
             for owned in module_tables() {
                 assert!(!tables.contains(&owned), "{owned} must not exist");
@@ -565,7 +565,7 @@ pub(crate) mod tests {
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         with_conn(&state, |conn| {
-            assert_eq!(user_version(conn).unwrap(), 49);
+            assert_eq!(user_version(conn).unwrap(), 50);
             assert_eq!(
                 module_rows(conn),
                 vec![
@@ -584,10 +584,10 @@ pub(crate) mod tests {
         .unwrap();
     }
 
-    /// A v47 core book whose data-brokers module sits at schema v2 upgrades on open to core 49 and
+    /// A v47 core book whose data-brokers module sits at schema v2 upgrades on open to core 50 and
     /// data-brokers v3, keeping its rows and taking exactly one safety backup first.
     #[test]
-    fn upgrade_from_v47_with_data_brokers_v2_reaches_49_and_v3_with_one_backup() {
+    fn upgrade_from_v47_with_data_brokers_v2_reaches_50_and_v3_with_one_backup() {
         let book = TempBook::new("up47brokers");
         std::fs::create_dir_all(&book.root).unwrap();
         {
@@ -616,7 +616,7 @@ pub(crate) mod tests {
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         with_conn(&state, |conn| {
-            assert_eq!(user_version(conn).unwrap(), 49);
+            assert_eq!(user_version(conn).unwrap(), 50);
             assert_eq!(recorded_version(conn, "data-brokers").unwrap(), 3);
             let members: i64 = conn
                 .query_row("SELECT COUNT(*) FROM privacy_members", [], |r| r.get(0))

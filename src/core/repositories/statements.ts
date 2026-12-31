@@ -516,15 +516,31 @@ export function createStatementsRepo(db: Database): StatementsRepo {
            AND ((? IS NOT NULL AND archived_path = ?) OR (? IS NOT NULL AND archived_sha256 = ?))`,
         [importId, archivedPath, archivedPath, archivedSha256, archivedSha256],
       );
-      return rows[0].n > 0;
+      if (rows[0].n > 0) return true;
+      // A statement-library row (an upload, or another import's) also keeps the file.
+      const library = await db.select<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM statement_files
+         WHERE NOT (source = 'import' AND import_id = ?)
+           AND ((? IS NOT NULL AND archived_path = ?) OR (? IS NOT NULL AND sha256 = ?))`,
+        [importId, archivedPath, archivedPath, archivedSha256, archivedSha256],
+      );
+      return library[0].n > 0;
     },
 
     async deleteUndoneImport(importId) {
-      const result = await db.execute(
-        "DELETE FROM statement_imports WHERE id = ? AND undone_at IS NOT NULL",
-        [importId],
-      );
-      return result.rowsAffected === 1;
+      const results = await db.batch([
+        // The import's own library row (its chunks cascade), only while the import is undone.
+        {
+          sql: `DELETE FROM statement_files WHERE source = 'import' AND import_id = ?
+                AND EXISTS (SELECT 1 FROM statement_imports WHERE id = ? AND undone_at IS NOT NULL)`,
+          params: [importId, importId],
+        },
+        {
+          sql: "DELETE FROM statement_imports WHERE id = ? AND undone_at IS NOT NULL",
+          params: [importId],
+        },
+      ]);
+      return results[1].rowsAffected === 1;
     },
 
     async undoImport(importId) {
