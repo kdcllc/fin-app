@@ -209,3 +209,21 @@
 .import-hub__importer {
   min-width: 0;
 }
+
+.import-hub__statement {
+  display: grid;
+  gap: var(--space-3, 0.75rem);
+  border-width: 2px;
+}
+.import-hub__card-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.statement-text-view {
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.85rem;
+}

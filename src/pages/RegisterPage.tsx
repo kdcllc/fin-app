@@ -9,6 +9,7 @@ import {
   Check,
   CheckCheck,
   Copy,
+  FileText,
   Pencil,
   SquarePen,
   Plus,
@@ -72,6 +73,7 @@ import { MoveSelectionBar } from "./categories/MoveSelectionBar";
 import { useCategoryMove } from "./categories/useCategoryMove";
 import { EditTransactionDialog } from "./transactions/EditTransactionDialog";
 import { AccountDetailsDialog } from "./accounts/AccountDetailsDialog";
+import { AccountStatementsPanel } from "./statement-library/AccountStatementsPanel";
 import { isProtected } from "./accounts/account-utils";
 import { EntryRow } from "./register/EntryRow";
 import { RegisterGrid } from "./register/RegisterGrid";
@@ -109,6 +111,8 @@ export interface RegisterPageProps {
   onReconcile?: (accountId: number) => void;
   /** Opens another account's register (Jump to the counterpart account). */
   onOpenRegister?: (accountId: number) => void;
+  /** Starts a statement import for the account (from its Statements panel); hidden when absent. */
+  onImportStatement?: (accountId: number) => void;
   /** Called whenever unsaved entry (blank-row input or a changed inline edit) appears or clears. */
   onDirtyChange?: (dirty: boolean) => void;
   /** Each new number focuses the find box and selects its text. */
@@ -245,6 +249,7 @@ export function RegisterPage({
   initialAccountId,
   onReconcile,
   onOpenRegister,
+  onImportStatement,
   onDirtyChange,
   findRequest,
   focusRequest,
@@ -302,6 +307,7 @@ export function RegisterPage({
   const [unreconcileConfirm, setUnreconcileConfirm] = useState<UnreconcileConfirm | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [statementsOpen, setStatementsOpen] = useState(false);
   /** The transaction open in the standard edit dialog. */
   const [dialogTxId, setDialogTxId] = useState<number | null>(null);
   /** Editors contributed by installed modules; the first that handles a transaction opens it. */
@@ -1612,6 +1618,13 @@ export function RegisterPage({
                   }}
                 />
                 <ToolbarButton
+                  label="Statements"
+                  icon={<FileText size={16} />}
+                  disabled={selectedAccount === null}
+                  title="Statements stored for this account"
+                  onClick={() => setStatementsOpen(true)}
+                />
+                <ToolbarButton
                   label="Reconcile"
                   icon={<CheckCheck size={16} />}
                   disabled={!reconcilable}
@@ -1855,6 +1868,15 @@ export function RegisterPage({
             setRefresh((n) => n + 1);
             notifyAccountChange();
           }}
+        />
+      )}
+      {statementsOpen && selectedAccount !== null && (
+        <AccountStatementsPanel
+          key={selectedAccount.id}
+          repos={repos}
+          account={{ id: selectedAccount.id, name: selectedAccount.name }}
+          onClose={() => setStatementsOpen(false)}
+          onImportStatement={onImportStatement}
         />
       )}
       {categoryMove.element}

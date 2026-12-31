@@ -33,6 +33,7 @@ import {
   type AccountStatement,
   type CsvMapping,
   type CsvTable,
+  type ImportArchive,
   type LedgerAccount,
   type LineDecision,
   type ParsedStatementFile,
@@ -104,10 +105,14 @@ import {
   type OcrModelsDownloader,
 } from "./statements/pdf-import/usePdfImport";
 import { archiveFeedback, archiveSource } from "./import/archive-source";
+import { registerImportedStatement } from "../statement-library";
+import { libraryErrorText } from "./statement-library/use-statement-library";
 import type { EmbeddedImporterProps } from "./import-hub/embedded";
 
 export interface StatementsPageProps {
   repos: Repositories;
+  /** Preselects this account as the import target (absent: no preselection). */
+  initialAccountId?: number;
   onBusyChange?: (busy: boolean) => void;
   /** Offers a Reconcile shortcut after importing a statement that carries a balance. */
   onReconcile?: (accountId: number) => void;
@@ -291,6 +296,7 @@ function plural(n: number, one: string, many: string): string {
 
 export function StatementsPage({
   repos,
+  initialAccountId,
   onBusyChange: onBusyChangeProp,
   onReconcile,
   pickStatementPath,
@@ -337,7 +343,7 @@ export function StatementsPage({
   // suggestion or mapping reply for the earlier file is dropped.
   const fileSeq = useRef(0);
   // The chosen account as a ref too, so a late reply can tell it was replaced.
-  const accountIdRef = useRef("");
+  const accountIdRef = useRef(initialAccountId === undefined ? "" : String(initialAccountId));
   // True once the user picked an account since the file or OFX statement last changed: a late
   // suggestion then never replaces the pick.
   const accountPickedRef = useRef(false);
@@ -354,7 +360,9 @@ export function StatementsPage({
   const formEditedRef = useRef(false);
   // A saved mapping was prefilled but does not fit this file.
   const [mappingMismatch, setMappingMismatch] = useState(false);
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(
+    initialAccountId === undefined ? "" : String(initialAccountId),
+  );
   const [review, setReview] = useState<Review | null>(null);
   const [userDirections, setUserDirections] = useState<UserDirections | null>(null);
   const [planFailure, setPlanFailure] = useState<PlanFailure | null>(null);
@@ -641,6 +649,9 @@ export function StatementsPage({
     setSaveLayout(false);
   }
 
+  /** The account a newly opened file starts with: the preselected one, or none. */
+  const presetAccountId = initialAccountId === undefined ? "" : String(initialAccountId);
+
   /** Sets the account (state and ref together). */
   function applyAccountId(value: string) {
     accountIdRef.current = value;
@@ -694,8 +705,8 @@ export function StatementsPage({
     setStatementIndex(0);
     setSaveLayout(false);
     setCommitted(false);
-    applyAccountId("");
-    accountPickedRef.current = false;
+    applyAccountId(presetAccountId);
+    accountPickedRef.current = presetAccountId !== "";
     await pdf.open(path);
   }
 
@@ -748,9 +759,9 @@ export function StatementsPage({
         setContentHash(result.content_hash);
         setStatementIndex(0);
         setCommitted(false);
-        applyAccountId("");
+        applyAccountId(presetAccountId);
         setMappingMismatch(false);
-        accountPickedRef.current = false;
+        accountPickedRef.current = presetAccountId !== "";
         setFormat("ofx");
         setParsed(result.parsed);
         setTable(null);
@@ -842,8 +853,8 @@ export function StatementsPage({
     setMappingMismatch(false);
     setStatementIndex(0);
     setCommitted(false);
-    applyAccountId("");
-    accountPickedRef.current = false;
+    applyAccountId(presetAccountId);
+    accountPickedRef.current = presetAccountId !== "";
   }
 
   // The newest open function, for the effect below that runs only when the chosen paths change.
@@ -1149,15 +1160,38 @@ export function StatementsPage({
           plan.period_end,
           originalName,
         );
+        let recorded: ImportArchive | null = null;
         void archiveSource({
           sourcePath,
           accountLabel: archiveAccountLabel(accountName),
           year: archiveYear(plan.period_end, null, new Date()),
           ...(targetName !== originalName ? { targetName } : {}),
-          record: (archive) => repos.statements.setArchive(result.import_id, archive),
+          record: async (archive) => {
+            await repos.statements.setArchive(result.import_id, archive);
+            recorded = archive;
+          },
         }).then(async (outcome) => {
           if (!mounted.current) return;
-          if (archiveNoteSeq.current === seq) setArchiveNote(archiveFeedback(outcome));
+          let feedback = archiveFeedback(outcome);
+          if (outcome.kind === "archived" && recorded !== null) {
+            try {
+              await registerImportedStatement({
+                repos,
+                importId: result.import_id,
+                accountId: plan.account_id,
+                archivedPath: recorded.archived_path,
+                sha256: recorded.archived_sha256,
+                periodEnd: plan.period_end,
+              });
+            } catch (e) {
+              feedback = {
+                tone: "warning",
+                text: `Imported and archived, but the statement could not be added to the library: ${libraryErrorText(e)}`,
+              };
+            }
+          }
+          if (!mounted.current) return;
+          if (archiveNoteSeq.current === seq) setArchiveNote(feedback);
           if (outcome.kind === "archived") reloadHistory();
         });
       }

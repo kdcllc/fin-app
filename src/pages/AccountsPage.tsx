@@ -63,6 +63,7 @@ import {
 import { formatCents, parseCurrencyToCents } from "../ui-format";
 import { useBookReadOnly } from "../book-access";
 import { useAccountChangeSync } from "../account-changes";
+import { AccountStatementsPanel } from "./statement-library/AccountStatementsPanel";
 import { AccountDetailsDialog, type AccountDetailsTarget } from "./accounts/AccountDetailsDialog";
 import { AccountTreeGrid, type TaxTag } from "./accounts/AccountTreeGrid";
 import { CloseAccountDialog } from "./accounts/CloseAccountDialog";
@@ -88,11 +89,18 @@ export interface AccountsPageProps {
   onOpenRegister: (accountId: number) => void;
   /** Opens the Reconcile page for an account; the Reconcile button renders only when given. */
   onReconcile?: (accountId: number) => void;
+  /** Starts a statement import for an account (from its Statements panel); hidden when absent. */
+  onImportStatement?: (accountId: number) => void;
 }
 
 const NAME_ONLY_COLUMNS = TOGGLEABLE_COLUMNS.map((c) => ({ id: c.id as string, label: c.label }));
 
-export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPageProps) {
+export function AccountsPage({
+  repos,
+  onOpenRegister,
+  onReconcile,
+  onImportStatement,
+}: AccountsPageProps) {
   const [asOf, setAsOf] = useState(() => formatLocalIsoDate(new Date()));
   const [criteria, setCriteria] = useState<AccountViewCriteria>(() =>
     cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA),
@@ -131,6 +139,7 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
     setRefresh((n) => n + 1);
   });
   const [dialogTarget, setDialogTarget] = useState<AccountDetailsTarget | null>(null);
+  const [statementsFor, setStatementsFor] = useState<{ id: number; name: string } | null>(null);
   const [closeConfirmId, setCloseConfirmId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -717,6 +726,21 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
           />
         ) : null}
         <ToolbarButton
+          label="Statements"
+          icon={<FileText size={16} />}
+          disabled={selected === null || protectedSelected}
+          title={
+            selected === null
+              ? needsSelection
+              : protectedSelected
+                ? "Root and system accounts have no statements."
+                : `Statements stored for ${selected.name}`
+          }
+          onClick={() =>
+            selected !== null && setStatementsFor({ id: selected.id, name: selected.name })
+          }
+        />
+        <ToolbarButton
           label="Opening balance"
           icon={<Scale size={16} />}
           disabled={readOnly}
@@ -787,6 +811,15 @@ export function AccountsPage({ repos, onOpenRegister, onReconcile }: AccountsPag
         <div role="group" aria-label="View totals">
           <StatusBar items={totalItems} />
         </div>
+      ) : null}
+
+      {statementsFor !== null ? (
+        <AccountStatementsPanel
+          repos={repos}
+          account={statementsFor}
+          onClose={() => setStatementsFor(null)}
+          onImportStatement={onImportStatement}
+        />
       ) : null}
 
       {dialogTarget !== null ? (

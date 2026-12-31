@@ -420,4 +420,61 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
     ],
     related: ["import-overview", "register", "backup-shared"],
   },
+  {
+    id: "statements",
+    title: "Statement library",
+    section: "Import",
+    summary: "Keep every account's statements, see missing months and search them with Ask.",
+    keywords: [
+      "statement",
+      "statements",
+      "library",
+      "store",
+      "archive",
+      "month",
+      "missing",
+      "attach",
+      "index",
+      "embed",
+      "search",
+      "pdf",
+    ],
+    body: [
+      {
+        kind: "text",
+        text: "The statement library keeps the statement files of each bank and card account, one set per month, in your book's archive. Files stay on this computer.",
+      },
+      { kind: "heading", text: "Where to add statements" },
+      {
+        kind: "list",
+        items: [
+          "**Import**: the first card, **Bank or card statement**. Pick the account, then **Import transactions** to read the file into the register, or **Store statement only** to keep the file without importing it.",
+          "**Accounts** and the register: the **Statements** button of an account opens its month grid. Drop files there or use **Upload**.",
+          "**Reconcile**: **Attach statement** stores a file for the account, with the month of the statement date and the ending balance you entered. **Statement on file** and **View** show it again.",
+          "**Dashboard**: the **Statements** card lists the accounts that have statements and how many of the last three months are missing. **Upload statements** opens the Import page.",
+        ],
+      },
+      { kind: "heading", text: "Add statements you already imported" },
+      {
+        kind: "text",
+        text: "In Settings, on the **AI assistant** tab, click **Add imported statements**. Statements you imported before the library existed are added to it. Files already in the library are skipped.",
+      },
+      { kind: "heading", text: "Ask over your statements" },
+      {
+        kind: "steps",
+        items: [
+          "Install an embedding model in Ollama, for example `ollama pull nomic-embed-text`.",
+          "In Settings, on the **AI assistant** tab, choose it as the **Embed model** and click **Save**.",
+          "Click **Index statements**. The line **Indexed 3 of 12** shows the progress. A file that fails is tried again next time.",
+          "Ask a question about a statement. The answer cites the page, and clicking the citation opens it.",
+        ],
+      },
+      {
+        kind: "note",
+        text: "Searching runs only on this computer with your local Ollama. Scanned pages with no text need the OCR models. If you change the embed model, index the statements again.",
+      },
+    ],
+    related: ["import-overview", "import-statement", "reconcile", "ask-setup"],
+    page: { id: "import", label: "Import" },
+  },
 ];

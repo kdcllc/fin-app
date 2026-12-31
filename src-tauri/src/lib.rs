@@ -312,6 +312,7 @@ pub fn run() {
             llm_ollama::llm_loaded_models,
             llm_ollama::llm_chat,
             llm_ollama::llm_cancel,
+            llm_ollama::llm_embed,
             hardware::hardware_profile,
             snap::updates_from_store,
             readonly_sql::readonly_sql_query,

@@ -12,6 +12,13 @@ import {
   type LedgerAccount,
 } from "../src/core";
 import { ReconcilePage } from "../src/pages/ReconcilePage";
+
+const attach = vi.hoisted(() => ({ open: vi.fn(), storeStatementFile: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: attach.open, save: vi.fn() }));
+vi.mock("../src/statement-library", () => ({
+  storeStatementFile: attach.storeStatementFile,
+  revealStatementFile: vi.fn(),
+}));
 import { openTestDb, type TestDb } from "./support/test-db";
 
 let t: TestDb;
@@ -343,5 +350,29 @@ describe("ReconcilePage Check # column", () => {
     const headers = await headersAfterStart(card.id);
     expect(headers).not.toContain("Check #");
     expect(headers).toContain("Memo");
+  });
+
+  it("Attach statement stores the file with the statement month and the balance in cents", async () => {
+    attach.open.mockReset();
+    attach.storeStatementFile.mockReset();
+    attach.open.mockResolvedValue("/invented/march.pdf");
+    attach.storeStatementFile.mockResolvedValue({ file: {}, deduplicated: false });
+    const user = userEvent.setup();
+    renderPage(checking.id);
+    await screen.findByText("Checking Q");
+    fireEvent.change(await screen.findByLabelText("Statement date"), {
+      target: { value: "2020-03-31" },
+    });
+    const input = screen.getByLabelText("Ending balance");
+    await user.clear(input);
+    await user.type(input, "1234.56");
+    await user.click(screen.getByRole("button", { name: "Attach statement" }));
+    await waitFor(() => expect(attach.storeStatementFile).toHaveBeenCalledTimes(1));
+    expect(attach.storeStatementFile.mock.calls[0][0]).toMatchObject({
+      accountId: checking.id,
+      sourcePath: "/invented/march.pdf",
+      month: "2020-03",
+      endingBalanceCents: 123456,
+    });
   });
 });

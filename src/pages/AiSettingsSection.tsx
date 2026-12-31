@@ -3,7 +3,7 @@
  * recommendation, Ask and Statements model pickers, context size, SQL-tool opt-in and privacy badge.
  * Probes degrade gracefully; the UI never issues SQL.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { hardwareProfile, llmListModels, llmLoadedModels, llmStatus } from "../llm-bridge";
 import {
   DEFAULT_AI_SETTINGS,
@@ -31,6 +31,9 @@ import {
   type LoadedModel,
   type OllamaStatus,
 } from "../core";
+import type { Repositories } from "../core";
+import { backfillImportedStatements, indexPendingStatements } from "../statement-library";
+import { StatementHostContext } from "./import-hub/statement-host-context";
 import { OcrModelsSection } from "./OcrModelsSection";
 
 const GIB = 2 ** 30;
@@ -81,7 +84,20 @@ function gib(bytes: number, digits = 1): string {
   return `${(bytes / GIB).toFixed(digits)} GiB`;
 }
 
-export function AiSettingsSection() {
+export interface AiSettingsSectionProps {
+  /** The open book; defaults to the one the app shell provides. Null when none is open. */
+  repos?: Repositories | null;
+}
+
+export function AiSettingsSection({ repos: reposProp }: AiSettingsSectionProps = {}) {
+  const hostRepos = useContext(StatementHostContext);
+  const repos = reposProp !== undefined ? reposProp : hostRepos;
+  const [savedEmbed, setSavedEmbed] = useState<string | null>(null);
+  const [libraryBusy, setLibraryBusy] = useState(false);
+  const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [indexResult, setIndexResult] = useState<{ indexed: number; failed: number } | null>(null);
   const [settings, setSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS);
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState<OllamaStatus | null>(null);
@@ -166,6 +182,7 @@ export function AiSettingsSection() {
       }
       if (cancelled) return;
       setSettings(s);
+      setSavedEmbed(s.embedModel ? s.embedModel : null);
       setLoaded(true);
       await probe(s.baseUrl);
     })();
@@ -222,11 +239,56 @@ export function AiSettingsSection() {
         clarifyModel,
       });
       setSettings((s) => ({ ...s, primaryModel: selectedModel, statementsModel, clarifyModel }));
+      setSavedEmbed(settings.embedModel ? settings.embedModel : null);
       setSaveMessage("AI settings saved.");
     } catch (e) {
       setSaveError(errText(e));
     } finally {
       setSaving(false);
+    }
+  }
+
+  const libraryBlock: string | null =
+    repos === null || repos === undefined
+      ? "Open a book to add or index statements."
+      : savedEmbed === null
+        ? "Choose an embed model and save first."
+        : null;
+
+  async function handleBackfill() {
+    if (repos === null || repos === undefined) return;
+    setLibraryBusy(true);
+    setLibraryError(null);
+    setLibraryMessage(null);
+    try {
+      const r = await backfillImportedStatements(repos);
+      setLibraryMessage(`Added ${r.added} imported statements, skipped ${r.skipped}.`);
+    } catch (e) {
+      setLibraryError(errText(e));
+    } finally {
+      setLibraryBusy(false);
+    }
+  }
+
+  async function handleIndex() {
+    if (repos === null || repos === undefined || savedEmbed === null) return;
+    setLibraryBusy(true);
+    setLibraryError(null);
+    setLibraryMessage(null);
+    setIndexResult(null);
+    setProgress(null);
+    try {
+      const r = await indexPendingStatements({
+        repos,
+        model: savedEmbed,
+        baseUrl: settings.baseUrl,
+        onProgress: setProgress,
+      });
+      setIndexResult(r);
+    } catch (e) {
+      setLibraryError(errText(e));
+    } finally {
+      setLibraryBusy(false);
     }
   }
 
@@ -410,6 +472,79 @@ export function AiSettingsSection() {
             ))}
           </Select>
         </Field>
+
+        <Field
+          label="Embed model"
+          hint="Searches your stored statements from Ask, e.g. nomic-embed-text. Off turns statement search off."
+        >
+          <Select
+            value={settings.embedModel ?? ""}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              setSettings((s) => ({ ...s, embedModel: v === "" ? null : v }));
+            }}
+          >
+            <option value="">Off</option>
+            {settings.embedModel != null &&
+              !localModels.some((m) => m.name === settings.embedModel) && (
+                <option
+                  value={settings.embedModel}
+                >{`${settings.embedModel} (not installed)`}</option>
+              )}
+            {localModels.map((m) => (
+              <option key={m.name} value={m.name}>
+                {m.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {(settings.embedModel ?? null) !== savedEmbed && (
+          <p className="ai-note" role="status">
+            After you save, statements are re-indexed with this model; use Index statements below.
+          </p>
+        )}
+
+        <h3 className="ai-subheading">Statement library</h3>
+        <div className="ai-actions">
+          <Button
+            disabled={libraryBlock !== null || libraryBusy}
+            aria-describedby="ai-library-reason"
+            onClick={() => void handleBackfill()}
+          >
+            Add imported statements
+          </Button>
+          <Button
+            disabled={libraryBlock !== null || libraryBusy}
+            aria-describedby="ai-library-reason"
+            onClick={() => void handleIndex()}
+          >
+            Index statements
+          </Button>
+        </div>
+        {libraryBlock !== null && (
+          <p id="ai-library-reason" className="ai-note">
+            {libraryBlock}
+          </p>
+        )}
+        {progress !== null && libraryBusy && (
+          <p className="ai-note" role="status">{`Indexed ${progress.done} of ${progress.total}`}</p>
+        )}
+        {indexResult !== null && (
+          <p className="ai-note" role="status">
+            {`Indexed ${indexResult.indexed} ${indexResult.indexed === 1 ? "statement" : "statements"}.`}
+            {indexResult.failed > 0
+              ? ` ${indexResult.failed} failed; failed files are tried again next time.`
+              : ""}
+          </p>
+        )}
+        {libraryMessage !== null && (
+          <Toast message={libraryMessage} onDismiss={() => setLibraryMessage(null)} />
+        )}
+        {libraryError !== null && (
+          <InlineAlert tone="error" onDismiss={() => setLibraryError(null)}>
+            {libraryError}
+          </InlineAlert>
+        )}
 
         <Field label="Context size">
           <TextInput

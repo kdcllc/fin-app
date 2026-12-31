@@ -4,6 +4,31 @@
  * literal text, so untrusted output can never inject markup or create an anchor.
  */
 import { Fragment, type ReactNode } from "react";
+import { StatementCitation } from "./import-hub/StatementCitation";
+
+const CITATION = /\[statement:(\d+)#p(\d+)\]/g;
+
+function withCitations(text: string, keyPrefix: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  let n = 0;
+  for (const m of text.matchAll(CITATION)) {
+    const start = m.index ?? 0;
+    if (start > last) out.push(text.slice(last, start));
+    out.push(
+      <StatementCitation
+        key={`${keyPrefix}-c${n}`}
+        fileId={Number(m[1])}
+        page={Math.max(1, Number(m[2]))}
+        token={m[0]}
+      />,
+    );
+    n += 1;
+    last = start + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
 
 const BULLET = /^\s*[-*]\s+(.*)$/;
 const BOLD = /\*\*([^*\n]+?)\*\*/g;
@@ -14,12 +39,13 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   let index = 0;
   for (const match of text.matchAll(BOLD)) {
     const start = match.index ?? 0;
-    if (start > last) nodes.push(text.slice(last, start));
+    if (start > last)
+      nodes.push(...withCitations(text.slice(last, start), `${keyPrefix}-p${index}`));
     nodes.push(<strong key={`${keyPrefix}-b${index}`}>{match[1]}</strong>);
     index += 1;
     last = start + match[0].length;
   }
-  if (last < text.length) nodes.push(text.slice(last));
+  if (last < text.length) nodes.push(...withCitations(text.slice(last), `${keyPrefix}-pe`));
   return nodes;
 }
 

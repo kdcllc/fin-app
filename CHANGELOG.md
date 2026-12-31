@@ -3,6 +3,25 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.57.0] - 2026-12-31
+
+### What's new
+
+- **Statements on every account.** Accounts and the Register have a **Statements** button that opens the account's statements as a month-by-month grid, one row per year. Stored months show whether the file was uploaded or imported; missing months are marked.
+  - **Upload statements** stores statements you already used to balance the account, without importing their transactions. Drop several files at once: each gets a guessed month (from dates in the statement text, such as a statement date or period, or from the file name) that you can correct or fill in before storing. PDF, OFX, QFX, CSV and TXT files are accepted.
+  - Files are copied (never moved) into `statements/<account>/<year>/` next to your book. Click a month to view, replace or remove the file, or to record its ending balance. Removing a statement from the library never deletes the file.
+  - **Import statement** opens the statement import with the account already picked.
+- **Clearer Imports page.** **Bank or card statement** is now the first card: pick the account, then **Import transactions** or **Store statement only**. Spreadsheets, QuickBooks and GnuCash imports are under **Other imports**.
+- **Reconcile** has **Attach statement**, which stores the statement for that account and month with the balance you entered, and shows **Statement on file** when one is already stored.
+- **Dashboard** has a **Statements** widget that shows each account's latest stored month and how many of the last three months are missing.
+- **Ask can read your statements.** In Settings, AI, choose an **Embed model** (for example `nomic-embed-text` in Ollama), then click **Index statements**. Ask can then search your stored statements and cites the file and page; click the citation to open it. Everything runs on your machine. **Add imported statements** adds files archived by earlier imports to the library.
+- **Help.** A new topic, Statements.
+
+### Notes
+
+- This release upgrades your book once (core schema 50) to add the statement library. Back up before you update; an older version cannot open the upgraded book.
+- Statement text and its index are stored in your book, so the book file grows as you index statements.
+
 ## [0.56.0] - 2026-12-28
 
 ### What's new

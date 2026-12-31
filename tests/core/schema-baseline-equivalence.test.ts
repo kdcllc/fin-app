@@ -1,5 +1,5 @@
 /**
- * The legacy migration chain (0001-0049) and the new-book path (core baseline +
+ * The legacy migration chain (0001-0050) and the new-book path (core baseline +
  * module baselines) must produce the same database: same schema objects, same rows.
  * Also covers the test helper's `newBook` mode and `applyModuleSchema`.
  */
@@ -63,7 +63,7 @@ describe("schema baseline equivalence", () => {
     }
   });
 
-  it("a new book has core tables only, user_version 49 and an empty module_schema", async () => {
+  it("a new book has core tables only, user_version 50 and an empty module_schema", async () => {
     const t = openTestDb({ newBook: true });
     try {
       const names = (
@@ -76,7 +76,7 @@ describe("schema baseline equivalence", () => {
       expect(names).toContain("commodities");
       expect(names).toContain("module_schema");
       const [{ user_version }] = await t.db.select<{ user_version: number }>("PRAGMA user_version");
-      expect(user_version).toBe(49);
+      expect(user_version).toBe(50);
       expect(await t.db.select("SELECT * FROM module_schema")).toEqual([]);
     } finally {
       t.close();
@@ -114,9 +114,9 @@ describe("schema baseline equivalence", () => {
     }
   });
 
-  it("the migration chain ends at 0049", () => {
+  it("the migration chain ends at 0050", () => {
     const top = readdirSync(MIGRATIONS).filter((n) => /^\d{4}_.*\.sql$/.test(n));
-    expect(top).toHaveLength(49);
-    expect(top.at(-1)).toBe("0049_gnucash_push.sql");
+    expect(top).toHaveLength(50);
+    expect(top.at(-1)).toBe("0050_statement_library.sql");
   });
 });

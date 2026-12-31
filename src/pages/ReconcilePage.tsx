@@ -53,6 +53,7 @@ import {
 } from "../core";
 import { parseCurrencyToCents } from "../ui-format";
 import { useAccountChangeSync } from "../account-changes";
+import { AttachStatement } from "./import-hub/AttachStatement";
 
 export interface ReconcilePageProps {
   repos: Repositories;
@@ -531,6 +532,14 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
             {session === null ? "Start" : "Update"}
           </Button>
         </div>
+        {account !== null && (
+          <AttachStatement
+            repos={repos}
+            account={{ id: account.id, name: account.name }}
+            statementDate={dateText}
+            endingBalanceCents={enteredCents}
+          />
+        )}
       </Card>
 
       {session !== null && (

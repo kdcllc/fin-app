@@ -30,6 +30,7 @@ import { KeyFigures } from "./dashboard/KeyFigures";
 import { RecurringMonth } from "./dashboard/RecurringMonth";
 import { TopCategories } from "./dashboard/TopCategories";
 import { DashboardWidgets } from "./dashboard/DashboardWidgets";
+import { StatementsCard } from "./dashboard/StatementsCard";
 import { RecurringSetup } from "./dashboard/RecurringSetup";
 import type { WidgetInfo } from "./dashboard/dashboard-layout";
 
@@ -51,6 +52,7 @@ function buildWidgets(moduleCards: readonly ModuleCard[]): WidgetInfo[] {
       defaultSize: "half",
       defaultHidden: card.defaultHidden,
     })),
+    { id: "statements", label: "Statements", defaultSize: "half" },
     { id: "recurring-setup", label: "Recurring bills setup", defaultSize: "full" },
   ];
 }
@@ -270,6 +272,13 @@ export function DashboardPage({
         );
       case "recurring-month":
         return <RecurringMonth month={dashboard} monthName={monthName} />;
+      case "statements":
+        return (
+          <StatementsCard
+            repos={repos}
+            onUpload={onOpenPage ? () => onOpenPage("import") : undefined}
+          />
+        );
       case "recurring-setup":
         return (
           <RecurringSetup

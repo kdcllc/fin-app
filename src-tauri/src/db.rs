@@ -153,6 +153,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0048_recurring_payment_links.sql"),
     ),
     (49, include_str!("../migrations/0049_gnucash_push.sql")),
+    (50, include_str!("../migrations/0050_statement_library.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1592,7 +1593,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0049), a legacy-path book.
+    /// Tables after all shipped migrations (0001–0050), a legacy-path book.
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1685,6 +1686,8 @@ mod tests {
         "retirement_distributions",
         "splits",
         "statement_accounts",
+        "statement_chunks",
+        "statement_files",
         "statement_import_lines",
         "statement_imports",
         "tax_lines",
@@ -1786,7 +1789,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 49, "latest migration should be version 49");
+        assert_eq!(LATEST_VERSION, 50, "latest migration should be version 50");
         assert_eq!(
             table_names(&conn),
             crate::module_schema::tests::core_tables(),
@@ -2600,6 +2603,67 @@ mod tests {
             "account_id must be unchanged"
         );
         assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    /// One statement chunk with a TEXT (base64) embedding goes through the production
+    /// `execute_impl` / `select_impl` param and column mapping and reads back unchanged.
+    #[test]
+    fn statement_chunk_roundtrips_text_embedding_through_production_mapping() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, MIGRATIONS).unwrap();
+        execute_impl(
+            &conn,
+            "INSERT INTO accounts (name, type, parent_id) VALUES (?, ?, ?)",
+            &[json!("Sample Checking"), json!("ASSET"), json!(1)],
+        )
+        .unwrap();
+        let file = execute_impl(
+            &conn,
+            "INSERT INTO statement_files (account_id, period_month, archived_path, sha256, original_name, source) VALUES (?, ?, ?, ?, ?, ?)",
+            &[
+                json!(2),
+                json!("2025-03"),
+                json!("/book/statements/Sample/2025/a.pdf"),
+                json!("a".repeat(64)),
+                json!("a.pdf"),
+                json!("upload"),
+            ],
+        )
+        .unwrap();
+        // base64 of the little-endian float32 values [1.0, -2.5]
+        let embedding = "AACAPwAAIMA=";
+        execute_impl(
+            &conn,
+            "INSERT INTO statement_chunks (file_id, page, ordinal, text, model, dims, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            &[
+                json!(file.last_insert_id),
+                json!(1),
+                json!(0),
+                json!("closing balance"),
+                json!("test-embed"),
+                json!(2),
+                json!(embedding),
+            ],
+        )
+        .unwrap();
+        let rows = select_impl(
+            &conn,
+            "SELECT page, ordinal, text, model, dims, embedding FROM statement_chunks WHERE file_id = ?",
+            &[json!(file.last_insert_id)],
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["embedding"], json!(embedding));
+        assert_eq!(rows[0]["dims"], json!(2));
+        assert_eq!(rows[0]["text"], json!("closing balance"));
+        // a bad month shape is rejected by the CHECK
+        assert!(execute_impl(
+            &conn,
+            "INSERT INTO statement_files (account_id, period_month, archived_path, sha256, original_name, source) VALUES (2, '2025-3', 'p', 's', 'n', 'upload')",
+            &[],
+        )
+        .is_err());
     }
 
     #[test]

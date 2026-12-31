@@ -12,6 +12,16 @@ const hardwareProfileMock = vi.fn<() => Promise<HardwareProfile>>();
 const loadAiSettingsMock = vi.fn<() => Promise<AiSettings>>();
 const saveAiSettingsMock = vi.fn<(s: AiSettings) => Promise<void>>();
 
+const libMock = vi.hoisted(() => ({
+  backfill: vi.fn(),
+  index: vi.fn(),
+}));
+
+vi.mock("../src/statement-library", () => ({
+  backfillImportedStatements: libMock.backfill,
+  indexPendingStatements: libMock.index,
+}));
+
 vi.mock("../src/llm-bridge", () => ({
   llmStatus: (u: string) => llmStatusMock(u),
   llmListModels: (u: string) => llmListModelsMock(u),
@@ -453,5 +463,61 @@ describe("AiSettingsSection", () => {
     const alert = screen.getByText("disk full").closest(".ui-alert") as HTMLElement;
     await user.click(within(alert).getByRole("button"));
     expect(screen.queryByText("disk full")).toBeNull();
+  });
+
+  describe("statement library", () => {
+    const repos = { marker: "repos" } as never;
+
+    it("saves the embed model and runs backfill and indexing with progress", async () => {
+      loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, embedModel: "nomic-embed-text" });
+      libMock.backfill.mockReset().mockResolvedValue({ added: 4, skipped: 2 });
+      libMock.index
+        .mockReset()
+        .mockImplementation(async (a: { onProgress: (p: unknown) => void }) => {
+          a.onProgress({ done: 1, total: 2 });
+          return { indexed: 1, failed: 1 };
+        });
+      const user = userEvent.setup();
+      render(<AiSettingsSection repos={repos} />);
+      const embed = (await screen.findByLabelText("Embed model")) as HTMLSelectElement;
+      await waitFor(() => expect(embed.value).toBe("nomic-embed-text"));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(saveAiSettingsMock).toHaveBeenCalledWith(
+          expect.objectContaining({ embedModel: "nomic-embed-text" }),
+        ),
+      );
+      await user.click(screen.getByRole("button", { name: "Add imported statements" }));
+      expect(await screen.findByText("Added 4 imported statements, skipped 2.")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Index statements" }));
+      expect(libMock.index).toHaveBeenCalledWith(
+        expect.objectContaining({ repos, model: "nomic-embed-text" }),
+      );
+      expect(
+        await screen.findByText(/1 failed; failed files are tried again next time/),
+      ).toBeTruthy();
+    });
+
+    it("explains why the buttons are disabled without an embed model or a book", async () => {
+      const { unmount } = render(<AiSettingsSection repos={repos} />);
+      await screen.findByLabelText("Embed model");
+      expect(screen.getByText("Choose an embed model and save first.")).toBeTruthy();
+      expect(
+        (screen.getByRole("button", { name: "Index statements" }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      unmount();
+      loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, embedModel: "nomic-embed-text" });
+      render(<AiSettingsSection repos={null} />);
+      await screen.findByLabelText("Embed model");
+      expect(screen.getByText("Open a book to add or index statements.")).toBeTruthy();
+    });
+
+    it("notes that a model change re-indexes the statements", async () => {
+      const user = userEvent.setup();
+      render(<AiSettingsSection repos={repos} />);
+      const embed = await screen.findByLabelText("Embed model");
+      await user.selectOptions(embed, "nomic-embed-text");
+      expect(screen.getByText(/statements are re-indexed with this model/)).toBeTruthy();
+    });
   });
 });

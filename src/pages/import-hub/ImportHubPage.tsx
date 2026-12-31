@@ -25,15 +25,17 @@ import {
 import { HelpLink } from "../../help";
 import { BUILT_IN_MODULES } from "../../modules/built-in";
 import { importers as moduleImportersOf, installedOnly } from "../../modules/registry";
-import type { ModuleImporter, OpenPage } from "../../modules/types";
+import type { ModuleImporter, OpenPage, PageParams } from "../../modules/types";
 import { useInstalledModules } from "../../modules/use-installed-modules";
 import { ImportPage } from "../ImportPage";
+import { AccountStatementsPanel } from "../statement-library/AccountStatementsPanel";
 import { QuickBooksPage } from "../QuickBooksPage";
 import { StatementsPage } from "../StatementsPage";
 import { GnuCashImportPanel } from "../gnucash/GnuCashImportPanel";
 import { WizardSteps } from "../import/WizardSteps";
 import { StatementImportHistory } from "../statements/StatementImportHistory";
 import { IMPORT_HUB_STEPS, type EmbeddedImporterProps } from "./embedded";
+import { StatementEntryCard, type StatementAccountChoice } from "./StatementEntryCard";
 import { detectionLine, otherKinds, useImportHub, type ImportHubDeps } from "./use-import-hub";
 
 type PassThrough<P> = Partial<Omit<P, "repos" | "embedded">>;
@@ -45,6 +47,8 @@ export interface ImportHubPageProps extends ImportHubDeps {
   /** Offers a Reconcile shortcut after a statement with a balance is imported. */
   onReconcile?: (accountId: number) => void;
   onOpenPage?: OpenPage;
+  /** Page params; `statementAccountId` preselects the account of the bank statement card. */
+  params?: PageParams | null;
   /** False while the page is kept mounted but hidden. */
   active?: boolean;
   /** Importers of the installed modules; default: the built-in modules installed in this book. */
@@ -69,6 +73,7 @@ export function ImportHubPage({
   onReconcile,
   onOpenPage,
   active = true,
+  params = null,
   pickPaths,
   sniff,
   moduleImporters,
@@ -84,6 +89,19 @@ export function ImportHubPage({
   const hub = useImportHub({ pickPaths, sniff, detectors: importers });
   const { setImporterBusy, refreshHistory } = hub;
   const reasonId = useId();
+  const [statementAccountId, setStatementAccountId] = useState<number | null>(null);
+  const [panelFor, setPanelFor] = useState<StatementAccountChoice | null>(null);
+  const paramAccountId =
+    typeof params?.statementAccountId === "number" ? params.statementAccountId : null;
+  const [seenParams, setSeenParams] = useState<PageParams | null>(null);
+  if (params !== seenParams) {
+    // Opened from Accounts or Register: preselect that account (adjusted during render).
+    setSeenParams(params);
+    if (paramAccountId !== null) {
+      setStatementAccountId(paramAccountId);
+      setPanelFor(null);
+    }
+  }
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyStatus, setHistoryStatus] = useState<string | null>(null);
 
@@ -140,6 +158,7 @@ export function ImportHubPage({
       case "statement":
         return (
           <StatementsPage
+            {...(statementAccountId !== null ? { initialAccountId: statementAccountId } : {})}
             {...statementsProps}
             repos={repos}
             onReconcile={onReconcile}
@@ -192,13 +211,42 @@ export function ImportHubPage({
       />
       <WizardSteps steps={IMPORT_HUB_STEPS} current={hub.stage} />
 
+      {hub.paths.length === 0 && (
+        <StatementEntryCard
+          repos={repos}
+          accountId={statementAccountId}
+          onAccountChange={(a) => {
+            setStatementAccountId(a?.id ?? null);
+            setPanelFor(null);
+          }}
+          onImportTransactions={() => void hub.choose({ preferStatement: true })}
+          onStoreOnly={(a) => setPanelFor(a)}
+          disabledReason={lockReason}
+        />
+      )}
+      {panelFor !== null && (
+        <AccountStatementsPanel
+          repos={repos}
+          account={panelFor}
+          onClose={() => setPanelFor(null)}
+          onImportStatement={(id) => {
+            setStatementAccountId(id);
+            setPanelFor(null);
+            void hub.choose({ preferStatement: true });
+          }}
+        />
+      )}
+
       <Card className="import-hub__file">
         {hub.paths.length === 0 ? (
           <div className="import-hub__choose">
-            {chooseButton("Choose file", "primary")}
+            <h2 className="import-hub__card-title">
+              Other imports (spreadsheets, QuickBooks, GnuCash)
+            </h2>
+            {chooseButton("Choose file", "secondary")}
             <span className="muted">
-              A bank statement (PDF, OFX, QFX or CSV), an Excel workbook, QuickBooks exports or a
-              GnuCash book. Files are read on this computer.
+              An Excel workbook, QuickBooks exports, a GnuCash book or any other file. fin-app works
+              out what it is. Files are read on this computer.
             </span>
           </div>
         ) : (

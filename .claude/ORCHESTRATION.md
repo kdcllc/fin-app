@@ -176,6 +176,8 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 | `typescript-advanced-types` | Supporting | Generics, conditional and mapped types, type inference (`wshobson/agents`) |
 | `rust-async-patterns` | Supporting | Tokio tasks, channels, cancellation, async errors (`wshobson/agents`) |
 | `github-actions-hardening` | Supporting | Security review of GitHub Actions workflows (`github/awesome-copilot`) |
+| `web-design-guidelines` | Supporting | Web Interface Guidelines review for UI code: accessibility, UX |
+| `ui-ux-pro-max` | Supporting | UI/UX design guidance: layout, typography, color, charts, accessibility |
 
 > `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, and `auto-loop` set `disable-model-invocation: true` — they load via
@@ -670,6 +672,16 @@ work_est_tokens totals are "see latest entry" — the script never rewrites a li
 `io_est_tokens` and `work_est_tokens` measure dispatch volume only — they do not count
 cache reads or main-session growth. At every phase boundary, append a `note` in this
 format: `Phase N complete: spawns=K · running io=X · running work=Y · main session=<harness-reported %|unknown>`.
+With hook telemetry on, every phase note also ends with ` · at=<UTC ts>`, where the ts comes
+from `date -u +%Y-%m-%dT%H:%M:%SZ` when the note is written. Before writing a note, run
+`_kit/hook-log.sh summary --since <ts>` with the previous phase note's `at=` value (for the
+first phase note: the `at=` of a `Goal created · at=<UTC ts>` note you write when the goal
+folder is created in Phase 2, whose ts is the `date -u` value you captured at the start of
+Phase 1, so Phase 1 alignment and the Phase 2 prune and recall fall inside the first window).
+Append its `total` usage line as ` · real in=<N> cw=<N> cr=<N> out=<N> hit=<P>%` (or `hit=-`
+with no percent sign), copied as the summary prints it. When the summary prints no usage
+section (Cursor, no jq, unreadable or Windows drive-letter transcripts), append ` · real unknown`.
+`main` counts completed turns only, so a long turn's usage lands in the phase where that turn ends.
 At Phase 4 task or ready-group boundaries, when the harness shows the main session past
 ~60% of its context window, recommend compaction or a fresh session to the user (never
 compact automatically) and log that recommendation in a `note`.
@@ -727,6 +739,18 @@ Four subcommands (`--help` lists every flag):
 Exit codes: 0 ok · 2 usage error · 3 ledger integrity (duplicate SPAWN/OUTCOME/KEYS `[#NN]`,
 outcome without its SPAWN) · 4 missing goal directory or artifact file. Rejections and
 respawns are new entries with new NNs, never in-place edits.
+
+With hook telemetry on, the Claude Code and Cursor stop hooks append one metadata line per
+subagent or agent stop to `_memory/work/hooks/events.jsonl` (gitignored), and
+`_kit/hook-log.sh summary` prints the counts and the error and aborted runs (Windows outside
+Git Bash: `_kit\hook-log.cmd`). Claude Code event lines also carry token usage read from the
+event's transcript (no path or text logged), and the summary ends with a usage section by agent
+type. It is telemetry only: never a gate, never cited in a verdict,
+and not a replacement for the orchestration log. On a fresh clone `_kit/` is missing until
+`emit.sh --upgrade` runs, so no events are logged. The Claude Code hook command is guarded
+(`test -f … || true`) and stays silent; the Cursor command is guarded the same way
+(`test -f … || echo '{}'`), so on a fresh clone it prints `{}` and Cursor records no
+missing-script failure in its hook log.
 
 ---
 
@@ -909,7 +933,7 @@ flowchart TD
 | Memory gates | `_memory/loop/LEARNINGS.md` ≥ 15 KB → compact; `_memory/loop/ESCALATIONS.md` ≥ 20 KB → archive resolved entries |
 | Shipping | the loop never pushes; at run end, `ship-pr` (Phase 7) drafts and creates the PR/MR on the project's forge, or hand over, with the user approving the draft |
 | Sandbox | run in a worktree/container with minimal credentials; never skip permission prompts (or disable the CLI's own sandbox) outside a container or VM — a worktree only separates the git tree and is not isolation |
-| Iteration timeout / budgets | opt-in (`LOOP_ITER_TIMEOUT`, `LOOP_RUN_BUDGET_TOKENS`, `LOOP_STORY_BUDGET_TOKENS`, `LOOP_RUN_BUDGET_USD`, `LOOP_STORY_BUDGET_USD`, `LOOP_ITER_BUDGET_USD`); run-budget stop exits 1 when eligible work remains; missing usage/cost data fails open; the dispatched prompt states active limits; a Claude Code spend-limit stop (`error_max_budget_usd`) is recorded as `capped`, handled like `timeout` and not a quarantine reason; usage/cost from `error_*` result envelopes counts toward budgets |
+| Iteration timeout / budgets | opt-in (`LOOP_ITER_TIMEOUT`, `LOOP_RUN_BUDGET_TOKENS`, `LOOP_STORY_BUDGET_TOKENS`, `LOOP_RUN_BUDGET_USD`, `LOOP_STORY_BUDGET_USD`, `LOOP_ITER_BUDGET_USD`); run-budget stop exits 1 when eligible work remains; missing usage/cost data fails open; the dispatched prompt states active limits; a Claude Code spend-limit stop (`error_max_budget_usd`) is recorded as `capped`, handled like `timeout` and not a quarantine reason (under `LOOP_WORKTREE=1` its branch may still be quarantined, as with `timeout`: `mismatch` when no ITERATION line was written, `abnormal` on a nonzero exit or a dirty worktree); usage/cost from `error_*` result envelopes counts toward budgets |
 | Tamper check | `LOOP_TAMPER_CHECK` = `warn` (default) \| `fail` (worktree only — requires `LOOP_WORKTREE=1`) \| `off`; optional `LOOP_TEST_PATTERNS`; `fail` quarantines with reason `tamper` |
 
 These guards follow the unattended-run rules in Anthropic's [Building effective agent automations](https://claude.dev/blog/building-effective-agent-automations/).
@@ -1049,9 +1073,11 @@ _kit/{memory.sh,memory.cmd}  # Single-copy tools: memory store (add / index / se
 _kit/{trace-lint.sh,trace-lint.cmd}  # Single-copy tools: consumer-trace lint + Windows launcher
 _kit/{budget-stats.sh,budget-stats.cmd}  # Single-copy tools: dispatch-budget statistics + Windows launcher
 _kit/{kit-guard.sh,kit-guard.cmd}  # Single-copy tools: kit-file guard (check / hook) + Windows launcher
+_kit/{hook-log.sh,hook-log.cmd}  # Single-copy tools: stop/subagent-stop hook telemetry (hook / summary) + Windows launcher
 _memory/records/ · _memory/quarantine/  # Tracked memory records (immutable, one per file) — see _memory/README.md
 _memory/research/               # Tracked research briefs (<topic>.md) + README.md status index (orchestrator-owned)
 _memory/work/                   # Gitignored in-flight goal and research scratch (research: work/research/<topic>/) — see _memory/README.md
+_memory/work/hooks/             # events.jsonl: stop/subagent-stop hook telemetry (gitignored; never a gate)
 _memory/loop/                   # Tracked loop ledgers and archive (breaker-state.json, ledger.jsonl, attempts/ gitignored)
 _memory/.index/ · _memory/raw/  # Derived index; capture output, ledgers and drafts (gitignored)
 _loop/{loop.sh,loop.cmd,breaker.sh,PROMPT.md}  # Headless loop driver (if enabled)
@@ -1097,7 +1123,7 @@ Scoped-rule delivery to subagents varies by harness; in a Claude Code field obse
 | Step | Command |
 |------|---------|
 | Tests (rung 3 — full suites, cycle end only) | npm test && cargo test --manifest-path src-tauri/Cargo.toml |
-| Lint | npm run lint |
+| Lint | npm run lint && npm run format:check && cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings |
 | Type check | npm run typecheck |
 
 Don't invent commands for tools that aren't configured. Tests must mock all external

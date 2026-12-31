@@ -10,6 +10,8 @@ export interface AiSettings {
   statementsModel?: string | null;
   /** Optional small model that tidies up unclear Ask questions; absent/null/empty means off. */
   clarifyModel?: string | null;
+  /** Local embedding model for the statement library search; absent/null/empty means off. */
+  embedModel?: string | null;
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -86,6 +88,9 @@ export async function loadAiSettings(): Promise<AiSettings> {
     if (typeof stored.clarifyModel === "string" || stored.clarifyModel === null) {
       merged.clarifyModel = stored.clarifyModel;
     }
+    if (typeof stored.embedModel === "string" || stored.embedModel === null) {
+      merged.embedModel = stored.embedModel;
+    }
     if (typeof stored.sqlToolEnabled === "boolean") merged.sqlToolEnabled = stored.sqlToolEnabled;
     return merged;
   } catch {
@@ -107,6 +112,11 @@ export function resolveAskModel(s: AiSettings): string | null {
 /** Clarify model if set and non-empty, else null; never falls back to another model. */
 export function resolveClarifyModel(s: AiSettings): string | null {
   return s.clarifyModel ? s.clarifyModel : null;
+}
+
+/** Embed model if set and non-empty, else null; never falls back to another model. */
+export function resolveEmbedModel(s: AiSettings): string | null {
+  return s.embedModel ? s.embedModel : null;
 }
 
 export async function saveAiSettings(s: AiSettings): Promise<void> {

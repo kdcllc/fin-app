@@ -74,6 +74,10 @@ import {
 } from "./recurring-dashboard";
 import { createLedgerRepo, type LedgerRepo } from "./repositories/ledger";
 import { createGnucashPushesRepo, type GnucashPushesRepo } from "./repositories/gnucash-pushes";
+import {
+  createStatementLibraryRepo,
+  type StatementLibraryRepo,
+} from "./repositories/statement-library";
 import { createExportRepo, type ExportRepo } from "./repositories/export";
 import {
   createInvestmentExportSkipsRepo,
@@ -462,8 +466,12 @@ export type {
 export * from "./statement-archive-names";
 export * from "./bank-details";
 export * from "./agent-bill-tools";
+export * from "./agent-statement-tools";
 export * from "./agent-ledger-actions";
 export * from "./ledger-action-types";
+export * from "./statement-library-types";
+export * from "./statement-library";
+export { createStatementLibraryRepo } from "./repositories/statement-library";
 export * from "./gnucash-push-types";
 export * from "./gnucash-push";
 export type {
@@ -786,6 +794,8 @@ export interface Repositories {
   ledger: LedgerRepo;
   /** Records of transactions pushed into a GnuCash book. */
   gnucashPushes: GnucashPushesRepo;
+  /** Stored statement files and their embedded text chunks. */
+  statementLibrary: StatementLibraryRepo;
   /** Export reads (accounts, transactions in a range); see `selectForExport`. */
   exportData: ExportRepo;
   /** Accounts the Investments module leaves out of an export (empty without its tables). */
@@ -862,6 +872,7 @@ export function createRepositories(db: Database): Repositories {
       importLog: createImportLogRepo(database),
       ledger,
       gnucashPushes: createGnucashPushesRepo(database),
+      statementLibrary: createStatementLibraryRepo(database),
       exportData: createExportRepo(database),
       investmentExportSkips: createInvestmentExportSkipsRepo(database),
       payees: createPayeesRepo(database, ledger),

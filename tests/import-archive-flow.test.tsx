@@ -28,6 +28,8 @@ const archiveMock = vi.hoisted(() =>
 const revealMock = vi.hoisted(() => vi.fn<(path: string) => Promise<void>>());
 vi.mock("../src/import-archive", () => ({ archiveImportFile: archiveMock }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: revealMock }));
+const registerMock = vi.hoisted(() => vi.fn<(args: Record<string, unknown>) => Promise<void>>());
+vi.mock("../src/statement-library", () => ({ registerImportedStatement: registerMock }));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(HERE, "fixtures/statements");
@@ -67,6 +69,8 @@ beforeEach(async () => {
   archiveMock.mockResolvedValue({ archivedPath: ARCHIVED, sha256: SHA, deduplicated: false });
   revealMock.mockReset();
   revealMock.mockResolvedValue(undefined);
+  registerMock.mockReset();
+  registerMock.mockResolvedValue(undefined);
   t = openTestDb();
   nextPath = null;
   await t.repos.ledger.insertAccount({
@@ -88,6 +92,30 @@ afterEach(() => {
 });
 
 describe("statement import archiving", () => {
+  it("registers the archived statement in the library after the archive", async () => {
+    const user = userEvent.setup();
+    renderStatements();
+    await importOfx(user);
+    await screen.findByText(`Archived to ${ARCHIVED}`);
+    expect(registerMock).toHaveBeenCalledTimes(1);
+    const args = registerMock.mock.calls[0][0];
+    expect(args.archivedPath).toBe(ARCHIVED);
+    expect(args.sha256).toBe(SHA);
+    const imports = await t.repos.statements.listImports();
+    expect(args.importId).toBe(imports[0].id);
+    expect(args.periodEnd).toBe("2024-01-31");
+  });
+
+  it("shows only a warning when registering in the library fails", async () => {
+    registerMock.mockRejectedValue(new Error("library down"));
+    const user = userEvent.setup();
+    renderStatements();
+    await importOfx(user);
+    expect(await screen.findByText(/could not be added to the library/)).toBeTruthy();
+    // The import itself stays committed.
+    expect(await t.repos.statements.listImports()).toHaveLength(1);
+  });
+
   it("archives an OFX import with account label and period year, and records it", async () => {
     const user = userEvent.setup();
     renderStatements();

@@ -146,8 +146,35 @@ afterEach(() => {
 
 const archiveSpy = vi.hoisted(() => vi.fn());
 vi.mock("../src/import-archive", () => ({ archiveImportFile: archiveSpy }));
+vi.mock("../src/statement-library", () => ({
+  registerImportedStatement: vi.fn(() => Promise.resolve()),
+}));
 
 describe("StatementsPage", () => {
+  it("preselects the account given by initialAccountId", async () => {
+    nextPath = join(FIXTURES, "ofx/checking-v1.ofx");
+    const user = userEvent.setup();
+    render(
+      <StatementsPage
+        repos={t.repos}
+        initialAccountId={card.id}
+        pickStatementPath={async () => nextPath}
+        readFile={readFile}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
+    await screen.findByText("checking-v1.ofx");
+    expect((await findAccountSelect()).value).toBe(String(card.id));
+  });
+
+  it("leaves the account unselected without initialAccountId", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "ofx/checking-v1.ofx");
+    await screen.findByText("checking-v1.ofx");
+    expect((await findAccountSelect()).value).toBe("");
+  });
+
   it("renders the heading and an empty history", async () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 1, name: "Statements" })).toBeTruthy();

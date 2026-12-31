@@ -728,3 +728,15 @@
 .chat-muted {
   max-inline-size: 70ch;
 }
+
+.chat-citation {
+  display: inline;
+  padding: 0 0.25rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
