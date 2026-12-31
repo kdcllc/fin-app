@@ -115,6 +115,12 @@ describe("guessStatementMonth month names near the word statement", () => {
     expect(guessStatementMonth([text], "x.pdf")).toEqual({ month: "2025-02", basis: "text" });
   });
 
+  it("prefers the month near the word statement over other months", () => {
+    expect(
+      guessStatementMonth([`Statement February 2025${" ".repeat(50)}March 2025`], "x.pdf").month,
+    ).toBe("2025-02");
+  });
+
   it("returns none for two distinct months without a keyword", () => {
     expect(guessStatementMonth(["January 2025 and March 2025"], "x.pdf")).toEqual({
       month: null,
