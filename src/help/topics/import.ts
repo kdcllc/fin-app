@@ -461,7 +461,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
       },
       {
         kind: "text",
-        text: "A statement you remove is not added back automatically. Upload or import the same file again to bring it back. In Settings, on the **AI assistant** tab, **Add imported statements** does the same for all accounts at once.",
+        text: "A statement you remove is not added back automatically. Upload or import the same file again to bring it back. In Settings, on the **AI assistant** tab, **Add imported statements** adds the imported statements of all accounts at once and leaves out ones you removed; it does not look in the folders.",
       },
       { kind: "heading", text: "Ask over your statements" },
       {
