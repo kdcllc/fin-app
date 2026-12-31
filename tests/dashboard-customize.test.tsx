@@ -267,6 +267,20 @@ describe("Customize dashboard", () => {
     expect(order().at(-1)).toBe("recurring-setup");
   });
 
+  it("lists the Statements widget before Recurring bills setup, which stays last, and can hide it", async () => {
+    const user = userEvent.setup();
+    await ready();
+    const ids = order();
+    expect(ids).toContain("statements");
+    expect(ids.indexOf("statements")).toBeLessThan(ids.indexOf("recurring-setup"));
+    expect(ids.at(-1)).toBe("recurring-setup");
+    await user.click(screen.getByRole("button", { name: "Customize" }));
+    await user.click(screen.getByRole("button", { name: "Hide Statements" }));
+    expect(order()).not.toContain("statements");
+    const hidden = screen.getByRole("group", { name: "Hidden widgets" });
+    expect(within(hidden).getByRole("button", { name: "Show Statements" })).toBeTruthy();
+  });
+
   it("moves, resizes, hides and shows widgets, saves the layout and resets it", async () => {
     const user = userEvent.setup();
     await ready();

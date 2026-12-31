@@ -362,6 +362,50 @@ describe("app shell acceptance behavior", () => {
       }
     });
 
+    describe("Statements -> Import statement", () => {
+      const stub = reposStub as unknown as Record<string, unknown>;
+      beforeEach(() => {
+        stub.statementLibrary = {
+          listByAccount: vi.fn(async () => []),
+          listAll: vi.fn(async () => []),
+        };
+      });
+      afterEach(() => {
+        delete stub.statementLibrary;
+      });
+
+      async function expectImportPreselected() {
+        await screen.findByRole("heading", { level: 1, name: "Import" });
+        const select = (await screen.findByLabelText("Account")) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe(String(checking.id)));
+      }
+
+      it("the Accounts page action lands on Import with that account preselected", async () => {
+        const user = userEvent.setup();
+        await openAccounts(user);
+        const treegrid = await screen.findByRole("treegrid");
+        await user.click(within(treegrid).getByRole("row", { name: /Checking Z/ }));
+        await user.click(screen.getByRole("button", { name: "Statements" }));
+        await screen.findByRole("dialog", { name: "Statements: Checking Z" });
+        // Still on the Accounts page (not the register), so this exercises the Accounts wiring.
+        expect(screen.getByRole("heading", { level: 1, name: "Accounts" })).toBeTruthy();
+        await user.click(await screen.findByRole("button", { name: "Import statement" }));
+        await expectImportPreselected();
+      });
+
+      it("the Register toolbar action lands on Import with that account preselected", async () => {
+        const user = userEvent.setup();
+        await openAccounts(user);
+        await user.click(await screen.findByRole("button", { name: "Checking Z" }));
+        await screen.findByRole("heading", { level: 1, name: "Checking Z" });
+        const toolbar = await screen.findByRole("toolbar", { name: "Register actions" });
+        await user.click(within(toolbar).getByRole("button", { name: "Statements" }));
+        await screen.findByRole("dialog", { name: "Statements: Checking Z" });
+        await user.click(await screen.findByRole("button", { name: "Import statement" }));
+        await expectImportPreselected();
+      });
+    });
+
     it("a placeholder row opens the register tab in picker state (D10 retired the fallback)", async () => {
       const user = userEvent.setup();
       await openAccounts(user);
