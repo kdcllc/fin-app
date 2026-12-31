@@ -288,3 +288,68 @@ describe("backfillFromImports", () => {
     expect(files.every((f) => f.importId !== null)).toBe(true);
   });
 });
+
+describe("dismissed list and per-account backfill", () => {
+  async function insImport(
+    n: number,
+    accountId: number,
+    path: string,
+    hash: string,
+  ): Promise<void> {
+    await t.db.execute(
+      `INSERT INTO statement_imports (id, account_id, format, source_file, content_hash, archived_path, archived_sha256)
+       VALUES (?, ?, 'ofx', ?, ?, ?, ?)`,
+      [n, accountId, `s${n}.ofx`, `h${n}`, path, hash],
+    );
+  }
+
+  it("backfills only the given account and skips dismissed imports", async () => {
+    t = openTestDb();
+    const a = await account("Alder");
+    const b = await account("Birch");
+    await insImport(1, a, "/book/statements/Alder/2025/a1.ofx", sha("1"));
+    await insImport(2, a, "/book/statements/Alder/2025/a2.ofx", sha("2"));
+    await insImport(3, b, "/book/statements/Birch/2025/b1.ofx", sha("3"));
+    const r = t.repos.statementLibrary;
+    await r.dismiss(a, sha("2"));
+    expect(await r.backfillFromImports(a)).toEqual({ added: 1, skipped: 1 });
+    expect(await r.listByAccount(b)).toEqual([]);
+    expect(await r.backfillFromImports()).toEqual({ added: 1, skipped: 2 });
+    expect((await r.listByAccount(b)).length).toBe(1);
+  });
+
+  it("remove dismisses, add undismisses", async () => {
+    t = openTestDb();
+    const a = await account("Alder");
+    const r = t.repos.statementLibrary;
+    const input = {
+      accountId: a,
+      archivedPath: "/b/x.pdf",
+      sha256: sha("e"),
+      originalName: "x.pdf",
+      source: "upload" as const,
+    };
+    const { file } = await r.add(input);
+    expect((await r.listDismissed(a)).size).toBe(0);
+    await r.remove(file.id);
+    expect([...(await r.listDismissed(a))]).toEqual([sha("e")]);
+    expect((await r.listDismissed(a + 100)).size).toBe(0);
+    await r.add(input);
+    expect((await r.listDismissed(a)).size).toBe(0);
+    await r.dismiss(a, sha("f"));
+    await r.undismiss(a, sha("f"));
+    expect((await r.listDismissed(a)).size).toBe(0);
+  });
+
+  it("reads malformed stored JSON as empty", async () => {
+    t = openTestDb();
+    const a = await account("Alder");
+    for (const bad of ["not json", "[1,2]", "null", '{"1": "x"}']) {
+      await t.db.execute(
+        "INSERT INTO book_settings (key, value) VALUES ('statement_library_dismissed', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [bad],
+      );
+      expect((await t.repos.statementLibrary.listDismissed(a)).size).toBe(0);
+    }
+  });
+});

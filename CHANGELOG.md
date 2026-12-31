@@ -3,6 +3,16 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.57.1] - 2026-12-31
+
+### Fixes
+
+- **Imported statements show up in the account's Statements grid.** A statement imported in 0.57.0 could be archived in the account's folder but missing from its month grid if you left the import screen before the copy finished. The import now adds the statement to the grid as soon as the file is archived.
+- **The grid finds statements already in the folder.** Opening an account's **Statements** fills in anything missing: statements from earlier imports of that account, and statement files already in `statements/<account>/<year>/` next to your book. Each goes to its month (from the file name or the statement text), or under **Month not set**. Statements with no month get one when it can be read. A short note says how many were added. Files are never moved or changed, and files from imports you undid are left out.
+- **Removed statements stay removed.** A statement you remove from the library is not added back automatically; storing or importing the same file again brings it back.
+- **Better month guess.** Statements that say only a month and year, such as "Statement February 2025", now get that month instead of "not found".
+- **Upload review.** A month you type reads **set by you**; the month field is no longer cut off in a narrow window; after storing, **Done** replaces the leftover "Store 0 statements" button. The statement card on the Imports page lists TXT files.
+
 ## [0.57.0] - 2026-12-31
 
 ### What's new

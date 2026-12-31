@@ -6,7 +6,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   StatementLibraryError,
+  archiveAccountLabel,
   chunkPageText,
+  guessMonthFromFileName,
   guessStatementMonth,
   isStatementLibraryFile,
   statementArchiveFileName,
@@ -19,7 +21,7 @@ import type {
   StatementFile,
 } from "./core";
 import { readDocumentPages } from "./bill-library";
-import { archiveImportFile } from "./import-archive";
+import { archiveImportFile, listStatementArchiveFiles } from "./import-archive";
 import { createOllamaEmbedPort } from "./llm-bridge";
 import { tauriPdfPort } from "./pdf-file";
 import { readStatementFile } from "./statement-file";
@@ -105,6 +107,17 @@ export async function guessMonthForFile(path: string): Promise<MonthGuess> {
   return guessStatementMonth(texts, name);
 }
 
+/** File-name guess first, then the file's text; null when unknown or on any error. */
+async function guessMonth(name: string, path: string): Promise<string | null> {
+  const fromName = guessMonthFromFileName(name);
+  if (fromName !== null) return fromName;
+  try {
+    return (await guessMonthForFile(path)).month;
+  } catch {
+    return null;
+  }
+}
+
 /** Records the archived file of a committed import in the library (idempotent). */
 export async function registerImportedStatement(args: {
   repos: Repositories;
@@ -114,14 +127,18 @@ export async function registerImportedStatement(args: {
   sha256: string;
   periodEnd: string | null;
 }): Promise<void> {
-  const month =
-    args.periodEnd !== null ? (/^(\d{4}-\d{2})/.exec(args.periodEnd)?.[1] ?? null) : null;
+  const originalName = baseName(args.archivedPath);
+  let month =
+    args.periodEnd !== null
+      ? (/^(\d{4}-(?:0[1-9]|1[0-2]))/.exec(args.periodEnd)?.[1] ?? null)
+      : null;
+  if (month === null) month = await guessMonth(originalName, args.archivedPath);
   await args.repos.statementLibrary.add({
     accountId: args.accountId,
     periodMonth: month,
     archivedPath: args.archivedPath,
     sha256: args.sha256,
-    originalName: baseName(args.archivedPath),
+    originalName,
     source: "import",
     importId: args.importId,
   });
@@ -237,6 +254,85 @@ export function backfillImportedStatements(
   repos: Repositories,
 ): Promise<{ added: number; skipped: number }> {
   return repos.statementLibrary.backfillFromImports();
+}
+
+export interface SyncResult {
+  fromImports: number;
+  fromFolder: number;
+  monthsFilled: number;
+  failed: number;
+}
+
+const inFlight = new Map<number, Promise<SyncResult>>();
+
+async function runSync(args: {
+  repos: Repositories;
+  accountId: number;
+  accountLabel: string;
+}): Promise<SyncResult> {
+  const { repos, accountId, accountLabel } = args;
+  const lib = repos.statementLibrary;
+  const result: SyncResult = { fromImports: 0, fromFolder: 0, monthsFilled: 0, failed: 0 };
+  result.fromImports = (await lib.backfillFromImports(accountId)).added;
+
+  // Month fill runs before the listing so a listing failure still leaves it done.
+  for (const row of await lib.listByAccount(accountId)) {
+    if (row.periodMonth !== null) continue;
+    try {
+      const month = await guessMonth(row.originalName, row.archivedPath);
+      if (month !== null) {
+        await lib.setMonth(row.id, month);
+        result.monthsFilled += 1;
+      }
+    } catch {
+      result.failed += 1;
+    }
+  }
+
+  const files = await listStatementArchiveFiles(archiveAccountLabel(accountLabel));
+  const known = new Set((await lib.listByAccount(accountId)).map((f) => f.sha256));
+  const dismissed = await lib.listDismissed(accountId);
+  const imported = new Set(
+    (await repos.statements.listArchivedStatementImports()).map((r) => r.archivedSha256),
+  );
+  for (const file of files) {
+    if (known.has(file.sha256) || dismissed.has(file.sha256) || imported.has(file.sha256)) continue;
+    known.add(file.sha256);
+    try {
+      const periodMonth = await guessMonth(file.name, file.path);
+      await lib.add({
+        accountId,
+        periodMonth,
+        archivedPath: file.path,
+        sha256: file.sha256,
+        originalName: file.name,
+        source: "upload",
+      });
+      result.fromFolder += 1;
+    } catch {
+      result.failed += 1;
+    }
+  }
+  return result;
+}
+
+/**
+ * Brings an account's library in line with its import history and archive folder: adds rows for
+ * archived imports and for folder files the library lacks (never ones the user removed), and
+ * fills unknown months. Never creates, moves or deletes files. One run per account at a time.
+ */
+export function syncAccountStatements(args: {
+  repos: Repositories;
+  accountId: number;
+  accountLabel: string;
+}): Promise<SyncResult> {
+  const running = inFlight.get(args.accountId);
+  if (running !== undefined) return running;
+  const p = runSync(args).finally(() => {
+    if (inFlight.get(args.accountId) === p) inFlight.delete(args.accountId);
+  });
+  inFlight.set(args.accountId, p);
+  return p;
 }
 
 /** Shows a stored file in the system file manager. */

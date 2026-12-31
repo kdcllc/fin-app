@@ -56,3 +56,17 @@ export interface DeleteResult {
 export async function deleteStatementFiles(paths: string[]): Promise<DeleteResult[]> {
   return invoke<DeleteResult[]>("delete_statement_files", { paths });
 }
+
+export interface ArchivedStatementFile {
+  path: string;
+  name: string;
+  year: number;
+  sha256: string;
+}
+
+/** Lists the statement files in `<book dir>/statements/<account>/` (read-only; never changes files). */
+export async function listStatementArchiveFiles(
+  accountLabel: string,
+): Promise<ArchivedStatementFile[]> {
+  return invoke<ArchivedStatementFile[]>("list_statement_archive_files", { accountLabel });
+}

@@ -98,6 +98,27 @@ function monthOf(periodEnd: string | null): string | null {
   return m !== null && isStatementMonth(m[1]) ? m[1] : null;
 }
 
+const DISMISSED_KEY = "statement_library_dismissed";
+
+function parseDismissed(text: string | undefined): Record<string, string[]> {
+  if (text === undefined) return {};
+  try {
+    const v: unknown = JSON.parse(text);
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, list] of Object.entries(v)) {
+      if (Array.isArray(list)) out[k] = list.filter((x): x is string => typeof x === "string");
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+const UPSERT_SETTING = `INSERT INTO book_settings (key, value, updated_at)
+  VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`;
+
 export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
   async function getFile(id: number): Promise<StatementFile | null> {
     const rows = await db.select<FileRow>(
@@ -113,6 +134,27 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
       [accountId, sha256],
     );
     return rows.length === 0 ? null : toFile(rows[0]);
+  }
+
+  async function readDismissed(): Promise<Record<string, string[]>> {
+    const rows = await db.select<{ value: string }>(
+      "SELECT value FROM book_settings WHERE key = ?",
+      [DISMISSED_KEY],
+    );
+    return parseDismissed(rows[0]?.value);
+  }
+
+  function dismissedStatement(
+    all: Record<string, string[]>,
+    accountId: number,
+    sha256: string,
+    dismissed: boolean,
+  ): BatchStatement {
+    const key = String(accountId);
+    const rest = (all[key] ?? []).filter((s) => s !== sha256);
+    const next = { ...all, [key]: dismissed ? [...rest, sha256] : rest };
+    if (next[key].length === 0) delete next[key];
+    return { sql: UPSERT_SETTING, params: [DISMISSED_KEY, JSON.stringify(next)] };
   }
 
   const insertSql = `INSERT INTO statement_files (account_id, period_month, archived_path, sha256,
@@ -137,7 +179,16 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
       checkMonth(input.periodMonth ?? null);
       checkCents(input.endingBalanceCents ?? null);
       const existing = await findBySha(input.accountId, input.sha256);
-      if (existing !== null) return { file: existing, deduplicated: true };
+      const all = await readDismissed();
+      const undismiss = (all[String(input.accountId)] ?? []).includes(input.sha256);
+      if (existing !== null) {
+        if (undismiss) {
+          await db.batch([dismissedStatement(all, input.accountId, input.sha256, false)]);
+        }
+        return { file: existing, deduplicated: true };
+      }
+      if (undismiss)
+        await db.batch([dismissedStatement(all, input.accountId, input.sha256, false)]);
       const res = await db.execute(insertSql, insertParams(input));
       const file = await getFile(res.lastInsertId);
       if (file === null) throw new StatementLibraryError("The statement file was not saved.");
@@ -175,10 +226,29 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
     },
 
     async remove(id) {
-      await db.batch([
+      const file = await getFile(id);
+      const statements: BatchStatement[] = [
         { sql: "DELETE FROM statement_chunks WHERE file_id = ?", params: [id] },
         { sql: "DELETE FROM statement_files WHERE id = ?", params: [id] },
-      ]);
+      ];
+      if (file !== null) {
+        statements.push(
+          dismissedStatement(await readDismissed(), file.accountId, file.sha256, true),
+        );
+      }
+      await db.batch(statements);
+    },
+
+    async listDismissed(accountId) {
+      return new Set((await readDismissed())[String(accountId)] ?? []);
+    },
+
+    async dismiss(accountId, sha256) {
+      await db.batch([dismissedStatement(await readDismissed(), accountId, sha256, true)]);
+    },
+
+    async undismiss(accountId, sha256) {
+      await db.batch([dismissedStatement(await readDismissed(), accountId, sha256, false)]);
     },
 
     async replaceChunks(fileId, model, chunks, pageCount) {
@@ -274,7 +344,7 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
       return res.rowsAffected;
     },
 
-    async backfillFromImports() {
+    async backfillFromImports(accountId) {
       const imports = await db.select<{
         id: number;
         account_id: number;
@@ -283,8 +353,11 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
         period_end: string | null;
       }>(
         `SELECT id, account_id, archived_path, archived_sha256, period_end FROM statement_imports
-         WHERE archived_path IS NOT NULL AND undone_at IS NULL ORDER BY id`,
+         WHERE archived_path IS NOT NULL AND undone_at IS NULL
+           ${accountId === undefined ? "" : "AND account_id = ?"} ORDER BY id`,
+        accountId === undefined ? [] : [accountId],
       );
+      const dismissed = await readDismissed();
       const known = new Set(
         (
           await db.select<{ account_id: number; sha256: string }>(
@@ -296,13 +369,17 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
       let skipped = 0;
       for (const imp of imports) {
         const key = `${imp.account_id}:${imp.archived_sha256}`;
-        if (imp.archived_sha256 === null || known.has(key)) {
+        if (
+          imp.archived_sha256 === null ||
+          known.has(key) ||
+          (dismissed[String(imp.account_id)] ?? []).includes(imp.archived_sha256)
+        ) {
           skipped++;
           continue;
         }
         known.add(key);
         statements.push({
-          sql: insertSql,
+          sql: `${insertSql} ON CONFLICT (account_id, sha256) DO NOTHING`,
           params: insertParams({
             accountId: imp.account_id,
             periodMonth: monthOf(imp.period_end),
@@ -314,8 +391,12 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
           }),
         });
       }
-      if (statements.length > 0) await db.batch(statements);
-      return { added: statements.length, skipped };
+      let added = 0;
+      if (statements.length > 0) {
+        const results = await db.batch(statements);
+        added = results.reduce((n, r) => n + (r.rowsAffected > 0 ? 1 : 0), 0);
+      }
+      return { added, skipped: skipped + (statements.length - added) };
     },
   };
 }

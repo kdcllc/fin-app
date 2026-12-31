@@ -368,6 +368,7 @@ describe("app shell acceptance behavior", () => {
         stub.statementLibrary = {
           listByAccount: vi.fn(async () => []),
           listAll: vi.fn(async () => []),
+          backfillFromImports: vi.fn(async () => ({ added: 0 })),
         };
       });
       afterEach(() => {

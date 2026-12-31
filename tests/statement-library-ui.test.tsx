@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import type { LedgerAccount, StatementFile } from "../src/core";
 import { AccountStatementsPanel } from "../src/pages/statement-library/AccountStatementsPanel";
 import { StatementPreviewDialog } from "../src/pages/statement-library/StatementPreviewDialog";
+import { StatementEntryCard } from "../src/pages/import-hub/StatementEntryCard";
 import { AccountsPage } from "../src/pages/AccountsPage";
 import { RegisterPage } from "../src/pages/RegisterPage";
 import { openTestDb, type TestDb } from "./support/test-db";
@@ -15,6 +16,7 @@ const lib = vi.hoisted(() => ({
   guessMonthForFile: vi.fn(),
   revealStatementFile: vi.fn(),
   registerImportedStatement: vi.fn(),
+  syncAccountStatements: vi.fn(),
 }));
 const openMock = vi.hoisted(() => vi.fn());
 vi.mock("../src/statement-library", () => lib);
@@ -62,6 +64,12 @@ beforeEach(async () => {
   window.localStorage.clear();
   Object.values(lib).forEach((f) => f.mockReset());
   openMock.mockReset();
+  lib.syncAccountStatements.mockResolvedValue({
+    fromImports: 0,
+    fromFolder: 0,
+    monthsFilled: 0,
+    failed: 0,
+  });
   lib.revealStatementFile.mockResolvedValue(undefined);
   t = openTestDb();
   const root = await t.repos.ledger.getSystemAccount("root_asset");
@@ -125,6 +133,77 @@ describe("month grid", () => {
   });
 });
 
+describe("auto sync", () => {
+  it("syncs once on mount, reloads, and notes what was added", async () => {
+    lib.syncAccountStatements.mockResolvedValue({
+      fromImports: 1,
+      fromFolder: 1,
+      monthsFilled: 1,
+      failed: 0,
+    });
+    const spy = vi.spyOn(t.repos.statementLibrary, "listByAccount");
+    renderPanel();
+    expect(
+      await screen.findByText(
+        "Added 2 statements found in the account folder. Set the month for 1 statement.",
+      ),
+    ).toBeTruthy();
+    expect(lib.syncAccountStatements).toHaveBeenCalledTimes(1);
+    expect(lib.syncAccountStatements).toHaveBeenCalledWith({
+      repos: t.repos,
+      accountId: checking.id,
+      accountLabel: checking.name,
+    });
+    await waitFor(() => expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("shows no note when nothing was found", async () => {
+    renderPanel();
+    await screen.findByText(`${YEAR}`);
+    await waitFor(() => expect(lib.syncAccountStatements).toHaveBeenCalled());
+    expect(screen.queryByText(/found in the account folder/)).toBeNull();
+  });
+
+  it("warns on a sync failure and the grid stays usable", async () => {
+    lib.syncAccountStatements.mockRejectedValue(new Error("no book"));
+    await addFile(`${YEAR}-01`, "jan.pdf", "s1");
+    renderPanel();
+    expect(await screen.findByText(/Could not check the statement folder:/)).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: `January ${YEAR}: stored statement` }),
+    ).toBeTruthy();
+  });
+
+  it("reports files that could not be added", async () => {
+    lib.syncAccountStatements.mockResolvedValue({
+      fromImports: 0,
+      fromFolder: 0,
+      monthsFilled: 0,
+      failed: 2,
+    });
+    renderPanel();
+    expect(await screen.findByText("2 files could not be added.")).toBeTruthy();
+  });
+
+  it("ignores a stale result after the account changes", async () => {
+    let resolveFirst: (v: unknown) => void = () => undefined;
+    lib.syncAccountStatements.mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)));
+    const view = renderPanel();
+    await waitFor(() => expect(lib.syncAccountStatements).toHaveBeenCalledTimes(1));
+    view.rerender(
+      <AccountStatementsPanel
+        repos={t.repos}
+        account={{ id: checking.id + 1000, name: "Other Z" }}
+        onClose={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(lib.syncAccountStatements).toHaveBeenCalledTimes(2));
+    resolveFirst({ fromImports: 5, fromFolder: 0, monthsFilled: 0, failed: 0 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/found in the account folder/)).toBeNull();
+  });
+});
+
 describe("bulk upload", () => {
   it("shows guesses with their basis, blocks without a month, and stores every row", async () => {
     const user = userEvent.setup();
@@ -177,10 +256,24 @@ describe("bulk upload", () => {
     await user.click(await screen.findByRole("button", { name: `January ${YEAR}: no statement` }));
     const input = (await screen.findByLabelText("Month of a.pdf")) as HTMLInputElement;
     expect(input.value).toBe(`${YEAR}-01`);
-    expect(screen.getByText("chosen in the grid")).toBeTruthy();
+    expect(screen.getByText("set by you")).toBeTruthy();
     expect(
       (screen.getByRole("button", { name: "Store 1 statement" }) as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+
+  it("replaces the store button with Done once everything is stored", async () => {
+    const user = userEvent.setup();
+    lib.guessMonthForFile.mockResolvedValue({ month: "2025-03", basis: "text" });
+    openMock.mockResolvedValue(["/x/a.pdf"]);
+    lib.storeStatementFile.mockResolvedValue({ file: { id: 2 }, deduplicated: false });
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Upload statements" }));
+    await user.click(await screen.findByRole("button", { name: "Store 1 statement" }));
+    await screen.findByText("Stored");
+    expect(screen.queryByRole("button", { name: /^Store \d/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("region", { name: "Review statements to store" })).toBeNull();
   });
 });
 
@@ -284,5 +377,21 @@ describe("entry points", () => {
     const toolbar = await screen.findByRole("toolbar", { name: "Register actions" });
     await user.click(within(toolbar).getByRole("button", { name: "Statements" }));
     expect(await screen.findByRole("dialog", { name: "Statements: Checking Z" })).toBeTruthy();
+  });
+});
+
+describe("hub card", () => {
+  it("lists TXT among the statement file types", async () => {
+    render(
+      <StatementEntryCard
+        repos={t.repos}
+        accountId={null}
+        onAccountChange={() => undefined}
+        onImportTransactions={() => undefined}
+        onStoreOnly={() => undefined}
+        disabledReason={null}
+      />,
+    );
+    expect(await screen.findByText(/PDF, OFX, QFX, CSV or TXT\./)).toBeTruthy();
   });
 });

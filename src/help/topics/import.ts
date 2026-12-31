@@ -454,10 +454,14 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
           "**Dashboard**: the **Statements** card lists the accounts that have statements and how many of the last three months are missing. **Upload statements** opens the Import page.",
         ],
       },
-      { kind: "heading", text: "Add statements you already imported" },
+      { kind: "heading", text: "Statements already in the folder" },
       {
         kind: "text",
-        text: "In Settings, on the **AI assistant** tab, click **Add imported statements**. Statements you imported before the library existed are added to it. Files already in the library are skipped.",
+        text: "When you open an account's **Statements**, the grid adds what is missing: statements imported into that account and statement files already in its folder, `statements/<account>/<year>/` next to your book. Each goes to its month, read from the file name or the statement text, or under **Month not set**. A note says how many were added. Files are never moved or changed, and files of imports you undid are left out.",
+      },
+      {
+        kind: "text",
+        text: "A statement you remove is not added back automatically. Upload or import the same file again to bring it back. In Settings, on the **AI assistant** tab, **Add imported statements** adds the imported statements of all accounts at once and leaves out ones you removed; it does not look in the folders.",
       },
       { kind: "heading", text: "Ask over your statements" },
       {

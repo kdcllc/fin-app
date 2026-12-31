@@ -245,10 +245,13 @@ The rest of this section describes every page in detail.
   "Import transactions" or "Store statement only"), followed by an "Other imports" card. The Statements button on the
   Accounts and Register toolbars opens an account's Statements panel: a month grid per year marking each month stored, a gap or
   future, with Uploaded/Imported badges; files can be uploaded without importing, several at once, in a review with guessed
-  months. PDF, OFX, QFX, CSV and TXT files are copied into `statements/<account>/<year>/` next to the book; removing a
-  statement never deletes its file. Reconcile has an "Attach statement" control and the Dashboard a "Statements" card. In
-  Settings → AI assistant, an "Embed model" (a local Ollama model, called over loopback only) lets "Index statements" and
-  "Add imported statements" build a searchable index, and Ask then has a `search_statements` tool whose passages are shown as
+  months (from the statement text, including a plain "Statement February 2025", or the file name). PDF, OFX, QFX, CSV
+  and TXT files are copied into `statements/<account>/<year>/` next to the book; removing a statement never deletes its
+  file and keeps it out of the grid until it is stored again. Opening the panel adds what is missing: the account's
+  archived imports (undone imports excluded) and statement files already in its folder, read-only, each on its month or
+  under "Month not set". Reconcile has an "Attach statement" control and the Dashboard a "Statements" card. In
+  Settings → AI assistant, an "Embed model" (a local Ollama model, called over loopback only) lets "Index statements"
+  build a searchable index ("Add imported statements" adds the files of earlier imports of every account to the library), and Ask then has a `search_statements` tool whose passages are shown as
   `[statement:<id>#p<page>]` citations.
 - **Statement import** — on the Import page, import bank and card statements (OFX 1.x/2.x, QFX, CSV, PDF) into an
   asset or liability account. The account is suggested and remembered (OFX bank/account

@@ -3,7 +3,7 @@
  * month View, Replace, Remove from library and Set ending balance. Files are never deleted
  * from disk (the library only forgets them).
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Download, Upload } from "lucide-react";
 import {
@@ -19,7 +19,11 @@ import {
 } from "../../components";
 import { isStatementLibraryFile, type Repositories, type StatementFile } from "../../core";
 import { useFileDrop } from "../../file-drop";
-import { guessMonthForFile, storeStatementFile } from "../../statement-library";
+import {
+  guessMonthForFile,
+  storeStatementFile,
+  syncAccountStatements,
+} from "../../statement-library";
 import { parseCurrencyToCents } from "../../ui-format";
 import { baseName, centsToInputText } from "../bills/bill-ui-helpers";
 import { StatementMonthGrid } from "./StatementMonthGrid";
@@ -65,8 +69,54 @@ export function AccountStatementsPanel({
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const [replaceTarget, setReplaceTarget] = useState<StatementFile | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const syncSeq = useRef(0);
   const nextKey = useRef(0);
   const presetRef = useRef<string | null>(null);
+
+  const { reload } = lib;
+  useEffect(() => {
+    // Sync the library with the account's imports and folder; the grid is already painting.
+    syncSeq.current += 1;
+    const mine = syncSeq.current;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSyncNote(null);
+    setSyncWarning(null);
+    void (async () => {
+      try {
+        const r = await syncAccountStatements({
+          repos,
+          accountId: account.id,
+          accountLabel: account.name,
+        });
+        if (mine !== syncSeq.current) return;
+        const found = r.fromImports + r.fromFolder;
+        const parts: string[] = [];
+        if (found > 0) {
+          parts.push(
+            `Added ${found} ${found === 1 ? "statement" : "statements"} found in the account folder.`,
+          );
+        }
+        if (r.monthsFilled > 0) {
+          parts.push(
+            `Set the month for ${r.monthsFilled} ${r.monthsFilled === 1 ? "statement" : "statements"}.`,
+          );
+        }
+        setSyncNote(parts.length > 0 ? parts.join(" ") : null);
+        if (r.failed > 0) {
+          setSyncWarning(`${r.failed} ${r.failed === 1 ? "file" : "files"} could not be added.`);
+        }
+        await reload();
+      } catch (e) {
+        if (mine !== syncSeq.current) return;
+        setSyncWarning(`Could not check the statement folder: ${libraryErrorText(e)}`);
+      }
+    })();
+    return () => {
+      syncSeq.current += 1;
+    };
+  }, [repos, account.id, account.name, reload]);
 
   const selectedFiles =
     selectedMonth === null ? [] : lib.files.filter((f) => f.periodMonth === selectedMonth);
@@ -294,6 +344,16 @@ export function AccountStatementsPanel({
             {lib.error}
           </InlineAlert>
         ) : null}
+        {syncWarning !== null ? (
+          <InlineAlert tone="warning" onDismiss={() => setSyncWarning(null)}>
+            {syncWarning}
+          </InlineAlert>
+        ) : null}
+        {syncNote !== null ? (
+          <InlineAlert tone="info" onDismiss={() => setSyncNote(null)}>
+            {syncNote}
+          </InlineAlert>
+        ) : null}
         {notice !== null ? (
           <InlineAlert tone="success" onDismiss={() => setNotice(null)}>
             {notice}
@@ -445,7 +505,7 @@ export function AccountStatementsPanel({
       <ConfirmDialog
         open={removing !== null}
         title="Remove from library"
-        message={`Remove ${removing?.originalName ?? "this statement"} from the library? The file stays in the folder; only the library entry is removed.`}
+        message={`Remove ${removing?.originalName ?? "this statement"} from the library? The file stays in the folder and will not be added back automatically; only the library entry is removed.`}
         confirmLabel="Remove from library"
         tone="danger"
         onConfirm={() => removing !== null && void removeFile(removing)}

@@ -171,6 +171,10 @@ button.statement-cell {
   box-sizing: border-box;
 }
 
+.statement-review__table th:nth-child(2) {
+  width: 12rem;
+}
+
 .statement-review__basis {
   color: var(--color-text-muted);
   font-size: var(--text-sm, 0.8125rem);

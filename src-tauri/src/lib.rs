@@ -295,6 +295,7 @@ pub fn run() {
             txf_file::write_txf_file,
             export_file::write_export_file,
             import_archive::archive_import_file,
+            import_archive::list_statement_archive_files,
             bill_files::bills_archive_file,
             bill_files::bills_scan_source,
             bill_files::bills_scan_library,

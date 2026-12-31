@@ -120,6 +120,8 @@ const KEYWORDS =
   /(?:statement\s+closing\s+date|closing\s+date|statement\s+date|statement\s+period|billing\s+period|period\s+ending|ending\s+balance|closing\s+balance|as\s+of|through)\b/gi;
 const KEYWORD_WINDOW = 60;
 const TEXT_PAGES = 3;
+const NEAR_WINDOW = 40;
+const MONTH_YEAR_TOKEN = new RegExp(`^${MONTH_WORD}\\.?,?\\s+\\d{4}$`, "i");
 
 function guessFromText(pageTexts: string[]): string | null {
   const text = pageTexts.slice(0, TEXT_PAGES).join("\n");
@@ -134,10 +136,26 @@ function guessFromText(pageTexts: string[]): string | null {
     const hit = tokens.find((t) => t.index >= from && t.index - from <= KEYWORD_WINDOW);
     if (hit !== undefined) return hit.month;
   }
+  // "February 2025" within 40 characters of the word "statement"
+  const wordMonths = tokens.filter((t) => MONTH_YEAR_TOKEN.test(text.slice(t.index, t.end)));
+  for (const s of text.matchAll(/statement/gi)) {
+    const sFrom = s.index;
+    const sTo = s.index + s[0].length;
+    const near = wordMonths.find(
+      (t) =>
+        (t.index >= sTo && t.index - sTo <= NEAR_WINDOW) ||
+        (t.end <= sFrom && sFrom - t.end <= NEAR_WINDOW),
+    );
+    if (near !== undefined) return near.month;
+  }
+  // Fallback: every month-year token of the first pages names one month.
+  const distinct = new Set(tokens.map((t) => t.month));
+  if (distinct.size === 1) return [...distinct][0];
   return null;
 }
 
-function guessFromFileName(fileName: string): string | null {
+/** Guesses a statement month from a file name (`YYYY-MM`, `YYYY_MM`, month name and year). */
+export function guessMonthFromFileName(fileName: string): string | null {
   let m = /(?<!\d)(\d{4})[-_.](0[1-9]|1[0-2])(?!\d)/.exec(fileName);
   if (m !== null) return validMonth(Number(m[1]), Number(m[2]));
   m = new RegExp(`(?<![A-Za-z])(${MONTH_WORD})[\\s_.,-]*(\\d{4})(?!\\d)`, "i").exec(fileName);
@@ -161,7 +179,7 @@ function guessFromFileName(fileName: string): string | null {
 export function guessStatementMonth(pageTexts: string[], fileName: string): MonthGuess {
   const fromText = guessFromText(pageTexts);
   if (fromText !== null) return { month: fromText, basis: "text" };
-  const fromName = guessFromFileName(fileName);
+  const fromName = guessMonthFromFileName(fileName);
   if (fromName !== null) return { month: fromName, basis: "filename" };
   return { month: null, basis: "none" };
 }
