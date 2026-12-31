@@ -54,6 +54,7 @@ async function applyRenamed(
           archived_sha256: row?.archivedSha256 ?? "",
         });
       }
+      await tx.statementLibrary.repath(plan.from, to);
     });
     summary.renamed += 1;
   } catch (e) {

@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  EmbedPort,
   HardwareProfile,
   LlmChatRequest,
   LlmChatResult,
@@ -77,6 +78,15 @@ export function createOllamaProvider(baseUrl: string): LlmProvider {
     },
     async cancel(requestId: string): Promise<void> {
       await call<void>("llm_cancel", { requestId });
+    },
+  };
+}
+
+/** Local Ollama embeddings; errors are normalized like chat errors. */
+export function createOllamaEmbedPort(baseUrl: string): EmbedPort {
+  return {
+    embed(model: string, inputs: string[]): Promise<number[][]> {
+      return call<number[][]>("llm_embed", { baseUrl, model, inputs });
     },
   };
 }

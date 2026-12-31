@@ -607,6 +607,111 @@ pub async fn llm_cancel(state: State<'_, LlmState>, request_id: String) -> Resul
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Embeddings
+// ---------------------------------------------------------------------------
+
+/// Inputs per `/api/embed` request.
+const EMBED_BATCH: usize = 32;
+
+fn embed_body(model: &str, inputs: &[String]) -> Value {
+    json!({ "model": model, "input": inputs })
+}
+
+/// Parses an `/api/embed` response into one vector per input; any shape problem is typed.
+fn parse_embeddings(v: &Value, expected: usize) -> Result<Vec<Vec<f32>>, LlmError> {
+    let list = v
+        .get("embeddings")
+        .and_then(Value::as_array)
+        .ok_or_else(|| protocol_err("embed response has no embeddings list"))?;
+    if list.is_empty() {
+        return Err(protocol_err("embed response has an empty embeddings list"));
+    }
+    if list.len() != expected {
+        return Err(protocol_err(format!(
+            "embed response has {} vectors for {expected} inputs",
+            list.len()
+        )));
+    }
+    let mut out: Vec<Vec<f32>> = Vec::with_capacity(list.len());
+    for item in list {
+        let arr = item
+            .as_array()
+            .ok_or_else(|| protocol_err("embedding is not a list"))?;
+        let mut vec = Vec::with_capacity(arr.len());
+        for n in arr {
+            let f = n
+                .as_f64()
+                .ok_or_else(|| protocol_err("embedding holds a non-number"))?;
+            vec.push(f as f32);
+        }
+        if vec.is_empty() {
+            return Err(protocol_err("embedding is empty"));
+        }
+        if out.first().is_some_and(|first| first.len() != vec.len()) {
+            return Err(protocol_err("embeddings have unequal length"));
+        }
+        out.push(vec);
+    }
+    Ok(out)
+}
+
+async fn embed_batch(
+    client: &reqwest::Client,
+    base: &Url,
+    model: &str,
+    batch: &[String],
+) -> Result<Vec<Vec<f32>>, LlmError> {
+    let resp = client
+        .post(endpoint(base, "api/embed")?)
+        .json(&embed_body(model, batch))
+        .send()
+        .await
+        .map_err(send_err)?;
+    let v = read_json(resp).await?;
+    parse_embeddings(&v, batch.len())
+}
+
+pub(crate) async fn embed_with_base(
+    base_url: &str,
+    model: &str,
+    inputs: &[String],
+) -> Result<Vec<Vec<f32>>, LlmError> {
+    let base = validate_base_url(base_url)?;
+    if has_remote_name(model) {
+        return Err(refused(model));
+    }
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let meta = metadata_client()?;
+    let shown = show_model(&meta, &base, model).await?;
+    if is_remote(model, Some(&shown)) {
+        return Err(refused(model));
+    }
+    let client = metadata_client()?;
+    let mut all: Vec<Vec<f32>> = Vec::with_capacity(inputs.len());
+    for batch in inputs.chunks(EMBED_BATCH) {
+        let part = embed_batch(&client, &base, model, batch).await?;
+        if let (Some(a), Some(b)) = (all.first(), part.first()) {
+            if a.len() != b.len() {
+                return Err(protocol_err("embeddings have unequal length"));
+            }
+        }
+        all.extend(part);
+    }
+    Ok(all)
+}
+
+#[tauri::command]
+pub async fn llm_embed(
+    base_url: String,
+    model: String,
+    inputs: Vec<String>,
+) -> Result<Vec<Vec<f32>>, LlmError> {
+    embed_with_base(&base_url, &model, &inputs).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1463,5 +1568,50 @@ mod tests {
             .unwrap()
             .expect("a token arrived before completion");
         assert!(at.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn embed_body_shape() {
+        let b = embed_body("nomic-embed-text", &["a".to_string(), "b".to_string()]);
+        assert_eq!(b, json!({"model": "nomic-embed-text", "input": ["a", "b"]}));
+    }
+
+    #[test]
+    fn parse_embeddings_reads_vectors() {
+        let v = json!({"embeddings": [[0.5, 1.0], [2.0, 3.0]]});
+        let out = parse_embeddings(&v, 2).unwrap();
+        assert_eq!(out, vec![vec![0.5, 1.0], vec![2.0, 3.0]]);
+    }
+
+    #[test]
+    fn parse_embeddings_rejects_bad_shapes() {
+        let count = parse_embeddings(&json!({"embeddings": [[1.0]]}), 2).unwrap_err();
+        assert_eq!(count.kind, LlmErrorKind::Protocol);
+        let uneven = parse_embeddings(&json!({"embeddings": [[1.0], [1.0, 2.0]]}), 2).unwrap_err();
+        assert_eq!(uneven.kind, LlmErrorKind::Protocol);
+        assert!(parse_embeddings(&json!({"embeddings": []}), 0).is_err());
+        assert!(parse_embeddings(&json!({}), 1).is_err());
+        assert!(parse_embeddings(&json!({"embeddings": [["x"]]}), 1).is_err());
+    }
+
+    #[tokio::test]
+    async fn embed_empty_inputs_returns_empty_without_request() {
+        let out = embed_with_base("http://127.0.0.1:1", "nomic-embed-text", &[])
+            .await
+            .unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[tokio::test]
+    async fn embed_refuses_remote_model_and_remote_url() {
+        let inputs = vec!["a".to_string()];
+        let e = embed_with_base("http://127.0.0.1:1", "big:cloud", &inputs)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, LlmErrorKind::CloudModelRefused);
+        let e = embed_with_base("http://example.com", "m", &inputs)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, LlmErrorKind::NotLoopback);
     }
 }
