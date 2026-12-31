@@ -8,7 +8,7 @@ Each version's section becomes its GitHub release notes and the in-app update no
 ### What's new
 
 - **Statements on every account.** Accounts and the Register have a **Statements** button that opens the account's statements as a month-by-month grid, one row per year. Stored months show whether the file was uploaded or imported; missing months are marked.
-  - **Upload only** stores statements you already used to balance the account, without importing their transactions. Drop several files at once: each gets a guessed month (from the statement text or the file name) that you can correct before storing. PDF, OFX, QFX, CSV and TXT files are accepted.
+  - **Upload statements** stores statements you already used to balance the account, without importing their transactions. Drop several files at once: each gets a guessed month (from dates in the statement text, such as a statement date or period, or from the file name) that you can correct or fill in before storing. PDF, OFX, QFX, CSV and TXT files are accepted.
   - Files are copied (never moved) into `statements/<account>/<year>/` next to your book. Click a month to view, replace or remove the file, or to record its ending balance. Removing a statement from the library never deletes the file.
   - **Import statement** opens the statement import with the account already picked.
 - **Clearer Imports page.** **Bank or card statement** is now the first card: pick the account, then **Import transactions** or **Store statement only**. Spreadsheets, QuickBooks and GnuCash imports are under **Other imports**.
