@@ -171,8 +171,8 @@ button.statement-cell {
   box-sizing: border-box;
 }
 
-.statement-review__table input[type="month"] {
-  min-width: 11rem;
+.statement-review__table th:nth-child(2) {
+  width: 12rem;
 }
 
 .statement-review__basis {
