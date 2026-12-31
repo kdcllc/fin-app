@@ -7,6 +7,7 @@ import {
   cosineSimilarity,
   decodeEmbedding,
   encodeEmbedding,
+  guessMonthFromFileName,
   guessStatementMonth,
   isStatementLibraryFile,
   rankChunks,
@@ -101,6 +102,44 @@ describe("guessStatementMonth", () => {
       month: "2025-02",
       basis: "text",
     });
+  });
+});
+
+describe("guessStatementMonth month names near the word statement", () => {
+  it.each([
+    "statement February 2025",
+    "February 2025 Statement",
+    "Statement for Feb. 2025",
+    "STATEMENT FOR Feb 2025",
+  ])("reads %s", (text) => {
+    expect(guessStatementMonth([text], "x.pdf")).toEqual({ month: "2025-02", basis: "text" });
+  });
+
+  it("returns none for two distinct months without a keyword", () => {
+    expect(guessStatementMonth(["January 2025 and March 2025"], "x.pdf")).toEqual({
+      month: null,
+      basis: "none",
+    });
+    expect(guessStatementMonth(["January 2025 and March 2025"], "2024-07.pdf").month).toBe(
+      "2024-07",
+    );
+  });
+
+  it("falls back to the one month all tokens name", () => {
+    expect(guessStatementMonth(["on 03/04/2025 and March 2025"], "x.pdf")).toEqual({
+      month: "2025-03",
+      basis: "text",
+    });
+  });
+
+  it("ignores a month-year token far from the word statement", () => {
+    const far = `Statement ${"x".repeat(60)} January 2025 ${"y".repeat(5)} March 2025`;
+    expect(guessStatementMonth([far], "x.pdf").month).toBeNull();
+  });
+
+  it("exports the file-name guess", () => {
+    expect(guessMonthFromFileName("Checking 2025-12.pdf")).toBe("2025-12");
+    expect(guessMonthFromFileName("notes.pdf")).toBeNull();
   });
 });
 

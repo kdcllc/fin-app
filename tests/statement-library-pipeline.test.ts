@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invokeMock, archiveMock, readMock, revealMock } = vi.hoisted(() => ({
+const { invokeMock, archiveMock, listMock, readMock, revealMock } = vi.hoisted(() => ({
+  listMock: vi.fn(),
   invokeMock: vi.fn(),
   archiveMock: vi.fn(),
   readMock: vi.fn(),
@@ -8,7 +9,10 @@ const { invokeMock, archiveMock, readMock, revealMock } = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, Channel: class {} }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: revealMock }));
-vi.mock("../src/import-archive", () => ({ archiveImportFile: archiveMock }));
+vi.mock("../src/import-archive", () => ({
+  archiveImportFile: archiveMock,
+  listStatementArchiveFiles: listMock,
+}));
 vi.mock("../src/statement-file", () => ({ readStatementFile: readMock }));
 
 import {
@@ -17,6 +21,7 @@ import {
   indexPendingStatements,
   indexStatementFile,
   registerImportedStatement,
+  syncAccountStatements,
   revealStatementFile,
   storeStatementFile,
 } from "../src/statement-library";
@@ -59,6 +64,7 @@ function route(opts: {
 beforeEach(async () => {
   invokeMock.mockReset();
   archiveMock.mockReset();
+  listMock.mockReset();
   readMock.mockReset();
   revealMock.mockReset();
   t = openTestDb();
@@ -225,5 +231,131 @@ describe("indexing", () => {
     expect(r).toEqual({ indexed: 1, failed: 1 });
     expect((await t.repos.statementLibrary.get(good.id))?.indexedModel).toBe("embed-x");
     expect(progress).toHaveBeenLastCalledWith({ done: 2, total: 2 });
+  });
+});
+
+describe("registerImportedStatement month fallback", () => {
+  it("guesses the month from the archived file name when periodEnd is null", async () => {
+    route({});
+    await t.db.execute(
+      `INSERT INTO statement_imports (id, account_id, format, source_file, content_hash)
+       VALUES (1, ?, 'ofx', 's.ofx', 'h')`,
+      [accountId],
+    );
+    await registerImportedStatement({
+      repos: t.repos,
+      importId: 1,
+      accountId,
+      archivedPath: "/book/statements/Checking Q/2025/Checking 2025-12.pdf",
+      sha256: "c".repeat(64),
+      periodEnd: null,
+    });
+    const rows = await t.repos.statementLibrary.listByAccount(accountId);
+    expect(rows.map((r) => r.periodMonth)).toEqual(["2025-12"]);
+  });
+});
+
+describe("syncAccountStatements", () => {
+  const f = (name: string, sha: string, path = `/book/statements/Checking Q/2025/${name}`) => ({
+    path,
+    name,
+    year: 2025,
+    sha256: sha.repeat(64),
+  });
+  const run = () =>
+    syncAccountStatements({ repos: t.repos, accountId, accountLabel: "Checking Q" });
+
+  it("registers folder files with month from name, text and none; skips known and dismissed", async () => {
+    route({ pdfPages: ["Statement for February 2025"] });
+    await addFile("/book/statements/Checking Q/2025/known.pdf", "1".repeat(64));
+    const dismissedFile = await addFile("/x/gone.pdf", "2".repeat(64));
+    await t.repos.statementLibrary.remove(dismissedFile.id);
+    listMock.mockResolvedValue([
+      f("known.pdf", "1"),
+      f("gone.pdf", "2"),
+      f("Checking 2025-03.pdf", "3"),
+      f("scan.pdf", "4"),
+      f("notes.txt", "5"),
+    ]);
+    invokeMock.mockImplementation(async (cmd: string, args: { path: string }) => {
+      if (cmd !== "pdf_extract_text") throw new Error(`unexpected ${cmd}`);
+      if (args.path.endsWith("scan.pdf")) {
+        return {
+          page_count: 1,
+          pages: [page("Statement for February 2025")],
+          has_text_layer: true,
+          sha256: "s",
+        };
+      }
+      return { page_count: 1, pages: [page("nothing here")], has_text_layer: true, sha256: "s" };
+    });
+    const first = await run();
+    expect(first).toEqual({ fromImports: 0, fromFolder: 3, monthsFilled: 0, failed: 0 });
+    const rows = await t.repos.statementLibrary.listByAccount(accountId);
+    const byName = Object.fromEntries(rows.map((r) => [r.originalName, r.periodMonth]));
+    expect(byName["Checking 2025-03.pdf"]).toBe("2025-03");
+    expect(byName["scan.pdf"]).toBe("2025-02");
+    expect(byName["notes.txt"]).toBeNull();
+    expect(byName["gone.pdf"]).toBeUndefined();
+    expect((await run()).fromFolder).toBe(0);
+  });
+
+  it("counts a failing add and still registers the others; listing errors reject", async () => {
+    route({});
+    listMock.mockResolvedValue([f("a 2025-01.pdf", "a"), f("b 2025-02.pdf", "b")]);
+    const lib = t.repos.statementLibrary;
+    const realAdd = lib.add.bind(lib);
+    const spy = vi.spyOn(lib, "add").mockImplementation(async (input) => {
+      if (input.originalName.startsWith("a ")) throw new Error("disk");
+      return realAdd(input);
+    });
+    expect(await run()).toMatchObject({ fromFolder: 1, failed: 1 });
+    spy.mockRestore();
+    listMock.mockRejectedValue(new Error("No book is open"));
+    await expect(run()).rejects.toThrow("No book is open");
+  });
+
+  it("never re-adds the file of an undone import, and syncs import history", async () => {
+    route({});
+    await t.db.execute(
+      `INSERT INTO statement_imports (id, account_id, format, source_file, content_hash, archived_path, archived_sha256, undone_at)
+       VALUES (1, ?, 'ofx', 's.ofx', 'h', '/book/statements/Checking Q/2025/u.ofx', ?, '2025-05-01 00:00:00')`,
+      [accountId, "9".repeat(64)],
+    );
+    await t.db.execute(
+      `INSERT INTO statement_imports (id, account_id, format, source_file, content_hash, archived_path, archived_sha256, period_end)
+       VALUES (2, ?, 'ofx', 't.ofx', 'h2', '/book/statements/Checking Q/2025/t.ofx', ?, '2025-04-30')`,
+      [accountId, "8".repeat(64)],
+    );
+    listMock.mockResolvedValue([f("u.ofx", "9"), f("t.ofx", "8")]);
+    expect(await run()).toEqual({ fromImports: 1, fromFolder: 0, monthsFilled: 0, failed: 0 });
+    const rows = await t.repos.statementLibrary.listByAccount(accountId);
+    expect(rows.map((r) => r.originalName)).toEqual(["t.ofx"]);
+  });
+
+  it("fills a null month from the file name", async () => {
+    route({});
+    await t.repos.statementLibrary.add({
+      accountId,
+      archivedPath: "/p/Checking 2025-06.pdf",
+      sha256: "7".repeat(64),
+      originalName: "Checking 2025-06.pdf",
+      source: "upload",
+    });
+    listMock.mockResolvedValue([]);
+    expect(await run()).toMatchObject({ monthsFilled: 1 });
+    expect((await t.repos.statementLibrary.listByAccount(accountId))[0].periodMonth).toBe(
+      "2025-06",
+    );
+  });
+
+  it("returns one shared run to concurrent callers", async () => {
+    route({});
+    listMock.mockResolvedValue([f("c 2025-04.pdf", "c"), f("d 2025-05.pdf", "d")]);
+    const [x, y] = await Promise.all([run(), run()]);
+    expect(x).toEqual(y);
+    expect(x).toMatchObject({ fromFolder: 2, failed: 0 });
+    expect((await t.repos.statementLibrary.listByAccount(accountId)).length).toBe(2);
+    expect(listMock).toHaveBeenCalledTimes(1);
   });
 });

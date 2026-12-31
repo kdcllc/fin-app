@@ -33,7 +33,6 @@ import {
   type AccountStatement,
   type CsvMapping,
   type CsvTable,
-  type ImportArchive,
   type LedgerAccount,
   type LineDecision,
   type ParsedStatementFile,
@@ -1160,7 +1159,7 @@ export function StatementsPage({
           plan.period_end,
           originalName,
         );
-        let recorded: ImportArchive | null = null;
+        let registerWarning: string | null = null;
         void archiveSource({
           sourcePath,
           accountLabel: archiveAccountLabel(accountName),
@@ -1168,29 +1167,27 @@ export function StatementsPage({
           ...(targetName !== originalName ? { targetName } : {}),
           record: async (archive) => {
             await repos.statements.setArchive(result.import_id, archive);
-            recorded = archive;
-          },
-        }).then(async (outcome) => {
-          if (!mounted.current) return;
-          let feedback = archiveFeedback(outcome);
-          if (outcome.kind === "archived" && recorded !== null) {
+            // Registered here so it never depends on the page still being mounted. An error is
+            // caught: it must not escape, or the archive would be reported as failed.
             try {
               await registerImportedStatement({
                 repos,
                 importId: result.import_id,
                 accountId: plan.account_id,
-                archivedPath: recorded.archived_path,
-                sha256: recorded.archived_sha256,
+                archivedPath: archive.archived_path,
+                sha256: archive.archived_sha256,
                 periodEnd: plan.period_end,
               });
             } catch (e) {
-              feedback = {
-                tone: "warning",
-                text: `Imported and archived, but the statement could not be added to the library: ${libraryErrorText(e)}`,
-              };
+              registerWarning = `Imported and archived, but the statement could not be added to the library: ${libraryErrorText(e)}`;
             }
-          }
+          },
+        }).then((outcome) => {
           if (!mounted.current) return;
+          const feedback =
+            outcome.kind === "archived" && registerWarning !== null
+              ? { tone: "warning" as const, text: registerWarning }
+              : archiveFeedback(outcome);
           if (archiveNoteSeq.current === seq) setArchiveNote(feedback);
           if (outcome.kind === "archived") reloadHistory();
         });

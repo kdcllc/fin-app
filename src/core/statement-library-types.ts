@@ -144,6 +144,14 @@ export interface StatementLibraryRepo {
   needingIndex(model: string): Promise<StatementFile[]>;
   /** Points every row at `fromPath` to `toPath`; returns the number of rows changed. */
   repath(fromPath: string, toPath: string): Promise<number>;
-  /** Adds a library row for each archived, not undone import that has none; idempotent. */
-  backfillFromImports(): Promise<{ added: number; skipped: number }>;
+  /**
+   * Adds a library row for each archived, not undone import that has none; idempotent. With
+   * `accountId` only that account's imports. Imports whose `(account, sha256)` was dismissed
+   * are skipped.
+   */
+  backfillFromImports(accountId?: number): Promise<{ added: number; skipped: number }>;
+  /** sha256 values the user removed from the account's library; sync never re-adds them. */
+  listDismissed(accountId: number): Promise<Set<string>>;
+  dismiss(accountId: number, sha256: string): Promise<void>;
+  undismiss(accountId: number, sha256: string): Promise<void>;
 }

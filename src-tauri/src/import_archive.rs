@@ -355,6 +355,101 @@ pub(crate) fn archive_in_book(
 
 pub(crate) const NO_BOOK_OPEN: &str = "No book is open";
 
+const MAX_LISTED_FILES: usize = 5000;
+const LISTED_EXTENSIONS: [&str; 5] = ["pdf", "ofx", "qfx", "csv", "txt"];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedStatementFile {
+    pub path: String,
+    pub name: String,
+    pub year: i32,
+    pub sha256: String,
+}
+
+fn year_from_folder_name(name: &str) -> Option<i32> {
+    if name.len() != 4 || !name.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    name.parse::<i32>()
+        .ok()
+        .filter(|y| (1900..=9999).contains(y))
+}
+
+fn is_listed_extension(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| LISTED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Read-only listing of `<book dir>/statements/<account>/<YYYY>/` statement files.
+pub(crate) fn list_archive_files(
+    book_dir: &Path,
+    account_label: &str,
+) -> Result<Vec<ArchivedStatementFile>, String> {
+    let dir = book_dir
+        .join("statements")
+        .join(sanitize_component(account_label));
+    let entries = match fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot read archive folder {}: {e}", dir.display())),
+    };
+    let mut out: Vec<ArchivedStatementFile> = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Some(year) = entry.file_name().to_str().and_then(year_from_folder_name) else {
+            continue;
+        };
+        let Ok(files) = fs::read_dir(entry.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            if !file.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            let Some(name) = file.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if name.starts_with('.') || !is_listed_extension(&name) {
+                continue;
+            }
+            let path = file.path();
+            let Ok(sha256) = sha256_file(&path) else {
+                continue;
+            };
+            out.push(ArchivedStatementFile {
+                path: path.to_string_lossy().into_owned(),
+                name,
+                year,
+                sha256,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out.truncate(MAX_LISTED_FILES);
+    Ok(out)
+}
+
+#[tauri::command(async)]
+pub fn list_statement_archive_files(
+    state: State<'_, OpenBookState>,
+    account_label: String,
+) -> Result<Vec<ArchivedStatementFile>, String> {
+    let shared = match db::book_kind(&state).map_err(|e| e.to_string())? {
+        Some((BookKind::Shared { shared_path }, _)) => Some(shared_path),
+        _ => None,
+    };
+    let book = db::open_book_path(&state);
+    let dir = resolve_book_dir(shared.as_deref(), book.as_deref())
+        .ok_or_else(|| NO_BOOK_OPEN.to_string())?;
+    list_archive_files(&dir, &account_label)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,6 +763,104 @@ mod tests {
         let err = archive_file(&root.join("b"), &src, "A", 2024, Some("../evil.csv")).unwrap_err();
         assert_eq!(err, "invalid target file name");
         assert!(!root.join("b").join("statements").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn snapshot(root: &Path) -> Vec<String> {
+        fn walk(d: &Path, out: &mut Vec<String>) {
+            for e in fs::read_dir(d).unwrap().flatten() {
+                out.push(e.path().to_string_lossy().into_owned());
+                if e.file_type().unwrap().is_dir() {
+                    walk(&e.path(), out);
+                }
+            }
+        }
+        let mut v = Vec::new();
+        walk(root, &mut v);
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn list_returns_library_files_sorted_with_year_and_sha() {
+        let root = temp_dir("list-ok");
+        let acct = root.join("statements").join("Test Acct");
+        for y in ["2026", "2025"] {
+            fs::create_dir_all(acct.join(y)).unwrap();
+        }
+        write(&acct.join("2026"), "b.PDF", "bbb");
+        write(&acct.join("2025"), "a.csv", "aaa");
+        write(&acct.join("2025"), "c.txt", "ccc");
+        let got = list_archive_files(&root, "Test Acct").unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0].name, "a.csv");
+        assert_eq!(got[0].year, 2025);
+        assert_eq!(got[0].sha256, sha256_bytes(b"aaa"));
+        assert_eq!(got[1].name, "c.txt");
+        assert_eq!(got[2].name, "b.PDF");
+        assert_eq!(got[2].year, 2026);
+        let paths: Vec<_> = got.iter().map(|f| f.path.clone()).collect();
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(paths, sorted);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn list_missing_folder_is_empty_and_not_created() {
+        let root = temp_dir("list-missing");
+        assert!(list_archive_files(&root, "Nope").unwrap().is_empty());
+        assert!(!root.join("statements").join("Nope").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn list_excludes_hidden_other_types_and_odd_folders() {
+        let root = temp_dir("list-excl");
+        let acct = root.join("statements").join("Acct");
+        let y = acct.join("2025");
+        fs::create_dir_all(y.join("nested")).unwrap();
+        fs::create_dir_all(acct.join("misc")).unwrap();
+        fs::create_dir_all(acct.join("1800")).unwrap();
+        write(&acct.join("misc"), "x.pdf", "x");
+        write(&acct.join("1800"), "old.pdf", "x");
+        write(&acct, "loose.pdf", "x");
+        write(&y.join("nested"), "deep.pdf", "x");
+        write(&y, ".hidden.pdf", "x");
+        write(&y, ".archive-1-2-3.tmp", "x");
+        write(&y, "sheet.xlsx", "x");
+        write(&y, "keep.qfx", "k");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(y.join("keep.qfx"), y.join("link.pdf")).unwrap();
+        let got = list_archive_files(&root, "Acct").unwrap();
+        let names: Vec<_> = got.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["keep.qfx"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn list_matches_archive_file_label_sanitization() {
+        let root = temp_dir("list-label");
+        let src = write(&root, "in.pdf", "invented body");
+        let label = "Chase/Checking: 1234";
+        let archived = archive_file(&root, &src, label, 2025, None).unwrap();
+        let got = list_archive_files(&root, label).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].sha256, archived.sha256);
+        assert_eq!(got[0].year, 2025);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn list_leaves_tree_unchanged() {
+        let root = temp_dir("list-ro");
+        let y = root.join("statements").join("Acct").join("2024");
+        fs::create_dir_all(&y).unwrap();
+        write(&y, "s.pdf", "s");
+        let before = snapshot(&root);
+        list_archive_files(&root, "Acct").unwrap();
+        list_archive_files(&root, "Other").unwrap();
+        assert_eq!(before, snapshot(&root));
         let _ = fs::remove_dir_all(root);
     }
 }

@@ -146,9 +146,8 @@ afterEach(() => {
 
 const archiveSpy = vi.hoisted(() => vi.fn());
 vi.mock("../src/import-archive", () => ({ archiveImportFile: archiveSpy }));
-vi.mock("../src/statement-library", () => ({
-  registerImportedStatement: vi.fn(() => Promise.resolve()),
-}));
+const registerSpy = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("../src/statement-library", () => ({ registerImportedStatement: registerSpy }));
 
 describe("StatementsPage", () => {
   it("preselects the account given by initialAccountId", async () => {
@@ -406,6 +405,38 @@ describe("StatementsPage", () => {
     await user.click(await screen.findByRole("button", { name: "Import 5 transactions" }));
     await waitFor(() => expect(archiveSpy).toHaveBeenCalledTimes(1));
     expect(archiveSpy.mock.calls[0][0].targetName).toBe("Checking Q 2024-01.ofx");
+  });
+
+  it("registers the statement in the library even when the page unmounts before the archive resolves", async () => {
+    let release: (v: {
+      archivedPath: string;
+      sha256: string;
+      deduplicated: boolean;
+    }) => void = () => {};
+    archiveSpy.mockReset();
+    archiveSpy.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    registerSpy.mockClear();
+    const user = userEvent.setup();
+    const view = renderPage();
+    await choose(user, "ofx/checking-v1.ofx");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await user.click(await screen.findByRole("button", { name: "Import 5 transactions" }));
+    await waitFor(() => expect(archiveSpy).toHaveBeenCalledTimes(1));
+    view.unmount();
+    release({
+      archivedPath: "/archive/statements/u.ofx",
+      sha256: "b".repeat(64),
+      deduplicated: false,
+    });
+    await waitFor(() => expect(registerSpy).toHaveBeenCalledTimes(1));
+    expect(registerSpy.mock.calls[0][0]).toMatchObject({
+      archivedPath: "/archive/statements/u.ofx",
+      sha256: "b".repeat(64),
+    });
   });
 
   it("omits targetName when the statement has no period", async () => {
