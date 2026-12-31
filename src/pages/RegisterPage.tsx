@@ -1618,19 +1618,19 @@ export function RegisterPage({
                   }}
                 />
                 <ToolbarButton
+                  label="Statements"
+                  icon={<FileText size={16} />}
+                  disabled={selectedAccount === null}
+                  title="Statements stored for this account"
+                  onClick={() => setStatementsOpen(true)}
+                />
+                <ToolbarButton
                   label="Reconcile"
                   icon={<CheckCheck size={16} />}
                   disabled={!reconcilable}
                   onClick={() => {
                     if (reconcilable) onReconcile(selectedAccount.id);
                   }}
-                />
-                <ToolbarButton
-                  label="Statements"
-                  icon={<FileText size={16} />}
-                  disabled={selectedAccount === null}
-                  title="Statements stored for this account"
-                  onClick={() => setStatementsOpen(true)}
                 />
                 {registerActions(installedOnly(BUILT_IN_MODULES, installedIds)).map((action) => (
                   <ModuleSlot
