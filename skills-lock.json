@@ -1,8 +1,15 @@
 {
   "skills": {
+    "accessibility": {
+      "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+      "computedHash": "c668809f5df57feb87cc06f1bc37fb340d1d92e26bacb6edbeab9258d22e76a5",
+      "skillPath": "skills/accessibility/SKILL.md",
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
+    },
     "agent-kit": {
-      "commit": "cbacfbbe57e962e63c596b3a424e1d411fa3871b",
-      "computedHash": "944aeaa85275779242a53ec0452fb54f75128396d39a7ea197f31cc9c21354bb",
+      "commit": "3ac4228b3567b264e974bf282a15f0c0d5a9d22a",
+      "computedHash": "8d0e13463159abbefcbd04bd3461f697d0cee4b1610f8043cef4d06a42346124",
       "skillPath": "skills/agent-kit/SKILL.md",
       "source": "kdcllc/skills",
       "sourceType": "github"

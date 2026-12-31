@@ -3,7 +3,7 @@
 Model IDs are **configuration, not constants**. This file is the single place they are
 defined; re-run `/agent-kit` (or edit here and re-emit) when providers rotate model names.
 
-Resolved 2026-12-23 for Claude Code (the only targeted harness): full model IDs `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` pinned on purpose instead of the `opus`/`sonnet` aliases, which now resolve to the 5.6 models (https://code.claude.com/docs/en/model-config); checked against the installed CLI (`claude --version` → 2.1.357). `fable` is never used (project rule).
+Resolved 2026-12-23, re-checked 2026-12-31 for Claude Code (the only targeted harness): full model IDs `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` pinned on purpose instead of the `opus`/`sonnet` aliases, which now resolve to the 5.6 models (https://code.claude.com/docs/en/model-config); checked against the installed CLI (`claude --version` → 2.1.358). `fable` is never used (project rule).
 
 ## Tier assignments
 
