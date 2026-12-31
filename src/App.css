@@ -27,6 +27,7 @@
 @import "./styles/pages/search.css";
 @import "./styles/pages/settings.css";
 @import "./styles/pages/statements.css";
+@import "./styles/pages/statement-library.css";
 @import "./styles/pages/estimates.css";
 @import "./styles/pages/time-log.css";
 @import "./styles/pages/invoices-extras.css";

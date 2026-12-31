@@ -1,0 +1,216 @@
+/* Statement library panel: month grid, upload review, preview. */
+.statement-library-dialog {
+  width: min(56rem, calc(100vw - var(--space-6)));
+  max-width: min(56rem, calc(100vw - var(--space-6)));
+}
+
+.statement-library-dialog .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.statement-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.statement-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.statement-panel__hint {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.statement-dropzone {
+  padding: var(--space-3);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+}
+
+.statement-dropzone--active {
+  border-style: solid;
+  border-color: var(--color-accent, currentColor);
+}
+
+.statement-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.statement-grid__year-label {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-md, 1rem);
+}
+
+.statement-grid__cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  gap: var(--space-2);
+}
+
+.statement-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-height: 3.5rem;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+}
+
+button.statement-cell {
+  cursor: pointer;
+}
+
+.statement-cell--stored {
+  background: var(--color-surface-raised);
+  border-width: 2px;
+}
+
+.statement-cell--stored[aria-pressed="true"] {
+  outline: 2px solid var(--color-focus, currentColor);
+}
+
+.statement-cell--gap {
+  border-style: dashed;
+  color: var(--color-text-muted);
+}
+
+.statement-cell--future {
+  opacity: 0.5;
+  border-style: dotted;
+}
+
+.statement-cell:focus-visible {
+  outline: 2px solid var(--color-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.statement-cell__month {
+  font-weight: 600;
+}
+
+.statement-cell__state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm, 0.8125rem);
+}
+
+.statement-month-files ul,
+.statement-undated ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.statement-month-files li,
+.statement-undated li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.statement-month-files__info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.statement-month-files [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.statement-review__table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.statement-review__table th,
+.statement-review__table td {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.statement-review__name {
+  overflow-wrap: anywhere;
+}
+
+.statement-review__table input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.statement-review__basis {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm, 0.8125rem);
+}
+
+.statement-review__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.statement-preview-dialog {
+  width: min(48rem, calc(100vw - var(--space-6)));
+  max-width: min(48rem, calc(100vw - var(--space-6)));
+}
+
+.statement-preview__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.statement-preview__page {
+  min-height: 12rem;
+  max-height: 60vh;
+  margin-top: var(--space-2);
+  overflow: auto;
+}
+
+.statement-preview__page img {
+  max-width: 100%;
+  height: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .statement-cell {
+    transition: none;
+  }
+}

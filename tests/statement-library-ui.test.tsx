@@ -1,0 +1,288 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { LedgerAccount, StatementFile } from "../src/core";
+import { AccountStatementsPanel } from "../src/pages/statement-library/AccountStatementsPanel";
+import { StatementPreviewDialog } from "../src/pages/statement-library/StatementPreviewDialog";
+import { AccountsPage } from "../src/pages/AccountsPage";
+import { RegisterPage } from "../src/pages/RegisterPage";
+import { openTestDb, type TestDb } from "./support/test-db";
+
+const lib = vi.hoisted(() => ({
+  storeStatementFile: vi.fn(),
+  guessMonthForFile: vi.fn(),
+  revealStatementFile: vi.fn(),
+  registerImportedStatement: vi.fn(),
+}));
+const openMock = vi.hoisted(() => vi.fn());
+vi.mock("../src/statement-library", () => lib);
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openMock, save: vi.fn() }));
+const deleteFiles = vi.hoisted(() => vi.fn(() => Promise.resolve([])));
+vi.mock("../src/import-archive", () => ({ deleteStatementFiles: deleteFiles }));
+vi.mock("../src/file-drop", () => ({ useFileDrop: () => false }));
+vi.mock("../src/pdf-file", () => ({
+  tauriPdfPort: { renderPage: vi.fn(() => Promise.resolve(new Uint8Array([1, 2, 3]))) },
+}));
+
+let t: TestDb;
+let checking: LedgerAccount;
+const YEAR = new Date().getFullYear();
+
+async function addFile(
+  month: string | null,
+  name: string,
+  sha: string,
+  source: "upload" | "import" = "upload",
+): Promise<StatementFile> {
+  const { file } = await t.repos.statementLibrary.add({
+    accountId: checking.id,
+    periodMonth: month,
+    archivedPath: `/book/${name}`,
+    sha256: sha,
+    originalName: name,
+    source,
+  });
+  return file;
+}
+
+function renderPanel(onImportStatement?: (id: number) => void) {
+  return render(
+    <AccountStatementsPanel
+      repos={t.repos}
+      account={{ id: checking.id, name: checking.name }}
+      onClose={() => undefined}
+      onImportStatement={onImportStatement}
+    />,
+  );
+}
+
+beforeEach(async () => {
+  window.localStorage.clear();
+  Object.values(lib).forEach((f) => f.mockReset());
+  openMock.mockReset();
+  lib.revealStatementFile.mockResolvedValue(undefined);
+  t = openTestDb();
+  const root = await t.repos.ledger.getSystemAccount("root_asset");
+  if (root === null) throw new Error("missing root_asset");
+  checking = await t.repos.ledger.insertAccount({
+    name: "Checking Z",
+    type: "ASSET",
+    subtype: "bank",
+    parent_id: root.id,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  t.close();
+});
+
+describe("month grid", () => {
+  it("names stored, gap and future cells and shows the source badge", async () => {
+    await addFile(`${YEAR - 1}-01`, "jan.pdf", "a1", "import");
+    await addFile(`${YEAR + 1}-01`, "next.pdf", "a2");
+    renderPanel();
+    expect(
+      await screen.findByRole("button", { name: `January ${YEAR - 1}: stored statement` }),
+    ).toBeTruthy();
+    expect(screen.getByText("Imported")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: `January ${YEAR + 1}: stored statement` }),
+    ).toBeTruthy();
+    expect(screen.getByText("Uploaded")).toBeTruthy();
+    expect(screen.getByRole("img", { name: `February ${YEAR + 1}: future month` })).toBeTruthy();
+    // Newest year first.
+    const groups = screen.getAllByRole("group", { name: /^Statements \d{4}$/ });
+    expect(groups[0].getAttribute("aria-label")).toBe(`Statements ${YEAR + 1}`);
+    // A past month with nothing stored is a gap (January of the previous year is stored: use Feb).
+    expect(screen.getByRole("button", { name: `February ${YEAR - 1}: no statement` })).toBeTruthy();
+  });
+
+  it("hides Import statement without the prop and calls it with the account", async () => {
+    const view = renderPanel();
+    await screen.findByText(`${YEAR}`);
+    expect(screen.queryByRole("button", { name: "Import statement" })).toBeNull();
+    view.unmount();
+    const onImport = vi.fn();
+    renderPanel(onImport);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Import statement" }));
+    expect(onImport).toHaveBeenCalledWith(checking.id);
+  });
+
+  it("lists undated files under Month not set and sets their month", async () => {
+    await addFile(null, "loose.pdf", "b1");
+    const user = userEvent.setup();
+    renderPanel();
+    const section = await screen.findByRole("region", { name: "Month not set" });
+    const input = within(section).getByLabelText("Month of loose.pdf");
+    await user.type(input, `${YEAR}-02`);
+    await waitFor(async () => {
+      const files = await t.repos.statementLibrary.listByAccount(checking.id);
+      expect(files[0].periodMonth).toBe(`${YEAR}-02`);
+    });
+  });
+});
+
+describe("bulk upload", () => {
+  it("shows guesses with their basis, blocks without a month, and stores every row", async () => {
+    const user = userEvent.setup();
+    lib.guessMonthForFile.mockImplementation((p: string) =>
+      Promise.resolve(
+        p.endsWith("a.pdf")
+          ? { month: "2025-03", basis: "text" }
+          : p.endsWith("b.csv")
+            ? { month: "2025-04", basis: "filename" }
+            : { month: null, basis: "none" },
+      ),
+    );
+    openMock.mockResolvedValue(["/x/a.pdf", "/x/b.csv", "/x/c.txt", "/x/d.exe"]);
+    lib.storeStatementFile.mockImplementation((a: { sourcePath: string }) =>
+      a.sourcePath.endsWith("b.csv")
+        ? Promise.resolve({ file: { id: 1 }, deduplicated: true })
+        : a.sourcePath.endsWith("c.txt")
+          ? Promise.reject(new Error("boom"))
+          : Promise.resolve({ file: { id: 2 }, deduplicated: false }),
+    );
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Upload statements" }));
+    expect(await screen.findByText("d.exe: not a statement file, skipped")).toBeTruthy();
+    expect(screen.getByText("from statement text")).toBeTruthy();
+    expect(screen.getByText("from file name")).toBeTruthy();
+    expect(screen.getByText("not found")).toBeTruthy();
+    const store = screen.getByRole("button", { name: "Store 3 statements" });
+    expect((store as HTMLButtonElement).disabled).toBe(true);
+    expect(lib.storeStatementFile).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Ending balance of a.pdf"), "1,234.50");
+    await user.click(screen.getByLabelText("Store without month"));
+    await user.click(screen.getByRole("button", { name: "Store 3 statements" }));
+    await waitFor(() => expect(lib.storeStatementFile).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText("already stored")).toBeTruthy();
+    // The failing row does not stop the others and says why.
+    expect(screen.getByText("Something went wrong. Try again.")).toBeTruthy();
+    const first = lib.storeStatementFile.mock.calls[0][0];
+    expect(first.month).toBe("2025-03");
+    expect(first.endingBalanceCents).toBe(123450);
+    const third = lib.storeStatementFile.mock.calls.find((c) => c[0].sourcePath.endsWith("c.txt"));
+    expect(third?.[0].month).toBeNull();
+  });
+
+  it("presets the month chosen from a gap cell", async () => {
+    const user = userEvent.setup();
+    lib.guessMonthForFile.mockResolvedValue({ month: null, basis: "none" });
+    openMock.mockResolvedValue(["/x/a.pdf"]);
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: `January ${YEAR}: no statement` }));
+    const input = (await screen.findByLabelText("Month of a.pdf")) as HTMLInputElement;
+    expect(input.value).toBe(`${YEAR}-01`);
+    expect(screen.getByText("chosen in the grid")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Store 1 statement" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+});
+
+describe("replace and remove", () => {
+  it("removes only the library row and says the file stays", async () => {
+    const f = await addFile(`${YEAR}-01`, "jan.pdf", "c1");
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: `January ${YEAR}: stored statement` }),
+    );
+    await user.click(screen.getByRole("button", { name: "Remove from library" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove from library" });
+    expect(within(dialog).getByText(/file stays in the folder/)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Remove from library" }));
+    await waitFor(async () => expect(await t.repos.statementLibrary.get(f.id)).toBeNull());
+    expect(deleteFiles).not.toHaveBeenCalled();
+  });
+
+  it("replaces a month's file and removes the old row only when the id differs", async () => {
+    const old = await addFile(`${YEAR}-01`, "jan.pdf", "d1");
+    const user = userEvent.setup();
+    openMock.mockResolvedValue("/x/new.pdf");
+    const added = await addFile(null, "new-row.pdf", "d2");
+    lib.storeStatementFile.mockResolvedValue({ file: added, deduplicated: false });
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: `January ${YEAR}: stored statement` }),
+    );
+    await user.click(screen.getByRole("button", { name: "Replace" }));
+    await waitFor(async () => expect(await t.repos.statementLibrary.get(old.id)).toBeNull());
+    expect(lib.storeStatementFile.mock.calls[0][0].month).toBe(`${YEAR}-01`);
+  });
+
+  it("keeps the row when replacing with the same file", async () => {
+    const old = await addFile(`${YEAR}-01`, "jan.pdf", "e1");
+    const user = userEvent.setup();
+    openMock.mockResolvedValue("/x/jan.pdf");
+    lib.storeStatementFile.mockResolvedValue({ file: old, deduplicated: true });
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: `January ${YEAR}: stored statement` }),
+    );
+    await user.click(screen.getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(lib.storeStatementFile).toHaveBeenCalled());
+    expect(await t.repos.statementLibrary.get(old.id)).not.toBeNull();
+  });
+
+  it("sets the ending balance in integer cents", async () => {
+    const f = await addFile(`${YEAR}-01`, "jan.pdf", "f1");
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: `January ${YEAR}: stored statement` }),
+    );
+    await user.click(screen.getByRole("button", { name: "Set ending balance" }));
+    await user.type(screen.getByLabelText("Ending balance"), "10.05");
+    await user.click(screen.getByRole("button", { name: "Save balance" }));
+    await waitFor(async () =>
+      expect((await t.repos.statementLibrary.get(f.id))?.endingBalanceCents).toBe(1005),
+    );
+  });
+});
+
+describe("preview dialog", () => {
+  it("renders the page, pages through and reveals the file", async () => {
+    const renderPage = vi.fn(() => Promise.resolve(new Uint8Array([1])));
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <StatementPreviewDialog
+        path="/book/a.pdf"
+        page={2}
+        onClose={() => undefined}
+        port={{ renderPage }}
+      />,
+    );
+    expect(await screen.findByAltText("Page 2 of the statement")).toBeTruthy();
+    expect(renderPage).toHaveBeenCalledWith("/book/a.pdf", 1, expect.any(Number));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByAltText("Page 3 of the statement")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show in folder" }));
+    expect(lib.revealStatementFile).toHaveBeenCalledWith("/book/a.pdf");
+  });
+});
+
+describe("entry points", () => {
+  it("opens from the Accounts page for the selected account", async () => {
+    const user = userEvent.setup();
+    render(<AccountsPage repos={t.repos} onOpenRegister={() => undefined} />);
+    await user.click(await screen.findByText("Checking Z"));
+    await user.click(screen.getByRole("button", { name: "Statements" }));
+    expect(await screen.findByRole("dialog", { name: "Statements: Checking Z" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `January ${YEAR}: no statement` })).toBeTruthy();
+  });
+
+  it("opens from the Register toolbar", async () => {
+    const user = userEvent.setup();
+    render(<RegisterPage repos={t.repos} initialAccountId={checking.id} />);
+    const toolbar = await screen.findByRole("toolbar", { name: "Register actions" });
+    await user.click(within(toolbar).getByRole("button", { name: "Statements" }));
+    expect(await screen.findByRole("dialog", { name: "Statements: Checking Z" })).toBeTruthy();
+  });
+});
